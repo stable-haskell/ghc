@@ -118,7 +118,7 @@ import System.FilePath as FilePath
 import Control.Monad
 import Data.Graph (stronglyConnComp, SCC(..))
 import Data.Char ( toUpper )
-import Data.List ( intersperse, partition, sortBy, sortOn )
+import Data.List ( intersperse, partition, sortBy, sortOn, sort )
 import Data.Set (Set)
 import Data.String (fromString)
 import Data.Monoid (First(..))
@@ -1805,7 +1805,9 @@ mkUnitState logger dflags cfg = do
   -- NB: preload IS important even for type-checking, because we
   -- need the correct include path to be set.
   --
-  let preload1 = nonDetKeysUniqMap (filterUniqMap (isJust . uv_explicit) vis_map)
+  -- NB: Sorting keys here to ensure a deterministic order for the linker.
+  --
+  let preload1 = sort $ nonDetKeysUniqMap (filterUniqMap (isJust . uv_explicit) vis_map)
 
       -- add default preload units if they can be found in the db
       basicLinkedUnits = fmap (RealUnit . Definite)
