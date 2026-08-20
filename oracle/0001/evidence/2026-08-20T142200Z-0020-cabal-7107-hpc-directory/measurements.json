@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "not_a_binary_bind": true,
+  "recorded_at_utc": "2026-08-20T14:22:00Z",
+  "head": "23a9bf9",
+  "compiled_native_ghc": false,
+  "derivation_edited": false,
+  "facts": {
+    "failed_nix_stage1": {
+      "head": "a457d8401f748c87592ca2c3491986211daedfaa",
+      "drv": "/nix/store/2nis48g5wgdxvid32pnsiddwgw0kp2nq-ghc-jvm-native-oracle-9.14.drv",
+      "error": "Cabal-7107",
+      "log_sha256": "07c2c0ee510218b5693d0571249a9a4aa68f52df183858142aaea4eff33b22c2",
+      "accepted_with_build_compiler": true,
+      "empty_01_index": true,
+      "index_state_requested": "2025-10-26T19:17:08Z",
+      "rejected_hpc": "host:installed:hpc-0.7.0.0-e0e8",
+      "rejected_because_directory": "host:source:directory-1.3.10.0 vs host:installed:directory-1.3.8.5-5799"
+    },
+    "ghc984_installed_hpc": {
+      "package": "hpc",
+      "version": "0.7.0.0",
+      "license": "BSD-3-Clause",
+      "depends_directory": "directory-1.3.8.5-5799",
+      "kind": "library",
+      "not_hpc_bin": true
+    },
+    "hackage_hpc_0702": {
+      "package": "hpc",
+      "version": "0.7.0.2",
+      "license": "BSD-3-Clause",
+      "kind": "library",
+      "not_hpc_bin": true,
+      "tarball_already_in_hackage_tarballs_nix": true,
+      "tarball_nix_base32": "17dnfs7wllcivxyl49gqn9xj1q94l43sbk57x8b690yjxh5ki0gh",
+      "tarball_sha256": "f081380becd2836416eaa7cca507a124e1207bb2f825427ddf9151ca8f76b69d",
+      "directory_bound": ">= 1.1 && < 1.4",
+      "directory_1_3_10_0_fits": true
+    },
+    "directory_1_3_10_0": {
+      "package": "directory",
+      "version": "1.3.10.0",
+      "license": "BSD-3-Clause",
+      "listed_in_stage1_packages": true,
+      "already_hashed_in_hackage_tarballs_nix": true
+    },
+    "hpc_bin": {
+      "package": "hpc-bin",
+      "version": "0.69",
+      "license": "BSD-3-Clause",
+      "kind": "executable hpc",
+      "flake_input": "hpc-bin-src",
+      "rev": "5923da3fe77993b7afc15b5163cffcaa7da6ecf5",
+      "nar_hash": "sha256-i5L+P7OPpL3HTITteoigHrdt8C/u4PZxNt9XDQyNY5M=",
+      "listed_in_stage1": false,
+      "listed_in_stage2_as_srp": true,
+      "ci_stage1_plan_mentions_hpc_bin": false,
+      "ci_stage2_plan": "host hpc-bin-0.69 (exe:hpc) (requires build)"
+    },
+    "compiler_dep": {
+      "file": "compiler/ghc.cabal.in",
+      "build_depends": "hpc >= 0.6 && < 0.8",
+      "is_hpc_library": true,
+      "is_hpc_bin": false
+    },
+    "stage1_project": {
+      "lists_directory_1_3_10_0_url": true,
+      "lists_hpc_0_7_0_2_url": false,
+      "lists_hpc_bin_srp": false,
+      "allow_newer_directory": true,
+      "import_common_index_state": "2025-10-26T19:17:08Z"
+    },
+    "stage2_project": {
+      "lists_hpc_0_7_0_2_url": true,
+      "lists_hpc_bin_srp": true,
+      "active_repositories_none": true
+    },
+    "makefile_hackage": {
+      "stage1_order_only_prereq": "hackage",
+      "hackage_target": "$(CABAL) --remote-repo-cache _build/packages update",
+      "produces": "_build/packages/hackage.haskell.org/01-index.tar.gz"
+    },
+    "native_ghc_nix_empty_index": {
+      "writes_empty_01_index_tar_gz": true,
+      "comment": "Satisfy Makefile hackage order-only prereq without cabal update"
+    },
+    "ci_job_85750584380": {
+      "head_sha": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "cabal_update_step_index_state": "2026-07-07T21:19:07Z",
+      "project_index_state": "2025-10-26T19:17:08Z",
+      "stage1_host_hpc": "host hpc-0.7.0.2 (lib) (requires download & build)",
+      "stage1_host_directory": "host directory-1.3.10.0 (lib) (requires build)",
+      "stage1_downloaded_hpc_0702": true,
+      "stage1_other_index_downloads": [
+        "happy-lib-2.1.7",
+        "happy-2.1.7",
+        "alex-3.5.4.0"
+      ],
+      "stage1_hpc_bin": false
+    }
+  },
+  "inferences": {
+    "empty_index_caused_conflict": "Yes. With an empty 01-index, cabal cannot see Hackage hpc-0.7.0.2. The only hpc unit is GHC 9.8.4 installed hpc-0.7.0.0, which requires directory-1.3.8.5 and therefore conflicts with the stage1 user-goal directory-1.3.10.0. CI, after cabal update, selected host hpc-0.7.0.2 (lib) from Hackage; that library accepts directory >= 1.1 && < 1.4, so 1.3.10.0 fits.",
+    "hpc_vs_hpc_bin": "The Cabal-7107 package is the hpc coverage library, not hpc-bin. hpc-bin-0.69 (exe:hpc) appears only in CI stage2 from the flake-locked SRP."
+  },
+  "smallest_offline_input": {
+    "to_reproduce_ci_hpc_resolution": [
+      "Already-hashed hpc-0.7.0.2 sdist (nix/hackage-tarballs.nix; BSD-3-Clause)",
+      "A non-empty 01-index that contains hpc-0.7.0.2 metadata at or before index-state 2025-10-26T19:17:08Z, placed at _build/packages/hackage.haskell.org/01-index.tar.gz",
+      "The sdist placed in the cabal hackage cache layout so --offline can unpack it"
+    ],
+    "not_required_for_this_conflict": [
+      "hpc-bin-src",
+      "--allow-newer beyond stage1's existing directory:*",
+      "Hiding installed hpc",
+      "Patching compiler/ghc.cabal.in or the GHC Makefile"
+    ],
+    "later_stage1_index_tools_not_this_gate": [
+      "CI also downloaded happy-2.1.7 / happy-lib-2.1.7 and alex-3.5.4.0 from the index; those are not the Cabal-7107 conflict. Recorded as residual."
+    ]
+  },
+  "rejected": [
+    "Loosen constraints / extra --allow-newer",
+    "cabal --allow-newer",
+    "Hide installed hpc ad hoc",
+    "Patch upstream Makefile or cabal.project.stage1 in ghc-src",
+    "Treat hpc-bin as the missing package",
+    "Start a native GHC compile"
+  ]
+}

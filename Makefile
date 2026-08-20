@@ -44,7 +44,7 @@ cabal-install-317-provenance: ## Verify cabal-install 3.17.0.1 identity/CLI (fai
 	@$(PYTHON) scripts/verify_cabal_install_317.py
 
 native-ghc-recipe: ## Recipe tests for native GHC using cabal-install-317 (no compiler build)
-	@$(PYTHON) -m unittest tests.provenance.test_native_ghc_recipe -v
+	@$(PYTHON) -m unittest tests.provenance.test_native_ghc_recipe tests.provenance.test_cabal_7107_hpc -v
 
 native-ghc-nix: ## Build the offline Nix native GHC oracle (Goal 0020; one heavy job)
 	nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline

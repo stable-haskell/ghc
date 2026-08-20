@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-cabal-7107-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "23a9bf94c4d5c601a4d17dc6db0639b5f0921794",
+  "branch": "agent/grok/0020-cabal-7107-review",
+  "worktree": ".",
+  "objective": "Read-only review of Cabal-7107 investigation and P-HPC-INDEX proposal. Attack whether the empty 01-index caused the conflict, whether CI selected hpc-0.7.0.2 library not hpc-bin, and whether the proposed offline input is the smallest CI-matching fix. Do not edit derivations, start native GHC, capture expected/0001, or approve Goal 0020.",
+  "required_reading": [
+    "oracle/0001/evidence/2026-08-20T141229Z-0020-native-ghc-cabal317-stage1-failure/nix-build.log",
+    "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/proposal.md",
+    "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/measurements.json",
+    "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/ci-job-85750584380-stage1-plan.txt",
+    "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/hpc-0.7.0.2.cabal",
+    "tests/provenance/fixtures/ghc-src/cabal.project.stage1",
+    "tests/provenance/fixtures/ghc-src/cabal.project.stage2.common",
+    "nix/native-ghc.nix",
+    "nix/hackage-tarballs.nix",
+    "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal"
+  ],
+  "allow_paths": [
+    ".agent-runs/0020-cabal-7107-review/"
+  ],
+  "deny_paths": [
+    "goals/",
+    "oracle/expected/",
+    "flake.nix",
+    "flake.lock",
+    "nix/",
+    "state/goal-state.json",
+    "AGENTS.md"
+  ],
+  "immutable_interfaces": [
+    "goals/0001-architecture-falsification-spikes.md acceptance criteria",
+    "oracle/expected/"
+  ],
+  "non_goals": [
+    "Do not patch.",
+    "Do not start native GHC.",
+    "Do not write oracle/expected/0001/.",
+    "Do not spawn agents.",
+    "Do not add --allow-newer."
+  ],
+  "acceptance_criteria": [
+    "Structured report: fact vs inference, CI hpc/directory versions, empty-index causation, hpc vs hpc-bin, verdict on P-HPC-INDEX, children_active false."
+  ],
+  "required_tests": [
+    "Do not run nix build .#native-ghc"
+  ],
+  "resource_budget": {
+    "wall_seconds": 1800,
+    "no_output_seconds": 600,
+    "max_processes": 8,
+    "max_log_bytes": 10485760,
+    "max_worktree_bytes": 1073741824,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "Any edit of deny_paths",
+    "Recursive agent spawn",
+    "Any Nix/GHC compile"
+  ],
+  "expected_commits": 0,
+  "report_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.agent-runs/0020-cabal-7107-review/report.json"
+}

@@ -1,0 +1,4 @@
+hackage: $(BUILD_DIR)/packages/hackage.haskell.org/01-index.tar.gz
+
+$(BUILD_DIR)/packages/hackage.haskell.org/01-index.tar.gz:
+	$(CABAL) --remote-repo-cache $(call NORMALIZE_FP,$(CURDIR)/$(BUILD_DIR)/packages) update

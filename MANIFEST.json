@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 250,
+  "file_count": 262,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 3645,
-      "sha256": "d36f0f5c46b20eee5f03cf8d70c440a4804c30f3d054d49bfe12ede86b6af043"
+      "bytes": 3682,
+      "sha256": "cbbf9923b155d9f4f53b4e42c8227965c79066e0b021dc87a14e0bf10afdd04b"
     },
     {
       "path": "README.md",
@@ -875,6 +875,46 @@
       "sha256": "b96189655dd79c6c86382526f541ee9a08fa8112e2d018f151b89fce22eae3e1"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/README.md",
+      "bytes": 1152,
+      "sha256": "0854c1faf95fefa4108866797b55e0cb56c388b0fbdf5a0c0c7c1a594a39baf6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/SHA256SUMS",
+      "bytes": 601,
+      "sha256": "a662d95aadde3271cc6aaa23c18874eafeb133e04a6fda5f4a067e31198e3e45"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/ci-job-85750584380-stage1-plan.txt",
+      "bytes": 2510,
+      "sha256": "225c10b9fd968527cfadfbf2cfd89afa99276d351cd1f3cc3e9f84cd61eb1fa8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/hpc-0.7.0.2.cabal",
+      "bytes": 1113,
+      "sha256": "1c3c300837615288e9fe2e691f26bc8b047550c4bd2dd8dace55a58049ee1ec3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/invalidated-review.json",
+      "bytes": 706,
+      "sha256": "fe2cb4bfc76ef42af52c11d8553a27c84c79de1d64a3a3ade518d50f1c0b0118"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/invalidated-task.json",
+      "bytes": 2624,
+      "sha256": "d8e79b97cc1fd6a55c721d58ca0b186944ed9d3001fbda04e489dca03c4d49ab"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/measurements.json",
+      "bytes": 5503,
+      "sha256": "6c0b947df494c6148caf183a23105aa7742bf5172a577f6b58f769bda4baea13"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/proposal.md",
+      "bytes": 3403,
+      "sha256": "b44f20364db9f487091587166e8b6f4f4ad9bfa2e3798dc9f48e94d9c7fff715"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -1175,6 +1215,11 @@
       "sha256": "df4df84e778c590e5c0f60400ee726679cfb3dd13f6c3921d6eae875faa0a8ba"
     },
     {
+      "path": "tests/provenance/fixtures/ghc-src/Makefile.hackage.fragment",
+      "bytes": 217,
+      "sha256": "9af5eb33688cf66c13b9d1c7907b2135426028239181be30c492fa95327f0dd1"
+    },
+    {
       "path": "tests/provenance/fixtures/ghc-src/Makefile.stable-cabal.fragment",
       "bytes": 279,
       "sha256": "d66ce35beeb5a76c15fe3e525f688e45e60c905c897fb1fa6afd650ae77ed8eb"
@@ -1188,6 +1233,11 @@
       "path": "tests/provenance/fixtures/ghc-src/README.md",
       "bytes": 400,
       "sha256": "1f89d81a97461e8c2f0ee1b29008924b828809ab252c83da094a39c5b9ce6da8"
+    },
+    {
+      "path": "tests/provenance/fixtures/ghc-src/cabal.project.common.index-state",
+      "bytes": 34,
+      "sha256": "15c936c21248e63d84a5a6b645b8af6d23e01ca17b55efd86b13c56791417e22"
     },
     {
       "path": "tests/provenance/fixtures/ghc-src/cabal.project.stage0",
@@ -1220,9 +1270,19 @@
       "sha256": "a1d983897b8eb85335367bfb1bcdab561e6f4ba14031e95fccd1baf99c46f478"
     },
     {
+      "path": "tests/provenance/fixtures/ghc-src/compiler.ghc.cabal.in.hpc.fragment",
+      "bytes": 47,
+      "sha256": "0136a9caf986e05017d00ff7161c9b8f28827045b8b3bdffcad03e1dba877a7f"
+    },
+    {
       "path": "tests/provenance/test_alex_3530_paths.py",
       "bytes": 3721,
       "sha256": "61822e7b79febfd9e05d41ef7b9d7970c012ea2ad02eaad6ec65fb2842f87723"
+    },
+    {
+      "path": "tests/provenance/test_cabal_7107_hpc.py",
+      "bytes": 6718,
+      "sha256": "efd0a7907ef25fdd25f5013dd882b96e1e8bd44a981c39bf1439cd7fef026607"
     },
     {
       "path": "tests/provenance/test_cabal_install_317_identity.py",

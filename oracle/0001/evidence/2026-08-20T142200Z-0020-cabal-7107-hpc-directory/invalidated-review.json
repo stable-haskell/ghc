@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated-review-attempt",
+  "not_authoritative": true,
+  "run_id": "0020-cabal-7107-review",
+  "subagent_id": "01a01f90-5f42-7a62-aa83-fa4075668b61",
+  "base_commit_claimed": "23a9bf94c4d5c601a4d17dc6db0639b5f0921794",
+  "isolation": "none",
+  "worktree": ".",
+  "lease": null,
+  "report": null,
+  "status": "cancelled-invalid",
+  "started_utc": "2026-08-20T14:25:50Z",
+  "ended_utc": "2026-08-20T14:28:01Z",
+  "duration_seconds": 130.61,
+  "reason": "Review launched against uncommitted Makefile, evidence directory, fixtures, and characterization tests. An isolated worktree at HEAD 23a9bf9 cannot read those files. Report is not evidence.",
+  "do_not_use": true
+}
