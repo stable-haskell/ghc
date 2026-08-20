@@ -1,0 +1,15 @@
+source-repository-package
+  type: git
+  location: https://github.com/stable-haskell/Cabal.git
+  tag: stable-haskell/master
+  subdir: Cabal
+          Cabal-syntax
+          cabal-install
+          cabal-install-solver
+          hooks-exe
+
+source-repository-package
+  type: git
+  location: https://github.com/stable-haskell/hackage-security.git
+  tag: baaad2e189a8203966f7d3f752a348f02eefd1b2
+  subdir: hackage-security

@@ -7,14 +7,6 @@ import argparse
 import re
 from pathlib import Path
 
-SRP = re.compile(
-    r"source-repository-package\n"
-    r"  type: git\n"
-    r"  location: (?P<loc>[^\n]+)\n"
-    r"  tag: [^\n]+\n"
-    r"  subdir:(?P<sub>(?:\n          [^\n]+)+)\n?",
-    re.MULTILINE,
-)
 URL = re.compile(
     r"(?m)^( *)https://hackage\.haskell\.org/package/[^ \n]+\.tar\.gz"
 )
@@ -26,19 +18,94 @@ LOCATION_MAP = {
     "https://github.com/stable-haskell/hpc-bin.git": "hpc-bin",
 }
 
+HACKAGE_SECURITY_DEFAULT_SUB = "hackage-security"
+
+
+def parse_srp_block(lines: list[str], start: int) -> tuple[dict[str, object], int]:
+    i = start + 1
+    loc: str | None = None
+    subdirs: list[str] = []
+    in_subdir = False
+    while i < len(lines):
+        raw = lines[i]
+        stripped = raw.strip()
+        if stripped == "source-repository-package":
+            break
+        if stripped and not raw.startswith((" ", "\t")):
+            break
+        if not stripped:
+            i += 1
+            break
+        if stripped.startswith("location:"):
+            loc = stripped.split(":", 1)[1].strip()
+            in_subdir = False
+        elif stripped.startswith("tag:") or stripped.startswith("type:"):
+            in_subdir = False
+        elif stripped.startswith("subdir:"):
+            in_subdir = True
+            rest = stripped.split(":", 1)[1].strip()
+            if rest:
+                subdirs.append(rest)
+        elif in_subdir:
+            subdirs.append(stripped)
+        i += 1
+    if loc is None:
+        raise SystemExit("source-repository-package without location")
+    return {"loc": loc, "subdirs": subdirs}, i
+
+
+def render_packages(block: dict[str, object], roots: dict[str, str]) -> str:
+    loc = str(block["loc"])
+    key = LOCATION_MAP.get(loc)
+    if key is None:
+        raise SystemExit(f"unmapped source-repository-package {loc}")
+    root = roots[key].rstrip("/")
+    subdirs = list(block["subdirs"])  # type: ignore[arg-type]
+    if not subdirs:
+        if key == "hackage-security":
+            subdirs = [HACKAGE_SECURITY_DEFAULT_SUB]
+        else:
+            return f"packages:\n  {root}\n"
+    lines = ["packages:"]
+    for sub in subdirs:
+        lines.append(f"  {root}/{sub}")
+    return "\n".join(lines) + "\n"
+
 
 def srp_to_packages(text: str, roots: dict[str, str]) -> str:
-    def repl(match: re.Match[str]) -> str:
-        loc = match.group("loc")
-        key = LOCATION_MAP.get(loc)
-        if key is None:
-            raise SystemExit(f"unmapped source-repository-package {loc}")
-        root = roots[key]
-        subdirs = [s.strip() for s in match.group("sub").splitlines() if s.strip()]
-        lines = ["packages:"] + [f"  {root}/{sub}" for sub in subdirs]
-        return "\n".join(lines) + "\n"
+    lines = text.splitlines(keepends=True)
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        if lines[i].strip() == "source-repository-package":
+            block, i = parse_srp_block(lines, i)
+            out.append(render_packages(block, roots))
+            continue
+        out.append(lines[i])
+        i += 1
+    result = "".join(out)
+    if re.search(r"(?m)^source-repository-package\s*$", result) or re.search(
+        r"(?m)^  type: git\s*$", result
+    ):
+        raise SystemExit("leftover git source-repository-package after rewrite")
+    return result
 
-    return SRP.sub(repl, text)
+
+def rewrite_file(path: Path, roots: dict[str, str], tarball_dir: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    text = srp_to_packages(text, roots)
+
+    def sub_url(match: re.Match[str]) -> str:
+        indent = match.group(1)
+        url = match.group(0).strip()
+        name = url.rsplit("/", 1)[-1]
+        local = tarball_dir / name
+        if not local.is_file():
+            raise SystemExit(f"missing hashed tarball {local} for {url}")
+        return f"{indent}{local}"
+
+    text = URL.sub(sub_url, text)
+    path.write_text(text, encoding="utf-8")
 
 
 def main() -> int:
@@ -58,22 +125,16 @@ def main() -> int:
     }
     tarball_dir = Path(args.tarball_dir)
     root = Path(args.root)
-
-    def sub_url(match: re.Match[str]) -> str:
-        indent = match.group(1)
-        url = match.group(0).strip()
-        name = url.rsplit("/", 1)[-1]
-        local = tarball_dir / name
-        if not local.is_file():
-            raise SystemExit(f"missing hashed tarball {local} for {url}")
-        return f"{indent}{local}"
-
+    for proj in sorted(root.glob("cabal.project.stage*")):
+        rewrite_file(proj, roots, tarball_dir)
+        print(f"patched {proj}")
+    leftover = []
     for proj in sorted(root.glob("cabal.project.stage*")):
         text = proj.read_text(encoding="utf-8")
-        text = srp_to_packages(text, roots)
-        text = URL.sub(sub_url, text)
-        proj.write_text(text, encoding="utf-8")
-        print(f"patched {proj}")
+        if re.search(r"(?m)^source-repository-package\s*$", text):
+            leftover.append(str(proj))
+    if leftover:
+        raise SystemExit("leftover source-repository-package in " + ",".join(leftover))
     return 0
 
 
