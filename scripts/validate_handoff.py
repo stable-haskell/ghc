@@ -9,6 +9,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 errors = []
+SKIP_DIR_NAMES = {
+    ".git",
+    ".worktrees",
+    ".agent-runs",
+    ".direnv",
+    ".cache",
+    ".idea",
+    ".vscode",
+    "__pycache__",
+    "agent-scratch",
+}
+
+
+def iter_repo_files():
+    for path in ROOT.rglob("*"):
+        if not path.is_file():
+            continue
+        if any(part in SKIP_DIR_NAMES for part in path.parts):
+            continue
+        yield path
 
 required = [
     "README.md", "GROK_HANDOFF.md", "AGENTS.md", "LICENSE", "Makefile",
@@ -25,7 +45,9 @@ for rel in required:
         errors.append(f"missing required file: {rel}")
 
 # Parse all JSON.
-for path in ROOT.rglob("*.json"):
+for path in iter_repo_files():
+    if path.suffix != ".json":
+        continue
     try:
         json.loads(path.read_text(encoding="utf-8"))
     except Exception as e:
@@ -91,7 +113,9 @@ for path in sorted((ROOT / "goals").glob("[0-9][0-9][0-9][0-9]-*.md")):
 
 # Validate local Markdown links.
 link_re = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
-for path in ROOT.rglob("*.md"):
+for path in iter_repo_files():
+    if path.suffix != ".md":
+        continue
     text = path.read_text(encoding="utf-8")
     for raw in link_re.findall(text):
         target = raw.strip().split()[0]
@@ -121,23 +145,8 @@ manifest_path = ROOT / "MANIFEST.json"
 if manifest_path.exists():
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     entries = {x["path"]: x for x in manifest.get("files", [])}
-    skip_dirs = {
-        ".git",
-        ".worktrees",
-        ".agent-runs",
-        ".direnv",
-        ".cache",
-        ".idea",
-        ".vscode",
-        "__pycache__",
-        "agent-scratch",
-    }
     actual_paths = []
-    for path in sorted(ROOT.rglob("*")):
-        if not path.is_file():
-            continue
-        if any(part in skip_dirs for part in path.parts):
-            continue
+    for path in sorted(iter_repo_files()):
         rel = path.relative_to(ROOT).as_posix()
         if rel in {"MANIFEST.json", "SHA256SUMS"} or rel.endswith(".zip"):
             continue
@@ -170,4 +179,4 @@ if errors:
     raise SystemExit(1)
 print("handoff validation passed")
 print(f"goals: {len(json.loads(state_path.read_text())['goals']) if state_path.exists() else 0}")
-print(f"files: {sum(1 for p in ROOT.rglob('*') if p.is_file())}")
+print(f"files: {sum(1 for _ in iter_repo_files())}")

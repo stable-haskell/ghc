@@ -11,8 +11,8 @@
     },
     {
       "path": ".gitignore",
-      "bytes": 243,
-      "sha256": "4d5e8b0dc84752b8daedad8881781935902aec773b28ae86be15356613cff24a"
+      "bytes": 252,
+      "sha256": "4046bc906f719a7acf79e8c2e4780dfa776d78f8fed234da043468a758ee2466"
     },
     {
       "path": "AGENTS.md",
@@ -611,8 +611,8 @@
     },
     {
       "path": "scripts/validate_handoff.py",
-      "bytes": 6450,
-      "sha256": "9dc03d0dcb1d249b5ff732cacee0638c4ac374315ad03a6a2f8f2be3cf5e19f3"
+      "bytes": 6572,
+      "sha256": "dbf5913d98653555309b2f46b01bb94b797e0b7a40aa193db03de860d4849eab"
     },
     {
       "path": "scripts/verify_sources.py",
