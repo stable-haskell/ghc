@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import json
+import sys
 import unittest
 from pathlib import Path
 
@@ -17,6 +18,8 @@ PLAN = ROOT / "tests/provenance/fixtures/cabal-src/linux-9.8.4.json"
 CABAL_HDR = ROOT / "tests/provenance/fixtures/cabal-src/cabal-install.cabal.header"
 FLAG = ROOT / "tests/provenance/fixtures/cabal-src/Setup.with-build-compiler.fragment"
 HELP_316 = ROOT / "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/cabal-3.16.1.0-with-build-compiler.txt"
+FILTER = ROOT / "scripts/filter_cabal_bootstrap_plan.py"
+TOOLS = ROOT / "nix/bootstrap-tools.json"
 
 
 def sri(hexdigest: str) -> str:
@@ -55,6 +58,43 @@ class CabalInstall317RecipeTests(unittest.TestCase):
         self.assertNotIn("pkgs.git", text)
         self.assertIn("nativeBuildInputs", text)
         self.assertIn("bootstrapGhc", text)
+        self.assertIn("filter_cabal_bootstrap_plan.py", text)
+
+    def test_skips_exe_alex_and_exe_hsc2hs_in_filtered_plan(self) -> None:
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from filter_cabal_bootstrap_plan import SKIP_COMPONENTS, filter_plan  # noqa: E402
+
+        plan = json.loads(PLAN.read_text(encoding="utf-8"))
+        self.assertTrue(any(d.get("component") == "exe:alex" for d in plan["dependencies"]))
+        self.assertTrue(any(d.get("component") == "exe:hsc2hs" for d in plan["dependencies"]))
+        filtered = filter_plan(plan)
+        components = [d.get("component") for d in filtered["dependencies"]]
+        self.assertNotIn("exe:alex", components)
+        self.assertNotIn("exe:hsc2hs", components)
+        self.assertIn("lib:Cabal-syntax", components)
+        self.assertIn("exe:cabal", components)
+        skipped = {d["component"] for d in filtered["skipped_bootstrap_tools"]}
+        self.assertEqual(skipped, set(SKIP_COMPONENTS))
+        nix = NIX.read_text(encoding="utf-8")
+        self.assertIn("filter_cabal_bootstrap_plan.py", nix)
+        self.assertIn("plan-bootstrap.original.json", nix)
+
+    def test_uses_pinned_nixpkgs_alex_3542_and_ghc_hsc2hs(self) -> None:
+        tools = json.loads(TOOLS.read_text(encoding="utf-8"))
+        self.assertEqual(tools["tools"]["alex"]["version"], "3.5.4.2")
+        self.assertEqual(tools["tools"]["alex"]["origin"], "nixpkgs")
+        self.assertEqual(
+            tools["nixpkgs_rev"],
+            "07e1d92cdc0ed416cfa11ff3ca40d17e61cfba7a",
+        )
+        self.assertIn("ghc-9.8.4", tools["tools"]["hsc2hs"]["origin"])
+        nix = NIX.read_text(encoding="utf-8")
+        self.assertIn("  alex,", nix)
+        self.assertIn("    alex\n", nix)
+        self.assertNotIn("STAGE1_CABAL_BUILD", nix)
+        self.assertNotIn("getDataDir", nix)
+        native = (ROOT / "nix/native-ghc.nix").read_text(encoding="utf-8")
+        self.assertIn("USE_SYSTEM_CABAL=1", native)
 
     def test_derivation_does_not_patch_ghc_makefile(self) -> None:
         text = NIX.read_text(encoding="utf-8")

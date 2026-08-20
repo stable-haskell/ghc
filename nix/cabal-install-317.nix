@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Offline cabal-install 3.17.0.1 from flake-locked cabal-src 01d053ac.
-# Uses cabal-src bootstrap/linux-9.8.4.json (GHC 9.8.4 builtins; no VCS,
-# no Hackage index refresh, no floating IOG devx action). Not a GHC Makefile patch.
+# Uses cabal-src bootstrap/linux-9.8.4.json with exe:alex and exe:hsc2hs
+# removed (P-ALEX-TOOL). Pinned nixpkgs alex 3.5.4.2 is the Lexer.x tool;
+# GHC 9.8.4 supplies hsc2hs. No VCS, no Hackage index refresh, no floating
+# IOG devx action. Not a GHC Makefile patch. Does not rewrite Paths_*.
 {
   lib,
   stdenv,
@@ -11,12 +13,14 @@
   python3,
   pkg-config,
   zlib,
+  alex,
 }:
 
 let
   hackage = import ./cabal-bootstrap-hackage.nix { inherit fetchurl; };
   bootstrapSources = stdenv.mkDerivation {
     name = "cabal-317-bootstrap-sources";
+    nativeBuildInputs = [ python3 ];
     dontUnpack = true;
     buildCommand = ''
       mkdir -p work
@@ -30,7 +34,10 @@ let
           cp ${src} work/${name}.cabal
         '') hackage.cabalFiles
       )}
-      cp ${cabal-src}/bootstrap/linux-9.8.4.json work/plan-bootstrap.json
+      python3 ${../scripts/filter_cabal_bootstrap_plan.py} \
+        ${cabal-src}/bootstrap/linux-9.8.4.json \
+        work/plan-bootstrap.json
+      cp ${cabal-src}/bootstrap/linux-9.8.4.json work/plan-bootstrap.original.json
       mkdir -p $out
       tar -czf $out/bootstrap-sources.tar.gz -C work .
     '';
@@ -45,6 +52,7 @@ stdenv.mkDerivation {
     bootstrapGhc
     python3
     pkg-config
+    alex
   ];
   buildInputs = [
     zlib

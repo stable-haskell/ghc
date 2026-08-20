@@ -216,5 +216,5 @@ attribution. Do not push.
 - **Defects and permanent regressions:** selected CI cache-hit mapping (nixpkgs cabal-install as `USE_SYSTEM_CABAL`) is falsified. Not a Goal 0001 oracle defect.
 - **Architecture/security review:** pending until a reproducible binary exists; do not treat this failure as provenance proof.
 - **Target-defined behavior introduced:** none.
-- **Remaining uncertainty:** Verified: nixpkgs GHC 9.8.4 Cabal 3.10 omits `getDataDir` from generated `Paths_*` (alex-3.5.3.0 experiment). Proposal P-ALEX-TOOL (nixpkgs alex 3.5.4.2 as a tool; skip compiling alex/hsc2hs with that Setup) is not executed pending review. Do not edit `nix/cabal-install-317.nix` or retry its build until that review. Do not edit `nix/native-ghc.nix`. Goal 0001 stays blocked. `oracle/expected/0001/` absent.
+- **Remaining uncertainty:** P-ALEX-TOOL is being implemented (pinned nixpkgs alex 3.5.4.2; skip `exe:alex`/`exe:hsc2hs`). The cabal-install 3.17.0.1 binary is not yet built. Do not edit `nix/native-ghc.nix` until that binary exists, is hash-bound, and a provenance review passes. Goal 0001 stays blocked. `oracle/expected/0001/` absent.
 - **Next permitted goal:** still Goal 0020 (active). Goal 0001 stays blocked. Do not capture `oracle/expected/0001/`. After 0020 completes, Goal 0001 becomes ready, not active.

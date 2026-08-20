@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 226,
+  "file_count": 228,
   "files": [
     {
       "path": ".envrc",
@@ -421,8 +421,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11779,
-      "sha256": "b39daca483b10ce5e7f75c6bd8c5a22a6b21edc02359e8b076487e65a1c2ad0e"
+      "bytes": 11679,
+      "sha256": "d8ceaa65d703fcbadf909685906d835b6651b9f3a8d3ba66466b9268aaa4d45e"
     },
     {
       "path": "goals/INDEX.md",
@@ -445,14 +445,19 @@
       "sha256": "8f4f04397f109b9e01980ff49ed083bbd056c27ff62e9fbf139c080b6285560b"
     },
     {
+      "path": "nix/bootstrap-tools.json",
+      "bytes": 558,
+      "sha256": "78b0e7d7be171f19691fcbfe14be87bcb468ee2b5329b481aeabf97fe321d3ae"
+    },
+    {
       "path": "nix/cabal-bootstrap-hackage.nix",
       "bytes": 13111,
       "sha256": "04e7d5c543d34f805c5f4223cabfe6f8b26c741ed7c439e16e75ed3580360c31"
     },
     {
       "path": "nix/cabal-install-317.nix",
-      "bytes": 2469,
-      "sha256": "5871936d31861b045b7520f5d0b67814c35deccfb9521b4cdf0abf9c8dcfa299"
+      "bytes": 2812,
+      "sha256": "2039a75558ae60c5897f519f78d62e1c03b50ee027d286160289236833a00e75"
     },
     {
       "path": "nix/hackage-tarballs.nix",
@@ -905,6 +910,11 @@
       "sha256": "51c2251eccd5dd408a6d2ceea821723aa0817641ecd2a0f82385112e02dfd271"
     },
     {
+      "path": "scripts/filter_cabal_bootstrap_plan.py",
+      "bytes": 1995,
+      "sha256": "0da8170d937d10128c7684e35277091f908cb9d32dd140a5eee5a85ce97dbcf3"
+    },
+    {
       "path": "scripts/next_goal.py",
       "bytes": 1831,
       "sha256": "01c0fd91782bd3f39779d63fda465fc8b62055a9547f892879c4161edcb69a53"
@@ -1116,8 +1126,8 @@
     },
     {
       "path": "tests/provenance/test_cabal_install_317_recipe.py",
-      "bytes": 4575,
-      "sha256": "19f76a148357960df7a5faca4002edfbd41f7f9020cc4037750c6439afdd9609"
+      "bytes": 6651,
+      "sha256": "75a932e42ea00b704832349f62dc1e5e27e8b6b02da66b89d61f2bc4a90d176c"
     },
     {
       "path": "tests/provenance/test_ci_bootstrap_path.py",

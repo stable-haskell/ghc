@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "goal_id": "0020",
+  "nixpkgs_rev": "07e1d92cdc0ed416cfa11ff3ca40d17e61cfba7a",
+  "tools": {
+    "alex": {
+      "origin": "nixpkgs",
+      "attribute": "alex",
+      "version": "3.5.4.2",
+      "role": "Cabal-syntax Lexer.x preprocessor; not cabal-install library closure"
+    },
+    "hsc2hs": {
+      "origin": "nixpkgs-ghc-9.8.4",
+      "attribute": "haskell.compiler.ghc984",
+      "version": "bundled with GHC 9.8.4",
+      "role": "bootstrap.py --with-hsc2hs from compiler bin; do not compile hackage exe:hsc2hs"
+    }
+  }
+}
