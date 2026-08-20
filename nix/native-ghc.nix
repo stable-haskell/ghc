@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# Offline native GHC oracle compiler from pinned stable-haskell/ghc.
+# CI cache-hit path: make QUIET=1 DYNAMIC=0 USE_SYSTEM_CABAL=1, flake-locked
+# SRPs, no stage0 cabal-install bootstrap, no floating devx@latest.
 {
   lib,
   stdenv,
@@ -56,8 +57,6 @@ stdenv.mkDerivation {
     zlib
   ];
 
-  GIT_COMMIT_ID = "2c2ebfa8a18a017f023d3681efc98e6731281abd";
-
   dontConfigure = true;
   enableParallelBuilding = true;
 
@@ -75,17 +74,24 @@ stdenv.mkDerivation {
     runHook preBuild
     export HOME="$TMPDIR"
     export CABAL_DIR="$TMPDIR/cabal-home"
-    mkdir -p "$CABAL_DIR"
-    cat > "$TMPDIR/cabal-offline" <<EOF
+    mkdir -p "$CABAL_DIR" _build/cabal/bin _build/packages/hackage.haskell.org
+    # CI cache-hit equivalent: system cabal at the Makefile CABAL path.
+    cat > _build/cabal/bin/cabal <<EOF
     #!/bin/sh
     exec ${cabal-install}/bin/cabal --offline "\$@"
     EOF
-    chmod +x "$TMPDIR/cabal-offline"
+    chmod +x _build/cabal/bin/cabal
+    # Satisfy Makefile 'hackage' order-only prereq without cabal update.
+    python3 -c 'import tarfile; tarfile.open("_build/packages/hackage.haskell.org/01-index.tar.gz", "w:gz").close()'
+    # stable-cabal does not touch the stamp when USE_SYSTEM_CABAL=1.
+    touch _build/.stamp-stage0
     make \
+      QUIET=1 \
+      DYNAMIC=0 \
+      USE_SYSTEM_CABAL=1 \
       GHC0=${bootstrapGhc}/bin/ghc \
-      CABAL0="$TMPDIR/cabal-offline" \
-      THREADS=$NIX_BUILD_CORES \
-      all
+      CABAL0=_build/cabal/bin/cabal \
+      THREADS=$NIX_BUILD_CORES
     runHook postBuild
   '';
 
@@ -101,7 +107,7 @@ stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "Pinned Stable Haskell GHC 9.14 native oracle compiler (Goal 0020)";
+    description = "Pinned Stable Haskell GHC 9.14 native oracle (CI cache-hit make path)";
     license = lib.licenses.bsd3;
   };
 }

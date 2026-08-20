@@ -56,11 +56,20 @@ class CiBootstrapPathTests(unittest.TestCase):
         self.assertIn("DYNAMIC=0", args)
         self.assertIn("QUIET=1", args)
 
-    def test_current_nix_derivation_does_not_yet_follow_selected_path(self) -> None:
+    def test_nix_derivation_follows_selected_ci_cache_hit_path(self) -> None:
         text = NIX.read_text(encoding="utf-8")
-        self.assertNotIn("USE_SYSTEM_CABAL", text)
-        self.assertIn("GIT_COMMIT_ID", text)
+        self.assertIn("USE_SYSTEM_CABAL=1", text)
+        self.assertIn("DYNAMIC=0", text)
+        self.assertIn("QUIET=1", text)
         self.assertIn("--offline", text)
+        self.assertIn("patch-cabal-projects.py", text)
+        self.assertNotIn("GIT_COMMIT_ID", text)
+        self.assertNotIn("devx@", text)
+        self.assertNotIn("github:input-output-hk/devx", text)
+        flake = (ROOT / "flake.nix").read_text(encoding="utf-8")
+        self.assertIn("bootstrapGhc = pkgs.haskell.compiler.ghc984", flake)
+        self.assertNotIn("devx@", flake)
+        self.assertNotIn("github:input-output-hk/devx", flake)
 
 
 if __name__ == "__main__":

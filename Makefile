@@ -31,7 +31,7 @@ native-ghc: ## Bootstrap pinned Stable Haskell GHC (long; one heavy job)
 	@bash scripts/build_native_ghc.sh
 
 native-ghc-nix: ## Build the offline Nix native GHC oracle (Goal 0020; one heavy job)
-	nix build .#native-ghc -L --max-jobs 1
+	nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline
 
 native-ghc-provenance: ## Verify the native GHC oracle binary bind (Goal 0020; fail-closed)
 	@$(PYTHON) -m unittest tests.provenance.test_native_ghc_provenance -v
