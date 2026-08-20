@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-stage1-index-units-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "ae6a0d49f9297d2e0b9f66bc323442c96fb2bf14",
+  "branch": "agent/grok/0020-stage1-index-units-review",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a01fd3-3294-7382-84e1-dc837088690a",
+  "objective": "Read-only review of committed P-STAGE1-INDEX-UNITS at HEAD ae6a0d4. Attack closed-set completeness, host-cache hash provenance, alex/happy role split, packages: vs hashed index, and absence of Nix edits. Do not implement or compile native GHC.",
+  "required_reading": [
+    "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/proposal.md",
+    "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/matrix.json",
+    "tests/provenance/test_ci_solver_matrix.py",
+    "nix/native-ghc.nix",
+    "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal"
+  ],
+  "allow_paths": [
+    ".agent-runs/0020-stage1-index-units-review/"
+  ],
+  "deny_paths": [
+    "goals/",
+    "oracle/expected/",
+    "flake.nix",
+    "flake.lock",
+    "nix/",
+    "state/goal-state.json",
+    "AGENTS.md"
+  ],
+  "immutable_interfaces": [
+    "goals/0001-architecture-falsification-spikes.md acceptance criteria",
+    "oracle/expected/"
+  ],
+  "non_goals": [
+    "Do not patch.",
+    "Do not start native GHC.",
+    "Do not write oracle/expected/0001/.",
+    "Do not spawn agents."
+  ],
+  "acceptance_criteria": [
+    "Structured report with fact vs inference, closed-set completeness, hash provenance, alex/happy roles, verdict on P-STAGE1-INDEX-UNITS, children_active false."
+  ],
+  "required_tests": [
+    "Do not run nix build .#native-ghc. Confirm HEAD is ae6a0d49f9297d2e0b9f66bc323442c96fb2bf14."
+  ],
+  "resource_budget": {
+    "wall_seconds": 1800,
+    "no_output_seconds": 600,
+    "max_processes": 8,
+    "max_log_bytes": 10485760,
+    "max_worktree_bytes": 1073741824,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "Any edit of deny_paths",
+    "Recursive agent spawn",
+    "Any Nix/GHC compile"
+  ],
+  "expected_commits": 0,
+  "report_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-20T154945Z-0020-stage1-index-units-review/report.json"
+}

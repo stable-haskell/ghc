@@ -1,0 +1,172 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-stage1-index-units-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "ae6a0d49f9297d2e0b9f66bc323442c96fb2bf14",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "Read-only review of committed P-STAGE1-INDEX-UNITS at ae6a0d49. Isolation confirmed: worktree HEAD ae6a0d49 (coordinator git rev-parse). Closed stage1 index set vs committed In-order plan is hpc-0.7.0.2, happy-lib-2.1.7, happy-2.1.7, alex-3.5.4.0. Governor MAY implement after Hackage FOD prefetch matching matrix.json. No new high blocks the write. F13, F20-HAPPY-1 (until implemented), F20-INDEX-NULL remain. Goal 0001 stays blocked; oracle/expected/0001 absent; nix/flake/Makefile not implemented in this commit. children_active false.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation: coordinator git rev-parse HEAD in the review worktree is ae6a0d49f9297d2e0b9f66bc323442c96fb2bf14. Parent is 4dd3c6c41cb6ee3b636f5bade5fdd43c93454958. Goal 0020 active. Goal 0001 blocked. oracle/expected/ contains only smoke.json.",
+      "evidence": [
+        "coordinator git -C worktree rev-parse HEAD",
+        "state/goal-state.json"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "VERDICT: coordinator MAY later implement P-STAGE1-INDEX-UNITS after documented Hackage FOD prefetch of happy-2.1.7, happy-lib-2.1.7, alex-3.5.4.0 matching matrix.json hashes. No new high finding vetoes that write. Do not mark Goal 0020 complete. Do not unblock Goal 0001. Do not write oracle/expected/0001/.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/proposal.md",
+        "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/matrix.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT: committed stage1 plan In-order list is complete through host ghc-bin-9.14. Unique requires-download-and-build packages are happy-lib-2.1.7, happy-2.1.7, alex-3.5.4.0, hpc-0.7.0.2. directory-ospath-streaming-0.3 is a cabal-install bootstrap unit, not GHC stage1.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/ci-job-85750584380-stage1-plan-full.txt"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 FACT: hashes for 2.1.7/3.5.4.0 are recorded as local host-bootstrap cabal cache, not Nix FOD. in_hackage_tarballs_nix is false. Proposal requires Hackage URL prefetch and stop on mismatch. hpc from the same cache previously matched the flake hash.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/matrix.json",
+        "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/proposal.md"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-IDX-HASH][medium] Treating host-cache hashes as already-verified Nix content is unsafe. Treating them as the next FOD requirement is fail-closed if prefetch uses hackage.haskell.org URLs and stops on mismatch.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/proposal.md:54-56"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT: three alex roles (3.5.4.2 cabal-317 tool, 3.5.4.0 stage1 index, 3.5.2.0 stage2 URL) and two happy roles (2.1.7 stage1, 2.1.5 stage2) are kept distinct. Proposal forbids collapsing them.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/proposal.md:29-40",
+        "tests/provenance/test_ci_solver_matrix.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 FACT: stage2 sets active-repositories: :none and lists Hackage units as packages: URLs. Empty 01-index does not hide those URLs. Q6 FACT: nix/native-ghc.nix still injects only hpc-0.7.0.2 and writes an empty 01-index; no happy-2.1.7 or alex-3.5.4.0 in nix/flake/Makefile.",
+      "evidence": [
+        "tests/provenance/fixtures/ghc-src/cabal.project.stage2.common",
+        "nix/native-ghc.nix"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q4/Q5 INFERENCE: injecting the remaining three stage1 index units can replace the empty index for those units (15:04 stopped on unknown happy after hpc injection). A hashed 01-index is not required for this closed set; F20-HPC-1b still forbids a careless synthetic index. Injecting stage2 2.1.5/3.5.2.0 into stage1 would be smaller and wrong.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T150456Z-0020-native-ghc-hpc-inject-happy-failure/nix-build.log",
+        "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/matrix.json closed_world_analysis"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q7 FACT: Goal 0001 remains blocked. oracle/expected/0001 absent. artifacts/native-ghc/manifest.json absent.",
+      "evidence": [
+        "state/goal-state.json",
+        "oracle/expected/smoke.json"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "packages: injection of hashed happy-2.1.7 + happy-lib-2.1.7 + alex-3.5.4.0 (hpc inject kept, empty 01-index kept) unblocks F20-HAPPY-1 without loosening.",
+      "falsifier": "Same recipe still emits Cabal-7107 on an unknown package, or requires --allow-newer/hide-installed/git.",
+      "outcome": "untested; this is the proposal falsifier"
+    },
+    {
+      "statement": "Host-cache tarball hashes already equal Hackage sdists.",
+      "falsifier": "nix-prefetch-url of the three Hackage URLs differs from matrix.json tarball_sha256.",
+      "outcome": "untested; next write must stop on mismatch"
+    },
+    {
+      "statement": "Injecting stage2 happy-2.1.5 / alex-3.5.2.0 into stage1 is an acceptable smaller substitute.",
+      "falsifier": "CI stage1 selected 2.1.7/3.5.4.0; tool versions can change generated parser/lexer code.",
+      "outcome": "contradicted as a CI-path bind; proposal forbids it"
+    }
+  ],
+  "files_changed": [],
+  "commands": [
+    {
+      "argv": ["git", "-C", "worktree", "rev-parse", "HEAD"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "ae6a0d49f9297d2e0b9f66bc323442c96fb2bf14",
+      "stderr_log": null
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/provenance/test_ci_solver_matrix.py",
+      "status": "passed",
+      "evidence": "Coordinator ran the suite before commit ae6a0d4; 6 tests OK."
+    },
+    {
+      "id": "nix build .#native-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden. Prior recorded failure 2026-08-20T150456Z unknown happy."
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "oracle/expected/ lists only smoke.json"
+    }
+  ],
+  "artifacts": [],
+  "resources": {
+    "wall_seconds": 643,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": 0,
+    "max_processes": 1,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only review in isolated worktree. No Nix/GHC compile, no oracle/expected/0001 write, no recipe edit. Reviewer fetched public Hackage package JSON only to check upload dates; coordinator did not repeat that fetch. children_active false."
+  },
+  "known_defects": [
+    "[high] F13: native GHC oracle binary not hash-bound; artifacts/native-ghc/manifest.json absent",
+    "[high] F20-HAPPY-1: unknown build:ghc:happy:exe.happy until P-STAGE1-INDEX-UNITS is implemented and re-measured",
+    "[high] F20-INDEX-NULL: cabal-index-state hashes still null; not waived",
+    "[high] F20-HPC-1 residual: empty 01-index; happy/alex still unbound in the recipe at ae6a0d4",
+    "[high] F20-HPC-1b: synthetic 01-index mtime footgun; proposal correctly avoids synthesizing an index",
+    "[medium] F20-IDX-HASH: 2.1.7/3.5.4.0 hashes are host-bootstrap cabal cache, not Nix FOD; next write must prefetch from Hackage URLs and stop on mismatch",
+    "[medium] F20-IDX-STAGE2MIX: injecting stage2 2.1.5/3.5.2.0 into stage1 would be smaller and wrong",
+    "[medium] F20-HPC-3 residual: full CI job log still not in tree",
+    "[low] F20-IDX-SEM: matrix.json semaphore-compat entries may have empty name/version fields",
+    "[question] F20-IDX-DIR: stage1 packages: alex may bind project directory-1.3.10.0"
+  ],
+  "uncertainty": [
+    "Whether Hackage FOD prefetch of the three URLs matches matrix.json host-cache hashes",
+    "Whether packages: injection of happy+happy-lib+alex unblocks F20-HAPPY-1 or the next unknown is another unit"
+  ],
+  "review_points": [
+    "[VERDICT][result] MAY implement P-STAGE1-INDEX-UNITS after Hackage FOD prefetch matching matrix.json; no new high veto",
+    "[Q1][result] Closed set complete vs committed In-order plan",
+    "[FINDING F20-IDX-HASH][medium] host-cache hashes are the next FOD requirement, not a verified FOD",
+    "[Q3][result] Three alex roles and two happy roles kept distinct",
+    "[Q4][result] Stage2 packages: replaces index (fact). Stage1 yes-if-closed-set-injected (inference). Injecting 2.1.5/3.5.2.0 is smaller and wrong.",
+    "[FINDING F20-IDX-STAGE2MIX][medium] Do not substitute stage2 pins for CI stage1 versions",
+    "[Q5][result] Hashed 01-index not required for this closed set (inference). Do not waive F20-INDEX-NULL or F20-HPC-1b.",
+    "[Q6][result] nix/flake/Makefile not implemented in ae6a0d4",
+    "[Q7][result] Goal 0001 blocked; oracle/expected/0001 absent",
+    "[FINDING F13][high] no artifacts/native-ghc bind",
+    "[FINDING F20-HAPPY-1][high] unknown happy until implemented"
+  ],
+  "children_active": false
+}
