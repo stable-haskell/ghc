@@ -186,8 +186,8 @@
     },
     {
       "path": "flake.nix",
-      "bytes": 3238,
-      "sha256": "050d75f755019390dcefcefcb411899ed365e59d9e778e287b4dbad72d1fd3fc"
+      "bytes": 3312,
+      "sha256": "da4f6fc3a797ef47bb9794912830adf201d9d2dbbca3ebc6b1193ddb74d077b2"
     },
     {
       "path": "goal-prompts/0000-repository-foundation-and-pins.goal",
@@ -471,8 +471,8 @@
     },
     {
       "path": "nix/native-ghc.nix",
-      "bytes": 3800,
-      "sha256": "f15001c48278813515fea4cd311de6d431fe604fa9996164d79d1a4ca5a49305"
+      "bytes": 4116,
+      "sha256": "00d6631afeaba4f35aad47492fc8a67a5ef3c1c87620c4a0ad6e90f86f787223"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -1676,8 +1676,8 @@
     },
     {
       "path": "tests/provenance/test_ci_bootstrap_path.py",
-      "bytes": 9407,
-      "sha256": "09f19e172554b7a3c9c91f7e2ff7e68d6c9284f10d6b8823d63a74d57711a97c"
+      "bytes": 9520,
+      "sha256": "c4fbb5c2a8ad94115ceab25b9e48400f6955fd8c27c1ac60f2116e988f01355b"
     },
     {
       "path": "tests/provenance/test_ci_solver_matrix.py",
@@ -1686,8 +1686,8 @@
     },
     {
       "path": "tests/provenance/test_ghc_boot_git_setup.py",
-      "bytes": 6865,
-      "sha256": "840c8f4b9eb6207637ae308c5e0e77805ffccfac4db75b7d1f4734abf206bf46"
+      "bytes": 6911,
+      "sha256": "2ced81f411429fa2e898d9453c0838cc2f7718095df751b94290d9b72408f480"
     },
     {
       "path": "tests/provenance/test_hpc_0702_stage1_inject.py",
@@ -1706,8 +1706,8 @@
     },
     {
       "path": "tests/provenance/test_native_ghc_recipe.py",
-      "bytes": 7710,
-      "sha256": "669b9d5e84955a5dc9f6ee17463d347136356836820a2c9b491a14bfb4d9281f"
+      "bytes": 8670,
+      "sha256": "f2df3eabad22df726ee037ab953b4aa145b43250f38e461c71886511e402d0d0"
     },
     {
       "path": "tests/provenance/test_patch_cabal_projects.py",

@@ -8,11 +8,14 @@
 # URL pins happy-2.1.5 / alex-3.5.2.0. Empty 01-index remains a Makefile
 # stamp only; it is not the package bind.
 # Do not hardcode Nix store paths. Do not patch the GHC Makefile.
+# GIT_COMMIT_ID is the ghc-boot Setup skip (P-GHCBOOT-GITENV): flake
+# ghc-src.rev only, not a handwritten pin and not a binary bind.
 {
   lib,
   stdenv,
   fetchurl,
   ghc-src,
+  ghcSrcRev,
   cabal-src,
   hsc2hs-src,
   hackage-security-src,
@@ -28,6 +31,8 @@
   ncurses,
   zlib,
 }:
+
+assert builtins.match "[0-9a-f]{40}" ghcSrcRev != null;
 
 let
   tarballs = import ./hackage-tarballs.nix { inherit fetchurl; };
@@ -48,6 +53,8 @@ stdenv.mkDerivation {
   pname = "ghc-jvm-native-oracle";
   version = "9.14";
   src = ghc-src;
+  # Setup.hs lookupEnv skip; corroboration only. Identity is src + FODs.
+  GIT_COMMIT_ID = ghcSrcRev;
 
   nativeBuildInputs = [
     bootstrapGhc
@@ -81,6 +88,7 @@ stdenv.mkDerivation {
     runHook preBuild
     export HOME="$TMPDIR"
     export CABAL_DIR="$TMPDIR/cabal-home"
+    export GIT_COMMIT_ID=${ghcSrcRev}
     mkdir -p "$CABAL_DIR" _build/cabal/bin _build/packages/hackage.haskell.org
     # CI cache-hit equivalent: cabal-install 3.17.0.1 at the Makefile CABAL path.
     cat > _build/cabal/bin/cabal <<EOF
@@ -113,7 +121,7 @@ stdenv.mkDerivation {
     cp ${cabalInstall317}/share/cabal-install-317/source.json $out/share/native-ghc/cabal-input.json
     cat > $out/share/native-ghc/source.json <<EOF
     {
-      "ghc_src_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "ghc_src_rev": "${ghcSrcRev}",
       "ghc_src_nar_hash": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
       "cabal_tool": "cabal-install-317",
       "cabal_src_rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",

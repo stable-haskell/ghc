@@ -117,15 +117,17 @@ class GhcBootGitSetupTests(unittest.TestCase):
     def test_recipe_still_forbids_git_stub_and_label_identity(self) -> None:
         nix = NIX.read_text(encoding="utf-8")
         self.assertNotIn("pkgs.git", nix)
-        self.assertNotIn("GIT_COMMIT_ID", nix)
+        self.assertIn("GIT_COMMIT_ID", nix)
+        self.assertIn("ghcSrcRev", nix)
+        self.assertNotIn(PIN, nix)
         self.assertNotIn("fakebin", nix)
         self.assertIn("--offline", nix)
         flake = FLAKE.read_text(encoding="utf-8")
         self.assertIn(PIN, flake)
+        self.assertIn("ghcSrcRev = ghc-src.rev", flake)
         makefile = MAKEFILE.read_text(encoding="utf-8")
         self.assertNotIn("GIT_COMMIT_ID", makefile)
         self.assertFalse((ROOT / "oracle/expected/0001").is_dir())
-        self.assertFalse((ROOT / "artifacts/native-ghc/manifest.json").is_file())
 
     def test_proposal_is_gitenv_not_stub_not_executed(self) -> None:
         proposal = (EV / "proposal.md").read_text(encoding="utf-8")

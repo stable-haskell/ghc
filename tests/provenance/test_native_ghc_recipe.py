@@ -111,10 +111,28 @@ class NativeGhcRecipeTests(unittest.TestCase):
         self.assertNotIn("pkgs.git", text)
         self.assertIn("without cabal update", text)
         self.assertNotRegex(text, r"(?m)^\s*cabal update\b")
-        self.assertNotIn("GIT_COMMIT_ID", text)
         self.assertNotIn("devx@", text)
         stage1 = STAGE1.read_text(encoding="utf-8")
         self.assertIn("--with-build-compiler=$(GHC0)", stage1)
+
+    def test_git_commit_id_is_flake_ghc_src_rev_not_a_literal(self) -> None:
+        """P-GHCBOOT-GITENV: Setup skip from ghc-src.rev, not a handwritten pin."""
+        text = NIX.read_text(encoding="utf-8")
+        flake = FLAKE.read_text(encoding="utf-8")
+        self.assertRegex(text, r"(?m)^  ghcSrcRev,$")
+        self.assertIn('builtins.match "[0-9a-f]{40}" ghcSrcRev', text)
+        self.assertIn("GIT_COMMIT_ID", text)
+        self.assertIn("${ghcSrcRev}", text)
+        self.assertNotIn(GHC_REV, text)
+        self.assertNotIn("pkgs.git", text)
+        self.assertNotIn("fakebin", text)
+        self.assertNotIn("builtins.getEnv", text)
+        self.assertEqual(flake.count("ghcSrcRev = ghc-src.rev"), 2)
+        block = native_ghc_call_block(flake)
+        self.assertIn("ghcSrcRev = ghc-src.rev", block)
+        cabal_nix = CABAL_NIX.read_text(encoding="utf-8")
+        self.assertNotIn("GIT_COMMIT_ID", cabal_nix)
+        self.assertNotIn("GIT_COMMIT_ID", MAKEFILE.read_text(encoding="utf-8"))
 
     def test_parent_3_16_cli_failure_is_still_the_falsifier(self) -> None:
         help_316 = FAIL_316.read_text(encoding="utf-8")
