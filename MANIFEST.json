@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 357,
+  "file_count": 364,
   "files": [
     {
       "path": ".envrc",
@@ -1358,6 +1358,41 @@
       "path": "oracle/0001/evidence/2026-08-20T175927Z-0020-native-ghc-artifact-review/task.json",
       "bytes": 2083,
       "sha256": "7b9f7d67091836dbf0696b0d2df75c3e90c52dc78d22c0595749b9ed6531ef74"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/README.md",
+      "bytes": 1110,
+      "sha256": "e55e921bb681bb7fbb6a7cd2fe7981f3ee36b794d85c907dfaa24ae3ae538e2d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/SHA256SUMS",
+      "bytes": 493,
+      "sha256": "15adc83b165b8e48ec69c1104c75d2c07705cd4f692103a61a30efa7d6901dcb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/comparison.json",
+      "bytes": 2701,
+      "sha256": "bb9c112441c499a2093583d991772d4780845b6576c7391f93a27fd87c09f667"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/measurements.json",
+      "bytes": 2394,
+      "sha256": "c3607d203e47dfd1aeab32eab5d840077f85bcb669206b660bce73acc79eb7e1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/nix-build.log",
+      "bytes": 270898,
+      "sha256": "7755188172dd44c7849692a29c1592a43ac2de92f24a69ecdd524f591af9f143"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/process-and-resources.json",
+      "bytes": 939,
+      "sha256": "5f67e54bffb1006e0bdca8f534ec1278b5cd444b8c8a49b6a6fb37dcd0db267d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/wrapper.log",
+      "bytes": 3976,
+      "sha256": "a56c0e7326d49e615e293b5361a5b7f534d54d5bd33ad4d6e3f678aef6c8d5c5"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

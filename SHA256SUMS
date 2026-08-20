@@ -269,6 +269,13 @@ bb9e1e8b5497d4b6b27e39ab22624955275b25a4fd7a11ebd07100bd8f20c858  oracle/0001/ev
 8beb5934409ecc4ebd7c55df1379e32c5e8f2f425a76d4cb78d77246eff153cc  oracle/0001/evidence/2026-08-20T175927Z-0020-native-ghc-artifact-review/SHA256SUMS
 19ba6916ba276330ed6ca2ce7322eae0c930086ae349a5b0d8d971cc95c9cd95  oracle/0001/evidence/2026-08-20T175927Z-0020-native-ghc-artifact-review/report.json
 7b9f7d67091836dbf0696b0d2df75c3e90c52dc78d22c0595749b9ed6531ef74  oracle/0001/evidence/2026-08-20T175927Z-0020-native-ghc-artifact-review/task.json
+e55e921bb681bb7fbb6a7cd2fe7981f3ee36b794d85c907dfaa24ae3ae538e2d  oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/README.md
+15adc83b165b8e48ec69c1104c75d2c07705cd4f692103a61a30efa7d6901dcb  oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/SHA256SUMS
+bb9c112441c499a2093583d991772d4780845b6576c7391f93a27fd87c09f667  oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/comparison.json
+c3607d203e47dfd1aeab32eab5d840077f85bcb669206b660bce73acc79eb7e1  oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/measurements.json
+7755188172dd44c7849692a29c1592a43ac2de92f24a69ecdd524f591af9f143  oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/nix-build.log
+5f67e54bffb1006e0bdca8f534ec1278b5cd444b8c8a49b6a6fb37dcd0db267d  oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/process-and-resources.json
+a56c0e7326d49e615e293b5361a5b7f534d54d5bd33ad4d6e3f678aef6c8d5c5  oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/wrapper.log
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs

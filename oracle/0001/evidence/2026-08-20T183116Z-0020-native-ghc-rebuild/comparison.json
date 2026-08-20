@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "baseline_commit": "995f9f99619bad0eda5b7b0fc498371ce5c4e1fa",
+  "rebuild_head": "91601821356c597f05ac0ae1368f34bf0add802f",
+  "argv": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "--rebuild",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--offline"
+  ],
+  "nix_error": "derivation '/nix/store/zj7chm3v062qinhl3k6zm4arvff4a6l5-ghc-jvm-native-oracle-9.14.drv' may not be deterministic: output \"/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14\" differs",
+  "same_derivation": true,
+  "nix_derivation": "/nix/store/zj7chm3v062qinhl3k6zm4arvff4a6l5-ghc-jvm-native-oracle-9.14.drv",
+  "drv_nix_store_query_hash": "sha256:1q2h65y9wzibrwjph0rl1cm5fyzx7fv89ja5v6ivm22gxsmn0paq",
+  "original": {
+    "output_path": "/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14",
+    "nix_output_hash": "sha256:0g50yx0xhr4idm95qdd4zjx2gjsh5yhvkwq6xqy2m870a197dyqm",
+    "nix_hash_path": "sha256-Fft2UlDgoCo87gbzuaEvUMsnuvykNVxSbZFk2EH3oDw=",
+    "binary_path": "/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "binary_bytes": 170698208,
+    "binary_sha256": "7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af",
+    "runtime_closure_fingerprint": "47dd173153f35f6c1191bdb60ac08699ce28043745584f27f89a012c4002c99d",
+    "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
+    "project_git_commit_id": "GIT_COMMIT_ID"
+  },
+  "rebuild": {
+    "output_path": "/nix/store/vpsl64q976hs7qbjzfqr7kg5sq3c65s0-ghc-jvm-native-oracle-9.14",
+    "nix_output_hash": null,
+    "nix_store_valid": false,
+    "nix_hash_path": "sha256-SNu/QfGdIf0a93MYHF4uC8AJF8sAjSjNiq+hAkr/EmU=",
+    "binary_path": "/nix/store/vpsl64q976hs7qbjzfqr7kg5sq3c65s0-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "binary_bytes": 170699504,
+    "binary_sha256": "6487a8b282b06689b57eff27a939bf0e7049f35056b86addd5712155c5c615d1",
+    "runtime_closure_fingerprint": null,
+    "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
+    "project_git_commit_id": "GIT_COMMIT_ID"
+  },
+  "file_compare": {
+    "file_count_each": 2555,
+    "only_original": 0,
+    "only_rebuild": 0,
+    "changed": 2244,
+    "changed_by_suffix": {
+      ".hi": 2215,
+      ".a": 15,
+      ".o": 13,
+      "ghc": 1
+    },
+    "identical_settings": true,
+    "identical_source_json": true
+  },
+  "behavior": {
+    "version_matches": true,
+    "project_git_commit_id_matches": true,
+    "project_git_commit_id_is_placeholder": true
+  },
+  "ac6_second_build_reproduces": false
+}
