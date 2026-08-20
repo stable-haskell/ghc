@@ -1,0 +1,299 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-review-50",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "5cc7aa8f7df8136ed9cc4c9cb4cdddba4d6e36b6",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "50-commit gate review of master 5cc7aa8: isolation valid, no review-* tag, review_status would require stop. Coordinator MAY annotate review-50 on this snapshot. Goal 0020 remains incomplete (F13, no artifacts/native-ghc, empty index, unknown happy). Goal 0001 stays blocked. No snapshot-unsafe critical/high (secrets, oracle/expected/0001, pin substitution, network on recorded --offline builds). Compiler feature work stays stopped until a reviewed happy/alex/offline-solver plan.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation: worktree and master HEAD are 5cc7aa8f7df8136ed9cc4c9cb4cdddba4d6e36b6; git rev-list --count HEAD is 50; git tag -l review-* is empty. scripts/review_status.py with no review-* tag and n=50 exits REVIEW REQUIRED.",
+      "evidence": [
+        ".git/refs/heads/master",
+        "scripts/review_status.py:16-29",
+        "coordinator git rev-parse HEAD and git rev-list --count HEAD"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "VERDICT: coordinator MAY place annotated git tag review-50 on 5cc7aa8 to close the 50-commit counter. Feature work on the Goal 0020 compiler remains stopped. Do not mark Goal 0020 complete. Do not unblock Goal 0001. Do not write oracle/expected/0001/. Do not start a native GHC compile.",
+      "evidence": [
+        "AGENTS.md:5,121 every 50 commits stop for review",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:219 remaining uncertainty 50-commit review due"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "state/goal-state.json active_goal 0020; Goal 0000 complete at 244aa76802020e7fbbd512f602fc2c9eb187a93d; Goal 0001 blocked depends_on 0000 and 0020; Goal 0020 active completion_commit null.",
+      "evidence": [
+        "state/goal-state.json:3-32"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "ghc-src pin is github:stable-haskell/ghc rev 2c2ebfa8a18a017f023d3681efc98e6731281abd narHash sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI= in sources/manifest.json, flake.nix, and flake.lock. cabal-src 01d053ac98e93b24f2f93234f0dbf185c63f1a88 narHash sha256-7Xz2Cfwn/VPacFSK/blFela2lbfo+QN7luR51l6RLL0=. LICENSE Apache-2.0; GHC/Cabal/hpc BSD-3-Clause recorded.",
+      "evidence": [
+        "sources/manifest.json:9-33",
+        "flake.lock",
+        "flake.nix:7-14",
+        "docs/adr/0007-stable-haskell-ghc-9.14-origin.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "cabal-index-state version 2025-10-26T19:17:08Z still has nar_hash null and sha256 null. Schema allows null. verify_sources --require-hashes only checks flake-input narHashes.",
+      "evidence": [
+        "sources/manifest.json:100-113",
+        "schemas/source-manifest.schema.json:83-94",
+        "scripts/verify_sources.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "oracle/expected/ contains only smoke.json. oracle/expected/0001 is absent. artifacts/native-ghc/manifest.json is absent. artifacts/cabal-install-317/manifest.json exists (tool bind, not GHC).",
+      "evidence": [
+        "oracle/expected/smoke.json",
+        "artifacts/cabal-install-317/manifest.json",
+        "tests/foundation/test_0001_contract.py:156-161"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Goal 0001 acceptance criteria still include cyclic key↔value and chained ephemeron language and Do not waive a failed criterion. WeakKeyDeadCycle.hs uses deRefWeak/mkWeak. No timing_dependent_programs.",
+      "evidence": [
+        "goals/0001-architecture-falsification-spikes.md:93-107",
+        "oracle/0001/src/WeakKeyDeadCycle.hs",
+        "tests/foundation/test_goal_graph.py:31-35"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "native-ghc.nix wraps cabal --offline, writes an empty 01-index stamp, uses USE_SYSTEM_CABAL=1 and flake cabal-install-317, injects hashed hpc-0.7.0.2 via patch-cabal-projects.py, has no pkgs.git, no GIT_COMMIT_ID, no hardcoded /nix/store paths, no --allow-newer, no hide-installed. Makefile native-ghc-nix adds --offline; native-ghc-prefetch does not (FOD).",
+      "evidence": [
+        "nix/native-ghc.nix",
+        "nix/patch-cabal-projects.py:109-126",
+        "Makefile:49-53"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Latest supervised offline compiler build at HEAD 9afa386: nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline --out-link .cache/native-ghc. Exit 1, network disabled, drv inhsffjjj4vajg8x93iy3f9l7b2h49cz, log sha256 d5786a081d9224c178f8ce7e0db5cf1eb3f66c0e4a394b834cb26e7a9f9a965c independently recomputed. Stage1 Cabal-7107 unknown package: build:ghc:happy:exe.happy. Empty index warning. Prior installed-hpc vs directory conflict strings absent. leftover_processes false. second_compiler_build false.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T150456Z-0020-native-ghc-hpc-inject-happy-failure/nix-build.log:79-105",
+        "oracle/0001/evidence/2026-08-20T150456Z-0020-native-ghc-hpc-inject-happy-failure/measurements.json"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "packages: hpc-0.7.0.2 injection unblocked the 14:12 installed-hpc-0.7.0.0 vs directory-1.3.10.0 Cabal-7107. The 15:04 log does not print a host hpc-0.7.0.2 plan line. Completing stage1 with only hpc injected is falsified.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T150456Z-0020-native-ghc-hpc-inject-happy-failure/measurements.json",
+        "oracle/0001/evidence/2026-08-20T141229Z-0020-native-ghc-cabal317-stage1-failure/nix-build.log"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "cabal-install 3.17.0.1 offline tool bind exists: binary sha256 874c094db690e4ffac8d70af992f9ede8fc07d0b4b2aa217a46065ddb641a28e, network disabled, accepts --with-build-compiler. P-ALEX-TOOL skipped exe:alex and exe:hsc2hs. This is not a native GHC oracle bind.",
+      "evidence": [
+        "artifacts/cabal-install-317/manifest.json",
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/README.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "F13 host bootstrap binary reports Project Git commit id GIT_COMMIT_ID and is not a committed bind. smoke.json copies ghc_rev from the pin. native-ghc.nix no longer sets GIT_COMMIT_ID.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/measurements.json:40-55",
+        "oracle/expected/smoke.json",
+        "nix/native-ghc.nix"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "No JVM/JSTG/RTS implementation tree. ADRs 0001-0007 present. No packed guest heap. Java stack not used. All 50 commits authored Moritz Angermann <moritz@zw3rk.com>. No Co-authored-by. agent_env.py strips credential patterns. leases.json leases []. .gitignore *.log with !oracle/**/evidence/**/*.log.",
+      "evidence": [
+        "docs/adr/",
+        "scripts/agent_env.py:10-35",
+        "state/leases.json",
+        ".gitignore:23-24"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Recorded heavy jobs were one at a time, under 4h wall, no-output stall false. Peak RSS sampled ~100MiB on last two native-ghc failures; cabal-317 success peak_rss_bytes null. Cleanup pgrep no matching processes.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T141229Z-0020-native-ghc-cabal317-stage1-failure/process-and-resources.json",
+        "oracle/0001/evidence/2026-08-20T150456Z-0020-native-ghc-hpc-inject-happy-failure/process-and-resources.json"
+      ]
+    },
+    {
+      "kind": "decision-needed",
+      "text": "Next Goal 0020 write must choose an explicit hashed bind for happy (and likely alex): CI versions happy-2.1.7/alex-3.5.4.0 versus already-pinned stage2 URLs happy-2.1.5/alex-3.5.2.0, or a hashed 01-index with mtimes <= 2025-10-26T19:17:08Z plus every solver sdist. Do not add --allow-newer, hide-installed, pkgs.git, GIT_COMMIT_ID labeling, synthetic index with wrong mtimes, or a second compiler build before that reviewed plan.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T150456Z-0020-native-ghc-hpc-inject-happy-failure/measurements.json",
+        "nix/hackage-tarballs.nix:10-12,50-56"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "git rev-list --count HEAD is 50 and there is no review-* tag, so review_status.py exits REVIEW REQUIRED.",
+      "falsifier": "git rev-list --count HEAD != 50 or git tag -l review-* prints a tag or HEAD != 5cc7aa8.",
+      "outcome": "confirmed by coordinator process-exec: count 50, no review-* tag, HEAD 5cc7aa8"
+    },
+    {
+      "statement": "Goal 0020 acceptance criteria are met at 5cc7aa8.",
+      "falsifier": "artifacts/native-ghc/manifest.json with matching binary sha256, recorded network-disabled compiler derivation, second hash reproduction.",
+      "outcome": "contradicted: manifest absent; latest compiler build failed on unknown happy"
+    },
+    {
+      "statement": "Goal 0001 may be marked ready or active.",
+      "falsifier": "Goal 0020 complete with unchanged 0001 criteria.",
+      "outcome": "contradicted: 0020 incomplete; 0001 blocked"
+    },
+    {
+      "statement": "This snapshot is unsafe to tag because of secrets, oracle/expected/0001 capture, pin/license substitution, or network use during recorded offline compiler builds.",
+      "falsifier": "Show a secret, oracle/expected/0001/, ghc-src rev/narHash drift, or a recorded native-ghc/cabal-317 build without --offline.",
+      "outcome": "contradicted by tree inspection; recorded compiler argv includes --offline"
+    },
+    {
+      "statement": "Injecting only hashed hpc-0.7.0.2 as a stage1 packages: path completes stage1 under the empty 01-index stamp.",
+      "falsifier": "Same recipe still fails stage1 (observed: unknown happy).",
+      "outcome": "contradicted by 15:04 log"
+    },
+    {
+      "statement": "The 15:04 missing installed-hpc conflict means the hpc packages: injection unblocked that Cabal-7107.",
+      "falsifier": "Show the 15:04 log still contains host:installed:hpc-0.7.0.0 vs directory-1.3.10.0.",
+      "outcome": "supported as inference; log lacks those strings and lacks a printed hpc-0.7.0.2 plan line"
+    }
+  ],
+  "files_changed": [],
+  "commands": [
+    {
+      "argv": ["git", "rev-parse", "HEAD"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "5cc7aa8f7df8136ed9cc4c9cb4cdddba4d6e36b6",
+      "stderr_log": null
+    },
+    {
+      "argv": ["git", "rev-list", "--count", "HEAD"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "50",
+      "stderr_log": null
+    },
+    {
+      "argv": ["git", "tag", "-l", "review-*"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "",
+      "stderr_log": null
+    }
+  ],
+  "tests": [
+    {
+      "id": "make-check",
+      "status": "not-run",
+      "evidence": "Reviewer had no process-exec. Coordinator reran foundation/provenance tests and make check after the review (see README)."
+    },
+    {
+      "id": "make-review-status",
+      "status": "failed",
+      "evidence": "At 5cc7aa8 before the tag: last review tag none; commits in repository 50; REVIEW REQUIRED: stop feature work"
+    },
+    {
+      "id": "tests.provenance.test_native_ghc_provenance",
+      "status": "passed",
+      "evidence": "Coordinator rerun: missing manifest fails closed; placeholder alone is not a bind"
+    },
+    {
+      "id": "tests.provenance.test_hpc_inject_happy_residual",
+      "status": "passed",
+      "evidence": "Coordinator rerun; log sha256 d5786a081d9224c178f8ce7e0db5cf1eb3f66c0e4a394b834cb26e7a9f9a965c recomputed"
+    },
+    {
+      "id": "tests.foundation.test_0001_contract",
+      "status": "passed",
+      "evidence": "Coordinator rerun: expected/0001 absent; WeakKeyDeadCycle uses deRefWeak; sources/manifest.json digest 9183379479166a5cecadd4be13f4828fc87a89535657e9f8db3d58534022b549"
+    },
+    {
+      "id": "tests.foundation.test_goal_graph",
+      "status": "passed",
+      "evidence": "Coordinator rerun: 0020 active, 0001 blocked on 0000+0020, criteria phrases present"
+    },
+    {
+      "id": "nix-build-native-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden this review. Prior recorded failure 2026-08-20T150456Z unknown happy."
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "oracle/expected/ lists only smoke.json"
+    }
+  ],
+  "artifacts": [],
+  "resources": {
+    "wall_seconds": 536,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": 0,
+    "max_processes": 1,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only adversarial review in isolated worktree subagent-01a01fba-f311-7380-b930-7b3a10c9b002 at 5cc7aa8. No writes, no fetches, no nix build, no oracle/expected/0001, no goal/ADR/flake/Makefile/state edits by the reviewer. children_active false. Coordinator independently recomputed happy-failure log SHA-256 and reran unit tests."
+  },
+  "known_defects": [
+    "[high] F13: native GHC oracle binary not hash-bound; host binary reports GIT_COMMIT_ID; artifacts/native-ghc/manifest.json absent",
+    "[high] F20-HAPPY-1: stage1 Cabal-7107 unknown package: build:ghc:happy:exe.happy after hpc packages: injection (log sha256 d5786a081d9224c178f8ce7e0db5cf1eb3f66c0e4a394b834cb26e7a9f9a965c)",
+    "[high] F20-HPC-1 residual: empty 01-index stamp is not a Hackage bind; solver cannot see happy/alex; CI happy-2.1.7/alex-3.5.4.0 vs stage2 pins happy-2.1.5/alex-3.5.2.0 unbound",
+    "[high] F20-INDEX-NULL: sources/manifest.json cabal-index-state nar_hash and sha256 still null",
+    "[high] Goal 0020 incomplete: no compiler binary SHA-256, no second reproducing build, make native-ghc-provenance verify fail-closed",
+    "[medium] F20-7: verify_native_ghc_provenance.py placeholder_is_sole_bind skipped when other hash fields are filled",
+    "[medium] R50-HOSTBOOT: scripts/build_native_ghc.sh / make native-ghc still live-network host bootstrap",
+    "[medium] R50-COMPREC: Goal 0020 Exact commands/results still quotes f950df4 while remaining uncertainty quotes 9afa386",
+    "[medium] R50-LIC: hashed Hackage/bootstrap tarballs mostly lack per-package licenses in sources/manifest.json",
+    "[medium] F20-317-VERIFY-1: cabal-317 verify does not re-check flake.lock/live drv src",
+    "[medium] R50-SANDBOX: Darwin nix sandbox=false residual; recorded control is --offline",
+    "[medium] F20-HPC-3 residual: full CI job 85750584380 log not committed (excerpt only)",
+    "[low] F20-317-ALEXLEX: Lexer.hs from nixpkgs alex 3.5.4.2 not plan alex-3.5.3.0",
+    "[low] R50-RSS: cabal-317 success peak_rss_bytes null",
+    "[low] R50-SRCJSON: native-ghc.nix installPhase hardcodes ghc_src_rev string (currently matches pin)",
+    "[question] F20-HPC-5: do not hide GHC 9.8.4 bindist bin/hpc as a Cabal-7107 fix"
+  ],
+  "uncertainty": [
+    "Host nix show-config sandbox=false not re-measured in this pass",
+    "Whether injecting hashed happy-2.1.7 (CI) vs happy-2.1.5 (stage2 pin) unblocks stage1, and whether alex is the next unknown package",
+    "Whether a hashed 01-index with correct mtimes would select CI versions without packages: injection of tools"
+  ],
+  "review_points": [
+    "[R50-ISO-1][result] HEAD 5cc7aa8, 50 commits, no review-* tag, isolation valid",
+    "[R50-GATE-1][result] review_status.py would exit REVIEW REQUIRED; annotated review-50 on 5cc7aa8 MAY be placed to close the counter",
+    "[R50-UNSAFE-1][result] no critical/high snapshot-unsafety (secrets, oracle/expected/0001, pin substitution, network on recorded --offline builds)",
+    "[R50-0020-1][result] Goal 0020 not complete; Goal 0001 not unblocked",
+    "[F13][high] GIT_COMMIT_ID is not identity; no artifacts/native-ghc bind",
+    "[F20-HAPPY-1][high] unknown build:ghc:happy:exe.happy after hpc inject; empty index remains",
+    "[F20-HPC-1][high] empty 01-index / happy-alex offline solver unbound; CI vs stage2 versions decision-needed",
+    "[F20-INDEX-NULL][high] cabal-index-state hashes null",
+    "[F20-7][medium] provenance verifier placeholder bypass if other hashes filled",
+    "[R50-HOSTBOOT][medium] live make native-ghc path still present",
+    "[R50-COMPREC][medium] Goal 0020 Exact commands/results stale vs remaining uncertainty",
+    "[R50-LIC][medium] hashed tarballs missing per-package licenses in sources/manifest.json",
+    "[F20-1][remediated] SRP rewriter now line-parses same-line subdir and fail-closes leftover git; 15:04 failure is happy not Cabal-6666",
+    "[F20-5][remediated] GIT_COMMIT_ID absent from nix/*.nix",
+    "[F20-6][partial] Makefile native-ghc-nix has --offline; Darwin sandbox=false residual",
+    "REVIEW-CHECKLIST Compiler/IR Bytecode/JVM Stack JMM Reachability FFI: N/A no implementation in this 50-commit window",
+    "Protected: Goal 0001 criteria, oracle/0001/src, oracle/expected, ghc-src rev/narHash unchanged",
+    "Do not start a second compiler build until a reviewed happy/alex/offline-solver plan"
+  ],
+  "children_active": false
+}

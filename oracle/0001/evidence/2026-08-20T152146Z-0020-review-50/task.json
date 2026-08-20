@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-review-50",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "5cc7aa8f7df8136ed9cc4c9cb4cdddba4d6e36b6",
+  "branch": "agent/grok/0020-review-50",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a01fba-f311-7380-b930-7b3a10c9b002",
+  "objective": "Mandatory 50-commit architecture/correctness/security/resource review of the complete tree at HEAD 5cc7aa8. Inspect Goal 0020 provenance, source/license pins, Nix network isolation, tests/oracle protections, process/resource evidence, and commit-count bookkeeping. Do not patch, compile native GHC, write expected/0001, unblock Goal 0001, or push.",
+  "required_reading": [
+    "AGENTS.md",
+    "docs/operations/REVIEW-CHECKLIST.md",
+    "docs/operations/RESOURCE-BUDGETS.md",
+    "docs/operations/SECURITY-AND-SUPPLY-CHAIN.md",
+    "docs/architecture/INVARIANTS.md",
+    "docs/testing/ORACLE-POLICY.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "goals/0001-architecture-falsification-spikes.md",
+    "state/goal-state.json",
+    "sources/manifest.json",
+    "flake.lock",
+    "nix/native-ghc.nix",
+    "scripts/review_status.py",
+    "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal"
+  ],
+  "allow_paths": [
+    ".agent-runs/0020-review-50/"
+  ],
+  "deny_paths": [
+    "goals/",
+    "oracle/expected/",
+    "flake.nix",
+    "flake.lock",
+    "nix/",
+    "state/goal-state.json",
+    "AGENTS.md"
+  ],
+  "immutable_interfaces": [
+    "goals/0001-architecture-falsification-spikes.md acceptance criteria",
+    "oracle/expected/",
+    "sources/manifest.json ghc-src rev and narHash"
+  ],
+  "non_goals": [
+    "Do not patch.",
+    "Do not start native GHC.",
+    "Do not write oracle/expected/0001/.",
+    "Do not spawn agents.",
+    "Do not mark Goal 0020 complete.",
+    "Do not unblock Goal 0001.",
+    "Do not waive high findings."
+  ],
+  "acceptance_criteria": [
+    "Structured report covering commit-count bookkeeping, pins/licenses, Nix isolation, oracle protections, process/resource evidence, and cumulative Goal 0020 provenance.",
+    "Fact vs inference labeled.",
+    "Critical/high findings not waived.",
+    "Verdict on placing review-50 on 5cc7aa8.",
+    "children_active false."
+  ],
+  "required_tests": [
+    "Do not run nix build .#native-ghc.",
+    "Confirm HEAD is 5cc7aa8f7df8136ed9cc4c9cb4cdddba4d6e36b6 and commit count is 50 with no review-* tag."
+  ],
+  "resource_budget": {
+    "wall_seconds": 3600,
+    "no_output_seconds": 600,
+    "max_processes": 8,
+    "max_log_bytes": 10485760,
+    "max_worktree_bytes": 1073741824,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "Any edit of deny_paths",
+    "Recursive agent spawn",
+    "Any Nix/GHC compile"
+  ],
+  "expected_commits": 0,
+  "report_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-20T152146Z-0020-review-50/report.json"
+}
