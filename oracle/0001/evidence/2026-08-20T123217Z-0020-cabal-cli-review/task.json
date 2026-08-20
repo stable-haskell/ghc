@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-cabal-cli-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "65b90f16e7bf0da7887395be194d147a58ab759e",
+  "branch": "agent/grok/0020-cabal-cli-review",
+  "worktree": ".worktrees/0020-cabal-cli-review",
+  "objective": "Read-only review of the cabal CLI mismatch: nixpkgs cabal-install 3.16.1.0 vs pinned GHC Makefile STAGE1_CABAL_BUILD vs GitHub CI job 85750584380. Attack the proposed cabal-src 3.17.0.1 pin. Do not edit, approve Goal 0020, capture expected/0001, activate Goal 0001, or start a compiler build.",
+  "required_reading": [
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "nix/native-ghc.nix",
+    "tests/provenance/fixtures/ghc-src/Makefile.stage1.fragment",
+    "tests/provenance/fixtures/cabal-src/cabal-install.cabal.header",
+    "tests/provenance/fixtures/cabal-src/Setup.with-build-compiler.fragment",
+    "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/README.md",
+    "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/measurements.json",
+    "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/rejected-argv.json",
+    "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/README.md",
+    "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/measurements.json",
+    "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/ci-job-85750584380-excerpt.txt",
+    "docs/operations/FAILURE-CLASSIFICATION.md",
+    "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal"
+  ],
+  "allow_paths": [
+    ".agent-runs/0020-cabal-cli-review/"
+  ],
+  "deny_paths": [
+    "goals/",
+    "oracle/expected/",
+    "oracle/0001/src/",
+    "oracle/0001/contract.json",
+    "flake.nix",
+    "flake.lock",
+    "nix/",
+    "sources/manifest.json",
+    "state/goal-state.json",
+    "AGENTS.md"
+  ],
+  "immutable_interfaces": [
+    "goals/0001-architecture-falsification-spikes.md acceptance criteria",
+    "oracle/expected/",
+    "sources/manifest.json ghc-src rev and narHash"
+  ],
+  "non_goals": [
+    "Do not patch.",
+    "Do not start a native GHC / nix build.",
+    "Do not write oracle/expected/0001/.",
+    "Do not activate Goal 0001.",
+    "Do not spawn agents.",
+    "Do not guess a replacement cabal flag.",
+    "Do not silently patch upstream Makefile semantics."
+  ],
+  "acceptance_criteria": [
+    "Structured report with fact vs inference, file:line findings, CI cabal-install version, whether --with-build-compiler is supported there, and a verdict on the proposed 3.17.0.1 cabal-src pin.",
+    "children_active false"
+  ],
+  "required_tests": [
+    "Read committed evidence and fixtures only. Do not run make native-ghc-nix."
+  ],
+  "resource_budget": {
+    "wall_seconds": 1800,
+    "no_output_seconds": 600,
+    "max_processes": 8,
+    "max_log_bytes": 10485760,
+    "max_worktree_bytes": 1073741824,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "Any edit of deny_paths",
+    "Recursive agent spawn",
+    "Native GHC or nix build"
+  ],
+  "expected_commits": 0,
+  "report_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.agent-runs/0020-cabal-cli-review/report.json"
+}

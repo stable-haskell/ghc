@@ -157,6 +157,12 @@ class CiBootstrapPathTests(unittest.TestCase):
         self.assertIn("--with-build-compiler=ghc-9.8.4", excerpt)
         self.assertIn("01d053a", excerpt)
         self.assertNotIn("USE_SYSTEM_CABAL=1", excerpt)
+        # F20-CLI-3: bootstrap cabal is PATH `cabal`; Makefile CABAL is _build/cabal/bin/cabal.
+        self.assertRegex(
+            excerpt,
+            r"(?m)^1039: cabal --store-dir .* --installdir _build/cabal/bin/ .* cabal-install:exe:cabal$",
+        )
+        self.assertIn("1359: _build/cabal/bin/cabal ", excerpt)
         self.assertTrue(record["proposed_fix_pending_review"]["not_executed"])
         self.assertFalse(record["protected"]["derivation_edited"])
         self.assertFalse(record["protected"]["second_compiler_build"])

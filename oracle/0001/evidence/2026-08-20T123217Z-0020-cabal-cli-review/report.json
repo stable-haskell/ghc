@@ -1,0 +1,241 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-cabal-cli-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "65b90f16e7bf0da7887395be194d147a58ab759e",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "Read-only adversarial review of proposed_fix_pending_review at HEAD 65b90f16. Goal 0020 stays active and incomplete. Goal 0001 stays blocked. oracle/expected/0001/ is absent. No nix/make compiler build. children_active is false. FACT: CI job 85750584380 (cache miss, make QUIET=1 DYNAMIC=0) built cabal-install-3.17.0.1 (exe:cabal) and used _build/cabal/bin/cabal as Makefile CABAL; that binary accepted --with-build-compiler=ghc-9.8.4 (excerpt 1359/1387-1410/4670). FACT: nixpkgs cabal-install 3.16.1.0 is not CI USE_SYSTEM_CABAL/cache-hit cabal; it rejects the flag (nix-build.log:81-83). The proposed Makefile CABAL identity (3.17.0.1 from flake-locked cabal-src 01d053ac at _build/cabal/bin/cabal, keep --with-build-compiler, do not patch STAGE1_CABAL_BUILD) is supported and is not a guessed replacement flag. The proposed acquisition (CABAL0=nixpkgs 3.16.1.0 installing 3.17.0.1 offline after SRP rewrite) is not evidenced; CI bootstrap was PATH cabal from floating devx@latest plus cabal update. That install, the cabal-install Hackage closure, and any compiler rebuild must remain untested until a narrowed recipe plus tests are committed.",
+  "observations": [
+    {
+      "kind": "decision-needed",
+      "text": "This reviewer does not complete Goal 0020, activate Goal 0001, write oracle/expected/0001/, edit nix/native-ghc.nix, drop --with-build-compiler, add git, or start a compiler/Nix build. The governor may adopt the evidenced CABAL identity constraint. The governor must not treat the CABAL0=nixpkgs-3.16 acquisition as proven. Next permitted work is a committed narrowed stage0 experiment (recipe + failing-first tests), not nix build .#native-ghc.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:68-72,154-155,219",
+        "docs/operations/FAILURE-CLASSIFICATION.md:19-20",
+        "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/measurements.json:89-93",
+        "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal:1-18"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Worktree HEAD is 65b90f16e7bf0da7887395be194d147a58ab759e (agent/grok/0020-cabal-cli-review). Goal 0020 is active. Goal 0001 is blocked on 0000 and 0020. artifacts/native-ghc/ is absent. oracle/expected/ contains only smoke.json (no 0001/). No child agents. No nix build .#native-ghc / make native-ghc / make native-ghc-nix in this review.",
+      "evidence": [
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/.git/worktrees/0020-cabal-cli-review/HEAD",
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/.git/refs/heads/agent/grok/0020-cabal-cli-review",
+        "state/goal-state.json:3,19-25",
+        "oracle/expected/smoke.json present; oracle/expected/0001 absent"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1: CI job 85750584380 built cabal-install 3.17.0.1 (exe:cabal) via stage0 `cabal … install --installdir _build/cabal/bin/ --project-file cabal.project.stage0 --with-compiler ghc-9.8.4 cabal-install:exe:cabal`, sdist cabal-install-3.17.0.1.tar.gz. Makefile CABAL for stage1 was `_build/cabal/bin/cabal`, not the bootstrap `cabal` that ran the install. Job was a cache miss; make QUIET=1 DYNAMIC=0 without USE_SYSTEM_CABAL. Cabal git checkout in the same job: HEAD 01d053a matching flake-locked cabal-src 01d053ac98e93b24f2f93234f0dbf185c63f1a88. Pinned cabal-install.cabal Version: 3.17.0.1.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/ci-job-85750584380-excerpt.txt:1-15",
+        "tests/provenance/fixtures/cabal-src/cabal-install.cabal.header:5-6",
+        "flake.lock:3-17 cabal-src rev 01d053ac98e93b24f2f93234f0dbf185c63f1a88 narHash sha256-7Xz2Cfwn/VPacFSK/blFela2lbfo+QN7luR51l6RLL0=",
+        "tests/provenance/fixtures/ghc-src/Makefile.stage1.fragment:3 CABAL ?= $(BUILD_DIR)/cabal/bin/cabal"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2: That `_build/cabal/bin/cabal` accepted --with-build-compiler. Excerpt line 1359 passes --with-compiler=ghc-9.8.4 and --with-build-compiler=ghc-9.8.4 together. Subsequent lines: `- build compiler ghc-9.8.4`, `- host compiler ghc-9.8.4`, `Build profile: -w ghc-9.8.4 -W ghc-9.8.4 -O1`. stage1.executables 11m 4s OK. Contrast: nixpkgs 3.16.1.0 fails immediately with unrecognized 'build' option.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/ci-job-85750584380-excerpt.txt:16-21",
+        "tests/provenance/fixtures/cabal-src/Setup.with-build-compiler.fragment:3-8 option names with-build-compiler, with-build-hc at Setup.hs:1051",
+        "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/nix-build.log:81-83",
+        "tests/provenance/fixtures/ghc-src/Makefile.stage1.fragment:45-49 STAGE1_CABAL_BUILD always --with-compiler=$(GHC0) --with-build-compiler=$(GHC0)"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3: nixpkgs cabal-install 3.16.1.0 is not equivalent to CI USE_SYSTEM_CABAL / cache-hit cabal. CI caches `_build/cabal/bin` keyed on hashFiles('cabal.project.stage0') as 'Cache stage0 cabal binary'; cache-hit appends USE_SYSTEM_CABAL=1. USE_SYSTEM_CABAL only skips Makefile stable-cabal; it does not drop STAGE1_CABAL_BUILD flags. This job was cache miss. The failed Nix recipe wrapped nixpkgs 3.16.1.0 at _build/cabal/bin/cabal with USE_SYSTEM_CABAL=1; cabal build --help has --with-compiler only; unrecognized --with-build-compiler. drv references cabal-install-3.16.1.0.drv.",
+      "evidence": [
+        "tests/provenance/fixtures/ghc-src/.github/workflows/ci.yml:11,59-64,82-84",
+        "tests/provenance/fixtures/ghc-src/Makefile.stable-cabal.fragment:4-10",
+        "tests/provenance/fixtures/ghc-src/Makefile.stage1.fragment:45-49",
+        "nix/native-ghc.nix:77-94",
+        "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/cabal-3.16.1.0-with-build-compiler.txt:2-9",
+        "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/drv-inputs.json:77-78"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 identity half: proposed Makefile CABAL = cabal-install 3.17.0.1 from flake-locked cabal-src 01d053ac at _build/cabal/bin/cabal, keep --with-build-compiler, do not patch GHC Makefile, do not keep 3.16.1.0 as Makefile CABAL. Supported by CI job 85750584380 plus pinned Makefile/Setup.hs. Rejected-fixes list correctly forbids guessing --with-compiler-only, Makefile drop of the flag, git in the sandbox, and floating devx@latest. This is not a guessed replacement flag and not a silent STAGE1_CABAL_BUILD semantic patch. proposed_fix_pending_review.not_executed is true; derivation_edited is false at this HEAD.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/measurements.json:82-93,98-100",
+        "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/README.md:45-67",
+        "nix/native-ghc.nix:88-94 still USE_SYSTEM_CABAL=1 (recipe not yet changed)"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q4 acquisition half: 'how_to_obtain_the_binary' (do not set USE_SYSTEM_CABAL; CABAL0 may remain nixpkgs 3.16.1.0 if it can install 3.17.0.1 offline from rewritten cabal.project.stage0) is not supported by the CI log. CI bootstrap CABAL0 was PATH `cabal` (devx@latest shell), installdir `_build/cabal/bin/` (distinct path), after `cabal update` with network. Mapping that CABAL0 to nixpkgs 3.16.1.0 is a guessed bootstrap, not an observed identity. Prior stage0 Nix attempts failed (Cabal-6666 leftover git; later CI-path skipped stage0). F20-4 remains: hackage-tarballs.nix pins 31 ghc-src stage* sdists, not cabal-install's Hackage closure. native-ghc.nix still writes an empty 01-index.tar.gz.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/ci-job-85750584380-excerpt.txt:4 vs :16",
+        "tests/provenance/fixtures/ghc-src/.github/workflows/ci.yml:52-68,82-84",
+        "oracle/0001/evidence/2026-08-20T114521Z-0020-provenance-review/report.json F20-4",
+        "nix/native-ghc.nix:84-85 empty 01-index",
+        "nix/hackage-tarballs.nix:1-3"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q5 must remain untested in this turn and until recipe+tests are committed: (a) offline stage0 install of cabal-install 3.17.0.1 using nixpkgs 3.16.1.0 as CABAL0 after SRP rewriter; (b) whether a hashed cabal-install Hackage/index closure exists; (c) completing stage1/stage2 with the resulting 3.17.0.1 binary; (d) any second/third compiler `nix build .#native-ghc`; (e) a cache-hit CI job log at 2c2ebfa8; (f) the numeric version of CI PATH cabal (CABAL0). The proposal itself records (a) as untested and not_executed.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/measurements.json:78-81,89-93",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:219"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Pinned ghc-src Makefile STAGE1_CABAL_BUILD always passes --with-build-compiler=$(GHC0). USE_SYSTEM_CABAL does not wrap that assignment. native-ghc.nix:91 still sets USE_SYSTEM_CABAL=1 and points CABAL0 at the 3.16 wrapper on the CABAL default path. That selected CI cache-hit mapping is already falsified (exit 2 before stage2).",
+      "evidence": [
+        "tests/provenance/fixtures/ghc-src/Makefile.stage1.fragment:45-58",
+        "nix/native-ghc.nix:77-94",
+        "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/measurements.json:114-125"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-CLI-3][high] If the next recipe unsets USE_SYSTEM_CABAL but keeps CABAL0=_build/cabal/bin/cabal (current nix/native-ghc.nix:93) while stable-cabal installs to the same directory, bootstrap and installdir collide. CI used distinct paths: PATH `cabal` vs --installdir _build/cabal/bin/. Smallest falsifier: inspect Makefile CABAL_INSTALL_STAGE0/installdir vs CABAL0 after the recipe edit, before any build.",
+      "evidence": [
+        "nix/native-ghc.nix:78-93",
+        "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/ci-job-85750584380-excerpt.txt:4,16",
+        "tests/provenance/fixtures/ghc-src/Makefile.stable-cabal.fragment:7"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "CI cache-hit would restore the cached stage0 3.17.0.1 tree under _build/cabal/bin, not nixpkgs 3.16.1.0. No cache-hit job log at ghc-src 2c2ebfa8 is in this evidence set. Workflow text supports the mapping; it is not a substitute for a cache-hit log.",
+      "evidence": [
+        "tests/provenance/fixtures/ghc-src/.github/workflows/ci.yml:11,59-64,84",
+        "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/measurements.json:74-76"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "Goal 0020 acceptance criteria are not met: no artifacts/native-ghc/manifest.json, no compiler binary SHA-256, no successful network-disabled compiler derivation. The CI-path Nix attempt (ipvf1gaz… drv, log sha256 33cc96126f7271f945e310d12911b6cedf63664930574a64323adf24590b155a) is a characterization failure, not a bind. GIT_COMMIT_ID is not a bind. Do not capture oracle/expected/0001/. Do not mark Goal 0001 ready or active.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:131-155,206-220",
+        "state/goal-state.json:19-25"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "Makefile CABAL after a successful CI cache-miss stage0 is cabal-install 3.17.0.1 from cabal-src 01d053ac, and that binary implements --with-build-compiler.",
+      "falsifier": "Show job 85750584380 stage1 using a different cabal version, or show that binary rejecting --with-build-compiler the way 3.16.1.0 does.",
+      "outcome": "supported by committed excerpt 1039-1290 and 1359-4670 plus Setup.hs:1051 fixture; full 831726-byte log is not in-tree (see F20-CLI-4)"
+    },
+    {
+      "statement": "nixpkgs cabal-install 3.16.1.0 can serve as CI USE_SYSTEM_CABAL / cache-hit CABAL for STAGE1_CABAL_BUILD.",
+      "falsifier": "Run stage1 with that binary and --with-build-compiler.",
+      "outcome": "falsified: nix-build.log:81-83 unrecognized option; cabal-3.16.1.0-with-build-compiler.txt:8-9"
+    },
+    {
+      "statement": "nixpkgs cabal-install 3.16.1.0 as CABAL0 can install cabal-install:exe:cabal 3.17.0.1 offline from rewritten flake-locked cabal.project.stage0 without git and with the current empty 01-index / 31 tarball set.",
+      "falsifier": "Single `CABAL0 --offline --project-file <patched stage0> install --installdir <dir-not-equal-to-CABAL0> cabal-install:exe:cabal` after rewriter; do not run nix build .#native-ghc.",
+      "outcome": "untested (must remain untested until recipe+tests committed)"
+    },
+    {
+      "statement": "Dropping --with-build-compiler from STAGE1_CABAL_BUILD would preserve CI semantics with nixpkgs 3.16.1.0.",
+      "falsifier": "CI stage1 argv and Setup.hs option list.",
+      "outcome": "rejected by evidence: CI uses both flags; 3.17 defines with-build-compiler; proposal correctly forbids the drop"
+    }
+  ],
+  "files_changed": [],
+  "commands": [],
+  "tests": [
+    {
+      "id": "tests/provenance/test_ci_bootstrap_path.py",
+      "status": "not-run",
+      "evidence": "Read only. test_nix_derivation_follows_selected_ci_cache_hit_path still asserts USE_SYSTEM_CABAL=1 in nix/native-ghc.nix (falsified recipe lock-in). test_ci_successful_build_used_cabal_install_3_17_0_1_with_build_compiler matches the excerpt."
+    },
+    {
+      "id": "tests/provenance/test_patch_cabal_projects.py",
+      "status": "not-run",
+      "evidence": "Read only. Rewriter now parses same-line subdir and fail-closes leftover type: git. Does not prove offline cabal-install 3.17.0.1 install."
+    },
+    {
+      "id": "nix build .#native-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden this turn. Prior recorded failure remains oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/."
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/ci-job-85750584380-excerpt.txt",
+      "sha256": "edd9bee7f843ad0068a66b1cfbb005fe071ef0ad64337890e9f758c6cde90223"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/measurements.json",
+      "sha256": "078e97981671a7f315940c62f3194ae2a9596b58e1c719af4540ef3b702b07e5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/README.md",
+      "sha256": "489fb19402c0ae7f0446439bf269e5d93a28a351048f69690774dc32f27f7f85"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/nix-build.log",
+      "sha256": "33cc96126f7271f945e310d12911b6cedf63664930574a64323adf24590b155a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/measurements.json",
+      "sha256": "e7944dcb7aa11bfd3a9b47a5e86a226c2c4698c5bbb2511cacb569a3c6a4f525"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/rejected-argv.json",
+      "sha256": "11881e7cf223a5d44b15e1e6f5ebb3af864fa0229e3fbd790775844171af5158"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/cabal-3.16.1.0-with-build-compiler.txt",
+      "sha256": "5120204e014a8580fb239964f84447f94a1dc25bde956e6bb7ba4333cdffcf06"
+    }
+  ],
+  "resources": {
+    "wall_seconds": 720,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": 0,
+    "max_processes": 1,
+    "log_bytes": 0,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only review in worktree 0020-cabal-cli-review. Writes only this report under .agent-runs/0020-cabal-cli-review/. Required-reading paths were read, not modified. Network disabled. No recursive agents. No nix/make GHC compile. oracle/expected/0001/ untouched. children_active false."
+  },
+  "known_defects": [
+    "high F20-CLI-1: nix/native-ghc.nix:77-94 still maps nixpkgs cabal-install 3.16.1.0 onto CI USE_SYSTEM_CABAL=1; that mapping is falsified (nix-build.log:81-83). Cache-hit CABAL is restored _build/cabal/bin (3.17.0.1), not 3.16.1.0.",
+    "high F20-CLI-2: proposed how_to_obtain_the_binary (CABAL0=nixpkgs 3.16.1.0 offline-installing 3.17.0.1) is untested and not observed in CI (PATH cabal + cabal update). F20-4 still binds: 31 stage* tarballs + empty 01-index do not close cabal-install deps. Do not start nix build .#native-ghc.",
+    "high F20-CLI-3: CABAL0 must not be the stable-cabal installdir binary. CI: PATH cabal vs --installdir _build/cabal/bin/. Current nix sets CABAL0=_build/cabal/bin/cabal.",
+    "medium F20-CLI-4: full CI log (claimed 831726 bytes, sha256 8954aaaa…) is not committed; only excerpt edd9bee7…. Version/flag questions are answered from the excerpt; omitted lines are unverified offline.",
+    "medium F20-CLI-6: tests/provenance/test_ci_bootstrap_path.py:70-73 still requires USE_SYSTEM_CABAL=1 in native-ghc.nix; a correct recipe edit without inverting that test would look like a regression.",
+    "high F20-4 (still open from prior review): cabal-install Hackage closure and real 01-index are not pinned.",
+    "Goal 0020 not complete; Goal 0001 stays blocked; oracle/expected/0001/ absent."
+  ],
+  "uncertainty": [
+    "Numeric version of CI job 85750584380 bootstrap PATH cabal (CABAL0) is not in the excerpt.",
+    "No cache-hit job log at ghc-src 2c2ebfa8 is in-tree; cache-hit restore of 3.17.0.1 is workflow inference.",
+    "Whether 3.16.1.0 can parse rewritten stage0 and install 3.17.0.1 offline is untested by design.",
+    "Whether cabal-install 3.17.0.1's Hackage dependency set can be fully hashed is untested by design.",
+    "Full log sha256 8954aaaa909bfe5d46cc64d3642da83bc0651efd6172f6b2a50f6a34465b80f6 was not rehashed here (network disabled; full log absent).",
+    "SHA256SUMS values were copied as committed claims; this reviewer did not recompute file digests."
+  ],
+  "review_points": [
+    "high F20-CLI-1 nix/native-ghc.nix:91 — USE_SYSTEM_CABAL=1 + nixpkgs 3.16.1.0 is not CI cache-hit cabal. Falsifier already fired at Makefile:601. Do not keep 3.16 as Makefile CABAL.",
+    "high F20-CLI-2 measurements.json:89-93 how_to_obtain_the_binary — identity of 3.17.0.1 is evidenced; CABAL0=3.16 offline install is not. Smallest next check: CABAL0 --offline install cabal-install:exe:cabal on patched stage0 into a distinct installdir; not make native-ghc.",
+    "high F20-CLI-3 nix/native-ghc.nix:93 vs excerpt:4 — do not set CABAL0 to _build/cabal/bin/cabal if that is also --installdir.",
+    "medium F20-CLI-4 ci-job-85750584380-excerpt.txt — excerpt is enough for Q1-Q2; do not treat claimed full-log sha256 as independently verified in this offline review.",
+    "question F20-CLI-5 — cache-hit job at 2c2ebfa8 not in evidence; workflow cache path/key support the 3.17 restore inference only.",
+    "medium F20-CLI-6 tests/provenance/test_ci_bootstrap_path.py:70-73 — invert the USE_SYSTEM_CABAL=1 nix assertion in the same commit as any recipe change.",
+    "low F20-CLI-7 excerpt:17 HEAD is now at 01d053a — stage1 git checkout of Cabal SRP; corroborates the pin with Version 3.17.0.1/sdist, not a byte-identity of the stage0 binary.",
+    "The proposed pin (3.17.0.1 at _build/cabal/bin/cabal, keep --with-build-compiler, do not patch Makefile) is supported. It is not a guessed replacement flag. Acquisition remains untested.",
+    "Do not add git. Do not depend on devx@latest. Do not capture oracle/expected/0001/. Do not mark Goal 0020 complete. Goal 0001 stays blocked."
+  ],
+  "children_active": false
+}

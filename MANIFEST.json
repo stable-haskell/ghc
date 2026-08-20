@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 189,
+  "file_count": 193,
   "files": [
     {
       "path": ".envrc",
@@ -421,8 +421,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11788,
-      "sha256": "e99970ee173c054197f588d080ad53f567e2a60413c43d460e750677a2366927"
+      "bytes": 11941,
+      "sha256": "33b46adaf88e9472e34d8b72c38642aa4ce9cdedfd6265d4b3252791e1e4776c"
     },
     {
       "path": "goals/INDEX.md",
@@ -608,6 +608,26 @@
       "path": "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/measurements.json",
       "bytes": 5711,
       "sha256": "078e97981671a7f315940c62f3194ae2a9596b58e1c719af4540ef3b702b07e5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T123217Z-0020-cabal-cli-review/README.md",
+      "bytes": 3489,
+      "sha256": "1bf436a6c4d00c66f86c0ef021fe5f3409a156692ceb5d2a35166408a083a7b7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T123217Z-0020-cabal-cli-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "1bd75c680d39def468342dd4c6199b481c777603123e42824bf5ccac352a9422"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T123217Z-0020-cabal-cli-review/report.json",
+      "bytes": 20091,
+      "sha256": "69239456b446375ed79aed653cd16888ee48058aac61bf60477b68346a26e062"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T123217Z-0020-cabal-cli-review/task.json",
+      "bytes": 3202,
+      "sha256": "e1593b8655c8b8b66253af618cb668f364d8564deea0df0d3b91fa1592d62183"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -936,8 +956,8 @@
     },
     {
       "path": "tests/provenance/test_ci_bootstrap_path.py",
-      "bytes": 9083,
-      "sha256": "485532498cc8ccb4f8cd16e1e94d79d9b3b6fb7de48c32282f3f838e9a6846cf"
+      "bytes": 9407,
+      "sha256": "09f19e172554b7a3c9c91f7e2ff7e68d6c9284f10d6b8823d63a74d57711a97c"
     },
     {
       "path": "tests/provenance/test_native_ghc_provenance.py",
