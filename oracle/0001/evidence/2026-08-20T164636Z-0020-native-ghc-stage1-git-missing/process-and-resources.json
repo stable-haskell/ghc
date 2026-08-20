@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-20T16:46:36Z",
+  "head_at_measurement": "4a021ae51079f321d5039771fb5678d988ffdfd4",
+  "build": {
+    "started_utc": "2026-08-20T16:41:36Z",
+    "ended_utc": "2026-08-20T16:46:36Z",
+    "wall_seconds_approx": 300.8,
+    "exit_status": 1,
+    "timeout_hard_cap_seconds": 14400,
+    "no_output_hard_cap_seconds": 1200,
+    "timeout_reached": false,
+    "no_output_stall": false,
+    "heavy_jobs": 1,
+    "network": "disabled",
+    "peak_rss_bytes": 304414720,
+    "max_processes": 1,
+    "log_bytes": 85560,
+    "max_jobs": 1,
+    "cores": 4,
+    "stop_reason": null
+  },
+  "cleanup": {
+    "pgrep_native_ghc_nix_build": "no matching processes"
+  }
+}

@@ -223,6 +223,14 @@ b811c0c78b862692912c3e13f5e64e7d81ee98c3114439c967a47c39e96dce79  oracle/0001/ev
 0c176a5ddc73145afcae6903df6d30fdea51f51e1221f5f40a30c7b9a4daa475  oracle/0001/evidence/2026-08-20T163700Z-0020-happy-lib-hash-adjudication/SHA256SUMS
 ed445fceb9f81a7646a0d73b2a2e72e4bb5f71f02dd685a5ec7bcb05bac06cbd  oracle/0001/evidence/2026-08-20T163700Z-0020-happy-lib-hash-adjudication/report.json
 5d39a1c8712ab1937c77ea53bc89e04f43b8cdba77a8e576e93a0fce30926e2d  oracle/0001/evidence/2026-08-20T163700Z-0020-happy-lib-hash-adjudication/task.json
+e0c73a53d44e344e93c5b24b655d590a1a113b58c141d074af91e093324b2677  oracle/0001/evidence/2026-08-20T164636Z-0020-native-ghc-stage1-git-missing/README.md
+27d5537b8ec03c2e8d0a29999f076c76f0baa938d2eb1bc1b5deb55cc90ab048  oracle/0001/evidence/2026-08-20T164636Z-0020-native-ghc-stage1-git-missing/SHA256SUMS
+bd6c69f24baf3d7bb42a3079873f01faf2c7370970089c531933cd00b846d98b  oracle/0001/evidence/2026-08-20T164636Z-0020-native-ghc-stage1-git-missing/drv-inputs.json
+767bf0643214bcb048ab944e1111792b84b5dd65342682e9dc2b070fe8026d7a  oracle/0001/evidence/2026-08-20T164636Z-0020-native-ghc-stage1-git-missing/drv-references.txt
+86e3bd55dcbf528ab0ba20ada0ace05510a8a5ce684fba2596ef64c81465841a  oracle/0001/evidence/2026-08-20T164636Z-0020-native-ghc-stage1-git-missing/measurements.json
+e53412c58219b607a5ce45b3a1228b9aa60273f96ba3ee4c450298d104c374f8  oracle/0001/evidence/2026-08-20T164636Z-0020-native-ghc-stage1-git-missing/nix-build.log
+83007061e446f2ba15888ae1803ca080b64fa1517340c4ec47e9c9d28afdadd1  oracle/0001/evidence/2026-08-20T164636Z-0020-native-ghc-stage1-git-missing/process-and-resources.json
+8ae9503837d1f7cf80f3a1861ce54735969fa8c9de8ef2b67f4342f29d09c388  oracle/0001/evidence/2026-08-20T164636Z-0020-native-ghc-stage1-git-missing/wrapper.log
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs

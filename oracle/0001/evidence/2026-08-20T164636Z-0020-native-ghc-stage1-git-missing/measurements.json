@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-20T16:46:36Z",
+  "head": "4a021ae51079f321d5039771fb5678d988ffdfd4",
+  "goal_0020": "active",
+  "goal_0001": "blocked",
+  "oracle_expected_0001": "absent",
+  "second_compiler_build": false,
+  "command": {
+    "argv": [
+      "nix",
+      "build",
+      ".#native-ghc",
+      "-L",
+      "--max-jobs",
+      "1",
+      "--cores",
+      "4",
+      "--offline",
+      "--out-link",
+      "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc"
+    ],
+    "started_utc": "2026-08-20T16:41:36Z",
+    "ended_utc": "2026-08-20T16:46:36Z",
+    "wall_seconds_approx": 300.8,
+    "exit_status": 1,
+    "timeout_reached": false,
+    "no_output_stall": false,
+    "network": "disabled",
+    "peak_rss_bytes": 304414720,
+    "log_bytes": 85560,
+    "cores": 4,
+    "max_jobs": 1
+  },
+  "facts": {
+    "nix_derivation": "/nix/store/nzdk7k9m3w5yvmrm9dkrkvq19l1wwcbm-ghc-jvm-native-oracle-9.14.drv",
+    "nix_store_query_hash": "sha256:0b1fxhr8v0fqjl65dic7gk1vic7lfqy20gx60ww31xyfsffxcrsk",
+    "drv_file_sha256": "1d3e8e16c4efde84c1879aeee7a0fa6505a0639335657f217e26754f7e3e549e",
+    "failed_output": "/nix/store/9nybqfjysmv41s6x3pwv5fms23qqqmam-ghc-jvm-native-oracle-9.14",
+    "nix_build_log": {
+      "sha256": "e53412c58219b607a5ce45b3a1228b9aa60273f96ba3ee4c450298d104c374f8",
+      "bytes": 85560
+    },
+    "rewriter_patched_stage1": true,
+    "cabal_7107_unknown_happy": false,
+    "stage1_completed": {
+      "happy-lib-2.1.7": true,
+      "happy-2.1.7": true,
+      "alex-3.5.4.0": true,
+      "hpc-0.7.0.2": true
+    },
+    "stage1_error": {
+      "code": "Cabal-6666",
+      "follow_on": "Cabal-7125",
+      "package": "host:ghc-boot-9.14",
+      "message": "The program 'git' is required but it could not be found.",
+      "makefile": "Makefile:601 stage1"
+    },
+    "native_ghc_nix_contains_pkgs_git": false,
+    "allow_newer": false,
+    "artifacts_native_ghc_manifest": null,
+    "leftover_nix_build": "none",
+    "ghc_src_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "ghc_src_nar_hash": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+    "cabal_tool_drv": "/nix/store/dgrw15hw4pncxkw40jqi2z80791aygkr-cabal-install-3.17.0.1.drv",
+    "tarball_dir": "/nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs"
+  },
+  "inferences": {
+    "p_stage1_index_units": "Stage1 packages: injection of hashed happy-lib-2.1.7, happy-2.1.7, alex-3.5.4.0, and hpc-0.7.0.2 unblocked F20-HAPPY-1. The log prints Completed for all four and does not contain Cabal-7107 unknown happy.",
+    "new_blocker": "ghc-boot-9.14 Custom Setup requires a git executable (Cabal-6666). The Nix recipe still forbids pkgs.git. CI has git. This is not a solver/index failure."
+  },
+  "decisions": {
+    "stop": true,
+    "second_compiler_build": false,
+    "complete_goal_0020": false,
+    "unblock_goal_0001": false,
+    "capture_oracle_expected_0001": false,
+    "push": false,
+    "reason": "Preserve evidence and stop for review. Do not add git or retry in this commit."
+  },
+  "host_measurement": {
+    "schema_version": 1,
+    "kind": "host-measurement",
+    "not_an_oracle": true,
+    "recorded_at_utc": "2026-08-20T16:46:36Z",
+    "head_at_measurement": "4a021ae51079f321d5039771fb5678d988ffdfd4",
+    "build": {
+      "started_utc": "2026-08-20T16:41:36Z",
+      "ended_utc": "2026-08-20T16:46:36Z",
+      "wall_seconds_approx": 300.8,
+      "exit_status": 1,
+      "timeout_hard_cap_seconds": 14400,
+      "no_output_hard_cap_seconds": 1200,
+      "timeout_reached": false,
+      "no_output_stall": false,
+      "heavy_jobs": 1,
+      "network": "disabled",
+      "peak_rss_bytes": 304414720,
+      "max_processes": 1,
+      "log_bytes": 85560,
+      "max_jobs": 1,
+      "cores": 4,
+      "stop_reason": null
+    },
+    "cleanup": {
+      "pgrep_native_ghc_nix_build": "no matching processes"
+    }
+  }
+}
