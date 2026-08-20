@@ -53,6 +53,11 @@
             inherit ghc-src cabal-src hsc2hs-src hackage-security-src hpc-bin-src;
             bootstrapGhc = pkgs.haskell.compiler.ghc984;
           };
+          cabal-install-317 = pkgs.callPackage ./nix/cabal-install-317.nix {
+            inherit cabal-src;
+            bootstrapGhc = pkgs.haskell.compiler.ghc984;
+          };
+          cabal-317-bootstrap-sources = cabal-install-317.passthru.bootstrapSources;
         });
 
       devShells = forAllSystems (system:

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 193,
+  "file_count": 200,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 2665,
-      "sha256": "95a56d7a2830dccdd2ac14c9890c51d6ba11ce53fce54db05bfb2478b5461db3"
+      "bytes": 3465,
+      "sha256": "1de048affa0f696f795f8be7dfb3cfd3d190a361ab69cbea74202d2c20298f25"
     },
     {
       "path": "README.md",
@@ -136,13 +136,13 @@
     },
     {
       "path": "docs/roadmap/FILE-OWNERSHIP.md",
-      "bytes": 1735,
-      "sha256": "d7ae246233edac690b4f8a9e48bcb7c83b6013320fc6a685aa7e75abd3970322"
+      "bytes": 1767,
+      "sha256": "5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3"
     },
     {
       "path": "docs/roadmap/INTERFACE-MAP.md",
-      "bytes": 6070,
-      "sha256": "8f720b37b9ba68a75393ff160e70d5861834bfc87d49a2f5a97daf9f2545fd25"
+      "bytes": 6179,
+      "sha256": "52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09"
     },
     {
       "path": "docs/roadmap/PHASE-GATES.md",
@@ -181,8 +181,8 @@
     },
     {
       "path": "flake.nix",
-      "bytes": 2639,
-      "sha256": "1632eaa2fdf3dfbdeea35de90a6dc501aa64e75da07108357527c9682778ad4c"
+      "bytes": 2902,
+      "sha256": "f58cd9362c299dbf41fcbcf673c294c41e82856439665709c62f01026e3a031b"
     },
     {
       "path": "goal-prompts/0000-repository-foundation-and-pins.goal",
@@ -421,8 +421,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11941,
-      "sha256": "33b46adaf88e9472e34d8b72c38642aa4ce9cdedfd6265d4b3252791e1e4776c"
+      "bytes": 11773,
+      "sha256": "a31907295d1c47198f61a31c64eb38abccbdf07a449bd95f253578db879103db"
     },
     {
       "path": "goals/INDEX.md",
@@ -443,6 +443,16 @@
       "path": "inputs/02-integrated-architecture-baseline.md",
       "bytes": 3390,
       "sha256": "8f4f04397f109b9e01980ff49ed083bbd056c27ff62e9fbf139c080b6285560b"
+    },
+    {
+      "path": "nix/cabal-bootstrap-hackage.nix",
+      "bytes": 13111,
+      "sha256": "04e7d5c543d34f805c5f4223cabfe6f8b26c741ed7c439e16e75ed3580360c31"
+    },
+    {
+      "path": "nix/cabal-install-317.nix",
+      "bytes": 2469,
+      "sha256": "5871936d31861b045b7520f5d0b67814c35deccfb9521b4cdf0abf9c8dcfa299"
     },
     {
       "path": "nix/hackage-tarballs.nix",
@@ -700,6 +710,11 @@
       "sha256": "deacddea3e2bfec7afcfbb139e0a4b7ac84a3a0744b2e8eb6083763a70630c57"
     },
     {
+      "path": "schemas/cabal-install-317-artifact.schema.json",
+      "bytes": 1869,
+      "sha256": "46b8c809156b2ee4dd64b2757ef39bd48bb9b5924ede41498010036e4090e367"
+    },
+    {
       "path": "schemas/goal-0001-experiment.schema.json",
       "bytes": 4224,
       "sha256": "8fbd2edafb76c45f53912343553fc375876a810bb1c6a7a2f06c4a7a7e1693c4"
@@ -805,6 +820,11 @@
       "sha256": "fe5cdae7a6bbd43d0bf8c3fa05798060fbd2b878863850a7391cc2386c97e256"
     },
     {
+      "path": "scripts/verify_cabal_install_317.py",
+      "bytes": 4598,
+      "sha256": "fbdc6fb040490272d768b922e755a4b2471bd893eca227d7da540d68cc8e9eeb"
+    },
+    {
       "path": "scripts/verify_native_ghc_provenance.py",
       "bytes": 3247,
       "sha256": "06b4667b776e63573e0fc783819694e414a81f15d4cd3f35c049e26f6186f38f"
@@ -891,8 +911,8 @@
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",
-      "bytes": 191,
-      "sha256": "10aa801686ecd4dedc07f1e728523e674b1ad151e8fa097b3fa566236eb3d9ae"
+      "bytes": 259,
+      "sha256": "715cdf7d6d98234b79574e642345af2cf0a4b5c6549df244a0e6a7a097b3dd0c"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/Setup.with-build-compiler.fragment",
@@ -903,6 +923,11 @@
       "path": "tests/provenance/fixtures/cabal-src/cabal-install.cabal.header",
       "bytes": 294,
       "sha256": "e8bf87aa749e72955a4eaa02fc43789b0a4b913e6a9a80dad64ff68a33cc64de"
+    },
+    {
+      "path": "tests/provenance/fixtures/cabal-src/linux-9.8.4.json",
+      "bytes": 17850,
+      "sha256": "39245350fb9751fd6ea187d585be7df39685f06783d9bc04ad05806dd25e0ce1"
     },
     {
       "path": "tests/provenance/fixtures/ghc-src/.github/workflows/ci.yml",
@@ -953,6 +978,16 @@
       "path": "tests/provenance/fixtures/ghc-src/cabal.project.stage3",
       "bytes": 6435,
       "sha256": "a1d983897b8eb85335367bfb1bcdab561e6f4ba14031e95fccd1baf99c46f478"
+    },
+    {
+      "path": "tests/provenance/test_cabal_install_317_identity.py",
+      "bytes": 3730,
+      "sha256": "8cbcfadb32eb62af0be8c4b719e7e783b136a1ca9ea4e10fce13e06c1eece61f"
+    },
+    {
+      "path": "tests/provenance/test_cabal_install_317_recipe.py",
+      "bytes": 4528,
+      "sha256": "0da3df9f20f004226e036eebf6df9e2aee5dadf71c4241624241161179440a38"
     },
     {
       "path": "tests/provenance/test_ci_bootstrap_path.py",

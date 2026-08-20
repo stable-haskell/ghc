@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Failing-first identity/CLI tests for cabal-install 3.17.0.1.
+
+Run via make cabal-install-317-provenance, not make check, until green.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+from verify_cabal_install_317 import (  # noqa: E402
+    EXPECTED_REV,
+    EXPECTED_VERSION,
+    MANIFEST,
+    verify,
+)
+
+
+class CabalInstall317IdentityTests(unittest.TestCase):
+    def test_missing_manifest_fails_closed(self) -> None:
+        self.assertFalse(MANIFEST.is_file())
+        errors = verify()
+        self.assertTrue(errors)
+        self.assertTrue(any("missing artifact manifest" in e for e in errors))
+
+    def test_wrong_version_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "manifest.json"
+            fake_bin = Path(tmp) / "cabal"
+            fake_bin.write_bytes(b"not-cabal")
+            path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "goal_id": "0020",
+                        "cabal_src_rev": EXPECTED_REV,
+                        "cabal_src_nar_hash": "sha256-7Xz2Cfwn/VPacFSK/blFela2lbfo+QN7luR51l6RLL0=",
+                        "cabal_version": "3.16.1.0",
+                        "nix_derivation": "cabal-install-317",
+                        "nix_output_path": tmp,
+                        "nix_output_hash": "sha256:not-real",
+                        "binary_path": str(fake_bin),
+                        "binary_sha256": "0" * 64,
+                        "network": "disabled",
+                        "build_offline": True,
+                        "accepts_with_compiler": True,
+                        "accepts_with_build_compiler": True,
+                        "inputs": [
+                            {"id": "cabal-src", "kind": "git", "identity": EXPECTED_REV}
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            errors = verify(path)
+            self.assertTrue(any("cabal_version" in e for e in errors))
+
+    def test_placeholder_source_rev_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "manifest.json"
+            fake_bin = Path(tmp) / "cabal"
+            fake_bin.write_bytes(b"not-cabal")
+            path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "goal_id": "0020",
+                        "cabal_src_rev": "0" * 40,
+                        "cabal_src_nar_hash": "sha256-7Xz2Cfwn/VPacFSK/blFela2lbfo+QN7luR51l6RLL0=",
+                        "cabal_version": EXPECTED_VERSION,
+                        "nix_derivation": "cabal-install-317",
+                        "nix_output_path": tmp,
+                        "nix_output_hash": "sha256:not-real",
+                        "binary_path": str(fake_bin),
+                        "binary_sha256": "0" * 64,
+                        "network": "disabled",
+                        "build_offline": True,
+                        "accepts_with_compiler": True,
+                        "accepts_with_build_compiler": True,
+                        "inputs": [{"id": "cabal-src", "kind": "git", "identity": "0" * 40}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            errors = verify(path)
+            self.assertTrue(any("cabal_src_rev" in e for e in errors))
+
+
+if __name__ == "__main__":
+    unittest.main()

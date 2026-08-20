@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PYTHON ?= python3
 
-.PHONY: help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix
+.PHONY: help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch
 
 help: ## Show documented targets
 	@awk 'BEGIN {FS = ":.*## "; printf "GHC-JVM handoff targets:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -29,6 +29,19 @@ agent-status: ## Show active leases and agent run directories
 
 native-ghc: ## Bootstrap pinned Stable Haskell GHC (long; one heavy job)
 	@bash scripts/build_native_ghc.sh
+
+cabal-install-317-recipe: ## Recipe tests for offline cabal-install 3.17.0.1 (no tool build)
+	@$(PYTHON) -m unittest tests.provenance.test_cabal_install_317_recipe -v
+
+cabal-install-317-prefetch: ## Fetch hashed cabal 3.17.0.1 bootstrap tarballs (fixed-output)
+	nix build .#cabal-317-bootstrap-sources -L --max-jobs 1
+
+cabal-install-317-nix: ## Build offline cabal-install 3.17.0.1 (Goal 0020 gate; one heavy job)
+	nix build .#cabal-install-317 -L --max-jobs 1 --cores 4 --offline
+
+cabal-install-317-provenance: ## Verify cabal-install 3.17.0.1 identity/CLI (fail-closed)
+	@$(PYTHON) -m unittest tests.provenance.test_cabal_install_317_identity -v
+	@$(PYTHON) scripts/verify_cabal_install_317.py
 
 native-ghc-nix: ## Build the offline Nix native GHC oracle (Goal 0020; one heavy job)
 	nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline

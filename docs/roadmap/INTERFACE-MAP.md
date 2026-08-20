@@ -37,6 +37,7 @@ compiler already exists.
 | `.envrc` | `use flake` for direnv | coordinator |
 | `sources/manifest.json` | Immutable source identities, hashes, licenses | coordinator |
 | `artifacts/native-ghc/` | Reproducible native GHC oracle binary bind (Goal 0020) | coordinator |
+| `artifacts/cabal-install-317/` | Offline cabal-install 3.17.0.1 tool bind (Goal 0020 gate) | coordinator |
 | `nix/` | Offline native GHC derivation and hashed Hackage tarballs | coordinator |
 | `profiles/initial-profile.json` | Named compatibility profile | coordinator |
 | `oracle/src/` | Native GHC smoke programs | oracle / coordinator |
