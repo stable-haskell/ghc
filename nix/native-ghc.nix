@@ -12,7 +12,10 @@
 # ghc-src.rev only, not a handwritten pin and not a binary bind.
 # P-DET-STOREDIR E1: cabal wrapper rewrites --store-dir to
 # $out/cabal-store/stageN. Makefile GHC1 still reads _build/stage1/store
-# via a symlink. Do not rewrite --builddir (E2).
+# via a symlink.
+# P-DET-BUILDDIR E2: wrapper also rewrites --builddir to $out/stageN.
+# Cabal distStoreDirLayout is builddir/store; $out/stageN/store is a
+# symlink onto the E1 cabal-store so GHC1 still resolves. Do not add E3-E7.
 {
   lib,
   stdenv,
@@ -94,12 +97,16 @@ stdenv.mkDerivation {
     export GIT_COMMIT_ID=${ghcSrcRev}
     mkdir -p "$CABAL_DIR" _build/cabal/bin _build/packages/hackage.haskell.org
     # P-DET-STOREDIR E1: nonce-free Cabal store under $out. Symlink the
-    # Makefile STORE_DIR so GHC1/STAGE1_PATH still resolve. Do not
-    # rewrite --builddir.
+    # Makefile STORE_DIR so GHC1/STAGE1_PATH still resolve.
     mkdir -p "$out/cabal-store/stage1" "$out/cabal-store/stage2"
     mkdir -p _build/stage1 _build/stage2
     ln -sfn "$out/cabal-store/stage1" _build/stage1/store
     ln -sfn "$out/cabal-store/stage2" _build/stage2/store
+    # P-DET-BUILDDIR E2: nonce-free Cabal --builddir under $out.
+    # distStoreDirLayout = builddir/store; keep that on the E1 store.
+    mkdir -p "$out/stage1" "$out/stage2"
+    ln -sfn "$out/cabal-store/stage1" "$out/stage1/store"
+    ln -sfn "$out/cabal-store/stage2" "$out/stage2/store"
     # CI cache-hit equivalent: cabal-install 3.17.0.1 at the Makefile CABAL path.
     cat > _build/cabal/bin/cabal <<EOF
     #!/bin/sh

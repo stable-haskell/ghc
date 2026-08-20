@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""E1 P-DET-STOREDIR: rewrite Cabal --store-dir only.
+"""E1 P-DET-STOREDIR characterization and live store-dir contract.
 
-Failing-first contract. Does not change --builddir. Does not add E2-E7
-knobs. Primary falsifier after a build is Paths_Cabal.hi nonce, not
-Dummy flags. No compiler build in this module.
+Preserves E1 falsification evidence (Paths_Cabal.hi nonce on drv
+392yiy2v). Live recipe must still rewrite --store-dir. E2 may also
+rewrite --builddir; that live knob is contracted in test_e2_builddir.
+Does not add E3-E7 knobs. No compiler build in this module.
 """
 from __future__ import annotations
 
@@ -66,26 +67,19 @@ class E1StoredirTests(unittest.TestCase):
             new[new.index("--store-dir") + 1],
             f"{OUT}/cabal-store/stage2",
         )
-        self.assertEqual(new[new.index("--builddir") + 1], NONCE_BUILDDIR)
         self.assertEqual(new[new.index("--logs-dir") + 1], "/tmp/logs")
         self.assertIn("-ghcversion-file=/nix/var/nix/builds/nix-41031-19990418/source/rts/include/ghcversion.h", new)
         self.assertNotIn(NONCE_STAGE2, new)
-        self.assertIn(NONCE_BUILDDIR, new)
         stage1 = mod.rewrite_argv(["--store-dir", NONCE_STAGE1], OUT)
         self.assertEqual(stage1, ["--store-dir", f"{OUT}/cabal-store/stage1"])
 
-    def test_wrapper_does_not_rewrite_builddir_flag(self) -> None:
-        text = WRAPPER.read_text(encoding="utf-8")
-        self.assertIn("rewrite Cabal --store-dir only", text)
-        self.assertIn("Do not rewrite --builddir", text)
-        self.assertNotIn('== "--builddir"', text)
-        self.assertNotIn("startswith(\"--builddir", text)
-        mod = load_wrapper()
-        src = Path(mod.__file__).read_text(encoding="utf-8")
+    def test_wrapper_still_forbids_e3_e7(self) -> None:
+        src = WRAPPER.read_text(encoding="utf-8")
         self.assertNotIn("THREADS=1", src)
         self.assertNotIn("fobject-determinism", src)
         self.assertNotIn("ffile-prefix-map", src)
         self.assertNotIn("no_uuid", src)
+        self.assertNotIn("SOURCE_DATE_EPOCH", src)
 
     def test_native_ghc_nix_wires_wrapper_and_store_symlinks_only(self) -> None:
         text = NIX.read_text(encoding="utf-8")
@@ -96,7 +90,6 @@ class E1StoredirTests(unittest.TestCase):
         self.assertIn('_build/stage2/store', text)
         self.assertIn("ln -sfn", text)
         self.assertIn("P-DET-STOREDIR", text)
-        self.assertNotIn('== "--builddir"', text)
         self.assertNotIn("ffile-prefix-map", text)
         self.assertNotIn("fobject-determinism", text)
         self.assertNotIn("no_uuid", text)

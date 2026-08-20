@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""E1 P-DET-STOREDIR: rewrite Cabal --store-dir only.
+"""E1+E2: rewrite Cabal --store-dir and --builddir.
 
-Do not rewrite --builddir. Do not add E2-E7 knobs.
-Primary post-build falsifier is Paths_Cabal.hi nonce.
+P-DET-STOREDIR E1: --store-dir -> $out/cabal-store/stageN.
+P-DET-BUILDDIR E2: --builddir -> $out/stageN.
+Do not add E3-E7 knobs.
 """
 from __future__ import annotations
 
@@ -22,6 +23,17 @@ def map_store_dir(val: str, out: str) -> str:
     return os.path.join(out, "cabal-store")
 
 
+def map_builddir(val: str, out: str) -> str:
+    posix = val.replace("\\", "/").rstrip("/")
+    if posix.endswith("/stage1"):
+        return os.path.join(out, "stage1")
+    if posix.endswith("/stage2"):
+        return os.path.join(out, "stage2")
+    if posix.endswith("/stage3"):
+        return os.path.join(out, "stage3")
+    return os.path.join(out, "stage")
+
+
 def rewrite_argv(argv: list[str], out: str) -> list[str]:
     new: list[str] = []
     i = 0
@@ -35,6 +47,16 @@ def rewrite_argv(argv: list[str], out: str) -> list[str]:
         if arg.startswith("--store-dir="):
             dest = map_store_dir(arg.split("=", 1)[1], out)
             new.append("--store-dir=" + dest)
+            i += 1
+            continue
+        if arg == "--builddir" and i + 1 < len(argv):
+            dest = map_builddir(argv[i + 1], out)
+            new.extend(["--builddir", dest])
+            i += 2
+            continue
+        if arg.startswith("--builddir="):
+            dest = map_builddir(arg.split("=", 1)[1], out)
+            new.append("--builddir=" + dest)
             i += 1
             continue
         new.append(arg)
@@ -51,6 +73,10 @@ def main() -> None:
         if new[i] == "--store-dir" and i + 1 < len(new):
             os.makedirs(new[i + 1], exist_ok=True)
         elif new[i].startswith("--store-dir="):
+            os.makedirs(new[i].split("=", 1)[1], exist_ok=True)
+        elif new[i] == "--builddir" and i + 1 < len(new):
+            os.makedirs(new[i + 1], exist_ok=True)
+        elif new[i].startswith("--builddir="):
             os.makedirs(new[i].split("=", 1)[1], exist_ok=True)
         i += 1
     os.execv(cabal, [cabal, "--offline", *new])

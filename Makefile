@@ -44,7 +44,7 @@ cabal-install-317-provenance: ## Verify cabal-install 3.17.0.1 identity/CLI (fai
 	@$(PYTHON) scripts/verify_cabal_install_317.py
 
 native-ghc-recipe: ## Recipe tests for native GHC using cabal-install-317 (no compiler build)
-	@$(PYTHON) -m unittest tests.provenance.test_native_ghc_recipe tests.provenance.test_cabal_7107_hpc tests.provenance.test_hpc_0702_stage1_inject tests.provenance.test_hpc_inject_happy_residual tests.provenance.test_stage1_index_units_inject tests.provenance.test_ci_solver_matrix tests.provenance.test_ghc_boot_git_setup tests.provenance.test_index_not_used tests.provenance.test_rebuild_nondeterminism tests.provenance.test_iface_determinism tests.provenance.test_e1_storedir -v
+	@$(PYTHON) -m unittest tests.provenance.test_native_ghc_recipe tests.provenance.test_cabal_7107_hpc tests.provenance.test_hpc_0702_stage1_inject tests.provenance.test_hpc_inject_happy_residual tests.provenance.test_stage1_index_units_inject tests.provenance.test_ci_solver_matrix tests.provenance.test_ghc_boot_git_setup tests.provenance.test_index_not_used tests.provenance.test_rebuild_nondeterminism tests.provenance.test_iface_determinism tests.provenance.test_e1_storedir tests.provenance.test_e2_builddir -v
 
 native-ghc-prefetch: ## Fetch hashed Hackage sdists for the offline native GHC recipe (fixed-output)
 	nix build .#ghc-hackage-offline-tarballs -L --max-jobs 1
