@@ -34,7 +34,7 @@ for path in sorted(ROOT.rglob("*")):
     if any(part in SKIP_DIR_NAMES for part in path.parts):
         continue
     rel = path.relative_to(ROOT).as_posix()
-    if rel in EXCLUDE or rel.endswith(".zip"):
+    if rel in EXCLUDE or rel.endswith((".zip", ".hi", ".o")):
         continue
     files.append({"path": rel, "bytes": path.stat().st_size, "sha256": sha256(path)})
 

@@ -148,7 +148,7 @@ if manifest_path.exists():
     actual_paths = []
     for path in sorted(iter_repo_files()):
         rel = path.relative_to(ROOT).as_posix()
-        if rel in {"MANIFEST.json", "SHA256SUMS"} or rel.endswith(".zip"):
+        if rel in {"MANIFEST.json", "SHA256SUMS"} or rel.endswith((".zip", ".hi", ".o")):
             continue
         actual_paths.append(rel)
         e = entries.get(rel)
