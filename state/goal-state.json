@@ -19,9 +19,10 @@
       "id": "0001",
       "slug": "architecture-falsification-spikes",
       "title": "Falsify the Critical Stack, Reachability, FFI, and Bytecode Assumptions",
-      "status": "ready",
+      "status": "blocked",
       "depends_on": [
-        "0000"
+        "0000",
+        "0020"
       ],
       "goal_file": "goals/0001-architecture-falsification-spikes.md",
       "prompt_file": "goal-prompts/0001-architecture-falsification-spikes.goal",
@@ -283,6 +284,20 @@
       ],
       "goal_file": "goals/0019-release-upstreaming-and-version-adapters.md",
       "prompt_file": "goal-prompts/0019-release-upstreaming-and-version-adapters.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0020",
+      "slug": "native-ghc-reproducible-oracle-provenance",
+      "title": "Bind the Native GHC Oracle Binary to the Pinned Source by a Reproducible Artifact Chain",
+      "status": "ready",
+      "depends_on": [
+        "0000"
+      ],
+      "goal_file": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+      "prompt_file": "goal-prompts/0020-native-ghc-reproducible-oracle-provenance.goal",
       "completion_commit": null,
       "artifact_manifest": null,
       "updated_at": "2026-08-20"

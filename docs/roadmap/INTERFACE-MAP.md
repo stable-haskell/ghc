@@ -36,6 +36,7 @@ compiler already exists.
 | `flake.nix`, `flake.lock` | Nix environment pins | coordinator |
 | `.envrc` | `use flake` for direnv | coordinator |
 | `sources/manifest.json` | Immutable source identities, hashes, licenses | coordinator |
+| `artifacts/native-ghc/` | Reproducible native GHC oracle binary bind (Goal 0020) | coordinator |
 | `profiles/initial-profile.json` | Named compatibility profile | coordinator |
 | `oracle/src/` | Native GHC smoke programs | oracle / coordinator |
 | `oracle/expected/` | Protected normalized outputs | coordinator |

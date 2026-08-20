@@ -64,9 +64,13 @@ if state_path.exists():
     if ids != sorted(ids):
         errors.append("goal IDs are not sorted")
     by_id = {g["id"]: g for g in goals}
-    expected_ids = [f"{i:04d}" for i in range(20)]
+    try:
+        max_id = int(ids[-1]) if ids else -1
+    except (TypeError, ValueError):
+        max_id = -1
+    expected_ids = [f"{i:04d}" for i in range(max_id + 1)]
     if ids != expected_ids:
-        errors.append(f"expected goals 0000-0019, got {ids}")
+        errors.append(f"expected consecutive goals 0000-{max_id:04d}, got {ids}")
     active = [g for g in goals if g.get("status") == "active"]
     if len(active) > 1:
         errors.append("more than one active goal")

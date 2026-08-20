@@ -11,7 +11,7 @@ The path inventory is in [`INTERFACE-MAP.md`](./INTERFACE-MAP.md). This file is 
 - accepted `docs/adr/`
 - `docs/architecture/COMPATIBILITY-CONTRACT.md`
 - root `flake.nix`, `flake.lock`, `Makefile` after Goal 0000 unless explicitly leased
-- `sources/manifest.json`, `profiles/initial-profile.json`
+- `sources/manifest.json`, `profiles/initial-profile.json`, `artifacts/native-ghc/`
 - JSTG major/minor version declarations
 - RTS ABI version declarations
 - `oracle/expected/`, `oracle/protected/`, `oracle/0001/contract.json`, `oracle/0001/src/`, `oracle/0001/evidence/`, qualification thresholds and normalizers

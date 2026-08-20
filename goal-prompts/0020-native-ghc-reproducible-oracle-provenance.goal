@@ -1,0 +1,13 @@
+/goal Execute Goal 0020 in goals/0020-native-ghc-reproducible-oracle-provenance.md to verifiable completion.
+
+You are the top-level Grok governor for this remediation, not a delegated subagent. Goal 0000 stays complete. Goal 0001 stays blocked and must not be activated. Do not write oracle/expected/0001/. Do not weaken or renumber Goals 0000–0019 acceptance criteria.
+
+Read AGENTS.md, accepted ADRs, this entire goal file, F13 evidence under oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/, and state/goal-state.json before changing implementation code.
+
+Required outcome: a reproducible native GHC oracle artifact chain. Bind the exact compiler binary by SHA-256 and Nix derivation/output identity to immutable github:stable-haskell/ghc rev 2c2ebfa8a18a017f023d3681efc98e6731281abd and narHash sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=, plus fully pinned/offline Cabal/Hackage/bootstrap inputs. Embedding GIT_COMMIT_ID is corroboration only, never the sole proof.
+
+First run the reconciliation gate on clean master. Mark this goal active in a dedicated commit only after that gate. If flake.nix or flake.lock changes require a Nix shell reload, write a short handoff and stop for the operator.
+
+Use one heavy build at a time with the Resource Budgets wall-clock cap. Preserve logs and exact hashes. Add failing-first provenance tests and documented Makefile targets. After a reproducible clean rebuild, obtain a fresh read-only adversarial provenance review. Then complete this goal and return Goal 0001 to ready, not active.
+
+Commit as Moritz Angermann <moritz@zw3rk.com>. Do not push.

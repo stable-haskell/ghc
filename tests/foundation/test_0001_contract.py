@@ -158,7 +158,8 @@ class Goal0001ContractTests(unittest.TestCase):
         g1 = json.loads((ROOT / "state/goal-state.json").read_text(encoding="utf-8"))
         self.assertIsNone(g1["active_goal"])
         goal = next(g for g in g1["goals"] if g["id"] == "0001")
-        self.assertEqual(goal["status"], "ready")
+        self.assertEqual(goal["status"], "blocked")
+        self.assertIn("0020", goal["depends_on"])
         measurements = json.loads(
             (
                 ROOT

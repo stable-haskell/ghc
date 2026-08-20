@@ -1,10 +1,10 @@
 # Goal 0001 — Falsify the Critical Stack, Reachability, FFI, and Bytecode Assumptions
 
-- **Status:** ready
+- **Status:** blocked
 - **Mode:** research implementation and hard gate
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
-- **Depends on:** Goal 0000
+- **Depends on:** Goal 0000, Goal 0020
 - **Phase:** Phase A — architecture falsification
 - **Created:** 2026-08-20
 
@@ -156,7 +156,7 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 ## Completion record
 
 - **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** Goal 0000 `completion_commit` `244aa76802020e7fbbd512f602fc2c9eb187a93d`; `artifact_manifest` `sources/manifest.json` (source pins only; SHA-256 `199551855c1383aef0db67cbaee991e40588a879a9ad8149e3f1d1a2416bac85`). Native oracle binary is **not** bound to `ghc_rev` (F13).
+- **Prerequisite commits/artifacts verified:** Goal 0000 `completion_commit` `244aa76802020e7fbbd512f602fc2c9eb187a93d`; `artifact_manifest` `sources/manifest.json` (source pins only). Native oracle binary bind is Goal 0020 (F13). Goal 0001 stays blocked until 0020 completes. Acceptance criteria in this file are unchanged.
 - **Initial active-goal commit:** pending
 - **Final commit:** pending
 - **Commits:** pending
@@ -171,6 +171,6 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 - **Defects and permanent regressions:** pending
 - **Architecture/security/licensing decisions:** pending
 - **Target-defined/unsupported behavior introduced:** pending
-- **Remaining uncertainty:** F13: native GHC `--info` `Project Git commit id` is `GIT_COMMIT_ID`; binary SHA-256 `f7e764dcba6aa2893c11fa71087bbba4dd83001edeb31abec4bd320f8af4641d` is a host snapshot, not a pin. Bootstrap used live Cabal/Hackage fetches. Trusted `oracle/expected/0001/` capture and Goal 0001 activation remain blocked. Evidence: `oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/`.
+- **Remaining uncertainty:** F13 is tracked by Goal 0020. This goal’s acceptance criteria are not revised. Trusted `oracle/expected/0001/` capture and activation remain forbidden until 0020 completes.
 - **Detached clean-checkout result:** pending
-- **Next permitted goal or remediation:** pending
+- **Next permitted goal or remediation:** Goal 0020 must complete before this goal may return to ready.

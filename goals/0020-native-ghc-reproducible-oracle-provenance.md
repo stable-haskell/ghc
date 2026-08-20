@@ -1,0 +1,220 @@
+# Goal 0020 — Bind the Native GHC Oracle Binary to the Pinned Source by a Reproducible Artifact Chain
+
+- **Status:** ready
+- **Mode:** foundation remediation
+- **Owner:** Moritz Angermann <moritz@zw3rk.com>
+- **Target branch:** master
+- **Depends on:** Goal 0000
+- **Phase:** Phase A — foundation remediation (inserted; Goals 0000–0019 are not renumbered)
+- **Created:** 2026-08-20
+- **Remediates:** review F13 / INV-TEST-001 native-oracle identity
+
+## Context
+
+Goal 0000 pinned `github:stable-haskell/ghc` rev
+`2c2ebfa8a18a017f023d3681efc98e6731281abd` (`narHash`
+`sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=`) and produced a
+host-local native compiler under `.cache/ghc-native/`. Review F13
+showed that `ghc --info` reports `Project Git commit id` =
+`GIT_COMMIT_ID`, that `oracle/expected/smoke.json` copies `ghc_rev`
+from the pin rather than from the binary, and that the bootstrap used
+live Cabal/Hackage fetches. Goal 0000 remains complete. Goal 0001
+acceptance criteria are unchanged and stay blocked until this
+remediation completes.
+
+Evidence: `oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/`.
+
+## Objective
+
+Produce a reproducible native GHC oracle artifact whose exact compiler
+binary is cryptographically bound to the pinned Stable Haskell GHC
+revision, fully pinned/offline Cabal/Hackage/bootstrap inputs, and a
+deterministic Nix derivation/output identity. Setting `GIT_COMMIT_ID`
+alone is not proof.
+
+## Hypotheses or required outcomes
+
+- The flake-locked `ghc-src` rev and `narHash` remain the superproject
+  identity.
+- Every Cabal, Hackage, SRP, and bootstrap input used to build the
+  oracle compiler is immutable, hashed, and available offline.
+- A documented Nix derivation (or equivalent content-addressed recipe)
+  builds that compiler without network.
+- A committed artifact manifest binds: source rev, source narHash,
+  derivation/output identity, compiler binary SHA-256, toolchain
+  identities, and the recipe/flags.
+- If the upstream build can embed the git revision, the binary may
+  report `2c2ebfa8…`; that string is corroboration only when the
+  manifest hashes match.
+
+## Pre-execution reconciliation gate
+
+1. Read `AGENTS.md`, accepted ADRs, architecture/operations/testing
+   documents, this goal, Goal 0000 completion, F13 evidence, and Git
+   history.
+2. Verify Goal 0000 is complete and Goal 0001 is blocked on this goal.
+3. Run `make doctor`, `make review-status`, `make resources`,
+   `make check`, and `make ready` from a clean `master` checkout.
+4. Complete the 50-commit review first if due.
+5. Freeze interface/ownership for `artifacts/native-ghc/` before the
+   first build.
+6. Mark this goal `active` in a dedicated commit. Do not capture
+   `oracle/expected/0001/` or activate Goal 0001.
+
+Do not proceed around a dirty prerequisite, unresolved critical/high
+finding, broken cleanup path, or resource hard-cap breach.
+
+## Non-goals
+
+- No Goal 0001 activation.
+- No `oracle/expected/0001/` capture.
+- No change to Goal 0001 acceptance criteria, seeds, thresholds, or
+  named oracle sources.
+- No reopen of Goal 0000 as incomplete.
+- No JVM backend, JSTG, or runtime implementation.
+- No opportunistic GHC/JDK upgrade.
+- No treating `--version` or `GIT_COMMIT_ID` env as identity.
+
+## Protected surfaces
+
+- Goal 0001 criteria, `oracle/0001/contract.json`, `oracle/0001/src/`,
+  `oracle/expected/`, and Goal 0000 acceptance criteria.
+- `sources/manifest.json` pins for `ghc-src` rev/narHash unless a
+  separately reviewed pin-bump ADR says otherwise (not this goal).
+- `AGENTS.md`, accepted ADRs, `state/goal-state.json`.
+
+## Deliverables
+
+- [ ] Schema and committed `artifacts/native-ghc/` manifest.
+- [ ] Documented Makefile targets for the reproducible native build and
+      provenance verification (`make native-ghc-provenance` at minimum).
+- [ ] Fully pinned/offline Cabal/Hackage/bootstrap inputs with hashes.
+- [ ] Deterministic Nix derivation/output identity for the compiler.
+- [ ] Failing-first provenance tests: missing manifest, hash mismatch,
+      placeholder `GIT_COMMIT_ID` as sole identity, network during
+      recorded build.
+- [ ] Supervised clean rebuild record: log, wall time, hashes.
+- [ ] Fresh read-only adversarial provenance review before completion.
+- [ ] Goal 0001 returned to `ready` only in the completion commit of
+      this goal, criteria unchanged.
+
+## Implementation sequence
+
+1. Commit this goal graph (done as the first revision).
+2. Add failing-first provenance tests and Makefile targets.
+3. Pin remaining Cabal/Hackage/bootstrap inputs; fail closed if a
+   fetch lacks a hash.
+4. Express the oracle compiler as a Nix derivation from those inputs.
+5. If `flake.nix` / `flake.lock` change requires a shell reload, write
+   a handoff and stop for the operator before using the new shell.
+6. Supervised clean rebuild under `docs/operations/RESOURCE-BUDGETS.md`
+   (one heavy job; wall cap from the budget).
+7. Record binary SHA-256, Nix output identity, and source narHash in
+   the artifact manifest.
+8. Embed the source revision in the binary only if the upstream build
+   supports it **and** the manifest hashes already bind the binary.
+9. Fresh read-only adversarial review of the chain.
+10. Complete this goal and mark Goal 0001 `ready` without activating it.
+
+At each step, keep the tree buildable. Do not add provenance tests to
+`make check` until they pass.
+
+## Multi-agent decomposition
+
+- Governor owns the artifact manifest, pins, flake, and Goal 0001
+  status transition.
+- At most one write agent for the Nix/build recipe; file-disjoint
+  tests may proceed only after the schema freeze.
+- One read-only adversarial reviewer after the clean rebuild.
+- No recursive agents. Do not push.
+
+## Acceptance criteria
+
+- [ ] A committed artifact manifest names the exact compiler file used
+      by the native oracle runners and records its SHA-256.
+- [ ] That SHA-256 matches the file bytes.
+- [ ] The manifest records `ghc-src` rev
+      `2c2ebfa8a18a017f023d3681efc98e6731281abd` and narHash
+      `sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=` (or a
+      separately reviewed pin-bump ADR if those values change).
+- [ ] The manifest records a Nix derivation/output identity whose
+      inputs are the pinned source and hashed Cabal/Hackage/bootstrap
+      artifacts.
+- [ ] A recorded build of that derivation used network `disabled`.
+- [ ] A second clean build (or Nix substitution from the same
+      derivation identity) reproduces the binary SHA-256 or the Nix
+      output hash.
+- [ ] `GIT_COMMIT_ID` as a compile-time string is never the only bind.
+- [ ] Provenance tests cover missing manifest (−), hash mismatch (−),
+      matching manifest (+), and placeholder-only identity (−).
+- [ ] `make native-ghc-provenance` is documented and passes.
+- [ ] Independent reviewer reports no unresolved critical/high
+      provenance finding.
+- [ ] Goal 0001 status is `ready`, depends on 0000 and 0020, and its
+      acceptance criteria text is unchanged. Goal 0001 is not `active`.
+- [ ] `oracle/expected/0001/` remains absent.
+
+A criterion is not satisfied by source presence or an agent assertion.
+Record exact executable evidence and hashes.
+
+## Test and evidence matrix
+
+- [ ] Unit tests for manifest schema, hash match, and fail-closed
+      missing/mismatch cases.
+- [ ] Negative test: version string / `GIT_COMMIT_ID` placeholder is
+      not accepted as a bind.
+- [ ] Positive test: recorded binary SHA-256 equals file bytes.
+- [ ] Build log showing network disabled and recipe identity.
+- [ ] Adversarial review report under `oracle/0001/evidence/` or
+      `artifacts/native-ghc/`.
+
+## Resource budget
+
+- Follow `docs/operations/RESOURCE-BUDGETS.md`.
+- One heavy GHC/Nix job at a time.
+- Wall-clock hard cap 4 hours; no-output 20 minutes.
+- One infrastructure retry from a fresh tree; retain both attempts.
+- Record peak RSS, disk, processes, wall time, and log bytes.
+
+## Escalation and stop conditions
+
+- A required Hackage/Cabal input cannot be hashed and fetched
+  offline.
+- The upstream recipe cannot be made network-free without private
+  GHC APIs or an unreviewed pin change.
+- Two clean rebuilds disagree on binary or output hash.
+- `flake.nix` changes require a Nix shell reload: write a handoff and
+  stop for the operator.
+
+After two failed implementation/diagnosis attempts, stop and obtain a
+fresh read-only adversarial review.
+
+## Commit plan
+
+1. Goal graph revision (this file, state, indexes) — no build.
+2. Failing-first provenance tests and Makefile targets.
+3. Pin remaining inputs / Nix derivation (stop for reload if required).
+4. Supervised clean rebuild and artifact manifest.
+5. Adversarial review evidence.
+6. Completion: Goal 0020 complete, Goal 0001 ready, not active.
+
+Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool
+attribution. Do not push.
+
+## Completion record
+
+- **Outcome:** pending
+- **Prerequisite commits/artifacts verified:** pending
+- **Initial commit:** pending
+- **Final commit:** pending
+- **Commits:** pending
+- **Delegated runs and review status:** pending
+- **Exact commands/results:** pending
+- **Positive/negative/regression/differential tests:** pending
+- **Artifact/source/profile hashes:** pending
+- **CPU/RSS/disk/process/model use:** pending
+- **Defects and permanent regressions:** pending
+- **Architecture/security review:** pending
+- **Target-defined behavior introduced:** pending
+- **Remaining uncertainty:** pending
+- **Next permitted goal:** Goal 0001 (ready, not active)

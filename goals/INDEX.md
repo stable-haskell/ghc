@@ -3,7 +3,7 @@
 | Goal | Status | Depends on | Purpose |
 |---|---|---|---|
 | [0000](./0000-repository-foundation-and-pins.md) | complete | — | Establish the Reproducible Repository, Source Pins, and Agent Governor |
-| [0001](./0001-architecture-falsification-spikes.md) | ready | 0000 | Falsify the Critical Stack, Reachability, FFI, and Bytecode Assumptions |
+| [0001](./0001-architecture-falsification-spikes.md) | blocked | 0000, 0020 | Falsify the Critical Stack, Reachability, FFI, and Bytecode Assumptions |
 | [0002](./0002-ghc-to-jstg-adapter.md) | blocked | 0001 | Implement the Pinned GHC Post-Unarise Adapter and Deterministic JSTG Export |
 | [0003](./0003-jstg-v1-specification-and-validator.md) | blocked | 0001, 0002 | Specify, Validate, and Tool JSTG v1 |
 | [0004](./0004-jvm-bytecode-backend-kernel.md) | blocked | 0001, 0003 | Build the Verifier-Safe JVM Backend Kernel |
@@ -22,3 +22,4 @@
 | [0017](./0017-conformance-qualification-and-tooling.md) | blocked | 0016 | Qualify the Named GHC Profile and Publish an Evidence-Backed Support Matrix |
 | [0018](./0018-performance-and-jit-optimization.md) | blocked | 0017 | Optimize the Qualified Runtime Without Weakening Semantics |
 | [0019](./0019-release-upstreaming-and-version-adapters.md) | blocked | 0018 | Produce a Reproducible Release and Prove the Version-Adapter Maintenance Model |
+| [0020](./0020-native-ghc-reproducible-oracle-provenance.md) | ready | 0000 | Bind the Native GHC Oracle Binary to the Pinned Source by a Reproducible Artifact Chain |

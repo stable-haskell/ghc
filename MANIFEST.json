@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 145,
+  "file_count": 148,
   "files": [
     {
       "path": ".envrc",
@@ -36,8 +36,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 5265,
-      "sha256": "547f06e4a9dee9a221d996a357af213b52b41c01f70b6d7c70fce657fa720ab8"
+      "bytes": 5369,
+      "sha256": "471a33e2a9347baf66512c4acddb964c30072037dd23576729bc008bce3b4c03"
     },
     {
       "path": "docs/adr/0001-post-unarise-jstg-seam.md",
@@ -136,18 +136,18 @@
     },
     {
       "path": "docs/roadmap/FILE-OWNERSHIP.md",
-      "bytes": 1710,
-      "sha256": "ac4c0f8158b21d589c3b8edc6b28c02b01a8cfdde857c14fc4b0cbd7636bf994"
+      "bytes": 1735,
+      "sha256": "d7ae246233edac690b4f8a9e48bcb7c83b6013320fc6a685aa7e75abd3970322"
     },
     {
       "path": "docs/roadmap/INTERFACE-MAP.md",
-      "bytes": 5886,
-      "sha256": "9fc859010f4fd646f201423834cfc8bd6e77ff4427caef119de968c0ff418fc1"
+      "bytes": 5985,
+      "sha256": "db4cda34cb0068cb4fe1f2c2b02053624a59f182d18b8bfc7d56065c4d28f3ce"
     },
     {
       "path": "docs/roadmap/PHASE-GATES.md",
-      "bytes": 2602,
-      "sha256": "fcc7175964b9ba28c226157780e727d2f957c7d75891136b2522a8efe7e84557"
+      "bytes": 2771,
+      "sha256": "ab63f071438d02cce0bead9ca6e30c8a6e487bfad0799f5484409056747e71bd"
     },
     {
       "path": "docs/testing/CONFORMANCE-PLAN.md",
@@ -285,6 +285,11 @@
       "sha256": "2786a11f8120c94014bbb920b4a097a3447379d0ba7cc983ce017a8bff110579"
     },
     {
+      "path": "goal-prompts/0020-native-ghc-reproducible-oracle-provenance.goal",
+      "bytes": 1621,
+      "sha256": "2bf6802eaafdd7b2becdd9846ea5d897be0a915a040fd189ee29581b8a7d4925"
+    },
+    {
       "path": "goal-prompts/ORCHESTRATOR.goal",
       "bytes": 6462,
       "sha256": "489e96f63c57e8548f1d4267080cc2b5648a7fe0dc94ede9d69f7fe663af2b7d"
@@ -316,13 +321,13 @@
     },
     {
       "path": "goals/0000-repository-foundation-and-pins.md",
-      "bytes": 14649,
-      "sha256": "7b1842b797511f29e91685c52fe27a8fc4b790dad62e30b9852074e20a9ee5fc"
+      "bytes": 14796,
+      "sha256": "6046af9e17924d772419761896c5241ef8a6690f24acc9cbc90ae647caf5d14c"
     },
     {
       "path": "goals/0001-architecture-falsification-spikes.md",
-      "bytes": 13446,
-      "sha256": "c2d40c94733f265686119d75736769cb675fe2db1da87f6b41ad4f7ae0527c89"
+      "bytes": 13307,
+      "sha256": "c2920fb057299d2b273035f7ff6f9ba9f6822f20549d039874d3e20ab6019338"
     },
     {
       "path": "goals/0002-ghc-to-jstg-adapter.md",
@@ -415,9 +420,14 @@
       "sha256": "d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec"
     },
     {
+      "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+      "bytes": 9497,
+      "sha256": "af4466f2b6d5580251f0fad91d3e10ed11f24bac46f03ab795a163d4339d93df"
+    },
+    {
       "path": "goals/INDEX.md",
-      "bytes": 2961,
-      "sha256": "475a4bfcd737aafc370c7627a1e22775f880759284139b6990b8f90da80cdb38"
+      "bytes": 3138,
+      "sha256": "ecb0beed6d041cd3f662142171218dfec3ce9cf662e04c1a6a0c3564e21df459"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -651,8 +661,8 @@
     },
     {
       "path": "scripts/validate_handoff.py",
-      "bytes": 6635,
-      "sha256": "68df6c0010f585fb61fc9ea5ced4726475de141a22bde9691cee5a4ad4d87349"
+      "bytes": 6773,
+      "sha256": "fe5cdae7a6bbd43d0bf8c3fa05798060fbd2b878863850a7391cc2386c97e256"
     },
     {
       "path": "scripts/verify_sources.py",
@@ -666,8 +676,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 10136,
-      "sha256": "1125bceeaa595348a1aa72f68be80fb466cca5227f8a03cfdfdf3f42409ea30f"
+      "bytes": 10689,
+      "sha256": "066c4525887e30f2286f51fbd7bb1e16bbb5d978c088b90b8464088a9ed43ebb"
     },
     {
       "path": "state/leases.json",
@@ -696,13 +706,18 @@
     },
     {
       "path": "tests/foundation/test_0001_contract.py",
-      "bytes": 8215,
-      "sha256": "f13417f2c774b7c530bc8e9d3e6be52e98b0a79f7b9808df147acec64e617971"
+      "bytes": 8267,
+      "sha256": "f47f27bb8f8cc3b59d6f17a922f49eb14fb2830e050c4662609e79e4a44ddb26"
     },
     {
       "path": "tests/foundation/test_env.py",
       "bytes": 1419,
       "sha256": "658c6ceed1e08322f1187b1c5f88eeb3325941c6cb811c01aeccffef1476a98c"
+    },
+    {
+      "path": "tests/foundation/test_goal_graph.py",
+      "bytes": 1636,
+      "sha256": "aa6893f416ad7a4ad2a9e0806d367f22a47a76e4bfc9465f5e9928b54fab1189"
     },
     {
       "path": "tests/foundation/test_leases.py",

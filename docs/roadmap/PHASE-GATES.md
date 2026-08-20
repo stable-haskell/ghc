@@ -12,7 +12,7 @@ Required before any implementation delegation:
 - security/resource baseline;
 - goal and review machinery working.
 
-Failure leaves Goal 0001 blocked.
+Failure leaves Goal 0001 blocked. Review F13 (native oracle binary not bound to `ghc_rev`) is remediated as Goal 0020 without renumbering Goals 0000–0019. Goal 0001 stays blocked until 0020 completes.
 
 ## Gate B — Architecture falsification (Goal 0001)
 

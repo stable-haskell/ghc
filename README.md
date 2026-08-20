@@ -47,10 +47,12 @@ An agent-generated claim, passing local test, or benchmark improvement never ove
 
 ## Goal graph
 
-The implementation is decomposed into Goals 0000–0019. Only Goal 0000 is initially ready. Every later goal has explicit dependencies and stop conditions in `state/goal-state.json` and `docs/roadmap/PHASE-GATES.md`.
+The implementation is decomposed into Goals 0000–0019 plus inserted remediations. Historical goals are not renumbered. Every later goal has explicit dependencies and stop conditions in `state/goal-state.json` and `docs/roadmap/PHASE-GATES.md`.
 
 ```text
 0000 foundation and immutable source/toolchain pins
+  ↓
+0020 native GHC reproducible oracle artifact chain (F13 remediation)
   ↓
 0001 architecture falsification spikes
   ├── 0002 GHC → JSTG adapter
