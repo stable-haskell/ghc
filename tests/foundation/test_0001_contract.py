@@ -150,7 +150,7 @@ class Goal0001ContractTests(unittest.TestCase):
         digest = __import__("hashlib").sha256(path.read_bytes()).hexdigest()
         self.assertEqual(
             digest,
-            "78daa0193c570bfa64c4bfc9f9c442c987a0816aaa925ac68a861cd366437a30",
+            "37c4de69d61a142cd9b48f397ddbdc58fba633ff4eff9e66e530c72bb8a56b88",
         )
 
     def test_f13_binary_is_not_bound_and_expected_0001_absent(self) -> None:

@@ -1027,7 +1027,7 @@
     {
       "path": "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/SHA256SUMS",
       "bytes": 707,
-      "sha256": "cb585413495886a8ad81a798bd8733752c5dfa1c023b466b150c14c03347a787"
+      "sha256": "c1a9a2b87be76ad8edb19d68fdd8f8c12bcd246dce2fdbcf62ecfc20af12ed96"
     },
     {
       "path": "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/alex-3.5.4.0.cabal",
@@ -1056,8 +1056,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/matrix.json",
-      "bytes": 49495,
-      "sha256": "a02a1aebae0c268eef9f798e5810aeed6488cf150f4783e54f332867f1d47d20"
+      "bytes": 49605,
+      "sha256": "b78245acd8a79d74bbe032313ad7b63f0d7cd0f6c8d313149e33f05bd9a2e73d"
     },
     {
       "path": "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/proposal.md",
@@ -1332,7 +1332,7 @@
     {
       "path": "sources/manifest.json",
       "bytes": 8477,
-      "sha256": "78daa0193c570bfa64c4bfc9f9c442c987a0816aaa925ac68a861cd366437a30"
+      "sha256": "37c4de69d61a142cd9b48f397ddbdc58fba633ff4eff9e66e530c72bb8a56b88"
     },
     {
       "path": "state/goal-state.json",
@@ -1367,7 +1367,7 @@
     {
       "path": "tests/foundation/test_0001_contract.py",
       "bytes": 8277,
-      "sha256": "7cacac0e97bdd0011f30d3c063ea382b3505bf51b4fd576b4334765fbc96d3e9"
+      "sha256": "c604208b4a8df4ca685e5fc45750d6c6d2ecf06d5342818e3d351c8e9f13d561"
     },
     {
       "path": "tests/foundation/test_env.py",
@@ -1517,7 +1517,7 @@
     {
       "path": "tests/provenance/test_ci_solver_matrix.py",
       "bytes": 8056,
-      "sha256": "8a643a8fc228152845fe19650274f9a663c7699b4f0981196670a18d93474f02"
+      "sha256": "0840ddf93c198f59bd7c6e7af086ad5018ff9f5c69310e352b56571e8624252f"
     },
     {
       "path": "tests/provenance/test_hpc_0702_stage1_inject.py",
@@ -1547,7 +1547,7 @@
     {
       "path": "tests/provenance/test_stage1_index_units_inject.py",
       "bytes": 10098,
-      "sha256": "2ba60f191bc7b9b0c2b90b33d81178848aaa27fd2c74a3e4971689dfa9a26894"
+      "sha256": "e1fd0886aaf13435667d27ce6e4806a6bcf3f653f8c54f7639fe1067f18fe14f"
     }
   ]
 }

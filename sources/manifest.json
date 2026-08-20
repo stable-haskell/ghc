@@ -105,7 +105,7 @@
       "rev": null,
       "version": "2.1.7",
       "nar_hash": "sha256-9iWyxKPytfr6PFYPqHV1AsyN6D2ahMJpL8lDOAkA8mk=",
-      "sha256": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84b2692fc943380900f269",
+      "sha256": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269",
       "flake_input": null,
       "license": "BSD-2-Clause",
       "immutable": true,
