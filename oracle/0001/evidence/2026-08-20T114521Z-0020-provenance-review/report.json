@@ -1,0 +1,327 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-prov-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "bf68e7253505a944723d061d9555264ac00f20fe",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "Read-only review of Goal 0020 at bf68e72 after two failed offline Nix builds. The SRP rewriter matches 0 of 8 git source-repository-package stanzas in pinned ghc-src cabal.project.stage* because the regex requires a newline immediately after `subdir:` while the tree puts the first package on the same line, and hsc2hs/hpc-bin have no subdir. patchPhase still prints `patched`. Cabal-6666 (`git` not found) on `make stable-cabal` is that leftover `type: git`, not a missing sandbox tool. Adding git is not a valid offline bind: this host has Nix `sandbox = false`, stage0 still carries floating tag `stable-haskell/master`, and flake `cabal-src` would not be used. Do not start a third GHC build. Smallest next step: fixture unit tests of the rewriter with fail-closed leftover `type: git`, then a closed-form stage0 offline plan (USE_SYSTEM_CABAL or pin cabal-install's dep tarballs), then at most one supervised rebuild. hackage-tarballs.nix flat sha256 pins are sound for the 31 active stage* sdists and insufficient for every Cabal input. Goal 0020 is not complete. Goal 0001 stays blocked. oracle/expected/0001/ is absent. GIT_COMMIT_ID is not a bind.",
+  "observations": [
+    {
+      "kind": "decision-needed",
+      "text": "This reviewer does not complete Goal 0020, activate Goal 0001, write oracle/expected/0001/, add git to the Nix derivation, or start a third native GHC build. The governor must treat both Nix failures as implementation defects (not infrastructure), keep Goal 0001 blocked, and run a narrowed rewriter/offline-closure experiment before any further `nix build .#native-ghc`.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:188-190 two failed attempts then fresh review, not a third unstructured attempt",
+        "docs/operations/FAILURE-CLASSIFICATION.md:19-20 two-attempt rule",
+        "state/goal-state.json:3 active_goal 0020; :21-25 Goal 0001 status blocked depends_on 0000+0020",
+        "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal:1-18 read-only; do not mark accepted"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "HEAD is bf68e7253505a944723d061d9555264ac00f20fe. Worktree porcelain is empty. Goal 0020 is active. Goal 0001 is blocked on 0000 and 0020. oracle/expected/0001/ is absent. artifacts/native-ghc/ is absent. No child agents were spawned. make native-ghc-nix was not run.",
+      "evidence": [
+        "git rev-parse HEAD == bf68e7253505a944723d061d9555264ac00f20fe",
+        "git status --porcelain empty",
+        "state/goal-state.json:3,21-25,295",
+        "oracle/expected/ contains only smoke.json",
+        "artifacts/native-ghc does not exist"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Pinned ghc-src is /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source, flake.lock nodes.ghc-src.locked rev 2c2ebfa8a18a017f023d3681efc98e6731281abd narHash sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=. That is the superproject identity. It is not a binary bind. native-ghc.nix:59 still sets GIT_COMMIT_ID to that rev as a derivation env var.",
+      "evidence": [
+        "flake.lock:20-28",
+        "sources/manifest.json:14-17",
+        "nix/native-ghc.nix:42 src = ghc-src; :59 GIT_COMMIT_ID",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:32-33 Setting GIT_COMMIT_ID alone is not proof",
+        "oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/README.md:67-69"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Attempt 1 (5c45c43 tree) failed in patchPhase: URL regex matched the commented hsc2hs-0.68.10 tarball. Attempt 2 (bf68e72) listed all six cabal.project.stage* as patched, then `make stable-cabal` ran cabal --offline --project-file cabal.project.stage0 and failed Error [Cabal-6666] The program 'git' is required but it could not be found. Both are implementation defects. Neither is infrastructure.",
+      "evidence": [
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-nix.log:1-27 attempt 1 missing hashed tarball hsc2hs-0.68.10.tar.gz",
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-nix.log:29-61 attempt 2 patched six files then Cabal-6666 at Makefile:555 stable-cabal",
+        "nix/patch-cabal-projects.py:18-20 bf68e72 URL regex (?m)^( *)https://...",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/cabal.project.stage2.common:48 commented hsc2hs URL",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/Makefile:549-555 stable-cabal uses CABAL_INSTALL_STAGE0 with --project-file cabal.project.stage0"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F20-1][critical] nix/patch-cabal-projects.py SRP regex does not match cabal.project.stage0 as committed in ghc-src, nor any other stage file. Violates Goal 0020 hashed/offline SRP bind and ADR 0007 §5. The regex requires `subdir:` immediately followed by newline + 10 spaces. The pinned tree writes `subdir: <pkg>` on the same line, and hsc2hs/hpc-bin omit subdir. Python SRP.finditer count is 0 on every cabal.project.stage*. There are 8 real `type: git` stanzas (stage0: Cabal + hackage-security; stage1: Cabal + hsc2hs; stage2.common: Cabal + hpc-bin + hsc2hs; stage3: Cabal). After rewrite those files still contain `type: git`. Cabal therefore requires git. Failure scenario: patchPhase prints success; stage0 still clones GitHub or dies Cabal-6666. Smallest falsifier already run: SRP regex vs /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/cabal.project.stage*.",
+      "evidence": [
+        "nix/patch-cabal-projects.py:10-16 SRP = source-repository-package\\n  type: git\\n  location...\\n  tag...\\n  subdir:(?:\\n          ...)+",
+        "nix/patch-cabal-projects.py:30-41 srp_to_packages uses only that regex; no leftover-git check",
+        "nix/patch-cabal-projects.py:71-76 glob cabal.project.stage* then always print patched",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/cabal.project.stage0:1-9 Cabal SRP; after tag: `  subdir: Cabal\\n          Cabal-syntax...`",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/cabal.project.stage0:11-16 hackage-security SRP `  subdir: hackage-security` and no continuation lines",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/cabal.project.stage1:95-98 hsc2hs SRP with no subdir",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/cabal.project.stage2.common:91-94 hpc-bin SRP with no subdir",
+        "python SRP.finditer: stage0=0, stage1=0, stage2.common=0, stage3=0; SRP heads=2,2,3,1"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "If the regex had matched, srp_to_packages still cannot represent no-subdir packages: it always emits `{root}/{sub}` from subdir lines. hsc2hs-src has hsc2hs.cabal at repo root (/nix/store/6qyyjmklz3yi5d4yga0p4a07mp2870i1-source). hpc-bin-src has hpc-bin.cabal at repo root (/nix/store/an5jpyihbmgih4hyh0n0kjlvmfamvsmv-source). cabal-src does contain Cabal, Cabal-syntax, cabal-install, cabal-install-solver, hooks-exe. hackage-security-src contains subdir hackage-security. A correct rewrite is local `packages:` paths from those flake inputs, then fail closed if `source-repository-package` or `type: git` remains.",
+      "evidence": [
+        "nix/patch-cabal-projects.py:37-39 subdirs from match.group('sub'); packages: root/sub only",
+        "flake.nix:11-26 cabal-src hsc2hs-src hackage-security-src hpc-bin-src",
+        "ls cabal-src: Cabal Cabal-syntax cabal-install cabal-install-solver hooks-exe present",
+        "ls hsc2hs-src: hsc2hs.cabal at root; ls hpc-bin-src: hpc-bin.cabal at root"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F20-2][high] Adding git to the Nix sandbox is not a valid offline bind and re-opens network/identity holes on this host. native-ghc.nix nativeBuildInputs has no git (git exists only in flake.nix mkShell). Cabal-6666 is program lookup for leftover `type: git` SRPs. Host `nix show-config` has `sandbox = false`. stage0 still has `tag: stable-haskell/master` because the Nix patcher never rewrites tags (only the host script scripts/build_native_ghc.sh:47-49 does). With git present, cabal can clone that floating branch from GitHub, read host gitconfig/SSH/credential helpers, and ignore flake-locked cabal-src/hsc2hs-src/hackage-security-src/hpc-bin-src. That violates Goal 0020 offline hashed SRP inputs, ADR 0007 §5, and SECURITY-AND-SUPPLY-CHAIN §4 (no floating branches). `cabal --offline` is not a substitute for rewriting SRPs to store paths. Do not add git.",
+      "evidence": [
+        "nix/native-ghc.nix:44-52 nativeBuildInputs: bootstrapGhc cabal-install autoconf automake libtool pkg-config python3 — no git",
+        "flake.nix:66 git is a mkShell package only",
+        "nix show-config: sandbox = false (aarch64-darwin)",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/cabal.project.stage0:4 tag: stable-haskell/master",
+        "scripts/build_native_ghc.sh:47-49 sed tag stable-haskell/master -> 01d053ac… (Nix path has no equivalent)",
+        "docs/adr/0007-stable-haskell-ghc-9.14-origin.md:37-39 floating SRP tags resolved to immutable revs in manifest/flake.lock",
+        "docs/operations/SECURITY-AND-SUPPLY-CHAIN.md:47 No dynamic versions, floating branches",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:39-42 every SRP input hashed and available offline; documented Nix derivation without network",
+        "INTERFACE-MAP.md:110 OS macOS aarch64-darwin"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "On a Linux builder with sandbox=true, adding git would likely turn Cabal-6666 into a later clone/network failure rather than an offline success. On this Darwin host with sandbox=false, adding git can silently fetch. Either way the flake NAR-hashed SRP inputs are not the compiler inputs.",
+      "evidence": [
+        "Cabal-6666 occurred before any clone, at program lookup",
+        "nix/native-ghc.nix:79-81 CABAL0 wraps nixpkgs cabal-install --offline only",
+        "flake.lock cabal-src rev 01d053ac98e93b24f2f93234f0dbf185c63f1a88 is not referenced by leftover stage0 tag stable-haskell/master"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F20-3][high] There is no unit test of patch-cabal-projects.py against the pinned stage files. The script prints `patched {proj}` even when SRP.sub and URL.sub are no-ops. Two multi-minute Nix builds were used as the only experiment. Goal 0020 test policy and the two-attempt rule require a failing-first fixture test, not a third `make native-ghc-nix`.",
+      "evidence": [
+        "nix/patch-cabal-projects.py:76 print patched after write_text with no substitution count",
+        "tests/provenance/test_native_ghc_provenance.py covers only artifacts/native-ghc/manifest.json, not the rewriter",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:114-120 failing-first provenance tests; do not add to make check until green",
+        "docs/operations/FAILURE-CLASSIFICATION.md:19-20"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-4][high] Even a correct SRP rewrite is not a complete offline stage0. cabal.project.stage0 lists only the two git SRPs (no active-repositories: :none, no import of cabal.project.common). `cabal --offline install cabal-install:exe:cabal` must then solve cabal-install's Hackage dependencies. nix/hackage-tarballs.nix pins only the 31 ghc-src stage* sdist URLs, not cabal-install's closure. GHC Makefile stage1 has order-only prerequisite `hackage` which runs `cabal update` to fetch 01-index.tar.gz. Next unstructured rebuild would likely die on missing index or missing cabal-install deps. Narrowed alternatives: USE_SYSTEM_CABAL=1 plus CABAL=${cabal-install}/bin/cabal (nixpkgs cabal-install already flake-locked), or pin the full stage0 dep tarball set plus a hashed index. Prove the chosen path with a short `cabal --offline --project-file` invocation on patched fixtures, not `make all`.",
+      "evidence": [
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/cabal.project.stage0 entire file is two SRP stanzas (15 lines)",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/Makefile:596 stage1 ... | hackage",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/Makefile:1085-1088 hackage: cabal update -> _build/packages/hackage.haskell.org/01-index.tar.gz",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/Makefile:549-555 USE_SYSTEM_CABAL skips building stable-cabal from source",
+        "nix/hackage-tarballs.nix keys are exactly the 31 active stage* package-version tarballs",
+        "oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/README.md:45-48 host bootstrap used live GitHub/Hackage fetches"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F20-5][high] native-ghc.nix sets GIT_COMMIT_ID=2c2ebfa8… before any artifact hash bind. F13 forbade labeling the binary that way. libraries/ghc-boot/Setup.hs reads that env (else requireProgram git + rev-parse HEAD). libraries/ghc-boot/GHC/Version.hs still assigns the string literal `\"GIT_COMMIT_ID\"` (CPP will not expand inside quotes) and Setup.hs passes `-D GIT_COMMIT_ID=` with a space. Embedding the rev is corroboration only after manifest hashes exist. Setting the env now is the F13 anti-pattern and is not proof.",
+      "evidence": [
+        "nix/native-ghc.nix:59 GIT_COMMIT_ID = \"2c2ebfa8a18a017f023d3681efc98e6731281abd\"",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-boot/Setup.hs:47-54 lookupEnv GIT_COMMIT_ID or git rev-parse; -D GIT_COMMIT_ID=",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-boot/GHC/Version.hs:4-6,16 cProjectGitCommitId = \"GIT_COMMIT_ID\"",
+        "oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/README.md:67-69 Do not set GIT_COMMIT_ID in the environment and rebuild",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:76,114-115,147"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F20-6][medium] make native-ghc-nix is `nix build .#native-ghc -L --max-jobs 1` with no `--offline`, no sandbox override, and no recorded network=disabled. Goal 0020 AC requires a recorded build with network disabled. On this Darwin host sandbox defaults to false, so the derivation builder can use the network. cabal --offline is a Cabal flag, not a Nix network policy. Fixed-output fetchurl of the 31 tarballs is normal Nix and is not the same as the GHC builder being network-disabled.",
+      "evidence": [
+        "Makefile:33-34 native-ghc-nix",
+        "nix/native-ghc.nix has no outputHash, sandbox, or __darwinAllowLocalNetworking control",
+        "nix show-config: sandbox = false",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:143-144,167"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F20-7][medium] scripts/verify_native_ghc_provenance.py does not inspect leftover git SRPs, does not verify nix_output_hash against a Nix store object, and treats any non-empty binary_sha256+nix_output_hash+ghc_rev+ghc_nar_hash as enough to skip the GIT_COMMIT_ID-placeholder-only check. A labeled binary plus a filled-in manifest could pass that clause. Binary file sha256 match is still required when the file exists. artifacts/native-ghc/manifest.json is absent, so current provenance tests correctly fail closed on missing manifest.",
+      "evidence": [
+        "scripts/verify_native_ghc_provenance.py:30-39 placeholder_is_sole_bind",
+        "scripts/verify_native_ghc_provenance.py:42-81 verify()",
+        "tests/provenance/test_native_ghc_provenance.py:23-27 missing manifest fails closed (unittest OK)",
+        "artifacts/native-ghc/manifest.json missing"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Question 4 / tarball pins: nix/hackage-tarballs.nix is a sound Nix pin of the 31 active Hackage sdist URLs in ghc-src cabal.project.stage*. Each entry is fetchurl + nix-base32 sha256 length 52. Unique active URLs extracted from stage1/stage2.common/stage3 (plus conditional terminfo) match the attr keys exactly; extra=0 missing=0. The commented hsc2hs-0.68.10 URL is not in the pin (correct after bf68e72). Realized tarballDir /nix/store/bvggxl00x9ipzmklgp1fxi6mll4jlhi2-ghc-hackage-offline-tarballs contains 31 files; nix hash file --base32 matches the committed sha256 for all 31 (0 mismatch). Attempt 1 built that FOD-copy derivation, so Nix already accepted the hashes against downloaded bytes. This is content-addressed pinning, not Hackage index signatures. It does not pin cabal-install's dependency closure or 01-index.tar.gz.",
+      "evidence": [
+        "nix/hackage-tarballs.nix:1-130",
+        "active URL keys 31 == nix keys 31; commented only stage2.common:48 hsc2hs-0.68.10",
+        "tarballDir 31/31 nix hash file --base32 match",
+        "Win32-2.14.2.1 file sha256 hex 69d15a9fb4ef718353aaf8700a64c5885743d4f34a94f7da273fa12584df0315; nix32 0583vy22b89z4zdgg52ayga46mw8qmj0lw7qm99q6wggnjgmmlb9 matches nix/hackage-tarballs.nix:8",
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-nix.log:3-5 built ghc-hackage-offline-tarballs.drv"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "bf68e72 URL regex `(?m)^( *)https://hackage...tar.gz` does not rewrite commented URLs. That is the correct fix for attempt 1. It is unrelated to Cabal-6666.",
+      "evidence": [
+        "nix/patch-cabal-projects.py:18-20",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/cabal.project.stage2.common:48 line starts with `-- https://`",
+        "attempt 2 patchPhase passed URL rewrite and reached buildPhase"
+      ]
+    },
+    {
+      "kind": "decision-needed",
+      "text": "Smallest next remediation (not a third unstructured rebuild): (1) Commit fixtures of the six pinned cabal.project.stage* files (or hash-check copies against GHC_JVM_SRC) and a failing unit test that runs patch-cabal-projects.py and asserts zero remaining `source-repository-package`/`type: git`, local packages: paths for Cabal subdirs, hackage-security/hackage-security, hsc2hs root, hpc-bin root, commented hsc2hs URL untouched, active tarball URLs rewritten. (2) Fix the SRP parser for same-line subdir, continuation lines, and optional subdir=repo root; fail closed on unmatched SRP. (3) Do not add git. (4) Choose a narrowed stage0 experiment: USE_SYSTEM_CABAL=1 with flake-locked nixpkgs cabal-install, or pin cabal-install's closed tarball+index set; prove with one `cabal --offline --project-file cabal.project.stage0` on the patched fixture. (5) Neutralize Makefile `hackage`/`cabal update` before stage1. (6) Record Nix network-disabled/offline for the compiler derivation (FODs already realized). (7) Defer GIT_COMMIT_ID env until after a hash-bound manifest. Then at most one supervised rebuild.",
+      "evidence": [
+        "F20-1 through F20-6",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:188-190",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/Makefile:552 USE_SYSTEM_CABAL"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "Goal 0020 acceptance criteria are not met: no artifacts/native-ghc/manifest.json, no Nix output identity, no recorded network-disabled compiler build, no second hash-reproducing build, GIT_COMMIT_ID labeling is present in the recipe, rewriter does not bind SRPs, independent reviewer reports unresolved critical/high provenance findings. Goal 0001 must stay blocked. oracle/expected/0001/ must stay absent.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:131-155",
+        "state/goal-state.json:21 Goal 0001 blocked",
+        "tests/foundation/test_0001_contract.py:156-177 expected/0001 absent and Goal 0001 blocked"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "The Cabal-6666 failure is caused by leftover `type: git` in cabal.project.stage0 because SRP.sub matched nothing, not because the sandbox lacks a legitimate hashed git input.",
+      "falsifier": "Show a patched cabal.project.stage0 from the current rewriter with zero `type: git` / `source-repository-package` lines, then rerun only `cabal --offline --project-file cabal.project.stage0` and still get Cabal-6666.",
+      "outcome": "supported: rewriter matches 0 SRPs; stage0 still has two type: git stanzas; attempt 2 command used that project file"
+    },
+    {
+      "statement": "Adding git to nativeBuildInputs would complete an offline bind of flake SRP inputs.",
+      "falsifier": "After adding git, show cabal uses store paths of cabal-src/hsc2hs-src/hackage-security-src/hpc-bin-src and never clones location+tag; show Darwin sandbox=false cannot open network/gitconfig.",
+      "outcome": "contradicted by remaining floating tag stable-haskell/master, unused flake inputs, and host sandbox=false"
+    },
+    {
+      "statement": "After a correct SRP rewrite, `cabal --offline install cabal-install` on stage0 still fails without cabal-install Hackage deps or USE_SYSTEM_CABAL.",
+      "falsifier": "Patched stage0 plus only the 31 hackage-tarballs.nix sdists and --offline successfully builds cabal-install:exe:cabal.",
+      "outcome": "untested; do not use a full GHC build as the first probe"
+    },
+    {
+      "statement": "nix/hackage-tarballs.nix sha256 values are the flat hashes of the named Hackage sdists and match Nix FOD outputs.",
+      "falsifier": "Any of the 31 tarballDir files has nix hash file --base32 different from the committed sha256, or an active stage URL package is missing.",
+      "outcome": "supported: 31/31 match; active URL key set equal"
+    }
+  ],
+  "files_changed": [],
+  "commands": [
+    {
+      "argv": ["git", "rev-parse", "HEAD"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": null,
+      "stderr_log": null
+    },
+    {
+      "argv": ["python3", "-c", "SRP regex vs /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/cabal.project.stage*"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": null,
+      "stderr_log": null
+    },
+    {
+      "argv": ["python3", "-m", "unittest", "tests.provenance.test_native_ghc_provenance", "-v"],
+      "exit_code": 0,
+      "duration_seconds": 0.002,
+      "stdout_log": null,
+      "stderr_log": null
+    },
+    {
+      "argv": ["nix", "show-config"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": null,
+      "stderr_log": null
+    },
+    {
+      "argv": ["nix", "hash", "file", "--type", "sha256", "--base32", "<tarballDir 31 files>"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": null,
+      "stderr_log": null
+    }
+  ],
+  "tests": [
+    {
+      "id": "srp-regex-vs-pinned-cabal.project.stage0",
+      "status": "passed",
+      "evidence": "Diagnostic: current SRP regex matches 0 of 2 stage0 git SRPs and 0 of 8 total git SRP stanzas. This is the required reading test, not a rewriter success."
+    },
+    {
+      "id": "tests.provenance.test_native_ghc_provenance",
+      "status": "passed",
+      "evidence": "3 tests OK in 0.002s: missing manifest fails closed; placeholder-only is not a bind; mismatched hash fails. Does not test the rewriter."
+    },
+    {
+      "id": "make native-ghc-nix",
+      "status": "not-run",
+      "evidence": "Required: do not run a third native GHC build. Attempt 1 and 2 logs retained at /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-nix.log"
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "oracle/expected/0001 does not exist; Goal 0001 status blocked"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-nix.log",
+      "sha256": "17210ac66a2944c0366c156e37df907b7cc269346f78e4c6cc5364e5331a4c2d"
+    }
+  ],
+  "resources": {
+    "wall_seconds": 1200,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": 0,
+    "max_processes": 8,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Writes only report.json under .agent-runs/0020-prov-review/. Required-reading deny_paths were read, not modified. No nix build .#native-ghc. No recursive agents. Network disabled. git status --porcelain empty at bf68e72."
+  },
+  "known_defects": [
+    "critical F20-1: SRP rewriter regex matches 0 git source-repository-package stanzas in pinned ghc-src cabal.project.stage*; type: git remains; Cabal-6666 is the symptom (nix/patch-cabal-projects.py:10-16 vs cabal.project.stage0:1-16).",
+    "high F20-2: adding git to nativeBuildInputs is not an offline bind; Darwin sandbox=false; leftover tag stable-haskell/master would be cloneable; flake SRP inputs unused.",
+    "high F20-3: no rewriter fixture test; print('patched') is a false success signal; two Nix builds used as diagnosis.",
+    "high F20-4: 31 stage* tarball pins plus --offline do not close stage0 cabal-install deps or Makefile hackage/cabal update.",
+    "high F20-5: GIT_COMMIT_ID env in native-ghc.nix:59 is F13-forbidden labeling and is not a binary bind.",
+    "medium F20-6: make native-ghc-nix does not record Nix network disabled; host sandbox=false.",
+    "medium F20-7: provenance verifier does not check leftover git SRPs or Nix output identity bytes.",
+    "Goal 0020 not complete; Goal 0001 stays blocked; oracle/expected/0001/ absent."
+  ],
+  "uncertainty": [
+    "Whether cabal --offline with git present would clone or fail before clone was not executed (must not be executed as the next step).",
+    "Whether Darwin can enable Nix sandbox for this derivation; default is false.",
+    "Whether ghc-boot Version.hs quoted GIT_COMMIT_ID plus Setup.hs `-D GIT_COMMIT_ID=` (space) can ever change ghc --info; F13 host binary reported the placeholder.",
+    "Exact cabal-install Hackage dependency set for stage0 after SRP rewrite was not enumerated; hypothesis F20-4 remains untested by design.",
+    "tarball hashes were verified against locally realized FOD copies, not by a fresh Hackage fetch (network disabled). Attempt 1 FOD success plus 31/31 file-hash match is the evidence.",
+    "nixpkgs cabal-install vs in-tree stable-cabal as CABAL0/CABAL is a governor recipe choice, not decided here."
+  ],
+  "review_points": [
+    "critical F20-1 nix/patch-cabal-projects.py:10-16 — SRP regex does not match committed ghc-src cabal.project.stage0 (subdir on same line) or no-subdir hsc2hs/hpc-bin; 0/8 stanzas rewritten; leftover type: git causes Cabal-6666. Fix parser; fail closed if any source-repository-package remains. Fixture test before any rebuild.",
+    "high F20-2 nix/native-ghc.nix:44-52 — do not add git. Invalid offline bind; Darwin sandbox=false; floating tag stable-haskell/master; identity/credential leak; violates ADR 0007 and Goal 0020 hashed SRP inputs.",
+    "high F20-3 tests/provenance — missing rewriter tests. Smallest next work is a failing fixture test, not make native-ghc-nix.",
+    "high F20-4 nix/hackage-tarballs.nix vs stage0 — tarball pins are sound for 31 stage* sdists and incomplete for cabal-install closure and cabal update index. Choose USE_SYSTEM_CABAL or pin that closure; probe with cabal --offline on fixtures.",
+    "high F20-5 nix/native-ghc.nix:59 — GIT_COMMIT_ID env is not proof; remove or defer until manifest hashes exist.",
+    "medium F20-6 Makefile:33-34 — record network disabled for the compiler derivation; do not equate cabal --offline or FOD fetchurl with that AC.",
+    "medium F20-7 scripts/verify_native_ghc_provenance.py — bind Nix output hash and fail on leftover git SRPs; do not let a filled manifest plus GIT_COMMIT_ID string satisfy identity.",
+    "question: Version.hs:16 string literal GIT_COMMIT_ID vs Setup.hs:54 -D with space — embedding may be ineffective even as corroboration.",
+    "Goal 0020 must not be marked complete. Goal 0001 must stay blocked. Do not write oracle/expected/0001/."
+  ],
+  "children_active": false
+}

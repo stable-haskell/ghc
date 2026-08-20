@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 154,
+  "file_count": 166,
   "files": [
     {
       "path": ".envrc",
@@ -456,8 +456,8 @@
     },
     {
       "path": "nix/patch-cabal-projects.py",
-      "bytes": 2683,
-      "sha256": "5ada5a2556b396e757ec912fc372cdf76e8b8dadce38a44ebfa98d31b9dd8b19"
+      "bytes": 4813,
+      "sha256": "1feea0308d1d10ae45fc5dd167de61a851ec4ccc70d9db3df3e1ded3a4eabed3"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -508,6 +508,26 @@
       "path": "oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/measurements.json",
       "bytes": 2765,
       "sha256": "33ef9f778f2d856ac0213c5f299f0238973524e0e3f2e3a12ac599a0b348706c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T114521Z-0020-provenance-review/README.md",
+      "bytes": 1047,
+      "sha256": "052384b61aecf0bed9079430b63dd82c95e8888667e37e54fc43157222bbc814"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T114521Z-0020-provenance-review/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "7d9215bba05bea11da42c50e017d7f5dd8140c122254b182cc8d2051eded9668"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T114521Z-0020-provenance-review/report.json",
+      "bytes": 28276,
+      "sha256": "e5436dd13fa8a943780dc81185f3c1d9a9898b8424a1135763c281e2f2ae1ec1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T114521Z-0020-provenance-review/task.json",
+      "bytes": 2278,
+      "sha256": "4260ff7c1867f01ca8011e8bb160aeebe6ba385574007f6ef76980f2cdfdbb78"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -770,9 +790,49 @@
       "sha256": "f64da1f7cb60ff8ec99e880610ef6e9aca5e0cad204ede9fde50b56bbf7844a6"
     },
     {
+      "path": "tests/provenance/fixtures/ghc-src/README.md",
+      "bytes": 176,
+      "sha256": "69b8e0f9a3ec878d34777d8b8fbc91994aa3bcfd56f7f36f94cb20838e7377f3"
+    },
+    {
+      "path": "tests/provenance/fixtures/ghc-src/cabal.project.stage0",
+      "bytes": 418,
+      "sha256": "5ac226269449e84801bcf684b36fbf1e197a08ef83f833f5a07c45d1dcb13dcf"
+    },
+    {
+      "path": "tests/provenance/fixtures/ghc-src/cabal.project.stage1",
+      "bytes": 2641,
+      "sha256": "050f9ba77cb8c1f090f1cbede51af8e395fe6141c8cb7b3a03cf34fecfdb45d2"
+    },
+    {
+      "path": "tests/provenance/fixtures/ghc-src/cabal.project.stage2.common",
+      "bytes": 6805,
+      "sha256": "0395058032268c050b3f31412e82dc07f15eabf01bbf517e5a4bdd8cf9e01769"
+    },
+    {
+      "path": "tests/provenance/fixtures/ghc-src/cabal.project.stage2.dynamic",
+      "bytes": 371,
+      "sha256": "8b11ac0140824a98d04d90e007f55dd24979241ea6111d7f50aa0ad45e8b7992"
+    },
+    {
+      "path": "tests/provenance/fixtures/ghc-src/cabal.project.stage2.static",
+      "bytes": 314,
+      "sha256": "6f8234915bf45a1a12d3a55ca553de0656130b1f23b2c7fb7e1b883614957e07"
+    },
+    {
+      "path": "tests/provenance/fixtures/ghc-src/cabal.project.stage3",
+      "bytes": 6435,
+      "sha256": "a1d983897b8eb85335367bfb1bcdab561e6f4ba14031e95fccd1baf99c46f478"
+    },
+    {
       "path": "tests/provenance/test_native_ghc_provenance.py",
       "bytes": 3116,
       "sha256": "abb27ac01b33ea0bc180b2979df55d9095f572c7f9f7a2f1101dfbc8122140e0"
+    },
+    {
+      "path": "tests/provenance/test_patch_cabal_projects.py",
+      "bytes": 2978,
+      "sha256": "d713f2b968d752da14a2f78ab729fe54e06a6bd107ae8f9654d7b00638dfc105"
     }
   ]
 }

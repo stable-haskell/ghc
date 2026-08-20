@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-prov-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "bf68e7253505a944723d061d9555264ac00f20fe",
+  "branch": "agent/grok/0020-provenance-review",
+  "worktree": ".worktrees/0020-provenance-review",
+  "objective": "Read-only review of Goal 0020 native GHC provenance after two failed offline Nix builds. Do not edit, approve, capture expected/0001, or activate Goal 0001.",
+  "required_reading": [
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "nix/native-ghc.nix",
+    "nix/patch-cabal-projects.py",
+    "nix/hackage-tarballs.nix",
+    "flake.nix",
+    "scripts/verify_native_ghc_provenance.py",
+    "oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/README.md",
+    "docs/operations/FAILURE-CLASSIFICATION.md"
+  ],
+  "allow_paths": [
+    ".agent-runs/0020-prov-review/"
+  ],
+  "deny_paths": [
+    "goals/",
+    "oracle/expected/",
+    "oracle/0001/",
+    "flake.nix",
+    "flake.lock",
+    "nix/",
+    "sources/manifest.json",
+    "state/goal-state.json",
+    "AGENTS.md"
+  ],
+  "immutable_interfaces": [
+    "goals/0001-architecture-falsification-spikes.md acceptance criteria",
+    "oracle/expected/",
+    "sources/manifest.json ghc-src rev and narHash"
+  ],
+  "non_goals": [
+    "Do not patch.",
+    "Do not start a third GHC build.",
+    "Do not write oracle/expected/0001/.",
+    "Do not activate Goal 0001.",
+    "Do not spawn agents."
+  ],
+  "acceptance_criteria": [
+    "Structured report with fact vs inference, file:line findings, and a recommended next remediation step that is not a third unstructured build.",
+    "children_active false"
+  ],
+  "required_tests": [
+    "Read nix/patch-cabal-projects.py against cabal.project.stage0 SRP shape; do not run make native-ghc-nix"
+  ],
+  "resource_budget": {
+    "wall_seconds": 3600,
+    "no_output_seconds": 600,
+    "max_processes": 8,
+    "max_log_bytes": 10485760,
+    "max_worktree_bytes": 1073741824,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "Any edit of deny_paths",
+    "Recursive agent spawn",
+    "Third native GHC build"
+  ],
+  "expected_commits": 0,
+  "report_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.agent-runs/0020-prov-review/report.json"
+}
