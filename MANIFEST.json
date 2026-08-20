@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 200,
+  "file_count": 204,
   "files": [
     {
       "path": ".envrc",
@@ -421,8 +421,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11773,
-      "sha256": "a31907295d1c47198f61a31c64eb38abccbdf07a449bd95f253578db879103db"
+      "bytes": 11745,
+      "sha256": "db42ea3f968b7c83175d1a135132aa3744dffb38759638369e426acd8b73340f"
     },
     {
       "path": "goals/INDEX.md",
@@ -638,6 +638,26 @@
       "path": "oracle/0001/evidence/2026-08-20T123217Z-0020-cabal-cli-review/task.json",
       "bytes": 3202,
       "sha256": "e1593b8655c8b8b66253af618cb668f364d8564deea0df0d3b91fa1592d62183"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/README.md",
+      "bytes": 1771,
+      "sha256": "472d78e2e00cb447b0dbba8d207d6122c67a9f8e1e84349dabaa503f753b83fe"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/SHA256SUMS",
+      "bytes": 240,
+      "sha256": "2247b0712939c0038ee83aebc99fb88d0724b0b103da81e002715721e5776722"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/measurements.json",
+      "bytes": 2774,
+      "sha256": "2910dc62b81015f584da9a96994e611628c34d7d148c9442252b78efbca56ce7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/nix-build.log",
+      "bytes": 12526,
+      "sha256": "8b4935b4afb5ea0e5742cceaf79fbb923919ea216305e6fcc4c80e3be6096ebc"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -981,8 +1001,8 @@
     },
     {
       "path": "tests/provenance/test_cabal_install_317_identity.py",
-      "bytes": 3730,
-      "sha256": "8cbcfadb32eb62af0be8c4b719e7e783b136a1ca9ea4e10fce13e06c1eece61f"
+      "bytes": 4678,
+      "sha256": "0e54115046b9d94c4571ef897b0edf723787cba98962f35dbcee52482130e58d"
     },
     {
       "path": "tests/provenance/test_cabal_install_317_recipe.py",

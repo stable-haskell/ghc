@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "not_a_binary_bind": true,
+  "recorded_at_utc": "2026-08-20T12:44:50Z",
+  "head": "279ce90583861374cc51f0b7f5dff5390b337344",
+  "command": {
+    "argv": [
+      "nix",
+      "build",
+      ".#cabal-install-317",
+      "-L",
+      "--max-jobs",
+      "1",
+      "--cores",
+      "4",
+      "--offline"
+    ],
+    "network": "disabled",
+    "started_utc": "2026-08-20T12:44:50Z",
+    "ended_utc": "2026-08-20T12:46:18Z",
+    "wall_seconds_approx": 88,
+    "exit_status": 1,
+    "timeout_reached": false,
+    "no_output_stall": false
+  },
+  "facts": {
+    "derivation": {
+      "path": "/nix/store/4fb4s8037mz79mzag0dhs76272g04a2k-cabal-install-3.17.0.1.drv",
+      "file_sha256": "c5baeff5891447f2da879a1c968dbf1f51c2391ee1252f5ef9009adc279c4e82",
+      "nix_store_query_hash": "sha256:1i61c593hcsj34xmv23g53r2n0glsdyf3rqldiwgcwcz85clb2i7",
+      "failed_output_path": "/nix/store/6djlm80g6yqpik8gag06m11wmj53i267-cabal-install-3.17.0.1"
+    },
+    "nix_build_log": {
+      "path": "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/nix-build.log",
+      "bytes": 12526,
+      "sha256": "8b4935b4afb5ea0e5742cceaf79fbb923919ea216305e6fcc4c80e3be6096ebc"
+    },
+    "bootstrap_sources": {
+      "path": "/nix/store/h9akixgc2zw7g60h8ijk33p4ba60nmyg-cabal-317-bootstrap-sources",
+      "nix_store_query_hash": "sha256:0cbnkqd32820gny1x4yzqgv997r1mg8mi2aw4cpxjkvvsjqqz4k3",
+      "prefetched_before_offline_build": true
+    },
+    "builtins_matched": true,
+    "failure": {
+      "package": "alex-3.5.3.0",
+      "component": "exe:alex",
+      "error": "Module \u2018Paths_alex\u2019 does not export \u2018getDataDir\u2019.",
+      "file": "src/Main.hs:24",
+      "setup": "GHC 9.8.4 bundled Cabal Setup (ghc-pkg Cabal-3.10.3.0)"
+    },
+    "artifacts_cabal_install_317_manifest": null,
+    "oracle_expected_0001": "absent",
+    "native_ghc_nix_edited": false,
+    "second_compiler_build": false,
+    "leftover_processes": false
+  },
+  "inferences": {
+    "paths_module": "alex-3.5.3.0 imports Paths_alex.getDataDir. The Setup built with GHC 9.8.4's Cabal 3.10 autogen did not export that name. This is a bootstrap-plan vs host-Cabal mismatch, not a missing tarball hash."
+  },
+  "hypotheses_not_tested": [
+    "Building local Cabal 3.17 first, then using that Setup to build alex, would export getDataDir.",
+    "An older alex from the plan that does not import getDataDir would bootstrap.",
+    "nixpkgs alex used only as a bootstrap tool (not Makefile CABAL) would skip this unit."
+  ],
+  "blocker": "cabal-install 3.17.0.1 standalone tool did not build. Goal 0020 stays active. Goal 0001 stays blocked. Do not edit nix/native-ghc.nix. Do not start a native GHC build."
+}

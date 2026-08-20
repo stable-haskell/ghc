@@ -1,0 +1,126 @@
+Running phase: unpackPhase
+@nix { "action": "setPhase", "phase": "unpackPhase" }
+unpacking source archive /nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source
+source root is source
+Running phase: patchPhase
+@nix { "action": "setPhase", "phase": "patchPhase" }
+Running phase: updateAutotoolsGnuConfigScriptsPhase
+@nix { "action": "setPhase", "phase": "updateAutotoolsGnuConfigScriptsPhase" }
+Running phase: buildPhase
+@nix { "action": "setPhase", "phase": "buildPhase" }
+
+DO NOT use this script if you have another recent cabal-install available.
+This script is intended only for bootstrapping cabal-install on new
+architectures.
+
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-9.8.4 --info
+Unpacking /nix/store/h9akixgc2zw7g60h8ijk33p4ba60nmyg-cabal-317-bootstrap-sources/bootstrap-sources.tar.gz to _build/tarballs
+using plan-bootstrap.json (_build/tarballs/plan-bootstrap.json) from /nix/store/h9akixgc2zw7g60h8ijk33p4ba60nmyg-cabal-317-bootstrap-sources/bootstrap-sources.tar.gz
+Bootstrapping cabal-install with GHC 9.8.4 at /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-9.8.4...
+Creating package database _build/packages.conf
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 init _build/packages.conf
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe rts-1.0.2
+Using rts-1.0.2 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe ghc-prim-0.11.0
+Using ghc-prim-0.11.0 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe ghc-bignum-1.3
+Using ghc-bignum-1.3 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe base-4.19.2.0
+Using base-4.19.2.0 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe array-0.5.8.0
+Using array-0.5.8.0 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe deepseq-1.5.1.0
+Using deepseq-1.5.1.0 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe ghc-boot-th-9.8.4
+Using ghc-boot-th-9.8.4 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe pretty-1.1.3.6
+Using pretty-1.1.3.6 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe template-haskell-2.21.0.0
+Using template-haskell-2.21.0.0 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe containers-0.6.8
+Using containers-0.6.8 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe bytestring-0.12.1.0
+Using bytestring-0.12.1.0 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe transformers-0.6.1.0
+Using transformers-0.6.1.0 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe mtl-2.3.1
+Using mtl-2.3.1 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe stm-2.5.3.1
+Using stm-2.5.3.1 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe exceptions-0.10.7
+Using exceptions-0.10.7 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe filepath-1.4.301.0
+Using filepath-1.4.301.0 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe time-1.12.2
+Using time-1.12.2 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe unix-2.8.6.0
+Using unix-2.8.6.0 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe directory-1.3.8.5
+Using directory-1.3.8.5 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe binary-0.8.9.1
+Using binary-0.8.9.1 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe text-2.1.1
+Using text-2.1.1 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe parsec-3.1.17.0
+Using parsec-3.1.17.0 from GHC...
+bootstrap: running /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 describe semaphore-compat-1.0.0
+Using semaphore-compat-1.0.0 from GHC...
+bootstrap: running cwd=_build/unpacked/alex-3.5.3.0 /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-9.8.4 --make -package-env=- -i -odir=/nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/setup -hidir=/nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/setup -o /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/setup/Setup Setup
+[1 of 2] Compiling Main             ( Setup.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/setup/Main.o )
+[2 of 2] Linking /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/setup/Setup
+bootstrap: running cwd=_build/unpacked/alex-3.5.3.0 /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/setup/Setup configure --builddir=/nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0 --package-db=/nix/var/nix/builds/nix-87185-2941234784/source/_build/packages.conf --prefix=/nix/var/nix/builds/nix-87185-2941234784/source/_build/pseudostore --bindir=/nix/var/nix/builds/nix-87185-2941234784/source/_build/bin --extra-prog-path=/nix/var/nix/builds/nix-87185-2941234784/source/_build/bin --with-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-9.8.4 --with-hc-pkg=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 --with-hsc2hs=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/hsc2hs-ghc-9.8.4 --flags= exe:alex
+Configuring executable 'alex' for alex-3.5.3.0..
+bootstrap: running cwd=_build/unpacked/alex-3.5.3.0 /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/setup/Setup build --builddir=/nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0 -j4
+Preprocessing executable 'alex' for alex-3.5.3.0..
+Building executable 'alex' for alex-3.5.3.0..
+[ 1 of 19] Compiling DFS              ( src/DFS.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/DFS.o )
+[ 2 of 19] Compiling Data.Ranged.Boundaries ( src/Data/Ranged/Boundaries.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/Data/Ranged/Boundaries.o )
+[ 3 of 19] Compiling Data.Ranged.Ranges ( src/Data/Ranged/Ranges.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/Data/Ranged/Ranges.o )
+[ 4 of 19] Compiling Data.Ranged.RangedSet ( src/Data/Ranged/RangedSet.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/Data/Ranged/RangedSet.o )
+[ 5 of 19] Compiling Data.Ranged      ( src/Data/Ranged.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/Data/Ranged.o )
+[ 6 of 19] Compiling Paths_alex       ( /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/autogen/Paths_alex.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/Paths_alex.o )
+[ 7 of 19] Compiling UTF8             ( src/UTF8.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/UTF8.o )
+[ 8 of 19] Compiling CharSet          ( src/CharSet.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/CharSet.o )
+[ 9 of 19] Compiling Util             ( src/Util.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/Util.o )
+[10 of 19] Compiling AbsSyn           ( src/AbsSyn.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/AbsSyn.o )
+[11 of 19] Compiling ParseMonad       ( src/ParseMonad.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/ParseMonad.o )
+[12 of 19] Compiling Scan             ( src/Scan.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/Scan.o )
+[13 of 19] Compiling Parser           ( src/Parser.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/Parser.o )
+[14 of 19] Compiling Output           ( src/Output.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/Output.o )
+[15 of 19] Compiling NFA              ( src/NFA.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/NFA.o )
+[16 of 19] Compiling Info             ( src/Info.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/Info.o )
+[17 of 19] Compiling DFAMin           ( src/DFAMin.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/DFAMin.o )
+[18 of 19] Compiling DFA              ( src/DFA.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/DFA.o )
+[19 of 19] Compiling Main             ( src/Main.hs, /nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/build/alex/alex-tmp/Main.o )
+
+[;1msrc/Main.hs:24:41: [;1m[31merror[0m[0m[;1m: [[;1m[31mGHC-61689[0m[0m[;1m][0m[0m[;1m
+    Module ‘Paths_alex’ does not export ‘getDataDir’.[0m[0m
+[;1m[34m   |[0m[0m
+[;1m[34m24 |[0m[0m import Paths_alex            ( version, [;1m[31mgetDataDir[0m[0m )
+[;1m[34m   |[0m[0m[;1m[31m                                         ^^^^^^^^^^[0m[0m
+Traceback (most recent call last):
+  File [35m"/nix/var/nix/builds/nix-87185-2941234784/source/bootstrap/bootstrap.py"[0m, line [35m521[0m, in [35m<module>[0m
+    [31mmain[0m[1;31m()[0m
+    [31m~~~~[0m[1;31m^^[0m
+  File [35m"/nix/var/nix/builds/nix-87185-2941234784/source/bootstrap/bootstrap.py"[0m, line [35m484[0m, in [35mmain[0m
+    [31mbootstrap[0m[1;31m(info, ghc)[0m
+    [31m~~~~~~~~~[0m[1;31m^^^^^^^^^^^[0m
+  File [35m"/nix/var/nix/builds/nix-87185-2941234784/source/bootstrap/bootstrap.py"[0m, line [35m287[0m, in [35mbootstrap[0m
+    [31minstall_dep[0m[1;31m(dep, ghc)[0m
+    [31m~~~~~~~~~~~[0m[1;31m^^^^^^^^^^[0m
+  File [35m"/nix/var/nix/builds/nix-87185-2941234784/source/bootstrap/bootstrap.py"[0m, line [35m224[0m, in [35minstall_dep[0m
+    [31minstall_sdist[0m[1;31m(dist_dir, sdist_dir, ghc, dep.flags, dep.component)[0m
+    [31m~~~~~~~~~~~~~[0m[1;31m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  File [35m"/nix/var/nix/builds/nix-87185-2941234784/source/bootstrap/bootstrap.py"[0m, line [35m261[0m, in [35minstall_sdist[0m
+    [31mcheck_call[0m[1;31m([setup, 'build'] + build_args)[0m
+    [31m~~~~~~~~~~[0m[1;31m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  File [35m"/nix/var/nix/builds/nix-87185-2941234784/source/bootstrap/bootstrap.py"[0m, line [35m253[0m, in [35mcheck_call[0m
+    [31msubprocess_run[0m[1;31m(args, cwd=sdist_dir, check=True)[0m
+    [31m~~~~~~~~~~~~~~[0m[1;31m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+  File [35m"/nix/var/nix/builds/nix-87185-2941234784/source/bootstrap/bootstrap.py"[0m, line [35m518[0m, in [35msubprocess_run[0m
+    return [31msubprocess.run[0m[1;31m(args, **kwargs)[0m
+           [31m~~~~~~~~~~~~~~[0m[1;31m^^^^^^^^^^^^^^^^[0m
+  File [35m"/nix/store/kmq6qdcg0yq6r4awf02dgq003n42r6zk-python3-3.14.7/lib/python3.14/subprocess.py"[0m, line [35m578[0m, in [35mrun[0m
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+[1;35msubprocess.CalledProcessError[0m: [35mCommand '[PosixPath('/nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0/setup/Setup'), 'build', '--builddir=/nix/var/nix/builds/nix-87185-2941234784/source/_build/dists/alex-3.5.3.0', '-j4']' returned non-zero exit status 1.[0m

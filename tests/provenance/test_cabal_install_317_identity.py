@@ -22,7 +22,26 @@ from verify_cabal_install_317 import (  # noqa: E402
 )
 
 
+FAIL_EV = (
+    ROOT
+    / "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/measurements.json"
+)
+
+
 class CabalInstall317IdentityTests(unittest.TestCase):
+    def test_bootstrap_failure_evidence_is_alex_paths_getdatadir(self) -> None:
+        record = json.loads(FAIL_EV.read_text(encoding="utf-8"))
+        self.assertEqual(record["head"], "279ce90583861374cc51f0b7f5dff5390b337344")
+        self.assertEqual(record["command"]["exit_status"], 1)
+        self.assertEqual(record["command"]["network"], "disabled")
+        self.assertEqual(record["facts"]["failure"]["package"], "alex-3.5.3.0")
+        self.assertIn("getDataDir", record["facts"]["failure"]["error"])
+        self.assertFalse(record["facts"]["native_ghc_nix_edited"])
+        log = (FAIL_EV.parent / "nix-build.log").read_bytes()
+        digest = __import__("hashlib").sha256(log).hexdigest()
+        self.assertEqual(digest, record["facts"]["nix_build_log"]["sha256"])
+        self.assertIn(b"getDataDir", log)
+
     def test_missing_manifest_fails_closed(self) -> None:
         self.assertFalse(MANIFEST.is_file())
         errors = verify()

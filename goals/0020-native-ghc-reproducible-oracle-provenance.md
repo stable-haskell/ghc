@@ -216,5 +216,5 @@ attribution. Do not push.
 - **Defects and permanent regressions:** selected CI cache-hit mapping (nixpkgs cabal-install as `USE_SYSTEM_CABAL`) is falsified. Not a Goal 0001 oracle defect.
 - **Architecture/security review:** pending until a reproducible binary exists; do not treat this failure as provenance proof.
 - **Target-defined behavior introduced:** none.
-- **Remaining uncertainty:** Selected identity (review 0020-cabal-cli-review): Makefile `CABAL` must be cabal-install **3.17.0.1** from flake-locked `cabal-src` `01d053ac98e93b24f2f93234f0dbf185c63f1a88`. A standalone offline Nix package `cabal-install-317` is the staged gate before another native GHC build. That tool is not yet built. Do not edit `nix/native-ghc.nix` until the Cabal gate plus a fresh provenance review succeed.
+- **Remaining uncertainty:** The staged `cabal-install-317` offline bootstrap failed at alex-3.5.3.0 (`Paths_alex` does not export `getDataDir`; drv `4fb4s803…`, log SHA-256 `8b4935b4afb5ea0e5742cceaf79fbb923919ea216305e6fcc4c80e3be6096ebc`). Do not start a second Cabal-tool compile or edit `nix/native-ghc.nix` until a review of this failure. Goal 0001 stays blocked. `oracle/expected/0001/` absent.
 - **Next permitted goal:** still Goal 0020 (active). Goal 0001 stays blocked. Do not capture `oracle/expected/0001/`. After 0020 completes, Goal 0001 becomes ready, not active.
