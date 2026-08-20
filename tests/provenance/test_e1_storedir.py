@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""E1 P-DET-STOREDIR characterization and live store-dir contract.
+"""E1 P-DET-STOREDIR: historical store-dir-only wrapper and two-build facts.
 
-Preserves E1 falsification evidence (Paths_Cabal.hi nonce on drv
-392yiy2v). Live recipe must still rewrite --store-dir. E2 may also
-rewrite --builddir; that live knob is contracted in test_e2_builddir.
-Does not add E3-E7 knobs. No compiler build in this module.
+Historical wrapper assertions load the frozen dbbac97 snapshot under
+tests/provenance/fixtures/e1-storedir/, not the live wrapper. Live
+--builddir rewrite is contracted in test_e2_builddir.
+
+Primary falsifier after the E1 builds is Paths_Cabal.hi nonce on drv
+392yiy2v, not Dummy flags. Those two-build facts are immutable. No
+compiler build in this module.
 """
 from __future__ import annotations
 
@@ -16,7 +19,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 NIX = ROOT / "nix/native-ghc.nix"
-WRAPPER = ROOT / "nix/cabal-e1-storedir-wrapper.py"
+# Frozen E1 wrapper (dbbac97). Do not point this at the live wrapper.
+WRAPPER = (
+    ROOT / "tests/provenance/fixtures/e1-storedir/cabal-e1-storedir-wrapper.py"
+)
+E1_WRAPPER_SHA = "e303a4a850c8cf504143f989d60a4e4cf46359757424281ce14db1f142816cb1"
+E1_NIX_SHA = "04f342df45a591ea47edc512472df119982491b10afd87472106b7bdafc06829"
 MAKEFILE = ROOT / "Makefile"
 GOAL = ROOT / "goals/0020-native-ghc-reproducible-oracle-provenance.md"
 INVARIANTS = ROOT / "docs/architecture/INVARIANTS.md"
@@ -45,6 +53,10 @@ def load_wrapper():
 
 
 class E1StoredirTests(unittest.TestCase):
+    def test_frozen_e1_wrapper_digest_matches_dbbac97(self) -> None:
+        digest = hashlib.sha256(WRAPPER.read_bytes()).hexdigest()
+        self.assertEqual(digest, E1_WRAPPER_SHA)
+
     def test_wrapper_rewrites_store_dir_only(self) -> None:
         mod = load_wrapper()
         argv = [
@@ -67,19 +79,26 @@ class E1StoredirTests(unittest.TestCase):
             new[new.index("--store-dir") + 1],
             f"{OUT}/cabal-store/stage2",
         )
+        self.assertEqual(new[new.index("--builddir") + 1], NONCE_BUILDDIR)
         self.assertEqual(new[new.index("--logs-dir") + 1], "/tmp/logs")
         self.assertIn("-ghcversion-file=/nix/var/nix/builds/nix-41031-19990418/source/rts/include/ghcversion.h", new)
         self.assertNotIn(NONCE_STAGE2, new)
+        self.assertIn(NONCE_BUILDDIR, new)
         stage1 = mod.rewrite_argv(["--store-dir", NONCE_STAGE1], OUT)
         self.assertEqual(stage1, ["--store-dir", f"{OUT}/cabal-store/stage1"])
 
-    def test_wrapper_still_forbids_e3_e7(self) -> None:
-        src = WRAPPER.read_text(encoding="utf-8")
+    def test_wrapper_does_not_rewrite_builddir_flag(self) -> None:
+        text = WRAPPER.read_text(encoding="utf-8")
+        self.assertIn("rewrite Cabal --store-dir only", text)
+        self.assertIn("Do not rewrite --builddir", text)
+        self.assertNotIn('== "--builddir"', text)
+        self.assertNotIn("startswith(\"--builddir", text)
+        mod = load_wrapper()
+        src = Path(mod.__file__).read_text(encoding="utf-8")
         self.assertNotIn("THREADS=1", src)
         self.assertNotIn("fobject-determinism", src)
         self.assertNotIn("ffile-prefix-map", src)
         self.assertNotIn("no_uuid", src)
-        self.assertNotIn("SOURCE_DATE_EPOCH", src)
 
     def test_native_ghc_nix_wires_wrapper_and_store_symlinks_only(self) -> None:
         text = NIX.read_text(encoding="utf-8")
@@ -90,6 +109,7 @@ class E1StoredirTests(unittest.TestCase):
         self.assertIn('_build/stage2/store', text)
         self.assertIn("ln -sfn", text)
         self.assertIn("P-DET-STOREDIR", text)
+        self.assertNotIn('== "--builddir"', text)
         self.assertNotIn("ffile-prefix-map", text)
         self.assertNotIn("fobject-determinism", text)
         self.assertNotIn("no_uuid", text)
@@ -101,6 +121,7 @@ class E1StoredirTests(unittest.TestCase):
         self.assertNotIn("ghcversion-file=rts/include/ghcversion.h", text)
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         self.assertNotEqual(digest, PRE_E1_NIX_SHA)
+        self.assertNotEqual(digest, E1_NIX_SHA)
 
     def test_does_not_patch_ghc_makefile(self) -> None:
         text = NIX.read_text(encoding="utf-8")
@@ -116,6 +137,15 @@ class E1StoredirTests(unittest.TestCase):
         self.assertEqual(hist["recipe_sha256_native_ghc_nix"], PRE_E1_NIX_SHA)
         live = hashlib.sha256(NIX.read_bytes()).hexdigest()
         self.assertNotEqual(live, PRE_E1_NIX_SHA)
+
+    def test_e1_recipe_digest_locked_in_first_realization_record(self) -> None:
+        import json
+
+        ev = ROOT / "oracle/0001/evidence/2026-08-20T202510Z-0020-e1-storedir-build"
+        meas = json.loads((ev / "measurements.json").read_text(encoding="utf-8"))
+        self.assertEqual(meas["facts"]["recipe_sha256_native_ghc_nix"], E1_NIX_SHA)
+        live = hashlib.sha256(NIX.read_bytes()).hexdigest()
+        self.assertNotEqual(live, E1_NIX_SHA)
 
     def test_e1_first_realization_paths_cabal_still_has_nonce(self) -> None:
         import json

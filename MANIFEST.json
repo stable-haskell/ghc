@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 494,
+  "file_count": 496,
   "files": [
     {
       "path": ".envrc",
@@ -2320,6 +2320,16 @@
       "sha256": "39245350fb9751fd6ea187d585be7df39685f06783d9bc04ad05806dd25e0ce1"
     },
     {
+      "path": "tests/provenance/fixtures/e1-storedir/README.md",
+      "bytes": 464,
+      "sha256": "927942fe28ee859b40957e0d5c6dcad8e76c782de545f55e41a355d11f314bd6"
+    },
+    {
+      "path": "tests/provenance/fixtures/e1-storedir/cabal-e1-storedir-wrapper.py",
+      "bytes": 1780,
+      "sha256": "e303a4a850c8cf504143f989d60a4e4cf46359757424281ce14db1f142816cb1"
+    },
+    {
       "path": "tests/provenance/fixtures/ghc-src/.github/workflows/ci.yml",
       "bytes": 8648,
       "sha256": "df4df84e778c590e5c0f60400ee726679cfb3dd13f6c3921d6eae875faa0a8ba"
@@ -2416,8 +2426,8 @@
     },
     {
       "path": "tests/provenance/test_e1_storedir.py",
-      "bytes": 7096,
-      "sha256": "4dde84b2934c3c4e696e4ea5ca4d9fbc91fd205178bb34c5523f5e8dcb3ce12b"
+      "bytes": 8616,
+      "sha256": "0a65882ebdee6b34f18ac6e3850f4aa84ce8c202f99315e0b6d1dd2c4fd6a76e"
     },
     {
       "path": "tests/provenance/test_e2_builddir.py",
