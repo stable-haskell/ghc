@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-e1-storedir-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "9889b19347e5b53524fde2f9f09a1394fdba1c1e",
+  "branch": "agent/grok/0020-e1-storedir-review",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a02117-e2e9-7b51-a189-973f8e81f066",
+  "objective": "Read-only adversarial review of E1 store-dir falsifier at 9889b19. Do not complete Goal 0020 or start E2.",
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-20T214500Z-0020-e1-storedir-review/report.json",
+  "network_policy": "disabled"
+}

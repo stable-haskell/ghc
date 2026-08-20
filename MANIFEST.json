@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 470,
+  "file_count": 474,
   "files": [
     {
       "path": ".envrc",
@@ -1908,6 +1908,26 @@
       "path": "oracle/0001/evidence/2026-08-20T205800Z-0020-e1-storedir-rebuild/wrapper.log",
       "bytes": 2171,
       "sha256": "f8d6931158a9bfea9852285f9d605869b14add24d24312a7eaa9b10b2c2e602c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T214500Z-0020-e1-storedir-review/README.md",
+      "bytes": 601,
+      "sha256": "19bc657651deaa4fc9b2ab4571083ed571f9de31bd48e493dcdf71de59634454"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T214500Z-0020-e1-storedir-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "9c1b6bcae2a844b1e9c20bccadfacb51d04164359c6180063c6d3fba514798e7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T214500Z-0020-e1-storedir-review/report.json",
+      "bytes": 25889,
+      "sha256": "27cfbe9e08dfbc006259ff1aff54f1d973c8dd41c0ed08611d1042aa3bca7737"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T214500Z-0020-e1-storedir-review/task.json",
+      "bytes": 617,
+      "sha256": "b6dda030f897b8cb39ee616a0f75005aff0e610d8c66c1d96a76992e399ac76f"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
