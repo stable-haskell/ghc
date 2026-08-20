@@ -12,7 +12,7 @@
       "goal_file": "goals/0000-repository-foundation-and-pins.md",
       "prompt_file": "goal-prompts/0000-repository-foundation-and-pins.goal",
       "completion_commit": "244aa76802020e7fbbd512f602fc2c9eb187a93d",
-      "artifact_manifest": null,
+      "artifact_manifest": "sources/manifest.json",
       "updated_at": "2026-08-20"
     },
     {

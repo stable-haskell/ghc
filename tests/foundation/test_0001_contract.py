@@ -140,6 +140,41 @@ class Goal0001ContractTests(unittest.TestCase):
         self.assertIn("write_expected_preflight", runner)
         self.assertIn("comparable(", runner)
 
+    def test_goal_0000_artifact_manifest_is_existing_source_manifest(self) -> None:
+        state = json.loads((ROOT / "state/goal-state.json").read_text(encoding="utf-8"))
+        g0 = next(g for g in state["goals"] if g["id"] == "0000")
+        self.assertEqual(g0["completion_commit"], "244aa76802020e7fbbd512f602fc2c9eb187a93d")
+        self.assertEqual(g0["artifact_manifest"], "sources/manifest.json")
+        path = ROOT / g0["artifact_manifest"]
+        self.assertTrue(path.is_file())
+        digest = __import__("hashlib").sha256(path.read_bytes()).hexdigest()
+        self.assertEqual(
+            digest,
+            "199551855c1383aef0db67cbaee991e40588a879a9ad8149e3f1d1a2416bac85",
+        )
+
+    def test_f13_binary_is_not_bound_and_expected_0001_absent(self) -> None:
+        self.assertFalse((ROOT / "oracle/expected/0001/programs.json").is_file())
+        g1 = json.loads((ROOT / "state/goal-state.json").read_text(encoding="utf-8"))
+        self.assertIsNone(g1["active_goal"])
+        goal = next(g for g in g1["goals"] if g["id"] == "0001")
+        self.assertEqual(goal["status"], "ready")
+        measurements = json.loads(
+            (
+                ROOT
+                / "oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/measurements.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertTrue(measurements["not_a_binary_bind_to_ghc_rev"])
+        self.assertEqual(
+            measurements["facts"]["oracle_binary"]["project_git_commit_id"],
+            "GIT_COMMIT_ID",
+        )
+        self.assertNotIn(
+            "2c2ebfa8",
+            measurements["facts"]["oracle_binary"]["project_git_commit_id"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

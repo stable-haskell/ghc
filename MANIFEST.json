@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 142,
+  "file_count": 145,
   "files": [
     {
       "path": ".envrc",
@@ -321,8 +321,8 @@
     },
     {
       "path": "goals/0001-architecture-falsification-spikes.md",
-      "bytes": 12804,
-      "sha256": "99a02ad0bd433d3abb6404a58df94f11723d6e395ee79e315a5e64ec7fe3898b"
+      "bytes": 13446,
+      "sha256": "c2d40c94733f265686119d75736769cb675fe2db1da87f6b41ad4f7ae0527c89"
     },
     {
       "path": "goals/0002-ghc-to-jstg-adapter.md",
@@ -468,6 +468,21 @@
       "path": "oracle/0001/evidence/2026-08-20T104746Z-adversarial-review-99729b4/task.json",
       "bytes": 6488,
       "sha256": "2d444bc7f3a5d403ae584c26e1408f066910c3c22d9766e7277cfaa867d59b4f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/README.md",
+      "bytes": 3429,
+      "sha256": "f967f796393f4c5e144bf067f30b38630abae3c0f8cd4fc09a254d0393279c23"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/SHA256SUMS",
+      "bytes": 160,
+      "sha256": "70928df568082df5b8a305ce72f4de9d840e39f3c5eddbe030e911461e85624e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/measurements.json",
+      "bytes": 2765,
+      "sha256": "33ef9f778f2d856ac0213c5f299f0238973524e0e3f2e3a12ac599a0b348706c"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -651,8 +666,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 10117,
-      "sha256": "83c05f7f4c0a5bab941076dab8c2cd98b37983f3cf80a26ea4c6ce6e1dac0f98"
+      "bytes": 10136,
+      "sha256": "1125bceeaa595348a1aa72f68be80fb466cca5227f8a03cfdfdf3f42409ea30f"
     },
     {
       "path": "state/leases.json",
@@ -681,8 +696,8 @@
     },
     {
       "path": "tests/foundation/test_0001_contract.py",
-      "bytes": 6526,
-      "sha256": "fe8a601654b56d61f89de551141b445de69c5879124247f282201eee94e8b90c"
+      "bytes": 8215,
+      "sha256": "f13417f2c774b7c530bc8e9d3e6be52e98b0a79f7b9808df147acec64e617971"
     },
     {
       "path": "tests/foundation/test_env.py",

@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "not_a_binary_bind_to_ghc_rev": true,
+  "recorded_at_utc": "2026-08-20T11:00:00Z",
+  "head": "269b3e15e8b5857c6c726ecdf2ba889dd540083e",
+  "goal_0000_completion_commit": "244aa76802020e7fbbd512f602fc2c9eb187a93d",
+  "facts": {
+    "flake_lock_ghc_src": {
+      "type": "github",
+      "owner": "stable-haskell",
+      "repo": "ghc",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "narHash": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI="
+    },
+    "sources_manifest_ghc_src": {
+      "origin": "https://github.com/stable-haskell/ghc",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "nar_hash": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+      "file_sha256": "199551855c1383aef0db67cbaee991e40588a879a9ad8149e3f1d1a2416bac85"
+    },
+    "nix_store_ghc_src": {
+      "path": "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source",
+      "nix_hash_path": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+      "nix_store_query_hash": "sha256:0lklbn9qs3brdfwzrw6byxslr288spxw0rvgryf26ppklyhzkhz4"
+    },
+    "local_src_vs_store": {
+      "store_files": 25544,
+      "src_files_excluding_build": 25591,
+      "only_in_store": 0,
+      "content_changed": [
+        "cabal.project.stage0",
+        "cabal.project.stage1",
+        "cabal.project.stage2.common",
+        "cabal.project.stage3"
+      ],
+      "content_change_class": "documented SRP tag rewrite stable-haskell/master -> 01d053ac98e93b24f2f93234f0dbf185c63f1a88"
+    },
+    "oracle_binary": {
+      "path": ".cache/ghc-native/src/_build/dist/bin/ghc",
+      "sha256": "f7e764dcba6aa2893c11fa71087bbba4dd83001edeb31abec4bd320f8af4641d",
+      "bytes": 170970224,
+      "file": "Mach-O 64-bit executable arm64",
+      "ghc_version_stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
+      "numeric_version": "9.14",
+      "project_git_commit_id": "GIT_COMMIT_ID"
+    },
+    "bootstrap_toolchain_this_shell": {
+      "GHC0": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc",
+      "GHC0_sha256": "0ad119e7e7e79ae86f133b0219965c9d04a60f26f26096d45c72ff660ac88c26",
+      "CABAL0": "/nix/store/xz2r3clcmbjnr8x1zxmpf0dq1raav22p-cabal-install-3.16.1.0/bin/cabal",
+      "CABAL0_sha256": "76d6c3719dacd9b7c3fed94243d0b94090811ba23eba6585a1920503da7ee333"
+    }
+  },
+  "blocker": "The native oracle binary does not contain rev 2c2ebfa8a18a017f023d3681efc98e6731281abd. ghc --info Project Git commit id is the placeholder GIT_COMMIT_ID. No Goal 0000 artifact_manifest records this binary hash. The local bootstrap used live cabal/Hackage fetches (Goal 0000 remaining uncertainty). Version string 9.14 is not a bind."
+}
