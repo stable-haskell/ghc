@@ -13,8 +13,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from verify_native_ghc_provenance import (  # noqa: E402
     MANIFEST,
+    OracleGhcError,
     PLACEHOLDER,
     placeholder_is_sole_bind,
+    resolve_oracle_ghc,
     verify,
 )
 
@@ -28,6 +30,12 @@ class NativeGhcProvenanceTests(unittest.TestCase):
     def test_committed_manifest_binds_binary(self) -> None:
         self.assertTrue(MANIFEST.is_file())
         self.assertEqual(verify(), [])
+        bound = Path(json.loads(MANIFEST.read_text(encoding="utf-8"))["binary_path"])
+        self.assertEqual(resolve_oracle_ghc(), bound)
+        self.assertEqual(resolve_oracle_ghc(override=bound), bound)
+        with self.assertRaises(OracleGhcError) as ctx:
+            resolve_oracle_ghc(override=ROOT / ".cache/ghc-native/src/_build/dist/bin/ghc")
+        self.assertIn(".cache/ghc-native", str(ctx.exception))
 
     def test_placeholder_alone_is_not_a_bind(self) -> None:
         self.assertTrue(

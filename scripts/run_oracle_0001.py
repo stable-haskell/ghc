@@ -13,11 +13,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from agent_env import sanitize_env  # noqa: E402
+from verify_native_ghc_provenance import OracleGhcError, resolve_oracle_ghc  # noqa: E402
 
 SRC = ROOT / "oracle/0001/src"
 EXPECTED = ROOT / "oracle/expected/0001/programs.json"
-DEFAULT_GHC = ROOT / ".cache/ghc-native/src/_build/dist/bin/ghc"
 CONTRACT = ROOT / "oracle/0001/contract.json"
+MANIFEST = ROOT / "artifacts/native-ghc/manifest.json"
 
 
 class CaptureError(RuntimeError):
@@ -118,9 +119,23 @@ def comparable(payload: dict) -> dict:
     }
 
 
+def _ghc_override(cli: Path | None) -> Path | None:
+    if cli is not None:
+        return cli
+    env = os.environ.get("GHC_ORACLE")
+    if env:
+        return Path(env)
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--ghc", type=Path, default=Path(os.environ.get("GHC_ORACLE", str(DEFAULT_GHC))))
+    parser.add_argument(
+        "--ghc",
+        type=Path,
+        default=None,
+        help="Must be the binary_path in artifacts/native-ghc/manifest.json when set",
+    )
     parser.add_argument("--write-expected", action="store_true")
     args = parser.parse_args()
     contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
@@ -139,8 +154,11 @@ def main() -> int:
             print(str(exc), file=sys.stderr)
             return 2
 
-    if not args.ghc.is_file():
-        print(f"native oracle GHC not found: {args.ghc}", file=sys.stderr)
+    try:
+        ghc = resolve_oracle_ghc(override=_ghc_override(args.ghc))
+    except OracleGhcError as exc:
+        print(str(exc), file=sys.stderr)
+        print(f"native oracle GHC is only the compiler bound by {MANIFEST}", file=sys.stderr)
         return 2
     if contract.get("oracle", {}).get("network") != "disabled":
         print("oracle network policy must be disabled", file=sys.stderr)
@@ -163,9 +181,9 @@ def main() -> int:
         print(f"sources not named in contract: {extra}", file=sys.stderr)
         return 2
     records = [
-        smoke_one(args.ghc, SRC / name, out_dir, flags, env, timeout) for name in named
+        smoke_one(ghc, SRC / name, out_dir, flags, env, timeout) for name in named
     ]
-    version = run([str(args.ghc), "--version"], env, timeout).stdout.strip()
+    version = run([str(ghc), "--version"], env, timeout).stdout.strip()
     payload = {
         "profile_id": contract["profile_id"],
         "ghc_rev": contract["ghc_rev"],

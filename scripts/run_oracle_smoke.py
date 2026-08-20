@@ -11,9 +11,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from verify_native_ghc_provenance import OracleGhcError, resolve_oracle_ghc  # noqa: E402
+
 SRC = ROOT / "oracle/src"
 EXPECTED = ROOT / "oracle/expected"
-DEFAULT_GHC = ROOT / ".cache/ghc-native/src/_build/dist/bin/ghc"
+MANIFEST = ROOT / "artifacts/native-ghc/manifest.json"
 
 
 def run(argv: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
@@ -54,14 +57,30 @@ def normalize(record: dict) -> dict:
     }
 
 
+def _ghc_override(cli: Path | None) -> Path | None:
+    if cli is not None:
+        return cli
+    env = os.environ.get("GHC_ORACLE")
+    if env:
+        return Path(env)
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--ghc", type=Path, default=Path(os.environ.get("GHC_ORACLE", str(DEFAULT_GHC))))
+    parser.add_argument(
+        "--ghc",
+        type=Path,
+        default=None,
+        help="Must be the binary_path in artifacts/native-ghc/manifest.json when set",
+    )
     parser.add_argument("--write-expected", action="store_true")
     args = parser.parse_args()
-    if not args.ghc.is_file():
-        print(f"native oracle GHC not found: {args.ghc}", file=sys.stderr)
-        print("build it with: nix develop --command make native-ghc", file=sys.stderr)
+    try:
+        ghc = resolve_oracle_ghc(override=_ghc_override(args.ghc))
+    except OracleGhcError as exc:
+        print(str(exc), file=sys.stderr)
+        print(f"native oracle GHC is only the compiler bound by {MANIFEST}", file=sys.stderr)
         return 2
     out_dir = ROOT / ".cache/oracle-smoke"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -69,9 +88,9 @@ def main() -> int:
     if not sources:
         print("no oracle sources", file=sys.stderr)
         return 2
-    records = [smoke_one(args.ghc, hs, out_dir) for hs in sources]
+    records = [smoke_one(ghc, hs, out_dir) for hs in sources]
     expected_path = EXPECTED / "smoke.json"
-    version = run([str(args.ghc), "--version"]).stdout.strip()
+    version = run([str(ghc), "--version"]).stdout.strip()
     if args.write_expected:
         EXPECTED.mkdir(parents=True, exist_ok=True)
         payload = {

@@ -13,6 +13,11 @@ MANIFEST = ROOT / "artifacts/native-ghc/manifest.json"
 SCHEMA = ROOT / "schemas/native-ghc-artifact.schema.json"
 SOURCES = ROOT / "sources/manifest.json"
 PLACEHOLDER = "GIT_COMMIT_ID"
+HOST_CACHE_MARKER = ".cache/ghc-native"
+
+
+class OracleGhcError(RuntimeError):
+    """Native oracle GHC is missing, unbound, or fails the manifest hash."""
 
 
 def sha256_file(path: Path) -> str:
@@ -25,6 +30,64 @@ def sha256_file(path: Path) -> str:
 
 def load_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def manifest_binary_path(manifest: dict) -> Path:
+    raw = str(manifest.get("binary_path") or "")
+    path = Path(raw)
+    if not path.is_absolute():
+        path = ROOT / path
+    return path
+
+
+def is_host_cache_binary(path: Path | str) -> bool:
+    return HOST_CACHE_MARKER in Path(path).as_posix()
+
+
+def resolve_oracle_ghc(
+    *,
+    override: Path | str | None = None,
+    manifest_path: Path = MANIFEST,
+) -> Path:
+    """Return the compiler named by artifacts/native-ghc/manifest.json.
+
+    The live file SHA-256 must match the manifest. The Goal 0000 host
+    binary under .cache/ghc-native is never accepted. An explicit
+    --ghc / GHC_ORACLE override is accepted only when it is the bound
+    binary_path.
+    """
+    errors = verify(manifest_path)
+    if errors:
+        raise OracleGhcError("native GHC provenance failed: " + "; ".join(errors))
+    manifest = load_json(manifest_path)
+    bound = manifest_binary_path(manifest)
+    if is_host_cache_binary(bound):
+        raise OracleGhcError(
+            "manifest binary_path is the unbound host .cache/ghc-native compiler"
+        )
+    if override is not None and str(override) != "":
+        candidate = Path(override)
+        if is_host_cache_binary(candidate):
+            raise OracleGhcError(
+                f"refusing unbound host binary {candidate}: "
+                ".cache/ghc-native is not bound by the manifest"
+            )
+        try:
+            same = candidate.resolve() == bound.resolve()
+        except OSError:
+            same = False
+        if not same:
+            raise OracleGhcError(
+                f"override {candidate} is not bound by "
+                f"artifacts/native-ghc/manifest.json ({bound})"
+            )
+    digest = sha256_file(bound)
+    expected = manifest.get("binary_sha256")
+    if digest != expected:
+        raise OracleGhcError(
+            f"live binary sha256 mismatch got {digest} expected {expected}"
+        )
+    return bound
 
 
 def placeholder_is_sole_bind(manifest: dict) -> bool:
@@ -70,7 +133,7 @@ def verify(manifest_path: Path = MANIFEST) -> list[str]:
         errors.append("manifest ghc_nar_hash does not match sources/manifest.json")
     if placeholder_is_sole_bind(manifest):
         errors.append("GIT_COMMIT_ID placeholder is not a binary bind")
-    binary = ROOT / str(manifest.get("binary_path") or "")
+    binary = manifest_binary_path(manifest)
     if not binary.is_file():
         errors.append(f"binary missing {binary}")
     else:
