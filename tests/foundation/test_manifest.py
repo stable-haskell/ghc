@@ -124,6 +124,78 @@ class ManifestContractTests(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0, proc.stdout)
             self.assertIn("FAILED", proc.stderr)
 
+    def test_cabal_index_state_is_classified_not_used(self) -> None:
+        manifest = json.loads((ROOT / "sources/manifest.json").read_text(encoding="utf-8"))
+        idx = next(s for s in manifest["sources"] if s["id"] == "cabal-index-state")
+        self.assertEqual(idx["classification"], "not-used")
+        self.assertEqual(idx["kind"], "cabal-index-state")
+        self.assertIsNone(idx["nar_hash"])
+        self.assertIsNone(idx["sha256"])
+        self.assertIn("not-used", idx["role"])
+        notes = idx["notes"].lower()
+        self.assertIn("does not consume", notes)
+        self.assertIn("active-repositories: :none", idx["notes"])
+        self.assertIn("stage1", notes)
+        self.assertIn("stage2", notes)
+
+    def test_empty_01_index_stamp_is_hashed_empty_tar(self) -> None:
+        import hashlib
+        import io
+        import tarfile
+
+        manifest = json.loads((ROOT / "sources/manifest.json").read_text(encoding="utf-8"))
+        stamp = next(s for s in manifest["sources"] if s["id"] == "empty-01-index-stamp")
+        self.assertEqual(stamp["kind"], "empty-archive-stamp")
+        self.assertEqual(stamp["classification"], "makefile-stamp")
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tar:
+            pass
+        actual = buf.getvalue()
+        self.assertEqual(len(actual), 10240)
+        self.assertEqual(actual, b"\0" * 10240)
+        digest = hashlib.sha256(actual).hexdigest()
+        self.assertEqual(
+            digest,
+            "84ff92691f909a05b224e1c56abb4864f01b4f8e3c854e4bb4c7baf1d3f6d652",
+        )
+        self.assertEqual(stamp["sha256"], digest)
+        self.assertIsNone(stamp["nar_hash"])
+        with tarfile.open(fileobj=io.BytesIO(actual), mode="r") as tar:
+            self.assertEqual(tar.getnames(), [])
+
+    def test_used_cabal_index_state_without_hash_fails_closed(self) -> None:
+        manifest = json.loads((ROOT / "sources/manifest.json").read_text(encoding="utf-8"))
+        for src in manifest["sources"]:
+            if src["id"] == "cabal-index-state":
+                src.pop("classification", None)
+                src["role"] = "cabal-hackage-index"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            (tmp_path / "sources").mkdir()
+            (tmp_path / "profiles").mkdir()
+            (tmp_path / "schemas").mkdir()
+            (tmp_path / "scripts").mkdir()
+            (tmp_path / "sources/manifest.json").write_text(
+                json.dumps(manifest), encoding="utf-8"
+            )
+            (tmp_path / "profiles/initial-profile.json").write_bytes(
+                (ROOT / "profiles/initial-profile.json").read_bytes()
+            )
+            for name in ("source-manifest.schema.json", "profile.schema.json"):
+                (tmp_path / "schemas" / name).write_bytes(
+                    (ROOT / "schemas" / name).read_bytes()
+                )
+            (tmp_path / "scripts/verify_sources.py").write_bytes(VERIFY.read_bytes())
+            (tmp_path / "flake.lock").write_bytes((ROOT / "flake.lock").read_bytes())
+            proc = subprocess.run(
+                [sys.executable, str(tmp_path / "scripts/verify_sources.py"), "--require-hashes"],
+                cwd=tmp_path,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("not-used", proc.stderr)
+
     def test_forbidden_gitlab_origin_in_source_entry_fails(self) -> None:
         manifest = json.loads((ROOT / "sources/manifest.json").read_text(encoding="utf-8"))
         for src in manifest["sources"]:

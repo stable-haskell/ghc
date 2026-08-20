@@ -92,6 +92,16 @@
       "id": "git-commit-id-env",
       "kind": "configure-skip",
       "identity": "GIT_COMMIT_ID from flake ghc-src.rev 2c2ebfa8a18a017f023d3681efc98e6731281abd (not a binary bind)"
+    },
+    {
+      "id": "cabal-index-state",
+      "kind": "not-used",
+      "identity": "CI index-state 2025-10-26T19:17:08Z classified not-used; stage2 active-repositories :none; stage1 empty stamp plus hashed packages: injection; not the CI Hackage index"
+    },
+    {
+      "id": "empty-01-index-stamp",
+      "kind": "makefile-stamp",
+      "identity": "sha256:84ff92691f909a05b224e1c56abb4864f01b4f8e3c854e4bb4c7baf1d3f6d652 (10240 zero-byte tar, 0 members); gzip mtime not pinned; not a drv input; not a Hackage index"
     }
   ],
   "notes": "Offline native GHC 9.14 oracle from P-GHCBOOT-GITENV at HEAD 47d2a23. --offline nix build .#native-ghc. ghc --info Project Git commit id remains the placeholder GIT_COMMIT_ID (Version.hs quotes). Identity is src narHash + drv/output/binary hashes. Not Goal 0020 complete until isolated review."

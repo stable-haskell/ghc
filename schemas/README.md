@@ -6,7 +6,7 @@ These schemas constrain autonomous multi-agent execution before compiler-specifi
 - `subagent-report.schema.json` — machine-checkable completion/evidence report.
 - `leases.schema.json` — active path leases and status.
 - `goal-state.schema.json` — roadmap dependency/status state.
-- `source-manifest.schema.json` — immutable source pins.
+- `source-manifest.schema.json` — immutable source pins, including not-used classification and empty-archive stamps.
 - `profile.schema.json` — named compatibility profile.
 - `goal-0001-experiment.schema.json` — Goal 0001 frozen experiment contract.
 - `native-ghc-artifact.schema.json` — Goal 0020 native oracle binary bind.

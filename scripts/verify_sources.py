@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -33,6 +34,40 @@ def try_jsonschema(schema_path: Path, instance: object, label: str, errors: list
 
 def flake_nodes(lock: dict) -> dict:
     return lock.get("nodes", {})
+
+
+EMPTY_01_INDEX_TAR_SHA256 = "84ff92691f909a05b224e1c56abb4864f01b4f8e3c854e4bb4c7baf1d3f6d652"
+EMPTY_01_INDEX_TAR_BYTES = 10240
+
+
+def check_index_not_used(manifest: dict, errors: list[str]) -> None:
+    idx = next((s for s in manifest["sources"] if s["id"] == "cabal-index-state"), None)
+    if idx is None:
+        errors.append("missing cabal-index-state")
+        return
+    if idx.get("classification") != "not-used":
+        errors.append("cabal-index-state must be classified not-used for this compiler")
+    if idx.get("kind") != "cabal-index-state":
+        errors.append("cabal-index-state kind must remain cabal-index-state")
+    if idx.get("sha256") is not None or idx.get("nar_hash") is not None:
+        errors.append("not-used cabal-index-state must not carry index hashes")
+    if idx.get("role") == "cabal-hackage-index":
+        errors.append("cabal-index-state must not pretend to be the CI Hackage index")
+    stamp = next((s for s in manifest["sources"] if s["id"] == "empty-01-index-stamp"), None)
+    if stamp is None:
+        errors.append("missing empty-01-index-stamp")
+        return
+    if stamp.get("kind") != "empty-archive-stamp":
+        errors.append("empty-01-index-stamp kind must be empty-archive-stamp")
+    if stamp.get("classification") != "makefile-stamp":
+        errors.append("empty-01-index-stamp must be classified makefile-stamp")
+    expected = hashlib.sha256(b"\0" * EMPTY_01_INDEX_TAR_BYTES).hexdigest()
+    if expected != EMPTY_01_INDEX_TAR_SHA256:
+        errors.append("internal empty 01-index tar digest mismatch")
+    if stamp.get("sha256") != EMPTY_01_INDEX_TAR_SHA256:
+        errors.append(
+            "empty-01-index-stamp sha256 is not the actual empty tar RECORDSIZE digest"
+        )
 
 
 def check_forbidden(manifest: dict, errors: list[str]) -> None:
@@ -164,6 +199,7 @@ def main() -> int:
     try_jsonschema(PROFILE_SCHEMA, profile, "profile", errors)
     check_forbidden(manifest, errors)
     check_profile(manifest, profile, errors)
+    check_index_not_used(manifest, errors)
     check_flake(manifest, args.require_hashes, errors)
     if errors:
         print("source verification FAILED", file=sys.stderr)

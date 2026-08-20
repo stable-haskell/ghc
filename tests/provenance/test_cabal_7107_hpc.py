@@ -53,8 +53,10 @@ class Cabal7107HpcTests(unittest.TestCase):
         sources = json.loads(SOURCES.read_text(encoding="utf-8"))
         idx = next(s for s in sources["sources"] if s["id"] == "cabal-index-state")
         self.assertEqual(idx["version"], "2025-10-26T19:17:08Z")
+        self.assertEqual(idx["classification"], "not-used")
         self.assertIsNone(idx["nar_hash"])
         self.assertIsNone(idx["sha256"])
+        self.assertNotEqual(idx["role"], "cabal-hackage-index")
 
     def test_hpc_0702_is_already_hashed_bsd3_and_accepts_directory_13100(self) -> None:
         nix = HACKAGE.read_text(encoding="utf-8")

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 356,
+  "file_count": 357,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 4083,
-      "sha256": "7333ea36e97eeb4c2f8253fb15681f30227e86ef0a6dff19dc15df03e232ec1d"
+      "bytes": 4120,
+      "sha256": "8ada1b7847608ffcdd2a923d5ad216f471954cb664a913dd12462d6528f54ac6"
     },
     {
       "path": "README.md",
@@ -46,8 +46,8 @@
     },
     {
       "path": "artifacts/native-ghc/manifest.json",
-      "bytes": 3963,
-      "sha256": "d901e89c294ded1948470fe381fada139b35ad0232feb3efee27dc8a9193b7dd"
+      "bytes": 4490,
+      "sha256": "498704da06cbdd1566a985359a8e1f89f2bc8d6f2167aec32510a157b8efedf3"
     },
     {
       "path": "artifacts/native-ghc/runtime-closure.json",
@@ -1426,8 +1426,8 @@
     },
     {
       "path": "schemas/README.md",
-      "bytes": 830,
-      "sha256": "deacddea3e2bfec7afcfbb139e0a4b7ac84a3a0744b2e8eb6083763a70630c57"
+      "bytes": 890,
+      "sha256": "0625fb9018cb9aa6a663722300ca1ff8fa6a39d718dfb480777d5258353a1784"
     },
     {
       "path": "schemas/cabal-install-317-artifact.schema.json",
@@ -1461,8 +1461,8 @@
     },
     {
       "path": "schemas/source-manifest.schema.json",
-      "bytes": 2386,
-      "sha256": "37e054d76cbc6493bca67e3bada98d46b91146d05058341281d936b973f03ef8"
+      "bytes": 2585,
+      "sha256": "f27f5ff6d7a1202e35f6179634550ba2df7fa5cf261be548a3bad879c7c847e5"
     },
     {
       "path": "schemas/subagent-report.schema.json",
@@ -1556,13 +1556,13 @@
     },
     {
       "path": "scripts/verify_sources.py",
-      "bytes": 6965,
-      "sha256": "f57858adbd8f9c3df24dffb0b2677a67c4c21bdf47833a4868a5ad331ca9b373"
+      "bytes": 8770,
+      "sha256": "ae3f6ed610850e75a84519029e39c4ce67dc088bc1c9d20c84370feefc6b05f3"
     },
     {
       "path": "sources/manifest.json",
-      "bytes": 8477,
-      "sha256": "37c4de69d61a142cd9b48f397ddbdc58fba633ff4eff9e66e530c72bb8a56b88"
+      "bytes": 9582,
+      "sha256": "962988f652980005835396980339ceebf0f81321e89b15db930b819a6c607083"
     },
     {
       "path": "state/goal-state.json",
@@ -1616,8 +1616,8 @@
     },
     {
       "path": "tests/foundation/test_manifest.py",
-      "bytes": 7369,
-      "sha256": "15fcda0b64bef0a0ecde0aa17180f76d70b49eb73509ea34ba37d6b33a77ec8d"
+      "bytes": 10807,
+      "sha256": "01ca9c5177f595b386a63474461fd2e2d2cb281dccf30324070f10a7ff930a2b"
     },
     {
       "path": "tests/foundation/test_oracle.py",
@@ -1726,8 +1726,8 @@
     },
     {
       "path": "tests/provenance/test_cabal_7107_hpc.py",
-      "bytes": 6865,
-      "sha256": "d85a209611c2b4163f7ddc4ec87f1c57735d05219eb71e89d8ac25bac1ba89bd"
+      "bytes": 6989,
+      "sha256": "4f0446932fd71596f7aeb72653f9de76faf97a5fbb82ce3cec3fd7814268fe42"
     },
     {
       "path": "tests/provenance/test_cabal_install_317_identity.py",
@@ -1763,6 +1763,11 @@
       "path": "tests/provenance/test_hpc_inject_happy_residual.py",
       "bytes": 4991,
       "sha256": "0638a189b253b7982e061b3d1439d5993731706a63808b5498708397ba54276c"
+    },
+    {
+      "path": "tests/provenance/test_index_not_used.py",
+      "bytes": 5714,
+      "sha256": "5066a797bb563c560730769c95bedbb288f81edbab733de5e15dbafb1c6de556"
     },
     {
       "path": "tests/provenance/test_native_ghc_provenance.py",

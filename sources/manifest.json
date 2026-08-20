@@ -143,9 +143,10 @@
     },
     {
       "id": "cabal-index-state",
-      "role": "cabal-hackage-index",
+      "role": "ci-hackage-index-state-not-used",
       "origin": "https://hackage.haskell.org",
       "kind": "cabal-index-state",
+      "classification": "not-used",
       "ref": null,
       "rev": null,
       "version": "2025-10-26T19:17:08Z",
@@ -154,7 +155,23 @@
       "flake_input": null,
       "license": "various-hackage",
       "immutable": true,
-      "notes": "index-state from cabal.project.common. Stage2 also lists explicit Hackage tarball URLs."
+      "notes": "CI cabal.project.common index-state 2025-10-26T19:17:08Z. This native-oracle compiler does not consume Hackage 01-index bytes or that index-state. Stage2 uses no repository (active-repositories: :none). Stage1 uses an empty 01-index Makefile stamp plus hashed packages: injection. Not the CI Hackage index."
+    },
+    {
+      "id": "empty-01-index-stamp",
+      "role": "stage1-makefile-hackage-prereq",
+      "origin": "native-ghc.nix tarfile.open w:gz",
+      "kind": "empty-archive-stamp",
+      "classification": "makefile-stamp",
+      "ref": null,
+      "rev": null,
+      "version": null,
+      "nar_hash": null,
+      "sha256": "84ff92691f909a05b224e1c56abb4864f01b4f8e3c854e4bb4c7baf1d3f6d652",
+      "flake_input": null,
+      "license": "Apache-2.0",
+      "immutable": true,
+      "notes": "Stage1 Makefile hackage order-only prereq. Actual empty archive is tarfile RECORDSIZE (10240) zero bytes with 0 members. Gzip wrapper writes filename 01-index.tar and an unpinned mtime; those gzip bytes are not a bind and are not a drv input. Not a Hackage index. Stage2 does not use this stamp as a repository (active-repositories: :none)."
     },
     {
       "id": "nixpkgs",

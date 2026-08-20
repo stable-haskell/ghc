@@ -59,7 +59,15 @@
               "hackage-tarball",
               "nixpkgs-package",
               "jdk-standard-api",
-              "cabal-index-state"
+              "cabal-index-state",
+              "empty-archive-stamp",
+              "not-used"
+            ]
+          },
+          "classification": {
+            "enum": [
+              "not-used",
+              "makefile-stamp"
             ]
           },
           "ref": {
