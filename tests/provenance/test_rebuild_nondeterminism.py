@@ -6,7 +6,6 @@ No compiler build. Does not edit nix/native-ghc.nix. Does not claim AC6.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import unittest
 from pathlib import Path
@@ -50,8 +49,8 @@ class RebuildNondeterminismTests(unittest.TestCase):
 
     def test_recipe_still_has_parallel_threads_and_no_prefix_map(self) -> None:
         text = NIX.read_text(encoding="utf-8")
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        self.assertEqual(digest, NIX_SHA)
+        hist = json.loads((FORENSICS / "measurements.json").read_text(encoding="utf-8"))
+        self.assertEqual(hist["recipe_sha256_native_ghc_nix"], NIX_SHA)
         self.assertIn("enableParallelBuilding = true;", text)
         self.assertIn("THREADS=$NIX_BUILD_CORES", text)
         self.assertNotIn("debug-prefix-map", text)

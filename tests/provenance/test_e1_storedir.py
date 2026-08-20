@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""E1 P-DET-STOREDIR: rewrite Cabal --store-dir only.
+
+Failing-first contract. Does not change --builddir. Does not add E2-E7
+knobs. Primary falsifier after a build is Paths_Cabal.hi nonce, not
+Dummy flags. No compiler build in this module.
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+NIX = ROOT / "nix/native-ghc.nix"
+WRAPPER = ROOT / "nix/cabal-e1-storedir-wrapper.py"
+MAKEFILE = ROOT / "Makefile"
+GOAL = ROOT / "goals/0020-native-ghc-reproducible-oracle-provenance.md"
+INVARIANTS = ROOT / "docs/architecture/INVARIANTS.md"
+FORENSICS = ROOT / "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics"
+PRE_E1_NIX_SHA = "00d6631afeaba4f35aad47492fc8a67a5ef3c1c87620c4a0ad6e90f86f787223"
+
+NONCE_STAGE1 = (
+    "/nix/var/nix/builds/nix-41031-19990418/source/_build/stage1/store"
+)
+NONCE_STAGE2 = (
+    "/nix/var/nix/builds/nix-41031-19990418/source/_build/stage2/store"
+)
+NONCE_BUILDDIR = (
+    "/nix/var/nix/builds/nix-41031-19990418/source/_build/stage2"
+)
+OUT = "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ghc-jvm-native-oracle-9.14"
+
+
+def load_wrapper():
+    spec = importlib.util.spec_from_file_location("cabal_e1_storedir_wrapper", WRAPPER)
+    if spec is None or spec.loader is None:
+        raise AssertionError(f"missing wrapper {WRAPPER}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class E1StoredirTests(unittest.TestCase):
+    def test_wrapper_rewrites_store_dir_only(self) -> None:
+        mod = load_wrapper()
+        argv = [
+            "--remote-repo-cache",
+            "/tmp/packages",
+            "--store-dir",
+            NONCE_STAGE2,
+            "--logs-dir",
+            "/tmp/logs",
+            "build",
+            "--project-file",
+            "cabal.project.stage2.static",
+            "--builddir",
+            NONCE_BUILDDIR,
+            "--ghc-options",
+            "-ghcversion-file=/nix/var/nix/builds/nix-41031-19990418/source/rts/include/ghcversion.h",
+        ]
+        new = mod.rewrite_argv(argv, OUT)
+        self.assertEqual(
+            new[new.index("--store-dir") + 1],
+            f"{OUT}/cabal-store/stage2",
+        )
+        self.assertEqual(new[new.index("--builddir") + 1], NONCE_BUILDDIR)
+        self.assertEqual(new[new.index("--logs-dir") + 1], "/tmp/logs")
+        self.assertIn("-ghcversion-file=/nix/var/nix/builds/nix-41031-19990418/source/rts/include/ghcversion.h", new)
+        self.assertNotIn(NONCE_STAGE2, new)
+        self.assertIn(NONCE_BUILDDIR, new)
+        stage1 = mod.rewrite_argv(["--store-dir", NONCE_STAGE1], OUT)
+        self.assertEqual(stage1, ["--store-dir", f"{OUT}/cabal-store/stage1"])
+
+    def test_wrapper_does_not_rewrite_builddir_flag(self) -> None:
+        text = WRAPPER.read_text(encoding="utf-8")
+        self.assertIn("rewrite Cabal --store-dir only", text)
+        self.assertIn("Do not rewrite --builddir", text)
+        self.assertNotIn('== "--builddir"', text)
+        self.assertNotIn("startswith(\"--builddir", text)
+        mod = load_wrapper()
+        src = Path(mod.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("THREADS=1", src)
+        self.assertNotIn("fobject-determinism", src)
+        self.assertNotIn("ffile-prefix-map", src)
+        self.assertNotIn("no_uuid", src)
+
+    def test_native_ghc_nix_wires_wrapper_and_store_symlinks_only(self) -> None:
+        text = NIX.read_text(encoding="utf-8")
+        self.assertIn("cabal-e1-storedir-wrapper.py", text)
+        self.assertIn("$out/cabal-store/stage1", text)
+        self.assertIn("$out/cabal-store/stage2", text)
+        self.assertIn('_build/stage1/store', text)
+        self.assertIn('_build/stage2/store', text)
+        self.assertIn("ln -sfn", text)
+        self.assertIn("P-DET-STOREDIR", text)
+        self.assertNotIn('== "--builddir"', text)
+        self.assertNotIn("ffile-prefix-map", text)
+        self.assertNotIn("fobject-determinism", text)
+        self.assertNotIn("no_uuid", text)
+        self.assertNotIn("SOURCE_DATE_EPOCH", text)
+        self.assertIn("enableParallelBuilding = true;", text)
+        self.assertIn("THREADS=$NIX_BUILD_CORES", text)
+        self.assertNotIn("THREADS=1", text)
+        self.assertNotIn("enableParallelBuilding = false;", text)
+        self.assertNotIn("ghcversion-file=rts/include/ghcversion.h", text)
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        self.assertNotEqual(digest, PRE_E1_NIX_SHA)
+
+    def test_does_not_patch_ghc_makefile(self) -> None:
+        text = NIX.read_text(encoding="utf-8")
+        self.assertIn("Do not patch the GHC Makefile", text)
+        self.assertNotIn("STAGE1_CABAL_BUILD", text)
+        super_make = MAKEFILE.read_text(encoding="utf-8")
+        self.assertNotIn("cabal-e1-storedir-wrapper", super_make)
+
+    def test_pre_e1_recipe_digest_stays_in_forensics_record(self) -> None:
+        import json
+
+        hist = json.loads((FORENSICS / "measurements.json").read_text(encoding="utf-8"))
+        self.assertEqual(hist["recipe_sha256_native_ghc_nix"], PRE_E1_NIX_SHA)
+        live = hashlib.sha256(NIX.read_bytes()).hexdigest()
+        self.assertNotEqual(live, PRE_E1_NIX_SHA)
+
+    def test_ac6_still_unchecked_and_expected_0001_absent(self) -> None:
+        goal = GOAL.read_text(encoding="utf-8")
+        self.assertIn("- [ ] A second clean build", goal)
+        inv = INVARIANTS.read_text(encoding="utf-8")
+        self.assertIn("Detached rebuild and hash comparison", inv)
+        self.assertFalse((ROOT / "oracle/expected/0001").exists())
+        self.assertIn("tests.provenance.test_e1_storedir", MAKEFILE.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

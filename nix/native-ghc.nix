@@ -10,6 +10,9 @@
 # Do not hardcode Nix store paths. Do not patch the GHC Makefile.
 # GIT_COMMIT_ID is the ghc-boot Setup skip (P-GHCBOOT-GITENV): flake
 # ghc-src.rev only, not a handwritten pin and not a binary bind.
+# P-DET-STOREDIR E1: cabal wrapper rewrites --store-dir to
+# $out/cabal-store/stageN. Makefile GHC1 still reads _build/stage1/store
+# via a symlink. Do not rewrite --builddir (E2).
 {
   lib,
   stdenv,
@@ -90,10 +93,18 @@ stdenv.mkDerivation {
     export CABAL_DIR="$TMPDIR/cabal-home"
     export GIT_COMMIT_ID=${ghcSrcRev}
     mkdir -p "$CABAL_DIR" _build/cabal/bin _build/packages/hackage.haskell.org
+    # P-DET-STOREDIR E1: nonce-free Cabal store under $out. Symlink the
+    # Makefile STORE_DIR so GHC1/STAGE1_PATH still resolve. Do not
+    # rewrite --builddir.
+    mkdir -p "$out/cabal-store/stage1" "$out/cabal-store/stage2"
+    mkdir -p _build/stage1 _build/stage2
+    ln -sfn "$out/cabal-store/stage1" _build/stage1/store
+    ln -sfn "$out/cabal-store/stage2" _build/stage2/store
     # CI cache-hit equivalent: cabal-install 3.17.0.1 at the Makefile CABAL path.
     cat > _build/cabal/bin/cabal <<EOF
     #!/bin/sh
-    exec ${cabalInstall317}/bin/cabal --offline "\$@"
+    export GHC_JVM_CABAL=${cabalInstall317}/bin/cabal
+    exec python3 ${./cabal-e1-storedir-wrapper.py} --offline "\$@"
     EOF
     chmod +x _build/cabal/bin/cabal
     # Satisfy Makefile 'hackage' order-only prereq without cabal update.
