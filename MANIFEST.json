@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 285,
+  "file_count": 295,
   "files": [
     {
       "path": ".envrc",
@@ -426,8 +426,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12189,
-      "sha256": "9ea2e9527e4bc4bf364a9bef4df7356cb837968c233becde9013676aead3f83a"
+      "bytes": 12148,
+      "sha256": "df5e38a6f59d7854cffc42d1768f8f4c034e5e67d1d16a5ef9db323dfe683926"
     },
     {
       "path": "goals/INDEX.md",
@@ -1020,6 +1020,51 @@
       "sha256": "46b8d5a2d5517088a50e5a71611527f4fca0369623b31b5376d50a19f910cda8"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/README.md",
+      "bytes": 1145,
+      "sha256": "56f5e92c8974d9a147c2148f9af9c8e22fd1276aa3cf1e408e9590fd4d64da9a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/SHA256SUMS",
+      "bytes": 707,
+      "sha256": "cb585413495886a8ad81a798bd8733752c5dfa1c023b466b150c14c03347a787"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/alex-3.5.4.0.cabal",
+      "bytes": 4546,
+      "sha256": "38b3481bb0d5eb58c9dd6579e7904859372c3c0c82a8db86e58177649c289621"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/ci-job-85750584380-stage1-plan-full.txt",
+      "bytes": 12596,
+      "sha256": "1452f5844579744dedd3e98250fd7ca3ad17d7c5649303b3c29203bd58d0d3db"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/ci-job-85750584380-stage2-and-index-slice.txt",
+      "bytes": 7135,
+      "sha256": "01afee6edc920db6075b9bd5cd5bba34ab1d754a1f528ee79cd4bae9659917ba"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/happy-2.1.7.cabal",
+      "bytes": 5040,
+      "sha256": "aca19e09e9273b569cef189cb70f54958808a1f587ad96dc98fcccedd3b22aa4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/happy-lib-2.1.7.cabal",
+      "bytes": 6081,
+      "sha256": "e15498775b118d8985275573e2659d248e66f75e076f09adb85be38e4edfb0dd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/matrix.json",
+      "bytes": 49495,
+      "sha256": "a02a1aebae0c268eef9f798e5810aeed6488cf150f4783e54f332867f1d47d20"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/proposal.md",
+      "bytes": 3453,
+      "sha256": "3f21f96e193f4c65b8f8ed736ed41bd21e33abbef2f5aac7a22f33e4ff82b6b8"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -1403,6 +1448,11 @@
       "path": "tests/provenance/test_ci_bootstrap_path.py",
       "bytes": 9407,
       "sha256": "09f19e172554b7a3c9c91f7e2ff7e68d6c9284f10d6b8823d63a74d57711a97c"
+    },
+    {
+      "path": "tests/provenance/test_ci_solver_matrix.py",
+      "bytes": 8071,
+      "sha256": "117c417395a8d7b4c3a58ffead023feff721202065b286de6d80cc6fa1797f8a"
     },
     {
       "path": "tests/provenance/test_hpc_0702_stage1_inject.py",

@@ -1,0 +1,90 @@
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2482740Z Package ghc-toolchain-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2483310Z Package ghc-toolchain-bin-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2483920Z Package deriveConstants-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2484460Z Package genprimopcode-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2485020Z Package genprimopcode-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2485590Z Package ghc-boot-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2486080Z Package ghc-pkg-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2486650Z Package ghci-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2487170Z Package ghc-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2487670Z Package ghc-bin-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2488130Z Build profile: -w ghc-9.8.4 -W ghc-9.8.4 -O1
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2488460Z In order, the following will be built (use -v for more details):
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2488910Z  - build happy-lib-2.1.7 (lib:grammar) (requires download & build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2489340Z  - build os-string-2.0.8 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2489700Z  - host genapply-0.1 (exe:genapply) (first run)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2490040Z  - host ghc-boot-th-next-9.14 (lib) (first run)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2492740Z  - host ghc-platform-0.1.0.0 (lib) (first run)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2493050Z  - host libffi-clib-3.5.2 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2493400Z  - host os-string-2.0.8 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2493680Z  - host rts-fs-1.0.0.0 (lib) (first run)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2493990Z  - host rts-headers-1.0.3 (lib) (first run)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2494380Z  - build happy-lib-2.1.7 (lib:tabular) (requires download & build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2494770Z  - build happy-lib-2.1.7 (lib:frontend) (requires download & build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2495150Z  - build filepath-1.5.4.0 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2495490Z  - host filepath-1.5.4.0 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2495790Z  - host unlit-0.1 (exe:unlit) (first run)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2496190Z  - build happy-lib-2.1.7 (lib:backend-lalr) (requires download & build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2496600Z  - build happy-lib-2.1.7 (lib:backend-glr) (requires download & build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2497000Z  - build unix-2.8.8.0 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2497340Z  - host unix-2.8.8.0 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2497670Z  - build happy-lib-2.1.7 (lib) (requires download & build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2499440Z  - build file-io-0.1.5 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2499880Z  - host semaphore-compat-1.0.0 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2500640Z  - host file-io-0.1.5 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2501740Z  - build happy-2.1.7 (exe:happy) (requires download & build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2503430Z  - build directory-1.3.10.0 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2504640Z  - host directory-1.3.10.0 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2505680Z  - build process-1.6.29.0 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2506670Z  - build alex-3.5.4.0 (exe:alex) (requires download & build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2508720Z  - host process-1.6.29.0 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2509460Z  - host hpc-0.7.0.2 (lib) (requires download & build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2511090Z  - build deriveConstants-0.1 (exe:deriveConstants) (first run)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2518270Z  - host genprimopcode-0.1 (exe:genprimopcode) (first run)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2518780Z  - host Cabal-syntax-3.17.0.0 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2519320Z  - build genprimopcode-0.1 (exe:genprimopcode) (first run)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2519670Z  - build Cabal-syntax-3.17.0.0 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2521760Z  - host hsc2hs-0.68.10 (exe:hsc2hs) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2522320Z  - host ghc-toolchain-0.1.0.0 (lib) (first run)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2522820Z  - host deriveConstants-0.1 (exe:deriveConstants) (first run)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2523220Z  - host Cabal-3.17.0.1 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2524840Z  - build Cabal-3.17.0.1 (lib) (requires build)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2525480Z  - host ghc-toolchain-bin-0.1.0.0 (exe:ghc-toolchain-bin) (first run)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2526080Z  - host ghc-boot-9.14 (lib:ghc-boot) (first run)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2526530Z  - host ghci-9.14 (lib) (first run)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2527000Z  - host ghc-pkg-9.14 (exe:ghc-pkg) (first run)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2527330Z  - host ghc-9.14 (lib:ghc) (first run)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.2528630Z  - host ghc-bin-9.14 (exe:ghc) (first run)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.4324570Z **initSecureRepo** cabalPath = Path "/Users/runner/work/ghc/ghc/_build/packages/hackage.haskell.org"
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.4325870Z Downloading  hpc-0.7.0.2
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.4392830Z **getFile** cfgCache = Path "/Users/runner/work/ghc/ghc/_build/packages/hackage.haskell.org"
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.4482470Z Starting     genapply-0.1 (exe:genapply)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.4574850Z Starting     os-string-2.0.8 (lib)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.6096430Z Downloaded   hpc-0.7.0.2
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.6123920Z Downloading  happy-lib-2.1.7
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.6125410Z **getFile** cfgCache = Path "/Users/runner/work/ghc/ghc/_build/packages/hackage.haskell.org"
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.7873170Z Downloaded   happy-lib-2.1.7
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.7874220Z Downloading  happy-2.1.7
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.7951790Z **getFile** cfgCache = Path "/Users/runner/work/ghc/ghc/_build/packages/hackage.haskell.org"
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.8034100Z Starting     happy-lib-2.1.7 (lib:grammar)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.9138480Z Downloaded   happy-2.1.7
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.9180940Z Downloading  alex-3.5.4.0
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:02.9190850Z **getFile** cfgCache = Path "/Users/runner/work/ghc/ghc/_build/packages/hackage.haskell.org"
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:03.1159490Z Downloaded   alex-3.5.4.0
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:03.8172140Z Building     genapply-0.1 (exe:genapply)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:03.8762010Z Building     os-string-2.0.8 (lib)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:03.9230960Z Building     happy-lib-2.1.7 (lib:grammar)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:05.5178030Z Installing   happy-lib-2.1.7 (lib:grammar)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:05.7971310Z Completed    happy-lib-2.1.7 (lib:grammar)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:05.8050190Z Starting     ghc-boot-th-next-9.14 (lib)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:06.7752470Z Building     ghc-boot-th-next-9.14 (lib)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:08.1959860Z Installing   genapply-0.1 (exe:genapply)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:08.2104830Z Completed    genapply-0.1 (exe:genapply)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:08.2197830Z Starting     ghc-platform-0.1.0.0 (lib)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:08.5270290Z Installing   os-string-2.0.8 (lib)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:08.7168770Z Completed    os-string-2.0.8 (lib)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:08.7814530Z Starting     libffi-clib-3.5.2 (lib)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:09.1684090Z Building     ghc-platform-0.1.0.0 (lib)
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:09.6964070Z [runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/Users/runner/work/ghc/ghc/_build/stage1/src/libffi-clib-3.5.2")}, setupDistPref = Last {getLast = Just (SymbolicPath "/Users/runner/work/ghc/ghc/_build/stage1/build/host/aarch64-apple-darwin/libffi-clib-3.5.2-144df8f6644be778988d342153686f24b0949d57c396227042d4463a817f5ced")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:libffi-clib"], setupKeepTempFiles = Last {getLast = Just False}}
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:09.7065310Z [runConfigureScript] configureScriptPath = /Users/runner/work/ghc/ghc/_build/stage1/src/libffi-clib-3.5.2/configure
+aarch64-darwin / ghc 98 / dynamic=0	UNKNOWN STEP	2026-07-07T23:22:09.7073040Z [runConfigureScript] configureFile = /Users/runner/work/ghc/ghc/_build/stage1/src/libffi-clib-3.5.2/configure

@@ -1,0 +1,1114 @@
+{
+  "schema_version": 1,
+  "kind": "ci-solver-input-matrix",
+  "not_an_oracle": true,
+  "compiled_native_ghc": false,
+  "derivation_edited": false,
+  "recorded_at_utc": "2026-08-20T15:33:10Z",
+  "head": "4dd3c6c41cb6ee3b636f5bade5fdd43c93454958",
+  "ci": {
+    "job_id": 85750584380,
+    "run_id": 28905176254,
+    "head_sha": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "full_log_bytes_recorded": 831726,
+    "full_log_sha256_recorded": "8954aaaa909bfe5d46cc64d3642da83bc0651efd6172f6b2a50f6a34465b80f6",
+    "full_log_in_tree": false,
+    "local_cache_stage1_txt_sha256": "afe05aaecb21e1fd134e925654ee16e24a2cbce06072e6e9ca5e079765cc41e6",
+    "local_cache_stage1_plan_sha256": "1452f5844579744dedd3e98250fd7ca3ad17d7c5649303b3c29203bd58d0d3db"
+  },
+  "bootstrap_ghc984": {
+    "base": "4.19.2.0-89e1",
+    "directory": "1.3.8.5-5799",
+    "containers": "0.6.8-bc67",
+    "time": "1.12.2-c69c",
+    "filepath": "1.4.301.0-3952",
+    "hpc": "0.7.0.0-e0e8",
+    "process": "1.6.25.0-6739",
+    "unix": "2.8.6.0-796e"
+  },
+  "index_states": {
+    "cabal.project.common": "2025-10-26T19:17:08Z",
+    "ci_cabal_update": "2026-07-07T21:19:07Z",
+    "cabal_index_state_manifest_hashes": null
+  },
+  "alex_reconciliation": [
+    {
+      "version": "3.5.4.2",
+      "role": "cabal-install-317 nativeBuildInput (P-ALEX-TOOL)",
+      "not_ghc_stage": true,
+      "evidence": "nix/cabal-install-317.nix nativeBuildInputs alex; store /nix/store/i1p1nlqigci0rd7ibgakk3bw1ls4qy8z-alex-3.5.4.2; `alex --version` = Alex version 3.5.4.2",
+      "used_to": "compile Cabal Lexer.x during offline cabal-install 3.17 bootstrap; exe:alex skipped in bootstrap plan"
+    },
+    {
+      "version": "3.5.4.0",
+      "role": "CI stage1 build-tool-depends of compiler/ghc (exe:alex)",
+      "not_ghc_stage": false,
+      "evidence": "CI plan: build alex-3.5.4.0 (exe:alex) (requires download & build); Downloading/Downloaded alex-3.5.4.0. compiler/ghc.cabal.in: alex:alex >= 3.2.6 under flag build-tool-depends. stage1 project does not list an alex URL."
+    },
+    {
+      "version": "3.5.2.0",
+      "role": "CI stage2 explicit packages: URL",
+      "not_ghc_stage": false,
+      "evidence": "cabal.project.stage2.common lists alex-3.5.2.0.tar.gz under active-repositories: :none. CI log Downloading that URL during stage2."
+    }
+  ],
+  "happy_reconciliation": [
+    {
+      "version": "2.1.7",
+      "with": "happy-lib-2.1.7",
+      "role": "CI stage1 build-tool-depends of compiler/ghc (exe:happy)",
+      "evidence": "CI plan: build happy-lib-2.1.7 ... and build happy-2.1.7 (exe:happy) (requires download & build). compiler/ghc.cabal.in: happy:happy >= 1.20.0. stage1 project does not list a happy URL."
+    },
+    {
+      "version": "2.1.5",
+      "with": "happy-lib-2.1.5",
+      "role": "CI stage2 explicit packages: URL",
+      "evidence": "cabal.project.stage2.common lists happy-2.1.5 and happy-lib-2.1.5. CI log Downloading those URLs during stage2. nix/hackage-tarballs.nix pins these, not 2.1.7."
+    }
+  ],
+  "stage1": {
+    "project_file": "cabal.project.stage1",
+    "hackage_index": "enabled (no active-repositories: :none); solver uses cabal update index then project index-state 2025-10-26T19:17:08Z",
+    "index_sourced_downloads": [
+      {
+        "package": "hpc",
+        "version": "0.7.0.2",
+        "id": "hpc-0.7.0.2",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/hpc-0.7.0.2/hpc-0.7.0.2.tar.gz",
+        "tarball_sha256": "f081380becd2836416eaa7cca507a124e1207bb2f825427ddf9151ca8f76b69d",
+        "nix_base32": "17dnfs7wllcivxyl49gqn9xj1q94l43sbk57x8b690yjxh5ki0gh",
+        "nar_hash_sri": "sha256-8IE4C+zSg2QW6qfMpQehJOEge7L4JUJ935FRyo92tp0=",
+        "cabal_sha256": "1c3c300837615288e9fe2e691f26bc8b047550c4bd2dd8dace55a58049ee1ec3",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "already_injected_stage1": true,
+        "roles": [
+          "stage1-index-download",
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage1",
+          "stage2"
+        ],
+        "ci_status": "stage1: host lib requires download & build; stage2: host lib requires build (URL already listed)",
+        "ghc984_constraints": {
+          "base": ">= 4.12 && < 4.21 admits 4.19.2.0",
+          "directory": ">= 1.1 && < 1.4 admits source 1.3.10.0 and installed 1.3.8.5",
+          "time": ">= 1.2 && < 1.15 admits 1.12.2",
+          "containers": ">= 0.4.1 && < 0.8 admits 0.6.8"
+        },
+        "hash_provenance": "flake-locked nix/hackage-tarballs.nix; independently matched host-bootstrap cache tarball"
+      },
+      {
+        "package": "happy-lib",
+        "version": "2.1.7",
+        "id": "happy-lib-2.1.7",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/happy-lib-2.1.7/happy-lib-2.1.7.tar.gz",
+        "tarball_sha256": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84b2692fc943380900f269",
+        "nix_base32": "0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn",
+        "nar_hash_sri": "sha256-9iWyxKPytfr6PFYPqHV1AsyN6D2ahMJpL8lDOAkA8mk=",
+        "cabal_sha256": "e15498775b118d8985275573e2659d248e66f75e076f09adb85be38e4edfb0dd",
+        "license": "BSD-2-Clause",
+        "in_hackage_tarballs_nix": false,
+        "already_injected_stage1": false,
+        "roles": [
+          "stage1-index-download",
+          "build-happy-lib"
+        ],
+        "stages": [
+          "stage1"
+        ],
+        "ci_status": "build happy-lib-2.1.7 (several libs) requires download & build",
+        "ghc984_constraints": {
+          "base": ">= 4.9 && < 5 admits 4.19.2.0"
+        },
+        "hash_provenance": "local host-bootstrap cabal cache tarball; not yet a Nix FOD. hpc from the same cache matched the flake hash."
+      },
+      {
+        "package": "happy",
+        "version": "2.1.7",
+        "id": "happy-2.1.7",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/happy-2.1.7/happy-2.1.7.tar.gz",
+        "tarball_sha256": "9e390f0ab082d11d46598f6215b2f6e8253059721860f81082409091532d7e2a",
+        "nix_base32": "0aky5m9r3420h88ghq0qf9ck09g8ysr1aqlgb531vlc2n050yfcy",
+        "nar_hash_sri": "sha256-njkPCrCC0R1GWY9iFbL26CUwWXIYYPgQgkCQkVMtfio=",
+        "cabal_sha256": "aca19e09e9273b569cef189cb70f54958808a1f587ad96dc98fcccedd3b22aa4",
+        "license": "BSD2",
+        "in_hackage_tarballs_nix": false,
+        "already_injected_stage1": false,
+        "roles": [
+          "stage1-index-download",
+          "build-tool-depends happy:happy"
+        ],
+        "stages": [
+          "stage1"
+        ],
+        "ci_status": "build happy-2.1.7 (exe:happy) requires download & build",
+        "ghc984_constraints": {
+          "base": ">= 4.9 && < 5 admits 4.19.2.0",
+          "happy-lib": "== 2.1.7",
+          "compiler_build_tool_depends": "happy:happy >= 1.20.0"
+        },
+        "hash_provenance": "local host-bootstrap cabal cache tarball; not yet a Nix FOD."
+      },
+      {
+        "package": "alex",
+        "version": "3.5.4.0",
+        "id": "alex-3.5.4.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/alex-3.5.4.0/alex-3.5.4.0.tar.gz",
+        "tarball_sha256": "a9ea70f2c4900e685312cf330d1fe955a3e8f00acd1328d463ae150481d28ade",
+        "nix_base32": "1plasa0h85dfcga2h4yd1bqfi8smx4ghscyg299nh3lhqkr71sm9",
+        "nar_hash_sri": "sha256-qepw8sSQDmhTEs8zDR/pVaPo8ArNEyjUY64VBIHSit4=",
+        "cabal_sha256": "38b3481bb0d5eb58c9dd6579e7904859372c3c0c82a8db86e58177649c289621",
+        "license": "BSD3",
+        "in_hackage_tarballs_nix": false,
+        "already_injected_stage1": false,
+        "roles": [
+          "stage1-index-download",
+          "build-tool-depends alex:alex"
+        ],
+        "stages": [
+          "stage1"
+        ],
+        "ci_status": "build alex-3.5.4.0 (exe:alex) requires download & build",
+        "ghc984_constraints": {
+          "base": ">= 4.9 && < 5 admits 4.19.2.0",
+          "compiler_build_tool_depends": "alex:alex >= 3.2.6"
+        },
+        "hash_provenance": "local host-bootstrap cabal cache tarball; not yet a Nix FOD."
+      }
+    ],
+    "project_url_packages": [
+      {
+        "package": "libffi-clib",
+        "version": "3.5.2",
+        "id": "libffi-clib-3.5.2",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/libffi-clib-3.5.2/libffi-clib-3.5.2.tar.gz",
+        "tarball_sha256": "b662f73ec4f726e8dfe8ead900a1428381714a7ceadea9ba837360ed8ae69a8b",
+        "nix_base32": "12wsws5fsq3khfxakppagi5730c38ahh1ngax3gyh9ppqhzgfqmn",
+        "cabal_sha256": "a68133a013cbd55637b974f9e637317c22a13e356342b04b6f721bf8ed2340f2",
+        "license": "MIT",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage1-project-url"
+        ],
+        "stages": [
+          "stage1",
+          "stage2"
+        ],
+        "ci_status": "requires build (project URL; not index download on CI darwin)",
+        "notes": "Listed in cabal.project.stage1. Darwin CI plan omits Win32."
+      },
+      {
+        "package": "directory",
+        "version": "1.3.10.0",
+        "id": "directory-1.3.10.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/directory-1.3.10.0/directory-1.3.10.0.tar.gz",
+        "tarball_sha256": "80e74f1f9cd8f88f70e230b2b40e965057cca1b66fbe151011c442d0ba73e5f7",
+        "nix_base32": "1xz5ffxd0hn42481bgkgnshwqmshjq7b9cihw9q8zy6qkhglzrw0",
+        "cabal_sha256": "e2ba7e6d9c23d72509e4ae8a302a1be755f5cbcd56c933e53f37850443e2dc6a",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage1-project-url"
+        ],
+        "stages": [
+          "stage1",
+          "stage2"
+        ],
+        "ci_status": "requires build (project URL; not index download on CI darwin)",
+        "notes": "Listed in cabal.project.stage1. Darwin CI plan omits Win32."
+      },
+      {
+        "package": "file-io",
+        "version": "0.1.5",
+        "id": "file-io-0.1.5",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/file-io-0.1.5/file-io-0.1.5.tar.gz",
+        "tarball_sha256": "310a19e4c792de4d30c912bc71ff3becb40818d7c796b9999bcd0979dab87d5b",
+        "nix_base32": "0nvxp3d7j2fdkfcvk5n7swc0id7c7gzp3g0jr4q4vpljqzj1j2ii",
+        "cabal_sha256": "1d68a81fa684d006b1ec73836cebe3de9a54688836915fe3e56a20389846bb4e",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage1-project-url"
+        ],
+        "stages": [
+          "stage1",
+          "stage2"
+        ],
+        "ci_status": "requires build (project URL; not index download on CI darwin)",
+        "notes": "Listed in cabal.project.stage1. Darwin CI plan omits Win32."
+      },
+      {
+        "package": "filepath",
+        "version": "1.5.4.0",
+        "id": "filepath-1.5.4.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/filepath-1.5.4.0/filepath-1.5.4.0.tar.gz",
+        "tarball_sha256": "54aa86c432f593273d7b9f607c5b5e0a1628c2674c6f4e3b5a54eb0c83db5caf",
+        "nix_base32": "1bswvf1hrsslb8xlwvsccz12h5habrdpqq4zgcyjg4zm6b28dajl",
+        "cabal_sha256": "099c33e0e570dad93390e1c01c1f4bc6e4f13587de8e199df3c94a6cb62c7434",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage1-project-url"
+        ],
+        "stages": [
+          "stage1",
+          "stage2"
+        ],
+        "ci_status": "requires build (project URL; not index download on CI darwin)",
+        "notes": "Listed in cabal.project.stage1. Darwin CI plan omits Win32."
+      },
+      {
+        "package": "os-string",
+        "version": "2.0.8",
+        "id": "os-string-2.0.8",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/os-string-2.0.8/os-string-2.0.8.tar.gz",
+        "tarball_sha256": "02794279dd30282e7b0d45a860dda50ee26a92b1461f5da4545f62dab4172686",
+        "nix_base32": "11i62ysdlqjzajj5s7s6n696mqhflpfn1a251mxjwa1hvmwl4y82",
+        "cabal_sha256": "d8b0f9cc3c7efb14c9924699322c8f151f30a65e8845bdf53bd344af47452344",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage1-project-url"
+        ],
+        "stages": [
+          "stage1",
+          "stage2"
+        ],
+        "ci_status": "requires build (project URL; not index download on CI darwin)",
+        "notes": "Listed in cabal.project.stage1. Darwin CI plan omits Win32."
+      },
+      {
+        "package": "process",
+        "version": "1.6.29.0",
+        "id": "process-1.6.29.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/process-1.6.29.0/process-1.6.29.0.tar.gz",
+        "tarball_sha256": "579d57cf0c7bceb3104c13ec452114a1e479cc718684ca018b322742b79e4cb4",
+        "nix_base32": "1d2cksvl49rjic0wm146f767kr512hhlbv0k9h8b7kkv1k7mg7ap",
+        "cabal_sha256": "8526e690c91e9ef812d49f84f7f41c79bb4b692a55e399e4b8464687017f0342",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage1-project-url"
+        ],
+        "stages": [
+          "stage1",
+          "stage2"
+        ],
+        "ci_status": "requires build (project URL; not index download on CI darwin)",
+        "notes": "Listed in cabal.project.stage1. Darwin CI plan omits Win32."
+      },
+      {
+        "package": "",
+        "version": "",
+        "id": "semaphore-compat-1.0.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/semaphore-compat-1.0.0/semaphore-compat-1.0.0.tar.gz",
+        "tarball_sha256": "1c6e6fab021c2ccee5d86112fb1c0bd016d15e0cf70c489dae5fb5ec156ed9e2",
+        "nix_base32": "1qnrdqayrdazmsflh37p1igd25nh1cfgn4k1v3jwwb0w0amnyvhw",
+        "cabal_sha256": "868694b09361e7c6756542bcdcfba68a9b8b93410c6798709e475abd3751afe7",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage1-project-url"
+        ],
+        "stages": [
+          "stage1",
+          "stage2"
+        ],
+        "ci_status": "requires build (project URL; not index download on CI darwin)",
+        "notes": "Listed in cabal.project.stage1. Darwin CI plan omits Win32."
+      },
+      {
+        "package": "unix",
+        "version": "2.8.8.0",
+        "id": "unix-2.8.8.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/unix-2.8.8.0/unix-2.8.8.0.tar.gz",
+        "tarball_sha256": "a128dea3bfeb731a562f22d376fa606e902154d95321363f7ec1ea6b787a5a3e",
+        "nix_base32": "0gjsg9w6psn1gqzkc8akv5a2343fc3x7dlr25xb1lwzbpyixwa51",
+        "cabal_sha256": "0b239653389dbc5f33129d92ef31e44172c53e6ada373d636d89f09d23cc6009",
+        "license": "BSD3",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage1-project-url"
+        ],
+        "stages": [
+          "stage1",
+          "stage2"
+        ],
+        "ci_status": "requires build (project URL; not index download on CI darwin)",
+        "notes": "Listed in cabal.project.stage1. Darwin CI plan omits Win32."
+      },
+      {
+        "package": "Win32",
+        "version": "2.14.2.1",
+        "id": "Win32-2.14.2.1",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/Win32-2.14.2.1/Win32-2.14.2.1.tar.gz",
+        "tarball_sha256": "69d15a9fb4ef718353aaf8700a64c5885743d4f34a94f7da273fa12584df0315",
+        "nix_base32": "0583vy22b89z4zdgg52ayga46mw8qmj0lw7qm99q6wggnjgmmlb9",
+        "cabal_sha256": "7c68fc9d937c6e4c590472e9dd06d7e336338e01a5f2918ee9cf75c28871badd",
+        "license": "BSD3",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage1-project-url"
+        ],
+        "stages": [
+          "stage1",
+          "stage2"
+        ],
+        "ci_status": "requires build (project URL; not index download on CI darwin)",
+        "notes": "Listed in cabal.project.stage1. Darwin CI plan omits Win32."
+      }
+    ],
+    "source_repository_packages": [
+      {
+        "package": "Cabal-syntax",
+        "version": "3.17.0.0",
+        "rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+        "license": "BSD-3-Clause",
+        "role": "SRP cabal-src"
+      },
+      {
+        "package": "Cabal",
+        "version": "3.17.0.1",
+        "rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+        "license": "BSD-3-Clause",
+        "role": "SRP cabal-src"
+      },
+      {
+        "package": "hsc2hs",
+        "version": "0.68.10",
+        "rev": "d07eea1260894ce5fe456f881fbc62366c9eb1b7",
+        "license": "BSD-3-Clause",
+        "role": "SRP hsc2hs-src"
+      }
+    ],
+    "index_download_closed_set": [
+      "hpc-0.7.0.2",
+      "happy-lib-2.1.7",
+      "happy-2.1.7",
+      "alex-3.5.4.0"
+    ]
+  },
+  "stage2": {
+    "project_file": "cabal.project.stage2.static imports cabal.project.stage2.common",
+    "hackage_index": "disabled (active-repositories: :none). Empty 01-index does not hide stage2 URLs.",
+    "project_url_packages": [
+      {
+        "package": "Win32",
+        "version": "2.14.2.1",
+        "id": "Win32-2.14.2.1",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/Win32-2.14.2.1/Win32-2.14.2.1.tar.gz",
+        "tarball_sha256": "69d15a9fb4ef718353aaf8700a64c5885743d4f34a94f7da273fa12584df0315",
+        "nix_base32": "0583vy22b89z4zdgg52ayga46mw8qmj0lw7qm99q6wggnjgmmlb9",
+        "cabal_sha256": "7c68fc9d937c6e4c590472e9dd06d7e336338e01a5f2918ee9cf75c28871badd",
+        "license": "BSD3",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2",
+          "stage1"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "array",
+        "version": "0.5.8.0",
+        "id": "array-0.5.8.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/array-0.5.8.0/array-0.5.8.0.tar.gz",
+        "tarball_sha256": "3a022dd6ac608d678f404db0b44fc9849c67dea19702eb3b82f358744f65e66b",
+        "nix_base32": "0sz6cm7p8n7kh8xyn0lpl7g6g744r57v9c2d827ng3b0mkb2s0is",
+        "cabal_sha256": "173e6b024509aadce9c70dc9b05b62035a436e982a48442229821b78678b4d6e",
+        "license": "BSD3",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "binary",
+        "version": "0.8.9.3",
+        "id": "binary-0.8.9.3",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/binary-0.8.9.3/binary-0.8.9.3.tar.gz",
+        "tarball_sha256": "977bc800fb22c85b2c257ef48c9a7236581e859dc76c7e6b7743f6ad55647bef",
+        "nix_base32": "1vvvciasvxj3fxmpwv67kn2iwn1nfad8rx3y4ln5pj12zc0chywp",
+        "cabal_sha256": "8b03c7fd5a7f6803280fba87e38d534beb1dc92fec975de5bd36200633996ef2",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "bytestring",
+        "version": "0.12.2.0",
+        "id": "bytestring-0.12.2.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/bytestring-0.12.2.0/bytestring-0.12.2.0.tar.gz",
+        "tarball_sha256": "2eda1a7383fc2dba0b2d969fa00320fbf4d418a2e1b20ccbe0a423795d80fba3",
+        "nix_base32": "18zvh1fpj8x4w35hrcp1l8cd9x7v401s17wn5l5vlbgwhdrimnif",
+        "cabal_sha256": "69a57e6a840714ede26e231fcf0a3cdde1b4f1ba24b3f6a22666aa5c340ad405",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "containers",
+        "version": "0.8",
+        "id": "containers-0.8",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/containers-0.8/containers-0.8.tar.gz",
+        "tarball_sha256": "b1c1127ff57b6f844d0b30cea54a62c01ca146a49ed4953485be1af389a94bd8",
+        "nix_base32": "1n2bm64z66myhls9bm4yli3a2760c95abkih1d6q8vvvymzi5hdi",
+        "cabal_sha256": "ddd5d7ee86afe3a61853c83514be167849e3e6a7f2c19190beedff2968e3be82",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "deepseq",
+        "version": "1.5.1.0",
+        "id": "deepseq-1.5.1.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/deepseq-1.5.1.0/deepseq-1.5.1.0.tar.gz",
+        "tarball_sha256": "3f4e87e3abe0601785551034ae7eaf272f7e865a8e98c6edbc415d47d858e17b",
+        "nix_base32": "0yz1b3c4fpa1pknwd64fba37wbr7mxzawd0han2ifq70mgiqfkiz",
+        "cabal_sha256": "6adeff09469103c4e6cf94c2803d74ac1c652366250eacff97dea8415c3fb4ea",
+        "license": "BSD3",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "directory",
+        "version": "1.3.10.0",
+        "id": "directory-1.3.10.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/directory-1.3.10.0/directory-1.3.10.0.tar.gz",
+        "tarball_sha256": "80e74f1f9cd8f88f70e230b2b40e965057cca1b66fbe151011c442d0ba73e5f7",
+        "nix_base32": "1xz5ffxd0hn42481bgkgnshwqmshjq7b9cihw9q8zy6qkhglzrw0",
+        "cabal_sha256": "e2ba7e6d9c23d72509e4ae8a302a1be755f5cbcd56c933e53f37850443e2dc6a",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2",
+          "stage1"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "exceptions",
+        "version": "0.10.11",
+        "id": "exceptions-0.10.11",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/exceptions-0.10.11/exceptions-0.10.11.tar.gz",
+        "tarball_sha256": "51a52f16fdf5dce652755df73af3504a03dfdadbf1a42f0dbc444b3ffcf76fec",
+        "nix_base32": "1v3gyzy3yjs4ph6jz97ivgddy0saa3rkmxsxfm9fdp7mzlb2z9ai",
+        "cabal_sha256": "f41c7beade97af7dacc83f011d8ef2677133350d678db9ffc62fc66d5edcea33",
+        "license": "BSD3",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "file-io",
+        "version": "0.1.5",
+        "id": "file-io-0.1.5",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/file-io-0.1.5/file-io-0.1.5.tar.gz",
+        "tarball_sha256": "310a19e4c792de4d30c912bc71ff3becb40818d7c796b9999bcd0979dab87d5b",
+        "nix_base32": "0nvxp3d7j2fdkfcvk5n7swc0id7c7gzp3g0jr4q4vpljqzj1j2ii",
+        "cabal_sha256": "1d68a81fa684d006b1ec73836cebe3de9a54688836915fe3e56a20389846bb4e",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2",
+          "stage1"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "filepath",
+        "version": "1.5.4.0",
+        "id": "filepath-1.5.4.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/filepath-1.5.4.0/filepath-1.5.4.0.tar.gz",
+        "tarball_sha256": "54aa86c432f593273d7b9f607c5b5e0a1628c2674c6f4e3b5a54eb0c83db5caf",
+        "nix_base32": "1bswvf1hrsslb8xlwvsccz12h5habrdpqq4zgcyjg4zm6b28dajl",
+        "cabal_sha256": "099c33e0e570dad93390e1c01c1f4bc6e4f13587de8e199df3c94a6cb62c7434",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2",
+          "stage1"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "haskeline",
+        "version": "0.8.3.0",
+        "id": "haskeline-0.8.3.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/haskeline-0.8.3.0/haskeline-0.8.3.0.tar.gz",
+        "tarball_sha256": "9157d281f4fd5f649f35c1bff5ae1f106a057823d6af8ae4c628bc5eab643585",
+        "nix_base32": "119mcjmmxg18qvj8mbyn4dw0ashh3ypgbgy16ngn8pzxyj0x4mwi",
+        "cabal_sha256": "5dcb5f1e1f7bed4dc81007fe3c7718fe3408587094bc8de6f58892cdd03745d9",
+        "license": "BSD3",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "hpc",
+        "version": "0.7.0.2",
+        "id": "hpc-0.7.0.2",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/hpc-0.7.0.2/hpc-0.7.0.2.tar.gz",
+        "tarball_sha256": "f081380becd2836416eaa7cca507a124e1207bb2f825427ddf9151ca8f76b69d",
+        "nix_base32": "17dnfs7wllcivxyl49gqn9xj1q94l43sbk57x8b690yjxh5ki0gh",
+        "cabal_sha256": "1c3c300837615288e9fe2e691f26bc8b047550c4bd2dd8dace55a58049ee1ec3",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2",
+          "stage1"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "libffi-clib",
+        "version": "3.5.2",
+        "id": "libffi-clib-3.5.2",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/libffi-clib-3.5.2/libffi-clib-3.5.2.tar.gz",
+        "tarball_sha256": "b662f73ec4f726e8dfe8ead900a1428381714a7ceadea9ba837360ed8ae69a8b",
+        "nix_base32": "12wsws5fsq3khfxakppagi5730c38ahh1ngax3gyh9ppqhzgfqmn",
+        "cabal_sha256": "a68133a013cbd55637b974f9e637317c22a13e356342b04b6f721bf8ed2340f2",
+        "license": "MIT",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2",
+          "stage1"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "mtl",
+        "version": "2.3.1",
+        "id": "mtl-2.3.1",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/mtl-2.3.1/mtl-2.3.1.tar.gz",
+        "tarball_sha256": "2178f1cb60fe2a4cb780827a2bfbab01b56eed92f7f502dc728fecd9f56cdca7",
+        "nix_base32": "19ywdksxkv4gfbf05xgpjbnnxd81mgxjnyl2h2vlqapyc35z2y11",
+        "cabal_sha256": "87e134c349854b5b3b58c1f3719ce6ec3ebe7d8695ba0291e901f8b20b6d81e9",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "os-string",
+        "version": "2.0.8",
+        "id": "os-string-2.0.8",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/os-string-2.0.8/os-string-2.0.8.tar.gz",
+        "tarball_sha256": "02794279dd30282e7b0d45a860dda50ee26a92b1461f5da4545f62dab4172686",
+        "nix_base32": "11i62ysdlqjzajj5s7s6n696mqhflpfn1a251mxjwa1hvmwl4y82",
+        "cabal_sha256": "d8b0f9cc3c7efb14c9924699322c8f151f30a65e8845bdf53bd344af47452344",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2",
+          "stage1"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "parsec",
+        "version": "3.1.18.0",
+        "id": "parsec-3.1.18.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/parsec-3.1.18.0/parsec-3.1.18.0.tar.gz",
+        "tarball_sha256": "402f9f133a71462678f9c257934f504f55e441d70c54a73ee70582182450d0af",
+        "nix_base32": "1byha0j1i0h5wwzafm0csx0y8maga17r6my2z5w2ciki789rybs0",
+        "cabal_sha256": "dfbb9835b8abc966b6bbd34340ef5122227b4cf4480062b85ca4c4704f054f98",
+        "license": "BSD2",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "pretty",
+        "version": "1.1.3.6",
+        "id": "pretty-1.1.3.6",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/pretty-1.1.3.6/pretty-1.1.3.6.tar.gz",
+        "tarball_sha256": "eb12cc23cbaf7d3f3e2a5e804e2e0ddb2a2d98d3ad456617d1b87fd3951d66e8",
+        "nix_base32": "1s363nax6zxqs4bnciddsfc2sanv1lp4x02y58z3yzdgrciwq4pb",
+        "cabal_sha256": "e16ffc733e816cfc09e99cc7f2398805f1f4c872d238a6b81668b5527284b382",
+        "license": "BSD3",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "process",
+        "version": "1.6.29.0",
+        "id": "process-1.6.29.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/process-1.6.29.0/process-1.6.29.0.tar.gz",
+        "tarball_sha256": "579d57cf0c7bceb3104c13ec452114a1e479cc718684ca018b322742b79e4cb4",
+        "nix_base32": "1d2cksvl49rjic0wm146f767kr512hhlbv0k9h8b7kkv1k7mg7ap",
+        "cabal_sha256": "8526e690c91e9ef812d49f84f7f41c79bb4b692a55e399e4b8464687017f0342",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2",
+          "stage1"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "",
+        "version": "",
+        "id": "semaphore-compat-1.0.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/semaphore-compat-1.0.0/semaphore-compat-1.0.0.tar.gz",
+        "tarball_sha256": "1c6e6fab021c2ccee5d86112fb1c0bd016d15e0cf70c489dae5fb5ec156ed9e2",
+        "nix_base32": "1qnrdqayrdazmsflh37p1igd25nh1cfgn4k1v3jwwb0w0amnyvhw",
+        "cabal_sha256": "868694b09361e7c6756542bcdcfba68a9b8b93410c6798709e475abd3751afe7",
+        "license": "BSD-3-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2",
+          "stage1"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "stm",
+        "version": "2.5.3.1",
+        "id": "stm-2.5.3.1",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/stm-2.5.3.1/stm-2.5.3.1.tar.gz",
+        "tarball_sha256": "ebb0465391edce6787e954bef0d0246ec007b2c9096b7c21ad69ab7d802630e7",
+        "nix_base32": "1rrh4s07vav9mlhpqsq9r6r0gh3f4k8g1gjlx63ngkpdj59ldc7b",
+        "cabal_sha256": "b93121e5fb0939cb7120322763079b425bab097e049abb35580ecb6ab6abccbe",
+        "license": "BSD3",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "template-haskell-lift",
+        "version": "0.1.0.0",
+        "id": "template-haskell-lift-0.1.0.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/template-haskell-lift-0.1.0.0/template-haskell-lift-0.1.0.0.tar.gz",
+        "tarball_sha256": "fa221e0218503e8fbb447dc0ed405e43f13c5040055084cc0cb6ca6501a7f127",
+        "nix_base32": "09zilw0nbjmn1k688l058183rwa3br0fvh3x8jxqygjh3011w8ps",
+        "cabal_sha256": "67d4731ce3ff612dfd3b62a5e6c323640e97ccf5cbd367135813cc2f764794f2",
+        "license": "BSD-2-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "template-haskell-quasiquoter",
+        "version": "0.1.0.0",
+        "id": "template-haskell-quasiquoter-0.1.0.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/template-haskell-quasiquoter-0.1.0.0/template-haskell-quasiquoter-0.1.0.0.tar.gz",
+        "tarball_sha256": "0ecae78e62defb73593938a8610c8604f85de768c7f663a9684a3971da11f51b",
+        "nix_base32": "06zm27d72faad2ln7xn7d3kmvy04hq663a1q75cp7yyyca7fgjhf",
+        "cabal_sha256": "96392d942dcef3d32b60995abf59416ed7e53e9f9f72de50d4e802c8a6e79a6c",
+        "license": "BSD-2-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "text",
+        "version": "2.1.3",
+        "id": "text-2.1.3",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/text-2.1.3/text-2.1.3.tar.gz",
+        "tarball_sha256": "b1bb1ee43e9dac6417a7d4897316ffc13a7c77ddd737600a3155c3c3d9cef89d",
+        "nix_base32": "17gqrvcw7hsm64560dypvmvpqfn1zwb772fllwbn9b4x7vj1xfxi",
+        "cabal_sha256": "1907e0f6914e376df3a3a1fbc5a04e49c729d333de34babba4da30075048c60f",
+        "license": "BSD-2-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "time",
+        "version": "1.15",
+        "id": "time-1.15",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/time-1.15/time-1.15.tar.gz",
+        "tarball_sha256": "4fa2138f5c9af96528bedb0e5ba659fe6a0f30331a3a53ce224f5f62c9736218",
+        "nix_base32": "0632fg4n4psg4b756fhs6cq0yspyb6k5n3nvpql6bycsbj7i78jg",
+        "cabal_sha256": "e96c2f73330c2907ac8c41ea45bd2bd7476e34f80ef8feabedaa34ed0f4fed94",
+        "license": "BSD-2-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "transformers",
+        "version": "0.6.1.2",
+        "id": "transformers-0.6.1.2",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/transformers-0.6.1.2/transformers-0.6.1.2.tar.gz",
+        "tarball_sha256": "3fd85cfb18c40ee59c4a1ecdca12ea25978707da146f3770892ffcd9487e61b5",
+        "nix_base32": "1db1gr4dkz1gi5q3fvqlv83qg5r5x89cmk8y9affa3n433xmrn1z",
+        "cabal_sha256": "a7b171944b027eee6625531195cd6f8939394931df956af9e55b23e82aa66afe",
+        "license": "BSD3",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "unix",
+        "version": "2.8.8.0",
+        "id": "unix-2.8.8.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/unix-2.8.8.0/unix-2.8.8.0.tar.gz",
+        "tarball_sha256": "a128dea3bfeb731a562f22d376fa606e902154d95321363f7ec1ea6b787a5a3e",
+        "nix_base32": "0gjsg9w6psn1gqzkc8akv5a2343fc3x7dlr25xb1lwzbpyixwa51",
+        "cabal_sha256": "0b239653389dbc5f33129d92ef31e44172c53e6ada373d636d89f09d23cc6009",
+        "license": "BSD3",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2",
+          "stage1"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "xhtml",
+        "version": "3000.2.2.1",
+        "id": "xhtml-3000.2.2.1",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/xhtml-3000.2.2.1/xhtml-3000.2.2.1.tar.gz",
+        "tarball_sha256": "5cc869013ecc07ff68b3f873c0ab7f03b943fd7fa16d6f8725d4601b2f9f6924",
+        "nix_base32": "0939kwpinq6l4n3nyvd1gzyl7f83gymw0wzqndlgy1yc7q0nkj2w",
+        "cabal_sha256": "4d9e149310cbbc1c337684fef4e1287281905b2dd39d0cc736736ed416a4f87b",
+        "license": "BSD3",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units."
+      },
+      {
+        "package": "alex",
+        "version": "3.5.2.0",
+        "id": "alex-3.5.2.0",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/alex-3.5.2.0/alex-3.5.2.0.tar.gz",
+        "tarball_sha256": "913602f0464827470ecd9ed7590ddbbc5abab045a2b45059c46f80d17f0dc008",
+        "nix_base32": "02601mzx303gqicm1d528nqblnmwvc6mkmwyrl74f9s88vq04dli",
+        "cabal_sha256": "7a2dbc6de7aa6722f39610d4f0407d2432b774770cec49bb211ada461d98639f",
+        "license": "BSD3",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url",
+          "stage2-tool"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units. CI stage2 downloaded this URL. Different version from stage1 index pick."
+      },
+      {
+        "package": "happy",
+        "version": "2.1.5",
+        "id": "happy-2.1.5",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/happy-2.1.5/happy-2.1.5.tar.gz",
+        "tarball_sha256": "7af82f24f65bf951b24000b9e16ee01c750ed40edc0b256881d29daee85c41c4",
+        "nix_base32": "1i21bklax7fjh5l2a2yw1va0wx8ww1pf3f8082r53yavyqj2zy3s",
+        "cabal_sha256": "8b2491fd9e7edef5442e20f51b9ff19c82ae53acd41ed69a11930eeaa44c4c82",
+        "license": "BSD2",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url",
+          "stage2-tool"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units. CI stage2 downloaded this URL. Different version from stage1 index pick."
+      },
+      {
+        "package": "happy-lib",
+        "version": "2.1.5",
+        "id": "happy-lib-2.1.5",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/happy-lib-2.1.5/happy-lib-2.1.5.tar.gz",
+        "tarball_sha256": "a25a6c5a2db150caf4b8c91e048e302f776372034b84b8f9461fea0483da94eb",
+        "nix_base32": "1swlva1h9shz8vwvi12b0dr66xrg627087n9p3scll5i5md6qnm2",
+        "cabal_sha256": "b2aad79df58b44d4e5ad1d488c55b5d0c999e4adee8ee019d5f3ac45b83cf9ab",
+        "license": "BSD-2-Clause",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url",
+          "stage2-tool"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units. CI stage2 downloaded this URL. Different version from stage1 index pick."
+      },
+      {
+        "package": "terminfo",
+        "version": "0.4.1.7",
+        "id": "terminfo-0.4.1.7",
+        "source": "hackage-tarball",
+        "url": "https://hackage.haskell.org/package/terminfo-0.4.1.7/terminfo-0.4.1.7.tar.gz",
+        "tarball_sha256": "b69102777a3d6a6f59c4ce8761083aefa4c025ef639161ccee382a44162bb59a",
+        "nix_base32": "16mm5cb48aiqxv6634b3xwjw197g784631yfqicnysixg9vh54dn",
+        "cabal_sha256": "bb79305626d8f71c67906be4cca1d158627e83df95ac619d20d8f2fa69961f79",
+        "license": "BSD3",
+        "in_hackage_tarballs_nix": true,
+        "roles": [
+          "stage2-project-url"
+        ],
+        "stages": [
+          "stage2"
+        ],
+        "ci_status": "project URL; CI log shows Downloading https://hackage... for a subset (excerpt truncated)",
+        "notes": "Listed in cabal.project.stage2.common. active-repositories: :none so these are user-goal URLs, not index units. if !os(windows)."
+      }
+    ],
+    "source_repository_packages": [
+      {
+        "package": "Cabal-syntax",
+        "version": "3.17.0.0",
+        "rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+        "license": "BSD-3-Clause"
+      },
+      {
+        "package": "Cabal",
+        "version": "3.17.0.1",
+        "rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+        "license": "BSD-3-Clause"
+      },
+      {
+        "package": "hpc-bin",
+        "version": "0.69",
+        "rev": "5923da3fe77993b7afc15b5163cffcaa7da6ecf5",
+        "license": "BSD-3-Clause",
+        "ci_status": "host hpc-bin-0.69 (exe:hpc) (requires build); cloned from git"
+      },
+      {
+        "package": "hsc2hs",
+        "version": "0.68.10",
+        "rev": "d07eea1260894ce5fe456f881fbc62366c9eb1b7",
+        "license": "BSD-3-Clause"
+      }
+    ],
+    "ci_url_downloads_seen_in_excerpt": [
+      "hpc-0.7.0.2",
+      "mtl-2.3.1",
+      "stm-2.5.3.1",
+      "text-2.1.3",
+      "time-1.15",
+      "alex-3.5.2.0",
+      "happy-2.1.5",
+      "happy-lib-2.1.5"
+    ]
+  },
+  "stage0_not_this_gate": [
+    {
+      "package": "directory-ospath-streaming",
+      "version": "0.3",
+      "role": "cabal-install stage0 bootstrap Hackage unit",
+      "evidence": "CI log during cabal update/stage0, not cabal.project.stage1",
+      "already_handled": "cabal-install-317 hashed bootstrap sources"
+    }
+  ],
+  "closed_world_analysis": {
+    "stage2_packages_injection_replaces_index": {
+      "verdict": "yes",
+      "kind": "fact",
+      "reason": "stage2 sets active-repositories: :none and lists every Hackage unit as a packages: URL. The rewriter already maps those URLs to hashed tarballDir paths. Empty 01-index is only a Makefile stamp."
+    },
+    "stage1_packages_injection_replaces_index": {
+      "verdict": "yes-if-closed-set-injected",
+      "kind": "inference",
+      "reason": "CI stage1 index downloads are exactly hpc-0.7.0.2, happy-lib-2.1.7, happy-2.1.7, alex-3.5.4.0. hpc is already injected. Injecting the remaining three as stage1 packages: paths makes those user-goals and does not consult the empty index for them. Residual: some other index unit not in the plan.",
+      "falsifier": "After injecting hashed happy-2.1.7, happy-lib-2.1.7, and alex-3.5.4.0 into rewritten cabal.project.stage1 packages: (keeping empty 01-index and existing hpc injection), stage1 still Cabal-7107s on an unknown package or requires --allow-newer/hide-installed/git."
+    },
+    "hashed_01_index_necessary": {
+      "verdict": "not-for-this-closed-set",
+      "kind": "inference",
+      "reason": "A full hashed index is larger, still requires hashing every solver-selected sdist (Goal 0020), and a synthetic index has the F20-HPC-1b mtime footgun. Stage2 does not need an index. Stage1 needs at most the four index units as packages: paths."
+    }
+  },
+  "preserve": {
+    "hpc_stage1_injection": true,
+    "empty_01_index_stamp": true,
+    "no_nix_edit_this_slice": true
+  }
+}
