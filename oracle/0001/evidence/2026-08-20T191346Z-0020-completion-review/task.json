@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-completion-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "d2f9f48b1e63f6ffd3173ce0b6e4fd93cc2d4778",
+  "branch": "agent/grok/0020-completion-review",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a02092-e458-7f30-aedf-0e8a2cfcf290",
+  "objective": "Read-only Goal 0020 completion review at d2f9f48. Score unchanged acceptance criteria. Attack runner bind, F20-INDEX-NULL records, and --rebuild identities versus 995f9f9. Do not complete Goal 0020.",
+  "required_reading": [
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "artifacts/native-ghc/manifest.json",
+    "scripts/run_oracle_0001.py",
+    "oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/comparison.json",
+    "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal"
+  ],
+  "allow_paths": [
+    ".agent-runs/0020-completion-review/"
+  ],
+  "deny_paths": [
+    "goals/",
+    "oracle/expected/",
+    "flake.lock",
+    "state/goal-state.json",
+    "AGENTS.md"
+  ],
+  "immutable_interfaces": [
+    "goals/0001-architecture-falsification-spikes.md acceptance criteria",
+    "oracle/expected/"
+  ],
+  "non_goals": [
+    "Do not patch.",
+    "Do not rebuild native GHC.",
+    "Do not write oracle/expected/0001/.",
+    "Do not spawn agents.",
+    "Do not mark Goal 0020 complete."
+  ],
+  "acceptance_criteria": [
+    "Structured report matching schemas/subagent-report.schema.json with Goal 0020 completion verdict, children_active false."
+  ],
+  "required_tests": [
+    "Do not run nix build .#native-ghc. Confirm HEAD d2f9f48b1e63f6ffd3173ce0b6e4fd93cc2d4778."
+  ],
+  "resource_budget": {
+    "wall_seconds": 1800,
+    "no_output_seconds": 600,
+    "max_processes": 8,
+    "max_log_bytes": 10485760,
+    "max_worktree_bytes": 1073741824,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "Any edit of deny_paths",
+    "Recursive agent spawn",
+    "A second compiler build"
+  ],
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-20T191346Z-0020-completion-review/report.json"
+}

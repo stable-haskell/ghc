@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 364,
+  "file_count": 368,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11972,
-      "sha256": "f4350c70cdf154bfaf5fd8ce21a8a6652890b29201a28f7c62c2baa8216f5d31"
+      "bytes": 12137,
+      "sha256": "4913a5d3e82cda19186baaed316484a71253bef50e898abf190c225b6db55c9f"
     },
     {
       "path": "goals/INDEX.md",
@@ -1393,6 +1393,26 @@
       "path": "oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/wrapper.log",
       "bytes": 3976,
       "sha256": "a56c0e7326d49e615e293b5361a5b7f534d54d5bd33ad4d6e3f678aef6c8d5c5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T191346Z-0020-completion-review/README.md",
+      "bytes": 701,
+      "sha256": "82575b04b0fe8eaddf2a6cc9491072d1c1de743a19265c902dc11c46584a0959"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T191346Z-0020-completion-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "44f13e4052512e625f0da201d2daf381308fbc656d6a453f30761c41fef6fbfb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T191346Z-0020-completion-review/report.json",
+      "bytes": 25431,
+      "sha256": "23cde36334f35c414f56638d94a9e593c9695416602f32d6b1c3de64f11cf127"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T191346Z-0020-completion-review/task.json",
+      "bytes": 2117,
+      "sha256": "f299968d580d0b724777e7c3b17e88c0fa6af23cc8ada01d527afa970cd9553f"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
