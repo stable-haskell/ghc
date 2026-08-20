@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # CI cache-hit path: make QUIET=1 DYNAMIC=0 USE_SYSTEM_CABAL=1, flake-locked
-# SRPs, no stage0 cabal-install bootstrap, no floating devx@latest.
+# SRPs, no stage0 cabal-install bootstrap, no floating IOG devx action.
 {
   lib,
   stdenv,

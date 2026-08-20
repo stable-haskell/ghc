@@ -451,8 +451,8 @@
     },
     {
       "path": "nix/native-ghc.nix",
-      "bytes": 2703,
-      "sha256": "e0b113c745bd1ab922503ab599ea5dcd5e3dd01b8296e07dd768b31dc0a580da"
+      "bytes": 2707,
+      "sha256": "f3380ee029288dec6d504c4a5658841901694d3363307bce2cfa70dd0366b82c"
     },
     {
       "path": "nix/patch-cabal-projects.py",
