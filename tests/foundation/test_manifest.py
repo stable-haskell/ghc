@@ -31,6 +31,37 @@ class ManifestContractTests(unittest.TestCase):
         self.assertEqual(ghc["rev"], "2c2ebfa8a18a017f023d3681efc98e6731281abd")
         self.assertTrue(ghc["immutable"])
 
+    def test_flake_lock_gitlab_owner_fails(self) -> None:
+        lock = json.loads((ROOT / "flake.lock").read_text(encoding="utf-8"))
+        lock["nodes"]["ghc-src"]["locked"]["owner"] = "ghc"
+        lock["nodes"]["ghc-src"]["locked"]["type"] = "gitlab"
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            (tmp_path / "sources").mkdir()
+            (tmp_path / "profiles").mkdir()
+            (tmp_path / "schemas").mkdir()
+            (tmp_path / "scripts").mkdir()
+            (tmp_path / "sources/manifest.json").write_bytes(
+                (ROOT / "sources/manifest.json").read_bytes()
+            )
+            (tmp_path / "profiles/initial-profile.json").write_bytes(
+                (ROOT / "profiles/initial-profile.json").read_bytes()
+            )
+            for name in ("source-manifest.schema.json", "profile.schema.json"):
+                (tmp_path / "schemas" / name).write_bytes(
+                    (ROOT / "schemas" / name).read_bytes()
+                )
+            (tmp_path / "scripts/verify_sources.py").write_bytes(VERIFY.read_bytes())
+            (tmp_path / "flake.lock").write_text(json.dumps(lock), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(tmp_path / "scripts/verify_sources.py"), "--require-hashes"],
+                cwd=tmp_path,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("github:stable-haskell/ghc", proc.stderr)
+
     def test_gitlab_ghc_origin_is_forbidden(self) -> None:
         manifest = json.loads((ROOT / "sources/manifest.json").read_text(encoding="utf-8"))
         self.assertTrue(

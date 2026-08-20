@@ -10,7 +10,7 @@ validate: ## Validate handoff structure, goals, links, schemas, and manifest
 	@$(PYTHON) scripts/validate_handoff.py
 
 source-verify: ## Verify GHC/JDK/profile pins; fail closed on origin or hash mismatch
-	@$(PYTHON) scripts/verify_sources.py $(if $(wildcard flake.lock),--require-hashes,)
+	@$(PYTHON) scripts/verify_sources.py --require-hashes
 
 foundation-tests: ## Run Goal 0000 unit tests for manifests, later leases/runner
 	@$(PYTHON) -m unittest discover -s tests/foundation -v

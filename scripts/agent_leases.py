@@ -8,6 +8,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover
+    fcntl = None
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -25,6 +30,24 @@ LEASES_PATH = leases_path()
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _locked_read_write(path: Path, mutator):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.is_file():
+        path.write_text(json.dumps({"schema_version": 1, "leases": []}) + "\n", encoding="utf-8")
+    with path.open("r+", encoding="utf-8") as handle:
+        if fcntl is not None:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        data = json.loads(handle.read() or '{"schema_version":1,"leases":[]}')
+        if data.get("schema_version") != 1 or "leases" not in data:
+            raise ValueError("invalid leases document")
+        result = mutator(data)
+        handle.seek(0)
+        handle.truncate()
+        handle.write(json.dumps(data, indent=2) + "\n")
+        handle.flush()
+        return result
 
 
 def load_leases(path: Path | None = None) -> dict[str, Any]:
@@ -77,6 +100,18 @@ class LeaseError(RuntimeError):
     pass
 
 
+PROTECTED_PREFIXES = (
+    "goals/",
+    "docs/adr/",
+    "oracle/expected/",
+    "oracle/protected/",
+    "state/goal-state.json",
+    "sources/manifest.json",
+    "profiles/initial-profile.json",
+    "AGENTS.md",
+)
+
+
 def acquire(
     run_id: str,
     goal_id: str,
@@ -88,41 +123,50 @@ def acquire(
     path: Path | None = None,
 ) -> dict[str, Any]:
     path = path or leases_path()
-    data = load_leases(path)
     allow_n = [normalize_path(p) for p in allow_paths]
-    for lease in data["leases"]:
-        if lease.get("status") != "active":
-            continue
-        if allow_sets_overlap(allow_n, lease.get("allow_paths", [])):
-            raise LeaseError(
-                f"overlapping active lease {lease.get('run_id')} vs {run_id}"
-            )
+    deny_n = [normalize_path(p) for p in list(deny_paths) + list(PROTECTED_PREFIXES)]
     rec = {
         "run_id": run_id,
         "goal_id": goal_id,
         "branch": branch,
         "worktree": worktree,
         "allow_paths": allow_n,
-        "deny_paths": [normalize_path(p) for p in deny_paths],
+        "deny_paths": deny_n,
         "started_at": now_iso(),
         "expires_at": expires_at,
         "status": "active",
     }
-    data["leases"].append(rec)
-    save_leases(data, path)
-    return rec
+
+    def mutator(data: dict[str, Any]) -> dict[str, Any]:
+        now = now_iso()
+        for lease in data["leases"]:
+            if lease.get("status") == "active" and lease.get("expires_at") and lease["expires_at"] < now:
+                lease["status"] = "expired"
+        for lease in data["leases"]:
+            if lease.get("status") != "active":
+                continue
+            if allow_sets_overlap(allow_n, lease.get("allow_paths", [])):
+                raise LeaseError(
+                    f"overlapping active lease {lease.get('run_id')} vs {run_id}"
+                )
+        data["leases"].append(rec)
+        return rec
+
+    return _locked_read_write(path, mutator)
 
 
 def release(run_id: str, status: str, path: Path | None = None) -> None:
     path = path or leases_path()
     if status not in ("completed", "rejected", "expired"):
         raise ValueError(status)
-    data = load_leases(path)
-    found = False
-    for lease in data["leases"]:
-        if lease.get("run_id") == run_id and lease.get("status") == "active":
-            lease["status"] = status
-            found = True
-    if not found:
-        raise LeaseError(f"no active lease {run_id}")
-    save_leases(data, path)
+
+    def mutator(data: dict[str, Any]) -> None:
+        found = False
+        for lease in data["leases"]:
+            if lease.get("run_id") == run_id and lease.get("status") == "active":
+                lease["status"] = status
+                found = True
+        if not found:
+            raise LeaseError(f"no active lease {run_id}")
+
+    _locked_read_write(path, mutator)

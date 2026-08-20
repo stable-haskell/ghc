@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from agent_env import sanitize_env  # noqa: E402
 from agent_leases import (  # noqa: E402
+    PROTECTED_PREFIXES,
     LeaseError,
     acquire,
     load_leases,
@@ -38,12 +39,32 @@ def validate_schema(instance: dict, schema_path: Path) -> None:
     try:
         import jsonschema  # type: ignore
     except ImportError:
-        if instance.get("schema_version") != schema.get("const", instance.get("schema_version")):
-            pass
         required = schema.get("required", [])
         missing = [k for k in required if k not in instance]
         if missing:
             raise ValueError(f"missing fields {missing} for {schema_path.name}")
+        if schema_path.name.endswith("report.schema.json"):
+            if instance.get("children_active") is not False:
+                raise ValueError("children_active must be false")
+            status = instance.get("status")
+            if status not in {
+                "completed",
+                "failed",
+                "blocked",
+                "invalid-scope",
+                "infrastructure-failure",
+                "resource-stop",
+            }:
+                raise ValueError(f"invalid report status {status!r}")
+            scope = instance.get("scope_check") or {}
+            for key in (
+                "within_allowlist",
+                "denylist_untouched",
+                "credentials_unavailable",
+                "network_compliant",
+            ):
+                if key not in scope:
+                    raise ValueError(f"scope_check missing {key}")
         return
     jsonschema.validate(instance=instance, schema=schema)
 
@@ -186,7 +207,15 @@ def run_once(task_path: Path, command: list[str]) -> int:
             max_log_bytes=budget["max_log_bytes"],
         )
         files = changed_files(worktree, base)
-        within, deny_ok, scope_files = classify_scope(files, task["allow_paths"], task["deny_paths"])
+        deny = list(task["deny_paths"]) + list(PROTECTED_PREFIXES)
+        within, deny_ok, scope_files = classify_scope(files, task["allow_paths"], deny)
+        if not deny_ok:
+            subprocess.run(["git", "checkout", "--", "."], cwd=str(worktree), check=False)
+            subprocess.run(
+                ["git", "clean", "-fd", "--", *[p.rstrip("/") for p in deny]],
+                cwd=str(worktree),
+                check=False,
+            )
         report_path = Path(task["report_path"])
         if not report_path.is_absolute():
             report_path = worktree / report_path

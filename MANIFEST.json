@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 2149,
-      "sha256": "33bdc6da78d5a670a33434e7d18ec3cabf40dfb20bc33b749ba7ef8f1d0c6cf7"
+      "bytes": 2119,
+      "sha256": "117c323c66568c22f5c882e74c7d40fb148b1e703b15412f8000c2621ab06fc0"
     },
     {
       "path": "README.md",
@@ -511,8 +511,8 @@
     },
     {
       "path": "scripts/agent_leases.py",
-      "bytes": 3593,
-      "sha256": "91f458f4c1feed648e237d72cd78fc7eccfafc534c8163a7cbf4d5caf703bf8e"
+      "bytes": 5044,
+      "sha256": "cb89548f906928bce639f8105f1a052e4203b334dd02e2ccbd7756837ece2bed"
     },
     {
       "path": "scripts/agent_supervisor.py",
@@ -546,13 +546,13 @@
     },
     {
       "path": "scripts/run_agent.py",
-      "bytes": 10747,
-      "sha256": "b88020465fc9328553b3352c6df60f84c25bb864bae11ef01b48812b5770831a"
+      "bytes": 11898,
+      "sha256": "38f10b80faf274d1b6e5d1c2818125c1689f16de70d399273988a17fc5b38690"
     },
     {
       "path": "scripts/run_oracle_smoke.py",
-      "bytes": 3576,
-      "sha256": "0394ed93604585e9923c207a9d38523a5a2fc1653cf14365d3f1f22411f6b9a7"
+      "bytes": 3618,
+      "sha256": "e87e399c986b22fe635660628c78cc482352a7d6ff6802cd7414b6010f926e5d"
     },
     {
       "path": "scripts/update_hashes.py",
@@ -566,8 +566,8 @@
     },
     {
       "path": "scripts/verify_sources.py",
-      "bytes": 6684,
-      "sha256": "b4cf0130fd4f5c6e95857cb52b2c7a509e4535065cc98ce394a8190325d2d808"
+      "bytes": 6965,
+      "sha256": "f57858adbd8f9c3df24dffb0b2677a67c4c21bdf47833a4868a5ad331ca9b373"
     },
     {
       "path": "sources/manifest.json",
@@ -616,8 +616,8 @@
     },
     {
       "path": "tests/foundation/test_manifest.py",
-      "bytes": 5339,
-      "sha256": "299a01430359d547cae4aee9c0bc82b99927e7b6f87838e453c8d0e95373754e"
+      "bytes": 6895,
+      "sha256": "25dbfb338958a5a7ddbaf55b5ab9ece8273f9cbe40bbe3d9461bba21aa07bed4"
     },
     {
       "path": "tests/foundation/test_oracle.py",

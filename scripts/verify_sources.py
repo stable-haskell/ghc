@@ -107,11 +107,15 @@ def write_hashes(manifest: dict) -> None:
 
 def check_flake(manifest: dict, require_hashes: bool, errors: list[str]) -> None:
     if not FLAKE_LOCK.is_file():
-        if require_hashes:
-            errors.append("flake.lock missing")
+        errors.append("flake.lock missing")
         return
     lock = load_json(FLAKE_LOCK)
     nodes = flake_nodes(lock)
+    ghc = nodes.get("ghc-src", {}).get("locked", {})
+    if ghc.get("type") != "github" or ghc.get("owner") != "stable-haskell" or ghc.get("repo") != "ghc":
+        errors.append(
+            f"ghc-src lock must be github:stable-haskell/ghc, got {ghc.get('type')}:{ghc.get('owner')}/{ghc.get('repo')}"
+        )
     for src in manifest["sources"]:
         name = src.get("flake_input")
         if not name:

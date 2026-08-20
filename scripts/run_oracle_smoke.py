@@ -23,7 +23,9 @@ def run(argv: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess
 def smoke_one(ghc: Path, hs: Path, out_dir: Path) -> dict:
     name = hs.stem
     bin_path = out_dir / name
-    compile = run([str(ghc), "-O0", "-o", str(bin_path), str(hs)])
+    compile = run(
+        [str(ghc), "-O0", "-outputdir", str(out_dir), "-o", str(bin_path), str(hs)]
+    )
     record = {
         "id": name,
         "source": str(hs.relative_to(ROOT).as_posix()),
