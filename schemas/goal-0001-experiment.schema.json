@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/ghc-jvm/goal-0001-experiment-v1.schema.json",
+  "title": "Goal 0001 frozen experiment contract v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "goal_id",
+    "profile_id",
+    "ghc_rev",
+    "jdk_profile",
+    "frozen_before_implementation",
+    "seeds",
+    "thresholds",
+    "oracle",
+    "decision_rule",
+    "joints",
+    "cases"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "goal_id": { "const": "0001" },
+    "profile_id": { "type": "string" },
+    "ghc_rev": { "type": "string" },
+    "jdk_profile": { "type": "string" },
+    "frozen_before_implementation": { "const": true },
+    "seeds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reachability_random_graphs",
+        "classfile_adversarial",
+        "storage_microbench"
+      ],
+      "properties": {
+        "reachability_random_graphs": { "type": "integer" },
+        "classfile_adversarial": { "type": "integer" },
+        "storage_microbench": { "type": "integer" }
+      }
+    },
+    "thresholds": { "type": "object" },
+    "oracle": { "type": "object" },
+    "decision_rule": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "PASS",
+          "PASS-WITH-BOUND",
+          "FAIL-IMPLEMENTATION",
+          "FAIL-ARCHITECTURE",
+          "UNRESOLVED"
+        ]
+      }
+    },
+    "joints": {
+      "type": "array",
+      "minItems": 5,
+      "items": { "type": "string" }
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "joint", "required_observation", "falsifies_when"],
+        "properties": {
+          "id": { "type": "string" },
+          "joint": { "type": "string" },
+          "required_observation": { "type": "string" },
+          "falsifies_when": { "type": "string" },
+          "oracle_program": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "protected_paths": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "notes": { "type": "string" }
+  }
+}

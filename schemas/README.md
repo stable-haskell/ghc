@@ -8,5 +8,6 @@ These schemas constrain autonomous multi-agent execution before compiler-specifi
 - `goal-state.schema.json` — roadmap dependency/status state.
 - `source-manifest.schema.json` — immutable source pins.
 - `profile.schema.json` — named compatibility profile.
+- `goal-0001-experiment.schema.json` — Goal 0001 frozen experiment contract.
 
 Nix pins `python3Packages.jsonschema`. `make source-verify` validates instances when that package is on `PYTHONPATH`. The handoff validator still parses JSON without it.

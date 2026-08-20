@@ -29,26 +29,43 @@ compiler already exists.
 | `state/goal-state.json` | Goal DAG and status | coordinator |
 | `state/leases.json` | Path leases | coordinator / runner |
 
-## Reserved trees (Goal 0000 will create)
+## Existing trees added by Goal 0000
 
 | Path | Role | Owner |
 |---|---|---|
 | `flake.nix`, `flake.lock` | Nix environment pins | coordinator |
 | `.envrc` | `use flake` for direnv | coordinator |
-| `nix/` | Derivations, GHC bootstrap, fetch helpers | Goal 0000 Nix slice |
 | `sources/manifest.json` | Immutable source identities, hashes, licenses | coordinator |
 | `profiles/initial-profile.json` | Named compatibility profile | coordinator |
 | `oracle/src/` | Native GHC smoke programs | oracle / coordinator |
 | `oracle/expected/` | Protected normalized outputs | coordinator |
-| `oracle/protected/` | Hidden/protected cases | coordinator |
-| `tests/foundation/` | Manifest, lease, sanitizer, runner tests | Goal 0000 runner/Nix slices |
-| `scripts/run_agent.py` and helpers | Supervised subagent adapter | Goal 0000 runner slice |
+| `tests/foundation/` | Manifest, lease, sanitizer, runner tests | coordinator |
+| `scripts/run_agent.py` and helpers | Supervised subagent adapter | coordinator |
+| `docs/adr/0007-stable-haskell-ghc-9.14-origin.md` | Source-origin decision | coordinator |
 
-## Reserved trees (later goals; do not populate in 0000)
+## Goal 0001 ownership (frozen before spikes)
+
+| Path | Role | Owner / lease |
+|---|---|---|
+| `oracle/0001/contract.json` | Frozen experiment contract | coordinator |
+| `docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md` | Human contract | coordinator |
+| `docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md` | Case categories | coordinator |
+| `oracle/0001/src/` | Native GHC 0001 oracle sources | oracle / coordinator |
+| `oracle/0001/evidence/` | Invalid/contaminated captures; not expected results | coordinator |
+| `oracle/expected/0001/` | Protected native 0001 outputs (empty until a committed freeze plus a later trusted capture) | coordinator |
+| `spikes/reachability/` | Host-object HRP + graph model | Writer A only |
+| `spikes/stack/` | Explicit stack / async / fuel | Writer B only |
+| `spikes/ffi/` | FFM downcall/upcall/lifetime | Writer C sequential |
+| `spikes/classfile/` | Splitter / verifier | Writer C sequential |
+| `spikes/storage/` | Host vs slab measurements | after correctness; sequential |
+| `spikes/continuation-verdict.json` | Joint PASS/FAIL manifest | coordinator after review |
+
+Writer A and Writer B are file-disjoint. Writer C starts after one of A/B finishes. Heavy JVM/native jobs remain one-at-a-time.
+
+## Reserved trees (later goals; empty in 0001)
 
 | Path | First goal | Notes |
 |---|---|---|
-| `spikes/` | 0001 | Architecture falsification only |
 | `patches/ghc/` | 0002 | Overlay on pinned `stable-ghc-9.14` |
 | `jstg/` | 0003 | Canonical JSTG model/validator |
 | `backend/` | 0004 | JVM bytecode kernel |
@@ -64,6 +81,14 @@ compiler already exists.
 | `.agent-runs/` | Task/report/log evidence roots; retain metadata, not secrets |
 | `.direnv/`, `.cache/`, `result`, `result-*` | Local Nix/direnv |
 | `*.class`, `*.jar`, `*.hprof`, `*.jfr`, `*.log` | Build/runtime products |
+
+## Frozen interfaces for Goal 0001
+
+- Falsification matrix and experiment contract (seeds, thresholds, required observations, decision rule)
+- Goal 0000 source/profile pins
+- `oracle/expected/` including `oracle/expected/0001/`
+- Accepted ADRs 0001–0007; ADR 0002–0005 outcomes are confirmed or superseded only after artifacts freeze
+- No `Unsafe`, JNI, private JVM APIs, `Thread.stop`, or Java-stack semantics in spikes
 
 ## Frozen interfaces for Goal 0000
 
