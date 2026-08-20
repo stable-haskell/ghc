@@ -1,0 +1,5 @@
+git-probe: dieVerbatim: user error (Error: git-probe: '/etc/profiles/per-user/angerman/bin/git' exited with an
+error:
+fatal: not a git repository (or any parent up to mount point /)
+Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).
+)

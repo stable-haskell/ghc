@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "compiled_native_ghc": false,
+  "derivation_edited": false,
+  "recorded_at_utc": "2026-08-20T16:57:48Z",
+  "head": "874594f2398b753817ba1cbce25f54327f09a698",
+  "ghc_src": {
+    "store": "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source",
+    "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "nar_hash": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+    "has_dot_git": false,
+    "has_GIT_COMMIT_ID_file": false,
+    "has_VERSION_file": false
+  },
+  "facts": {
+    "cabal_build_type": "Custom",
+    "cabal_declares_build_tool_depends_git": false,
+    "setup_git_commands": [
+      [
+        "rev-parse",
+        "HEAD"
+      ]
+    ],
+    "setup_cwd_for_rev_parse": "process cwd (cabal package / builder source tree)",
+    "setup_reads_GIT_COMMIT_ID_env": true,
+    "setup_reads_GIT_COMMIT_ID_file": false,
+    "version_hs_quoted_literal": true,
+    "ci_yml_sets_GIT_COMMIT_ID": false,
+    "reusable_release_yml_sets_GIT_COMMIT_ID": true,
+    "ci_checkout": "actions/checkout@v4 submodules recursive (full .git)",
+    "stable_haskell_configure_ac_calls_FP_SETUP_PROJECT_VERSION": false,
+    "nix_src_dot_git": false,
+    "host_bootstrap_src_dot_git": false,
+    "host_ghc_info_project_git_commit_id": "GIT_COMMIT_ID",
+    "source_hashes": {
+      "sources/Setup.hs": "1421a9bf52d42ff983a12a5d0b931f633abd6b556d723c776fbcbb2bd5d533c1",
+      "sources/Version.hs": "03862f5b552e5ad9b78e708de6a384c7087498b52ce23b85366131bcf0f8803c",
+      "sources/ghc-boot.cabal.in": "b7af2d8db9455fada6115abc06fd634d15da7025ecd27d773f9548799567f099",
+      "sources/ci.yml": "df4df84e778c590e5c0f60400ee726679cfb3dd13f6c3921d6eae875faa0a8ba",
+      "sources/reusable-release.yml": "6c94394cd8892662dd1b6969a133065128f258118987cd1f9a3d91e44608a1f9",
+      "sources/configure.ac": "f8a1ea98ea03bacd3844ff6020462ece7f393bfe696a92bbc326c83ea46be81f",
+      "experiment/GitProbe.hs": "7ed319d825472cf0d71a85c429fe551502a9b799bfb17577f5d8ce93946e7bf7"
+    },
+    "experiment_hashes": {
+      "GitProbe.hs": "7ed319d825472cf0d71a85c429fe551502a9b799bfb17577f5d8ce93946e7bf7",
+      "case1.err": "c5cc263e60b93ee1ebb9482f40679b4d2961c3f34814e6df74723a254fc04323",
+      "case2.out": "b77857706dad2469fc80cd63c877f460a07819b35f2b939b720ffea2bb15b737",
+      "case3.err": "fc20b2243518ae3a0e7431c1ddf9b30849bad715dfbfcc00733dbd989a3b9e47",
+      "case4.out": "61fb5848b46f50362c4a9fd54ade26c604e770efbae7691bc9abffbd448c2138",
+      "case5.out": "bbc3a10cea0f5ecff6b29f15e80fda2da44d160bfc9e7d343d4ada776f5707db"
+    },
+    "git_probe_ghc": "9.8.4",
+    "git_probe_cabal": "Cabal-3.10.3.0",
+    "cases": {
+      "1_no_git_no_env": {
+        "exit": 1,
+        "stderr_contains": "The program 'git' is required but it could not be found."
+      },
+      "2_no_git_env_pin": {
+        "exit": 0,
+        "stdout": "from-env:2c2ebfa8a18a017f023d3681efc98e6731281abd\n"
+      },
+      "3_real_git_nix_src": {
+        "exit": 1,
+        "stderr_contains": "fatal: not a git repository"
+      },
+      "4_real_git_host_ghc_boot_walkup": {
+        "exit": 0,
+        "stdout_commit": "874594f2398b753817ba1cbce25f54327f09a698",
+        "toplevel": "/Users/angerman/Projects/zw3rk/jvm-ghc",
+        "not_ghc_src_rev": true
+      },
+      "5_fake_git_stub": {
+        "exit": 0,
+        "stdout_contains": "FAKE-NOT-A-COMMIT",
+        "rejected_as_solution": true
+      }
+    }
+  },
+  "inferences": {
+    "cabal_6666_is_requireProgram_not_build_tool_depends": true,
+    "pkgs_git_alone_does_not_unblock_nix_src": true,
+    "GIT_COMMIT_ID_env_skips_git": true,
+    "walk_up_would_embed_wrong_repo_if_git_present_outside_sandbox": true,
+    "version_hs_quotes_prevent_cpp_expansion": true,
+    "label_is_not_binary_identity": true
+  },
+  "proposal": "P-GHCBOOT-GITENV",
+  "proposal_executed": false
+}

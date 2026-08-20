@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 317,
+  "file_count": 339,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 4042,
-      "sha256": "c31494a855400a30de73efe945e3c748f7c733634cf11f08f95899d96e7bee74"
+      "bytes": 4083,
+      "sha256": "7333ea36e97eeb4c2f8253fb15681f30227e86ef0a6dff19dc15df03e232ec1d"
     },
     {
       "path": "README.md",
@@ -1170,6 +1170,111 @@
       "sha256": "8ae9503837d1f7cf80f3a1861ce54735969fa8c9de8ef2b67f4342f29d09c388"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/README.md",
+      "bytes": 3182,
+      "sha256": "247635ca5dc4f2175f7694c6f295118c48409fa9893de44058cd05dcd33223e0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/SHA256SUMS",
+      "bytes": 1720,
+      "sha256": "dc9054beb7f6b6bd080b9e37e46684c2b52f60550c626905b7610592ddfe5ed7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/experiment/GitProbe.hs",
+      "bytes": 670,
+      "sha256": "7ed319d825472cf0d71a85c429fe551502a9b799bfb17577f5d8ce93946e7bf7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/experiment/case1.err",
+      "bytes": 113,
+      "sha256": "c5cc263e60b93ee1ebb9482f40679b4d2961c3f34814e6df74723a254fc04323"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/experiment/case1.out",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/experiment/case2.err",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/experiment/case2.out",
+      "bytes": 50,
+      "sha256": "b77857706dad2469fc80cd63c877f460a07819b35f2b939b720ffea2bb15b737"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/experiment/case3.err",
+      "bytes": 259,
+      "sha256": "fc20b2243518ae3a0e7431c1ddf9b30849bad715dfbfcc00733dbd989a3b9e47"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/experiment/case3.out",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/experiment/case4.err",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/experiment/case4.out",
+      "bytes": 51,
+      "sha256": "61fb5848b46f50362c4a9fd54ade26c604e770efbae7691bc9abffbd448c2138"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/experiment/case5.err",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/experiment/case5.out",
+      "bytes": 28,
+      "sha256": "bbc3a10cea0f5ecff6b29f15e80fda2da44d160bfc9e7d343d4ada776f5707db"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/measurements.json",
+      "bytes": 3861,
+      "sha256": "ce6e19e50cc349936cadcf17d94ad9a4cb5501bfaaf6f84c070fed04e4ac4640"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/proposal.md",
+      "bytes": 3211,
+      "sha256": "c0ce97656828250611c8f313b0e11f90807271297cd7c5141bc9628eae9959d2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/Setup.hs",
+      "bytes": 5248,
+      "sha256": "1421a9bf52d42ff983a12a5d0b931f633abd6b556d723c776fbcbb2bd5d533c1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/Version.hs",
+      "bytes": 1103,
+      "sha256": "03862f5b552e5ad9b78e708de6a384c7087498b52ce23b85366131bcf0f8803c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/ci.yml",
+      "bytes": 8648,
+      "sha256": "df4df84e778c590e5c0f60400ee726679cfb3dd13f6c3921d6eae875faa0a8ba"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/configure.ac",
+      "bytes": 3696,
+      "sha256": "f8a1ea98ea03bacd3844ff6020462ece7f393bfe696a92bbc326c83ea46be81f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/ghc-boot.cabal.in",
+      "bytes": 3802,
+      "sha256": "b7af2d8db9455fada6115abc06fd634d15da7025ecd27d773f9548799567f099"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/reusable-release.yml",
+      "bytes": 33274,
+      "sha256": "6c94394cd8892662dd1b6969a133065128f258118987cd1f9a3d91e44608a1f9"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -1558,6 +1663,11 @@
       "path": "tests/provenance/test_ci_solver_matrix.py",
       "bytes": 8056,
       "sha256": "0840ddf93c198f59bd7c6e7af086ad5018ff9f5c69310e352b56571e8624252f"
+    },
+    {
+      "path": "tests/provenance/test_ghc_boot_git_setup.py",
+      "bytes": 6865,
+      "sha256": "840c8f4b9eb6207637ae308c5e0e77805ffccfac4db75b7d1f4734abf206bf46"
     },
     {
       "path": "tests/provenance/test_hpc_0702_stage1_inject.py",
