@@ -19,6 +19,7 @@ LOCATION_MAP = {
 }
 
 HACKAGE_SECURITY_DEFAULT_SUB = "hackage-security"
+HPC_STAGE1_TARBALL = "hpc-0.7.0.2.tar.gz"
 
 
 def parse_srp_block(lines: list[str], start: int) -> tuple[dict[str, object], int]:
@@ -105,7 +106,24 @@ def rewrite_file(path: Path, roots: dict[str, str], tarball_dir: Path) -> None:
         return f"{indent}{local}"
 
     text = URL.sub(sub_url, text)
+    if path.name == "cabal.project.stage1":
+        text = inject_stage1_hpc(text, tarball_dir)
     path.write_text(text, encoding="utf-8")
+
+
+def inject_stage1_hpc(text: str, tarball_dir: Path) -> str:
+    """Add hashed hpc-0.7.0.2 as a stage1 packages: path (not a 01-index)."""
+    local = tarball_dir / HPC_STAGE1_TARBALL
+    if not local.is_file():
+        raise SystemExit(f"missing hashed tarball {local} for stage1 hpc library")
+    line = f"  {local}"
+    if line in text.splitlines():
+        return text
+    needle = "packages:\n"
+    idx = text.find(needle)
+    if idx < 0:
+        raise SystemExit("cabal.project.stage1 has no packages: stanza")
+    return text[:idx] + needle + line + "\n" + text[idx + len(needle) :]
 
 
 def main() -> int:

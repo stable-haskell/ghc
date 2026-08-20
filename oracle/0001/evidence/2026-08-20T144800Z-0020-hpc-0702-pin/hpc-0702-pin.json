@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "source-pin-verification",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-20T14:48:00Z",
+  "head": "88a54e1791070cef70c512c7bb4d0bf1c5729ebe",
+  "compiled_native_ghc": false,
+  "derivation_edited_at_record": false,
+  "package": {
+    "name": "hpc",
+    "version": "0.7.0.2",
+    "kind": "library",
+    "not_hpc_bin": true,
+    "canonical_url": "https://hackage.haskell.org/package/hpc-0.7.0.2/hpc-0.7.0.2.tar.gz",
+    "git_revision": null,
+    "sha256": "f081380becd2836416eaa7cca507a124e1207bb2f825427ddf9151ca8f76b69d",
+    "nar_hash_sri": "sha256-8IE4C+zSg2QW6qfMpQehJOEge7L4JUJ935FRyo92tp0=",
+    "nix_base32": "17dnfs7wllcivxyl49gqn9xj1q94l43sbk57x8b690yjxh5ki0gh",
+    "license": "BSD-3-Clause",
+    "cabal_name": "hpc",
+    "cabal_version": "0.7.0.2",
+    "directory_constraint": ">= 1.1 && < 1.4",
+    "directory_1_3_10_0_satisfies": true,
+    "extracted_cabal_sha256": "1c3c300837615288e9fe2e691f26bc8b047550c4bd2dd8dace55a58049ee1ec3"
+  },
+  "ci_plan": {
+    "job_id": 85750584380,
+    "host_hpc": "host hpc-0.7.0.2 (lib) (requires download & build)",
+    "host_directory": "host directory-1.3.10.0 (lib) (requires build)",
+    "matches_pinned_version": true
+  },
+  "selected_bind": "stage1 packages: injection of this hashed sdist (not a synthetic 01-index)"
+}

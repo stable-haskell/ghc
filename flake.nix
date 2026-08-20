@@ -57,6 +57,10 @@
             inherit ghc-src cabal-src hsc2hs-src hackage-security-src hpc-bin-src cabalInstall317;
             bootstrapGhc = pkgs.haskell.compiler.ghc984;
           };
+          ghc-hackage-offline-tarballs = (pkgs.callPackage ./nix/native-ghc.nix {
+            inherit ghc-src cabal-src hsc2hs-src hackage-security-src hpc-bin-src cabalInstall317;
+            bootstrapGhc = pkgs.haskell.compiler.ghc984;
+          }).passthru.hackageTarballs;
           cabal-install-317 = cabalInstall317;
           cabal-317-bootstrap-sources = cabalInstall317.passthru.bootstrapSources;
         });

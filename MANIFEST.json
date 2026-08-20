@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 266,
+  "file_count": 270,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 3682,
-      "sha256": "cbbf9923b155d9f4f53b4e42c8227965c79066e0b021dc87a14e0bf10afdd04b"
+      "bytes": 3907,
+      "sha256": "4fbec7f6ee10393e12545a36e4aa0b1f67ea7f14f4212c3b2632bb64b41f0ea5"
     },
     {
       "path": "README.md",
@@ -186,8 +186,8 @@
     },
     {
       "path": "flake.nix",
-      "bytes": 2961,
-      "sha256": "0a738c7722317a44ecb35e602046f90a87f51cbae4f1cc3faa74b24916bc20a5"
+      "bytes": 3238,
+      "sha256": "050d75f755019390dcefcefcb411899ed365e59d9e778e287b4dbad72d1fd3fc"
     },
     {
       "path": "goal-prompts/0000-repository-foundation-and-pins.goal",
@@ -426,8 +426,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12036,
-      "sha256": "991ba5d80dc211f316f6802662cef469003524aec6a434524f0b6bafbb71b5b1"
+      "bytes": 12195,
+      "sha256": "fa7997f4d15c53e3b99c3bc4879d85067e9ccf1f82dae772f636d915867b324c"
     },
     {
       "path": "goals/INDEX.md",
@@ -471,13 +471,13 @@
     },
     {
       "path": "nix/native-ghc.nix",
-      "bytes": 3436,
-      "sha256": "4c2c57a086d0a43d667592aeef5073a23b0cc921cc5582700bd27d7faf04e315"
+      "bytes": 3690,
+      "sha256": "89afdae5eb31b525559cf0af158d22ad7724e1938d2181c406aa82c9408c68ce"
     },
     {
       "path": "nix/patch-cabal-projects.py",
-      "bytes": 4813,
-      "sha256": "1feea0308d1d10ae45fc5dd167de61a851ec4ccc70d9db3df3e1ded3a4eabed3"
+      "bytes": 5542,
+      "sha256": "2ab11c95c7c32d9b70deba21080d9c3586721230f115406d888f35224b3abb52"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -935,6 +935,21 @@
       "sha256": "0cab7119be6a6f3543410a5402f748cc41f4518a432d37adfcd41d428fc052c2"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-20T144800Z-0020-hpc-0702-pin/README.md",
+      "bytes": 763,
+      "sha256": "ccdf8e4fd6ccdb4dce386ea6c04d730812cf3068668840530cccb40f536eb8ff"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T144800Z-0020-hpc-0702-pin/SHA256SUMS",
+      "bytes": 160,
+      "sha256": "90c087c2c65b94e44246277335af3999c7010ef1f5b1c0ba6e069ee8b1db0225"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T144800Z-0020-hpc-0702-pin/hpc-0702-pin.json",
+      "bytes": 1315,
+      "sha256": "e1b158547899e5a0c80eeba188e52e3ed8efb6b817a1c17f932921692ccc3a09"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -1136,8 +1151,8 @@
     },
     {
       "path": "sources/manifest.json",
-      "bytes": 5614,
-      "sha256": "199551855c1383aef0db67cbaee991e40588a879a9ad8149e3f1d1a2416bac85"
+      "bytes": 6404,
+      "sha256": "9183379479166a5cecadd4be13f4828fc87a89535657e9f8db3d58534022b549"
     },
     {
       "path": "state/goal-state.json",
@@ -1172,7 +1187,7 @@
     {
       "path": "tests/foundation/test_0001_contract.py",
       "bytes": 8277,
-      "sha256": "2ced8bec123a7fca69d449668c78c77937eb17c0481491460718f277a1091328"
+      "sha256": "e85a1ef6a07fbdb985341dd9c8173c3191c173d25c36b85192946b7f25e95867"
     },
     {
       "path": "tests/foundation/test_env.py",
@@ -1301,8 +1316,8 @@
     },
     {
       "path": "tests/provenance/test_cabal_7107_hpc.py",
-      "bytes": 6718,
-      "sha256": "efd0a7907ef25fdd25f5013dd882b96e1e8bd44a981c39bf1439cd7fef026607"
+      "bytes": 6865,
+      "sha256": "d85a209611c2b4163f7ddc4ec87f1c57735d05219eb71e89d8ac25bac1ba89bd"
     },
     {
       "path": "tests/provenance/test_cabal_install_317_identity.py",
@@ -1318,6 +1333,11 @@
       "path": "tests/provenance/test_ci_bootstrap_path.py",
       "bytes": 9407,
       "sha256": "09f19e172554b7a3c9c91f7e2ff7e68d6c9284f10d6b8823d63a74d57711a97c"
+    },
+    {
+      "path": "tests/provenance/test_hpc_0702_stage1_inject.py",
+      "bytes": 8325,
+      "sha256": "33d86e6ab8a36bee021688010d2f8af39f03eb075909538fe6301c47452ea834"
     },
     {
       "path": "tests/provenance/test_native_ghc_provenance.py",

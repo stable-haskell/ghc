@@ -79,7 +79,22 @@
       "flake_input": "hpc-bin-src",
       "license": "BSD-3-Clause",
       "immutable": true,
-      "notes": "Used by cabal.project.stage2.common."
+      "notes": "Used by cabal.project.stage2.common. Executable hpc; not the hpc coverage library."
+    },
+    {
+      "id": "hpc-0.7.0.2",
+      "role": "stage1-hpc-library",
+      "origin": "https://hackage.haskell.org/package/hpc-0.7.0.2/hpc-0.7.0.2.tar.gz",
+      "kind": "hackage-tarball",
+      "ref": null,
+      "rev": null,
+      "version": "0.7.0.2",
+      "nar_hash": "sha256-8IE4C+zSg2QW6qfMpQehJOEge7L4JUJ935FRyo92tp0=",
+      "sha256": "f081380becd2836416eaa7cca507a124e1207bb2f825427ddf9151ca8f76b69d",
+      "flake_input": null,
+      "license": "BSD-3-Clause",
+      "immutable": true,
+      "notes": "CI job 85750584380 stage1 selected host hpc-0.7.0.2 (lib). Not hpc-bin. directory bound >= 1.1 && < 1.4 admits directory-1.3.10.0. nix-base32 17dnfs7wllcivxyl49gqn9xj1q94l43sbk57x8b690yjxh5ki0gh in nix/hackage-tarballs.nix."
     },
     {
       "id": "cabal-index-state",

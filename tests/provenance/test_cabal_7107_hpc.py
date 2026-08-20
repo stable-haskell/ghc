@@ -131,7 +131,10 @@ class Cabal7107HpcTests(unittest.TestCase):
         self.assertIn("hpc-bin", proposal)
         nix = NIX.read_text(encoding="utf-8")
         self.assertIn("01-index.tar.gz", nix)
-        self.assertNotIn("hpc-0.7.0.2", nix)
+        self.assertIn("hpc-0.7.0.2", nix)
+        self.assertNotIn("hpc/0.7.0.2/hpc.cabal", nix)
+        self.assertNotIn("--allow-newer", nix)
+        self.assertNotIn("hide-installed", nix)
 
 
 if __name__ == "__main__":
