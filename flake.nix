@@ -49,6 +49,10 @@
           hpc-bin-src = hpc-bin-src;
           jdk = pkgs.temurin-bin-25;
           bootstrap-ghc = pkgs.haskell.compiler.ghc984;
+          native-ghc = pkgs.callPackage ./nix/native-ghc.nix {
+            inherit ghc-src cabal-src hsc2hs-src hackage-security-src hpc-bin-src;
+            bootstrapGhc = pkgs.haskell.compiler.ghc984;
+          };
         });
 
       devShells = forAllSystems (system:

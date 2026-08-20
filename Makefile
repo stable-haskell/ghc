@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PYTHON ?= python3
 
-.PHONY: help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance
+.PHONY: help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix
 
 help: ## Show documented targets
 	@awk 'BEGIN {FS = ":.*## "; printf "GHC-JVM handoff targets:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -29,6 +29,9 @@ agent-status: ## Show active leases and agent run directories
 
 native-ghc: ## Bootstrap pinned Stable Haskell GHC (long; one heavy job)
 	@bash scripts/build_native_ghc.sh
+
+native-ghc-nix: ## Build the offline Nix native GHC oracle (Goal 0020; one heavy job)
+	nix build .#native-ghc -L --max-jobs 1
 
 native-ghc-provenance: ## Verify the native GHC oracle binary bind (Goal 0020; fail-closed)
 	@$(PYTHON) -m unittest tests.provenance.test_native_ghc_provenance -v

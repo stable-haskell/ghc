@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 151,
+  "file_count": 154,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 2503,
-      "sha256": "b8ad8b68b8b06832000d10220943ba6078b2e2073c4d256760d043b3742642cb"
+      "bytes": 2645,
+      "sha256": "f59dca7d3c419335de71022083a913834f10939543eaddb45a3139e40b5d2345"
     },
     {
       "path": "README.md",
@@ -141,8 +141,8 @@
     },
     {
       "path": "docs/roadmap/INTERFACE-MAP.md",
-      "bytes": 5985,
-      "sha256": "db4cda34cb0068cb4fe1f2c2b02053624a59f182d18b8bfc7d56065c4d28f3ce"
+      "bytes": 6070,
+      "sha256": "8f720b37b9ba68a75393ff160e70d5861834bfc87d49a2f5a97daf9f2545fd25"
     },
     {
       "path": "docs/roadmap/PHASE-GATES.md",
@@ -181,8 +181,8 @@
     },
     {
       "path": "flake.nix",
-      "bytes": 2423,
-      "sha256": "22079041680128187c9879321c8c7426980ea050c704b1ca0cb204ceeffcc8b3"
+      "bytes": 2639,
+      "sha256": "1632eaa2fdf3dfbdeea35de90a6dc501aa64e75da07108357527c9682778ad4c"
     },
     {
       "path": "goal-prompts/0000-repository-foundation-and-pins.goal",
@@ -443,6 +443,21 @@
       "path": "inputs/02-integrated-architecture-baseline.md",
       "bytes": 3390,
       "sha256": "8f4f04397f109b9e01980ff49ed083bbd056c27ff62e9fbf139c080b6285560b"
+    },
+    {
+      "path": "nix/hackage-tarballs.nix",
+      "bytes": 6316,
+      "sha256": "52f418b2b70f61bf5492436a4858f90590c94765f95e7d09a111e34413864133"
+    },
+    {
+      "path": "nix/native-ghc.nix",
+      "bytes": 2225,
+      "sha256": "ae5853d1a8648d59b17e515bd0aabe659259b0ca0a2b8a067e97cc2a4a471274"
+    },
+    {
+      "path": "nix/patch-cabal-projects.py",
+      "bytes": 2620,
+      "sha256": "190522a8b9809121e6e34a115b8b219c26e0dfab991751137919bc3a3fe5bbe8"
     },
     {
       "path": "oracle/0001/contract.json",

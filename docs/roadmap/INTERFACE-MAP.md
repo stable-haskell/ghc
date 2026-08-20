@@ -37,6 +37,7 @@ compiler already exists.
 | `.envrc` | `use flake` for direnv | coordinator |
 | `sources/manifest.json` | Immutable source identities, hashes, licenses | coordinator |
 | `artifacts/native-ghc/` | Reproducible native GHC oracle binary bind (Goal 0020) | coordinator |
+| `nix/` | Offline native GHC derivation and hashed Hackage tarballs | coordinator |
 | `profiles/initial-profile.json` | Named compatibility profile | coordinator |
 | `oracle/src/` | Native GHC smoke programs | oracle / coordinator |
 | `oracle/expected/` | Protected normalized outputs | coordinator |
