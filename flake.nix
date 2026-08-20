@@ -72,6 +72,7 @@
               pkg-config
               gmp
               ncurses
+              zlib
             ];
             JAVA_HOME = "${pkgs.temurin-bin-25}";
             GHC0 = "${pkgs.haskell.compiler.ghc984}/bin/ghc";

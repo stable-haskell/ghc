@@ -176,8 +176,8 @@
     },
     {
       "path": "flake.nix",
-      "bytes": 2404,
-      "sha256": "006c25d12cbbc546ec553371e674884617b2d764c1e2d97537bc8f15a3316a20"
+      "bytes": 2423,
+      "sha256": "22079041680128187c9879321c8c7426980ea050c704b1ca0cb204ceeffcc8b3"
     },
     {
       "path": "goal-prompts/0000-repository-foundation-and-pins.goal",
@@ -516,8 +516,8 @@
     },
     {
       "path": "scripts/build_native_ghc.sh",
-      "bytes": 3227,
-      "sha256": "9e6b37ff526ab65e263994d2052a2e27d9c1d8ca8becf851a01435aa0d542da4"
+      "bytes": 3210,
+      "sha256": "78bd7c9aa9e09b41241fa877001d16d9c08c551896bb7af22c3b2520c77982a6"
     },
     {
       "path": "scripts/doctor.py",

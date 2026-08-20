@@ -56,7 +56,6 @@ timeout = int(os.environ["TIMEOUT_SECS"])
 jobs = os.environ["JOBS"]
 argv = [
     "make",
-    f"-j{jobs}",
     f"GHC0={os.environ['GHC0']}",
     f"CABAL0={os.environ['CABAL0']}",
     "THREADS=" + jobs,
