@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 93,
+  "file_count": 94,
   "files": [
     {
       "path": ".gitignore",
@@ -126,8 +126,13 @@
     },
     {
       "path": "docs/roadmap/FILE-OWNERSHIP.md",
-      "bytes": 1374,
-      "sha256": "9be88285db885a02d3094c44424b873e40f9ab0453a7f4cd7a0726c82cf7a510"
+      "bytes": 1536,
+      "sha256": "aa5dee24efc978c2bda6165fda389efbf7495ae71b547a8419e6f45733786152"
+    },
+    {
+      "path": "docs/roadmap/INTERFACE-MAP.md",
+      "bytes": 4370,
+      "sha256": "85319d9bc64ec6e28e052524da511c1c3edb7cb3fdad20a1180d9b846e01b348"
     },
     {
       "path": "docs/roadmap/PHASE-GATES.md",

@@ -1,5 +1,7 @@
 # File ownership and protected surfaces
 
+The path inventory is in [`INTERFACE-MAP.md`](./INTERFACE-MAP.md). This file is the ownership policy.
+
 ## Coordinator-only by default
 
 - `AGENTS.md`
@@ -9,6 +11,7 @@
 - accepted `docs/adr/`
 - `docs/architecture/COMPATIBILITY-CONTRACT.md`
 - root `flake.nix`, `flake.lock`, `Makefile` after Goal 0000 unless explicitly leased
+- `sources/manifest.json`, `profiles/initial-profile.json`
 - JSTG major/minor version declarations
 - RTS ABI version declarations
 - `oracle/expected/`, `oracle/protected/`, qualification thresholds and normalizers
