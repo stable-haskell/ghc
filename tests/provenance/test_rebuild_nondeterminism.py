@@ -54,7 +54,6 @@ class RebuildNondeterminismTests(unittest.TestCase):
         self.assertIn("enableParallelBuilding = true;", text)
         self.assertIn("THREADS=$NIX_BUILD_CORES", text)
         self.assertNotIn("debug-prefix-map", text)
-        self.assertNotIn("ffile-prefix-map", text)
         self.assertNotIn("SOURCE_DATE_EPOCH", text)
         self.assertIn(
             'tarfile.open("_build/packages/hackage.haskell.org/01-index.tar.gz", "w:gz").close()',

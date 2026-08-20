@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""E1+E2: rewrite Cabal --store-dir and --builddir.
+"""E1-E3: rewrite Cabal --store-dir/--builddir; inject C file-prefix-map.
 
 P-DET-STOREDIR E1: --store-dir -> $out/cabal-store/stageN.
 P-DET-BUILDDIR E2: --builddir -> $out/stageN.
-Do not add E3-E7 knobs.
+P-DET-C-FILEMAP E3: on cabal build, --ghc-options
+-optc-ffile-prefix-map=${NIX_BUILD_TOP}=/build.
+Do not add E4-E7 knobs.
 """
 from __future__ import annotations
 
@@ -64,10 +66,53 @@ def rewrite_argv(argv: list[str], out: str) -> list[str]:
     return new
 
 
+def c_filemap_flag(nix_build_top: str) -> str:
+    top = nix_build_top.replace("\\", "/").rstrip("/")
+    return f"-optc-ffile-prefix-map={top}=/build"
+
+
+def is_build_invocation(argv: list[str]) -> bool:
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in (
+            "--store-dir",
+            "--builddir",
+            "--logs-dir",
+            "--ghc-options",
+            "--project-file",
+            "--with-compiler",
+            "--with-build-compiler",
+            "--remote-repo-cache",
+        ) and i + 1 < len(argv):
+            i += 2
+            continue
+        if arg.startswith("--"):
+            i += 1
+            continue
+        if arg == "build":
+            return True
+        i += 1
+    return False
+
+
+def inject_c_filemap(argv: list[str], nix_build_top: str) -> list[str]:
+    if not is_build_invocation(argv):
+        return list(argv)
+    flag = c_filemap_flag(nix_build_top)
+    if flag in argv:
+        return list(argv)
+    return [*argv, "--ghc-options", flag]
+
+
 def main() -> None:
     cabal = os.environ["GHC_JVM_CABAL"]
     out = os.environ["out"]
-    new = rewrite_argv(sys.argv[1:], out)
+    top = os.environ.get("NIX_BUILD_TOP")
+    if not top:
+        print("E3 P-DET-C-FILEMAP: NIX_BUILD_TOP is unset", file=sys.stderr)
+        sys.exit(2)
+    new = inject_c_filemap(rewrite_argv(sys.argv[1:], out), top)
     i = 0
     while i < len(new):
         if new[i] == "--store-dir" and i + 1 < len(new):

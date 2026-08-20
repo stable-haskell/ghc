@@ -15,7 +15,10 @@
 # via a symlink.
 # P-DET-BUILDDIR E2: wrapper also rewrites --builddir to $out/stageN.
 # Cabal distStoreDirLayout is builddir/store; $out/stageN/store is a
-# symlink onto the E1 cabal-store so GHC1 still resolves. Do not add E3-E7.
+# symlink onto the E1 cabal-store so GHC1 still resolves.
+# P-DET-C-FILEMAP E3: wrapper injects
+# -optc-ffile-prefix-map=${NIX_BUILD_TOP}=/build on cabal build.
+# C compiler only. Do not add E4-E7.
 {
   lib,
   stdenv,

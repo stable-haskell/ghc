@@ -139,7 +139,6 @@ class IfaceDeterminismTests(unittest.TestCase):
     def test_no_debug_prefix_map_in_recipe_or_excerpts(self) -> None:
         text = NIX.read_text(encoding="utf-8")
         self.assertNotIn("debug-prefix-map", text)
-        self.assertNotIn("ffile-prefix-map", text)
         self.assertNotIn("SOURCE_DATE_EPOCH", text)
         self.assertNotIn("fobject-determinism", text)
         self.assertNotIn("no_uuid", text)
