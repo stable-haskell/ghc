@@ -1,0 +1,12 @@
+drv file sha256:
+bbdf270e1c123ba079b516b46aff0766db4b205b17d9a8630d1c0032c34a3fdc  /nix/store/ipvf1gazcs6qi1hb0nv1cm464z94262p-ghc-jvm-native-oracle-9.14.drv
+nix-store --query --hash drv:
+sha256:170w5zsyvjw5irk08h24ijwbqnkbg2xs2j0xdiqp3zbgnc7bz7z1
+cabal-install output hash:
+sha256:0dr28s0f8arinzp377ad4d77na5pdw1fcafixcjnf6im2g918ljk
+ghc-9.8.4 output hash:
+sha256:0gc1jklzgd7gdi0sxs4isk6283pnfmsf9iq2nc44vai5hw4903jh
+ghc-src output hash:
+sha256:0lklbn9qs3brdfwzrw6byxslr288spxw0rvgryf26ppklyhzkhz4
+cabal-src output hash:
+sha256:1g9cj5gdcyg4jrxh7yg8nyavcmks8nwzv2jlf3d57z97zh4zcz7d

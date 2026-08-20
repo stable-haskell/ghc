@@ -203,18 +203,18 @@ attribution. Do not push.
 
 ## Completion record
 
-- **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** pending
+- **Outcome:** pending (Goal 0020 remains active; native oracle binary is not bound)
+- **Prerequisite commits/artifacts verified:** Goal 0000 complete at `244aa76802020e7fbbd512f602fc2c9eb187a93d`; `ghc-src` rev `2c2ebfa8a18a017f023d3681efc98e6731281abd` narHash `sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=`
 - **Initial commit:** Goal graph `2d7906c`; this activation commit on `master`
 - **Final commit:** pending
 - **Commits:** pending
-- **Delegated runs and review status:** pending
-- **Exact commands/results:** pending
-- **Positive/negative/regression/differential tests:** pending
-- **Artifact/source/profile hashes:** pending
-- **CPU/RSS/disk/process/model use:** pending
-- **Defects and permanent regressions:** pending
-- **Architecture/security review:** pending
-- **Target-defined behavior introduced:** pending
-- **Remaining uncertainty:** pending
-- **Next permitted goal:** Goal 0001 (ready, not active)
+- **Delegated runs and review status:** prior provenance review `e5436dd1…` after two stage0-cabal Nix failures. CI-path attempt 1 has no second compiler build and no completion review.
+- **Exact commands/results:** At HEAD `f950df4d192b97fcddd84cad2561a372829388f9`, `nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline` built `/nix/store/ipvf1gazcs6qi1hb0nv1cm464z94262p-ghc-jvm-native-oracle-9.14.drv` (`nix-store --query --hash` `sha256:170w5zsyvjw5irk08h24ijwbqnkbg2xs2j0xdiqp3zbgnc7bz7z1`; drv file SHA-256 `bbdf270e1c123ba079b516b46aff0766db4b205b17d9a8630d1c0032c34a3fdc`). Network disabled. Exit 2. Stage1: nixpkgs cabal-install 3.16.1.0 rejected `--with-build-compiler`. Log SHA-256 `33cc96126f7271f945e310d12911b6cedf63664930574a64323adf24590b155a`. Evidence `oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/`. `artifacts/native-ghc/manifest.json` absent.
+- **Positive/negative/regression/differential tests:** provenance tests remain fail-closed without a manifest (`make native-ghc-provenance`). CI-path characterization tests record the falsifier. Goal 0001 sources/contract unchanged. `oracle/expected/0001/` absent.
+- **Artifact/source/profile hashes:** source pin unchanged. No compiler binary SHA-256 to record.
+- **CPU/RSS/disk/process/model use:** CI-path Nix job ~46s wall; failed at stage1; one heavy job.
+- **Defects and permanent regressions:** selected CI cache-hit mapping (nixpkgs cabal-install as `USE_SYSTEM_CABAL`) is falsified. Not a Goal 0001 oracle defect.
+- **Architecture/security review:** pending until a reproducible binary exists; do not treat this failure as provenance proof.
+- **Target-defined behavior introduced:** none.
+- **Remaining uncertainty:** CI `USE_SYSTEM_CABAL=1` restores cached in-tree stage0 cabal (`_build/cabal/bin`, implements `--with-build-compiler` in flake-locked `cabal-src`). nixpkgs cabal-install 3.16.1.0 does not. Whether an offline in-tree stage0 cabal from `cabal-src` can complete stage2 is untested. Do not drop `--with-build-compiler` without a separate reviewed recipe. Do not start a second compiler build until that recipe and its tests are committed. A second failure of this narrowed path requires a fresh read-only adversarial review before another compiler build.
+- **Next permitted goal:** still Goal 0020 (active). Goal 0001 stays blocked. Do not capture `oracle/expected/0001/`. After 0020 completes, Goal 0001 becomes ready, not active.

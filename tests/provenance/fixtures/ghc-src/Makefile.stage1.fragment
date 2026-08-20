@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Excerpt from pinned ghc-src 2c2ebfa8 Makefile (not the superproject Makefile).
+CABAL      ?= $(BUILD_DIR)/cabal/bin/cabal$(EXE_EXT)
+
+.PHONY: stable-cabal
+stable-cabal: STAGE=stage0
+stable-cabal:
+ifeq (,$(USE_SYSTEM_CABAL))
+	$(call PHASE_START,cabal)
+	$(call LOG,Building $(CABAL))
+	$(CABAL_INSTALL_STAGE0) --with-compiler $(GHC0) cabal-install:exe:cabal
+	$(call PHASE_END_OK,cabal)
+	@touch $(STAGE0_STAMP)
+endif
+
+#  ____  _                     _
+# / ___|| |_ __ _  __ _  ___  / |
+# \___ \| __/ _` |/ _` |/ _ \ | |
+#  ___) | || (_| | (_| |  __/ | |
+# |____/ \__\__,_|\__, |\___| |_|
+#                 |___/
+
+# These are configuration variables for stage one
+
+# TODO we should not need genprimops code here, it is needed by compiler/Setup.hs
+# but it is also listed as a build-tool-depends in compiler/ghc.cabal so cabal-install
+# will build it automatically. The effect of listing genprimops here is that it
+# will be included as a host target rather as a build target. So we end up compiling it
+# twice for no reason.
+STAGE1_EXECUTABLES = \
+	deriveConstants \
+	genapply \
+	genprimopcode \
+	ghc \
+	ghc-pkg \
+	ghc-toolchain-bin \
+	hsc2hs \
+	unlit
+
+STAGE1_LIBRARIES =
+
+STAGE1_EXTRA_INCLUDE_DIRS ?=
+STAGE1_EXTRA_LIB_DIRS	  ?=
+
+STAGE1_CABAL_BUILD = \
+	$(CABAL_BUILD) \
+	--with-compiler=$(GHC0) \
+	--with-build-compiler=$(GHC0) \
+	--ghc-options "-ghcversion-file=$(call NORMALIZE_FP,$(CURDIR)/rts/include/ghcversion.h)"
+
+stage1: STAGE=stage1
+stage1: stable-cabal $(CONFIGURE_SCRIPTS) $(CONFIGURED_FILES) cabal.project.stage1 cabal.project.common libraries/ghc-boot-th-next | hackage
+	$(call PHASE_START,stage1)
+	$(call LOG,Starting build of $(STAGE))
+
+	$(call PHASE_START,stage1.executables)
+	$(call LOG,Building executables $(STAGE1_EXECUTABLES))
+	$(STAGE1_CABAL_BUILD) $(addprefix exe:,$(STAGE1_EXECUTABLES))

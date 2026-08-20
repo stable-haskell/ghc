@@ -1,0 +1,9 @@
+cabal-install version:
+cabal-install version 3.16.1.0 
+compiled using version 3.16.1.0 of the Cabal library (in-tree)
+
+cabal build --help lines matching with-compiler / with-build-compiler:
+ -w PATH or -wPATH, --with-compiler=PATH
+
+repro of unrecognized flag (expected):
+Error: cabal: unrecognized 'build' option `--with-build-compiler=/nonexistent'

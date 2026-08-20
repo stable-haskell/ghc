@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "not_a_binary_bind_to_ghc_rev": true,
+  "recorded_at_utc": "2026-08-20T12:06:20Z",
+  "head": "f950df4d192b97fcddd84cad2561a372829388f9",
+  "authoritative_ghc_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "authoritative_ghc_nar_hash": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+  "attempt": {
+    "path": "CI cache-hit (make QUIET=1 DYNAMIC=0 USE_SYSTEM_CABAL=1 + nixpkgs cabal-install 3.16.1.0)",
+    "index_on_this_path": 1,
+    "prior_unrelated_nix_attempts": [
+      "qd31mrp8… missing hashed hsc2hs tarball (commented Hackage URL rewrite)",
+      "ymlzic1m… stage0 stable-cabal Cabal-6666 git required"
+    ],
+    "second_compiler_build_this_turn": false
+  },
+  "command": {
+    "argv": ["nix", "build", ".#native-ghc", "-L", "--max-jobs", "1", "--cores", "4", "--offline"],
+    "network": "disabled",
+    "started_utc": "2026-08-20T12:06:20Z",
+    "log_mtime_utc": "2026-08-20T12:07:06Z",
+    "exit_status": 2
+  },
+  "facts": {
+    "derivation": {
+      "path": "/nix/store/ipvf1gazcs6qi1hb0nv1cm464z94262p-ghc-jvm-native-oracle-9.14.drv",
+      "file_sha256": "bbdf270e1c123ba079b516b46aff0766db4b205b17d9a8630d1c0032c34a3fdc",
+      "nix_store_query_hash": "sha256:170w5zsyvjw5irk08h24ijwbqnkbg2xs2j0xdiqp3zbgnc7bz7z1",
+      "failed_output_path": "/nix/store/cd9zw2sp5g61fdgwb2dz4kgshih6j4l6-ghc-jvm-native-oracle-9.14"
+    },
+    "nix_build_log": {
+      "path": "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/nix-build.log",
+      "bytes": 5197,
+      "sha256": "33cc96126f7271f945e310d12911b6cedf63664930574a64323adf24590b155a"
+    },
+    "patch_phase": {
+      "patched_project_files": [
+        "cabal.project.stage0",
+        "cabal.project.stage1",
+        "cabal.project.stage2.common",
+        "cabal.project.stage2.dynamic",
+        "cabal.project.stage2.static",
+        "cabal.project.stage3"
+      ],
+      "leftover_git_srp": false
+    },
+    "stable_cabal": {
+      "log_contains_building_stage0_cabal": false,
+      "log_contains_makefile_555_stable_cabal": false,
+      "note": "USE_SYSTEM_CABAL=1 skipped Makefile stable-cabal. Failure is stage1, not stage0."
+    },
+    "stage1_error": {
+      "makefile_target": "stage1",
+      "makefile_line": 601,
+      "cabal_argv_prefix": "_build/cabal/bin/cabal --remote-repo-cache … build --project-file cabal.project.stage1 … --with-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --with-build-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc",
+      "stderr": "Error: cabal: unrecognized 'build' option `--with-build-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc'",
+      "make_error": "make: *** [Makefile:601: stage1] Error 1"
+    },
+    "ghc_src_makefile": {
+      "store_path": "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/Makefile",
+      "CABAL_default": "$(BUILD_DIR)/cabal/bin/cabal$(EXE_EXT)",
+      "line_194": "CABAL      ?= $(BUILD_DIR)/cabal/bin/cabal$(EXE_EXT)",
+      "USE_SYSTEM_CABAL_guards": [552, 1138],
+      "USE_SYSTEM_CABAL_effect": "skips building cabal-install:exe:cabal in stable-cabal only",
+      "STAGE1_CABAL_BUILD_lines": [589, 593],
+      "STAGE1_CABAL_BUILD_always_passes": ["--with-compiler=$(GHC0)", "--with-build-compiler=$(GHC0)"],
+      "stage1_recipe_line": 602
+    },
+    "ci_yml_at_pin": {
+      "cache_step_name": "Cache stage0 cabal binary",
+      "cache_path": "_build/cabal/bin",
+      "cache_key": "cabal-${{ vars.CACHE_VERSION || 'v1' }}-${{ matrix.plat }}-${{ hashFiles('cabal.project.stage0') }}",
+      "use_system_cabal_when": "steps.cabal-cache.outputs.cache-hit == 'true'"
+    },
+    "nixpkgs_cabal_install": {
+      "version": "3.16.1.0",
+      "store_path": "/nix/store/xz2r3clcmbjnr8x1zxmpf0dq1raav22p-cabal-install-3.16.1.0",
+      "nix_store_query_hash": "sha256:0dr28s0f8arinzp377ad4d77na5pdw1fcafixcjnf6im2g918ljk",
+      "drv": "/nix/store/nfnaa14ysvzbyqnd5r4hclfa3km4938w-cabal-install-3.16.1.0.drv",
+      "build_help_has_with_compiler": true,
+      "build_help_has_with_build_compiler": false,
+      "repro_unrecognized_flag": "Error: cabal: unrecognized 'build' option `--with-build-compiler=/nonexistent'"
+    },
+    "bootstrap_ghc": {
+      "numeric_version": "9.8.4",
+      "store_path": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4",
+      "nix_store_query_hash": "sha256:0gc1jklzgd7gdi0sxs4isk6283pnfmsf9iq2nc44vai5hw4903jh"
+    },
+    "cabal_src_has_with_build_compiler": {
+      "store_path": "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source",
+      "rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+      "narHash": "sha256-7Xz2Cfwn/VPacFSK/blFela2lbfo+QN7luR51l6RLL0=",
+      "file": "cabal-install/src/Distribution/Client/Setup.hs",
+      "line": 1051,
+      "option_names": ["with-build-compiler", "with-build-hc"]
+    },
+    "flake_locked_inputs": {
+      "ghc-src": {
+        "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+        "narHash": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+        "store_path": "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source",
+        "nix_store_query_hash": "sha256:0lklbn9qs3brdfwzrw6byxslr288spxw0rvgryf26ppklyhzkhz4"
+      },
+      "nixpkgs": {
+        "rev": "07e1d92cdc0ed416cfa11ff3ca40d17e61cfba7a",
+        "narHash": "sha256-PShzS87awOlE5XWkxUGBd/58/F+AtE2ZMgFffKj4r8s="
+      }
+    },
+    "artifacts_native_ghc_manifest": null,
+    "oracle_expected_0001": "absent",
+    "git_commit_id_env_in_derivation": false
+  },
+  "inferences": {
+    "ci_system_cabal_is_cached_stage0_not_nixpkgs": "CI USE_SYSTEM_CABAL=1 restores _build/cabal/bin from a cache of the in-tree stage0 cabal-install (cabal.project.stage0 / cabal-src), which implements --with-build-compiler. nixpkgs cabal-install 3.16.1.0 is a different binary and does not implement that flag.",
+    "selected_path_claim": "The gap-map claim that GHC0=nixpkgs ghc-9.8.4 plus CABAL0=nixpkgs cabal-install under USE_SYSTEM_CABAL=1 produces _build/dist/bin/ghc is falsified: the build skipped stable-cabal and failed before stage2."
+  },
+  "hypotheses_not_tested": [
+    "Building flake-locked cabal-src (in-tree stage0) offline yields a cabal that accepts --with-build-compiler and can complete stage1/stage2.",
+    "Patching the GHC Makefile to drop --with-build-compiler would let nixpkgs cabal 3.16 complete the build. That would not be the CI cache-hit path."
+  ],
+  "selected_path_result": "falsified",
+  "falsifier_fired": "fails before stage2 (Makefile:601 stage1; unrecognized --with-build-compiler)",
+  "blocker": "No committed artifacts/native-ghc/manifest.json. nixpkgs cabal-install 3.16.1.0 cannot execute GHC Makefile STAGE1_CABAL_BUILD. GIT_COMMIT_ID is not a bind. Goal 0001 stays blocked. oracle/expected/0001/ stays absent."
+}
