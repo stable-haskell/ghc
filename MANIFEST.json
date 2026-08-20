@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 116,
+  "file_count": 125,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 1894,
-      "sha256": "c179c4cb248aded79d1cd44933bbd7eec285419136c1a155de11c1cbfa958713"
+      "bytes": 2149,
+      "sha256": "33bdc6da78d5a670a33434e7d18ec3cabf40dfb20bc33b749ba7ef8f1d0c6cf7"
     },
     {
       "path": "README.md",
@@ -430,6 +430,36 @@
       "sha256": "8f4f04397f109b9e01980ff49ed083bbd056c27ff62e9fbf139c080b6285560b"
     },
     {
+      "path": "oracle/README.md",
+      "bytes": 321,
+      "sha256": "d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182"
+    },
+    {
+      "path": "oracle/src/Adt.hs",
+      "bytes": 132,
+      "sha256": "fd5ae084e617051fe7ff9e5b28156f4fd3030db7809203871e05dfeafda6380a"
+    },
+    {
+      "path": "oracle/src/Arith.hs",
+      "bytes": 104,
+      "sha256": "f4e1c7f41b01ef7b03efdfb9b9d1967330ea00ef7edbf3464a9232cd7f792aef"
+    },
+    {
+      "path": "oracle/src/Bottom.hs",
+      "bytes": 104,
+      "sha256": "a50829dae9d65a792379fc6e21e97b156d96b6f78ac5ebbacb911108b66722ab"
+    },
+    {
+      "path": "oracle/src/Hello.hs",
+      "bytes": 112,
+      "sha256": "cafebd663a28262fe308a9b91bca5d6cb18d6ab52d121712489001f7abc1e6a6"
+    },
+    {
+      "path": "oracle/src/Seq.hs",
+      "bytes": 115,
+      "sha256": "4d976421bc02a22c6b07c3218c4b02fc2f51ab76b347f70ccab3d1aead3f42ea"
+    },
+    {
       "path": "profiles/initial-profile.json",
       "bytes": 717,
       "sha256": "59168430bc6e539d5a780cf593e5914face5519147666e65dbecaa8d52af32d0"
@@ -485,6 +515,11 @@
       "sha256": "a31202485e19807c336c8aec336a36c4a32c14ef51c3059d994d7afec6d7a321"
     },
     {
+      "path": "scripts/build_native_ghc.sh",
+      "bytes": 2979,
+      "sha256": "a0b99ccc47fcd97bf2a97abd726c4685bd408eb7b42274f92f2b4c0ff57f9a31"
+    },
+    {
       "path": "scripts/doctor.py",
       "bytes": 592,
       "sha256": "51c2251eccd5dd408a6d2ceea821723aa0817641ecd2a0f82385112e02dfd271"
@@ -508,6 +543,11 @@
       "path": "scripts/run_agent.py",
       "bytes": 10747,
       "sha256": "b88020465fc9328553b3352c6df60f84c25bb864bae11ef01b48812b5770831a"
+    },
+    {
+      "path": "scripts/run_oracle_smoke.py",
+      "bytes": 3296,
+      "sha256": "b9a580f44fe2773f1bfd3be0000e7d5d89ade7fa716335277a1a740592e1dde9"
     },
     {
       "path": "scripts/update_hashes.py",
@@ -573,6 +613,11 @@
       "path": "tests/foundation/test_manifest.py",
       "bytes": 5339,
       "sha256": "299a01430359d547cae4aee9c0bc82b99927e7b6f87838e453c8d0e95373754e"
+    },
+    {
+      "path": "tests/foundation/test_oracle.py",
+      "bytes": 875,
+      "sha256": "4459763069874c514cd20ca82b4b88dfe263c2e0e8953f207c396ec82e8d88e6"
     },
     {
       "path": "tests/foundation/test_runner.py",

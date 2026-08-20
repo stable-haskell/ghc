@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PYTHON ?= python3
 
-.PHONY: help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests develop
+.PHONY: help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests develop agent-status native-ghc oracle-smoke
 
 help: ## Show documented targets
 	@awk 'BEGIN {FS = ":.*## "; printf "GHC-JVM handoff targets:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -26,6 +26,12 @@ develop: ## Enter the pinned Nix development shell
 
 agent-status: ## Show active leases and agent run directories
 	@$(PYTHON) scripts/run_agent.py status
+
+native-ghc: ## Bootstrap pinned Stable Haskell GHC (long; one heavy job)
+	@bash scripts/build_native_ghc.sh
+
+oracle-smoke: ## Compile and run the native GHC oracle smoke corpus
+	@$(PYTHON) scripts/run_oracle_smoke.py
 
 doctor: ## Report required host commands for bootstrapping
 	@$(PYTHON) scripts/doctor.py

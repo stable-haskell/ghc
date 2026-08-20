@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Compile and run the native GHC oracle smoke corpus."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "oracle/src"
+EXPECTED = ROOT / "oracle/expected"
+DEFAULT_GHC = ROOT / ".cache/ghc-native/src/_build/dist/bin/ghc"
+
+
+def run(argv: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, cwd=str(cwd or ROOT), capture_output=True, text=True)
+
+
+def smoke_one(ghc: Path, hs: Path, out_dir: Path) -> dict:
+    name = hs.stem
+    bin_path = out_dir / name
+    compile = run([str(ghc), "-O0", "-o", str(bin_path), str(hs)])
+    record = {
+        "id": name,
+        "source": str(hs.relative_to(ROOT).as_posix()),
+        "compile_exit": compile.returncode,
+        "compile_stderr": compile.stderr[-4000:],
+        "run_exit": None,
+        "stdout": "",
+        "stderr": "",
+    }
+    if compile.returncode != 0:
+        return record
+    exe = run([str(bin_path)])
+    record["run_exit"] = exe.returncode
+    record["stdout"] = exe.stdout
+    record["stderr"] = exe.stderr[-4000:]
+    return record
+
+
+def normalize(record: dict) -> dict:
+    return {
+        "id": record["id"],
+        "source": record["source"],
+        "compile_exit": record["compile_exit"],
+        "run_exit": record["run_exit"],
+        "stdout": record["stdout"],
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--ghc", type=Path, default=Path(os.environ.get("GHC_ORACLE", str(DEFAULT_GHC))))
+    parser.add_argument("--write-expected", action="store_true")
+    args = parser.parse_args()
+    if not args.ghc.is_file():
+        print(f"native oracle GHC not found: {args.ghc}", file=sys.stderr)
+        print("build it with: nix develop --command make native-ghc", file=sys.stderr)
+        return 2
+    out_dir = ROOT / ".cache/oracle-smoke"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sources = sorted(SRC.glob("*.hs"))
+    if not sources:
+        print("no oracle sources", file=sys.stderr)
+        return 2
+    records = [smoke_one(args.ghc, hs, out_dir) for hs in sources]
+    expected_path = EXPECTED / "smoke.json"
+    if args.write_expected:
+        EXPECTED.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "profile_id": "stable-ghc-9.14",
+            "ghc": str(args.ghc),
+            "cases": [normalize(r) for r in records],
+        }
+        expected_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        print(f"wrote {expected_path}")
+        return 0
+    if not expected_path.is_file():
+        print(f"missing {expected_path}; run with --write-expected after a trusted native build", file=sys.stderr)
+        return 2
+    expected = json.loads(expected_path.read_text(encoding="utf-8"))
+    got = [normalize(r) for r in records]
+    if got != expected.get("cases"):
+        print("oracle smoke mismatch", file=sys.stderr)
+        print(json.dumps({"expected": expected.get("cases"), "got": got}, indent=2), file=sys.stderr)
+        return 1
+    print(f"oracle smoke passed ({len(got)} cases)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
