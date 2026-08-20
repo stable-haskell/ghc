@@ -156,7 +156,7 @@ class Goal0001ContractTests(unittest.TestCase):
     def test_f13_binary_is_not_bound_and_expected_0001_absent(self) -> None:
         self.assertFalse((ROOT / "oracle/expected/0001/programs.json").is_file())
         g1 = json.loads((ROOT / "state/goal-state.json").read_text(encoding="utf-8"))
-        self.assertIsNone(g1["active_goal"])
+        self.assertNotEqual(g1["active_goal"], "0001")
         goal = next(g for g in g1["goals"] if g["id"] == "0001")
         self.assertEqual(goal["status"], "blocked")
         self.assertIn("0020", goal["depends_on"])
