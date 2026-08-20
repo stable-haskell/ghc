@@ -666,8 +666,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-20T125220Z-0020-cabal-317-fail-review/SHA256SUMS",
-      "bytes": 233,
-      "sha256": "26f1d5513bc28688fd6a021be161783415f68e16e02056416779128aa083f6e0"
+      "bytes": 230,
+      "sha256": "9ca208e97fef887f5ee7a2540c4f1158d9b99fca6fe5253e81a616b46feecdd6"
     },
     {
       "path": "oracle/0001/evidence/2026-08-20T125220Z-0020-cabal-317-fail-review/report.json",
