@@ -1,0 +1,17 @@
+--- oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-orig/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_Id.hi.txt	2026-08-21 04:41:33
++++ oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-rebuild/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_Id.hi.txt	2026-08-21 04:41:33
+@@ -6,12 +6,12 @@
+      got    
+ interface Distribution.Backpack.Id [self-recomp] 9140
+   ABI hash: 019a73eda64617e7c8ec79fcf5df5c28
+-  interface hash: 7eed0ffe9f68c4d09887017587cb89d8
++  interface hash: d2836cfa963fc4c6102a2c80479bc247
+   export avails hash: a2d01d1bbe4ab47bcf58e0b392c55ff8
+   orphan-like hash: 90e272b57868ba7f0ee148e60e212a10
+ Self-Recomp
+   src hash: 4348482dc6a0b1a58fe37446d64397c1
+-  flags: fingerprint: 267fa85572649cf4b8a54f8ec7d1e315
++  flags: fingerprint: 3a72720d110c46f184d08644100e5646
+          flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+   opt hash: 8f956f4cc63b417158715e07db9d0546
+   hpc hash: 93b885adfe0da089cdf634904fd59f71

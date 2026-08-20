@@ -1,0 +1,3 @@
+    - name: Build (dynamic=${{ matrix.dynamic }})
+      shell: devx {0}
+      run: make QUIET=1 DYNAMIC=${{ matrix.dynamic }} ${{ steps.cabal-cache.outputs.cache-hit == 'true' && 'USE_SYSTEM_CABAL=1' || '' }}

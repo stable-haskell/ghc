@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "label": "FACT vs HYPOTHESIS for raw .hi offsets 12-32 and later body",
+  "source_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "source_files": [
+    "compiler/GHC/Iface/Binary.hs",
+    "compiler/GHC/Utils/Binary.hs",
+    "compiler/GHC/Unit/Module/ModIface.hs",
+    "compiler/GHC/Iface/Recomp/Types.hs"
+  ],
+  "layout": [
+    {
+      "bytes": "0-3",
+      "field": "binaryInterfaceMagic",
+      "encoding": "FixedLengthEncoding Word32 big-endian putWord32",
+      "value_64bit": "0x01face64",
+      "kind": "fact"
+    },
+    {
+      "bytes": "4-8",
+      "field": "show hiVersion",
+      "encoding": "ULEB128 length + UTF-8",
+      "value": "04 '9140'",
+      "kind": "fact"
+    },
+    {
+      "bytes": "9",
+      "field": "profileBuildTag",
+      "encoding": "ULEB128 length of empty string",
+      "value": "00",
+      "kind": "fact"
+    },
+    {
+      "bytes": "10-13",
+      "field": "RelBinPtr to mi_ext_fields (forwardPutRel_)",
+      "encoding": "Binary (Bin a) = putWord32 of relative offset (goal-start)",
+      "note": "LSB lives at offset 13. Histogram bin 13 (1585 files) and 12 (10 files, carry) are this pointer moving when later payload/table size changes.",
+      "kind": "fact"
+    },
+    {
+      "bytes": "14-17",
+      "field": "RelBinPtr FastString table",
+      "encoding": "putWord32 relative offset",
+      "kind": "fact"
+    },
+    {
+      "bytes": "18-21",
+      "field": "RelBinPtr Name table",
+      "encoding": "putWord32 relative offset",
+      "kind": "fact"
+    },
+    {
+      "bytes": "22-25",
+      "field": "RelBinPtr IfaceType table",
+      "encoding": "putWord32 relative offset",
+      "kind": "fact"
+    },
+    {
+      "bytes": "26-30",
+      "field": "IfaceModInfo payload start (Module, Maybe sig_of, HscSource)",
+      "encoding": "table indices + ULEB/enum; Dummy/Id samples keep this region identical when size is equal",
+      "kind": "fact"
+    },
+    {
+      "bytes": "31-32+",
+      "field": "mi_iface_hash (whole-interface Fingerprint, includes IfaceSelfRecomp)",
+      "encoding": "two ULEB128 Word64 (NOT 16 raw bytes). Histogram bins 31 (615) and 32 (5) are this field when the four RelBin pointers match.",
+      "kind": "fact"
+    },
+    {
+      "bytes": "later lazy blobs",
+      "field": "lazyPut deps, public (ABI decls), top_env, docs, IfaceSelfRecomp, simplified_core",
+      "note": "IfaceSelfRecomp stores mi_sr_flag_hash as FingerprintWithValue Fingerprint (Maybe IfaceDynFlags). Opt_WriteSelfRecompFlags is off, so Maybe is Nothing: dumps print 'no detailed info'. The flags fingerprint hash is still present and differs.",
+      "kind": "fact"
+    }
+  ],
+  "mi_mod_hash": {
+    "kind": "fact",
+    "text": "mi_mod_hash is IfaceAbiHashes later in the public/ABI section. Package .conf abi lines were byte-identical. Dummy/Id/Prelude/Parser/ComponentsGraph ABI hash strings in --show-iface match across realizations."
+  },
+  "samples": {
+    "Id.hi": {
+      "first_diff_offset": 31,
+      "sizes_equal": true,
+      "note": "Four RelBin Word32s identical; first differing bytes are mi_iface_hash ULEB."
+    },
+    "Dummy.hi": {
+      "first_diff_offset": 13,
+      "orig_bytes": 822,
+      "rebuild_bytes": 824,
+      "note": "All four RelBin pointers shift by +2 (ULEB fingerprint length). Pretty-print after store-prefix-norm still differs only in interface hash and flags fingerprint."
+    }
+  }
+}

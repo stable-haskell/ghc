@@ -1,0 +1,28 @@
+define CABAL_BUILD_WITH
+	$(1) \
+		--remote-repo-cache $(call NORMALIZE_FP,$(CURDIR)/$(BUILD_DIR)/packages) \
+		--store-dir $(call NORMALIZE_FP,$(CURDIR)/$(STORE_DIR)) \
+		--logs-dir $(call NORMALIZE_FP,$(CURDIR)/$(LOGS_DIR)) \
+	build \
+		--project-file $(CABAL_PROJECT_FILE) \
+		--builddir $(call NORMALIZE_FP,$(CURDIR)/$(STAGE_DIR)) \
+		$(CABAL_ARGS)
+
+STAGE1_CABAL_BUILD = \
+	$(CABAL_BUILD) \
+	--with-compiler=$(GHC0) \
+	--with-build-compiler=$(GHC0) \
+	--ghc-options "-ghcversion-file=$(call NORMALIZE_FP,$(CURDIR)/rts/include/ghcversion.h)"
+
+STAGE2_CABAL_BUILD = \
+	env \
+	DERIVE_CONSTANTS=$(call NORMALIZE_FP,$(CURDIR)/$(STAGE1_PATH)/bin/deriveConstants) \
+	GENAPPLY=$(call NORMALIZE_FP,$(CURDIR)/$(STAGE1_PATH)/bin/genapply) \
+	NM=$(NM) \
+	OBJDUMP=$(OBJDUMP) \
+	$(CABAL_BUILD) \
+	--with-compiler=$(call NORMALIZE_FP,$(CURDIR)/$(GHC1)) \
+	--with-build-compiler=$(GHC0) \
+	--ghc-options "-ghcversion-file=$(call NORMALIZE_FP,$(CURDIR)/rts/include/ghcversion.h)" \
+	$(foreach dir,$(STAGE2_EXTRA_LIB_DIRS),--extra-lib-dirs=$(dir)) \
+	$(foreach dir,$(STAGE2_EXTRA_INCLUDE_DIRS),--extra-include-dirs=$(dir))

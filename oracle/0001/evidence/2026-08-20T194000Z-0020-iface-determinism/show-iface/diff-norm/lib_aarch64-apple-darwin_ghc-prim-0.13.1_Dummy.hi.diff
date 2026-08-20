@@ -1,0 +1,17 @@
+--- oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-orig/lib_aarch64-apple-darwin_ghc-prim-0.13.1_Dummy.hi.txt	2026-08-21 04:41:33
++++ oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-rebuild/lib_aarch64-apple-darwin_ghc-prim-0.13.1_Dummy.hi.txt	2026-08-21 04:41:33
+@@ -6,12 +6,12 @@
+      got    
+ interface Dummy [self-recomp] 9140
+   ABI hash: d2b641185edec55bf9e5db6bee9551d3
+-  interface hash: 48c3c2172416cf42253e70b623366f9a
++  interface hash: 609a47ecbc4ef83dd01640a3bc63d251
+   export avails hash: 93b885adfe0da089cdf634904fd59f71
+   orphan-like hash: 8cd14c27f8c630e9d035cb723f81381d
+ Self-Recomp
+   src hash: 0d3ca1a441a7aed9ba761273f5408e3f
+-  flags: fingerprint: 4ba73e95a21b5ec063124fe3004cb684
++  flags: fingerprint: 9299f4384bb387de7ce3d683607b7715
+          flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+   opt hash: 95521a0551e7aab76f457b40b96ac86a
+   hpc hash: 93b885adfe0da089cdf634904fd59f71

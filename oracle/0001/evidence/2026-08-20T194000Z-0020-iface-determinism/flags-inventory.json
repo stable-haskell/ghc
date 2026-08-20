@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "ghc_src_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "cabal_src_rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+  "controls": [
+    {
+      "name": "-fobject-determinism",
+      "exists_in_ghc_9_14": true,
+      "default": false,
+      "defaultFlags_contains_Opt_ObjectDeterminism": false,
+      "codeGenFlags_contains_Opt_ObjectDeterminism": true,
+      "effect": "GHC.Cmm.UniqueRenamer detRenameCmmGroup after StgToCmm. Note [Object determinism]. Bit-for-bit objects, not ABI-only.",
+      "ci_makefile": "absent",
+      "cabal.project.common": "absent",
+      "native-ghc.nix": "absent",
+      "rebuild_log": "absent",
+      "kind": "fact"
+    },
+    {
+      "name": "-fhide-source-paths",
+      "exists_in_ghc_9_14": true,
+      "ci_makefile": "cabal.project.common program-options ghc-options: -fhide-source-paths -j",
+      "effect": "GHC.Unit.Module.Graph.showModMsg progress text only. Not a prefix map. Not object/interface determinism.",
+      "kind": "fact"
+    },
+    {
+      "name": "-j",
+      "exists_in_ghc_9_14": true,
+      "ci_makefile": "cabal.project.common program-options with -fhide-source-paths",
+      "effect": "Parallel module compilation. Unique.hs Note: parallelism makes Uniques hopelessly random unless object-determinism renames them.",
+      "kind": "fact"
+    },
+    {
+      "name": "-fdebug-prefix-map (Haskell)",
+      "exists_in_ghc_9_14": false,
+      "search": "no matches for debug-prefix-map, file-prefix-map, prefix-map, SOURCE_DATE, no_uuid under pinned ghc-src",
+      "kind": "fact"
+    },
+    {
+      "name": "-optc-ffile-prefix-map",
+      "exists_as_clang_flag": true,
+      "passed_by_recipe": false,
+      "kind": "fact",
+      "note": "C/Cmm __FILE__ class only. Not a GHC Haskell flag."
+    },
+    {
+      "name": "SOURCE_DATE_EPOCH",
+      "in_ghc_src": false,
+      "in_native-ghc.nix": false,
+      "in_rebuild_log": false,
+      "kind": "fact",
+      "note": "GHC 9.14 does not read SOURCE_DATE_EPOCH. Unmeasured whether Nix stdenv exported it into the builder env."
+    },
+    {
+      "name": "-ghcversion-file",
+      "makefile": "-ghcversion-file=$(CURDIR)/rts/include/ghcversion.h (absolute via NORMALIZE_FP)",
+      "hadrian": "relative rts/include/ghcversion.h",
+      "rebuild_log_hits": 4,
+      "in_IfaceDynFlags": false,
+      "kind": "fact",
+      "note": "fingerprintDynFlags does not hash ghcVersionFile. Changing this flag is independent of the flags fingerprint unless it also changes includePaths."
+    },
+    {
+      "name": "fingerprintDynFlags includePaths",
+      "hashed": true,
+      "fields": "ifaceCppIncludes = flattenIncludes includePathsMinusImplicit (quote-implicit stripped). Also picPOpts, opt_P_signature, codeGenFlags, hcSuf, debugLevel.",
+      "ghcVersionFile_hashed": false,
+      "kind": "fact"
+    },
+    {
+      "name": "Darwin -Wl,-no_uuid",
+      "in_settings_C_compiler_link_flags": false,
+      "settings_link_flags": "--target=arm64-apple-darwin -Wl,-no_fixup_chains -Wl,-no_warn_duplicate_libraries",
+      "kind": "fact"
+    },
+    {
+      "name": "response files",
+      "rebuild_log": "archiver @FILE support = @ ; merge objects tool supports response files = True. Configure probes only. No GHC @response compile argv in the log.",
+      "kind": "fact"
+    },
+    {
+      "name": "THREADS / enableParallelBuilding",
+      "native-ghc.nix": "enableParallelBuilding = true; THREADS=$NIX_BUILD_CORES",
+      "ci_reusable_release": "THREADS 4 or 8",
+      "ci.yml_build_step": "make QUIET=1 DYNAMIC=... USE_SYSTEM_CABAL=1 on cache-hit; no THREADS= in that step",
+      "kind": "fact"
+    },
+    {
+      "name": "Unique supply",
+      "mkSplitUniqSupply": "genSym shared atomic counter, not PID/time",
+      "object_bytes": "Cmm labels keep those uniques unless -fobject-determinism UniqueRenamer runs",
+      "hi_bytes": "ModIface serialises Names/FastStrings, not Uniques. Do not claim Unique races as the Dummy pretty-print cause.",
+      "kind": "fact"
+    }
+  ],
+  "stable_haskell_ci_already_uses": [
+    "make QUIET=1 DYNAMIC=${matrix.dynamic} USE_SYSTEM_CABAL=1 (cache-hit path)",
+    "cabal.project.common program-options: -fhide-source-paths -j",
+    "Makefile --store-dir $(CURDIR)/$(STORE_DIR)",
+    "Makefile -ghcversion-file=$(CURDIR)/rts/include/ghcversion.h"
+  ],
+  "stable_haskell_ci_does_not_use": [
+    "-fobject-determinism",
+    "-fdebug-prefix-map",
+    "-optc-ffile-prefix-map",
+    "SOURCE_DATE_EPOCH (in Makefile/CI/cabal.project)",
+    "-Wl,-no_uuid",
+    "relative -ghcversion-file (Hadrian-only)"
+  ]
+}

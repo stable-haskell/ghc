@@ -1,0 +1,7 @@
+# NOTE: it's tricky to know when and where we need an absolute path or we can
+# get away with a relative path. We make BUILD_DIR absolute and all derived
+# paths will be absolute too.
+BUILD_DIR  := _build
+STAGE_DIR   = $(BUILD_DIR)/$(STAGE)
+STORE_DIR   = $(STAGE_DIR)/store
+LOGS_DIR    = $(STAGE_DIR)/logs

@@ -1,0 +1,6 @@
+package text
+  flags: -simdutf
+
+program-options
+  ghc-options: -fhide-source-paths -j
+

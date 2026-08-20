@@ -1,0 +1,17 @@
+--- oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-orig/lib_aarch64-apple-darwin_base-4.22.0.0_Prelude.hi.txt	2026-08-21 04:41:33
++++ oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-rebuild/lib_aarch64-apple-darwin_base-4.22.0.0_Prelude.hi.txt	2026-08-21 04:41:33
+@@ -6,12 +6,12 @@
+      got    
+ interface Prelude [self-recomp] 9140
+   ABI hash: a6a4bc16907072e3734a0dac8c24457c
+-  interface hash: 75c7291d4b6c1a81202ec571ef83654f
++  interface hash: 62ba7fa6ec20e2d002c5f10b9b855dec
+   export avails hash: 9d177f845db623a7251678da1a110d93
+   orphan-like hash: 1c8b418c2c9162ea335c7567a1a697e3
+ Self-Recomp
+   src hash: 1ebe3d21de3244c3a422072b6cda77c0
+-  flags: fingerprint: c212fc27017e8f4b8b11a6c10d92e1ea
++  flags: fingerprint: 64cff6839a4c8eb5043a2dba890ce6a6
+          flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+   opt hash: 95521a0551e7aab76f457b40b96ac86a
+   hpc hash: 93b885adfe0da089cdf634904fd59f71

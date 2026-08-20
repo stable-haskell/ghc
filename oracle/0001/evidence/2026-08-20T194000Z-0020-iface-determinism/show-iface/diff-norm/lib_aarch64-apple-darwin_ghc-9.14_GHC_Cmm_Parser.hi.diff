@@ -1,0 +1,17 @@
+--- oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-orig/lib_aarch64-apple-darwin_ghc-9.14_GHC_Cmm_Parser.hi.txt	2026-08-21 04:41:33
++++ oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-rebuild/lib_aarch64-apple-darwin_ghc-9.14_GHC_Cmm_Parser.hi.txt	2026-08-21 04:41:33
+@@ -6,12 +6,12 @@
+      got    
+ interface GHC.Cmm.Parser [self-recomp] 9140
+   ABI hash: 3bd74f592111ca39f2968a6838d8a63f
+-  interface hash: a83bcb87c497f9b8608f7f4fd088ae41
++  interface hash: e2481eec51b9eb06f74eb0bb7bdd172d
+   export avails hash: cb962d6d59f21e66a74f354831aac55b
+   orphan-like hash: f943d0052c8d9daf3e0dc4e3a06eb3e2
+ Self-Recomp
+   src hash: 82b21c39e8ed1067de79c3c00b754c03
+-  flags: fingerprint: 6c0a29f8b16e77dbba6b7013150b86e6
++  flags: fingerprint: 92a93d3103e1e04a3f3ee9954ea96ebf
+          flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+   opt hash: 95521a0551e7aab76f457b40b96ac86a
+   hpc hash: 93b885adfe0da089cdf634904fd59f71

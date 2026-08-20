@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 385,
+  "file_count": 449,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 4165,
-      "sha256": "be9a94195edd615b6fd863186f3296553a4c3b312906ec13298f98f81e0492b5"
+      "bytes": 4205,
+      "sha256": "f224cd168f02596ced5cba822eb279e6603efd4dcd8c1436c8561195624fe819"
     },
     {
       "path": "README.md",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12020,
-      "sha256": "7420e3475a7556be4baea641021f9bc5b1c5dee9cf392b9ce9989c44867a11aa"
+      "bytes": 12290,
+      "sha256": "93335569c4d46e5a006c60768d8b41c6d77ccdac5573640863f09a9a4859ee0b"
     },
     {
       "path": "goals/INDEX.md",
@@ -1495,6 +1495,321 @@
       "sha256": "22344b4435a94e8f5826c78ab583906706d79e75783da8c5b946646b0dd4588c"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/README.md",
+      "bytes": 2284,
+      "sha256": "97b49eb34c4aaf600dfd4b872bb2bcd8b5b8565b748780585e6fb9128886437a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/SHA256SUMS",
+      "bytes": 8028,
+      "sha256": "f319c076de20b3267f7e95dae38c2c51e23619527b4b347ebf688620706fa91d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/flags-inventory.json",
+      "bytes": 4622,
+      "sha256": "0ede037e0a5a192803442497b1e21fdc366da8c51dd76a648c81232349cc0c1c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/iface-header-layout.json",
+      "bytes": 3451,
+      "sha256": "1ee02056a81500d0e235f03c3b323b1ca28411b3a73599ad1dc562d5590639e0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/measurements.json",
+      "bytes": 14537,
+      "sha256": "ac0733352644e2ce86215b8f8ab5500d8ba92e9c22ffed98e6634a0570e84c93"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/paths-configure-trace.md",
+      "bytes": 3356,
+      "sha256": "b09b52799089d5ea3600d068d525110bbba30675325d241bb5555aefc046b9ef"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/proposal.md",
+      "bytes": 3700,
+      "sha256": "9f4776bee7f5bd6cf29ee98b6148c2920cde4f128086e194194fee66c3fceeec"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/diff-norm/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.diff",
+      "bytes": 1091,
+      "sha256": "7b059a584832532c5c646587e27e41ea5cbd6acaa41be0cb93bf65ead636186d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/diff-norm/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_Id.hi.diff",
+      "bytes": 1052,
+      "sha256": "bb444925d44510674c49159f096b3e18fc7a22069fb4825015606f7062a8d17b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/diff-norm/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.diff",
+      "bytes": 16572,
+      "sha256": "5844c236fa68036a4babe6685ec2cd8724bae375e2f27ccd1ec49a9d02ea9b4d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/diff-norm/lib_aarch64-apple-darwin_base-4.22.0.0_Prelude.hi.diff",
+      "bytes": 999,
+      "sha256": "c163ab94697058ae0497931cb9ef533cbaeb985b34f322b65729b19cf0ead1e5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/diff-norm/lib_aarch64-apple-darwin_ghc-9.14_GHC_Cmm_Parser.hi.diff",
+      "bytes": 1010,
+      "sha256": "da5d6c1c8db9fe4e9fa13153b691dbc092e2067f6f6fd93b1d81e77b47879543"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/diff-norm/lib_aarch64-apple-darwin_ghc-prim-0.13.1_Dummy.hi.diff",
+      "bytes": 997,
+      "sha256": "0dce4fb46fff64a98c921c85af950fefde22f1915510e5bee1351198c246da73"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/diff-norm/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.diff",
+      "bytes": 16656,
+      "sha256": "2a2402d53c305e5a95563e40300fb73415829fbe2ac7dd4273d167b4b807ee67"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-orig/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.txt",
+      "bytes": 17386,
+      "sha256": "17f4ec33c2b916e25672c92dc988813aaecba4081532be0cea4a4d575374e50d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-orig/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_Id.hi.txt",
+      "bytes": 15960,
+      "sha256": "e52396081345003e2b67fc45ef02d8d8894d6edb691427bdd1cb75249dbdc9d3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-orig/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.txt",
+      "bytes": 39319,
+      "sha256": "6b874f3b690f2b0f47ee2129d9c96fcabdfb0edb4ae89f5e73b7b180b9f2cf5e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-orig/lib_aarch64-apple-darwin_base-4.22.0.0_Prelude.hi.txt",
+      "bytes": 11997,
+      "sha256": "0c6a7c045c65e1f8cebd5e69fa908a1c51d68a3347d2e8a0b20ac79e91e6f2f0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-orig/lib_aarch64-apple-darwin_ghc-9.14_GHC_Cmm_Parser.hi.txt",
+      "bytes": 199891,
+      "sha256": "a55f2160f548760879ecd286db9035cfc9a7c9f586f4d716677dd55d1576c0b8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-orig/lib_aarch64-apple-darwin_ghc-prim-0.13.1_Dummy.hi.txt",
+      "bytes": 2220,
+      "sha256": "1eb19eb0a4b611c73b1e522655f9992bd6d0f669af055c6080bff576e87f8b46"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-orig/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.txt",
+      "bytes": 38926,
+      "sha256": "118ced17559c0bd4db67c81046570f9d86fd24b0883c4ce3226ed0eb676c6a11"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-rebuild/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.txt",
+      "bytes": 17386,
+      "sha256": "5f517d34b604be9fd787e3c1d2343e4952eeb7bf85f462807c49424a61d6e3bf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-rebuild/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_Id.hi.txt",
+      "bytes": 15960,
+      "sha256": "1acea0458e9aa9822dbd18111a65905e215fa4993e58e97e0be04131b95b4a65"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-rebuild/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.txt",
+      "bytes": 39313,
+      "sha256": "60c2bdbc451eee59d44cff82109d287983813e52050bb042a6ddd6d55ec6a7b3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-rebuild/lib_aarch64-apple-darwin_base-4.22.0.0_Prelude.hi.txt",
+      "bytes": 11997,
+      "sha256": "35bfbd4a3f87cc946cd10f9ea63ddeec28384af433a31e45c6d97da5e63ef552"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-rebuild/lib_aarch64-apple-darwin_ghc-9.14_GHC_Cmm_Parser.hi.txt",
+      "bytes": 199891,
+      "sha256": "fe4031b1cbd581c07698be82f68dd3e635174234f057c489291975f4abc83ed4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-rebuild/lib_aarch64-apple-darwin_ghc-prim-0.13.1_Dummy.hi.txt",
+      "bytes": 2220,
+      "sha256": "6ec897677aefb42b52250c1e09ce12270bf6c4c12cd2b87795fa100265f83960"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-rebuild/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.txt",
+      "bytes": 38920,
+      "sha256": "9727b597b865503fae75e391465e1436ceca388fae44bb508c2fe695b7032b36"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/orig/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.txt",
+      "bytes": 17386,
+      "sha256": "17f4ec33c2b916e25672c92dc988813aaecba4081532be0cea4a4d575374e50d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/orig/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_Id.hi.txt",
+      "bytes": 15960,
+      "sha256": "e52396081345003e2b67fc45ef02d8d8894d6edb691427bdd1cb75249dbdc9d3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/orig/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.txt",
+      "bytes": 39319,
+      "sha256": "6b874f3b690f2b0f47ee2129d9c96fcabdfb0edb4ae89f5e73b7b180b9f2cf5e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/orig/lib_aarch64-apple-darwin_base-4.22.0.0_Prelude.hi.txt",
+      "bytes": 11997,
+      "sha256": "0c6a7c045c65e1f8cebd5e69fa908a1c51d68a3347d2e8a0b20ac79e91e6f2f0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/orig/lib_aarch64-apple-darwin_ghc-9.14_GHC_Cmm_Parser.hi.txt",
+      "bytes": 199891,
+      "sha256": "a55f2160f548760879ecd286db9035cfc9a7c9f586f4d716677dd55d1576c0b8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/orig/lib_aarch64-apple-darwin_ghc-prim-0.13.1_Dummy.hi.txt",
+      "bytes": 2220,
+      "sha256": "1eb19eb0a4b611c73b1e522655f9992bd6d0f669af055c6080bff576e87f8b46"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/orig/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.txt",
+      "bytes": 38926,
+      "sha256": "118ced17559c0bd4db67c81046570f9d86fd24b0883c4ce3226ed0eb676c6a11"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/rebuild/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.txt",
+      "bytes": 17386,
+      "sha256": "5f517d34b604be9fd787e3c1d2343e4952eeb7bf85f462807c49424a61d6e3bf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/rebuild/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_Id.hi.txt",
+      "bytes": 15960,
+      "sha256": "1acea0458e9aa9822dbd18111a65905e215fa4993e58e97e0be04131b95b4a65"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/rebuild/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.txt",
+      "bytes": 39313,
+      "sha256": "60c2bdbc451eee59d44cff82109d287983813e52050bb042a6ddd6d55ec6a7b3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/rebuild/lib_aarch64-apple-darwin_base-4.22.0.0_Prelude.hi.txt",
+      "bytes": 11997,
+      "sha256": "35bfbd4a3f87cc946cd10f9ea63ddeec28384af433a31e45c6d97da5e63ef552"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/rebuild/lib_aarch64-apple-darwin_ghc-9.14_GHC_Cmm_Parser.hi.txt",
+      "bytes": 199891,
+      "sha256": "fe4031b1cbd581c07698be82f68dd3e635174234f057c489291975f4abc83ed4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/rebuild/lib_aarch64-apple-darwin_ghc-prim-0.13.1_Dummy.hi.txt",
+      "bytes": 2220,
+      "sha256": "6ec897677aefb42b52250c1e09ce12270bf6c4c12cd2b87795fa100265f83960"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/rebuild/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.txt",
+      "bytes": 38920,
+      "sha256": "9727b597b865503fae75e391465e1436ceca388fae44bb508c2fe695b7032b36"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/summary.json",
+      "bytes": 16956,
+      "sha256": "f0badfba1e0d6ba161496244a61ee46a1b1bb22837bac77aad588da9bf423a95"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/Cabal.DistDirLayout.storeDirectory.hs",
+      "bytes": 609,
+      "sha256": "fa8f8d1de4c7fc26033ec6449a5f4b915171be9a10cfa51accbacd95abeb6f41"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/Cabal.PathsModule.generatePathsModule.hs",
+      "bytes": 1678,
+      "sha256": "b0f3d294bdeec3c5850096ade2245f2b09eca59f2714677f0f9418d135220630"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/Cabal.ProjectPlanning.computeInstallDirs.hs",
+      "bytes": 1364,
+      "sha256": "02089b709d4439939de6b73638f16eda17ad8b056ea1c78cea4bb89c26a95ad7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/GHC.Cmm.UniqueRenamer.note.hs",
+      "bytes": 1042,
+      "sha256": "fdc5ef3233076a17eff55de443fda66217e12fab2c26a2c11ecc4b61372f3ad5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/GHC.Driver.DynFlags.defaultFlags.hs",
+      "bytes": 787,
+      "sha256": "b3a75cb611e241df488ac5e6938780d77e701cd03d1bed47b317b85eb64d74ff"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/GHC.Driver.Flags.codeGenFlags.hs",
+      "bytes": 1515,
+      "sha256": "76989930c5fd96e0953618efe023aa023a849cbdb98de774bdab2fe725d3e4c3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/GHC.Driver.Session.object-determinism-flag.hs",
+      "bytes": 677,
+      "sha256": "0f4589eeab8048e47c67745375de8415e55784b5255589fc59f1ded183111c3e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/GHC.Iface.Binary.writeBinIface.hs",
+      "bytes": 5348,
+      "sha256": "ccc84933ecde99521086fd34bfb56910866d6bea281de10c3335167daf10c882"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/GHC.Iface.Flags.IfaceDynFlags.hs",
+      "bytes": 694,
+      "sha256": "e0ba2a9ee3b2cfd33eb7ec52b3e362f5787d62b242d0a0ac4295767b57b49f65"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/GHC.Iface.Recomp.Flags.fingerprintDynFlags.hs",
+      "bytes": 3388,
+      "sha256": "07dc8a5df9a889e790a0ca7056056f14c8d98ab9db4527f7e82af2c1ecb10c9c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/GHC.Types.Unique.object-determinism.hs",
+      "bytes": 951,
+      "sha256": "3ce13abfbffa6725cbd49e1927904f1837873d808e1d05d617e2777edfe5e126"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/GHC.Unit.Module.Graph.hide-source-paths.hs",
+      "bytes": 341,
+      "sha256": "02086c28ac11622c829ee56536a00ae37b481c88269632105592f77d54bdcdaa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/GHC.Unit.Module.ModIface.Binary.hs",
+      "bytes": 1555,
+      "sha256": "7c29b10496e4b1be48b5b5207068358fa265bb5edee02ddbefe1b60e4c6d71f3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/Makefile.cabal-build-argv",
+      "bytes": 1107,
+      "sha256": "5bbe6d9021604ac73c105f3be964b3bc8d44c50bbc95c94b01a5ca8ab11507e0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/Makefile.store-dir-and-ghcversion",
+      "bytes": 306,
+      "sha256": "e8d92d0d5528e9ba83f0b44485aa6abfdb26542f918f6fec3673d395072fd556"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/README.md",
+      "bytes": 471,
+      "sha256": "a44777f6b209330ef7afba5290dcc8655a496098f2abdf8cbfc988fccf24874d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/cabal.project.common.program-options",
+      "bytes": 87,
+      "sha256": "4b68f5ca5560333e2f7d79d3c4222b3129ea995380ad7e925cae12eb24b7a93d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/ci.yml.build",
+      "bytes": 209,
+      "sha256": "0455e434a2fcbc897cada8eaafe6c93165819139b15198707c383aabd2865c9a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/hadrian.Cabal.ghcversion-file.hs",
+      "bytes": 156,
+      "sha256": "3d0e33ea4f9c6c5763220e0a068cf9d39a870b527064fcafaeadc90f7860bde2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/hadrian.Ghc.ghcversion-file.hs",
+      "bytes": 444,
+      "sha256": "0264fd22bb5732a83392fbc71273ae91eb8d71c4f92ee54d3b59c96af507660f"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -1898,6 +2213,11 @@
       "path": "tests/provenance/test_hpc_inject_happy_residual.py",
       "bytes": 4991,
       "sha256": "0638a189b253b7982e061b3d1439d5993731706a63808b5498708397ba54276c"
+    },
+    {
+      "path": "tests/provenance/test_iface_determinism.py",
+      "bytes": 13270,
+      "sha256": "aee3bb619909e4a58e0f91351eb84edadfee35e94fdd3ab6b8357626f1173ae7"
     },
     {
       "path": "tests/provenance/test_index_not_used.py",

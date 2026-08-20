@@ -1,0 +1,368 @@
+--- oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-orig/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.txt	2026-08-21 04:41:33
++++ oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-rebuild/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.txt	2026-08-21 04:41:33
+@@ -5,13 +5,13 @@
+ Way: Wanted ,
+      got    
+ interface Paths_Cabal [self-recomp] 9140
+-  ABI hash: 416a609a8360cbd0d3e4fb525c368ca5
+-  interface hash: 6e1524616138777333cf96472d7f57b7
++  ABI hash: 9bea91c5ee0bb399e7f6dc723a0da2f2
++  interface hash: cd8cd3e2784470d2385de4ffaeaf073b
+   export avails hash: df36350d52843c8670a2386cfe6386b2
+   orphan-like hash: 31427dcccd228f16c90eaac199127c6f
+ Self-Recomp
+-  src hash: b6d9771db8617dfd83b08b7925b8babf
+-  flags: fingerprint: 7b958f28134257872365ec9eb0560263
++  src hash: b530d7251c8afd48898f15cff45135b9
++  flags: fingerprint: fac8fc40d6660dfd44814a40b11ada41
+          flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+   opt hash: 8f956f4cc63b417158715e07db9d0546
+   hpc hash: 93b885adfe0da089cdf634904fd59f71
+@@ -76,14 +76,14 @@
+   $trModule4 :: GHC.Internal.Prim.Addr#
+   [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+    Unfolding: Core: <vanilla> "Cabal-3.17.0.1"#]
+-7831217aecdb99cb55933e88b3fc721e
++9e1f786efecd762445aefc0d4ee3a94f
+   getBinDir :: GHC.Internal.Types.IO GHC.Internal.IO.FilePath
+   [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+    Unfolding: Core: <vanilla>
+               getBinDir1
+                 `cast`
+               (Sym (GHC.Internal.Types.N:IO <GHC.Internal.IO.FilePath>_R))]
+-85bc11c22069edce108f2e313da95eaf
++2aa1aeb828c1dc72f914cf414ebaf2d8
+   getBinDir1 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+     -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+@@ -100,7 +100,7 @@
+                 getBinDir6
+                 getBinDir2
+                 eta]
+-7214051cad097d357909df4218f0c8b3
++903a62d224768ffb3e499404f9ce175f
+   getBinDir2 ::
+     GHC.Internal.Exception.Type.SomeException
+     -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+@@ -140,7 +140,7 @@
+                      getBinDir3
+                      (GHC.Internal.IO.catch2 @GHC.Internal.IO.FilePath wild)
+                      eta1 } }]
+-ec7dc5ee667f15da6465f613b19fba58
++6988a7a40e7a74381735633d290f327d
+   getBinDir3 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+     -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+@@ -151,16 +151,16 @@
+               \ (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                   GHC.Internal.Prim.RealWorld)[OneShot] ->
+               (# s, getBinDir4 #)]
+-ab7d451d752e906c8034d4d9023ec694
++c3a3a11eb0e66cc964af17e03f56ad39
+   getBinDir4 :: [GHC.Internal.Types.Char]
+   [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+    Unfolding: Core: <vanilla>
+               GHC.Internal.CString.unpackCString# getBinDir5]
+-746988109e8ddbc5f939c087683b4e1f
++d359379191131711fd6d46b792d27ab8
+   getBinDir5 :: GHC.Internal.Prim.Addr#
+   [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+    Unfolding: Core: <vanilla>
+-              "/nix/var/nix/builds/nix-40913-764422641/source/_build/stage2/store/host/aarch64-apple-darwin/bin"#]
++              "/nix/var/nix/builds/nix-41031-19990418/source/_build/stage2/store/host/aarch64-apple-darwin/bin"#]
+ acd2d97e175046151ad25d0b07628891
+   getBinDir6 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+@@ -178,14 +178,14 @@
+   getBinDir8 :: GHC.Internal.Prim.Addr#
+   [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+    Unfolding: Core: <vanilla> "Cabal_bindir"#]
+-c456d1b13d0f452a7e6afbb074b9c8c5
++5a79f9bf349ef4359f3a16f5680c390d
+   getDataDir :: GHC.Internal.Types.IO GHC.Internal.IO.FilePath
+   [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+    Unfolding: Core: <vanilla>
+               getDataDir1
+                 `cast`
+               (Sym (GHC.Internal.Types.N:IO <GHC.Internal.IO.FilePath>_R))]
+-bff78458a4f2632997890eb125e8ff5c
++d99e8ad5a78a48584ce9554e0aa35992
+   getDataDir1 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+     -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+@@ -202,7 +202,7 @@
+                 getDataDir6
+                 getDataDir2
+                 eta]
+-694e6069df2c38c4e3c99885c643ab2e
++6fb7c970387da974bff0001deaf66ead
+   getDataDir2 ::
+     GHC.Internal.Exception.Type.SomeException
+     -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+@@ -242,7 +242,7 @@
+                      getDataDir3
+                      (GHC.Internal.IO.catch2 @GHC.Internal.IO.FilePath wild)
+                      eta1 } }]
+-6f1047b38d4e08e2304f5e3905b29b05
++55bd29751c30789a50091181a0c8c242
+   getDataDir3 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+     -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+@@ -253,16 +253,16 @@
+               \ (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                   GHC.Internal.Prim.RealWorld)[OneShot] ->
+               (# s, getDataDir4 #)]
+-d757deadc0534ebe82860f5c0fef2a3f
++9523aa56bb0acf56a920babd0411b7dd
+   getDataDir4 :: [GHC.Internal.Types.Char]
+   [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+    Unfolding: Core: <vanilla>
+               GHC.Internal.CString.unpackCString# getDataDir5]
+-f77e5f5ff2b252c3a2e46f2d56e98df3
++5440fe37eae4edc3a19b16da8f421e40
+   getDataDir5 :: GHC.Internal.Prim.Addr#
+   [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+    Unfolding: Core: <vanilla>
+-              "/nix/var/nix/builds/nix-40913-764422641/source/_build/stage2/store/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/share"#]
++              "/nix/var/nix/builds/nix-41031-19990418/source/_build/stage2/store/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/share"#]
+ f0ad04fa6b4cad65a5795386e3d88017
+   getDataDir6 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+@@ -280,7 +280,7 @@
+   getDataDir8 :: GHC.Internal.Prim.Addr#
+   [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+    Unfolding: Core: <vanilla> "Cabal_datadir"#]
+-1aa0f998ba287265b5132e50295f8a2e
++92b4a4c52f7fa2e022e91c60ab2402c1
+   getDataFileName ::
+     GHC.Internal.IO.FilePath
+     -> GHC.Internal.Types.IO GHC.Internal.IO.FilePath
+@@ -292,7 +292,7 @@
+               (<GHC.Internal.IO.FilePath>_R
+                %<'GHC.Internal.Types.Many>_N ->_R Sym (GHC.Internal.Types.N:IO
+                                                            <GHC.Internal.IO.FilePath>_R))]
+-c0c5e92e14bb5a651cc476d856eacf26
++ca7dbaea251003664cf620cb1bede7b7
+   getDataFileName1 ::
+     GHC.Internal.IO.FilePath
+     -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+@@ -352,14 +352,14 @@
+   StrWork([~, !])
+   [HasNoCafRefs, TagSig: <TagDunno>, LambdaFormInfo: LFReEntrant 2,
+    Arity: 2, Strictness: <ML><1L>]
+-191dd882ab0562ebd578f4fe73c4f8db
++f9369ddbe5033bcbed32604c4370a7e3
+   getDynLibDir :: GHC.Internal.Types.IO GHC.Internal.IO.FilePath
+   [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+    Unfolding: Core: <vanilla>
+               getDynLibDir1
+                 `cast`
+               (Sym (GHC.Internal.Types.N:IO <GHC.Internal.IO.FilePath>_R))]
+-5dddcd415052e00f0fdf89748fa190e7
++ade7363089d2f0b88ed6b1e57f8a130e
+   getDynLibDir1 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+     -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+@@ -376,7 +376,7 @@
+                 getDynLibDir6
+                 getDynLibDir2
+                 eta]
+-c0802f68576ddcc9a0d805b333a3fe23
++45583ccbbfc0df840906c8c3bd86d82c
+   getDynLibDir2 ::
+     GHC.Internal.Exception.Type.SomeException
+     -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+@@ -416,7 +416,7 @@
+                      getDynLibDir3
+                      (GHC.Internal.IO.catch2 @GHC.Internal.IO.FilePath wild)
+                      eta1 } }]
+-9a41f9e843baf9a4cbc3584dfb2bb63b
++4b571d33b310d1a06adb1009f6674126
+   getDynLibDir3 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+     -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+@@ -427,16 +427,16 @@
+               \ (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                   GHC.Internal.Prim.RealWorld)[OneShot] ->
+               (# s, getDynLibDir4 #)]
+-62d66eb3463561322acbe5a2d99f32c2
++6a9239dd1bd1e789b76f711f0fd7da1c
+   getDynLibDir4 :: [GHC.Internal.Types.Char]
+   [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+    Unfolding: Core: <vanilla>
+               GHC.Internal.CString.unpackCString# getDynLibDir5]
+-cbf4e628ba4880153a9bf8b95dcc49f2
++8a5fdcd09b98a443c4e829142853dbfe
+   getDynLibDir5 :: GHC.Internal.Prim.Addr#
+   [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+    Unfolding: Core: <vanilla>
+-              "/nix/var/nix/builds/nix-40913-764422641/source/_build/stage2/store/host/aarch64-apple-darwin/lib"#]
++              "/nix/var/nix/builds/nix-41031-19990418/source/_build/stage2/store/host/aarch64-apple-darwin/lib"#]
+ f50b4ea75fcc9cd8ccc9e3373b625d89
+   getDynLibDir6 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+@@ -454,14 +454,14 @@
+   getDynLibDir8 :: GHC.Internal.Prim.Addr#
+   [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+    Unfolding: Core: <vanilla> "Cabal_dynlibdir"#]
+-b2e661919fec6f68e57517a31dc187c1
++d1868675febb5af1b7d6cf59c2d15b72
+   getLibDir :: GHC.Internal.Types.IO GHC.Internal.IO.FilePath
+   [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+    Unfolding: Core: <vanilla>
+               getLibDir1
+                 `cast`
+               (Sym (GHC.Internal.Types.N:IO <GHC.Internal.IO.FilePath>_R))]
+-d786562842c00c58d3f6bf2f0dad1c64
++b098b1730eff350fd58c98c93005d40d
+   getLibDir1 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+     -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+@@ -478,7 +478,7 @@
+                 getLibDir6
+                 getLibDir2
+                 eta]
+-575f713a56018760e03cb6aedbd11af0
++7b56985c0a2ee75a43a14f3594419cda
+   getLibDir2 ::
+     GHC.Internal.Exception.Type.SomeException
+     -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+@@ -518,7 +518,7 @@
+                      getLibDir3
+                      (GHC.Internal.IO.catch2 @GHC.Internal.IO.FilePath wild)
+                      eta1 } }]
+-438d7d902b14b084cd31b149cf4feb60
++3c7417888616bb65d6996749e5a25e2b
+   getLibDir3 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+     -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+@@ -529,16 +529,16 @@
+               \ (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                   GHC.Internal.Prim.RealWorld)[OneShot] ->
+               (# s, getLibDir4 #)]
+-ba1f8cd0a6e03a67903c816ac53a85ec
++60dd41ee10210b2e8351b3273b18e778
+   getLibDir4 :: [GHC.Internal.Types.Char]
+   [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+    Unfolding: Core: <vanilla>
+               GHC.Internal.CString.unpackCString# getLibDir5]
+-3c8a95486119f1877ffa87ecfab6f04d
++589f98cce90a2ba7c97af132efbc8d84
+   getLibDir5 :: GHC.Internal.Prim.Addr#
+   [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+    Unfolding: Core: <vanilla>
+-              "/nix/var/nix/builds/nix-40913-764422641/source/_build/stage2/store/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1"#]
++              "/nix/var/nix/builds/nix-41031-19990418/source/_build/stage2/store/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1"#]
+ 07020e88eca1df325944930532a47615
+   getLibDir6 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+@@ -556,14 +556,14 @@
+   getLibDir8 :: GHC.Internal.Prim.Addr#
+   [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+    Unfolding: Core: <vanilla> "Cabal_libdir"#]
+-4aa34309542b1d9bf3e261da197e58bc
++08e8333bbc894eb4f3b67e36f6701d6e
+   getLibexecDir :: GHC.Internal.Types.IO GHC.Internal.IO.FilePath
+   [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+    Unfolding: Core: <vanilla>
+               getLibexecDir1
+                 `cast`
+               (Sym (GHC.Internal.Types.N:IO <GHC.Internal.IO.FilePath>_R))]
+-b3306579edba4a9be14f404df11d2679
++ca2947d655f9dbb72050dbb06a2527a1
+   getLibexecDir1 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+     -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+@@ -580,7 +580,7 @@
+                 getLibexecDir6
+                 getLibexecDir2
+                 eta]
+-75543057976c3dd4c840afc55bdfe98a
++9a2c9cc2323fdc08a39e2777e0a59aab
+   getLibexecDir2 ::
+     GHC.Internal.Exception.Type.SomeException
+     -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+@@ -620,7 +620,7 @@
+                      getLibexecDir3
+                      (GHC.Internal.IO.catch2 @GHC.Internal.IO.FilePath wild)
+                      eta1 } }]
+-230a6a24efa1f0685c849dce8da1a94a
++eaa9a9ff89200ae03c323619e2fb31f0
+   getLibexecDir3 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+     -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+@@ -631,16 +631,16 @@
+               \ (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                   GHC.Internal.Prim.RealWorld)[OneShot] ->
+               (# s, getLibexecDir4 #)]
+-721cffaeca1c06241373c4f7d7ca49ce
++6d51fab672ad45f407a172c2faedd4bd
+   getLibexecDir4 :: [GHC.Internal.Types.Char]
+   [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+    Unfolding: Core: <vanilla>
+               GHC.Internal.CString.unpackCString# getLibexecDir5]
+-a0cdb642ec4afa68f69ed22c1b6cf6f3
++be1535effc6abfdd40b2a117e66ba3dc
+   getLibexecDir5 :: GHC.Internal.Prim.Addr#
+   [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+    Unfolding: Core: <vanilla>
+-              "/nix/var/nix/builds/nix-40913-764422641/source/_build/stage2/store/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/libexec"#]
++              "/nix/var/nix/builds/nix-41031-19990418/source/_build/stage2/store/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/libexec"#]
+ a56d4735e0e1c0a12a7d0b5df5203727
+   getLibexecDir6 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+@@ -658,14 +658,14 @@
+   getLibexecDir8 :: GHC.Internal.Prim.Addr#
+   [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+    Unfolding: Core: <vanilla> "Cabal_libexecdir"#]
+-aadc06590a0ca85d6cae7fd19d7642ba
++cc8ecdc2dbec87246a9119b1e628c2db
+   getSysconfDir :: GHC.Internal.Types.IO GHC.Internal.IO.FilePath
+   [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+    Unfolding: Core: <vanilla>
+               getSysconfDir1
+                 `cast`
+               (Sym (GHC.Internal.Types.N:IO <GHC.Internal.IO.FilePath>_R))]
+-ac202c1dcd38d452e6794d1e6eb9066a
++3d99bf596c70c8e5f3a4999f85171302
+   getSysconfDir1 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+     -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+@@ -682,7 +682,7 @@
+                 getSysconfDir6
+                 getSysconfDir2
+                 eta]
+-f1bae7be9fec8696d4be36464456f029
++4971b75236184463a076d1b76deeac91
+   getSysconfDir2 ::
+     GHC.Internal.Exception.Type.SomeException
+     -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+@@ -722,7 +722,7 @@
+                      getSysconfDir3
+                      (GHC.Internal.IO.catch2 @GHC.Internal.IO.FilePath wild)
+                      eta1 } }]
+-234d4d7ff09674b2cc356f0ea4c6c459
++0c34491558582b52305014afedb63d4f
+   getSysconfDir3 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+     -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+@@ -733,16 +733,16 @@
+               \ (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                   GHC.Internal.Prim.RealWorld)[OneShot] ->
+               (# s, getSysconfDir4 #)]
+-aa52a2ad4acc1d0276945a7b31282f0d
++3f42fae4acaf755e69e55a8189da580c
+   getSysconfDir4 :: [GHC.Internal.Types.Char]
+   [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+    Unfolding: Core: <vanilla>
+               GHC.Internal.CString.unpackCString# getSysconfDir5]
+-eca8d98c2d22de9e758d0453dd880f30
++685e18f5fd7f6948d2484fb0e2cc960e
+   getSysconfDir5 :: GHC.Internal.Prim.Addr#
+   [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+    Unfolding: Core: <vanilla>
+-              "/nix/var/nix/builds/nix-40913-764422641/source/_build/stage2/store/host/aarch64-apple-darwin/etc"#]
++              "/nix/var/nix/builds/nix-41031-19990418/source/_build/stage2/store/host/aarch64-apple-darwin/etc"#]
+ 75120d2cc22dcf7a3685fc3886836ec7
+   getSysconfDir6 ::
+     GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
