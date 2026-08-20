@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-20T16:12:08Z",
+  "head": "0d696d9340651690864aabd7f07cac8c1a7a4657",
+  "command": {
+    "argv": [
+      "nix",
+      "build",
+      ".#ghc-hackage-offline-tarballs",
+      "-L",
+      "--max-jobs",
+      "1",
+      "--out-link",
+      "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/ghc-hackage-offline-tarballs"
+    ],
+    "started_utc": "2026-08-20T16:12:03Z",
+    "ended_utc": "2026-08-20T16:12:08Z",
+    "wall_seconds_approx": 5.8,
+    "exit_status": 0,
+    "network": "enabled-for-fixed-output-prefetch-only",
+    "offline": false
+  },
+  "facts": {
+    "hash_mismatch_in_log": false,
+    "log_sha256": "48d47709b7bd00fd6bfa858aa8b8186ffa4f0faa3ae9fa45ae228b47466d1ca9",
+    "log_bytes": 909,
+    "out_link": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/ghc-hackage-offline-tarballs",
+    "store_path": "/nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs",
+    "units": [
+      {
+        "id": "hpc-0.7.0.2",
+        "path": "/nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs/hpc-0.7.0.2.tar.gz",
+        "present": true,
+        "bytes": 7665,
+        "sha256": "f081380becd2836416eaa7cca507a124e1207bb2f825427ddf9151ca8f76b69d",
+        "nix_base32": "17dnfs7wllcivxyl49gqn9xj1q94l43sbk57x8b690yjxh5ki0gh",
+        "nar_hash_sri": "sha256-8IE4C+zSg2QW6qfMpQehJOEge7L4JUJ935FRyo92tp0=",
+        "expected_sha256": "f081380becd2836416eaa7cca507a124e1207bb2f825427ddf9151ca8f76b69d",
+        "expected_nix_base32": "17dnfs7wllcivxyl49gqn9xj1q94l43sbk57x8b690yjxh5ki0gh",
+        "expected_nar_hash_sri": "sha256-8IE4C+zSg2QW6qfMpQehJOEge7L4JUJ935FRyo92tp0=",
+        "url": "https://hackage.haskell.org/package/hpc-0.7.0.2/hpc-0.7.0.2.tar.gz",
+        "sha256_match": true,
+        "nix32_match": true,
+        "sri_match": true
+      },
+      {
+        "id": "happy-lib-2.1.7",
+        "path": "/nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs/happy-lib-2.1.7.tar.gz",
+        "present": true,
+        "bytes": 94227,
+        "sha256": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269",
+        "nix_base32": "0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn",
+        "nar_hash_sri": "sha256-9iWyxKPytfr6PFYPqHV1AsyN6D2ahMJpL8lDOAkA8mk=",
+        "expected_sha256": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84b2692fc943380900f269",
+        "expected_nix_base32": "0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn",
+        "expected_nar_hash_sri": "sha256-9iWyxKPytfr6PFYPqHV1AsyN6D2ahMJpL8lDOAkA8mk=",
+        "url": "https://hackage.haskell.org/package/happy-lib-2.1.7/happy-lib-2.1.7.tar.gz",
+        "sha256_match": false,
+        "nix32_match": true,
+        "sri_match": true
+      },
+      {
+        "id": "happy-2.1.7",
+        "path": "/nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs/happy-2.1.7.tar.gz",
+        "present": true,
+        "bytes": 62023,
+        "sha256": "9e390f0ab082d11d46598f6215b2f6e8253059721860f81082409091532d7e2a",
+        "nix_base32": "0aky5m9r3420h88ghq0qf9ck09g8ysr1aqlgb531vlc2n050yfcy",
+        "nar_hash_sri": "sha256-njkPCrCC0R1GWY9iFbL26CUwWXIYYPgQgkCQkVMtfio=",
+        "expected_sha256": "9e390f0ab082d11d46598f6215b2f6e8253059721860f81082409091532d7e2a",
+        "expected_nix_base32": "0aky5m9r3420h88ghq0qf9ck09g8ysr1aqlgb531vlc2n050yfcy",
+        "expected_nar_hash_sri": "sha256-njkPCrCC0R1GWY9iFbL26CUwWXIYYPgQgkCQkVMtfio=",
+        "url": "https://hackage.haskell.org/package/happy-2.1.7/happy-2.1.7.tar.gz",
+        "sha256_match": true,
+        "nix32_match": true,
+        "sri_match": true
+      },
+      {
+        "id": "alex-3.5.4.0",
+        "path": "/nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs/alex-3.5.4.0.tar.gz",
+        "present": true,
+        "bytes": 94220,
+        "sha256": "a9ea70f2c4900e685312cf330d1fe955a3e8f00acd1328d463ae150481d28ade",
+        "nix_base32": "1plasa0h85dfcga2h4yd1bqfi8smx4ghscyg299nh3lhqkr71sm9",
+        "nar_hash_sri": "sha256-qepw8sSQDmhTEs8zDR/pVaPo8ArNEyjUY64VBIHSit4=",
+        "expected_sha256": "a9ea70f2c4900e685312cf330d1fe955a3e8f00acd1328d463ae150481d28ade",
+        "expected_nix_base32": "1plasa0h85dfcga2h4yd1bqfi8smx4ghscyg299nh3lhqkr71sm9",
+        "expected_nar_hash_sri": "sha256-qepw8sSQDmhTEs8zDR/pVaPo8ArNEyjUY64VBIHSit4=",
+        "url": "https://hackage.haskell.org/package/alex-3.5.4.0/alex-3.5.4.0.tar.gz",
+        "sha256_match": true,
+        "nix32_match": true,
+        "sri_match": true
+      }
+    ],
+    "all_matrix_hashes_match": false
+  }
+}

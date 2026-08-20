@@ -1,0 +1,122 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-20T16:13:30Z",
+  "head": "0d696d9340651690864aabd7f07cac8c1a7a4657",
+  "goal_0020": "active",
+  "goal_0001": "blocked",
+  "oracle_expected_0001": "absent",
+  "compiler_build": "not-started",
+  "second_compiler_build": false,
+  "command": {
+    "argv": [
+      "nix",
+      "build",
+      ".#ghc-hackage-offline-tarballs",
+      "-L",
+      "--max-jobs",
+      "1",
+      "--out-link",
+      "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/ghc-hackage-offline-tarballs"
+    ],
+    "started_utc": "2026-08-20T16:12:03Z",
+    "ended_utc": "2026-08-20T16:12:08Z",
+    "wall_seconds_approx": 5.8,
+    "exit_status": 0,
+    "network": "enabled-for-fixed-output-prefetch-only",
+    "offline": false,
+    "no_substitutes": false
+  },
+  "facts": {
+    "prefetch_exit_status": 0,
+    "nix_fod_hash_mismatch_in_log": false,
+    "log_sha256": "48d47709b7bd00fd6bfa858aa8b8186ffa4f0faa3ae9fa45ae228b47466d1ca9",
+    "log_bytes": 909,
+    "tarball_dir": "/nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs",
+    "tarball_dir_nar_hash": "sha256:17qnwfyif5c260clbnpayjcr5p093bz9y8apaf98xskk5l7hbgdq",
+    "tarball_dir_drv": "/nix/store/6gaamd83dqh28l4l10cwv2p7y5j68fsq-ghc-hackage-offline-tarballs.drv",
+    "tarball_dir_drv_sha256": "79a50ccaa9a290b9232ed909eeae35e51e754dadde9ec96ec93da1f5ec8fa346",
+    "substituter": "https://cache.nixos.org",
+    "substituted_store_paths": [
+      "/nix/store/zq6zhg4i5s6nsh9sz08bm7hg5hvvvh5q-alex-3.5.4.0.tar.gz",
+      "/nix/store/by53qlxwmmgad3s3n62dmbd17d6vj83g-happy-2.1.7.tar.gz",
+      "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz"
+    ],
+    "units": [
+      {
+        "id": "hpc-0.7.0.2",
+        "sha256": "f081380becd2836416eaa7cca507a124e1207bb2f825427ddf9151ca8f76b69d",
+        "matrix_sha256": "f081380becd2836416eaa7cca507a124e1207bb2f825427ddf9151ca8f76b69d",
+        "sha256_match": true,
+        "nix_base32": "17dnfs7wllcivxyl49gqn9xj1q94l43sbk57x8b690yjxh5ki0gh",
+        "nar_hash_sri": "sha256-8IE4C+zSg2QW6qfMpQehJOEge7L4JUJ935FRyo92tp0=",
+        "nix32_match": true,
+        "sri_match": true,
+        "cabal_sha256": "1c3c300837615288e9fe2e691f26bc8b047550c4bd2dd8dace55a58049ee1ec3",
+        "cabal_match": true
+      },
+      {
+        "id": "happy-lib-2.1.7",
+        "bytes": 94227,
+        "sha256": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269",
+        "matrix_sha256": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84b2692fc943380900f269",
+        "sha256_match": false,
+        "sha256_diff_index": 44,
+        "sha256_diff_actual": "c",
+        "sha256_diff_matrix": "b",
+        "nix_base32": "0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn",
+        "nar_hash_sri": "sha256-9iWyxKPytfr6PFYPqHV1AsyN6D2ahMJpL8lDOAkA8mk=",
+        "nix32_match": true,
+        "sri_match": true,
+        "store_path": "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz",
+        "store_nar_hash": "sha256:0phfnbi2h4y1chq4s97y43a5m6blx6p783rp3z97m0nmjdzya8jd",
+        "cabal_member": "happy-lib-2.1.7/happy-lib.cabal",
+        "cabal_sha256": "e15498775b118d8985275573e2659d248e66f75e076f09adb85be38e4edfb0dd",
+        "cabal_match": true
+      },
+      {
+        "id": "happy-2.1.7",
+        "sha256": "9e390f0ab082d11d46598f6215b2f6e8253059721860f81082409091532d7e2a",
+        "matrix_sha256": "9e390f0ab082d11d46598f6215b2f6e8253059721860f81082409091532d7e2a",
+        "sha256_match": true,
+        "nix_base32": "0aky5m9r3420h88ghq0qf9ck09g8ysr1aqlgb531vlc2n050yfcy",
+        "nar_hash_sri": "sha256-njkPCrCC0R1GWY9iFbL26CUwWXIYYPgQgkCQkVMtfio=",
+        "nix32_match": true,
+        "sri_match": true,
+        "cabal_sha256": "aca19e09e9273b569cef189cb70f54958808a1f587ad96dc98fcccedd3b22aa4",
+        "cabal_match": true
+      },
+      {
+        "id": "alex-3.5.4.0",
+        "sha256": "a9ea70f2c4900e685312cf330d1fe955a3e8f00acd1328d463ae150481d28ade",
+        "matrix_sha256": "a9ea70f2c4900e685312cf330d1fe955a3e8f00acd1328d463ae150481d28ade",
+        "sha256_match": true,
+        "nix_base32": "1plasa0h85dfcga2h4yd1bqfi8smx4ghscyg299nh3lhqkr71sm9",
+        "nar_hash_sri": "sha256-qepw8sSQDmhTEs8zDR/pVaPo8ArNEyjUY64VBIHSit4=",
+        "nix32_match": true,
+        "sri_match": true,
+        "cabal_sha256": "38b3481bb0d5eb58c9dd6579e7904859372c3c0c82a8db86e58177649c289621",
+        "cabal_match": true
+      }
+    ],
+    "all_matrix_hashes_match": false,
+    "all_nix_fod_hashes_match": true,
+    "all_cabal_metadata_hashes_match": true,
+    "native_ghc_started": false,
+    "artifacts_native_ghc_manifest": null,
+    "leftover_nix_build": "none"
+  },
+  "inferences": {
+    "happy_lib_raw_sha256": "one-hex-digit disagreement at index 44 (matrix b vs realized c) while NAR/nix32 of the same file match the matrix. Consistent with a matrix transcription error, not a Nix FOD failure.",
+    "substituter": "cache.nixos.org supplied the three new FODs. Nix still binds them by the fetchurl hash. Substitution does not explain a raw SHA-256 vs NAR split: both hashes are of the realized file."
+  },
+  "decisions": {
+    "stop": true,
+    "reason": "F20-IDX-HASH / operator instruction: stop on any hash mismatch. Do not start native-ghc. Do not rewrite the matrix or sources/manifest.json in this commit.",
+    "complete_goal_0020": false,
+    "unblock_goal_0001": false,
+    "capture_oracle_expected_0001": false,
+    "push": false
+  }
+}
