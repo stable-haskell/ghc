@@ -1,0 +1,166 @@
+# Goal 0003 — Specify, Validate, and Tool JSTG v1
+
+- **Status:** blocked
+- **Mode:** IR implementation
+- **Owner:** Moritz Angermann <moritz@zw3rk.com>
+- **Target branch:** master
+- **Depends on:** Goal 0001, Goal 0002
+- **Phase:** Phase B — compiler spine
+- **Created:** 2026-08-20
+
+## Context
+
+The GHC adapter output must become a stable compiler/runtime contract rather than a convenient dump. Structural schema checks alone cannot prove arity, representation, control-flow, trace-edge, safe-point, symbol, or profile consistency.
+
+## Objective
+
+Publish JSTG v1 as a deterministic abstract model with canonical encoding, independent semantic validation, diagnostics, inspection tools, compatibility rules, and a comprehensive positive/negative fixture corpus.
+
+## Hypotheses or required outcomes
+
+- Normative JSTG v1 document and JSON Schema/bootstrap encoding.
+- Independent validator layers for references, RuntimeReps, calls, cases, control flow, trace descriptors, safe points, FFI/profile declarations, and canonical hashing.
+- Human-readable pretty printer and diff tool.
+- Compatibility/version/required-feature rejection behavior.
+- Adapter conformance against the canonical corpus.
+- Generated model/API in the selected implementation language without coupling to GHC internals.
+
+## Pre-execution reconciliation gate
+
+1. Read `AGENTS.md`, accepted ADRs, architecture/operations/testing documents, this goal, prerequisite completion records, and relevant Git history.
+2. Verify every prerequisite goal is complete in `state/goal-state.json` and its final commit/artifact hashes match its completion record.
+3. Run `make doctor`, `make review-status`, `make resources`, `make check`, and `make ready` from a clean `master` checkout.
+4. Complete the 50-commit review first if due.
+5. Fill in and commit an interface/path/ownership map for existing relevant code before broad changes.
+6. Freeze any oracle inputs, thresholds, seeds, expected outputs, profile/source manifests, and decision criteria that this goal uses.
+7. Mark this goal `active` in a dedicated commit. Do not alter its acceptance criteria after implementation results are visible except through an explicit invalidating revision.
+
+Do not proceed around a failed prerequisite, dirty oracle/profile input, unresolved critical/high finding, broken cleanup path, or resource hard-cap breach.
+
+## Non-goals
+
+- No JVM bytecode generation.
+- No binary encoding until measured.
+- No optimization that changes JSTG semantics.
+- No arbitrary extension fields without version/feature policy.
+
+## Protected surfaces
+
+- JSTG major/minor semantics and canonical projection are governor-owned.
+- Adapter fixtures remain inputs; validator writers cannot change them merely to pass.
+- Trace/safe-point categories follow Goal 0001 ADRs.
+
+The governor must add exact path allow/deny lists to every delegated task. Goal criteria, accepted ADRs, source/profile pins, protected oracle data, and final acceptance remain coordinator-owned unless this goal explicitly creates a separately reviewed change to them.
+
+## Deliverables
+
+- [ ] `docs/spec/JSTG-v1.md` normative specification.
+- [ ] `schemas/jstg-v1.schema.json` and required feature registry.
+- [ ] JSTG model/parser/canonical writer/semantic validator library.
+- [ ] CLI: validate, canonicalize, hash, pretty, diff, feature inventory.
+- [ ] Positive, negative, regression, and cross-adapter fixtures with minimal diagnostics.
+- [ ] Canonical hashing and path/source-map normalization tests.
+- [ ] Compatibility/migration policy and v1 reader fuzz/property tests.
+
+## Implementation sequence
+
+1. Freeze v1 node/representation/feature inventory from Goal 0002 corpus and Goal 0001 decisions.
+2. Write the normative model before coding validators.
+3. Implement structural parsing and canonical serialization with duplicate/unknown handling.
+4. Implement semantic validator layers one at a time with paired positive/negative fixtures.
+5. Implement pretty/diff/hash tools and source-linked diagnostics.
+6. Run the pinned adapter corpus, mutate it systematically, and minimize all failures.
+7. Fuzz bounded parsers/validators and run independent spec review.
+8. Freeze JSTG 1.0 only after acceptance; later changes follow version policy.
+
+At each step, keep the tree buildable, preserve failing reproducers, and commit a coherent milestone before starting a dependent step.
+
+## Multi-agent decomposition
+
+- Writer A: parser/canonical model/structural schema.
+- Writer B: semantic validation layers and negative fixtures, after the governor freezes node interfaces.
+- Reviewer/oracle: read-only spec/validator mismatch and mutation testing.
+- Governor owns version registry and shared model interfaces.
+
+Every delegated run uses a fresh context, isolated worktree/branch, non-overlapping lease, sanitized environment, hard budget, structured task/report schema, and independent governor review. Delegated agents may not merge, push, edit goal criteria, alter protected expected results, or spawn further agents.
+
+## Acceptance criteria
+
+- [ ] Normative spec describes every v1 node, representation, ID, edge, safe-point, feature, and error condition used by the corpus.
+- [ ] Canonical parse→write is byte-stable and idempotent.
+- [ ] All Goal 0002 golden bundles validate without special cases tied to GHC object identities.
+- [ ] At least one minimal negative fixture exists for every semantic validation rule and unknown required feature.
+- [ ] Referential, arity/application, RuntimeRep, case/tag, control-flow, safe-point/live-root, trace-descriptor, and FFI-profile errors are rejected before codegen.
+- [ ] CLI diagnostics include source/module/symbol context without absolute nondeterministic paths.
+- [ ] Parser/validator fuzzing is bounded and has no crash/hang on the committed corpus.
+- [ ] Unknown optional diagnostic fields are handled per policy; unknown required features fail closed.
+- [ ] No binary encoding or hidden secondary semantic model is introduced.
+- [ ] Fresh independent review maps code to every normative rule with no unresolved critical/high gap.
+
+A criterion is not satisfied by source presence or an agent assertion. Record exact executable evidence, artifact hashes, and test IDs. Do not waive a failed criterion merely to continue the roadmap.
+
+## Test and evidence matrix
+
+- [ ] Schema tests.
+- [ ] Semantic positive/negative rule matrix.
+- [ ] Canonical/hash determinism.
+- [ ] Adapter corpus conformance.
+- [ ] Mutation/fuzz/property tests.
+- [ ] Version/feature compatibility tests.
+- [ ] CLI snapshot tests.
+
+For every discovered defect, add a failing-first regression where practical plus adjacent positive and negative/boundary coverage. Run narrow tests, then the full affected historical corpus, then `make check` and `make ready`.
+
+## Resource budget
+
+- Follow `docs/operations/RESOURCE-BUDGETS.md`.
+- Maximum two write agents plus one read-only reviewer; use fewer when paths or heavy builds overlap.
+- One heavy GHC/Nix/tests/native build at a time.
+- One infrastructure retry per delegated slice; fresh context/worktree; retain both attempts.
+- Record peak RSS, disk growth, process count, wall time, model usage when available, and artifact/log sizes.
+- No unbounded fuzzing, stress, descendants, retries, or artifact retention.
+
+## Escalation and stop conditions
+
+- Spec and adapter disagree on information necessary for semantics.
+- Safe-point/trace model is insufficient under Goal 0001 outcomes.
+- Canonical identity cannot be made deterministic.
+- A validator rule depends on JVM lowering choices rather than JSTG semantics.
+
+After two failed implementation/diagnosis attempts on an architecture, JMM/concurrency, FFI, reachability, security, or oracle issue, stop edits and obtain a fresh read-only adversarial review. If the evidence requires a new architectural choice, create or amend an ADR and a remediation goal; leave dependent goals blocked.
+
+## Commit plan
+
+Prefer the following coherent sequence; split only when needed to keep commits buildable and reviewable:
+
+1. Freeze v1 model/spec skeleton.
+2. Add structural schema/model/parser.
+3. Add canonical writer/hash.
+4. Add semantic validators in coherent rule groups.
+5. Add CLI/diff/diagnostics.
+6. Add mutation/fuzz/compatibility corpus.
+7. Freeze JSTG 1.0 and completion record.
+
+Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. Do not push.
+
+## Completion record
+
+- **Outcome:** pending
+- **Prerequisite commits/artifacts verified:** pending
+- **Initial active-goal commit:** pending
+- **Final commit:** pending
+- **Commits:** pending
+- **Interfaces and protected paths reconciled:** pending
+- **Delegated runs, branches, budgets, and integration verdicts:** pending
+- **Independent reviewer and findings:** pending
+- **Exact commands and results:** pending
+- **Positive/negative/regression/differential/stress tests:** pending
+- **Oracle/profile/source/artifact hashes:** pending
+- **CPU/RSS/disk/process/model/log use:** pending
+- **Infrastructure retries/incidents:** pending
+- **Defects and permanent regressions:** pending
+- **Architecture/security/licensing decisions:** pending
+- **Target-defined/unsupported behavior introduced:** pending
+- **Remaining uncertainty:** pending
+- **Detached clean-checkout result:** pending
+- **Next permitted goal or remediation:** pending

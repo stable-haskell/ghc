@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/ghc-jvm/goal-state-v1.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "canonical_branch",
+    "active_goal",
+    "goals"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "canonical_branch": {
+      "const": "master"
+    },
+    "active_goal": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9]{4}$"
+    },
+    "goals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "status",
+          "depends_on",
+          "goal_file",
+          "prompt_file",
+          "completion_commit",
+          "artifact_manifest",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9]{4}$"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "blocked",
+              "ready",
+              "active",
+              "complete",
+              "failed-gate"
+            ]
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9]{4}$"
+            }
+          },
+          "goal_file": {
+            "type": "string"
+          },
+          "prompt_file": {
+            "type": "string"
+          },
+          "completion_commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "artifact_manifest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

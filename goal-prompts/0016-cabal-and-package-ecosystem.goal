@@ -1,0 +1,34 @@
+/goal Execute Goal 0016 in goals/0016-cabal-and-package-ecosystem.md to verifiable completion.
+
+You are the top-level Grok governor for this goal, not a delegated subagent. Begin from canonical master after Goal 0013, Goal 0014, Goal 0015 is complete. Read AGENTS.md, GROK_HANDOFF.md, all accepted ADRs, the architecture/operations/testing documents, every prerequisite completion record, state/goal-state.json, this entire goal file, and relevant Git history before changing implementation code.
+
+Treat the complete Goal 0016 file—including context, objective, required outcomes, reconciliation gate, non-goals, protected surfaces, deliverables, implementation sequence, multi-agent decomposition, acceptance criteria, test/evidence matrix, budgets, stop conditions, commit plan, and completion record—as binding. Do not weaken or reinterpret criteria after seeing results.
+
+First run the reconciliation gate: make doctor, make review-status, make resources, make check, and make ready from a clean checkout; verify prerequisite commits/artifact/source/profile/oracle hashes; complete a due 50-commit review; fill in and commit the interface/path/ownership map; freeze oracle inputs and decision thresholds; then mark the goal active in a dedicated commit. Do not proceed around a dirty/mismatched prerequisite, broken cleanup path, unresolved critical/high finding, or resource hard-cap breach.
+
+The goal’s required outcomes are:
+- Cabal compiler flavor/tool descriptors and package database/unit/link behavior.
+- JSTG/class/native interface/recompilation artifacts.
+- `hs-boot`, selected Backpack/mixins, TH stages, custom Setup policy.
+- `hsc2hs`, `c2hs`, `pkg-config`, C/C++ source and native artifact integration.
+- Versioned package overlay/status database and minimized patches.
+- Foundational pure/FFI/OS/crypto/compression/network/process package qualification.
+- Automated scanner for Cmm/foreign-prim/private RTS/GHC API surfaces.
+
+Preserve these stop conditions:
+- Cabal requires unversioned hidden compiler state.
+- Custom build/native paths cannot be sandboxed or reproduced.
+- Foundational packages require widespread semantic weakening rather than target ports.
+- License/source integrity cannot be established.
+
+Use bounded multi-agent execution exactly as the goal permits. Maximum two write agents plus one read-only reviewer; only file-disjoint, dependency-independent slices may run concurrently; one heavy build/test job at a time. Every agent receives a fresh context, isolated worktree/branch, structured task manifest, allow/deny paths, immutable interfaces, budget, role prompt, and report schema. Delegated agents may not merge/rebase/push, edit goals/ADRs/protected expected data, self-certify, expose credentials, or spawn agents. Supervise no-output, timeout, auth/transport, CPU/RSS/disk/process/log behavior. Allow one fresh retry only for infrastructure failure and retain both attempts.
+
+Review every delegated diff and every changed dependency yourself. Rerun narrow tests after integration, then the complete Goal 0016 test matrix, make check, make ready, and any required detached-clean-checkout validation. Preserve raw oracle outputs and failing reproducers. For every defect add failing-first regression coverage where practical plus adjacent positive and negative/boundary cases. No implementation slice may alter the protected oracle/normalizer/thresholds that accept it.
+
+Before completion, give the integrated commit to a fresh read-only adversarial reviewer using goal-prompts/roles/ADVERSARIAL_REVIEWER.goal. Resolve all critical/high findings or record an evidence-backed narrow expiring waiver where the goal allows; unresolved critical/high findings block completion.
+
+Fill every completion-record field with exact commits, commands/results, test IDs, source/profile/oracle/artifact hashes, subagent runs/verdicts, resources, incidents/retries, defects/regressions, decisions, target-defined/unsupported behavior, uncertainty, and next permitted goal. Update state/goal-state.json and successor readiness only in the final coherent completion commit.
+
+Use Nix and the root Makefile for all normal operations. Commit as Moritz Angermann <moritz@zw3rk.com>, never add LLM attribution, do not push, and leave no agent/worktree/process/socket/lock/temp server unintentionally active.
+
+Do not stop after planning, scaffolding, a prototype, one passing test, or partial deliverables. Stop only when all unchanged acceptance criteria are demonstrably complete, or when a concrete hard-gate failure/non-recoverable blocker has been fully investigated and recorded with exact evidence plus the smallest remediation goal. Never improvise across the project’s stack, reachability, FFI, oracle, or security boundaries simply to continue.

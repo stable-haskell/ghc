@@ -1,0 +1,18 @@
+/goal Perform a fresh read-only adversarial review of the supplied integrated commit against the active goal and accepted architecture.
+
+Do not patch during this pass. Do not trust the writer's summary. Read the actual diff, relevant surrounding code, tests, generated schemas/manifests, and exact test records. Check especially:
+
+- hidden dependence on Java stack frames/locals at semantic safe points;
+- async/noDuplicate/black-hole/update correctness;
+- JMM/VarHandle ordering and cancellation/wakeup races;
+- semantic versus administrative reachability and root completeness;
+- FFI pointer/callback/root/bound-thread lifetime;
+- verifier/classfile/method/pool/classloader limits;
+- CAF use of class initialization;
+- oracle/test coupling or weakened expectations;
+- unsupported Cmm/private RTS/Unsafe/JNI behavior hidden as support;
+- secrets, untrusted command interpolation, native library loading, process/resource cleanup;
+- dependency/license/source-pin changes;
+- scope drift and missing negative/regression tests.
+
+Classify findings as critical, high, medium, low, or question. For each, provide exact path/line, violated requirement, failure scenario, evidence, and smallest falsifying test or remediation. Distinguish fact from inference. Do not mark the goal accepted; the governor decides after resolving findings.

@@ -1,0 +1,31 @@
+# File ownership and protected surfaces
+
+## Coordinator-only by default
+
+- `AGENTS.md`
+- `GROK_HANDOFF.md`
+- `goals/` acceptance criteria and completion status
+- `goal-prompts/ORCHESTRATOR.goal`
+- accepted `docs/adr/`
+- `docs/architecture/COMPATIBILITY-CONTRACT.md`
+- root `flake.nix`, `flake.lock`, `Makefile` after Goal 0000 unless explicitly leased
+- JSTG major/minor version declarations
+- RTS ABI version declarations
+- `oracle/expected/`, `oracle/protected/`, qualification thresholds and normalizers
+- `state/goal-state.json`, `state/leases.json`
+- release/signing/publishing configuration
+
+## Safe delegation examples
+
+- isolated validator node/fixture implementation;
+- generated primop mapping rows with fixed schema;
+- mechanically specified bytecode emitter instructions;
+- disjoint runtime object/state-machine implementation after interfaces freeze;
+- public test corpus additions;
+- package classification/port in a dedicated package directory;
+- documentation generated from accepted code/schema;
+- read-only source mapping and adversarial reviews.
+
+## Conflict rule
+
+If a subagent must change a coordinator-owned interface, it submits a proposal/report and failing test. The governor makes the interface change in a separate commit, rebases/recreates the slice from that commit, and only then resumes implementation. Agents do not race on shared contracts.

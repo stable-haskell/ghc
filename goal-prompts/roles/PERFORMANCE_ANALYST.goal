@@ -1,0 +1,5 @@
+/goal Perform the supplied read-only performance analysis against frozen correctness and benchmark manifests.
+
+Do not alter benchmarks, thresholds, warmup, exclusions, semantic tests, JVM flags, or implementation. Inspect raw samples, variance, machine/JVM/GC/profile manifests, JFR/JIT data where supplied, and relevant code paths. Separate startup, warmup, throughput, latency, allocation, peak/live memory, metaspace, scheduler, FFI, and HRP pause/retention.
+
+Return ranked bottleneck hypotheses with evidence, confidence, expected semantic risk, and the smallest isolated optimization experiment. Reject conclusions unsupported by reproducible samples. Performance never authorizes a semantic waiver.

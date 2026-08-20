@@ -1,0 +1,291 @@
+{
+  "schema_version": 1,
+  "canonical_branch": "master",
+  "active_goal": null,
+  "goals": [
+    {
+      "id": "0000",
+      "slug": "repository-foundation-and-pins",
+      "title": "Establish the Reproducible Repository, Source Pins, and Agent Governor",
+      "status": "ready",
+      "depends_on": [],
+      "goal_file": "goals/0000-repository-foundation-and-pins.md",
+      "prompt_file": "goal-prompts/0000-repository-foundation-and-pins.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0001",
+      "slug": "architecture-falsification-spikes",
+      "title": "Falsify the Critical Stack, Reachability, FFI, and Bytecode Assumptions",
+      "status": "blocked",
+      "depends_on": [
+        "0000"
+      ],
+      "goal_file": "goals/0001-architecture-falsification-spikes.md",
+      "prompt_file": "goal-prompts/0001-architecture-falsification-spikes.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0002",
+      "slug": "ghc-to-jstg-adapter",
+      "title": "Implement the Pinned GHC Post-Unarise Adapter and Deterministic JSTG Export",
+      "status": "blocked",
+      "depends_on": [
+        "0001"
+      ],
+      "goal_file": "goals/0002-ghc-to-jstg-adapter.md",
+      "prompt_file": "goal-prompts/0002-ghc-to-jstg-adapter.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0003",
+      "slug": "jstg-v1-specification-and-validator",
+      "title": "Specify, Validate, and Tool JSTG v1",
+      "status": "blocked",
+      "depends_on": [
+        "0001",
+        "0002"
+      ],
+      "goal_file": "goals/0003-jstg-v1-specification-and-validator.md",
+      "prompt_file": "goal-prompts/0003-jstg-v1-specification-and-validator.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0004",
+      "slug": "jvm-bytecode-backend-kernel",
+      "title": "Build the Verifier-Safe JVM Backend Kernel",
+      "status": "blocked",
+      "depends_on": [
+        "0001",
+        "0003"
+      ],
+      "goal_file": "goals/0004-jvm-bytecode-backend-kernel.md",
+      "prompt_file": "goal-prompts/0004-jvm-bytecode-backend-kernel.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0005",
+      "slug": "strict-end-to-end-subset",
+      "title": "Compile a Strict, Prelude-Light Haskell Subset End to End",
+      "status": "blocked",
+      "depends_on": [
+        "0002",
+        "0003",
+        "0004"
+      ],
+      "goal_file": "goals/0005-strict-end-to-end-subset.md",
+      "prompt_file": "goal-prompts/0005-strict-end-to-end-subset.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0006",
+      "slug": "lazy-closures-paps-blackholes-cafs",
+      "title": "Implement Lazy Closures, Sharing, PAPs, Black Holes, and CAFs",
+      "status": "blocked",
+      "depends_on": [
+        "0005"
+      ],
+      "goal_file": "goals/0006-lazy-closures-paps-blackholes-cafs.md",
+      "prompt_file": "goal-prompts/0006-lazy-closures-paps-blackholes-cafs.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0007",
+      "slug": "explicit-stack-and-synchronous-exceptions",
+      "title": "Productionize the Explicit Stack and Synchronous Exception Semantics",
+      "status": "blocked",
+      "depends_on": [
+        "0006"
+      ],
+      "goal_file": "goals/0007-explicit-stack-and-synchronous-exceptions.md",
+      "prompt_file": "goal-prompts/0007-explicit-stack-and-synchronous-exceptions.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0008",
+      "slug": "asynchronous-exceptions-and-stack-observability",
+      "title": "Implement Faithful Asynchronous Exceptions and Stack-Preserving Interruption",
+      "status": "blocked",
+      "depends_on": [
+        "0007"
+      ],
+      "goal_file": "goals/0008-asynchronous-exceptions-and-stack-observability.md",
+      "prompt_file": "goal-prompts/0008-asynchronous-exceptions-and-stack-observability.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0009",
+      "slug": "scheduler-capabilities-mvars-throwto",
+      "title": "Implement Capabilities, Fibers, MVars, Masking, and Synchronous throwTo",
+      "status": "blocked",
+      "depends_on": [
+        "0008"
+      ],
+      "goal_file": "goals/0009-scheduler-capabilities-mvars-throwto.md",
+      "prompt_file": "goal-prompts/0009-scheduler-capabilities-mvars-throwto.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0010",
+      "slug": "stm-sparks-timers-nio-bound-threads",
+      "title": "Implement STM, Sparks, Timers, NIO I/O, and Bound Threads",
+      "status": "blocked",
+      "depends_on": [
+        "0009"
+      ],
+      "goal_file": "goals/0010-stm-sparks-timers-nio-bound-threads.md",
+      "prompt_file": "goal-prompts/0010-stm-sparks-timers-nio-bound-threads.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0011",
+      "slug": "primitive-memory-arrays-atomics-addresses",
+      "title": "Implement Primitive Memory, Arrays, Atomics, Addresses, and Stable Handles",
+      "status": "blocked",
+      "depends_on": [
+        "0010"
+      ],
+      "goal_file": "goals/0011-primitive-memory-arrays-atomics-addresses.md",
+      "prompt_file": "goal-prompts/0011-primitive-memory-arrays-atomics-addresses.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0012",
+      "slug": "semantic-reachability-weak-finalizers-deadlock",
+      "title": "Productionize Semantic Reachability, Weak Pointers, Finalizers, and Deadlock Detection",
+      "status": "blocked",
+      "depends_on": [
+        "0011"
+      ],
+      "goal_file": "goals/0012-semantic-reachability-weak-finalizers-deadlock.md",
+      "prompt_file": "goal-prompts/0012-semantic-reachability-weak-finalizers-deadlock.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0013",
+      "slug": "primop-completeness-and-boot-libraries",
+      "title": "Complete the Selected Primop Surface and Bootstrap GHC Boot Libraries",
+      "status": "blocked",
+      "depends_on": [
+        "0012"
+      ],
+      "goal_file": "goals/0013-primop-completeness-and-boot-libraries.md",
+      "prompt_file": "goal-prompts/0013-primop-completeness-and-boot-libraries.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0014",
+      "slug": "template-haskell-interpreter-ghci",
+      "title": "Implement Template Haskell Worker, Interpreter Services, and GHCi Profile",
+      "status": "blocked",
+      "depends_on": [
+        "0013"
+      ],
+      "goal_file": "goals/0014-template-haskell-interpreter-ghci.md",
+      "prompt_file": "goal-prompts/0014-template-haskell-interpreter-ghci.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0015",
+      "slug": "ffi-and-native-platform-profiles",
+      "title": "Implement Ordinary C FFI and Native Platform Profiles",
+      "status": "blocked",
+      "depends_on": [
+        "0013"
+      ],
+      "goal_file": "goals/0015-ffi-and-native-platform-profiles.md",
+      "prompt_file": "goal-prompts/0015-ffi-and-native-platform-profiles.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0016",
+      "slug": "cabal-and-package-ecosystem",
+      "title": "Integrate Cabal and Qualify a Foundational Package Overlay",
+      "status": "blocked",
+      "depends_on": [
+        "0013",
+        "0014",
+        "0015"
+      ],
+      "goal_file": "goals/0016-cabal-and-package-ecosystem.md",
+      "prompt_file": "goal-prompts/0016-cabal-and-package-ecosystem.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0017",
+      "slug": "conformance-qualification-and-tooling",
+      "title": "Qualify the Named GHC Profile and Publish an Evidence-Backed Support Matrix",
+      "status": "blocked",
+      "depends_on": [
+        "0016"
+      ],
+      "goal_file": "goals/0017-conformance-qualification-and-tooling.md",
+      "prompt_file": "goal-prompts/0017-conformance-qualification-and-tooling.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0018",
+      "slug": "performance-and-jit-optimization",
+      "title": "Optimize the Qualified Runtime Without Weakening Semantics",
+      "status": "blocked",
+      "depends_on": [
+        "0017"
+      ],
+      "goal_file": "goals/0018-performance-and-jit-optimization.md",
+      "prompt_file": "goal-prompts/0018-performance-and-jit-optimization.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    },
+    {
+      "id": "0019",
+      "slug": "release-upstreaming-and-version-adapters",
+      "title": "Produce a Reproducible Release and Prove the Version-Adapter Maintenance Model",
+      "status": "blocked",
+      "depends_on": [
+        "0018"
+      ],
+      "goal_file": "goals/0019-release-upstreaming-and-version-adapters.md",
+      "prompt_file": "goal-prompts/0019-release-upstreaming-and-version-adapters.goal",
+      "completion_commit": null,
+      "artifact_manifest": null,
+      "updated_at": "2026-08-20"
+    }
+  ]
+}

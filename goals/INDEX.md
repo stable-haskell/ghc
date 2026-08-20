@@ -1,0 +1,24 @@
+# Goal index
+
+| Goal | Status | Depends on | Purpose |
+|---|---|---|---|
+| [0000](./0000-repository-foundation-and-pins.md) | ready | — | Establish the Reproducible Repository, Source Pins, and Agent Governor |
+| [0001](./0001-architecture-falsification-spikes.md) | blocked | 0000 | Falsify the Critical Stack, Reachability, FFI, and Bytecode Assumptions |
+| [0002](./0002-ghc-to-jstg-adapter.md) | blocked | 0001 | Implement the Pinned GHC Post-Unarise Adapter and Deterministic JSTG Export |
+| [0003](./0003-jstg-v1-specification-and-validator.md) | blocked | 0001, 0002 | Specify, Validate, and Tool JSTG v1 |
+| [0004](./0004-jvm-bytecode-backend-kernel.md) | blocked | 0001, 0003 | Build the Verifier-Safe JVM Backend Kernel |
+| [0005](./0005-strict-end-to-end-subset.md) | blocked | 0002, 0003, 0004 | Compile a Strict, Prelude-Light Haskell Subset End to End |
+| [0006](./0006-lazy-closures-paps-blackholes-cafs.md) | blocked | 0005 | Implement Lazy Closures, Sharing, PAPs, Black Holes, and CAFs |
+| [0007](./0007-explicit-stack-and-synchronous-exceptions.md) | blocked | 0006 | Productionize the Explicit Stack and Synchronous Exception Semantics |
+| [0008](./0008-asynchronous-exceptions-and-stack-observability.md) | blocked | 0007 | Implement Faithful Asynchronous Exceptions and Stack-Preserving Interruption |
+| [0009](./0009-scheduler-capabilities-mvars-throwto.md) | blocked | 0008 | Implement Capabilities, Fibers, MVars, Masking, and Synchronous throwTo |
+| [0010](./0010-stm-sparks-timers-nio-bound-threads.md) | blocked | 0009 | Implement STM, Sparks, Timers, NIO I/O, and Bound Threads |
+| [0011](./0011-primitive-memory-arrays-atomics-addresses.md) | blocked | 0010 | Implement Primitive Memory, Arrays, Atomics, Addresses, and Stable Handles |
+| [0012](./0012-semantic-reachability-weak-finalizers-deadlock.md) | blocked | 0011 | Productionize Semantic Reachability, Weak Pointers, Finalizers, and Deadlock Detection |
+| [0013](./0013-primop-completeness-and-boot-libraries.md) | blocked | 0012 | Complete the Selected Primop Surface and Bootstrap GHC Boot Libraries |
+| [0014](./0014-template-haskell-interpreter-ghci.md) | blocked | 0013 | Implement Template Haskell Worker, Interpreter Services, and GHCi Profile |
+| [0015](./0015-ffi-and-native-platform-profiles.md) | blocked | 0013 | Implement Ordinary C FFI and Native Platform Profiles |
+| [0016](./0016-cabal-and-package-ecosystem.md) | blocked | 0013, 0014, 0015 | Integrate Cabal and Qualify a Foundational Package Overlay |
+| [0017](./0017-conformance-qualification-and-tooling.md) | blocked | 0016 | Qualify the Named GHC Profile and Publish an Evidence-Backed Support Matrix |
+| [0018](./0018-performance-and-jit-optimization.md) | blocked | 0017 | Optimize the Qualified Runtime Without Weakening Semantics |
+| [0019](./0019-release-upstreaming-and-version-adapters.md) | blocked | 0018 | Produce a Reproducible Release and Prove the Version-Adapter Maintenance Model |

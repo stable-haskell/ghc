@@ -1,0 +1,317 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/ghc-jvm/subagent-report-v1.schema.json",
+  "title": "GHC-JVM bounded subagent report v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "goal_id",
+    "role",
+    "base_commit",
+    "final_commit",
+    "status",
+    "summary",
+    "observations",
+    "hypotheses",
+    "files_changed",
+    "commands",
+    "tests",
+    "artifacts",
+    "resources",
+    "scope_check",
+    "known_defects",
+    "uncertainty",
+    "review_points",
+    "children_active"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "goal_id": {
+      "type": "string",
+      "pattern": "^[0-9]{4}$"
+    },
+    "role": {
+      "type": "string"
+    },
+    "base_commit": {
+      "type": "string"
+    },
+    "final_commit": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "enum": [
+        "completed",
+        "failed",
+        "blocked",
+        "invalid-scope",
+        "infrastructure-failure",
+        "resource-stop"
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 20
+    },
+    "observations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "text"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "fact",
+              "inference",
+              "hypothesis",
+              "decision-needed",
+              "result",
+              "unknown"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "hypotheses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "statement",
+          "falsifier",
+          "outcome"
+        ],
+        "properties": {
+          "statement": {
+            "type": "string"
+          },
+          "falsifier": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "files_changed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "commands": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "argv",
+          "exit_code"
+        ],
+        "properties": {
+          "argv": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "exit_code": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "duration_seconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "stdout_log": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stderr_log": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "tests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "failed",
+              "skipped",
+              "not-run"
+            ]
+          },
+          "evidence": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "resources": {
+      "type": "object",
+      "required": [
+        "wall_seconds",
+        "peak_rss_bytes",
+        "disk_delta_bytes",
+        "max_processes",
+        "log_bytes",
+        "model_tokens"
+      ],
+      "properties": {
+        "wall_seconds": {
+          "type": "number"
+        },
+        "peak_rss_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "disk_delta_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_processes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "log_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "model_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "scope_check": {
+      "type": "object",
+      "required": [
+        "within_allowlist",
+        "denylist_untouched",
+        "credentials_unavailable",
+        "network_compliant"
+      ],
+      "properties": {
+        "within_allowlist": {
+          "type": "boolean"
+        },
+        "denylist_untouched": {
+          "type": "boolean"
+        },
+        "credentials_unavailable": {
+          "type": "boolean"
+        },
+        "network_compliant": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "known_defects": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "uncertainty": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "review_points": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "children_active": {
+      "const": false
+    }
+  }
+}

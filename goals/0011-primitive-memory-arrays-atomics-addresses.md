@@ -1,0 +1,168 @@
+# Goal 0011 — Implement Primitive Memory, Arrays, Atomics, Addresses, and Stable Handles
+
+- **Status:** blocked
+- **Mode:** RTS/primop implementation
+- **Owner:** Moritz Angermann <moritz@zw3rk.com>
+- **Target branch:** master
+- **Depends on:** Goal 0010
+- **Phase:** Phase D — memory substrate
+- **Created:** 2026-08-20
+
+## Context
+
+Modern GHC code relies on primitive arrays, mutable cells, byte arrays, atomics, stable pointers/names, pinned storage, addresses, and precise RuntimeRep mappings. These must have explicit JMM and lifetime contracts before broad primop/base support.
+
+## Objective
+
+Implement object/primitive arrays, MutVar-like cells, byte arrays and views, freeze/shrink semantics, atomic operations, pinned/native storage, native and pure address profiles, stable pointers, provisional stable names, and a generated memory-order/lifetime table.
+
+## Hypotheses or required outcomes
+
+- Array/MutableArray/SmallArray/ByteArray wrappers and identity rules.
+- Primitive/endian/aligned/unaligned access and atomics.
+- Unsafe freeze and in-place logical shrink behavior.
+- Pinned/native segment storage and one-way storage migration on address exposure where selected.
+- Native `Addr#` and pure abstract address profile separation.
+- Stable pointer table and stable-name identity table prepared for HRP integration.
+- Field/operation memory-order and lifetime matrix.
+
+## Pre-execution reconciliation gate
+
+1. Read `AGENTS.md`, accepted ADRs, architecture/operations/testing documents, this goal, prerequisite completion records, and relevant Git history.
+2. Verify every prerequisite goal is complete in `state/goal-state.json` and its final commit/artifact hashes match its completion record.
+3. Run `make doctor`, `make review-status`, `make resources`, `make check`, and `make ready` from a clean `master` checkout.
+4. Complete the 50-commit review first if due.
+5. Fill in and commit an interface/path/ownership map for existing relevant code before broad changes.
+6. Freeze any oracle inputs, thresholds, seeds, expected outputs, profile/source manifests, and decision criteria that this goal uses.
+7. Mark this goal `active` in a dedicated commit. Do not alter its acceptance criteria after implementation results are visible except through an explicit invalidating revision.
+
+Do not proceed around a failed prerequisite, dirty oracle/profile input, unresolved critical/high finding, broken cleanup path, or resource hard-cap breach.
+
+## Non-goals
+
+- No final Weak#/HRP/finalizer semantics; Goal 0012.
+- No broad primop completeness; Goal 0013.
+- No vector optimization.
+- No silent machine-address emulation in the native profile.
+
+## Protected surfaces
+
+- Machine/profile definitions.
+- Memory-order table and native ABI oracle.
+- No Unsafe/JNI/private API without ADR.
+- Stable-name equality guarantees cannot be claimed before Goal 0012 lifecycle integration.
+
+The governor must add exact path allow/deny lists to every delegated task. Goal criteria, accepted ADRs, source/profile pins, protected oracle data, and final acceptance remain coordinator-owned unless this goal explicitly creates a separately reviewed change to them.
+
+## Deliverables
+
+- [ ] Primitive/object array and mutable-cell runtime implementation.
+- [ ] Byte-array storage wrapper with logical length/capacity/freeze/pin/native state.
+- [ ] VarHandle-based access/atomic operation layer and JMM litmus suite.
+- [ ] Pinned/native segment allocator/owner scopes and address conversion API.
+- [ ] Pure-profile abstract address implementation/diagnostics.
+- [ ] Stable pointer/name tables with explicit root/administrative classifications.
+- [ ] ABI/endian/alignment/aliasing/lifetime differential and negative corpus.
+- [ ] Machine-readable operation memory-order/lifetime inventory.
+
+## Implementation sequence
+
+1. Generate/freeze required primitive memory operation inventory from pinned GHC.
+2. Implement object/primitive arrays and identity/freeze/shrink semantics.
+3. Implement typed byte-array views and endian/alignment behavior.
+4. Implement atomics with initially conservative documented VarHandle modes; add litmus/stress.
+5. Implement native segment/pinning/storage migration and alias preservation.
+6. Implement profile-specific addresses and fail-closed cross-profile operations.
+7. Implement stable pointer/name skeletons and root classifications.
+8. Run native ABI/JMM/lifetime review and preserve all regressions.
+
+At each step, keep the tree buildable, preserve failing reproducers, and commit a coherent milestone before starting a dependent step.
+
+## Multi-agent decomposition
+
+- Writer A: arrays/byte arrays/freeze/shrink/access.
+- Writer B: atomics/native segments/addresses/stable handles after interfaces freeze.
+- Reviewer/oracle: read-only JMM, aliasing, endian, native lifetime, and profile audit.
+- Governor owns operation inventory and memory-order/lifetime contracts.
+
+Every delegated run uses a fresh context, isolated worktree/branch, non-overlapping lease, sanitized environment, hard budget, structured task/report schema, and independent governor review. Delegated agents may not merge, push, edit goal criteria, alter protected expected results, or spawn further agents.
+
+## Acceptance criteria
+
+- [ ] Array/byte-array identity, clone/copy/freeze/shrink behavior matches the selected cases and never relies on changing Java array length.
+- [ ] All supported aligned/unaligned/endian accesses and bounds failures have positive/negative tests.
+- [ ] Atomic operations pass operation-specific functional and JMM stress/litmus tests.
+- [ ] Pinned/native addresses remain valid for their declared owner scope; aliases observe storage migration consistently.
+- [ ] Use-after-close, wrong-profile, misalignment, overflow, and invalid conversion fail safely and deterministically.
+- [ ] Stable pointers maintain strong registered roots and reject stale/freed handles.
+- [ ] Stable names satisfy same-object equality tests and defer semantic-death cleanup to Goal 0012 explicitly.
+- [ ] Every mutable operation has a documented VarHandle mode/happens-before rationale and test ID.
+- [ ] No unresolved critical/high JMM, aliasing, native lifetime, stable-handle, or profile finding.
+
+A criterion is not satisfied by source presence or an agent assertion. Record exact executable evidence, artifact hashes, and test IDs. Do not waive a failed criterion merely to continue the roadmap.
+
+## Test and evidence matrix
+
+- [ ] Array/bytearray positive/negative/differential matrix.
+- [ ] Freeze/shrink/alias identity.
+- [ ] Endian/alignment/bounds.
+- [ ] Atomic functional + jcstress/litmus.
+- [ ] Pinned migration/address lifetime negatives.
+- [ ] Stable pointer/name lifecycle skeleton.
+- [ ] Cross-profile rejection.
+
+For every discovered defect, add a failing-first regression where practical plus adjacent positive and negative/boundary coverage. Run narrow tests, then the full affected historical corpus, then `make check` and `make ready`.
+
+## Resource budget
+
+- Follow `docs/operations/RESOURCE-BUDGETS.md`.
+- Maximum two write agents plus one read-only reviewer; use fewer when paths or heavy builds overlap.
+- One heavy GHC/Nix/tests/native build at a time.
+- One infrastructure retry per delegated slice; fresh context/worktree; retain both attempts.
+- Record peak RSS, disk growth, process count, wall time, model usage when available, and artifact/log sizes.
+- No unbounded fuzzing, stress, descendants, retries, or artifact retention.
+
+## Escalation and stop conditions
+
+- Required operation cannot be expressed without private unsafe JVM APIs.
+- Storage migration breaks alias/identity semantics.
+- Memory ordering remains unprovable after review.
+- Native address lifetime cannot be tied to explicit owners.
+
+After two failed implementation/diagnosis attempts on an architecture, JMM/concurrency, FFI, reachability, security, or oracle issue, stop edits and obtain a fresh read-only adversarial review. If the evidence requires a new architectural choice, create or amend an ADR and a remediation goal; leave dependent goals blocked.
+
+## Commit plan
+
+Prefer the following coherent sequence; split only when needed to keep commits buildable and reviewable:
+
+1. Freeze memory operation/profile inventory.
+2. Add arrays/mutable cells.
+3. Add byte arrays/views/freeze/shrink.
+4. Add atomics/memory-order tests.
+5. Add native segments/pinning/migration.
+6. Add addresses/stable handles.
+7. Review fixes and completion.
+
+Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. Do not push.
+
+## Completion record
+
+- **Outcome:** pending
+- **Prerequisite commits/artifacts verified:** pending
+- **Initial active-goal commit:** pending
+- **Final commit:** pending
+- **Commits:** pending
+- **Interfaces and protected paths reconciled:** pending
+- **Delegated runs, branches, budgets, and integration verdicts:** pending
+- **Independent reviewer and findings:** pending
+- **Exact commands and results:** pending
+- **Positive/negative/regression/differential/stress tests:** pending
+- **Oracle/profile/source/artifact hashes:** pending
+- **CPU/RSS/disk/process/model/log use:** pending
+- **Infrastructure retries/incidents:** pending
+- **Defects and permanent regressions:** pending
+- **Architecture/security/licensing decisions:** pending
+- **Target-defined/unsupported behavior introduced:** pending
+- **Remaining uncertainty:** pending
+- **Detached clean-checkout result:** pending
+- **Next permitted goal or remediation:** pending

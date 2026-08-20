@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+errors = []
+
+required = [
+    "README.md", "GROK_HANDOFF.md", "AGENTS.md", "LICENSE", "Makefile",
+    "docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md",
+    "docs/architecture/INVARIANTS.md", "docs/architecture/COMPATIBILITY-CONTRACT.md",
+    "docs/operations/MULTI-AGENT-ORCHESTRATION.md",
+    "docs/testing/CONFORMANCE-PLAN.md", "goals/TEMPLATE.md", "goals/INDEX.md",
+    "goal-prompts/ORCHESTRATOR.goal", "state/goal-state.json",
+    "schemas/subagent-task.schema.json", "schemas/subagent-report.schema.json",
+    "inputs/01-source-cross-review.md", "MANIFEST.json", "SHA256SUMS"
+]
+for rel in required:
+    if not (ROOT / rel).is_file():
+        errors.append(f"missing required file: {rel}")
+
+# Parse all JSON.
+for path in ROOT.rglob("*.json"):
+    try:
+        json.loads(path.read_text(encoding="utf-8"))
+    except Exception as e:
+        errors.append(f"invalid JSON {path.relative_to(ROOT)}: {e}")
+
+state_path = ROOT / "state/goal-state.json"
+if state_path.exists():
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    goals = state.get("goals", [])
+    ids = [g.get("id") for g in goals]
+    if len(ids) != len(set(ids)):
+        errors.append("duplicate goal IDs")
+    if ids != sorted(ids):
+        errors.append("goal IDs are not sorted")
+    by_id = {g["id"]: g for g in goals}
+    expected_ids = [f"{i:04d}" for i in range(20)]
+    if ids != expected_ids:
+        errors.append(f"expected goals 0000-0019, got {ids}")
+    active = [g for g in goals if g.get("status") == "active"]
+    if len(active) > 1:
+        errors.append("more than one active goal")
+    for g in goals:
+        for dep in g.get("depends_on", []):
+            if dep not in by_id:
+                errors.append(f"goal {g['id']} has unknown dependency {dep}")
+        for key in ("goal_file", "prompt_file"):
+            rel = g.get(key)
+            if not rel or not (ROOT / rel).is_file():
+                errors.append(f"goal {g['id']} missing {key}: {rel}")
+    # DAG cycle check.
+    visiting, visited = set(), set()
+    def visit(gid):
+        if gid in visiting:
+            errors.append(f"goal dependency cycle at {gid}")
+            return
+        if gid in visited:
+            return
+        visiting.add(gid)
+        for d in by_id[gid].get("depends_on", []):
+            visit(d)
+        visiting.remove(gid)
+        visited.add(gid)
+    for gid in ids:
+        visit(gid)
+
+# Required goal headings and prompt alignment.
+headings = [
+    "## Context", "## Objective", "## Pre-execution reconciliation gate",
+    "## Non-goals", "## Protected surfaces", "## Deliverables",
+    "## Implementation sequence", "## Multi-agent decomposition",
+    "## Acceptance criteria", "## Test and evidence matrix",
+    "## Resource budget", "## Escalation and stop conditions",
+    "## Commit plan", "## Completion record"
+]
+for path in sorted((ROOT / "goals").glob("[0-9][0-9][0-9][0-9]-*.md")):
+    text = path.read_text(encoding="utf-8")
+    for h in headings:
+        if h not in text:
+            errors.append(f"{path.relative_to(ROOT)} missing heading {h}")
+    gid = path.name[:4]
+    if not text.startswith(f"# Goal {gid}"):
+        errors.append(f"{path.relative_to(ROOT)} title ID mismatch")
+
+# Validate local Markdown links.
+link_re = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+for path in ROOT.rglob("*.md"):
+    text = path.read_text(encoding="utf-8")
+    for raw in link_re.findall(text):
+        target = raw.strip().split()[0]
+        if target.startswith(("http://", "https://", "mailto:", "#")):
+            continue
+        target = target.split("#", 1)[0]
+        if not target:
+            continue
+        resolved = (path.parent / target).resolve()
+        try:
+            resolved.relative_to(ROOT.resolve())
+        except ValueError:
+            errors.append(f"link escapes root in {path.relative_to(ROOT)}: {raw}")
+            continue
+        if not resolved.exists():
+            errors.append(f"broken local link in {path.relative_to(ROOT)}: {raw}")
+
+# Manifest/hash validation.
+def sha256(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+manifest_path = ROOT / "MANIFEST.json"
+if manifest_path.exists():
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    entries = {x["path"]: x for x in manifest.get("files", [])}
+    actual_paths = []
+    for path in sorted(ROOT.rglob("*")):
+        if not path.is_file() or ".git" in path.parts:
+            continue
+        rel = path.relative_to(ROOT).as_posix()
+        if rel in {"MANIFEST.json", "SHA256SUMS"} or rel.endswith(".zip"):
+            continue
+        actual_paths.append(rel)
+        e = entries.get(rel)
+        if e is None:
+            errors.append(f"manifest missing file {rel}")
+        else:
+            if e.get("bytes") != path.stat().st_size:
+                errors.append(f"manifest size mismatch {rel}")
+            if e.get("sha256") != sha256(path):
+                errors.append(f"manifest hash mismatch {rel}")
+    extra = sorted(set(entries) - set(actual_paths))
+    for rel in extra:
+        errors.append(f"manifest contains absent file {rel}")
+    if manifest.get("file_count") != len(actual_paths):
+        errors.append("manifest file_count mismatch")
+
+# Source preservation marker.
+source = ROOT / "inputs/01-source-cross-review.md"
+if source.exists():
+    text = source.read_text(encoding="utf-8")
+    if "Post-unarise STG is the right seam" not in text or "The evaluation stack" not in text:
+        errors.append("preserved source review appears incomplete or changed unexpectedly")
+
+if errors:
+    print("handoff validation FAILED", file=sys.stderr)
+    for e in errors:
+        print(f"- {e}", file=sys.stderr)
+    raise SystemExit(1)
+print("handoff validation passed")
+print(f"goals: {len(json.loads(state_path.read_text())['goals']) if state_path.exists() else 0}")
+print(f"files: {sum(1 for p in ROOT.rglob('*') if p.is_file())}")

@@ -1,0 +1,169 @@
+# Goal 0017 — Qualify the Named GHC Profile and Publish an Evidence-Backed Support Matrix
+
+- **Status:** blocked
+- **Mode:** qualification and hard gate
+- **Owner:** Moritz Angermann <moritz@zw3rk.com>
+- **Target branch:** master
+- **Depends on:** Goal 0016
+- **Phase:** Phase F — release qualification
+- **Created:** 2026-08-20
+
+## Context
+
+Feature implementation is not a release claim. The project needs a frozen, classified GHC testsuite/package/program corpus, protected normalizers and thresholds, multi-GC/platform runtime runs, and a generated claim matrix that distinguishes specified, target-defined, implementation-dependent, and unsupported behavior.
+
+## Objective
+
+Run a reproducible, independently reviewed conformance campaign for the named profile, close discovered defects, and generate the authoritative support/known-limit matrix and tooling diagnostics.
+
+## Hypotheses or required outcomes
+
+- GHC testsuite classification and frozen qualification manifest.
+- Protected differential/property/metamorphic/runtime/FFI/package corpus.
+- Multi-GC and available multi-platform profile runs.
+- Heap/stack/scheduler/FFI/JSTG diagnostic tooling qualification.
+- Feature-to-test-to-issue claim matrix.
+- Known deviations and unsupported boundaries with precise diagnostics.
+- Regression closure process and immutable final qualification record.
+
+## Pre-execution reconciliation gate
+
+1. Read `AGENTS.md`, accepted ADRs, architecture/operations/testing documents, this goal, prerequisite completion records, and relevant Git history.
+2. Verify every prerequisite goal is complete in `state/goal-state.json` and its final commit/artifact hashes match its completion record.
+3. Run `make doctor`, `make review-status`, `make resources`, `make check`, and `make ready` from a clean `master` checkout.
+4. Complete the 50-commit review first if due.
+5. Fill in and commit an interface/path/ownership map for existing relevant code before broad changes.
+6. Freeze any oracle inputs, thresholds, seeds, expected outputs, profile/source manifests, and decision criteria that this goal uses.
+7. Mark this goal `active` in a dedicated commit. Do not alter its acceptance criteria after implementation results are visible except through an explicit invalidating revision.
+
+Do not proceed around a failed prerequisite, dirty oracle/profile input, unresolved critical/high finding, broken cleanup path, or resource hard-cap breach.
+
+## Non-goals
+
+- No performance tuning to make conformance numbers look better; Goal 0018.
+- No changing exclusions/thresholds after results.
+- No raw pass percentage without classified denominator.
+- No release publication yet.
+
+## Protected surfaces
+
+- Qualification manifest/order/seeds/thresholds/expected data/normalizers.
+- Support classification and release claim matrix.
+- Implementation agents cannot edit protected corpus while fixing a discovered defect.
+
+The governor must add exact path allow/deny lists to every delegated task. Goal criteria, accepted ADRs, source/profile pins, protected oracle data, and final acceptance remain coordinator-owned unless this goal explicitly creates a separately reviewed change to them.
+
+## Deliverables
+
+- [ ] Classified GHC testsuite manifest tied to exact source revision.
+- [ ] Frozen qualification run manifest and protected corpus.
+- [ ] Automated differential/normalized runner and result database.
+- [ ] Multi-GC/JVM/profile/platform matrix available to infrastructure.
+- [ ] Diagnostics/tooling tests for failures, stacks, scheduler, HRP, FFI, verifier, and reproduction bundles.
+- [ ] Generated support/known-limit matrix and public report source.
+- [ ] Every qualification failure triaged with regression or explicit classification.
+- [ ] Independent final conformance review.
+
+## Implementation sequence
+
+1. Classify tests/features before running the final campaign; freeze denominator, exclusions, seeds, order, and thresholds.
+2. Run preflight on a clean commit and validate oracle/normalizers independently.
+3. Execute qualification in resource-bounded shards without changing inputs.
+4. Triage failures; fix each on separate implementation branch with public failing regression while protected corpus remains unchanged.
+5. Re-run affected shard then full historical corpus.
+6. Run available GC/JVM/platform/FFI/package variants.
+7. Generate support matrix and known limits from machine data.
+8. Run detached final campaign and independent review; freeze artifacts/hashes.
+
+At each step, keep the tree buildable, preserve failing reproducers, and commit a coherent milestone before starting a dependent step.
+
+## Multi-agent decomposition
+
+- Read-only oracle/classification agent before freeze.
+- Implementation agents only for individual discovered regressions, each isolated from protected expected data.
+- Read-only final reviewer with full result database and source claims.
+- Governor owns thresholds, classification, protected corpus, adoption, and final report.
+
+Every delegated run uses a fresh context, isolated worktree/branch, non-overlapping lease, sanitized environment, hard budget, structured task/report schema, and independent governor review. Delegated agents may not merge, push, edit goal criteria, alter protected expected results, or spawn further agents.
+
+## Acceptance criteria
+
+- [ ] Testsuite/package/program denominator and exclusions are classified before final outcomes and never altered afterward except through an invalidated/restarted campaign.
+- [ ] Every supported feature in the claim matrix has passing executable evidence; every target-defined/unsupported item has rationale and diagnostic tests.
+- [ ] No protected normalizer/test/expected result is modified by the implementation branch it evaluates.
+- [ ] All discovered specified-behavior defects have minimized regressions and pass the full historical corpus after fix.
+- [ ] JSTG/verifier/laziness/stack/async/scheduler/STM/reachability/memory/TH/FFI/Cabal/package suites remain green together.
+- [ ] Available selected JVM GC and platform profiles complete without unclassified semantic divergence.
+- [ ] Diagnostic/reproduction bundles are deterministic, sufficient, and secret-free.
+- [ ] No evaluator false acceptance or hidden threshold change occurs.
+- [ ] Independent final review finds no unresolved critical/high conformance, oracle, classification, or claim issue.
+- [ ] Goal 0018 becomes ready only on the frozen qualified baseline commit.
+
+A criterion is not satisfied by source presence or an agent assertion. Record exact executable evidence, artifact hashes, and test IDs. Do not waive a failed criterion merely to continue the roadmap.
+
+## Test and evidence matrix
+
+- [ ] Frozen classified GHC testsuite shards.
+- [ ] Full project differential/protected corpus.
+- [ ] Package matrix.
+- [ ] Multi-GC/platform/FFI variants.
+- [ ] Diagnostics/reproduction bundle tests.
+- [ ] Oracle/normalizer mutation negatives.
+- [ ] Detached full campaign.
+
+For every discovered defect, add a failing-first regression where practical plus adjacent positive and negative/boundary coverage. Run narrow tests, then the full affected historical corpus, then `make check` and `make ready`.
+
+## Resource budget
+
+- Follow `docs/operations/RESOURCE-BUDGETS.md`.
+- Maximum two write agents plus one read-only reviewer; use fewer when paths or heavy builds overlap.
+- One heavy GHC/Nix/tests/native build at a time.
+- One infrastructure retry per delegated slice; fresh context/worktree; retain both attempts.
+- Record peak RSS, disk growth, process count, wall time, model usage when available, and artifact/log sizes.
+- No unbounded fuzzing, stress, descendants, retries, or artifact retention.
+
+## Escalation and stop conditions
+
+- Qualification inputs cannot be frozen/reproduced.
+- A specified feature has unresolved semantic failures.
+- Oracle independence is compromised.
+- Claim matrix cannot be generated directly from evidence.
+- A target platform is unavailable: leave it unclaimed rather than blocking other explicitly scoped profiles.
+
+After two failed implementation/diagnosis attempts on an architecture, JMM/concurrency, FFI, reachability, security, or oracle issue, stop edits and obtain a fresh read-only adversarial review. If the evidence requires a new architectural choice, create or amend an ADR and a remediation goal; leave dependent goals blocked.
+
+## Commit plan
+
+Prefer the following coherent sequence; split only when needed to keep commits buildable and reviewable:
+
+1. Freeze classification/qualification manifest.
+2. Add campaign runner/result database.
+3. Run preflight and freeze baseline.
+4. Regression commits per discovered defect.
+5. Complete multi-profile campaign.
+6. Generate support/known-limit matrix.
+7. Independent review and final frozen qualification record.
+
+Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. Do not push.
+
+## Completion record
+
+- **Outcome:** pending
+- **Prerequisite commits/artifacts verified:** pending
+- **Initial active-goal commit:** pending
+- **Final commit:** pending
+- **Commits:** pending
+- **Interfaces and protected paths reconciled:** pending
+- **Delegated runs, branches, budgets, and integration verdicts:** pending
+- **Independent reviewer and findings:** pending
+- **Exact commands and results:** pending
+- **Positive/negative/regression/differential/stress tests:** pending
+- **Oracle/profile/source/artifact hashes:** pending
+- **CPU/RSS/disk/process/model/log use:** pending
+- **Infrastructure retries/incidents:** pending
+- **Defects and permanent regressions:** pending
+- **Architecture/security/licensing decisions:** pending
+- **Target-defined/unsupported behavior introduced:** pending
+- **Remaining uncertainty:** pending
+- **Detached clean-checkout result:** pending
+- **Next permitted goal or remediation:** pending

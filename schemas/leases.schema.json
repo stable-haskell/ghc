@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/ghc-jvm/leases-v1.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "leases"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "leases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "goal_id",
+          "branch",
+          "worktree",
+          "allow_paths",
+          "deny_paths",
+          "started_at",
+          "expires_at",
+          "status"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "goal_id": {
+            "type": "string",
+            "pattern": "^[0-9]{4}$"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "worktree": {
+            "type": "string"
+          },
+          "allow_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "deny_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "completed",
+              "rejected",
+              "expired"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

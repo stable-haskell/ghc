@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/ghc-jvm/subagent-task-v1.schema.json",
+  "title": "GHC-JVM bounded subagent task v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "goal_id",
+    "role",
+    "base_commit",
+    "branch",
+    "worktree",
+    "objective",
+    "required_reading",
+    "allow_paths",
+    "deny_paths",
+    "immutable_interfaces",
+    "non_goals",
+    "acceptance_criteria",
+    "required_tests",
+    "resource_budget",
+    "network_policy",
+    "stop_conditions",
+    "report_path"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+$"
+    },
+    "goal_id": {
+      "type": "string",
+      "pattern": "^[0-9]{4}$"
+    },
+    "role": {
+      "enum": [
+        "bounded-implementer",
+        "oracle-test-author",
+        "read-only-researcher",
+        "adversarial-reviewer",
+        "performance-analyst"
+      ]
+    },
+    "base_commit": {
+      "type": "string",
+      "minLength": 7
+    },
+    "branch": {
+      "type": "string",
+      "pattern": "^agent/grok/"
+    },
+    "worktree": {
+      "type": "string",
+      "minLength": 1
+    },
+    "objective": {
+      "type": "string",
+      "minLength": 20
+    },
+    "required_reading": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "allow_paths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "deny_paths": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "immutable_interfaces": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "non_goals": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      }
+    },
+    "acceptance_criteria": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      }
+    },
+    "required_tests": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      }
+    },
+    "resource_budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "wall_seconds",
+        "no_output_seconds",
+        "max_processes",
+        "max_log_bytes",
+        "max_worktree_bytes",
+        "retry_count"
+      ],
+      "properties": {
+        "wall_seconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 14400
+        },
+        "no_output_seconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 1200
+        },
+        "max_processes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24
+        },
+        "max_log_bytes": {
+          "type": "integer",
+          "minimum": 1048576,
+          "maximum": 2147483648
+        },
+        "max_worktree_bytes": {
+          "type": "integer",
+          "minimum": 1048576
+        },
+        "max_model_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 400000
+        },
+        "retry_count": {
+          "const": 1
+        }
+      }
+    },
+    "network_policy": {
+      "enum": [
+        "disabled",
+        "declared-fetch-only",
+        "read-only-research-only"
+      ]
+    },
+    "environment_deny_patterns": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "stop_conditions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      }
+    },
+    "expected_commits": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10,
+      "default": 1
+    },
+    "report_path": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}
