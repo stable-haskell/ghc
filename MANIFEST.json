@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 339,
+  "file_count": 343,
   "files": [
     {
       "path": ".envrc",
@@ -1273,6 +1273,26 @@
       "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/reusable-release.yml",
       "bytes": 33274,
       "sha256": "6c94394cd8892662dd1b6969a133065128f258118987cd1f9a3d91e44608a1f9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T171200Z-0020-ghc-boot-git-review/README.md",
+      "bytes": 1418,
+      "sha256": "a783a9837caa65cd0ee8b0ce63dd46d0bcc5f4396e92cb604f1c3519139177ac"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T171200Z-0020-ghc-boot-git-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "80f99a367263aba6e7524f68174a2079e2eb65c7204a0f400a57dc94df9500af"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T171200Z-0020-ghc-boot-git-review/report.json",
+      "bytes": 31155,
+      "sha256": "be395f3af2dc68882cbb0c61bac4e0abe9a30329a756178f149937c3649e476a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T171200Z-0020-ghc-boot-git-review/task.json",
+      "bytes": 2250,
+      "sha256": "6c5c1d639223e6bde591322603c2c05e9decd5e4cde4b5f684559fdfef6fffcd"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

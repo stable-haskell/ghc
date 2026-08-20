@@ -1,0 +1,372 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-ghc-boot-git-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "39402fb1b84ab15840270d1080935ae168498496",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "Read-only adversarial review of P-GHCBOOT-GITENV at 39402fb1. Isolation holds: Goal 0020 active, Goal 0001 blocked, oracle/expected/0001 absent, nix/native-ghc.nix identical to parent 874594f. Cabal-6666 on host:ghc-boot-9.14 is requireProgram git in libraries/ghc-boot/Setup.hs, not build-tool-depends. lookupEnv GIT_COMMIT_ID skips git; Setup does not read a GIT_COMMIT_ID file; the only git command is rev-parse HEAD. pkgs.git alone cannot rev-parse unpacked nix ghc-src (no .git). A host tree inside jvm-ghc walks up to the wrong commit. Version.hs quotes \"GIT_COMMIT_ID\" so --info stays a label (F13). VERDICT: MAY implement P-GHCBOOT-GITENV only with the extra constraints in this report. MUST NOT add pkgs.git-only, a git stub, or treat the env as binary identity. Do not mark Goal 0020 complete. Do not unblock Goal 0001.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation: git rev-parse HEAD in this worktree is 39402fb1b84ab15840270d1080935ae168498496 (Record ghc-boot Setup git investigation and P-GHCBOOT-GITENV). Parent 874594f2398b753817ba1cbce25f54327f09a698. git diff 874594f HEAD -- nix/native-ghc.nix flake.nix flake.lock sources/manifest.json is empty. Makefile change in 39402fb is only adding tests.provenance.test_ghc_boot_git_setup to the native-ghc-recipe unittest list. Goal 0020 is active. Goal 0001 is blocked. oracle/expected/0001 is absent (oracle/expected contains only smoke.json). artifacts/native-ghc/manifest.json is absent. Proposal is not executed (measurements.proposal_executed false; native-ghc.nix still has no GIT_COMMIT_ID and no pkgs.git). children_active false. nix build .#native-ghc was not run.",
+      "evidence": [
+        "git rev-parse HEAD",
+        "git diff --exit-code 874594f HEAD -- nix/native-ghc.nix",
+        "state/goal-state.json:3 active_goal 0020; :21-25 Goal 0001 blocked; :291-304 Goal 0020 active",
+        "goals/INDEX.md Goal 0020 active / Goal 0001 blocked",
+        "oracle/expected/smoke.json only"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "VERDICT: MAY implement P-GHCBOOT-GITENV only with the extra constraints stated in observations F20-GITENV-DRIFT / F20-5-MECH / review_points. MUST NOT implement pkgs.git as the only change, a fake git stub, a GIT_COMMIT_ID file as a Setup substitute, unconstrained handwritten GIT_COMMIT_ID that can disagree with flake.lock/sources/manifest.json, or identity-by --info/GIT_COMMIT_ID label. Do not mark Goal 0020 complete. Do not unblock Goal 0001. Do not write oracle/expected/0001/. Do not waive F13, F20-INDEX-NULL, or empty 01-index.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/proposal.md",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:32-33,76,147 Setting GIT_COMMIT_ID alone is not proof",
+        "oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/README.md:67-69"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT: Cabal-6666 is requireProgram git in Custom Setup.hs, not build-tool-depends: git:git. libraries/ghc-boot/ghc-boot.cabal.in:27 build-type Custom; :30-31 custom-setup setup-depends base/Cabal/Cabal-syntax/directory/filepath; no build-tool-depends; no git:git. Setup.hs:47-51 lookupEnv then requireProgram verbosity (simpleProgram \"git\") defaultProgramDb; :51 getProgramOutput git [\"rev-parse\",\"HEAD\"]. 16:46 log: Failed to configure host:ghc-boot-9.14; Error [Cabal-6666] The program 'git' is required but it could not be found; follow-on Cabal-7125; Makefile:601 stage1. Evidence copies SHA-256-match the pinned store tree /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source.",
+      "evidence": [
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-boot/Setup.hs:47-51",
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/Setup.hs:47-51",
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/ghc-boot.cabal.in:27-31",
+        "oracle/0001/evidence/2026-08-20T164636Z-0020-native-ghc-stage1-git-missing/nix-build.log:1023-1037 sha256 e53412c58219b607a5ce45b3a1228b9aa60273f96ba3ee4c450298d104c374f8"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 FACT: Setup runs no git command besides rev-parse HEAD (single getProgramOutput; requireProgram may probe the executable on PATH). Working directory is the process cwd (cabal package / builder source). Git discovery walks parents until a .git or a filesystem boundary. Case 4: real git from host ghc-boot produced from-git:874594f2398b753817ba1cbce25f54327f09a698 (jvm-ghc parent of this investigation), toplevel /Users/angerman/Projects/zw3rk/jvm-ghc, pin 2c2ebfa8 absent. That proves a host tree inside jvm-ghc would embed the WRONG commit. Case 3: real git on unpacked nix ghc-src failed fatal: not a git repository (or any parent up to mount point /). 16:46 builder cwd analogue is /nix/var/nix/builds/nix-47346-4156729465/source, not inside jvm-ghc. Case 4 does not prove a standard Nix tmp/build dir walks into jvm-ghc; it does prove walk-up is unsafe when cwd is inside another git tree or isolation is wrong.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/Setup.hs:47-51",
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/experiment/case4.out",
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/experiment/case3.err",
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/measurements.json:68-74",
+        "oracle/0001/evidence/2026-08-20T164636Z-0020-native-ghc-stage1-git-missing/nix-build.log:1027-1028"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT: GIT_COMMIT_ID env skips git as written. Setup.hs:47-48 lookupEnv \"GIT_COMMIT_ID\" >>= Just str -> return str; only Nothing takes requireProgram. Case 2: empty PATH, env=pin, stdout from-env:2c2ebfa8a18a017f023d3681efc98e6731281abd, case2.err empty, exit 0. Setup does not read a GIT_COMMIT_ID file: no readFile; store has no GIT_COMMIT_ID at source root or libraries/ghc-boot. The GIT_COMMIT_ID file is what unused m4/fp_setup_project_version.m4:48-49 (cat GIT_COMMIT_ID) and hadrian/src/Rules/SourceDist.hs:30 write. configure.ac does not call FP_SETUP_PROJECT_VERSION. Proposal is not incomplete on the file for this Makefile path.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/Setup.hs:47-51",
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/experiment/case2.out",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/m4/fp_setup_project_version.m4:40-53",
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/configure.ac"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-GITENV-EMPTY][medium] lookupEnv treats a set empty string as Just \"\" and therefore skips git and passes -D GIT_COMMIT_ID= with an empty value. Implementation must export the full 40-char lowercase hex of the flake-locked ghc-src rev; never export empty, GIT_COMMIT_ID, 40 zeros, jvm-ghc HEAD, or this repo's github.sha.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/Setup.hs:47-48 Just str -> return str",
+        "GHC System.Environment.lookupEnv: Nothing iff unset"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 FACT: pkgs.git alone is not sufficient in the Nix unpack. ghc-src store has_dot_git false. Case 3: real git rev-parse HEAD in that tree fails not a git repository. Proposal option 1 correctly rejected as a standalone bind. native-ghc.nix currently contains neither pkgs.git nor GIT_COMMIT_ID. The only other Setup.hs git use in pinned ghc-src is this ghc-boot file.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/experiment/case3.err",
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/measurements.json:13 has_dot_git false; :84 pkgs_git_alone_does_not_unblock_nix_src",
+        "nix/native-ghc.nix no pkgs.git",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-boot/Setup.hs only requireProgram git hit"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q5 FACT: Version.hs quoted literal prevents CPP expansion. libraries/ghc-boot/GHC/Version.hs:16 cProjectGitCommitId = \"GIT_COMMIT_ID\". CPP does not expand macros inside that string. :4-5 #ifndef GIT_COMMIT_ID / #define GIT_COMMIT_ID 000… is unused for that assignment. Only Version.hs in the pin defines cProjectGitCommitId. Setup.hs:54 still appends ghc arg \"-D GIT_COMMIT_ID=\" ++ gitCommitId (space after -D). F13 host binary --info Project Git commit id is GIT_COMMIT_ID and strings does not contain 2c2ebfa8. Proposal correctly states this skip does not make ghc --info a cryptographic bind and forbids identity by that label. It does not wrongly treat the env as binary identity.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/Version.hs:4-6,15-16",
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/proposal.md:26-30,45",
+        "oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/README.md:35-42,67-69",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:76,147"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-GITENV-DSPACE][low] Setup.hs:54 passes a single argv \"-D GIT_COMMIT_ID=<value>\" with a space after -D. Combined with Version.hs quotes, --info will still be the placeholder after P-GHCBOOT-GITENV. Do not patch Version.hs to stringify the macro to make --info look bound. Success of the next write is absence of Cabal-6666 on host:ghc-boot-9.14, not --info changing.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/Setup.hs:54",
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/Version.hs:16",
+        "oracle/0001/evidence/2026-08-20T114521Z-0020-provenance-review/report.json F20-5 / Version.hs quotes question"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q6 FACT: Fake git stub is correctly rejected. Case 5: from-git:FAKE-NOT-A-COMMIT; proposal Rejected / Fake git stub / Do not add a git wrapper. A later pkgs.git plus wrong isolation can still walk up: case 4 is the host-tree-in-superproject falsifier; Darwin Nix sandbox=false is a recorded residual (R50-SANDBOX). Standard Nix builder path /nix/var/nix/builds/… is not inside jvm-ghc, so pkgs.git there would still hit case 3 (no .git) rather than case 4. Constraint: do not add pkgs.git later without proving the builder cwd has no discoverable parent .git and no leaked GIT_DIR/GIT_WORK_TREE.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/experiment/case5.out",
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/proposal.md:41-44,54-55",
+        "oracle/0001/evidence/2026-08-20T152146Z-0020-review-50/report.json R50-SANDBOX"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-GITENV-WALK][medium] Case 3 stderr is mount-point discovery stop using host PATH git /etc/profiles/per-user/angerman/bin/git against the store path, not a sandboxed builder. It still proves unpacked ghc-src has no .git. Do not overclaim that Nix+pkgs.git would embed 874594f; do claim pkgs.git cannot rev-parse this unpack, and walk-up is unsafe if cwd is inside another git tree.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/experiment/case3.err",
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/proposal.md:14-17"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q7 FACT: Using GIT_COMMIT_ID env in Nix is a supported skip, not a CI-job semantic match. ci.yml:48-50 actions/checkout@v4 submodules recursive (full .git); ci.yml does not contain GIT_COMMIT_ID. reusable-release.yml:28 GIT_COMMIT_ID: ${{ github.sha }}. CI job 85750584380 is the checkout+PATH git rev-parse path. Nix github fetcher unpack has no .git. github.sha of the jvm-ghc repo would be the case-4 class of wrong commit; the analogue of release github.sha is flake-locked ghc-src rev 2c2ebfa8a18a017f023d3681efc98e6731281abd. Do not claim CI cache-hit parity for git identity via this env.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/ci.yml:48-50",
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/reusable-release.yml:27-28",
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/README.md:45-51",
+        "oracle/0001/evidence/2026-08-20T115800Z-stable-ghc-ci-gap-map/measurements.json:33-37"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-GITENV-CI][question] Env-in-Nix matches reusable-release.yml's supported skip, not ci.yml. Acceptable as a configure skip if labeled as such. Forbidden: documenting the next write as restoring CI git semantics.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/proposal.md:22-24",
+        "nix/native-ghc.nix:1-3 CI cache-hit path comment"
+      ]
+    },
+    {
+      "kind": "decision-needed",
+      "text": "Q8 DECISION-NEEDED / [FINDING F20-GITENV-DRIFT][high]: exporting the flake-locked rev into the builder is a derivation input if and only if the value is interpolated from the flake input (ghc-src.rev) or Nix-asserted equal to it. A second handwritten string is an unbound label that can silently disagree with flake.lock / sources/manifest.json / src. Proposal.md:49-53 says export the pin (must match lock/manifest) but only 'Prefer interpolating the flake input rev over a second handwritten string.' Prefer is not fail-closed. nix eval --offline of inputs.ghc-src.rev already yields 2c2ebfa8a18a017f023d3681efc98e6731281abd, so interpolation is available. native-ghc.nix:116 already hardcodes ghc_src_rev in installPhase source.json (R50-SRCJSON). Smallest requirement: in buildPhase (or equivalent builder env) export GIT_COMMIT_ID=${ghc-src.rev} (shell-escaped); Nix-assert ghc-src.rev equals the committed pin if any literal remains; tests require flake.lock nodes.ghc-src.locked.rev == sources/manifest.json ghc-src rev == the exported value; never builtins.getEnv from the operator host; never jvm-ghc HEAD. Then the env string is hashed into the drv. src = ghc-src remains the content bind. The env is still not binary identity (F13 / Version.hs quotes).",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/proposal.md:47-53",
+        "flake.nix:7-10 ghc-src github pin",
+        "flake.lock nodes.ghc-src.locked.rev 2c2ebfa8a18a017f023d3681efc98e6731281abd narHash sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+        "sources/manifest.json:14-17",
+        "nix/native-ghc.nix:50 src = ghc-src; :116 hardcoded ghc_src_rev",
+        "nix eval --offline inputs.ghc-src.rev"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-5-MECH][high]: review-50 recorded F20-5 remediated because GIT_COMMIT_ID was absent from nix/*.nix after F20-5 forbade labeling the binary before a hash bind. P-GHCBOOT-GITENV reintroduces that mechanism as a documented configure skip, not as identity. Allowed only if (1) interpolation/assert in F20-GITENV-DRIFT holds, (2) provenance tests still reject placeholder-only identity, (3) Goal 0020 criterion 'GIT_COMMIT_ID as a compile-time string is never the only bind' is unchanged, (4) no claim that --info or the env binds the oracle binary. Unconstrained reintroduction reopens F20-5 as high and is MUST NOT.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T114521Z-0020-provenance-review/report.json F20-5",
+        "oracle/0001/evidence/2026-08-20T152146Z-0020-review-50/report.json [F20-5][remediated] GIT_COMMIT_ID absent from nix/*.nix",
+        "oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/README.md:67-69 Do not set GIT_COMMIT_ID in the environment and rebuild to make --info print the rev",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:147"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-GITENV-TESTINV][medium]: proposal 'Invert only the tests that today forbid any GIT_COMMIT_ID occurrence in native-ghc.nix' is incomplete as an inventory. Occurrences that must be inverted to require the pin export and still forbid pkgs.git/stubs: tests/provenance/test_native_ghc_recipe.py:114, tests/provenance/test_ci_bootstrap_path.py:77, tests/provenance/test_ghc_boot_git_setup.py:120. Must NOT invert: test_cabal_install_317_recipe.py:56 (cabal-install-317.nix), test_ghc_boot_git_setup.py:81 (upstream ci.yml characterization), :126 (Makefile), scripts/verify_native_ghc_provenance.py placeholder-only identity, test_version_hs_quoted_literal_is_not_a_bind.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/proposal.md:56-58",
+        "tests/provenance/test_native_ghc_recipe.py:114",
+        "tests/provenance/test_ci_bootstrap_path.py:77",
+        "tests/provenance/test_ghc_boot_git_setup.py:81,120,126",
+        "tests/provenance/test_cabal_install_317_recipe.py:56",
+        "scripts/verify_native_ghc_provenance.py:30-39,71-72"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q9 FACT: remaining highs must not be waived. F13: no artifacts/native-ghc/manifest.json; host --info still GIT_COMMIT_ID; GIT_COMMIT_ID is never the only bind. F20-INDEX-NULL: sources/manifest.json cabal-index-state nar_hash and sha256 still null. Empty 01-index: nix/native-ghc.nix:92 still writes an empty 01-index.tar.gz stamp; not a Hackage bind. F20-HAPPY-1 as the 15:04 unknown-happy blocker is remediated on the 16:46 recipe (Completed happy-lib-2.1.7, happy-2.1.7, alex-3.5.4.0, hpc-0.7.0.2; log has no Cabal-7107 / unknown package: build:ghc:happy). Goal 0020 is not complete. Goal 0001 stays blocked. oracle/expected/0001 stays absent.",
+      "evidence": [
+        "sources/manifest.json:145-157 cabal-index-state nar_hash null sha256 null",
+        "nix/native-ghc.nix:8-9,91-92 empty 01-index",
+        "oracle/0001/evidence/2026-08-20T164636Z-0020-native-ghc-stage1-git-missing/measurements.json:48-59",
+        "oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/README.md",
+        "state/goal-state.json Goal 0001 blocked"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F13][high] Native GHC oracle binary is not hash-bound. P-GHCBOOT-GITENV will not change --info (quoted Version.hs). Do not treat a later successful configure skip as F13 remediation.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md acceptance criteria",
+        "scripts/verify_native_ghc_provenance.py missing manifest fail-closed"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-INDEX-NULL][high] cabal-index-state hashes remain null. Empty 01-index remains a Makefile stamp. Not waived by P-GHCBOOT-GITENV. F20-HPC-1b still forbids a careless synthetic index.",
+      "evidence": [
+        "sources/manifest.json:152-153",
+        "nix/native-ghc.nix:92"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Characterization tests tests.provenance.test_ghc_boot_git_setup (8 tests) passed at this HEAD. Evidence source SHA-256s match measurements.json and the pinned store tree. 16:46 nix-build.log SHA-256 matches measurements. Proposal.md is not executed.",
+      "evidence": [
+        "python3 -m unittest tests.provenance.test_ghc_boot_git_setup -v OK 8 tests 0.003s",
+        "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/measurements.json source_hashes and experiment_hashes"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "Exporting GIT_COMMIT_ID=<flake-locked ghc-src rev> in the offline native-ghc builder skips requireProgram git and unblocks Cabal-6666 on host:ghc-boot-9.14.",
+      "falsifier": "The same recipe with that export still emits Cabal-6666 on host:ghc-boot-9.14, or the exported value is not the flake-locked rev.",
+      "outcome": "untested; proposal_executed false; GitProbe case 2 supports the Setup control flow only"
+    },
+    {
+      "statement": "pkgs.git alone unblocks configure of unpacked nix ghc-src.",
+      "falsifier": "git rev-parse HEAD in /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source fails because there is no .git.",
+      "outcome": "contradicted by experiment case 3"
+    },
+    {
+      "statement": "Setting GIT_COMMIT_ID makes ghc --info Project Git commit id a binary bind to 2c2ebfa8.",
+      "falsifier": "Version.hs:16 quoted literal; F13 host binary strings contain GIT_COMMIT_ID and not 2c2ebfa8.",
+      "outcome": "contradicted; proposal correctly rejects this"
+    },
+    {
+      "statement": "A fake git stub that prints the pin is an acceptable offline substitute.",
+      "falsifier": "Case 5 prints FAKE-NOT-A-COMMIT; hidden other git uses; forbidden by INV-TEST-001 / supply-chain rules.",
+      "outcome": "contradicted; proposal correctly rejects this"
+    },
+    {
+      "statement": "A handwritten GIT_COMMIT_ID string in native-ghc.nix cannot silently disagree with flake.lock / sources/manifest.json.",
+      "falsifier": "Change flake.lock rev without the second string, or the reverse; no Nix assert.",
+      "outcome": "proposal as written is insufficient ('Prefer interpolating'); extra constraint F20-GITENV-DRIFT required"
+    },
+    {
+      "statement": "git rev-parse from a ghc-boot tree placed inside jvm-ghc returns the ghc-src pin.",
+      "falsifier": "Case 4 returned jvm-ghc 874594f2398b753817ba1cbce25f54327f09a698.",
+      "outcome": "contradicted"
+    }
+  ],
+  "files_changed": [
+    "oracle/0001/evidence/2026-08-20T171200Z-0020-ghc-boot-git-review/report.json"
+  ],
+  "commands": [
+    {
+      "argv": ["git", "rev-parse", "HEAD"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "39402fb1b84ab15840270d1080935ae168498496",
+      "stderr_log": null
+    },
+    {
+      "argv": ["git", "diff", "--exit-code", "874594f", "HEAD", "--", "nix/native-ghc.nix"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "",
+      "stderr_log": null
+    },
+    {
+      "argv": ["python3", "-m", "unittest", "tests.provenance.test_ghc_boot_git_setup", "-v"],
+      "exit_code": 0,
+      "duration_seconds": 0.003,
+      "stdout_log": "Ran 8 tests in 0.003s OK",
+      "stderr_log": null
+    },
+    {
+      "argv": ["nix", "eval", "--offline", "--impure", "--expr", "(builtins.getFlake (toString ./.)).inputs.ghc-src.rev"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "stderr_log": null
+    },
+    {
+      "argv": ["python3", "-m", "unittest", "tests.provenance.test_ghc_boot_git_setup"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "not a native-ghc compile; characterization only",
+      "stderr_log": null
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests.provenance.test_ghc_boot_git_setup",
+      "status": "passed",
+      "evidence": "python3 -m unittest tests.provenance.test_ghc_boot_git_setup -v; 8 tests OK in 0.003s at HEAD 39402fb1"
+    },
+    {
+      "id": "nix build .#native-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden for this reviewer. Prior recorded failure oracle/0001/evidence/2026-08-20T164636Z-0020-native-ghc-stage1-git-missing/ (Cabal-6666 host:ghc-boot-9.14; log sha256 e53412c58219b607a5ce45b3a1228b9aa60273f96ba3ee4c450298d104c374f8)."
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "oracle/expected lists only smoke.json; Path oracle/expected/0001 does not exist"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "oracle/0001/evidence/2026-08-20T164636Z-0020-native-ghc-stage1-git-missing/nix-build.log",
+      "sha256": "e53412c58219b607a5ce45b3a1228b9aa60273f96ba3ee4c450298d104c374f8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/Setup.hs",
+      "sha256": "1421a9bf52d42ff983a12a5d0b931f633abd6b556d723c776fbcbb2bd5d533c1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/Version.hs",
+      "sha256": "03862f5b552e5ad9b78e708de6a384c7087498b52ce23b85366131bcf0f8803c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/ghc-boot.cabal.in",
+      "sha256": "b7af2d8db9455fada6115abc06fd634d15da7025ecd27d773f9548799567f099"
+    }
+  ],
+  "resources": {
+    "wall_seconds": 1100,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": null,
+    "max_processes": 1,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only adversarial review in isolated worktree at 39402fb1. No patch, commit, push, or recursive spawn. Did not edit nix/, flake.nix, flake.lock, Makefile recipe, sources/manifest.json, or goals. Did not write oracle/expected/0001/. Did not run nix build .#native-ghc. Cheap nix eval --offline of flake input ghc-src.rev only. files_changed is this report.json only. children_active false."
+  },
+  "known_defects": [
+    "[high] F13: native GHC oracle binary not hash-bound; --info Project Git commit id remains GIT_COMMIT_ID; artifacts/native-ghc/manifest.json absent; P-GHCBOOT-GITENV does not remediate F13",
+    "[high] F20-INDEX-NULL: sources/manifest.json cabal-index-state nar_hash and sha256 still null; not waived",
+    "[high] F20-HPC-1 residual / empty 01-index: nix/native-ghc.nix:92 writes an empty 01-index.tar.gz stamp; not a Hackage bind; F20-HPC-1b synthetic-index mtime footgun remains",
+    "[high] F20-GITENV-DRIFT: proposal 'Prefer interpolating' is not fail-closed; implementation MUST interpolate ghc-src.rev (or Nix-assert equality) so the env cannot silently disagree with flake.lock / sources/manifest.json",
+    "[high] F20-5-MECH: reintroducing GIT_COMMIT_ID env reopens the F20-5 mechanism unless constrained as a configure skip (interpolation + identity tests preserved + no --info bind claim)",
+    "[high] Goal 0020 incomplete: no compiler binary SHA-256, no second reproducing build, make native-ghc-provenance fail-closed on missing manifest",
+    "[medium] F20-GITENV-TESTINV: invert native-ghc.nix GIT_COMMIT_ID bans in test_native_ghc_recipe.py:114, test_ci_bootstrap_path.py:77, and test_ghc_boot_git_setup.py:120 only; do not invert cabal-install-317.nix, Makefile, ci.yml, or provenance placeholder-only identity",
+    "[medium] F20-GITENV-EMPTY: lookupEnv Just \"\" skips git; export must be the full 40-char pin",
+    "[medium] F20-GITENV-WALK: case 4 is host-tree-in-superproject; pkgs.git in a mis-isolated builder can still walk up; Darwin sandbox=false residual",
+    "[medium] F20-7: verify_native_ghc_provenance.py placeholder_is_sole_bind skipped when other hash fields are filled",
+    "[medium] R50-SANDBOX: Darwin nix sandbox=false residual; recorded control is --offline",
+    "[low] F20-GITENV-DSPACE: Setup.hs -D space plus Version.hs quotes; --info will not change",
+    "[low] R50-SRCJSON: native-ghc.nix installPhase hardcodes ghc_src_rev (currently matches pin); next write must not add a second un-asserted literal",
+    "[question] F20-GITENV-CI: env-in-Nix is the release-workflow supported skip, not ci.yml checkout+rev-parse"
+  ],
+  "uncertainty": [
+    "Whether Cabal's Custom setup runner inherits GIT_COMMIT_ID from the make/buildPhase environment (covered by the proposal falsifier: Cabal-6666 would still appear).",
+    "Whether any later stage1/stage2 Custom setup besides ghc-boot also requireProgram git (only ghc-boot Setup.hs matched in pinned ghc-src).",
+    "Whether a future --info change could occur via a different generated Version.hs on a non-Makefile path; this recipe is Makefile QUIET=1 DYNAMIC=0 USE_SYSTEM_CABAL=1.",
+    "Next closed-world failure after Cabal-6666 is skipped is unknown; one supervised offline native-ghc then stop."
+  ],
+  "review_points": [
+    "[VERDICT][result] MAY implement P-GHCBOOT-GITENV only with extra constraints; MUST NOT pkgs.git-only, stub, file-as-Setup-substitute, unconstrained handwritten env, or identity-by-label",
+    "[Q1][result] Cabal-6666 is requireProgram git in libraries/ghc-boot/Setup.hs:50, not build-tool-depends",
+    "[Q2][result] Only git command is rev-parse HEAD; case 4 proves host tree inside jvm-ghc embeds 874594f not 2c2ebfa8; Nix unpack still has no .git (case 3)",
+    "[Q3][result] GIT_COMMIT_ID env skips git (case 2); Setup does not read a GIT_COMMIT_ID file",
+    "[Q4][result] pkgs.git alone is not sufficient (case 3)",
+    "[Q5][result] Version.hs:16 quoted \"GIT_COMMIT_ID\" blocks CPP; F13 remains; proposal does not treat env as binary identity",
+    "[Q6][result] Stub correctly rejected (case 5); pkgs.git can still walk up if isolation is wrong (case 4)",
+    "[Q7][result] Env-in-Nix is reusable-release.yml supported skip, not ci.yml semantic match",
+    "[Q8][result] Env is a drv input iff interpolated/asserted from ghc-src.rev; proposal Prefer is insufficient (F20-GITENV-DRIFT high constraint)",
+    "[Q9][result] F13, F20-INDEX-NULL, empty 01-index remain high and must not be waived; no Goal 0001 unblock",
+    "[FINDING F13][high] no artifacts/native-ghc bind; --info stays GIT_COMMIT_ID",
+    "[FINDING F20-INDEX-NULL][high] cabal-index-state hashes null",
+    "[FINDING F20-GITENV-DRIFT][high] must interpolate ghc-src.rev or Nix-assert equality",
+    "[FINDING F20-5-MECH][high] unconstrained GIT_COMMIT_ID reintroduction reopens F20-5",
+    "[CONSTRAINT] export only flake-locked ghc-src rev (40-char lowercase hex); never empty, never jvm-ghc HEAD, never this repo github.sha, never builtins.getEnv",
+    "[CONSTRAINT] do not add pkgs.git, git wrapper, leaveDotGit, or stub; do not patch Setup.hs, Version.hs, or the GHC Makefile",
+    "[CONSTRAINT] invert only native-ghc.nix occurrence bans listed in F20-GITENV-TESTINV; keep placeholder-only identity fail-closed",
+    "[CONSTRAINT] next write is one supervised offline native-ghc; success is no Cabal-6666 on host:ghc-boot-9.14, not --info changing; stop on the next closed-world failure",
+    "[CONSTRAINT] Goal 0020 stays active; Goal 0001 stays blocked; oracle/expected/0001 stays absent",
+    "Protected: Goal 0001 criteria, oracle/0001/src, oracle/expected, ghc-src rev/narHash unchanged in 39402fb",
+    "INV-TEST-001/003: do not weaken provenance identity tests to make GIT_COMMIT_ID look like a bind"
+  ],
+  "children_active": false
+}

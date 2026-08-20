@@ -252,6 +252,10 @@ df4df84e778c590e5c0f60400ee726679cfb3dd13f6c3921d6eae875faa0a8ba  oracle/0001/ev
 f8a1ea98ea03bacd3844ff6020462ece7f393bfe696a92bbc326c83ea46be81f  oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/configure.ac
 b7af2d8db9455fada6115abc06fd634d15da7025ecd27d773f9548799567f099  oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/ghc-boot.cabal.in
 6c94394cd8892662dd1b6969a133065128f258118987cd1f9a3d91e44608a1f9  oracle/0001/evidence/2026-08-20T165748Z-0020-ghc-boot-git-setup/sources/reusable-release.yml
+a783a9837caa65cd0ee8b0ce63dd46d0bcc5f4396e92cb604f1c3519139177ac  oracle/0001/evidence/2026-08-20T171200Z-0020-ghc-boot-git-review/README.md
+80f99a367263aba6e7524f68174a2079e2eb65c7204a0f400a57dc94df9500af  oracle/0001/evidence/2026-08-20T171200Z-0020-ghc-boot-git-review/SHA256SUMS
+be395f3af2dc68882cbb0c61bac4e0abe9a30329a756178f149937c3649e476a  oracle/0001/evidence/2026-08-20T171200Z-0020-ghc-boot-git-review/report.json
+6c5c1d639223e6bde591322603c2c05e9decd5e4cde4b5f684559fdfef6fffcd  oracle/0001/evidence/2026-08-20T171200Z-0020-ghc-boot-git-review/task.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
