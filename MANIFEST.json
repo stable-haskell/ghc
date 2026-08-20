@@ -1597,7 +1597,7 @@
     {
       "path": "tests/foundation/test_0001_contract.py",
       "bytes": 8277,
-      "sha256": "c604208b4a8df4ca685e5fc45750d6c6d2ecf06d5342818e3d351c8e9f13d561"
+      "sha256": "3c6da6ec68500b6bec8587b2eb3b015a00e166ff4a13648b0620b0044a2d889c"
     },
     {
       "path": "tests/foundation/test_env.py",
