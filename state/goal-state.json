@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": null,
+  "active_goal": "0020",
   "goals": [
     {
       "id": "0000",
@@ -292,7 +292,7 @@
       "id": "0020",
       "slug": "native-ghc-reproducible-oracle-provenance",
       "title": "Bind the Native GHC Oracle Binary to the Pinned Source by a Reproducible Artifact Chain",
-      "status": "ready",
+      "status": "active",
       "depends_on": [
         "0000"
       ],

@@ -1,6 +1,6 @@
 # Goal 0020 — Bind the Native GHC Oracle Binary to the Pinned Source by a Reproducible Artifact Chain
 
-- **Status:** ready
+- **Status:** active
 - **Mode:** foundation remediation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -205,7 +205,7 @@ attribution. Do not push.
 
 - **Outcome:** pending
 - **Prerequisite commits/artifacts verified:** pending
-- **Initial commit:** pending
+- **Initial commit:** Goal graph `2d7906c`; this activation commit on `master`
 - **Final commit:** pending
 - **Commits:** pending
 - **Delegated runs and review status:** pending

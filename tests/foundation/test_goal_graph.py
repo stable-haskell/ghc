@@ -22,9 +22,9 @@ class GoalGraphTests(unittest.TestCase):
         self.assertEqual(g0["status"], "complete")
         self.assertEqual(g1["status"], "blocked")
         self.assertEqual(g1["depends_on"], ["0000", "0020"])
-        self.assertEqual(g20["status"], "ready")
+        self.assertEqual(g20["status"], "active")
         self.assertEqual(g20["depends_on"], ["0000"])
-        self.assertEqual(state["active_goal"], None)
+        self.assertEqual(state["active_goal"], "0020")
         self.assertTrue((ROOT / g20["goal_file"]).is_file())
         self.assertTrue((ROOT / g20["prompt_file"]).is_file())
 

@@ -421,13 +421,13 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 9497,
-      "sha256": "af4466f2b6d5580251f0fad91d3e10ed11f24bac46f03ab795a163d4339d93df"
+      "bytes": 9547,
+      "sha256": "edabfd08a1ed8e9948d60f5b0846dc060218826d5f0866c11fa8b7e99c77314b"
     },
     {
       "path": "goals/INDEX.md",
-      "bytes": 3138,
-      "sha256": "ecb0beed6d041cd3f662142171218dfec3ce9cf662e04c1a6a0c3564e21df459"
+      "bytes": 3139,
+      "sha256": "78a084d35a7e5490640caf20abf680efcef69b27894d927209eaa49d7a4c5b9e"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -676,8 +676,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 10689,
-      "sha256": "066c4525887e30f2286f51fbd7bb1e16bbb5d978c088b90b8464088a9ed43ebb"
+      "bytes": 10692,
+      "sha256": "bd79094eba840aef029c132e3583ffd74d798b93a95b64cdc804f79acd10ef98"
     },
     {
       "path": "state/leases.json",
@@ -716,8 +716,8 @@
     },
     {
       "path": "tests/foundation/test_goal_graph.py",
-      "bytes": 1636,
-      "sha256": "aa6893f416ad7a4ad2a9e0806d367f22a47a76e4bfc9465f5e9928b54fab1189"
+      "bytes": 1639,
+      "sha256": "107f691c0b7ce8dc763f5b77854a4a120f7fd333cf53463d149af8e70c41c19f"
     },
     {
       "path": "tests/foundation/test_leases.py",
