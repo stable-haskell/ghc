@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 490,
+  "file_count": 494,
   "files": [
     {
       "path": ".envrc",
@@ -2003,6 +2003,26 @@
       "path": "oracle/0001/evidence/2026-08-20T223800Z-0020-e2-builddir-rebuild/wrapper.log",
       "bytes": 2385,
       "sha256": "0b96f33c01fad559612dd1998ea82b69290624545c07aa62b1d2d5978beb9010"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T232300Z-0020-e2-builddir-review/README.md",
+      "bytes": 667,
+      "sha256": "ae51c93b2e774c24da170fd641936935831a81ea3c1f024b87cbdb85359ba91a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T232300Z-0020-e2-builddir-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "36c402852bf35f8117df3f29c115f047618904835360a9f3de93315a8073e4f5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T232300Z-0020-e2-builddir-review/report.json",
+      "bytes": 27105,
+      "sha256": "62f84e8d37f7539ab1707a4be9cf5725b6d6956cc68b1a5ee74241183560f0b8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T232300Z-0020-e2-builddir-review/task.json",
+      "bytes": 619,
+      "sha256": "c230c38e2f187ce1a4ee5c7a01ab5b41bcaa87816c7eae9d8a266550bdeeb3d3"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-e2-builddir-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "b5e0093f2d816c18905fb60954e0d9c1d7105a71",
+  "branch": "agent/grok/0020-e2-builddir-review",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a02177-6451-7d22-bc18-8f6c641a0e11",
+  "objective": "Read-only adversarial review of E2 builddir AC6 mismatch at b5e0093. Do not complete Goal 0020 or start E3.",
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-20T232300Z-0020-e2-builddir-review/report.json",
+  "network_policy": "disabled"
+}

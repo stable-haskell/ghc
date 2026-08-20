@@ -398,6 +398,10 @@ ae21049fab68bdd55b924f4b2354f51009b6d44cbfe61a9756a41a0f1f51fc93  oracle/0001/ev
 f99cd704fff3ae6358f09df98912bc1c405e87ae19c422d4d1d3bbd5ad1b415a  oracle/0001/evidence/2026-08-20T223800Z-0020-e2-builddir-rebuild/show-iface-Paths_Cabal.txt
 ad2b208c4d7aa2d214e41be611573846deb10e3b3f5c2e71807b495b2ecf0af7  oracle/0001/evidence/2026-08-20T223800Z-0020-e2-builddir-rebuild/supervise_nix_build.py
 0b96f33c01fad559612dd1998ea82b69290624545c07aa62b1d2d5978beb9010  oracle/0001/evidence/2026-08-20T223800Z-0020-e2-builddir-rebuild/wrapper.log
+ae51c93b2e774c24da170fd641936935831a81ea3c1f024b87cbdb85359ba91a  oracle/0001/evidence/2026-08-20T232300Z-0020-e2-builddir-review/README.md
+36c402852bf35f8117df3f29c115f047618904835360a9f3de93315a8073e4f5  oracle/0001/evidence/2026-08-20T232300Z-0020-e2-builddir-review/SHA256SUMS
+62f84e8d37f7539ab1707a4be9cf5725b6d6956cc68b1a5ee74241183560f0b8  oracle/0001/evidence/2026-08-20T232300Z-0020-e2-builddir-review/report.json
+c230c38e2f187ce1a4ee5c7a01ab5b41bcaa87816c7eae9d8a266550bdeeb3d3  oracle/0001/evidence/2026-08-20T232300Z-0020-e2-builddir-review/task.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
