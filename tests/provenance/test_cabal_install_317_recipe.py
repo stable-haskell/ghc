@@ -29,6 +29,7 @@ class CabalInstall317RecipeTests(unittest.TestCase):
         self.assertIn("cabal-install-317", text)
         self.assertIn("./nix/cabal-install-317.nix", text)
         self.assertIn("cabal-317-bootstrap-sources", text)
+        self.assertIn("cabalInstall317", text)
         self.assertNotIn("devx@", text)
 
     def test_makefile_offline_target(self) -> None:

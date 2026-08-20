@@ -40,6 +40,10 @@
       packages = forAllSystems (system:
         let
           pkgs = import nixpkgs { inherit system; };
+          cabalInstall317 = pkgs.callPackage ./nix/cabal-install-317.nix {
+            inherit cabal-src;
+            bootstrapGhc = pkgs.haskell.compiler.ghc984;
+          };
         in
         {
           ghc-src = ghc-src;
@@ -53,11 +57,8 @@
             inherit ghc-src cabal-src hsc2hs-src hackage-security-src hpc-bin-src;
             bootstrapGhc = pkgs.haskell.compiler.ghc984;
           };
-          cabal-install-317 = pkgs.callPackage ./nix/cabal-install-317.nix {
-            inherit cabal-src;
-            bootstrapGhc = pkgs.haskell.compiler.ghc984;
-          };
-          cabal-317-bootstrap-sources = cabal-install-317.passthru.bootstrapSources;
+          cabal-install-317 = cabalInstall317;
+          cabal-317-bootstrap-sources = cabalInstall317.passthru.bootstrapSources;
         });
 
       devShells = forAllSystems (system:
