@@ -1,0 +1,349 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-cabal-7107-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "0a981bd181037f923417828dccf059927867d7c5",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "Read-only adversarial review at HEAD 0a981bd181037f923417828dccf059927867d7c5. CI stage1 selected host hpc-0.7.0.2 (lib) and directory-1.3.10.0; hpc-bin is not a stage1 unit. Empty 01-index hiding Hackage hpc-0.7.0.2 is a high-confidence inference, not an A/B-tested Nix result. hpc-0.7.0.2 admits directory-1.3.10.0. P-HPC-INDEX is not uniquely the smallest CI-matching offline input; injecting the already-hashed tarball as a stage1 packages: line is smaller and avoids index-state mtime footguns. happy-2.1.7/alex-3.5.4.0 are correctly not this Cabal-7107 gate. No forbidden loosening on this commit. native-ghc.nix still writes an empty 01-index. Governor MAY later implement a hashed offline hpc-0.7.0.2 bind after resolving F20-HPC-1; this review does not implement it, does not mark Goal 0020 complete, and does not activate Goal 0001. Invalidated attempt 01a01f90-5f42-7a62-aa83-fa4075668b61 was not used.",
+  "observations": [
+    {
+      "kind": "decision-needed",
+      "text": "VERDICT: the governor MAY later implement a hashed offline hpc-0.7.0.2 bind to unblock Cabal-7107. This review does NOT accept P-HPC-INDEX as the unique smallest CI-matching fix and does NOT authorize edits in this slice. Prefer an explicit choice: (A) Nix-sandbox rewriter adds the already-hashed hpc-0.7.0.2 tarball as a stage1 packages: path (smallest closed-world bind; CI stage1 project-shape drift), or (B) a fixed-output 01-index whose member mtimes are <= 2025-10-26T19:17:08Z plus that sdist in cabal's --offline cache layout, with every solver-selected tarball hashed before a compile. Do not treat a synthetic hpc-only index as CI's index. Do not add extra --allow-newer, hide installed hpc, patch the GHC Makefile, start a native GHC compile, write oracle/expected/0001/, or mark Goal 0020 complete.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/proposal.md:1-85",
+        "nix/native-ghc.nix:75-97",
+        "nix/hackage-tarballs.nix:62-65",
+        "nix/patch-cabal-projects.py:94-108",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:39-43,132-155",
+        "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal:1-18"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Worktree HEAD is exactly 0a981bd181037f923417828dccf059927867d7c5. .git is a gitdir pointer to /Users/angerman/Projects/zw3rk/jvm-ghc/.git/worktrees/0020-cabal-7107-review; that HEAD is refs/heads/agent/grok/0020-cabal-7107-review; that ref and ORIG_HEAD both equal 0a981bd181037f923417828dccf059927867d7c5. Goal 0020 is active. Goal 0001 is blocked. oracle/expected/ contains only smoke.json (no 0001/). This review did not edit files, spawn agents, patch nix, add --allow-newer, or run Nix/GHC compiles. children_active is false. Invalidated review 01a01f90-5f42-7a62-aa83-fa4075668b61 is recorded as cancelled-invalid / do_not_use and was not used.",
+      "evidence": [
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/.git/worktrees/0020-cabal-7107-review/HEAD:1",
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/.git/refs/heads/agent/grok/0020-cabal-7107-review:1",
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/.git/worktrees/0020-cabal-7107-review/ORIG_HEAD:1",
+        "state/goal-state.json:4,19-25,292-302",
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/invalidated-review.json:1-16"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT: the committed CI stage1 plan excerpt lists both `host directory-1.3.10.0 (lib) (requires build)` and `host hpc-0.7.0.2 (lib) (requires download & build)`, then `Downloading/Downloaded hpc-0.7.0.2`. It does not mention hpc-bin or hpc-0.7.0.0. The planned unit list ends at `host ghc-bin-9.14 (exe:ghc)` and looks complete for what will be built. Job identity 85750584380 / head_sha 2c2ebfa8 is the same pin recorded in earlier evidence.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/ci-job-85750584380-stage1-plan.txt:26-31,46-49",
+        "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/measurements.json:10-16",
+        "oracle/0001/evidence/2026-08-20T115800Z-stable-ghc-ci-gap-map/measurements.json:40-55"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT: pinned ghc-src cabal.project.stage1 lists directory-1.3.10.0 as a Hackage URL and does not list hpc-0.7.0.2 or hpc-bin. cabal.project.stage2.common lists hpc-0.7.0.2.tar.gz and the hpc-bin SRP at 5923da3fe77993b7afc15b5163cffcaa7da6ecf5. compiler/ghc.cabal.in depends on `hpc >= 0.6 && < 0.8` (library), not hpc-bin. Flake-locked hpc-bin-src is package hpc-bin version 0.69, executable hpc, BSD-3-Clause. Worktree fixtures match /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source for these files.",
+      "evidence": [
+        "tests/provenance/fixtures/ghc-src/cabal.project.stage1:35-43,45-50",
+        "tests/provenance/fixtures/ghc-src/cabal.project.stage2.common:61,91-94",
+        "tests/provenance/fixtures/ghc-src/compiler.ghc.cabal.in.hpc.fragment:1",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/cabal.project.stage1:35",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/compiler/ghc.cabal.in:108",
+        "/nix/store/an5jpyihbmgih4hyh0n0kjlvmfamvsmv-source/hpc-bin.cabal:2-4,30",
+        "sources/manifest.json:70-82"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q1 INFERENCE: hpc-bin is a stage2 unit, not stage1. The Cabal-7107 package is the hpc coverage library. CI stage1 downloaded hpc-0.7.0.2 as a Hackage dependency (requires download & build), while directory was already a project URL (requires build). The measurements.json string `ci_stage2_plan: host hpc-bin-0.69 (exe:hpc) (requires build)` is writer-asserted; no committed stage2 plan dump exists in the 142200 evidence directory.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/ci-job-85750584380-stage1-plan.txt:31,48-49",
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/measurements.json:49-60,101",
+        "oracle/0001/evidence/2026-08-20T141229Z-0020-native-ghc-cabal317-stage1-failure/nix-build.log:97-106"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 FACT: the recorded Nix stage1 failure is Cabal-7107 at Makefile:601. Log warnings: Hackage package list does not exist; no index-state at 2025-10-26T19:17:08Z; no earlier index-states; repository will be empty. Solver: user goal host:source:directory-1.3.10.0; next goal host:hpc as a dependency of host:ghc -with-libzstd; only rejection is host:installed:hpc-0.7.0.0-e0e8 because it needs host:installed:directory-1.3.8.5-5799. Exhaustive search; conflict set host:directory, host:ghc, host:hpc, host:ghc:with-libzstd. Log contains neither hpc-0.7.0.2 nor hpc-bin. cabal-install 3.17.0.1 accepted --with-build-compiler.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T141229Z-0020-native-ghc-cabal317-stage1-failure/nix-build.log:80-107",
+        "oracle/0001/evidence/2026-08-20T141229Z-0020-native-ghc-cabal317-stage1-failure/measurements.json:41-74",
+        "oracle/0001/evidence/2026-08-20T141229Z-0020-native-ghc-cabal317-stage1-failure/rejected-argv.json:1-8"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 FACT: bootstrap GHC 9.8.4 at the failed-build path /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4 installs library id hpc-0.7.0.0-e0e8 depending on directory-1.3.8.5-5799 (and base-4.19.2.0-89e1, containers-0.6.8-bc67, deepseq-1.5.1.0-dd3e, filepath-1.4.301.0-3952, time-1.12.2-c69c). That matches the Cabal-7107 unit ids exactly. The same bindist also ships bin/hpc (coverage tool); that executable is not the rejected library unit.",
+      "evidence": [
+        "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/lib/ghc-9.8.4/lib/package.conf.d/hpc-0.7.0.0-e0e8.conf:1-30",
+        "oracle/0001/evidence/2026-08-20T141229Z-0020-native-ghc-cabal317-stage1-failure/nix-build.log:80,103"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-HPC-2][medium] Q2: empty 01-index caused Cabal-7107 by hiding Hackage hpc-0.7.0.2 so only installed hpc-0.7.0.0 remained. This is a high-confidence inference, not an executed Nix A/B. 14:12 measurements.json correctly listed a non-empty index changing the solver outcome as hypotheses_not_tested and called the empty-index warning a recorded warning rather than the Cabal-7107 message itself. 14:22 measurements.json inferences.empty_index_caused_conflict upgrades that to 'Yes'. CI with a non-empty index selected hpc-0.7.0.2, and the failure log considers no other hpc candidate, so the mechanism is sound. Do not label it a verified result until a hashed non-empty index or packages: injection is run. Violates INV-TEST-002 if treated as fact. Smallest falsifier: same recipe with only hpc-0.7.0.2 visible (index or packages:) still emitting installed-hpc-0.7.0.0 Cabal-7107.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T141229Z-0020-native-ghc-cabal317-stage1-failure/measurements.json:68-74",
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/measurements.json:103-106",
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/proposal.md:23-30",
+        "docs/architecture/INVARIANTS.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT: committed hpc-0.7.0.2.cabal is name hpc, version 0.7.0.2, license BSD-3-Clause, library (not hpc-bin), `directory >= 1.1 && < 1.4`. 1.3.10.0 satisfies that bound. Live Hackage hpc.cabal matches those fields. Hackage lists upload 2024-05-02T20:22:45Z, which is before project index-state 2025-10-26T19:17:08Z, so a correct index-state filter can see 0.7.0.2. Other 0.7.0.2 bounds (base < 4.21, time < 1.15, containers < 0.8) admit GHC 9.8.4's installed base-4.19.2.0 / time-1.12.2 / containers-0.6.8. compiler/ghc.cabal.in itself has `directory >= 1 && < 1.4`, so the compiler package accepts 1.3.10.0; the conflict is the frozen installed hpc unit, not the compiler's directory bound.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/hpc-0.7.0.2.cabal:1-6,26-41",
+        "tests/provenance/fixtures/ghc-src/cabal.project.common.index-state:1",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/compiler/ghc.cabal.in:99,108",
+        "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/lib/ghc-9.8.4/lib/package.conf.d/hpc-0.7.0.0-e0e8.conf:28-30"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-HPC-1][high] Q4: P-HPC-INDEX is not uniquely the smallest CI-matching offline input. The proposal offers two non-equivalent index shapes (full/superset snapshot vs minimal synthetic 01-index with only hpc/0.7.0.2) and prefers them because 'that is what CI actually did', then describes a constructed index CI did not use. A full snapshot matching CI's on-disk index (cabal update 2026-07-07T21:19:07Z, solver index-state 2025-10-26T19:17:08Z) is CI-path-faithful but not smallest, and is incomplete for Goal 0020 unless every solver-selected sdist is hashed. A minimal fake 01-index is smaller but not CI-matching and is index fabrication. Injecting the already-hashed hpc-0.7.0.2 tarball as a stage1 packages: path (stage2 already lists that URL; patch-cabal-projects.py already rewrites URLs to tarballDir) is smaller: zero new hashes, no 01-index synthesis, no cabal cache-layout install. It makes hpc a user-goal rather than a Hackage dependency, which is real stage1 project-shape drift. Goal 0020 requires hashed offline inputs, not a bit-identical cabal plan. Violated if a full unpinned index is treated as a complete offline bind (Goal 0020 hashed Cabal/Hackage inputs). Smallest remediation: pick (A) packages: injection or (B) a hashed index plus every fetched tarball; do not claim one is both smallest and CI-identical.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/proposal.md:32-70",
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/measurements.json:108-122",
+        "nix/hackage-tarballs.nix:10-12,50-65",
+        "nix/patch-cabal-projects.py:94-108",
+        "tests/provenance/fixtures/ghc-src/cabal.project.stage1:35",
+        "tests/provenance/fixtures/ghc-src/cabal.project.stage2.common:61",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:39-43"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-HPC-1b][high] Attack on P-HPC-INDEX safety: cabal.project.common index-state 2025-10-26T19:17:08Z filters 01-index members by tar mtime. The empty-index failure is exactly 'no index-states before the one requested, so the repository will be empty'. A synthetic 01-index whose hpc.cabal member uses Python tarfile default mtime (build time) would still be invisible, reproducing Cabal-7107. The proposal does say mtime <= 2025-10-26T19:17:08Z; that constraint is easy to miss and is a P-HPC-INDEX-only footgun. packages: paths are not index-state filtered (directory-1.3.10.0 already works that way). A later CI-shaped snapshot (2026-07-07) is solver-equivalent only if cabal honors project index-state; if filtering fails, the solver universe expands. Failure scenario: implement P-HPC-INDEX, still empty-to-the-solver, another Cabal-7107. Falsifier: dump `tar -tv` mtimes of the shipped 01-index and show hpc-0.7.0.2 is selected under --offline.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T141229Z-0020-native-ghc-cabal317-stage1-failure/nix-build.log:90-95",
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/proposal.md:43-54",
+        "tests/provenance/fixtures/ghc-src/cabal.project.common.index-state:1",
+        "nix/native-ghc.nix:86-87"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q4 attack on packages: injection: it does not match CI's stage1 file (hpc is not a packages: URL there; CI downloaded it from Hackage). It turns hpc into a user-goal, which can change conflict sets versus a dependency. It does not by itself provide happy/alex from the index, so it will not reproduce CI's full stage1 plan. It is a Nix-sandbox rewrite, the same class as existing SRP-to-packages and URL-to-tarballDir rewrites, not an upstream ghc-src pin edit. Extra --allow-newer: hpc:* is not required for compiler's `hpc >= 0.6 && < 0.8`. allow-newer: directory:* already in stage1 cannot repair installed hpc because installed depends are unit ids (directory-1.3.8.5-5799), not version bounds.",
+      "evidence": [
+        "tests/provenance/fixtures/ghc-src/cabal.project.stage1:53-60",
+        "nix/patch-cabal-projects.py:75-108",
+        "oracle/0001/evidence/2026-08-20T141229Z-0020-native-ghc-cabal317-stage1-failure/nix-build.log:99-103",
+        "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/lib/ghc-9.8.4/lib/package.conf.d/hpc-0.7.0.0-e0e8.conf:28-30"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q5 FACT: the committed CI stage1 plan also lists build happy-lib-2.1.7, happy-2.1.7, and alex-3.5.4.0 as requires download & build. They are not in the Cabal-7107 conflict set or the failed Nix log. nix/hackage-tarballs.nix pins happy-2.1.5, happy-lib-2.1.5, and alex-3.5.2.0 (stage2 URLs), not 2.1.7 / 3.5.4.0. native-ghc.nix nativeBuildInputs has no alex/happy. Bootstrap GHC 9.8.4 bin/ has hsc2hs and hpc but not alex or happy. The proposal correctly records these as residuals and forbids silently expanding this gate.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/ci-job-85750584380-stage1-plan.txt:3,12,25,29",
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/proposal.md:72-77",
+        "nix/hackage-tarballs.nix:10-12,50-56",
+        "nix/native-ghc.nix:47-55",
+        "oracle/0001/evidence/2026-08-20T141229Z-0020-native-ghc-cabal317-stage1-failure/nix-build.log:97-106"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q5 INFERENCE: happy-2.1.7 / alex-3.5.4.0 are correctly not part of this Cabal-7107 gate. They are the likely next index-shaped stage1 failure after hpc becomes visible via a full index, and may also fail if packages: hpc is added while the 01-index stays empty, because they are build-tool-depends resolved from Hackage in CI. Different happy/alex versions can affect generated parser/lexer code, so they matter for a later compiler-identity bind, not for diagnosing this conflict. Do not fold them into P-HPC-INDEX without a new measurement.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/measurements.json:96-100,120-122",
+        "tests/provenance/fixtures/ghc-src/cabal.project.stage2.common:80-82",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:132-146"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q6 FACT: no forbidden loosening on this commit. nix/native-ghc.nix has no --allow-newer, no hide-installed, no GHC Makefile patch, no cabal update, no GIT_COMMIT_ID, no devx. It still wraps cabal --offline and writes an empty 01-index. The proposal and tests forbid extra --allow-newer, hiding installed hpc, treating hpc-bin as the missing unit, and patching upstream Makefile / cabal.project.stage1 / compiler/ghc.cabal.in. Existing stage1 `allow-newer: directory:*` is upstream ghc-src, not introduced here. test_cabal_7107_hpc.py asserts native-ghc.nix does not contain hpc-0.7.0.2.",
+      "evidence": [
+        "nix/native-ghc.nix:4-5,75-97",
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/proposal.md:59-85",
+        "tests/provenance/test_cabal_7107_hpc.py:125-134",
+        "tests/provenance/test_native_ghc_recipe.py:107-115",
+        "tests/provenance/fixtures/ghc-src/cabal.project.stage1:53"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q7 FACT: nix/native-ghc.nix still writes an empty 01-index on this commit: python3 tarfile.open('_build/packages/hackage.haskell.org/01-index.tar.gz', 'w:gz').close() with comment 'Satisfy Makefile hackage order-only prereq without cabal update'. Pinned Makefile stage1 has order-only `| hackage`; hackage builds that 01-index path via `$(CABAL) --remote-repo-cache ... update`. The wrapper already passes --offline, so the empty file is the substitute for cabal update. hackage-tarballs.nix already contains hpc-0.7.0.2 (nix-base32 17dnfs7wllcivxyl49gqn9xj1q94l43sbk57x8b690yjxh5ki0gh) because stage2 lists it; stage1 does not consume that tarball as a packages: path.",
+      "evidence": [
+        "nix/native-ghc.nix:86-87",
+        "tests/provenance/fixtures/ghc-src/Makefile.hackage.fragment:1-4",
+        "tests/provenance/fixtures/ghc-src/Makefile.stage1.fragment:51-52",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/Makefile:595-596,1085-1088",
+        "nix/hackage-tarballs.nix:62-65"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-HPC-3][medium] CI provenance gap: full job 85750584380 log (recorded 831726 bytes, sha256 8954aaaa909bfe5d46cc64d3642da83bc0651efd6172f6b2a50f6a34465b80f6) is not in the 142200 evidence directory. The stage1 plan file is a 50-line excerpt ending at Downloaded hpc-0.7.0.2 (download section truncated; unit list appears complete). ci_stage2_plan is only a measurements.json string. This is the same class as prior F20-CLI-4 / F20-ALEX-3. It does not overturn stage1 hpc-library selection, which is corroborated by the excerpt plus the stage1 project file. GitHub job HTML fetch this review did not return the log body. Smallest remediation: commit a hashed slice of the stage2 plan line and the cabal-update index-state line, or hash the full log.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/measurements.json:21-22",
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/ci-job-85750584380-stage1-plan.txt:1-50",
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/measurements.json:60,88-101"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-HPC-4][low] committed hpc-0.7.0.2.cabal is not shown extracted from the nix-hashed sdist. Tests only grep the committed file and the nix-base32 in hackage-tarballs.nix. This review compared the committed cabal text to live Hackage hpc.cabal (match). measurements.json tarball_sha256 hex f081380becd2836416eaa7cca507a124e1207bb2f825427ddf9151ca8f76b69d was not independently converted from nix base32 17dnfs7wllcivxyl49gqn9xj1q94l43sbk57x8b690yjxh5ki0gh in this pass (no process-exec). Smallest remediation: extract hpc.cabal from the hashed tarball in the characterization test.",
+      "evidence": [
+        "tests/provenance/test_cabal_7107_hpc.py:59-68",
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/measurements.json:30-40",
+        "nix/hackage-tarballs.nix:62-65"
+      ]
+    },
+    {
+      "kind": "unknown",
+      "text": "[FINDING F20-HPC-5][question] GHC 9.8.4 bindist ships bin/hpc (coverage tool) alongside library hpc-0.7.0.0-e0e8. Do not hide or delete the bindist tool as a 'fix' for Cabal-7107. The rejected unit is the library. hpc-bin-0.69 is a different package (exe:hpc) used at stage2.",
+      "evidence": [
+        "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/lib/ghc-9.8.4/lib/package.conf.d/hpc-0.7.0.0-e0e8.conf:1-4",
+        "/nix/store/an5jpyihbmgih4hyh0n0kjlvmfamvsmv-source/hpc-bin.cabal:2-4,30",
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/proposal.md:63-64"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-HPC-6][low] tests/provenance/test_cabal_7107_hpc.py is a characterization suite: stage1 lists directory not hpc; stage2 lists hpc library and hpc-bin SRP; compiler depends on hpc library; empty 01-index still written; failed log is installed 0.7.0.0 vs directory-1.3.10.0; CI excerpt selected 0.7.0.2 lib; proposal forbids loosening; invalidated review recorded. It does not run the solver, does not extract the cabal file from the hashed sdist, and cannot prove empty-index causation. That is acceptable for this investigation commit. Adjacent negative coverage for hpc-bin-as-the-conflict is present. Not a blocker for a later implementation review. This reviewer did not execute the tests (no process-exec).",
+      "evidence": [
+        "tests/provenance/test_cabal_7107_hpc.py:1-134",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:113-119"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "cabal.project.common at the pin sets allow-boot-library-installs: True and index-state: 2025-10-26T19:17:08Z. That is why cabal is allowed to replace boot libraries such as directory/hpc from source or Hackage. sources/manifest.json cabal-index-state still has nar_hash null and sha256 null; a real 01-index bind would have to fill that. CI cabal-update index-state 2026-07-07T21:19:07Z is recorded in the gap-map, not in the 142200 plan file.",
+      "evidence": [
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/cabal.project.common:1-2",
+        "sources/manifest.json:85-97",
+        "oracle/0001/evidence/2026-08-20T115800Z-stable-ghc-ci-gap-map/measurements.json:55",
+        "oracle/0001/evidence/2026-08-20T115800Z-stable-ghc-ci-gap-map/README.md:30-31"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "Goal 0020 remains active and incomplete. Goal 0001 remains blocked. oracle/expected/0001/ remains absent. artifacts/native-ghc/ remains absent. Cabal-7107 still blocks the native oracle compiler. nix/native-ghc.nix was not edited by the investigation or by this review. No INV-TEST-003 weakening of oracle expectations. No second native GHC compile in this slice.",
+      "evidence": [
+        "state/goal-state.json:4,19-25,292-302",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:3,68-76,155",
+        "nix/native-ghc.nix:86-87",
+        "oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/proposal.md:3-5"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "The empty 01-index hid Hackage hpc-0.7.0.2, leaving only GHC 9.8.4 installed hpc-0.7.0.0, which Cabal-7107s against source directory-1.3.10.0.",
+      "falsifier": "Same native-ghc recipe with a hashed 01-index containing hpc-0.7.0.2 metadata at mtime <= 2025-10-26T19:17:08Z, or with hpc-0.7.0.2 as a stage1 packages: path, still rejects only installed hpc-0.7.0.0 and never considers 0.7.0.2.",
+      "outcome": "untested-on-nix; supported-by-CI-and-failure-log"
+    },
+    {
+      "statement": "Injecting hashed hpc-0.7.0.2 as a stage1 packages: line with the current empty 01-index unblocks this Cabal-7107 without extra --allow-newer.",
+      "falsifier": "After that rewrite, stage1 still Cabal-7107s on host:hpc, or requires new allow-newer/hide-installed.",
+      "outcome": "untested"
+    },
+    {
+      "statement": "A synthetic 01-index whose hpc.cabal tar mtime is after 2025-10-26T19:17:08Z remains empty to the solver and reproduces Cabal-7107.",
+      "falsifier": "cabal --offline with that index selects host hpc-0.7.0.2 despite member mtimes newer than the project index-state.",
+      "outcome": "untested; consistent-with-empty-index-warning-text"
+    },
+    {
+      "statement": "After hpc-0.7.0.2 is visible, stage1 next fails on missing happy-2.1.7 / alex-3.5.4.0 (or another index unit) rather than completing.",
+      "falsifier": "Stage1 executables complete offline with only hpc-0.7.0.2 added to the universe and no happy/alex tarballs.",
+      "outcome": "untested; recorded-as-residual"
+    },
+    {
+      "statement": "hpc-bin-0.69 is required to resolve this stage1 Cabal-7107.",
+      "falsifier": "Committed stage1 plan and stage1 project list hpc-bin, or the failure log mentions hpc-bin.",
+      "outcome": "falsified-for-stage1"
+    }
+  ],
+  "files_changed": [],
+  "commands": [
+    {
+      "argv": [
+        "read-only-review",
+        "no-process-exec",
+        "HEAD",
+        "0a981bd181037f923417828dccf059927867d7c5"
+      ],
+      "exit_code": null,
+      "duration_seconds": null,
+      "stdout_log": "HEAD confirmed via git worktree ref files, not git(1).",
+      "stderr_log": "no process-exec tool in this reviewer"
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests.provenance.test_cabal_7107_hpc",
+      "status": "not-run",
+      "evidence": "Inspected. Characterizes Cabal-7107 hpc library vs directory, empty 01-index, CI hpc-0.7.0.2 lib, hpc-bin stage2, proposal forbids, invalidated review. Does not run the solver. Not executed."
+    },
+    {
+      "id": "tests.provenance.test_native_ghc_recipe",
+      "status": "not-run",
+      "evidence": "Inspected. Still requires empty-index substitute, USE_SYSTEM_CABAL=1, no Makefile patch, Cabal-7107 falsifier record. Not executed."
+    },
+    {
+      "id": "nix-build-native-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden this turn. Prior recorded failure oracle/0001/evidence/2026-08-20T141229Z-0020-native-ghc-cabal317-stage1-failure/ (Cabal-7107, empty index)."
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "oracle/expected/ lists only smoke.json; no 0001 directory."
+    }
+  ],
+  "artifacts": [],
+  "resources": {
+    "wall_seconds": 480,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": 0,
+    "max_processes": 1,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only. No edits, no agent spawn, no Nix/GHC compile, no --allow-newer, no oracle/expected/0001 write. Public GET of Hackage hpc-0.7.0.2 metadata and the GitHub job HTML were used only to corroborate committed cabal text and upload date; job log body was not retrieved. No credentials."
+  },
+  "known_defects": [
+    "F20-HPC-1/high: P-HPC-INDEX is not uniquely the smallest CI-matching offline input; packages: injection of already-hashed hpc-0.7.0.2 is smaller/safer for Goal 0020 hashed-offline bind; a full index without pinning solver tarballs is not a complete bind.",
+    "F20-HPC-1b/high: synthetic 01-index mtimes after 2025-10-26T19:17:08Z would still look empty to cabal and reproduce Cabal-7107.",
+    "F20-HPC-2/medium: empty-index causation overclaimed as 'Yes' versus the 14:12 untested hypothesis; high-confidence inference only.",
+    "F20-HPC-3/medium: CI stage2 plan string and full job log are not in the 142200 evidence directory; stage1 excerpt download section is truncated.",
+    "F20-HPC-4/low: hpc-0.7.0.2.cabal not shown extracted from the hashed sdist; hex tarball sha256 not re-derived from nix base32 here.",
+    "F20-HPC-5/question: do not confuse bindist bin/hpc with library hpc-0.7.0.0-e0e8 or with hpc-bin.",
+    "F20-HPC-6/low: characterization tests do not A/B the solver.",
+    "Goal 0020 still active: native oracle compiler not built; Cabal-7107 remains; empty 01-index still written; artifacts/native-ghc absent.",
+    "Goal 0001 remains blocked; do not activate."
+  ],
+  "uncertainty": [
+    "No Nix A/B with a non-empty index or packages: hpc-0.7.0.2 was run; solver success after making 0.7.0.2 visible is inferred from CI, not demonstrated on this recipe.",
+    "Whether packages: injection or a hashed index would next fail on happy-2.1.7/alex-3.5.4.0 on this Nix path is untested.",
+    "measurements.json tarball_sha256 hex versus nix-base32 17dnfs7wllcivxyl49gqn9xj1q94l43sbk57x8b690yjxh5ki0gh was not converted in this pass.",
+    "CI stage2 plan line for hpc-bin-0.69 is writer-asserted; full job 85750584380 log is not in-tree.",
+    "Cabal --offline cache layout for placing hpc-0.7.0.2.tar.gz under _build/packages/hackage.haskell.org/ was not re-read from cabal-install 3.17 sources in this slice."
+  ],
+  "review_points": [
+    "[FINDING F20-HPC-1][high] oracle/0001/evidence/2026-08-20T142200Z-0020-cabal-7107-hpc-directory/proposal.md:32-70 \u2014 P-HPC-INDEX is not uniquely the smallest CI-matching offline input. Full snapshot is not smallest and is incomplete without hashing solver tarballs (Goal 0020 hashed Cabal/Hackage inputs). Minimal synthetic index is not what CI used. packages: injection of already-hashed hpc-0.7.0.2 (nix/hackage-tarballs.nix:62-65; patch-cabal-projects.py URL rewrite) is smaller and more auditable, with acknowledged stage1 project-shape drift. Governor may later implement a hashed hpc-0.7.0.2 bind after an explicit choice; not in this review.",
+    "[FINDING F20-HPC-1b][high] proposal.md:43-54 and nix-build.log:90-95 \u2014 01-index member mtimes after index-state 2025-10-26T19:17:08Z keep the repo empty to cabal. Python tarfile default mtime reproduces Cabal-7107. packages: paths do not have this footgun.",
+    "[FINDING F20-HPC-2][medium] measurements.json 14:22 inferences.empty_index_caused_conflict 'Yes' vs 14:12 hypotheses_not_tested \u2014 empty-index causation is a high-confidence inference (empty repo, only installed hpc-0.7.0.0-e0e8, CI selected 0.7.0.2), not an executed Nix A/B. INV-TEST-002.",
+    "[FINDING F20-HPC-3][medium] ci-job-85750584380-stage1-plan.txt is a truncated excerpt; measurements.json:60 ci_stage2_plan is not independently dumped; full log sha256 8954aaaa... is not in the 142200 directory. Stage1 no-hpc-bin still stands on the committed unit list plus stage1 project file.",
+    "[FINDING F20-HPC-4][low] hpc-0.7.0.2.cabal not extracted from the hashed sdist in tests; live Hackage cabal matches; hex sha256 not re-derived here.",
+    "[FINDING F20-HPC-5][question] GHC 9.8.4 bin/hpc is the coverage tool, not the Cabal-7107 library unit hpc-0.7.0.0-e0e8. Do not hide the bindist tool.",
+    "[FINDING F20-HPC-6][low] test_cabal_7107_hpc.py is characterization only; missing solver A/B and tarball extraction. Not a current-tree blocker.",
+    "Q1: CI stage1 DID select host hpc-0.7.0.2 (lib) and directory-1.3.10.0. hpc-bin is not stage1; hpc-bin-0.69 is stage2 SRP. Stage2 CI plan string unbacked.",
+    "Q2: empty 01-index hiding 0.7.0.2 is the supported mechanism for this Cabal-7107; not Nix-falsified.",
+    "Q3: hpc-0.7.0.2 directory >= 1.1 && < 1.4 admits 1.3.10.0. YES.",
+    "Q4: packages: injection is smaller/safer for hashed-offline; P-HPC-INDEX is more CI-path-shaped only as a complete hashed snapshot, which this proposal is not yet.",
+    "Q5: happy-2.1.7 / alex-3.5.4.0 are correctly not this gate; likely next index-shaped failure; not in hackage-tarballs.nix.",
+    "Q6: no forbidden loosening (--allow-newer extras, hide installed hpc, upstream Makefile patch) on this commit.",
+    "Q7: nix/native-ghc.nix:87 still writes empty 01-index.tar.gz. CONFIRMED.",
+    "No critical finding forbids a later hashed hpc-0.7.0.2 bind. Do not mark Goal 0020 complete. Do not activate Goal 0001. Do not write oracle/expected/0001/."
+  ],
+  "children_active": false
+}
