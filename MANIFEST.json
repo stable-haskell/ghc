@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 138,
+  "file_count": 142,
   "files": [
     {
       "path": ".envrc",
@@ -448,6 +448,26 @@
       "path": "oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/programs.json",
       "bytes": 1136,
       "sha256": "034cc254b56062ead87bfcc1c65fdc9034557e262e57053f6626c902d0a89119"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T104746Z-adversarial-review-99729b4/README.md",
+      "bytes": 4945,
+      "sha256": "fa67da9078b3151c9d83bfe72819e1e240254cea219575d309e8797dbb5ff57c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T104746Z-adversarial-review-99729b4/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "99f2db108ed16df3605b0ef2d0467bac0b7cff18c0ab8d81eb4c03c55d36d71e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T104746Z-adversarial-review-99729b4/report.json",
+      "bytes": 33495,
+      "sha256": "00a77e43ee4365db902441295938698a9931cd7bafb677aeb5e3488a52dd2541"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T104746Z-adversarial-review-99729b4/task.json",
+      "bytes": 6488,
+      "sha256": "2d444bc7f3a5d403ae584c26e1408f066910c3c22d9766e7277cfaa867d59b4f"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

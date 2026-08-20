@@ -1,0 +1,497 @@
+{
+  "schema_version": 1,
+  "run_id": "0001-adv-review-99729b4",
+  "goal_id": "0001",
+  "role": "adversarial-reviewer",
+  "base_commit": "99729b4a6321130299a99c998330bece11464b65",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "Adversarial review of 99729b4 completed. Goal 0001 stays ready and is not accepted or activated. High findings: WeakKeyDeadCycle does not test HRP-002; NodupOnce does not test STACK-006; oracle/0001/src is not lease-protected; --write-expected still has no dirty-tree/hash gate. Contaminated programs.json hash matches 034cc254\u2026 and is not an oracle. Governor decides after resolving findings.",
+  "observations": [
+    {
+      "kind": "decision-needed",
+      "text": "This adversarial reviewer does not decide Goal 0001 activation, acceptance, or rejection. The governor must decide after resolving findings. Do not mark the goal active, do not copy oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/programs.json to oracle/expected/0001/, and do not run scripts/run_oracle_0001.py --write-expected against the current WeakKeyDeadCycle.hs.",
+      "evidence": [
+        "state/goal-state.json:21 status ready, active_goal null",
+        "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal:1-18 report only, do not patch or mark accepted",
+        "oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/README.md:70-73 do not copy to expected"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "HEAD is 99729b4a6321130299a99c998330bece11464b65. Goal 0001 is ready, not active. The inspected range 244aa76..99729b4 is this single freeze commit. oracle/expected/0001/ is absent. Worktree porcelain is empty. No child agents were spawned.",
+      "evidence": [
+        "git rev-parse HEAD == 99729b4a6321130299a99c998330bece11464b65",
+        "state/goal-state.json:3 active_goal null",
+        "state/goal-state.json:21 Goal 0001 status ready"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Contaminated capture programs.json SHA-256 is 034cc254b56062ead87bfcc1c65fdc9034557e262e57053f6626c902d0a89119 (1136 bytes), matching the committed README digest and MANIFEST/SHA256SUMS. Source hashes in that README match the committed oracle/0001/src/*.hs files. oracle/expected/0001/programs.json does not exist. Treat the capture as invalid evidence only.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/README.md:45 digest 034cc254b56062ead87bfcc1c65fdc9034557e262e57053f6626c902d0a89119",
+        "shasum -a 256 of programs.json equals that digest",
+        "tests/foundation/test_0001_contract.py:62-77 asserts expected absent and digest match"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F1][high] oracle/0001/src/WeakKeyDeadCycle.hs:20 \u2014 WeakKeyDeadCycle does not test HRP-002 as specified. Violates docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md HRP-002 required_observation (key/value semantically inactive) and INV-TEST-001/I-041. Failure scenario: native GHC collects the key\u2194value cycle (deRefWeak \u2192 Nothing) while this program prints (\"HRP-002\",False) because it observes a finalizer IORef after two performGC calls, not semantic inactivity. A later exact-stdout freeze of False would invert the architecture gate: a JVM that also fails to run finalizers promptly could match native without implementing ephemerons; a JVM that collects and finalizes more eagerly would mismatch. Smallest remediation: keep the Weak handle, drop key/value, observe deRefWeak == Nothing after major GC; do not use finalizer completion as the HRP-002 signal (that is HRP-006). Smallest falsifier already run: /tmp DeadDeref printed (\"DeadDeref\",False) meaning deRefWeak was Nothing, five times.",
+      "evidence": [
+        "oracle/0001/src/WeakKeyDeadCycle.hs:20 discards Weak and attaches finalizer writeIORef cleared True",
+        "oracle/0001/src/WeakKeyDeadCycle.hs:23-26 two performGC then print gone",
+        "oracle/0001/contract.json:68 required_observation key/value semantically inactive; falsifies_when cycle remains permanently active",
+        "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md:10 HRP-002 semantically inactive vs permanently active",
+        "libraries/ghc-internal/.../GHC/Internal/Weak.hs:49-59 promptness of finalizers is not guaranteed; finalizer may never run on exit",
+        "rts/Weak.c:170-179 Haskell finalizers scheduled on a new TSO via createIOThread/scheduleThread, not run inside performGC",
+        "libraries/ghc-internal/.../GHC/Internal/System/Mem.hs:36-49 performGC = performMajorGC; performBlockingMajorGC exists and still is not a finalizer barrier",
+        "native original program: (\"HRP-002\",False) x5 unthreaded, x5 -threaded, x3 +RTS -N, x3 performBlockingMajorGC",
+        "native DeadDeref keep-Weak deRefWeak: (\"DeadDeref\",False) x5 i.e. Nothing / semantically inactive",
+        "native DeadFinalizerWait yield/threadDelay loop: (\"DeadFinalizerWait\",True) x3 finalizer does run if the mutator yields"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F1-polarity][high] oracle/0001/src/WeakKeyDeadCycle.hs:26 \u2014 Inference: the contaminated False is a finalizer-scheduling miss, not proof the cycle stayed semantically active. Evidence polarity: deRefWeak Nothing (inactive) vs finalizer flag False (program's intended 'collected' signal failed). Do not bless False. Fact/inference split: False stdout is fact; 'cycle still live' is a falsified hypothesis.",
+      "evidence": [
+        "oracle/0001/evidence/.../README.md:65-68 intended signal for collected was True; capture is False",
+        "oracle/0001/evidence/.../README.md:73 Do not treat False as a blessed expected result",
+        "DeadDeref vs original program outputs above"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F2][high] oracle/0001/src/NodupOnce.hs:13 \u2014 NodupOnce does not test STACK-006. Matrix STACK-006 is 'exception after effect but before update under noDuplicate' / 'no duplicate effect on resume/retry'. The program double-forces a local unsafePerformIO thunk with an extra noDuplicate and never injects an exception. unsafePerformIO already wraps noDuplicate (GHC.Internal.IO.Unsafe.hs:127). /tmp NodupPlain without the inner noDuplicate still printed (\"NodupPlain\",1,1). A JVM that replays effects on exception-retry can still match this stdout. Smallest remediation: thunk that performs an effect then raises before update; catch; re-force; assert effect count is 1 under noDuplicate. Violates INV-TEST-001, I-022, matrix STACK-006.",
+      "evidence": [
+        "oracle/0001/src/NodupOnce.hs:9-18",
+        "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md:42 STACK-006 exception after effect but before update",
+        "oracle/0001/contract.json:90 required_observation noDuplicate-protected effect is not replayed (already weaker than the matrix)",
+        "libraries/ghc-internal/src/GHC/Internal/IO/Unsafe.hs:127 unsafePerformIO m = unsafeDupablePerformIO (noDuplicate >> m)",
+        "native NodupOnce (\"STACK-006\",1,1); NodupPlain (\"NodupPlain\",1,1)"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F3][high] scripts/run_oracle_0001.py:90 \u2014 --write-expected still has no committed-input, dirty-tree, source-hash, or compiler-rev gate; it overwrites oracle/expected/0001/programs.json even when compile_exit != 0, then returns 1. Comparison at line 105 is exact payload['cases'] equality (id/source/compile_exit/run_exit/stdout) and ignores profile_id, ghc_rev, compiler_version, and flags. Combined with F1, a trusted capture of current WeakKeyDeadCycle would freeze the wrong polarity. This is the same ORACLE-POLICY \u00a74 / INV-TEST-003 class of defect that produced the contaminated run; the freeze reverted silent filters but did not close the capture path. Smallest remediation: refuse --write-expected unless git is clean, source SHA-256 matches MANIFEST, ghc --info commit matches contract ghc_rev, expected is absent or explicitly rebaselined; compare compiler identity; never write expected on compile failure. Do not copy the contaminated file.",
+      "evidence": [
+        "scripts/run_oracle_0001.py:59 --write-expected",
+        "scripts/run_oracle_0001.py:90-99 writes EXPECTED then checks compile failures",
+        "scripts/run_oracle_0001.py:105-108 compares only cases",
+        "docs/testing/ORACLE-POLICY.md:37-47 qualification freeze aborts on dirty/mismatched inputs",
+        "oracle/0001/evidence/.../README.md:10-21 INV-TEST-001/003 contamination narrative",
+        "tests/foundation/test_0001_contract.py:46-60 only bans strict_programs/timing_dependent_programs strings"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F4][high] scripts/agent_leases.py:103 \u2014 oracle/0001/src/ is documented as coordinator-owned oracle input but is absent from PROTECTED_PREFIXES, from contract.protected_paths, and from FILE-OWNERSHIP coordinator-only bullets. A write lease with allow_paths including oracle/0001/src/ (or oracle/) can edit HRP/STACK oracle programs after freeze. Violates INV-TEST-001, I-060, docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md:66. Smallest remediation: add oracle/0001/src/ and oracle/0001/evidence/ to PROTECTED_PREFIXES, contract.protected_paths, and FILE-OWNERSHIP; add a lease test that path_in_prefixes('oracle/0001/src/WeakKeyDeadCycle.hs', PROTECTED_PREFIXES) is true.",
+      "evidence": [
+        "scripts/agent_leases.py:103-115 PROTECTED_PREFIXES has contract.json and expected/ but not src/ or evidence/",
+        "oracle/0001/contract.json:52-65 protected_paths same gap",
+        "docs/roadmap/FILE-OWNERSHIP.md:17 lists evidence and contract, not src/",
+        "docs/roadmap/INTERFACE-MAP.md:53 oracle/0001/src/ owner oracle/coordinator",
+        "docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md:66 sources are coordinator-owned inputs",
+        "tests/foundation/test_leases.py does not mention PROTECTED_PREFIXES contents"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F5][medium] schemas/goal-0001-experiment.schema.json:42 \u2014 Schema does not freeze the contract. thresholds and oracle are unconstrained {type:object}; protected_paths is optional; ghc_rev is any string; silent fields such as timing_dependent_programs can be added under oracle without schema failure. tests/foundation/test_0001_contract.py never validates contract.json against this schema. scripts/verify_sources.py and scripts/validate_handoff.py do not load goal-0001-experiment.schema.json. schemas/README.md:13 overclaims that make source-verify validates instances. Smallest remediation: additionalProperties false on oracle/thresholds with required keys; enum network=disabled; forbid unknown oracle keys; jsonschema-validate contract in test_0001_contract and source-verify; require protected_paths to include src/ and evidence/.",
+      "evidence": [
+        "schemas/goal-0001-experiment.schema.json:42-43 thresholds and oracle type object only",
+        "schemas/README.md:13 make source-verify validates instances",
+        "scripts/verify_sources.py:163-164 only source-manifest and profile",
+        "tests/foundation/test_0001_contract.py:16-77 no jsonschema"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F6][medium] oracle/0001/contract.json:113 \u2014 STOR-001 is in the frozen contract but not in docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md. test_matrix_ids_are_frozen uses matrix \u2286 contract and a regex that omits STOR-\\d+, so the mismatch cannot fail. Contract notes claim observations are frozen from the matrix. Violates INV-TEST-002 (facts vs freeze completeness) and the experiment-contract claim that the matrix is the case catalog. Smallest test: assert set(contract ids)==set(matrix ids) including STOR, and that each required_observation/falsifies_when matches the matrix row.",
+      "evidence": [
+        "oracle/0001/contract.json:113 STOR-001",
+        "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md has no STOR table (ends STACK/FFI/JVM + decision rule)",
+        "tests/foundation/test_0001_contract.py:25-30 regex HRP|DEAD|STACK|FFI|JVM only; issubset not equality"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F7][medium] oracle/0001/contract.json:90 \u2014 STACK-006 required_observation in the machine contract ('noDuplicate-protected effect is not replayed') is weaker than the frozen matrix row ('exception after effect but before update under noDuplicate'). Combined with F2, the freeze already dropped the exception-before-update obligation from the executable contract. Smallest remediation: copy matrix wording into contract.json; test string equality per id.",
+      "evidence": [
+        "oracle/0001/contract.json:90",
+        "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md:42"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F8][medium] scripts/run_oracle_0001.py:20 \u2014 Runner does not enforce contract oracle.network=disabled, does not apply spike_wall_seconds/spike_no_output_seconds, does not sanitize child env, and hardcodes -O0 at line 28 while recording contract flags in the payload. Untrusted interpolation is not used (argv subprocess: good). Smallest remediation: pass contract['oracle']['flags']; wrap compiles/runs with timeout and a sanitized env; document that network-disabled is enforced by the supervisor not the runner, or actually disable it.",
+      "evidence": [
+        "scripts/run_oracle_0001.py:20-21 subprocess.run argv, inherit env",
+        "scripts/run_oracle_0001.py:27-29 hardcoded -O0",
+        "oracle/0001/contract.json:31-37 network disabled, flags [-O0]",
+        "oracle/0001/contract.json:26-29 spike_wall_seconds 7200 / spike_no_output_seconds 600 unused by runner"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F9][medium] oracle/0001/src/DeepRec.hs:10 \u2014 Native STACK-001 analog is deep 200. Threshold java_accelerator_max_frames is 256 and haskell_logical_stack_limit is 10000. Matching native stdout (\"STACK-001\",200) cannot witness 'Java stack grows with source depth'. Experiment contract labels this a native contrast, so the spike must not treat this program as the overflow falsifier. Smallest remediation: keep DeepRec as contrast only; add a spike-owned depth/fuel case bound to thresholds; do not later freeze 200 as the STACK-001 depth.",
+      "evidence": [
+        "oracle/0001/src/DeepRec.hs:5-10 deep 200",
+        "oracle/0001/contract.json:17-20 java_accelerator_max_frames 256, haskell_logical_stack_limit 10000",
+        "docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md:77 native contrast; JVM spike must not host-overflow",
+        "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md:37 STACK-001 falsifies when Java stack grows with source depth",
+        "native (\"STACK-001\",200)"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F10][medium] docs/roadmap/FILE-OWNERSHIP.md:17 \u2014 oracle/0001/evidence/ is coordinator-only in FILE-OWNERSHIP and INTERFACE-MAP but is not in PROTECTED_PREFIXES or contract.protected_paths. A writer could alter or delete the contaminated capture used as INV-TEST-003 evidence. Smallest remediation: protect evidence/ in leases and contract; add a test that the capture digest remains 034cc254\u2026 (already present) and that path_in_prefixes hits evidence/.",
+      "evidence": [
+        "docs/roadmap/FILE-OWNERSHIP.md:17",
+        "docs/roadmap/INTERFACE-MAP.md:54",
+        "scripts/agent_leases.py:103-115",
+        "oracle/0001/contract.json:52-65"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F11][low] Makefile:4 \u2014 No documented make target for scripts/run_oracle_0001.py. oracle-smoke exists for the Goal 0000 corpus only. Project driver policy requires Makefile targets for recurring commands. Smallest remediation: add oracle-0001 that runs the runner without --write-expected and fails closed when expected is absent.",
+      "evidence": [
+        "Makefile:4 .PHONY list has oracle-smoke not oracle-0001",
+        "Makefile:33-34 oracle-smoke \u2192 run_oracle_smoke.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "[FINDING F12][low] oracle/0001/src/WeakKeyDeadCycle.hs:20 \u2014 Uses mkWeak on an IORef box rather than mkWeakIORef, which GHC.Internal.Weak.hs:81-95 documents as fragile because the compiler may optimize the box away. At -O0 native DeadDeref still cleared. Not the cause of False. Smallest remediation: use mkWeakIORef / MutVar# identity for IORef keys if a finalizer is kept for HRP-006.",
+      "evidence": [
+        "oracle/0001/src/WeakKeyDeadCycle.hs:20 mkWeak keyRef value",
+        "libraries/ghc-internal/src/GHC/Internal/Weak.hs:81-95",
+        "libraries/ghc-internal/src/GHC/Internal/Data/IORef.hs:41-43 mkWeakIORef uses mkWeak# r# r"
+      ]
+    },
+    {
+      "kind": "unknown",
+      "text": "[FINDING F13][question] pinned GHC --info Project Git commit id is the placeholder GIT_COMMIT_ID; .cache/ghc-native/src has no .git. The binary version string matches the contaminated capture. Cannot independently bind this file to contract ghc_rev 2c2ebfa8a18a017f023d3681efc98e6731281abd. Same uncertainty recorded in the evidence README. Do not treat the binary as a cryptographic pin.",
+      "evidence": [
+        "ghc --info Project Git commit id GIT_COMMIT_ID",
+        "oracle/0001/contract.json:5 ghc_rev 2c2ebfa8a18a017f023d3681efc98e6731281abd",
+        "oracle/0001/evidence/.../README.md:38-39 claimed ghc_rev not independently bound to the binary"
+      ]
+    },
+    {
+      "kind": "unknown",
+      "text": "[FINDING F14][question] state/goal-state.json:7 \u2014 Goal 0000 status is complete but completion_commit and artifact_manifest are null. Goal 0001 pre-execution gate requires matching those hashes before activation. Not introduced by 99729b4; blocks a later active commit.",
+      "evidence": [
+        "state/goal-state.json:10-14 Goal 0000 complete, completion_commit null",
+        "goals/0001-architecture-falsification-spikes.md:33 verify prerequisite final commit/artifact hashes"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "WeakChain.hs is a valid HRP-003 analog on this native compiler at -O0. Hypothesis that k2 remains a main-local true root was falsified: BrokenChainSameMain (v1 does not point at k2, k2 in the same do-block shape) printed (True, False). Original WeakChain printed (True, True). ChainScope/ChainInner also (True, True). Core dump of WeakChain shows k2 bound by a lambda whose body uses k2 only at mkWeak; later continuations do not list k2 as a free use after that. WeakKeyLive printed (1, True, True); LiveNeg dropping the key printed (False, False). These two programs are not the high findings.",
+      "evidence": [
+        "oracle/0001/src/WeakChain.hs:10-21",
+        "oracle/0001/src/WeakKeyLive.hs:10-21",
+        "native WeakChain (\"HRP-003\",True,True); WeakKeyLive (\"HRP-001\",1,True,True)",
+        "/tmp BrokenChainSameMain (True, False); NoChain (True, False); LiveNeg (False, False)"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Silent-filter regression is absent in this tree: contract.oracle has no strict_programs/timing_dependent_programs; runner source does not contain those identifiers; WeakKeyDeadCycle.hs remains a named oracle_program. That INV-TEST-003 weakening described in the evidence README is not present at 99729b4. This does not repair F1-F3.",
+      "evidence": [
+        "tests/foundation/test_0001_contract.py:46-60",
+        "scripts/run_oracle_0001.py full file has no those identifiers",
+        "oracle/0001/contract.json:68 oracle_program WeakKeyDeadCycle.hs"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Freeze slice contains no spike implementation, no Unsafe/JNI/private JDK API, no <clinit> CAF, no Cmm/private RTS hidden as FFI, no oracle/expected/0001 write, no dependency/lockfile/source-pin change, no secret, and no LLM co-author. Author is Moritz Angermann <moritz@zw3rk.com>. Checklist items for JMM/VarHandle, verifier/classfile, FFI lifetimes, and hidden Java locals are not applicable to this commit's paths.",
+      "evidence": [
+        "git show --stat 99729b4 18 files: contract, src, evidence, schema, runner, tests, ownership, MANIFEST/SHA256SUMS",
+        "sources/manifest.json and profiles/initial-profile.json unchanged in this commit"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "WeakKeyDeadCycle stdout False means the key\u2194value cycle remained semantically active under native GHC (HRP-002 falsified on the oracle itself).",
+      "falsifier": "Keep the Weak handle, drop key/value, deRefWeak after two performGC; Nothing means semantically inactive. Also wait/yield for the finalizer separately.",
+      "outcome": "Falsified. DeadDeref printed alive=False (deRefWeak Nothing) five times. DeadFinalizerWait printed True after yield/delay. Original program False is a finalizer-scheduling observation, not cycle liveness."
+    },
+    {
+      "statement": "WeakChain k2 remains a true root of main at -O0, so (True,True) does not test chained ephemeron activation.",
+      "falsifier": "Same do-block shape with v1 not pointing at k2; w2 should clear if k2 is not a leftover root.",
+      "outcome": "Falsified. BrokenChainSameMain printed (True, False). Original WeakChain (True, True) is consistent with v1\u2192k2 ephemeron chaining on this compiler."
+    },
+    {
+      "statement": "performBlockingMajorGC or -threaded will make the original WeakKeyDeadCycle finalizer visible (True) without a yield loop.",
+      "falsifier": "Compile original source with -threaded and with a performBlockingMajorGC variant; print the flag.",
+      "outcome": "Falsified. Still False for -threaded x5, +RTS -N x3, and performBlockingMajorGC x3. Only an explicit yield/threadDelay loop produced True."
+    },
+    {
+      "statement": "NodupOnce stdout (1,1) is caused by the explicit noDuplicate rather than thunk update/sharing.",
+      "falsifier": "Same program without inner noDuplicate (unsafePerformIO already has noDuplicate).",
+      "outcome": "Falsified as a STACK-006 witness. NodupPlain still printed (1,1). The extra noDuplicate is not what the stdout tests."
+    }
+  ],
+  "files_changed": [],
+  "commands": [
+    {
+      "argv": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": null,
+      "stderr_log": null
+    },
+    {
+      "argv": [
+        "git",
+        "status",
+        "--porcelain"
+      ],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": null,
+      "stderr_log": null
+    },
+    {
+      "argv": [
+        "git",
+        "show",
+        "--stat",
+        "99729b4"
+      ],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": null,
+      "stderr_log": null
+    },
+    {
+      "argv": [
+        "git",
+        "diff",
+        "--stat",
+        "244aa76..99729b4"
+      ],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": null,
+      "stderr_log": null
+    },
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "tests.foundation.test_0001_contract",
+        "-v"
+      ],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": null,
+      "stderr_log": null
+    },
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "tests.foundation.test_leases",
+        "tests.foundation.test_manifest",
+        "-v"
+      ],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": null,
+      "stderr_log": null
+    },
+    {
+      "argv": [
+        "python3",
+        "scripts/verify_sources.py",
+        "--require-hashes"
+      ],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": null,
+      "stderr_log": null
+    },
+    {
+      "argv": [
+        "python3",
+        "scripts/validate_handoff.py"
+      ],
+      "exit_code": 1,
+      "duration_seconds": null,
+      "stdout_log": null,
+      "stderr_log": "pre-existing: SKIP_DIR_NAMES includes .worktrees so running from this worktree reports every tracked file absent"
+    },
+    {
+      "argv": [
+        "shasum",
+        "-a",
+        "256",
+        "oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/programs.json"
+      ],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "034cc254b56062ead87bfcc1c65fdc9034557e262e57053f6626c902d0a89119",
+      "stderr_log": null
+    },
+    {
+      "argv": [
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/ghc-native/src/_build/dist/bin/ghc",
+        "--version"
+      ],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
+      "stderr_log": null
+    },
+    {
+      "argv": [
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/ghc-native/src/_build/dist/bin/ghc",
+        "-O0",
+        "-o",
+        "/tmp/jvm-ghc-0001-adv-review-99729b4/WeakKeyDeadCycle",
+        "oracle/0001/src/WeakKeyDeadCycle.hs"
+      ],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": null,
+      "stderr_log": null
+    },
+    {
+      "argv": [
+        "/tmp/jvm-ghc-0001-adv-review-99729b4/WeakKeyDeadCycle"
+      ],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "(\"HRP-002\",False)",
+      "stderr_log": null
+    },
+    {
+      "argv": [
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/ghc-native/src/_build/dist/bin/ghc",
+        "-O0",
+        "-threaded",
+        "-o",
+        "/tmp/jvm-ghc-0001-adv-review-99729b4-thr/wkdc-thr",
+        "oracle/0001/src/WeakKeyDeadCycle.hs"
+      ],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": null,
+      "stderr_log": null
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests.foundation.test_0001_contract",
+      "status": "passed",
+      "evidence": "6 tests OK in 0.010s"
+    },
+    {
+      "id": "tests.foundation.test_leases+test_manifest",
+      "status": "passed",
+      "evidence": "9 tests OK"
+    },
+    {
+      "id": "scripts.verify_sources --require-hashes",
+      "status": "passed",
+      "evidence": "profile stable-ghc-9.14 ghc 2c2ebfa8a18a017f023d3681efc98e6731281abd"
+    },
+    {
+      "id": "scripts.validate_handoff",
+      "status": "failed",
+      "evidence": "pre-existing SKIP_DIR_NAMES .worktrees false-absent when cwd is a worktree; not introduced by 99729b4"
+    },
+    {
+      "id": "native-oracle-0001-five-programs",
+      "status": "passed",
+      "evidence": "compile_exit=0 run_exit=0; DeepRec (\"STACK-001\",200); NodupOnce (\"STACK-006\",1,1); WeakChain (\"HRP-003\",True,True); WeakKeyDeadCycle (\"HRP-002\",False); WeakKeyLive (\"HRP-001\",1,True,True). Evidence, not expected freeze."
+    },
+    {
+      "id": "native-WeakKeyDeadCycle-deRefWeak-DeadDeref",
+      "status": "passed",
+      "evidence": "deRefWeak Nothing (printed alive False) x5; contradicts using finalizer False as HRP-002 inactivity"
+    },
+    {
+      "id": "make check",
+      "status": "not-run",
+      "evidence": "required_tests listed unittest + optional native + evidence SHA-256 only; validate_handoff is unusable in this worktree (SKIP_DIR_NAMES)"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/programs.json",
+      "sha256": "034cc254b56062ead87bfcc1c65fdc9034557e262e57053f6626c902d0a89119"
+    },
+    {
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.agent-runs/0001-adv-review-99729b4/report.json",
+      "sha256": "f7e7f082942782f154b9c961413a74c4ce30ef7106fa89fe1163141d7460d06d"
+    }
+  ],
+  "resources": {
+    "wall_seconds": 1800,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": null,
+    "max_processes": 12,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Wrote only .agent-runs/0001-adv-review-99729b4/report.json. No deny_paths edits. No network tools. No --write-expected. No child agents. Native compiles restricted to /tmp. credentials_unavailable true as required."
+  },
+  "known_defects": [
+    "high: oracle/0001/src/WeakKeyDeadCycle.hs:20: observes finalizer after two performGC, not HRP-002 semantic inactivity; native deRefWeak is Nothing while stdout is False",
+    "high: oracle/0001/src/NodupOnce.hs:13: no exception-before-update; extra noDuplicate is redundant with unsafePerformIO; not STACK-006",
+    "high: scripts/run_oracle_0001.py:90: --write-expected has no dirty-tree/hash/compiler-rev gate and writes on compile failure; compares stdout only",
+    "high: scripts/agent_leases.py:103: oracle/0001/src/ not in PROTECTED_PREFIXES despite coordinator-owned oracle inputs",
+    "medium: schemas/goal-0001-experiment.schema.json:42: oracle/thresholds unconstrained; schema not enforced by tests or source-verify",
+    "medium: oracle/0001/contract.json:113: STOR-001 missing from falsification matrix; test is one-way and omits STOR",
+    "medium: oracle/0001/contract.json:90: STACK-006 observation weaker than matrix exception-before-update wording",
+    "medium: scripts/run_oracle_0001.py:20: network-disabled/timeout/env sanitization/compiler identity not enforced",
+    "medium: oracle/0001/src/DeepRec.hs:10: depth 200 below java_accelerator_max_frames 256; cannot witness STACK-001 overflow",
+    "medium: docs/roadmap/FILE-OWNERSHIP.md:17: evidence/ coordinator-only but not lease-protected",
+    "low: Makefile:4: no oracle-0001 target",
+    "low: oracle/0001/src/WeakKeyDeadCycle.hs:20: mkWeak on IORef box instead of mkWeakIORef",
+    "question: pinned ghc --info Git commit id is GIT_COMMIT_ID; cannot bind binary to 2c2ebfa8\u2026",
+    "question: state/goal-state.json:10: Goal 0000 completion_commit null blocks 0001 pre-execution hash match"
+  ],
+  "uncertainty": [
+    "Pinned compiler has no .git and reports Project Git commit id GIT_COMMIT_ID; binary identity vs contract ghc_rev is not independently proven in this environment (same note as the contaminated README).",
+    "python3 jsonschema was not importable in this shell; contract-vs-schema enforcement was checked by reading the schema, not by jsonschema.validate.",
+    "make check was not run; validate_handoff.py skips every file whose path contains .worktrees, so it false-fails in this delegated worktree. That skip is pre-existing, not part of 99729b4.",
+    "Did not inspect STG/Cmm for WeakKeyLive val liveness; LiveNeg suggests unused locals die, but a later -O change could alter roots.",
+    "Peak RSS, disk delta, and model tokens were not measured.",
+    "Whether the governor will treat an HRP-002 source rewrite as an explicit freeze revision (required) versus a silent oracle edit (forbidden) is a process decision, not decided here."
+  ],
+  "review_points": [
+    "Scope/provenance: Goal 0001 ready not active; base 99729b4 confirmed; 244aa76..99729b4 is this freeze only; no pin/lockfile/ADR/oracle-expected smuggle; no secrets; evidence capture committed as invalid.",
+    "Compiler/IR: N/A (no JSTG/Cmm in this slice).",
+    "Bytecode/JVM: N/A (no classfile emission).",
+    "Stack/laziness/exceptions: DeepRec too small (F9); NodupOnce does not cover exception-before-update noDuplicate (F2); no spike hidden-Java-local tests in this commit.",
+    "Concurrency/JMM: N/A.",
+    "Reachability/GC: WeakKeyLive plausible HRP-001; WeakChain plausible HRP-003 after leftover-root falsifier; WeakKeyDeadCycle does not test HRP-002 (F1); no HRP-004 native program (allowed as oracle_program null).",
+    "FFI/native: N/A for spikes; runner has no native-library load; argv not shell-interpolated.",
+    "Tests/oracle: silent filters absent (good); expected/0001 absent (good); contamination hash matches and is not expected (good); schema/tests do not fully enforce the freeze (F5-F7); runner capture path still dangerous (F3).",
+    "Security/resources/cleanup: no secrets in the commit; runner inherits env and has no timeout (F8); /tmp native bins left outside the repo; children_active false.",
+    "Ownership: src/ and evidence/ not in PROTECTED_PREFIXES (F4, F10).",
+    "A: FACT: oracle/0001/src/WeakKeyDeadCycle.hs does not test HRP-002 required_observation (semantic inactivity of key/value when only the weak record holds them and value points at key). It tests whether a finalizer wrote True after two performGC calls. Native deRefWeak on the same graph is Nothing (inactive) while the program prints False.",
+    "B: FACT: deterministic stdout from that program is not justified as native GHC HRP-002 semantics of pinned 9.14. GHC.Internal.Weak documents non-prompt finalizers; RTS schedules Haskell finalizers on another TSO; performGC/performBlockingMajorGC/-threaded still printed False; only a yield/delay loop printed True. Repeatable False on this host is a scheduling artifact, not a licensed expected result.",
+    "C: FACT: program defect (finalizer vs inactivity, discarded Weak handle, performGC as false barrier) and runner defect (exact stdout coupling, --write-expected without freeze/hash/dirty-tree/compiler-rev gate, no identity compare). WeakChain leftover-root defect: falsified. Contaminated capture is evidence, not an oracle. Do not copy it to oracle/expected/."
+  ],
+  "children_active": false
+}
