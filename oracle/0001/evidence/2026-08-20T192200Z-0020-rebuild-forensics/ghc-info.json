@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "project_git_commit_id_both": "GIT_COMMIT_ID",
+  "compiler_version_both": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
+  "info_keys": 95,
+  "differing_keys": [
+    "Global Package DB",
+    "LibDir",
+    "unlit command"
+  ],
+  "differing_keys_note": "Those three values are the output store path of each realization (runtime --info), not extra compiled flags. settings file bytes are identical."
+}

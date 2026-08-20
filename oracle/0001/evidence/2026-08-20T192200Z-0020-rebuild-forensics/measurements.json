@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-20T19:22:21Z",
+  "head": "eb52b531363f47dc18eb6ff3c81bca1d79e2813d",
+  "third_build": false,
+  "diffoscope": "not present on PATH; not in flake; not provisioned",
+  "nix_diff": "not present",
+  "tools_used": ["python3", "otool", "ar", "codesign", "shasum", "nix-store --query"],
+  "outputs_altered": false,
+  "gc": false,
+  "preservation": {
+    "original_store": "/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14",
+    "original_valid": true,
+    "original_gc_root": ".cache/native-ghc",
+    "check_store": "/nix/store/vpsl64q976hs7qbjzfqr7kg5sq3c65s0-ghc-jvm-native-oracle-9.14",
+    "check_valid": false,
+    "check_gc_root": "none (invalid path cannot be a nix-store root)",
+    "check_copy": ".cache/forensics/vpsl64q976hs7qbjzfqr7kg5sq3c65s0-ghc-jvm-native-oracle-9.14",
+    "check_copy_binary_sha256_match": true
+  },
+  "identities": {
+    "drv": "/nix/store/zj7chm3v062qinhl3k6zm4arvff4a6l5-ghc-jvm-native-oracle-9.14.drv",
+    "original_nar": "sha256:0g50yx0xhr4idm95qdd4zjx2gjsh5yhvkwq6xqy2m870a197dyqm",
+    "original_nix_hash_path": "sha256-Fft2UlDgoCo87gbzuaEvUMsnuvykNVxSbZFk2EH3oDw=",
+    "original_binary_sha256": "7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af",
+    "rebuild_nar": null,
+    "rebuild_nix_hash_path": "sha256-SNu/QfGdIf0a93MYHF4uC8AJF8sAjSjNiq+hAkr/EmU=",
+    "rebuild_binary_sha256": "6487a8b282b06689b57eff27a939bf0e7049f35056b86addd5712155c5c615d1"
+  },
+  "recipe_sha256_native_ghc_nix": "00d6631afeaba4f35aad47492fc8a67a5ef3c1c87620c4a0ad6e90f86f787223"
+}

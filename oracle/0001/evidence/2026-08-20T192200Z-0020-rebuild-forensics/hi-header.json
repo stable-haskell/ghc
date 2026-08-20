@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "total_hi": 2215,
+  "changed_hi": 2215,
+  "identical_hi": 0,
+  "magic_prefix_hex": "01face640439313430",
+  "magic_note": "All sampled .hi files start 01face64 04 '9140' (GHC interface magic + 9.14).",
+  "first_diff_offset_histogram": {
+    "13": 1585,
+    "31": 615,
+    "12": 10,
+    "32": 5
+  },
+  "first_diff_offset_range": [
+    12,
+    32
+  ],
+  "size_delta_histogram_new_minus_orig": {
+    "0": 620,
+    "-1": 502,
+    "1": 462,
+    "-2": 271,
+    "2": 211,
+    "-3": 77,
+    "3": 60,
+    "-4": 9,
+    "-8": 1,
+    "4": 1
+  },
+  "span_count_note": "Not header-only: median differing-byte count 6362; some files have hundreds of spans. Only 2/2215 .hi files contain /nix/var/nix/builds/ (Paths_Cabal, Paths_haddock_api). The other 2213 still differ.",
+  "sample_heads": [
+    {
+      "path": "lib/aarch64-apple-darwin/Cabal-3.17.0.1/Distribution/Backpack/Id.hi",
+      "orig_head_hex": "01face640439313430000000252800000cc300000c1600000b020000010000d089a3fbe9ffc3f67ed893aebed8aec0c3",
+      "new_head_hex": "01face640439313430000000252800000cc300000c1600000b020000010000c689ffb1a99fdbc1d201c784efbc84908b",
+      "note": "Four 32-bit fields after magic identical; following 16-byte field differs."
+    }
+  ]
+}

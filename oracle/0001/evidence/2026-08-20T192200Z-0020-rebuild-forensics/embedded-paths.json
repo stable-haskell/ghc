@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "fact": "bin/ghc contains 303 occurrences of a single Nix private-build prefix. The 7 relative suffixes are identical across realizations; only nix-PID-NONCE differs.",
+  "original_prefix": "/nix/var/nix/builds/nix-40913-764422641/",
+  "rebuild_prefix": "/nix/var/nix/builds/nix-41031-19990418/",
+  "original_nonce": "nix-40913-764422641",
+  "rebuild_nonce": "nix-41031-19990418",
+  "nonce_len_original": 19,
+  "nonce_len_rebuild": 18,
+  "occurrences_in_bin_ghc": 303,
+  "unique_prefixes_per_binary": 1,
+  "relative_suffixes": [
+    {
+      "count": 117,
+      "suffix": "source/_build/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Cmm/Parser.hs"
+    },
+    {
+      "count": 96,
+      "suffix": "source/_build/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Parser.hs"
+    },
+    {
+      "count": 83,
+      "suffix": "source/_build/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/rts/AutoApply.cmm.h"
+    },
+    {
+      "count": 4,
+      "suffix": "source/_build/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/rts/AutoApply_V16.cmm.h"
+    },
+    {
+      "count": 1,
+      "suffix": "source/_build/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Cmm/Lexer.hs"
+    },
+    {
+      "count": 1,
+      "suffix": "source/_build/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Parser/Lexer/String.hs"
+    },
+    {
+      "count": 1,
+      "suffix": "source/_build/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/global-autogen/GHC/Platform/Constants.hs"
+    }
+  ],
+  "HS_o_with_prefix": {
+    "lib/aarch64-apple-darwin/ghc-9.14/HSghc-9.14.o": 216,
+    "lib/aarch64-apple-darwin/rts-1.0.3-nonthreaded-debug/HSrts-1.0.3-nonthreaded-debug.o": 87,
+    "lib/aarch64-apple-darwin/rts-1.0.3-threaded-debug/HSrts-1.0.3-threaded-debug.o": 87,
+    "lib/aarch64-apple-darwin/Cabal-3.17.0.1/HSCabal-3.17.0.1.o": 6,
+    "lib/aarch64-apple-darwin/haddock-api-2.33.0/HShaddock-api-2.33.0.o": 6,
+    "lib/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/HSCabal-syntax-3.17.0.0.o": 2
+  },
+  "hi_with_prefix": [
+    "lib/aarch64-apple-darwin/Cabal-3.17.0.1/Paths_Cabal.hi",
+    "lib/aarch64-apple-darwin/haddock-api-2.33.0/Paths_haddock_api.hi"
+  ],
+  "hi_with_prefix_count": 2,
+  "hi_total": 2215,
+  "recipe_has_debug_prefix_map": false
+}

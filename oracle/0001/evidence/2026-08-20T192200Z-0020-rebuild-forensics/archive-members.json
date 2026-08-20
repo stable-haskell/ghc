@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "fact": "All 15 differing .a archives have equal member name lists. Some members differ in SHA-256 at equal size.",
+  "archives": [
+    {
+      "path": "lib/aarch64-apple-darwin/ghc-heap-9.14/libHSghc-heap-9.14.a",
+      "members": 17,
+      "diff_members": 5,
+      "names_equal": true,
+      "sample_diff": [
+        "FFIClosures_ProfilingDisabled.o",
+        "FFIClosures_ProfilingEnabled.o",
+        "PeekProfInfo_ProfilingEnabled.o",
+        "Stack.o",
+        "Utils.o"
+      ]
+    },
+    {
+      "path": "lib/aarch64-apple-darwin/ghc-boot-9.14/libHSghc-boot-9.14.a",
+      "members": 16,
+      "diff_members": 14,
+      "names_equal": true
+    },
+    {
+      "path": "lib/aarch64-apple-darwin/template-haskell-2.24.0.0/libHStemplate-haskell-2.24.0.0.a",
+      "members": 12,
+      "diff_members": 2,
+      "names_equal": true,
+      "sample_diff": ["Posix.o", "Quote.o"]
+    },
+    {
+      "path": "lib/aarch64-apple-darwin/ghc-experimental-9.1400.0/libHSghc-experimental-9.1400.0.a",
+      "members": 4,
+      "diff_members": 1,
+      "names_equal": true,
+      "sample_diff": ["Eras.o"]
+    }
+  ],
+  "loose_HS_o_count": 13,
+  "loose_HS_o_note": "Offset-64 first diffs on Cabal, ghc-9.14, haddock-api match Mach-O header/load-command region. RTS and Cabal-syntax first differ at large file offsets with 4+42 byte spans."
+}

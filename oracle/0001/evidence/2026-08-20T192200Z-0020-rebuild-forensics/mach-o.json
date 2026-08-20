@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "original": {
+    "path": "/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "bytes": 170698208,
+    "sha256": "7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af",
+    "lc_uuid": "76B939CC-E2FC-3736-93D5-9371555108E9",
+    "cstring_size": "0x2265f5",
+    "data_filesize": 64710112,
+    "strsize": 32073152,
+    "code_signature_dataoff": 169374816,
+    "code_signature_datasize": 1323392,
+    "codesign": "adhoc,linker-signed hashes=41352 size=1323368"
+  },
+  "rebuild": {
+    "path": "/nix/store/vpsl64q976hs7qbjzfqr7kg5sq3c65s0-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "bytes": 170699504,
+    "sha256": "6487a8b282b06689b57eff27a939bf0e7049f35056b86addd5712155c5c615d1",
+    "lc_uuid": "EDDBF80C-E50F-361F-BA19-D2AE5896DF45",
+    "cstring_size": "0x22657d",
+    "data_filesize": 64711408,
+    "strsize": 32074456,
+    "code_signature_dataoff": 169376112,
+    "code_signature_datasize": 1323392,
+    "codesign": "adhoc,linker-signed hashes=41352 size=1323368"
+  },
+  "load_command_count": 18,
+  "load_command_types_equal": true,
+  "byte_delta": 1296,
+  "data_filesize_delta": 1296,
+  "code_signature_dataoff_delta": 1296,
+  "note": "LC_UUID differs. Code signature blob size is identical; dataoff shifts by the 1296-byte payload delta. UUID is recorded as a difference; it is not independently proven as a cause versus an effect of other content diffs."
+}
