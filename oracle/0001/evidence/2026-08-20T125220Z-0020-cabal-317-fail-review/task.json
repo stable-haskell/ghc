@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-cabal-317-fail-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "8dffcfbb4e667b5fbe50a57a4e9de3d4bab1db7d",
+  "branch": "agent/grok/0020-cabal-317-fail-review",
+  "worktree": ".worktrees/0020-cabal-317-fail-review",
+  "objective": "Read-only review of the failed offline cabal-install 3.17.0.1 bootstrap (alex-3.5.3.0 Paths_alex getDataDir). Do not edit, rebuild, capture expected/0001, activate Goal 0001, or start a native GHC build.",
+  "required_reading": [
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "nix/cabal-install-317.nix",
+    "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/README.md",
+    "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/measurements.json",
+    "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/nix-build.log",
+    "docs/operations/FAILURE-CLASSIFICATION.md",
+    "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal"
+  ],
+  "allow_paths": [".agent-runs/0020-cabal-317-fail-review/"],
+  "deny_paths": [
+    "goals/",
+    "oracle/expected/",
+    "flake.nix",
+    "flake.lock",
+    "nix/",
+    "state/goal-state.json",
+    "AGENTS.md"
+  ],
+  "immutable_interfaces": [
+    "goals/0001-architecture-falsification-spikes.md acceptance criteria",
+    "oracle/expected/"
+  ],
+  "non_goals": [
+    "Do not patch.",
+    "Do not start a Cabal-tool or native GHC build.",
+    "Do not write oracle/expected/0001/.",
+    "Do not spawn agents."
+  ],
+  "acceptance_criteria": [
+    "Structured report: fact vs inference, file:line, whether the failure is implementation vs infrastructure, and the smallest next experiment that is not a second unstructured cabal-install-317 compile.",
+    "children_active false"
+  ],
+  "required_tests": ["Do not run nix build .#cabal-install-317 or make native-ghc-nix"],
+  "resource_budget": {
+    "wall_seconds": 1800,
+    "no_output_seconds": 600,
+    "max_processes": 8,
+    "max_log_bytes": 10485760,
+    "max_worktree_bytes": 1073741824,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": ["Any edit of deny_paths", "Recursive agent spawn", "Any Nix/GHC compile"],
+  "expected_commits": 0,
+  "report_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.agent-runs/0020-cabal-317-fail-review/report.json"
+}

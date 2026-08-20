@@ -1,0 +1,248 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-cabal-317-fail-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "8dffcfbb4e667b5fbe50a57a4e9de3d4bab1db7d",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "Read-only review of the failed offline cabal-install 3.17.0.1 bootstrap at HEAD 8dffcfbb. Classification: implementation defect, not infrastructure. The hashed --bootstrap-sources path held (no cabal update, git, or devx). A second unstructured nix build .#cabal-install-317 is forbidden until a narrowed experiment is committed. Goal 0001 stays blocked; oracle/expected/0001/ stays absent. Smallest next experiment: Setup-configure-only dump of autogen Paths_alex from the already-hashed alex-3.5.3.0 sdist under GHC 9.8.4 Cabal 3.10 — not a second full cabal-install-317 compile and not a GHC Makefile patch. children_active is false.",
+  "observations": [
+    {
+      "kind": "decision-needed",
+      "text": "This reviewer does not complete Goal 0020, activate Goal 0001, write oracle/expected/0001/, edit nix/, patch a GHC Makefile, or start any Cabal-tool or native GHC compile. Governor must treat the bootstrap failure as an implementation defect with no automatic retry. Next permitted work is a committed narrowed experiment (Q5), not nix build .#cabal-install-317 and not make native-ghc-nix.",
+      "evidence": [
+        "docs/operations/FAILURE-CLASSIFICATION.md:5,19-20",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:68-72,154-155,189-190,219",
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/README.md:42-44",
+        "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal:1-18"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Worktree HEAD is 8dffcfbb4e667b5fbe50a57a4e9de3d4bab1db7d (agent/grok/0020-cabal-317-fail-review). Goal 0020 is active and incomplete. Goal 0001 is blocked on 0000 and 0020. artifacts/ is absent. oracle/expected/ contains only smoke.json (no 0001/). children_active is false. This review ran no nix build, no make native-ghc, no make cabal-install-317-nix.",
+      "evidence": [
+        ".git/refs/heads/agent/grok/0020-cabal-317-fail-review",
+        "state/goal-state.json:3,19-25,292-303",
+        "oracle/expected/smoke.json present; oracle/expected/0001 absent"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT: Recorded command at HEAD 279ce90583861374cc51f0b7f5dff5390b337344 was nix build .#cabal-install-317 -L --max-jobs 1 --cores 4 --offline. Exit 1 after ~88s. Derivation /nix/store/4fb4s8037mz79mzag0dhs76272g04a2k-cabal-install-3.17.0.1.drv (file SHA-256 c5baeff5891447f2da879a1c968dbf1f51c2391ee1252f5ef9009adc279c4e82; nix-store --query --hash sha256:1i61c593hcsj34xmv23g53r2n0glsdyf3rqldiwgcwcz85clb2i7). Log SHA-256 8b4935b4afb5ea0e5742cceaf79fbb923919ea216305e6fcc4c80e3be6096ebc (12526 bytes). timeout_reached false; no_output_stall false; leftover_processes false.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/measurements.json:6-57",
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/README.md:10-28",
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/SHA256SUMS:3"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT: Failure is deterministic GHC-61689 while building alex-3.5.3.0 exe:alex. Setup was compiled with /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-9.8.4 (GHC 9.8.4 bundled Cabal 3.10.3.0). Paths_alex was compiled from autogen, then Main.hs:24 failed: Module ‘Paths_alex’ does not export ‘getDataDir’. This is not transport, auth, stall, resource-cap, or missing-hash failure.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/nix-build.log:68-100",
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/measurements.json:46-52",
+        "docs/operations/FAILURE-CLASSIFICATION.md:5-16"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 classification: implementation defect of the Goal 0020 cabal-install-317 bootstrap recipe (linux-9.8.4.json + bootstrap.py building alex-3.5.3.0 with host Cabal 3.10 Setup). Automatic retry = no. Not infrastructure. Not an oracle defect. Not Goal 0001.",
+      "evidence": [
+        "docs/operations/FAILURE-CLASSIFICATION.md:5,9",
+        "nix/cabal-install-317.nix:56-64",
+        "tests/provenance/fixtures/cabal-src/linux-9.8.4.json:96-106",
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/measurements.json:59-61"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q1 inference (not independently dumped): Cabal 3.10 autogen for alex-3.5.3.0 omitted getDataDir while alex Main.hs imports it. linux-9.8.4.json lists alex before local Cabal 3.17.0.0, so bootstrap.py never used Cabal 3.17 to generate Paths_alex. This is a bootstrap-plan vs host-Cabal mismatch, not a wrong tarball hash. Unconfirmed without a Paths_alex.hs dump (Q5).",
+      "evidence": [
+        "tests/provenance/fixtures/cabal-src/linux-9.8.4.json:96-140",
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/nix-build.log:68-81,96-99",
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/measurements.json:59-64"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 FACT: The hashed offline bootstrap-sources path held. Build used --offline. Prefetched sources /nix/store/h9akixgc2zw7g60h8ijk33p4ba60nmyg-cabal-317-bootstrap-sources (nix-store --query --hash sha256:0cbnkqd32820gny1x4yzqgv997r1mg8mi2aw4cpxjkvvsjqqz4k3). Log unpacks that archive and uses plan-bootstrap.json from it. Builtin GHC 9.8.4 packages were taken from ghc-pkg describe (rts-1.0.2 through semaphore-compat-1.0.0), matching tests/provenance/fixtures/cabal-src/linux-9.8.4.json. The log contains no cabal update, no git, no devx. Recipe nativeBuildInputs are bootstrapGhc, python3, pkg-config; no pkgs.git; no cabal update; bootstrap.py --bootstrap-sources.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/nix-build.log:17-67",
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/measurements.json:20,40-44",
+        "nix/cabal-install-317.nix:2-4,18-36,44-63",
+        "nix/cabal-bootstrap-hackage.nix:1-15",
+        "flake.nix:43-61"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT: Implementation defects have automatic retry = no. Evidence README and Goal 0020 remaining uncertainty forbid a second Cabal-tool compile until review. Repeating nix build .#cabal-install-317 would rebuild the same failing alex unit (drv 4fb4s803…). Prior Goal 0020 attempts already include stage0-cabal Nix failures and CI-path native-ghc failure (ipvf1gaz…). Two-attempt rule: next action is a narrowed experiment, ADR, or remediation — not an unstructured retry.",
+      "evidence": [
+        "docs/operations/FAILURE-CLASSIFICATION.md:5,19-20",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:189-190,211-219",
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/README.md:40-44",
+        "Makefile:39-40"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 FACT: Goal 0001 must stay blocked. oracle/expected/0001/ must stay absent. Goal 0020 non-goals forbid 0001 activation and expected/0001 capture. Goal 0001 acceptance criteria are unchanged. artifacts/native-ghc/manifest.json is absent. nix/native-ghc.nix was not edited in the recorded bootstrap attempt (USE_SYSTEM_CABAL=1 still present).",
+      "evidence": [
+        "state/goal-state.json:3,19-25",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:68-72,80-81,154-155",
+        "goals/0001-architecture-falsification-spikes.md:159,174",
+        "nix/native-ghc.nix:88-94",
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/measurements.json:54-57"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "Q5 permitted next experiment (must be committed before any Cabal-tool compile): unpack the already-hashed alex-3.5.3.0 sdist from cabal-317-bootstrap-sources; compile Setup with GHC 9.8.4 Cabal 3.10.3.0; run Setup configure only; record whether autogen/Paths_alex.hs exports getDataDir; record that linux-9.8.4.json places alex before local Cabal 3.17.0.0. Forbidden in that slice: nix build .#cabal-install-317, make cabal-install-317-nix, GHC Makefile patch, nix/native-ghc.nix edit, native GHC build, oracle/expected/0001/.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/measurements.json:62-67",
+        "tests/provenance/fixtures/cabal-src/linux-9.8.4.json:96-140",
+        "nix/cabal-bootstrap-hackage.nix:12-15",
+        "docs/operations/FAILURE-CLASSIFICATION.md:19-20"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-317-1][high] nix/cabal-install-317.nix:56-64 running cabal-src bootstrap/bootstrap.py with bootstrap/linux-9.8.4.json cannot produce cabal-install 3.17.0.1 on GHC 9.8.4: the first plan unit alex-3.5.3.0 fails GHC-61689 (Paths_alex missing getDataDir) under Cabal 3.10 Setup. Violates Goal 0020 deliverable of a fully pinned/offline cabal-install 3.17.0.1 tool. Failure scenario: any unstructured retry of the same derivation repeats the same compile error. Smallest falsifier is Q5 configure-only Paths_alex dump, not a second full bootstrap.",
+      "evidence": [
+        "nix/cabal-install-317.nix:33,56-64",
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/nix-build.log:17-19,68-126",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:92,219"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-317-2][high] A second unstructured nix build .#cabal-install-317 / make cabal-install-317-nix is forbidden until Q5 is committed. Violates FAILURE-CLASSIFICATION implementation-defect retry=no and the two-attempt stop. Failure scenario: burning the 4-hour GHC/Nix budget on a known GHC-61689. This review is the required adversarial stop, not a license to rebuild.",
+      "evidence": [
+        "docs/operations/FAILURE-CLASSIFICATION.md:5,19-20",
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/README.md:42-44",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:171-190,219"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CI identity constraint from 0020-cabal-cli-review remains: Makefile CABAL must be cabal-install 3.17.0.1 from flake-locked cabal-src 01d053ac98e93b24f2f93234f0dbf185c63f1a88. That identity is not obtained by this bootstrap.py path. CI used an already-present PATH cabal (devx@latest) plus cabal update, which this offline recipe correctly refuses. bootstrap.py itself prints that it must not be used when a recent cabal-install is available.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T123217Z-0020-cabal-cli-review/README.md:22-44",
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/nix-build.log:12-14",
+        "flake.lock cabal-src rev 01d053ac98e93b24f2f93234f0dbf185c63f1a88"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "The failure is infrastructure (transport, auth, stall, or missing hashed input).",
+      "falsifier": "Log shows hashed bootstrap-sources unpacked, builtins matched, then deterministic GHC-61689 on alex Main.hs; no cabal update/git/devx; exit 1 with timeout_reached false.",
+      "outcome": "falsified; class is implementation defect"
+    },
+    {
+      "statement": "The hashed offline --bootstrap-sources path leaked a live Hackage index refresh, git, or floating devx action.",
+      "falsifier": "Presence of cabal update, git, or devx in nix-build.log or in nix/cabal-install-317.nix buildPhase.",
+      "outcome": "falsified for this recorded run; offline hashed path held"
+    },
+    {
+      "statement": "A second unstructured nix build .#cabal-install-317 is permitted as an infrastructure retry.",
+      "falsifier": "FAILURE-CLASSIFICATION implementation defect retry=no; evidence README forbids a second Cabal-tool compile; same drv would rebuild alex-3.5.3.0.",
+      "outcome": "falsified; retry forbidden until a narrowed experiment is committed"
+    },
+    {
+      "statement": "Goal 0001 may be activated or oracle/expected/0001/ captured after this failure.",
+      "falsifier": "Goal 0020 non-goals and acceptance criteria; state/goal-state.json Goal 0001 status blocked; expected/0001 absent.",
+      "outcome": "falsified; 0001 stays blocked and expected/0001 stays absent"
+    },
+    {
+      "statement": "Cabal 3.10 autogen Paths_alex for alex-3.5.3.0 omits getDataDir (bootstrap-plan vs host-Cabal mismatch).",
+      "falsifier": "Q5: Setup configure-only dump of autogen/Paths_alex.hs from the hashed sdist; export list includes or excludes getDataDir.",
+      "outcome": "consistent with GHC-61689 but not dumped; next experiment"
+    },
+    {
+      "statement": "Building local Cabal 3.17 first, then using that Setup for alex, would export getDataDir.",
+      "falsifier": "After Q5, a committed follow-on that builds only Cabal library Setup from cabal-src and reconfigures alex; still not a full cabal-install-317 link.",
+      "outcome": "not tested; must not be smuggled in as unstructured nix build .#cabal-install-317"
+    },
+    {
+      "statement": "An older alex that does not import getDataDir, or a hashed prebuilt alex as extra-prog-path, would let bootstrap.py pass the first unit.",
+      "falsifier": "Inspect alex-3.5.3.0 Main.hs import vs a hashed older sdist; or prove bootstrap.py can skip rebuilding alex when a hashed binary is on extra-prog-path.",
+      "outcome": "not tested; not this review"
+    }
+  ],
+  "files_changed": [],
+  "commands": [],
+  "tests": [
+    {
+      "id": "nix-build-cabal-install-317",
+      "status": "not-run",
+      "evidence": "Review-only; prior recorded failure oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/ (exit 1). Do not rerun."
+    },
+    {
+      "id": "make-native-ghc-nix",
+      "status": "not-run",
+      "evidence": "Forbidden this turn."
+    },
+    {
+      "id": "tests.provenance.test_cabal_install_317_identity",
+      "status": "not-run",
+      "evidence": "Read-only inspection of tests/provenance/test_cabal_install_317_identity.py; records the alex getDataDir failure evidence. Not executed."
+    },
+    {
+      "id": "tests.provenance.test_cabal_install_317_recipe",
+      "status": "not-run",
+      "evidence": "Read-only inspection; asserts no cabal update/git/devx in the recipe. Not executed."
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/README.md",
+      "sha256": "472d78e2e00cb447b0dbba8d207d6122c67a9f8e1e84349dabaa503f753b83fe"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/measurements.json",
+      "sha256": "2910dc62b81015f584da9a96994e611628c34d7d148c9442252b78efbca56ce7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/nix-build.log",
+      "sha256": "8b4935b4afb5ea0e5742cceaf79fbb923919ea216305e6fcc4c80e3be6096ebc"
+    }
+  ],
+  "resources": {
+    "wall_seconds": 240,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": 0,
+    "max_processes": 1,
+    "log_bytes": 12526,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only adversarial review. Sole write is this report under .agent-runs/0020-cabal-317-fail-review/. Did not edit goals/, oracle/expected/, flake.nix, flake.lock, nix/, state/goal-state.json, or AGENTS.md. Did not run Nix/GHC compiles. Network disabled. No child agents."
+  },
+  "known_defects": [
+    "F20-317-1: cabal-src bootstrap/linux-9.8.4.json + bootstrap.py cannot build alex-3.5.3.0 with GHC 9.8.4 Cabal 3.10 Setup (Paths_alex does not export getDataDir; GHC-61689). Offline hashed sources path held.",
+    "F20-317-2: unstructured retry of nix build .#cabal-install-317 is forbidden until a narrowed experiment is committed.",
+    "Goal 0020 remains incomplete: no artifacts/cabal-install-317/manifest.json, no artifacts/native-ghc/manifest.json, no compiler binary SHA-256 bind.",
+    "Prior F20-CLI-1: USE_SYSTEM_CABAL=1 + nixpkgs cabal-install 3.16.1.0 is not CI cache-hit cabal (still in nix/native-ghc.nix; not edited this turn)."
+  ],
+  "uncertainty": [
+    "autogen/Paths_alex.hs from the failed build was not preserved; the missing-export inference is supported by GHC-61689 but the generated export list is not in-tree.",
+    "Whether Cabal 3.17 PathsModule would emit getDataDir for this alex sdist is untested.",
+    "Whether bootstrap.py can skip the alex plan unit when a hashed prebuilt alex is on extra-prog-path is untested.",
+    "Whether nixpkgs cabal-install 3.16.1.0 as CABAL0 can install cabal-src 3.17.0.1 offline (F20-CLI-2) remains untested and is a different experiment from retrying bootstrap.py.",
+    "This reviewer did not re-hash the evidence log independently; SHA-256 values are taken from the committed SHA256SUMS and measurements.json."
+  ],
+  "review_points": [
+    "Q1: Implementation defect, not infrastructure. Deterministic alex-3.5.3.0 GHC-61689 under GHC 9.8.4 Cabal 3.10 Setup. Retry=no.",
+    "Q2: Hashed offline bootstrap-sources path held. --offline, prefetched h9akixgc… archive, plan-bootstrap.json from that archive, no cabal update, no git, no devx.",
+    "Q3: Yes. A second unstructured nix build .#cabal-install-317 is forbidden until a narrowed experiment is committed.",
+    "Q4: Yes. Goal 0001 stays blocked. oracle/expected/0001/ stays absent. Do not activate 0001.",
+    "Q5: Smallest next experiment: hashed alex-3.5.3.0 Setup configure-only dump of autogen/Paths_alex.hs (and plan-order record that alex precedes local Cabal 3.17). Not a second full cabal-install-317 compile. Not a GHC Makefile patch. Not nix/native-ghc.nix."
+  ],
+  "children_active": false
+}

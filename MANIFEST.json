@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 204,
+  "file_count": 208,
   "files": [
     {
       "path": ".envrc",
@@ -658,6 +658,26 @@
       "path": "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/nix-build.log",
       "bytes": 12526,
       "sha256": "8b4935b4afb5ea0e5742cceaf79fbb923919ea216305e6fcc4c80e3be6096ebc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125220Z-0020-cabal-317-fail-review/README.md",
+      "bytes": 1178,
+      "sha256": "73d99407b2b43aa57abbe8d89f82fba227f84b99f5b5de801085b1d8beaf309c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125220Z-0020-cabal-317-fail-review/SHA256SUMS",
+      "bytes": 233,
+      "sha256": "26f1d5513bc28688fd6a021be161783415f68e16e02056416779128aa083f6e0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125220Z-0020-cabal-317-fail-review/report.json",
+      "bytes": 18314,
+      "sha256": "afc077d3fbe9981dff8a3e09ccbf0408aa98936900be8fd3a3d4fb7c1ba5a68e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125220Z-0020-cabal-317-fail-review/task.json",
+      "bytes": 2352,
+      "sha256": "19f117fec892cc3cb3f53e29535a9617a0a16efaea8c6ba03e24dce88d586338"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
