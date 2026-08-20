@@ -1,0 +1,285 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-rebuild-forensics-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "c1cf2ae89793e6779339c4851b948fda85ed17ce",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "VERDICT: MUST NOT complete Goal 0020. MUST NOT mark Goal 0001 ready/active. MUST NOT write oracle/expected/0001/. MUST NOT weaken AC6 or I-063. FACT vs PROPOSAL split is honest. Content-differing set 2244 (2215 .hi + 15 .a + 13 HS*.o + bin/ghc) matches inventory list length and comparison.json. Path-nonce embedding in bin/ghc is verified on both live store trees (nix-40913-764422641 vs nix-41031-19990418); seven relative suffixes are generated Parser/Lexer/Cmm, RTS AutoApply headers, and GHC.Platform.Constants \u2014 not Paths_*. 2213 non-Paths .hi diffs are NOT over-claimed as ASCII path absence (Parser.hi, Prelude.hi, Dummy.hi lack the nonce; Paths_Cabal.hi and Paths_haddock_api.hi contain it). Path embedding does not explain those .hi diffs. P-DET-PREFIX / P-DET-PATHS / P-DET-IFACE are falsifiable and reject post-build normalization. MAY implement them as sequential recipe experiments after this review. MUST NOT implement post-build UUID/strip/normalizers. MUST NOT treat string-removal as AC6. F20-SECOND-BUILD remains high and unwaived.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "HEAD from worktree git metadata: .git/HEAD is ref: refs/heads/master; .git/refs/heads/master is c1cf2ae89793e6779339c4851b948fda85ed17ce; .git/COMMIT_EDITMSG subject is exactly 'Record native GHC rebuild forensics and a deterministic proposal.'; .git/logs/HEAD last line is eb52b531363f47dc18eb6ff3c81bca1d79e2813d -> c1cf2ae89793e6779339c4851b948fda85ed17ce. No subprocess git rev-parse. Porcelain-empty not independently confirmed. This reviewer did not patch, commit, push, spawn agents, run nix build .#native-ghc, or edit denylist paths.",
+      "evidence": [
+        ".git/HEAD:1",
+        ".git/refs/heads/master:1",
+        ".git/COMMIT_EDITMSG:1-6",
+        ".git/logs/HEAD last line"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Isolation: Goal 0020 status active, completion_commit null; Goal 0001 status blocked, depends_on [0000, 0020], not active; active_goal 0020. AC6 checkbox remains unchecked at goals/0020-native-ghc-reproducible-oracle-provenance.md:144-146. I-063 text is 'Release artifacts are reproducible and content-addressed' with proof 'Detached rebuild and hash comparison'. oracle/expected/ lists only smoke.json; oracle/expected/0001/ absent. children_active false.",
+      "evidence": [
+        "state/goal-state.json:3,21-25,291-304",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:3,144-155,204-220",
+        "goals/0001-architecture-falsification-spikes.md:3-7",
+        "docs/architecture/INVARIANTS.md:68",
+        "oracle/expected/smoke.json present; oracle/expected/0001 absent"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "VERDICT: MUST NOT complete Goal 0020. MUST NOT set Goal 0001 ready or active. MUST NOT capture oracle/expected/0001/. Completing at c1cf2ae would waive AC6 / I-063 / F20-SECOND-BUILD after a recorded hash mismatch (INV-TEST-003).",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:144-146,181-186",
+        "docs/architecture/INVARIANTS.md:68",
+        "Agents.md INV-TEST-003"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT: Check output path /nix/store/vpsl64q976hs7qbjzfqr7kg5sq3c65s0-ghc-jvm-native-oracle-9.14 still exists on disk in this session (lib/settings, share/native-ghc/source.json, lib/package.conf.d/*.conf readable). Original /nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14 also exists. comparison.json rebuild.nix_store_valid is false; inventory rebuild_check_valid_in_nix_db is false. Committed measurements.json preservation.check_copy is .cache/forensics/vpsl64q976hs7qbjzfqr7kg5sq3c65s0-ghc-jvm-native-oracle-9.14 with check_copy_binary_sha256_match true, outputs_altered false, gc false. That gitignored copy is ABSENT from this isolated worktree (.cache/forensics/.../lib/settings does not exist). No evidence in this pass that store bytes were rewritten; this reviewer did not re-hash bin/ghc.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/measurements.json:13-22",
+        "oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/comparison.json:35-39",
+        "live /nix/store/fwm0rr1n.../lib/settings",
+        "live /nix/store/vpsl64q9.../lib/settings",
+        "this worktree .cache/forensics copy absent"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q1: Invalid Nix path claim is consistent (unregistered check output left on the filesystem). Preservation copy is a gitignored cache, not a second store mutation. Residual: isolated worktrees do not carry .cache/forensics; if GC removes vpsl64q9, byte-level re-measurement of the check tree can be lost. Not a store-alteration finding.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/README.md:9-13",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/measurements.json:13-22"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 FACT: inventory.json content_changed 2244 with suffixes .hi 2215, .a 15, .o 13, ghc 1. changed_files array runs inventory.json:31-2274 = 2244 entries. comparison.json file_compare.changed 2244 with the same suffix breakdown; file_count_each 2555 (files) vs inventory walk_entry_count_each 3280 (all walk entries). file_list_equal true; mtime_differ 0; mode_differ 0; uid_gid_differ 3280 with note NAR does not encode uid/gid. identical_settings true, identical_source_json true, identical_package_conf_files 54, identical_package_cache true. Live trees: lib/settings first line identical; share/native-ghc/source.json identical; lib/package.conf.d/ contains 54 .conf files (plus package.cache and lock); ghc-9.14.conf abi f220ec88b5fd0b78ba3f1bc949ac96cf on both; base-4.22.0.0.conf abi 1d05705f59a9c12a42b46cf144256f41 on both. No package.conf.d/*.conf in changed_files.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/inventory.json:9-29,31-2274",
+        "oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/comparison.json:46-58",
+        "live lib/settings both trees",
+        "live share/native-ghc/source.json both trees",
+        "live lib/package.conf.d/ghc-9.14.conf:28 both trees"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT: embedded-paths.json records original_prefix /nix/var/nix/builds/nix-40913-764422641/, rebuild_prefix /nix/var/nix/builds/nix-41031-19990418/, occurrences_in_bin_ghc 303, unique_prefixes_per_binary 1, seven relative_suffixes whose counts 117+96+83+4+1+1+1 = 303. Suffixes: GHC/Cmm/Parser.hs, GHC/Parser.hs, rts/AutoApply.cmm.h, rts/AutoApply_V16.cmm.h, GHC/Cmm/Lexer.hs, GHC/Parser/Lexer/String.hs, global-autogen/GHC/Platform/Constants.hs. Live binary grep: orig bin/ghc matches nix-40913-764422641; rebuild bin/ghc matches nix-41031-19990418; orig HSghc-9.14.o matches nix-40913. HS_o_with_prefix HSghc-9.14.o 216 + one RTS debug object 87 = 303, matching bin/ghc. nix/native-ghc.nix has no debug-prefix-map / file-prefix-map / SOURCE_DATE_EPOCH; enableParallelBuilding = true; THREADS=$NIX_BUILD_CORES; empty tarfile.open(..., 'w:gz'). measurements.json recipe_sha256_native_ghc_nix 00d6631afeaba4f35aad47492fc8a67a5ef3c1c87620c4a0ad6e90f86f787223; this session did not recompute that digest.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/embedded-paths.json:5-58",
+        "nix/native-ghc.nix:75,100,109",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/measurements.json:32",
+        "live orig/rebuild bin/ghc nonce grep"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q3: The seven suffixes are generated-source/header paths (happy GHC.Parser / GHC.Cmm.Parser, alex Cmm/Haskell lexers, RTS genapply AutoApply*.cmm.h, deriveConstants GHC.Platform.Constants). They are NOT Paths_* modules. proposal.md:23 mislabels Constants.hs as 'Paths-related autogen'. Paths_* appear only as the two .hi files plus Cabal/haddock HS*.o (6+6), which are not in the seven bin/ghc suffixes. Nonce length 19 vs 18 cannot explain mach-o.json byte_delta 1296 (cstring orig 0x2265f5 vs new 0x22657d, delta 120).",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/embedded-paths.json:14-55",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/proposal.md:19-31",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/mach-o.json:9-33",
+        "otool-orig-ghc.txt:63-66",
+        "otool-new-ghc.txt:63-66"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 FACT: hi_with_prefix lists only Paths_Cabal.hi and Paths_haddock_api.hi (count 2 of 2215). Live grep: orig Paths_Cabal.hi and Paths_haddock_api.hi contain nix-40913-764422641; rebuild Paths_Cabal.hi contains nix-41031-19990418; orig GHC/Cmm/Parser.hi, base Prelude.hi, and ghc-prim Dummy.hi do not contain that nonce. Dummy.hi for ghc-prim-0.13.1 and ghc-bignum-1.4 are in changed_files. Many HS*.o present in both trees (HSarray, and others) are absent from changed_files while corresponding .hi are present. first_diff_offset_histogram 13+31+12+32 = 1585+615+10+5 = 2215. sample Id.hi heads share magic 01face640439313430 then identical 32-bit fields, then a 16-byte field differs.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/embedded-paths.json:52-57",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/hi-header.json:4-40",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/inventory.json:323-337,1514,1846",
+        "live Paths_Cabal.hi / Parser.hi / Prelude.hi / Dummy.hi greps"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q4 ATTACK: 'path embedding is insufficient to explain the .hi set' is fair as a direct-byte claim and as a simple fingerprint-cascade claim from Paths_* or the seven ghc/rts generated sources (base/Dummy.hi cannot import those). Residual: this pass did not re-walk all 2215 .hi for /nix/var/nix/builds (binary grep with glob skipped binaries). Causal mechanism for the 2213 files is unproven (UniqueSupply, interface hashes, parallelism). Size-delta histogram values sum to 2214 not 2215 (off-by-one; first-diff histogram sums to 2215). That is a completeness defect in hi-header.json, not a collapse of the 2213 claim. Do not treat PREFIX as sufficient for .hi / AC6.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/proposal.md:33-44",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/hi-header.json:10-32"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q5 FACT: proposal.md labels FACT vs PROPOSAL, states it does not edit nix/native-ghc.nix, does not normalize after build, does not weaken AC6/I-063, and was not executed. P-DET-PREFIX falsifier: two offline realizations of the same drv identity after the recipe change still contain distinct nix-PID-NONCE strings in bin/ghc; matching SHA-256/NAR still required for AC6. P-DET-PATHS falsifier: Paths_Cabal.hi still contains nix-PID-NONCE. P-DET-IFACE falsifier: 2213 non-Paths .hi still all differ under THREADS=1 / enableParallelBuilding=false. Explicitly rejected: post-build UUID/strip/normalizer; AC6 waiver; third compiler build; editing native-ghc.nix before this review. tests/provenance/test_rebuild_nondeterminism.py asserts AC6 checkbox text, I-063 wording, recipe SHA, 303/7/2/2215/2244, and proposal falsifier markers; it does not re-scan binaries. native-ghc.nix at HEAD still has parallel threads and no prefix map.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/proposal.md:1-104",
+        "tests/provenance/test_rebuild_nondeterminism.py:38-97",
+        "nix/native-ghc.nix:75-109",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:144-146"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q5: All three proposals are falsifiable without post-build normalization. No silent AC6 waiver found. Weaknesses: (1) P-DET-PREFIX string-removal is not AC6; (2) P-DET-PATHS may not be implied by -fdebug-prefix-map because Cabal Paths_* are Haskell string literals; (3) P-DET-IFACE THREADS=1 does not isolate UniqueSupply from other entropy and must not be combined with PREFIX/PATHS in one drv if the IFACE falsifier is to remain meaningful; (4) any recipe edit creates a new drv identity \u2014 AC6 then requires two matching realizations of that new drv, not reproduction of 7152296f; goal remaining-uncertainty still names 7152296f as the next target (stale if PREFIX proceeds). archive-members.json documents only 4 of 15 .a archives while claiming all 15 have equal member names.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/proposal.md:64-104",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:219-220",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/archive-members.json:4-40"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Mach-O: otool-orig LC_UUID 76B939CC-E2FC-3736-93D5-9371555108E9, LC_CODE_SIGNATURE dataoff 169374816 datasize 1323392. otool-new LC_UUID EDDBF80C-E50F-361F-BA19-D2AE5896DF45, dataoff 169376112 datasize 1323392. dataoff delta 1296 equals mach-o.json byte_delta. Proposal records UUID as a difference, not an independent cause. ghc-info.json Project Git commit id both GIT_COMMIT_ID; differing --info keys Global Package DB, LibDir, unlit command (store path of each realization).",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/otool-orig-ghc.txt:300-302,346-349",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/otool-new-ghc.txt:300-302,346-349",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/mach-o.json:8-34",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/ghc-info.json:4-13"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "Q6 VERDICT: MAY implement P-DET-PREFIX after this review as the smallest path-embedding recipe experiment (new drv; two offline realizations; no $out post-process). MAY implement P-DET-PATHS as a distinct or follow-on experiment for Cabal Paths_* datadir. MAY implement P-DET-IFACE only as a separate supervised recipe (THREADS=1 / enableParallelBuilding=false) so its falsifier stays unconfounded. MUST NOT implement post-build UUID/strip/normalizers. MUST NOT weaken or check off AC6 / I-063. MUST NOT complete Goal 0020 or ready Goal 0001. MUST NOT treat disappearance of nix-PID-NONCE strings as AC6. MUST NOT keep binary SHA-256 7152296f as the AC6 target after any native-ghc.nix edit. Remaining high finding: F20-SECOND-BUILD (same drv zj7chm3v produced 7152296f vs 6487a8b2).",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/proposal.md:64-104",
+        "oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/comparison.json:19-65",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:144-146"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "The FACT vs PROPOSAL split is dishonest or silently waives AC6.",
+      "falsifier": "proposal.md labels FACT vs PROPOSAL, keeps AC6/I-063 text, rejects post-build normalize, and native-ghc.nix is unchanged.",
+      "outcome": "falsified as a waiver. Split is honest. Residual labeling error: Constants.hs called Paths-related."
+    },
+    {
+      "statement": "The smallest content-differing set is miscounted (not 2244 / not every .hi).",
+      "falsifier": "inventory changed_files length, suffix tallies, and comparison.json disagree.",
+      "outcome": "falsified for the 2244 file set. Denominator 3280 vs 2555 is walk-entries vs files, not a count lie. size_delta_histogram sums to 2214 (off-by-one), first-diff histogram sums to 2215."
+    },
+    {
+      "statement": "303 bin/ghc nix-PID-NONCE strings with seven identical suffixes are not present on the live trees.",
+      "falsifier": "orig/rebuild bin/ghc lack the recorded nonces, or suffix counts do not sum to 303.",
+      "outcome": "not falsified. Live binaries match the two nonces. Suffix counts sum to 303. Occurrence count 303 was not independently re-enumerated (no strings(1) run)."
+    },
+    {
+      "statement": "The seven suffixes are Paths_* modules rather than generated Parser/Lexer/Cmm/RTS/Constants paths.",
+      "falsifier": "embedded-paths.json suffixes are Paths_Cabal or datadir paths.",
+      "outcome": "falsified. Suffixes are happy/alex generated Haskell, RTS AutoApply headers, and GHC.Platform.Constants. Paths_* are a separate two-file .hi class."
+    },
+    {
+      "statement": "Path embedding explains all .hi diffs (2213 non-Paths claim is over-claimed).",
+      "falsifier": "non-Paths .hi contain /nix/var/nix/builds or Dummy/base interfaces are identical.",
+      "outcome": "falsified as a direct-byte explanation. Sampled non-Paths .hi lack the nonce; Dummy.hi still differs. Residual: full 2215-file binary scan not repeated here; causal mechanism unproven."
+    },
+    {
+      "statement": "P-DET-PREFIX/PATHS/IFACE are not falsifiable or they normalize after build.",
+      "falsifier": "proposal lacks falsifiers or instructs strip/UUID rewrite of $out.",
+      "outcome": "falsified. Each has an explicit falsifier. Post-build normalize is rejected. Combining all three in one drv would confound P-DET-IFACE."
+    },
+    {
+      "statement": "Check-output preservation rewrote store bytes.",
+      "falsifier": "live original and check trees still present; measurements outputs_altered false; settings/conf match.",
+      "outcome": "not supported. Copy in .cache/forensics is missing from this worktree; invalid store path still holds the check tree. Byte-identity of bin/ghc vs committed SHA-256 not recomputed."
+    }
+  ],
+  "files_changed": [],
+  "commands": [],
+  "tests": [
+    {
+      "id": "tests/provenance/test_rebuild_nondeterminism.py",
+      "status": "not-run",
+      "evidence": "Read-only review; no python/nix execution. Tests characterize committed JSON and AC6/I-063 text; they do not re-walk store binaries."
+    },
+    {
+      "id": "make native-ghc-provenance",
+      "status": "not-run",
+      "evidence": "Out of scope; would not satisfy AC6."
+    },
+    {
+      "id": "nix build .#native-ghc --rebuild",
+      "status": "not-run",
+      "evidence": "Forbidden third compiler build."
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/README.md",
+      "sha256": "621546ed9c5d18b782ea4f09e8fcdf8da1e6b69b41c948d4296e067a15c4ee29"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/proposal.md",
+      "sha256": "60ed5269665c7db97f9b766eec71a6e8df5f8c27253936bccad46bc3a6e6571d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/embedded-paths.json",
+      "sha256": "619a67c0d763b427dfb1790dfeacc5b29ead6e3ecf2d85d699eb022df494eabf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/hi-header.json",
+      "sha256": "3620ca87afd3569ae3e20c7e5c91c7dceed818ad606ee49a92a7e86e69e1596c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/inventory.json",
+      "sha256": "3999ca5c2045f7782ebdbe46656ec3e3d5c07ff4f7ebb682fe9d0674cd0bd535"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/mach-o.json",
+      "sha256": "b9eb351a651e5e2c6e74c9f867fbdf459db6d0ede710f56f1463b509c6d6b2cb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/measurements.json",
+      "sha256": "75fd7daa2eedbe6e5de76c652bcff698fac50b6029137ec5a008cc22c3b9d70b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/archive-members.json",
+      "sha256": "271649d04d7fa71ea513ee61881502dd7b9b1ec08735aa24790afeddff69ad17"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/ghc-info.json",
+      "sha256": "b77b4ef3c55b382e71572971c0a535c3b643b82c0c540302c2ebdb829dd583e8"
+    }
+  ],
+  "resources": {
+    "wall_seconds": 1200,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": 0,
+    "max_processes": 0,
+    "log_bytes": 0,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only. No nix build, no writes to goals/, state/goal-state.json, flake.lock, AGENTS.md, nix/native-ghc.nix, oracle/expected/0001/, or AC6/I-063. Network unused. SHA-256 values for artifacts copied from committed SHA256SUMS, not recomputed."
+  },
+  "known_defects": [
+    "[FINDING F20-SECOND-BUILD][high][not waived] Same drv /nix/store/zj7chm3v062qinhl3k6zm4arvff4a6l5-ghc-jvm-native-oracle-9.14.drv produced original bin/ghc SHA-256 7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af vs rebuild 6487a8b282b06689b57eff27a939bf0e7049f35056b86addd5712155c5c615d1. AC6 and I-063 remain failed. Goal stop condition 'Two clean rebuilds disagree on binary or output hash' still holds. Forensics do not remediate it.",
+    "[FINDING F20-HI-SIZE-HISTOGRAM][medium] hi-header.json size_delta_histogram_new_minus_orig counts sum to 2214, not 2215. first_diff_offset_histogram sums to 2215. One file's size delta is unaccounted. Do not treat the size histogram as a complete census.",
+    "[FINDING F20-ARCHIVE-SAMPLE][medium] archive-members.json fact claims all 15 differing .a have equal member name lists, but the JSON enumerates only 4 archives. Not independently re-ar'd here.",
+    "[FINDING F20-CONSTANTS-MISLABEL][low] proposal.md FACT path section calls GHC.Platform.Constants.hs 'Paths-related autogen'. It is not a Cabal Paths_* module. The two Paths_*.hi are a separate class.",
+    "[FINDING F20-CACHE-COPY-MISSING][low] measurements.json records a bit-identical .cache/forensics copy; that path is absent in this isolated worktree. Live unregistered store path still holds the check tree.",
+    "[FINDING F20-TEST-RECORD-ONLY][low] test_rebuild_nondeterminism.py locks committed JSON numbers and would not catch a fabricated 2213/303 without a store walk. Acceptable under no-third-build, not independent measurement."
+  ],
+  "uncertainty": [
+    "native-ghc.nix SHA-256 00d6631a\u2026 was not recomputed in this shell-less session; file content matches the no-prefix-map / parallel / empty-gzip claims.",
+    "bin/ghc SHA-256 values 7152296f / 6487a8b2 were not recomputed; both store binaries exist and reject read_file as binary.",
+    "303 string occurrences and full 2215-file /nix/var/nix/builds scan were not re-enumerated with strings(1); sampled files corroborate the two-class split.",
+    "Causal mechanism of the 2213 .hi diffs (UniqueSupply vs interface fingerprint vs other) is unproven; P-DET-IFACE is an experiment, not a root-cause claim.",
+    "Whether Darwin -ffile-prefix-map / GHC -fdebug-prefix-map rewrites Cabal Paths_* literals is untested.",
+    "Goal remaining-uncertainty still names 7152296f as the next matching target; that note becomes stale on any recipe edit."
+  ],
+  "review_points": [
+    "[critical] none",
+    "[high] F20-SECOND-BUILD remains open; MUST NOT complete Goal 0020; MUST NOT ready Goal 0001; MUST NOT write oracle/expected/0001/; MUST NOT weaken AC6/I-063.",
+    "[high] MUST NOT implement post-build UUID/strip/normalizer. MUST NOT treat P-DET-PREFIX string-removal as AC6.",
+    "[question] MAY implement P-DET-PREFIX (smallest path experiment), then P-DET-PATHS if Paths_* literals remain, then P-DET-IFACE as a separate THREADS=1 recipe. Do not combine all three in one drv if individual falsifiers must stay meaningful.",
+    "[medium] After any native-ghc.nix edit, AC6 is two matching realizations of the NEW drv identity, not 7152296f.",
+    "[medium] Repair hi-header size-delta census (2214 vs 2215) and archive-members coverage (4/15) in a later forensics amendment if those records are reused as oracles. Do not weaken tests to hide the gap.",
+    "[low] Correct Constants.hs 'Paths-related' mislabel if the proposal is cited in a later ADR.",
+    "FACT vs PROPOSAL split: honest. Smallest differing FILE set: 2244, correctly counted. Smallest verified compiled-in PATH input: 7 suffixes / 303 strings, verified on live binaries, not Paths_*. 2213 non-Paths .hi claim: not over-claimed as ASCII absence; over-strong only if read as a full causal proof (proposal already denies UniqueSupply proof)."
+  ],
+  "children_active": false
+}

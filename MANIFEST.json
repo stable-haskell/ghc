@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 381,
+  "file_count": 385,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12137,
-      "sha256": "4913a5d3e82cda19186baaed316484a71253bef50e898abf190c225b6db55c9f"
+      "bytes": 12020,
+      "sha256": "7420e3475a7556be4baea641021f9bc5b1c5dee9cf392b9ce9989c44867a11aa"
     },
     {
       "path": "goals/INDEX.md",
@@ -1473,6 +1473,26 @@
       "path": "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/proposal.md",
       "bytes": 4065,
       "sha256": "60ed5269665c7db97f9b766eec71a6e8df5f8c27253936bccad46bc3a6e6571d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T193150Z-0020-rebuild-forensics-review/README.md",
+      "bytes": 693,
+      "sha256": "898a42cc2883ee3c3a3c7ff56435be2eb6d15dd8713bbb750b37090f5c121eaf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T193150Z-0020-rebuild-forensics-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "fa8a7bcada60e9e4b55f9d467727051d2d3b46c2159bc5c40d824a32e6e938ec"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T193150Z-0020-rebuild-forensics-review/report.json",
+      "bytes": 25064,
+      "sha256": "aef35435cb9347c677cb50466004d0557d78b5abb0cdbc40a8ba96777590f799"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T193150Z-0020-rebuild-forensics-review/task.json",
+      "bytes": 2128,
+      "sha256": "22344b4435a94e8f5826c78ab583906706d79e75783da8c5b946646b0dd4588c"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
