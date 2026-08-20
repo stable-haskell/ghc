@@ -219,6 +219,10 @@ e9bb377b05eb0796f9c59ac1a2fb1193eb022f0e7afdc8549f96337136173301  oracle/0001/ev
 7f4d756862778628338c660cdfe064f375a79657547a45626c1cc3fc64f1265c  oracle/0001/evidence/2026-08-20T161208Z-0020-stage1-index-units-fod-hash-mismatch/measurements.json
 b4c9f1fad1f2eb8d3c264cc9d1f001829d3b2af93cc4dc1c9a8e871dfdc6831e  oracle/0001/evidence/2026-08-20T161208Z-0020-stage1-index-units-fod-hash-mismatch/prefetch-result.json
 48d47709b7bd00fd6bfa858aa8b8186ffa4f0faa3ae9fa45ae228b47466d1ca9  oracle/0001/evidence/2026-08-20T161208Z-0020-stage1-index-units-fod-hash-mismatch/prefetch.log
+b811c0c78b862692912c3e13f5e64e7d81ee98c3114439c967a47c39e96dce79  oracle/0001/evidence/2026-08-20T163700Z-0020-happy-lib-hash-adjudication/README.md
+0c176a5ddc73145afcae6903df6d30fdea51f51e1221f5f40a30c7b9a4daa475  oracle/0001/evidence/2026-08-20T163700Z-0020-happy-lib-hash-adjudication/SHA256SUMS
+ed445fceb9f81a7646a0d73b2a2e72e4bb5f71f02dd685a5ec7bcb05bac06cbd  oracle/0001/evidence/2026-08-20T163700Z-0020-happy-lib-hash-adjudication/report.json
+5d39a1c8712ab1937c77ea53bc89e04f43b8cdba77a8e576e93a0fce30926e2d  oracle/0001/evidence/2026-08-20T163700Z-0020-happy-lib-hash-adjudication/task.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs

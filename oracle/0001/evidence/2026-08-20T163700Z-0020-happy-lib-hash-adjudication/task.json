@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-happy-lib-hash-adjudication",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "00b0eb3071c931cdcf2a2044cce432388a17632b",
+  "branch": "agent/grok/0020-happy-lib-hash-adjudication",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a01ffe-54ee-7b13-b2df-3bed3bf53675",
+  "objective": "Read-only hash adjudication of happy-lib-2.1.7 raw SHA-256 vs matrix.json. Independently hash FOD with two tools, verify FOD URL/NAR, embedded cabal, Hackage-security package.json length/SHA-256, and trace the incorrect matrix digit. Decide transcription-only vs content/provenance dispute. Do not change pins or compile native GHC.",
+  "required_reading": [
+    "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal",
+    "oracle/0001/evidence/2026-08-20T161208Z-0020-stage1-index-units-fod-hash-mismatch/README.md",
+    "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/matrix.json",
+    "nix/hackage-tarballs.nix",
+    "sources/manifest.json",
+    "schemas/subagent-report.schema.json"
+  ],
+  "allow_paths": [
+    ".agent-runs/0020-happy-lib-hash-adjudication/"
+  ],
+  "deny_paths": [
+    "goals/",
+    "oracle/expected/",
+    "flake.nix",
+    "flake.lock",
+    "nix/",
+    "state/goal-state.json",
+    "AGENTS.md",
+    "sources/manifest.json"
+  ],
+  "immutable_interfaces": [
+    "goals/0001-architecture-falsification-spikes.md acceptance criteria",
+    "oracle/expected/",
+    "nix/hackage-tarballs.nix FOD nix32"
+  ],
+  "non_goals": [
+    "Do not patch pins.",
+    "Do not start native GHC.",
+    "Do not write oracle/expected/0001/.",
+    "Do not spawn agents.",
+    "Do not rewrite 2026-08-20T161208Z mismatch evidence."
+  ],
+  "acceptance_criteria": [
+    "Structured report with independent multi-tool hashes, FOD URL/NAR, cabal hash, Hackage-security length/SHA-256, digit trace, and verdict transcription-only or stop.",
+    "children_active false"
+  ],
+  "required_tests": [
+    "Do not run nix build .#native-ghc. Confirm HEAD is 00b0eb3071c931cdcf2a2044cce432388a17632b."
+  ],
+  "resource_budget": {
+    "wall_seconds": 1800,
+    "no_output_seconds": 600,
+    "max_processes": 8,
+    "max_log_bytes": 10485760,
+    "max_worktree_bytes": 1073741824,
+    "retry_count": 1
+  },
+  "network_policy": "read-only-research-only",
+  "stop_conditions": [
+    "Any edit of deny_paths",
+    "Recursive agent spawn",
+    "Any Nix/GHC compile"
+  ],
+  "expected_commits": 0,
+  "report_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-20T163700Z-0020-happy-lib-hash-adjudication/report.json"
+}

@@ -1,0 +1,726 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-happy-lib-hash-adjudication",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "00b0eb3071c931cdcf2a2044cce432388a17632b",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "Independent re-measurement at HEAD 00b0eb3071c931cdcf2a2044cce432388a17632b adjudicates happy-lib-2.1.7.tar.gz as a transcription-only documentation defect. FOD, offline tarball dir, host-bootstrap cache, and live Hackage bytes are identical (94227 bytes, SHA-256 f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269, MD5 fcdcd9536039c8718aef98de18dfd71e). Hackage-security 01-index package.json sha256, md5, and length match those bytes. Embedded cabal matches evidence e15498775b118d8985275573e2659d248e66f75e076f09adb85be38e4edfb0dd. Matrix/Nix nix32 0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn and SRI sha256-9iWyxKPytfr6PFYPqHV1AsyN6D2ahMJpL8lDOAkA8mk= decode to the realized c-digit hex. The only disagreement is documented raw SHA-256 index 44 (matrix b vs realized c). VERDICT: transcription-only. Finding F20-IDX-HASH-TYPO (medium). Do not change nix/hackage-tarballs.nix. Do not rewrite 2026-08-20T161208Z evidence. Goal 0001 stays blocked.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation: git rev-parse HEAD is 00b0eb3071c931cdcf2a2044cce432388a17632b (Record stage1 index-unit FOD prefetch hash mismatch). Goal 0020 is active. Goal 0001 is blocked. oracle/expected/0001/ is absent (oracle/expected/ contains only smoke.json). Worktree porcelain was clean before writing report.json. No native-ghc compile, no oracle/expected/0001 write, no deny-path edits, no subagent spawn.",
+      "evidence": [
+        "git rev-parse HEAD",
+        "git log -1",
+        "state/goal-state.json",
+        "oracle/expected/smoke.json"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "VERDICT: transcription-only. Canonical Hackage content is identical across FOD, host-bootstrap cache, live Hackage, and 01-index security metadata. Nix FOD already binds those bytes via nix32 0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn. The matrix raw SHA-256 was mistyped (index 44: b vs c). Not a content/provenance dispute. Not a FOD pin change.",
+      "evidence": [
+        "A-F measurements in this report",
+        "oracle/0001/evidence/2026-08-20T161208Z-0020-stage1-index-units-fod-hash-mismatch/"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-IDX-HASH-TYPO][medium] matrix.json tarball_sha256 for happy-lib-2.1.7 is a one-hex-digit transcription error. Introduced at ae6a0d49f9297d2e0b9f66bc323442c96fb2bf14 as f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84b2692fc943380900f269; duplicated into sources/manifest.json and tests at 0d696d9340651690864aabd7f07cac8c1a7a4657; mismatch recorded, not rewritten, at 00b0eb3071c931cdcf2a2044cce432388a17632b. Host-cache file hashes to the realized c value, so the matrix hex is a recording error, not a second tarball. Coordinator may later correct the duplicated raw SHA-256 in: sources/manifest.json; tests/provenance/test_stage1_index_units_inject.py; tests/provenance/test_ci_solver_matrix.py; oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/matrix.json. Do not rewrite 2026-08-20T161208Z-0020-stage1-index-units-fod-hash-mismatch (discovery record). nix/hackage-tarballs.nix already uses the correct nix32 and must not be changed for this digit.",
+      "evidence": [
+        "git blame matrix.json:109 ae6a0d49",
+        "git grep at 0d696d93",
+        "host-cache SHA-256 == realized c-hash"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "A: FOD /nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz is 94227 bytes. SHA-256 f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269 from Python 3.9.6 hashlib.sha256, /usr/bin/shasum -a 256, and /usr/bin/openssl dgst -sha256 (LibreSSL 3.3.6). MD5 fcdcd9536039c8718aef98de18dfd71e from hashlib.md5 and openssl dgst -md5. Offline copy /nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs/happy-lib-2.1.7.tar.gz has the same size, SHA-256, and MD5. cmp of FOD vs offline is identical.",
+      "evidence": [
+        "python3 hashlib of FOD and offline",
+        "shasum -a 256 FOD and offline",
+        "openssl dgst -sha256 FOD and offline",
+        "cmp FOD offline"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "B: nix derivation show of the FOD store path resolves to /nix/store/0xfwicp7flxvh0xh1xb3pxlny1n1fq9i-happy-lib-2.1.7.tar.gz.drv. structuredAttrs urls=['mirror://hackage/happy-lib-2.1.7.tar.gz']; outputHash=0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn; outputHashAlgo=sha256; outputHashMode=flat; outputs.out.hash SRI=sha256-9iWyxKPytfr6PFYPqHV1AsyN6D2ahMJpL8lDOAkA8mk=; method=flat. Derive(...) out tuple hex sha256 is f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269. nix/hackage-tarballs.nix still names canonical URL https://hackage.haskell.org/package/happy-lib-2.1.7/happy-lib-2.1.7.tar.gz with sha256 0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn. Nix fetchurl rewrite to mirror://hackage/happy-lib-2.1.7.tar.gz is a fact, not a URL pin change. nix hash file --base32/--base16/--sri of the realized file equal matrix nix32, realized hex, and matrix SRI.",
+      "evidence": [
+        "nix derivation show /nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz",
+        "/nix/store/0xfwicp7flxvh0xh1xb3pxlny1n1fq9i-happy-lib-2.1.7.tar.gz.drv",
+        "nix/hackage-tarballs.nix:66-69"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "B-NAR: nix hash file (flat) SRI is sha256-9iWyxKPytfr6PFYPqHV1AsyN6D2ahMJpL8lDOAkA8mk= matching matrix nar_hash_sri. nix-store --query --hash / nix hash path (NAR wrap) is sha256:0phfnbi2h4y1chq4s97y43a5m6blx6p783rp3z97m0nmjdzya8jd matching measurements.json store_nar_hash. Matrix field name nar_hash_sri is the flat-file SRI, not the NAR wrap; both are consistent with the same realized bytes.",
+      "evidence": [
+        "nix hash file --sri / --base32",
+        "nix-store --query --hash",
+        "oracle/0001/evidence/2026-08-20T161208Z-0020-stage1-index-units-fod-hash-mismatch/measurements.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "B-derivers: nix-store --query --deriver reports /nix/store/6pbi5h1chqd2680yyyqfdwidw6m2bq2k-happy-lib-2.1.7.tar.gz.drv which is absent from the store (substitution). --valid-derivers lists 22 present drvs including 0xfwicp7. All 22 Derive out-tuple hex SHA-256 values are the realized c-hash. Prefetch log copied the FOD from https://cache.nixos.org. Substitution does not split raw SHA-256 from the FOD hash of the same file.",
+      "evidence": [
+        "nix-store -q --deriver",
+        "nix-store -q --valid-derivers",
+        "oracle/0001/evidence/2026-08-20T161208Z-0020-stage1-index-units-fod-hash-mismatch/prefetch.log"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "C: FOD member happy-lib-2.1.7/happy-lib.cabal is 6081 bytes, SHA-256 e15498775b118d8985275573e2659d248e66f75e076f09adb85be38e4edfb0dd, byte-identical to oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/happy-lib-2.1.7.cabal. Live Hackage happy-lib.cabal is the same bytes and digest. 01-index member happy-lib/2.1.7/happy-lib.cabal is the same.",
+      "evidence": [
+        "tarfile extract FOD member",
+        "evidence cabal hashlib",
+        "curl https://hackage.haskell.org/package/happy-lib-2.1.7/happy-lib.cabal"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "D: Host 01-index.tar.gz at /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/ghc-native/src/_build/packages/hackage.haskell.org/01-index.tar.gz (137491213 bytes, SHA-256 0a21332f984da81dad707664e76c4fef16381240212a1a060880c54a9ad93bb8) and 01-index.tar both contain happy-lib/2.1.7/package.json (270 bytes, SHA-256 6e2f2202f1469245598e4aeda40f9fe03cee8a06a4123df395a55410aa58f461): signed.targets['<repo>/package/happy-lib-2.1.7.tar.gz'] hashes.md5=fcdcd9536039c8718aef98de18dfd71e hashes.sha256=f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269 length=94227. signatures=[]. Realized tarball MD5 equals package.json md5.",
+      "evidence": [
+        "tarfile extract 01-index.tar.gz and 01-index.tar happy-lib/2.1.7/package.json",
+        "openssl dgst -md5 FOD"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "D-live: GET https://hackage.haskell.org/package/happy-lib-2.1.7/happy-lib-2.1.7.tar.gz HTTP/2 200; Content-Length 94227; Content-MD5 /NzZU2A5yHGK75jeGN/XHg== (base64 of fcdcd9536039c8718aef98de18dfd71e); ETag \"fcdcd9536039c8718aef98de18dfd71e\"; Last-Modified Sun, 17 Aug 2025 07:57:52 GMT. Live tarball SHA-256/MD5/length match FOD. cmp live vs FOD identical (exit 0). Sidecar .sha256/.md5 URLs 404. Network used only for Hackage.",
+      "evidence": [
+        "curl -I/-O hackage tarball to /tmp/happy-lib-hash-adj.0cMwDz/",
+        "shasum/openssl/python of live tarball",
+        "cmp FOD live"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "E: Host-bootstrap cache tarball /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/ghc-native/src/_build/packages/hackage.haskell.org/happy-lib/2.1.7/happy-lib-2.1.7.tar.gz is 94227 bytes, SHA-256 f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269 (python/shasum/openssl). cmp vs FOD identical. This is the recorded provenance of the matrix hash and hashes to the realized c value, not the documented b value.",
+      "evidence": [
+        "python hashlib host cache",
+        "shasum -a 256 host cache",
+        "openssl dgst -sha256 host cache",
+        "cmp FOD host-cache"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "F: Single-digit diff at hex index 44 only (matrix b, realized c). nix hash convert of realized c-hex yields documented nix32 0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn and documented SRI sha256-9iWyxKPytfr6PFYPqHV1AsyN6D2ahMJpL8lDOAkA8mk=. nix hash convert of matrix b-hex yields different nix32 0sgj004khhy95xlv514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn (xlv vs xlw) and SRI sha256-9iWyxKPytfr6PFYPqHV1AsyN6D2ahLJpL8lDOAkA8mk= (L vs M). Documented nix32 and SRI both convert back to the realized c-hex. Matrix recorded correct nix32/SRI and a mistyped hex.",
+      "evidence": [
+        "nix hash convert --hash-algo sha256 --from base16 --to nix32/sri",
+        "nix hash convert --from nix32/--from sri --to base16"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "F-git: tarball_sha256 b-hex first appears in ae6a0d49f9297d2e0b9f66bc323442c96fb2bf14 (Record the CI solver-input matrix and P-STAGE1-INDEX-UNITS; git blame matrix.json:109). Duplicated at 0d696d9340651690864aabd7f07cac8c1a7a4657 (Inject hashed stage1 index units next to hpc-0.7.0.2) into sources/manifest.json, tests/provenance/test_ci_solver_matrix.py, tests/provenance/test_stage1_index_units_inject.py. Same commit added nix/hackage-tarballs.nix happy-lib-2.1.7 fetchurl with correct nix32 0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn. 00b0eb3071c931cdcf2a2044cce432388a17632b recorded the mismatch without rewriting pins.",
+      "evidence": [
+        "git log -1 ae6a0d49 / 0d696d93 / 00b0eb30",
+        "git blame matrix.json:109",
+        "git grep 0d696d93"
+      ]
+    },
+    {
+      "kind": "decision-needed",
+      "text": "Coordinator-only later commit (not this reviewer): replace the four duplicated raw SHA-256 strings from f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84b2692fc943380900f269 to f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269. Then refresh SHA256SUMS/MANIFEST.json checksums of those files if the tree requires it. Do not change nix/hackage-tarballs.nix. Do not rewrite 2026-08-20T161208Z evidence. Do not start nix build .#native-ghc until documented hex matches FOD. Do not complete Goal 0020 or unblock Goal 0001 in the hex-fix commit unless remaining Goal 0020 criteria independently pass.",
+      "evidence": [
+        "verdict rules in task",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md acceptance criteria"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "The happy-lib-2.1.7 raw SHA-256 disagreement is a transcription-only documentation defect: identical canonical Hackage content; matrix hex mistyped; Nix FOD already binds the canonical bytes.",
+      "falsifier": "Any of: multi-tool hashes of FOD/host-cache/live Hackage disagree; Hackage-security package.json sha256 or length disagree; embedded cabal hash disagrees; FOD nix32/SRI disagree with matrix nix32/SRI or with realized bytes; disagreement other than hex index 44 b vs c; Hackage metadata unavailable.",
+      "outcome": "not-falsified: all five transcription-only conditions hold. VERDICT transcription-only."
+    },
+    {
+      "statement": "The disagreement is a content/provenance dispute: bytes, URL, length, or Hackage-security hashes do not agree, or canonical identity is ambiguous.",
+      "falsifier": "FOD, host-cache, live Hackage, and package.json sha256+length+md5 all match; cabal matches; only documented hex digit differs.",
+      "outcome": "falsified."
+    },
+    {
+      "statement": "The host-bootstrap cache tarball (recorded matrix provenance) hashes to the realized c value, so the matrix b hex is a recording/transcription error rather than a second tarball.",
+      "falsifier": "Host-cache SHA-256 equals the matrix b-hex, or cmp vs FOD differs, or host-cache is absent.",
+      "outcome": "not-falsified: host-cache SHA-256 is the c-hash and cmp vs FOD is identical."
+    },
+    {
+      "statement": "Matrix nix32/SRI encode the realized c-hex, not the documented b-hex.",
+      "falsifier": "nix hash convert of documented nix32 or SRI yields the b-hex, or convert of c-hex yields a different nix32 than the matrix.",
+      "outcome": "not-falsified: documented nix32 and SRI convert to c-hex; b-hex converts to a different nix32 (xlv vs xlw)."
+    }
+  ],
+  "files_changed": [
+    "report.json"
+  ],
+  "commands": [
+    {
+      "argv": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "exit_code": 0,
+      "stdout_log": "00b0eb3071c931cdcf2a2044cce432388a17632b"
+    },
+    {
+      "argv": [
+        "git",
+        "log",
+        "-1",
+        "--format=%H%n%s%n%an <%ae>%n%ci"
+      ],
+      "exit_code": 0,
+      "stdout_log": "00b0eb3071c931cdcf2a2044cce432388a17632b\nRecord stage1 index-unit FOD prefetch hash mismatch.\nMoritz Angermann <moritz@zw3rk.com>\n2026-08-21 01:15:32 +0900"
+    },
+    {
+      "argv": [
+        "git",
+        "status",
+        "--porcelain"
+      ],
+      "exit_code": 0,
+      "stdout_log": ""
+    },
+    {
+      "argv": [
+        "python3",
+        "-c",
+        "hashlib sha256/md5 of FOD, offline, host-cache; sizes"
+      ],
+      "exit_code": 0,
+      "stdout_log": "all three sha256=f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269 length=94227 md5=fcdcd9536039c8718aef98de18dfd71e"
+    },
+    {
+      "argv": [
+        "shasum",
+        "-a",
+        "256",
+        "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269  /nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz"
+    },
+    {
+      "argv": [
+        "openssl",
+        "dgst",
+        "-sha256",
+        "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "SHA256(...)= f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269"
+    },
+    {
+      "argv": [
+        "openssl",
+        "dgst",
+        "-md5",
+        "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "MD5(...)= fcdcd9536039c8718aef98de18dfd71e"
+    },
+    {
+      "argv": [
+        "wc",
+        "-c",
+        "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "94227 /nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz"
+    },
+    {
+      "argv": [
+        "shasum",
+        "-a",
+        "256",
+        "/nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs/happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269"
+    },
+    {
+      "argv": [
+        "openssl",
+        "dgst",
+        "-sha256",
+        "/nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs/happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269"
+    },
+    {
+      "argv": [
+        "cmp",
+        "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz",
+        "/nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs/happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": ""
+    },
+    {
+      "argv": [
+        "shasum",
+        "-a",
+        "256",
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/ghc-native/src/_build/packages/hackage.haskell.org/happy-lib/2.1.7/happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269"
+    },
+    {
+      "argv": [
+        "openssl",
+        "dgst",
+        "-sha256",
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/ghc-native/src/_build/packages/hackage.haskell.org/happy-lib/2.1.7/happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269"
+    },
+    {
+      "argv": [
+        "cmp",
+        "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz",
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/ghc-native/src/_build/packages/hackage.haskell.org/happy-lib/2.1.7/happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": ""
+    },
+    {
+      "argv": [
+        "nix",
+        "derivation",
+        "show",
+        "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "drv 0xfwicp7... urls mirror://hackage/happy-lib-2.1.7.tar.gz outputHash 0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn outputHashAlgo sha256 outputHashMode flat SRI sha256-9iWyxKPytfr6PFYPqHV1AsyN6D2ahMJpL8lDOAkA8mk="
+    },
+    {
+      "argv": [
+        "nix",
+        "hash",
+        "file",
+        "--type",
+        "sha256",
+        "--base32",
+        "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn"
+    },
+    {
+      "argv": [
+        "nix",
+        "hash",
+        "file",
+        "--type",
+        "sha256",
+        "--base16",
+        "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269"
+    },
+    {
+      "argv": [
+        "nix",
+        "hash",
+        "file",
+        "--type",
+        "sha256",
+        "--sri",
+        "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "sha256-9iWyxKPytfr6PFYPqHV1AsyN6D2ahMJpL8lDOAkA8mk="
+    },
+    {
+      "argv": [
+        "nix",
+        "hash",
+        "path",
+        "--type",
+        "sha256",
+        "--sri",
+        "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "sha256-TSLlf5PVgnrSHzcPdK7pdJla1CD+JE0wZMETKOKyDl4="
+    },
+    {
+      "argv": [
+        "nix",
+        "hash",
+        "path",
+        "--type",
+        "sha256",
+        "--base32",
+        "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "0phfnbi2h4y1chq4s97y43a5m6blx6p783rp3z97m0nmjdzya8jd"
+    },
+    {
+      "argv": [
+        "nix-store",
+        "--query",
+        "--hash",
+        "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "sha256:0phfnbi2h4y1chq4s97y43a5m6blx6p783rp3z97m0nmjdzya8jd"
+    },
+    {
+      "argv": [
+        "nix-store",
+        "--query",
+        "--deriver",
+        "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "/nix/store/6pbi5h1chqd2680yyyqfdwidw6m2bq2k-happy-lib-2.1.7.tar.gz.drv"
+    },
+    {
+      "argv": [
+        "nix-store",
+        "-q",
+        "--valid-derivers",
+        "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "22 drvs including /nix/store/0xfwicp7flxvh0xh1xb3pxlny1n1fq9i-happy-lib-2.1.7.tar.gz.drv"
+    },
+    {
+      "argv": [
+        "python3",
+        "-c",
+        "extract FOD happy-lib-2.1.7/happy-lib.cabal and 01-index package.json"
+      ],
+      "exit_code": 0,
+      "stdout_log": "cabal sha256=e15498775b118d8985275573e2659d248e66f75e076f09adb85be38e4edfb0dd package.json sha256=c-hash length=94227 md5=fcdcd9536039c8718aef98de18dfd71e"
+    },
+    {
+      "argv": [
+        "curl",
+        "-sS",
+        "-D",
+        "-",
+        "-o",
+        "/tmp/happy-lib-hash-adj.0cMwDz/happy-lib-2.1.7.tar.gz",
+        "-L",
+        "--max-time",
+        "120",
+        "https://hackage.haskell.org/package/happy-lib-2.1.7/happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "HTTP/2 200 content-length:94227 content-md5:/NzZU2A5yHGK75jeGN/XHg== etag:fcdcd9536039c8718aef98de18dfd71e"
+    },
+    {
+      "argv": [
+        "shasum",
+        "-a",
+        "256",
+        "/tmp/happy-lib-hash-adj.0cMwDz/happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269"
+    },
+    {
+      "argv": [
+        "openssl",
+        "dgst",
+        "-sha256",
+        "/tmp/happy-lib-hash-adj.0cMwDz/happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269"
+    },
+    {
+      "argv": [
+        "openssl",
+        "dgst",
+        "-md5",
+        "/tmp/happy-lib-hash-adj.0cMwDz/happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": "fcdcd9536039c8718aef98de18dfd71e"
+    },
+    {
+      "argv": [
+        "cmp",
+        "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz",
+        "/tmp/happy-lib-hash-adj.0cMwDz/happy-lib-2.1.7.tar.gz"
+      ],
+      "exit_code": 0,
+      "stdout_log": ""
+    },
+    {
+      "argv": [
+        "curl",
+        "-sS",
+        "-o",
+        "/tmp/happy-lib-hash-adj.0cMwDz/happy-lib-2.1.7.json",
+        "-L",
+        "--max-time",
+        "30",
+        "https://hackage.haskell.org/package/happy-lib-2.1.7.json"
+      ],
+      "exit_code": 0,
+      "stdout_log": "HTTP/2 200 uploaded_at=2025-08-17T07:57:52.089708102Z metadata_revision=0"
+    },
+    {
+      "argv": [
+        "curl",
+        "-sS",
+        "-o",
+        "/tmp/happy-lib-hash-adj.0cMwDz/happy-lib.cabal",
+        "-L",
+        "--max-time",
+        "30",
+        "https://hackage.haskell.org/package/happy-lib-2.1.7/happy-lib.cabal"
+      ],
+      "exit_code": 0,
+      "stdout_log": "live cabal sha256=e15498775b118d8985275573e2659d248e66f75e076f09adb85be38e4edfb0dd == evidence"
+    },
+    {
+      "argv": [
+        "nix",
+        "hash",
+        "convert",
+        "--hash-algo",
+        "sha256",
+        "--from",
+        "base16",
+        "--to",
+        "nix32",
+        "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269"
+      ],
+      "exit_code": 0,
+      "stdout_log": "0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn"
+    },
+    {
+      "argv": [
+        "nix",
+        "hash",
+        "convert",
+        "--hash-algo",
+        "sha256",
+        "--from",
+        "base16",
+        "--to",
+        "sri",
+        "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269"
+      ],
+      "exit_code": 0,
+      "stdout_log": "sha256-9iWyxKPytfr6PFYPqHV1AsyN6D2ahMJpL8lDOAkA8mk="
+    },
+    {
+      "argv": [
+        "nix",
+        "hash",
+        "convert",
+        "--hash-algo",
+        "sha256",
+        "--from",
+        "base16",
+        "--to",
+        "nix32",
+        "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84b2692fc943380900f269"
+      ],
+      "exit_code": 0,
+      "stdout_log": "0sgj004khhy95xlv514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn"
+    },
+    {
+      "argv": [
+        "nix",
+        "hash",
+        "convert",
+        "--hash-algo",
+        "sha256",
+        "--from",
+        "base16",
+        "--to",
+        "sri",
+        "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84b2692fc943380900f269"
+      ],
+      "exit_code": 0,
+      "stdout_log": "sha256-9iWyxKPytfr6PFYPqHV1AsyN6D2ahLJpL8lDOAkA8mk="
+    },
+    {
+      "argv": [
+        "nix",
+        "hash",
+        "convert",
+        "--hash-algo",
+        "sha256",
+        "--from",
+        "nix32",
+        "--to",
+        "base16",
+        "0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn"
+      ],
+      "exit_code": 0,
+      "stdout_log": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269"
+    },
+    {
+      "argv": [
+        "nix",
+        "hash",
+        "convert",
+        "--hash-algo",
+        "sha256",
+        "--from",
+        "sri",
+        "--to",
+        "base16",
+        "sha256-9iWyxKPytfr6PFYPqHV1AsyN6D2ahMJpL8lDOAkA8mk="
+      ],
+      "exit_code": 0,
+      "stdout_log": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269"
+    },
+    {
+      "argv": [
+        "git",
+        "blame",
+        "-L",
+        "109,109",
+        "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/matrix.json"
+      ],
+      "exit_code": 0,
+      "stdout_log": "ae6a0d49 ... tarball_sha256 f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84b2692fc943380900f269"
+    },
+    {
+      "argv": [
+        "git",
+        "log",
+        "--follow",
+        "--format=%H %s",
+        "--",
+        "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/matrix.json"
+      ],
+      "exit_code": 0,
+      "stdout_log": "ae6a0d49f9297d2e0b9f66bc323442c96fb2bf14 Record the CI solver-input matrix and P-STAGE1-INDEX-UNITS."
+    },
+    {
+      "argv": [
+        "git",
+        "grep",
+        "-n",
+        "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84b2692fc943380900f269",
+        "0d696d9340651690864aabd7f07cac8c1a7a4657"
+      ],
+      "exit_code": 0,
+      "stdout_log": "matrix.json:109 sources/manifest.json:108 test_ci_solver_matrix.py:56 test_stage1_index_units_inject.py:38"
+    }
+  ],
+  "tests": [
+    {
+      "id": "iso-head-0020-active-0001-blocked-no-expected-0001",
+      "status": "passed",
+      "evidence": "HEAD 00b0eb3; goal-state 0020 active 0001 blocked; oracle/expected/0001 absent"
+    },
+    {
+      "id": "A-multi-tool-fod-offline-hash",
+      "status": "passed",
+      "evidence": "python/shasum/openssl sha256=f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269 length=94227; cmp FOD==offline"
+    },
+    {
+      "id": "B-fod-url-hash-nar",
+      "status": "passed",
+      "evidence": "drv 0xfwicp7 urls mirror://hackage/... outputHash 0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn hex f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269 matches nix hash file"
+    },
+    {
+      "id": "C-embedded-cabal",
+      "status": "passed",
+      "evidence": "FOD member == evidence cabal sha256 e15498775b118d8985275573e2659d248e66f75e076f09adb85be38e4edfb0dd"
+    },
+    {
+      "id": "D-hackage-security-and-live",
+      "status": "passed",
+      "evidence": "01-index package.json sha256/md5/length match; live tarball cmp identical"
+    },
+    {
+      "id": "E-host-cache-cmp",
+      "status": "passed",
+      "evidence": "host-cache sha256=f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269 cmp identical to FOD"
+    },
+    {
+      "id": "F-matrix-digit-source",
+      "status": "passed",
+      "evidence": "ae6a0d49 introduce b-hex; 0d696d93 duplicate; nix32/SRI decode to c-hex"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "/nix/store/p3x0qg2p04ksw8nh4602070jz5pcxpvw-happy-lib-2.1.7.tar.gz",
+      "sha256": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269"
+    },
+    {
+      "path": "/nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs/happy-lib-2.1.7.tar.gz",
+      "sha256": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269"
+    },
+    {
+      "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/ghc-native/src/_build/packages/hackage.haskell.org/happy-lib/2.1.7/happy-lib-2.1.7.tar.gz",
+      "sha256": "f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/happy-lib-2.1.7.cabal",
+      "sha256": "e15498775b118d8985275573e2659d248e66f75e076f09adb85be38e4edfb0dd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T161208Z-0020-stage1-index-units-fod-hash-mismatch/README.md",
+      "sha256": "74c7f321f3a87028a78aa895f5d5d4684312718b00fb268f591273e9cc72de05"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T161208Z-0020-stage1-index-units-fod-hash-mismatch/measurements.json",
+      "sha256": "7f4d756862778628338c660cdfe064f375a79657547a45626c1cc3fc64f1265c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T161208Z-0020-stage1-index-units-fod-hash-mismatch/prefetch.log",
+      "sha256": "48d47709b7bd00fd6bfa858aa8b8186ffa4f0faa3ae9fa45ae228b47466d1ca9"
+    }
+  ],
+  "resources": {
+    "wall_seconds": 900.0,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": 94227,
+    "max_processes": null,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only review plus writing report.json as instructed. Did not edit nix/, flake.nix, flake.lock, Makefile, sources/manifest.json, tests, goals, or oracle/expected/0001/. Did not run nix build .#native-ghc. Network used only for Hackage tarball/metadata/cabal verification. No subagent spawn. No commit. No push."
+  },
+  "known_defects": [
+    "F20-IDX-HASH-TYPO [medium]: documented happy-lib-2.1.7 raw SHA-256 is mistyped at hex index 44 (b vs c). Canonical bytes already bound by Nix FOD nix32. Correction files (coordinator, later): sources/manifest.json, tests/provenance/test_stage1_index_units_inject.py, tests/provenance/test_ci_solver_matrix.py, oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/matrix.json. Do not rewrite 2026-08-20T161208Z-0020-stage1-index-units-fod-hash-mismatch. Do not change nix/hackage-tarballs.nix for this digit.",
+    "Goal 0020 remains active and incomplete. This review does not mark the goal accepted or unblock Goal 0001.",
+    "Prior Goal 0020 findings F13 / F20-HAPPY-1 / F20-INDEX-NULL / F20-HPC-1b are out of this slice and not waived."
+  ],
+  "uncertainty": [
+    "Recorded deriver 6pbi5h1chqd2680yyyqfdwidw6m2bq2k-happy-lib-2.1.7.tar.gz.drv is absent from the store; 22 valid-derivers all bind Derive hex f625b2c4a3f2b5fafa3c560fa8757502cc8de83d9a84c2692fc943380900f269. This is expected FOD substitution, not a second content identity.",
+    "01-index package.json has signatures:[]; that is normal for the 01-index tarball member. The signed.targets hashes still match live Hackage and the FOD.",
+    "wall_seconds/peak_rss are approximate; disk_delta_bytes counts only the live Hackage temp tarball (94227)."
+  ],
+  "review_points": [
+    "VERDICT transcription-only. FOD already binds canonical Hackage bytes. Do not treat this as a Nix FOD failure or a second tarball.",
+    "Later coordinator commit may change documented raw SHA-256 b->c in exactly: sources/manifest.json; tests/provenance/test_stage1_index_units_inject.py; tests/provenance/test_ci_solver_matrix.py; oracle/0001/evidence/2026-08-20T153310Z-0020-ci-solver-matrix/matrix.json. Refresh SHA256SUMS/MANIFEST.json of those files if required by the tree.",
+    "nix/hackage-tarballs.nix already pins sha256=0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn and canonical Hackage URL. Do not change it for this digit. mirror://hackage rewrite is fetchurl, not a pin change.",
+    "Do not rewrite oracle/0001/evidence/2026-08-20T161208Z-0020-stage1-index-units-fod-hash-mismatch/ (discovery record).",
+    "Do not start nix build .#native-ghc until documented hex matches FOD. Do not write oracle/expected/0001/. Do not complete Goal 0020 or set Goal 0001 ready in this adjudication.",
+    "Finding F20-IDX-HASH-TYPO is medium documentation/provenance-record debt, not a content dispute. Original F20-IDX-HASH stop-on-mismatch was correct process."
+  ],
+  "children_active": false
+}

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 305,
+  "file_count": 309,
   "files": [
     {
       "path": ".envrc",
@@ -1108,6 +1108,26 @@
       "path": "oracle/0001/evidence/2026-08-20T161208Z-0020-stage1-index-units-fod-hash-mismatch/prefetch.log",
       "bytes": 909,
       "sha256": "48d47709b7bd00fd6bfa858aa8b8186ffa4f0faa3ae9fa45ae228b47466d1ca9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T163700Z-0020-happy-lib-hash-adjudication/README.md",
+      "bytes": 1946,
+      "sha256": "b811c0c78b862692912c3e13f5e64e7d81ee98c3114439c967a47c39e96dce79"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T163700Z-0020-happy-lib-hash-adjudication/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "0c176a5ddc73145afcae6903df6d30fdea51f51e1221f5f40a30c7b9a4daa475"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T163700Z-0020-happy-lib-hash-adjudication/report.json",
+      "bytes": 32931,
+      "sha256": "ed445fceb9f81a7646a0d73b2a2e72e4bb5f71f02dd685a5ec7bcb05bac06cbd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T163700Z-0020-happy-lib-hash-adjudication/task.json",
+      "bytes": 2599,
+      "sha256": "5d39a1c8712ab1937c77ea53bc89e04f43b8cdba77a8e576e93a0fce30926e2d"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
