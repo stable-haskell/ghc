@@ -1,0 +1,20 @@
+2026-08-20T20:58:48Z started pid=15953 pgid=15953 wall=14400s no_output=1200s network=offline argv=nix build .#native-ghc --rebuild -L --max-jobs 1 --cores 4 --offline
+2026-08-20T20:59:48Z heartbeat wall=60s silent=0s log_bytes=40495 rss=32571392 nproc=1 peak_rss=32571392
+2026-08-20T21:01:36Z heartbeat wall=167s silent=0s log_bytes=58723 rss=24150016 nproc=1 peak_rss=32571392
+2026-08-20T21:02:35Z heartbeat wall=228s silent=0s log_bytes=81112 rss=23003136 nproc=1 peak_rss=32571392
+2026-08-20T21:03:44Z heartbeat wall=298s silent=0s log_bytes=81867 rss=23003136 nproc=1 peak_rss=32571392
+2026-08-20T21:10:46Z heartbeat wall=720s silent=0s log_bytes=83148 rss=21037056 nproc=1 peak_rss=32571392
+2026-08-20T21:11:47Z heartbeat wall=781s silent=0s log_bytes=115054 rss=21856256 nproc=1 peak_rss=32571392
+2026-08-20T21:13:17Z heartbeat wall=870s silent=0s log_bytes=131394 rss=22085632 nproc=1 peak_rss=32571392
+2026-08-20T21:14:17Z heartbeat wall=930s silent=0s log_bytes=165331 rss=22134784 nproc=1 peak_rss=32571392
+2026-08-20T21:15:18Z heartbeat wall=991s silent=0s log_bytes=175332 rss=22134784 nproc=1 peak_rss=32571392
+2026-08-20T21:16:18Z heartbeat wall=1052s silent=0s log_bytes=189808 rss=22134784 nproc=1 peak_rss=32571392
+2026-08-20T21:17:25Z heartbeat wall=1119s silent=0s log_bytes=193661 rss=22134784 nproc=1 peak_rss=32571392
+2026-08-20T21:18:28Z heartbeat wall=1179s silent=0s log_bytes=193962 rss=22134784 nproc=1 peak_rss=32571392
+2026-08-20T21:19:28Z heartbeat wall=1240s silent=0s log_bytes=202802 rss=22151168 nproc=1 peak_rss=32571392
+2026-08-20T21:20:28Z heartbeat wall=1300s silent=0s log_bytes=215972 rss=22151168 nproc=1 peak_rss=32571392
+2026-08-20T21:21:28Z heartbeat wall=1360s silent=0s log_bytes=226363 rss=22167552 nproc=1 peak_rss=32571392
+2026-08-20T21:22:31Z heartbeat wall=1422s silent=0s log_bytes=228889 rss=22167552 nproc=1 peak_rss=32571392
+2026-08-20T21:28:23Z heartbeat wall=1774s silent=0s log_bytes=229132 rss=22167552 nproc=1 peak_rss=32571392
+2026-08-20T21:29:50Z heartbeat wall=1862s silent=0s log_bytes=271572 rss=25509888 nproc=1 peak_rss=32571392
+2026-08-20T21:29:50Z done exit=1 stop=None wall=1862.5s peak_rss=32571392

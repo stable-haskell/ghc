@@ -124,6 +124,39 @@ class E1StoredirTests(unittest.TestCase):
         live = hashlib.sha256(NIX.read_bytes()).hexdigest()
         self.assertNotEqual(live, PRE_E1_NIX_SHA)
 
+    def test_e1_first_realization_paths_cabal_still_has_nonce(self) -> None:
+        import json
+
+        ev = ROOT / "oracle/0001/evidence/2026-08-20T202510Z-0020-e1-storedir-build"
+        meas = json.loads((ev / "measurements.json").read_text(encoding="utf-8"))
+        self.assertTrue(meas["facts"]["e1_primary_falsifier_hit"])
+        self.assertEqual(meas["facts"]["e1_paths_cabal_hi_nonce_count"], 6)
+        self.assertEqual(meas["facts"]["e1_paths_cabal_hi_cabal_store_count"], 0)
+        dump = (ev / "show-iface-Paths_Cabal.txt").read_text(encoding="utf-8")
+        self.assertIn("/nix/var/nix/builds/nix-39331-3375353739/source/_build/stage2/store/", dump)
+        self.assertNotIn("cabal-store", dump)
+        cmp_ = json.loads(
+            (
+                ROOT
+                / "oracle/0001/evidence/2026-08-20T205800Z-0020-e1-storedir-rebuild/comparison.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertFalse(cmp_["ac6_second_build_reproduces"])
+        self.assertTrue(cmp_["e1_primary_falsifier_hit"])
+        self.assertNotEqual(
+            cmp_["original"]["binary_sha256"],
+            cmp_["rebuild"]["binary_sha256"],
+        )
+        self.assertNotEqual(
+            cmp_["original"]["paths_cabal_hi_nonce"],
+            cmp_["rebuild"]["paths_cabal_hi_nonce"],
+        )
+        log = (ev.parent / "2026-08-20T205800Z-0020-e1-storedir-rebuild" / "nix-build.log").read_text(
+            encoding="utf-8", errors="replace"
+        )
+        self.assertIn("may not be deterministic", log)
+        self.assertIn("392yiy2v8ji83a41i41wk7np6v9nkc6h-ghc-jvm-native-oracle-9.14.drv", log)
+
     def test_ac6_still_unchecked_and_expected_0001_absent(self) -> None:
         goal = GOAL.read_text(encoding="utf-8")
         self.assertIn("- [ ] A second clean build", goal)

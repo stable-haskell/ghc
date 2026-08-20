@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "rebuild_head": "dbbac97386c0550393e32ba81c65f16a5d83db88",
+  "experiment": "E1 P-DET-STOREDIR",
+  "argv": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "--rebuild",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--offline"
+  ],
+  "nix_error": "derivation '/nix/store/392yiy2v8ji83a41i41wk7np6v9nkc6h-ghc-jvm-native-oracle-9.14.drv' may not be deterministic: output \"/nix/store/04anny2204ni8a58ww8f1ic66xiaipqx-ghc-jvm-native-oracle-9.14\" differs",
+  "same_derivation": true,
+  "nix_derivation": "/nix/store/392yiy2v8ji83a41i41wk7np6v9nkc6h-ghc-jvm-native-oracle-9.14.drv",
+  "ac6_second_build_reproduces": false,
+  "e1_primary_falsifier_hit": true,
+  "e1_primary_falsifier": "Paths_Cabal.hi still contains distinct nix-PID-NONCE store install dirs",
+  "original": {
+    "output_path": "/nix/store/04anny2204ni8a58ww8f1ic66xiaipqx-ghc-jvm-native-oracle-9.14",
+    "nix_output_hash": "sha256:0dapx4v0yd286pkmbppbpbkdadrc1797bvbkdh8xkrgw8qfgfd9j",
+    "nix_store_valid": true,
+    "binary_sha256": "0e260bbd8f0f89e6637460c56748668e06c4f67e7f58735772f1b0ec64d0984f",
+    "binary_bytes": 170698000,
+    "paths_cabal_hi_nonce": "nix-39331-3375353739",
+    "paths_cabal_hi_nonce_count": 6,
+    "paths_cabal_hi_cabal_store_count": 0
+  },
+  "rebuild": {
+    "output_path": "/nix/store/1qrmcaaq0s1gmxdp9mavzcff4brj8rr6-ghc-jvm-native-oracle-9.14",
+    "nix_output_hash": null,
+    "nix_store_valid": false,
+    "check_copy": ".cache/forensics/1qrmcaaq0s1gmxdp9mavzcff4brj8rr6-ghc-jvm-native-oracle-9.14",
+    "binary_sha256": "9437544ec257bd9aa465158a2160e07ce4e5473e9ee2dd454f8eb8d2fbe143a7",
+    "binary_bytes": 170699824,
+    "paths_cabal_hi_nonce": "nix-15955-1533402957",
+    "paths_cabal_hi_nonce_count": 6,
+    "paths_cabal_hi_cabal_store_count": 0
+  }
+}

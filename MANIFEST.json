@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 455,
+  "file_count": 470,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11890,
-      "sha256": "e3b5b87e86a5bcf219da74431d43794f5086cf165f43632bc1cf76a6c5cc7bfe"
+      "bytes": 11943,
+      "sha256": "dfc66660fcfeb2c7f46c7159330947cbdf52cbf965dd821aa789f54dd2a962c3"
     },
     {
       "path": "goals/INDEX.md",
@@ -1835,6 +1835,81 @@
       "sha256": "9b71c8a0c9f74c18f80c0923bddfeba0e08281aac30c4afa1501ed41f041fa09"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-20T202510Z-0020-e1-storedir-build/README.md",
+      "bytes": 804,
+      "sha256": "76878469daf1cc64778f19c0e0485cafa9436ba74959b6eb68e6b199dc373045"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T202510Z-0020-e1-storedir-build/SHA256SUMS",
+      "bytes": 500,
+      "sha256": "d3240f5a99feec89453ab05cf88f58bc8a06ec1a7d254ab9bca52a21b0b597ec"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T202510Z-0020-e1-storedir-build/measurements.json",
+      "bytes": 1916,
+      "sha256": "16da3ee1503d6869e805dbac867a6f09c8eca8dbe52f2bd750d3946d33a92895"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T202510Z-0020-e1-storedir-build/nix-build.log",
+      "bytes": 271464,
+      "sha256": "2f1b5dca463316507a30204a53e1e6fc41b2e1b371c687da16f93bf92490d9bd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T202510Z-0020-e1-storedir-build/show-iface-Paths_Cabal.txt",
+      "bytes": 39325,
+      "sha256": "51996e0745c220f472b9b748b64c7d797dbf1f598186c1fdb421cd31fc0f33ec"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T202510Z-0020-e1-storedir-build/supervise_nix_build.py",
+      "bytes": 4316,
+      "sha256": "5bfdb3fb948378b565527490fc21cdeba7bf391073b93c8a345eaeffc4ea87c3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T202510Z-0020-e1-storedir-build/wrapper.log",
+      "bytes": 2262,
+      "sha256": "983798888b231c44fc2d268b092a11a6ce501b0d05de8d8d6fc4b3efc477bf3c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T205800Z-0020-e1-storedir-rebuild/README.md",
+      "bytes": 920,
+      "sha256": "ae94c7f68f24dafa2f937b3d75d88fdb387c3c1c59191b478cf9d14e98b56a5b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T205800Z-0020-e1-storedir-rebuild/SHA256SUMS",
+      "bytes": 584,
+      "sha256": "268aeaf0544a12fdd4df611c70faf530c229af8d81a3faa02585bb3e8312cde9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T205800Z-0020-e1-storedir-rebuild/comparison.json",
+      "bytes": 1860,
+      "sha256": "b86b7e7676fd897c36a432534a8c4fa003b5a5dcf395c28c830f8ec16f1a8206"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T205800Z-0020-e1-storedir-rebuild/measurements.json",
+      "bytes": 1431,
+      "sha256": "486d0e2e0e61145563af2713e8e9adbf1a44a5c4448b9170166417a90ab88628"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T205800Z-0020-e1-storedir-rebuild/nix-build.log",
+      "bytes": 271572,
+      "sha256": "8ffaaf3219fe3e1b6aac1645cd18eca2f3f7103e577e13c3ae0b42c0cc74debc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T205800Z-0020-e1-storedir-rebuild/show-iface-Paths_Cabal.txt",
+      "bytes": 39325,
+      "sha256": "80bf3c21760b0ccd737c6d60534629768d14532c9ab439adfd03167ce3f4bced"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T205800Z-0020-e1-storedir-rebuild/supervise_nix_rebuild.py",
+      "bytes": 4296,
+      "sha256": "ad2b208c4d7aa2d214e41be611573846deb10e3b3f5c2e71807b495b2ecf0af7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T205800Z-0020-e1-storedir-rebuild/wrapper.log",
+      "bytes": 2171,
+      "sha256": "f8d6931158a9bfea9852285f9d605869b14add24d24312a7eaa9b10b2c2e602c"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -2226,8 +2301,8 @@
     },
     {
       "path": "tests/provenance/test_e1_storedir.py",
-      "bytes": 5815,
-      "sha256": "bc36aecd58b89f337c06489ecbc3fc88af026c344ed3a7197079133175da606f"
+      "bytes": 7453,
+      "sha256": "f0c54c19d1744398058348077653e320811c3c34b165c967aa50a60766285543"
     },
     {
       "path": "tests/provenance/test_ghc_boot_git_setup.py",
