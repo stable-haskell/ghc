@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "not_a_binary_bind_to_ghc_rev": true,
+  "recorded_at_utc": "2026-08-20T11:58:00Z",
+  "head": "a2953f90e3fbd4c21e37a297f6bdac3f1b9f3e86",
+  "authoritative_ghc_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "facts": {
+    "branches": {
+      "stable-ghc-9.14": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "ghc-9.14": "902339d332fb4ce2b3c87dcac1ee6495d41ad886",
+      "note": "ghc-9.14 is the upstream 9.14.1 mirror, not the Stable Haskell edition. CI on: [stable-ghc-9.14, stable-master]."
+    },
+    "commit": {
+      "html_url": "https://github.com/stable-haskell/ghc/commit/2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "message": "rts: also pass THREADED_RTS via -optc for Cmm in threaded ways (#191)"
+    },
+    "ci_yml": {
+      "path": ".github/workflows/ci.yml",
+      "blob_url": "https://github.com/stable-haskell/ghc/blob/2c2ebfa8a18a017f023d3681efc98e6731281abd/.github/workflows/ci.yml",
+      "sha256": "df4df84e778c590e5c0f60400ee726679cfb3dd13f6c3921d6eae875faa0a8ba",
+      "on_push_branches": ["stable-ghc-9.14", "stable-master"],
+      "hadrian": false,
+      "default_make": "make QUIET=1 DYNAMIC=${matrix.dynamic} [USE_SYSTEM_CABAL=1 on cabal-cache hit]",
+      "bootstrap": "input-output-hk/actions/devx@latest compiler-nix-name ghc98 minimal ghc=true",
+      "cabal_update": true,
+      "checkout_submodules": "recursive",
+      "gitmodules_at_pin": "empty",
+      "artifact": "_build/dist"
+    },
+    "release_yml": {
+      "GIT_COMMIT_ID": "github.sha",
+      "bootstrap_ghc": "9.8.4 via ghcup",
+      "cabal": "3.14.2.0 via ghcup",
+      "make": "_build/dist/ghc.tar.gz (plus cabal/tests tarballs)",
+      "note": "ci.yml does not set GIT_COMMIT_ID. Only reusable-release.yml does."
+    },
+    "workflow_runs_at_pin": {
+      "ci_push": {
+        "id": 28905176254,
+        "url": "https://github.com/stable-haskell/ghc/actions/runs/28905176254",
+        "event": "push",
+        "head_branch": "stable-ghc-9.14",
+        "head_sha": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+        "conclusion": "failure",
+        "jobs": {
+          "aarch64-darwin-dynamic0": {
+            "id": 85750584380,
+            "url": "https://github.com/stable-haskell/ghc/actions/runs/28905176254/job/85750584380",
+            "build_step": "make QUIET=1 DYNAMIC=0 (no USE_SYSTEM_CABAL; cabal cache miss)",
+            "build_outcome": "succeeded (then uploaded dist)",
+            "test_step": "make test QUIET=1 DYNAMIC=0",
+            "test_outcome": "failed exit 2",
+            "cabal_update_index_state": "2026-07-07T21:19:07Z",
+            "nixpkgs_channel_in_log": "nixos-25.05",
+            "dist_artifact": {
+              "id": 8154372774,
+              "name": "aarch64-darwin-dynamic0-dist",
+              "bytes": 268148737,
+              "digest": "sha256:93b8dcf414eaeac823305c101ea0315ba96c749391fee6172f22f14a4146cb5c"
+            }
+          }
+        }
+      },
+      "last_fully_green_ci_on_branch": {
+        "id": 24027520215,
+        "url": "https://github.com/stable-haskell/ghc/actions/runs/24027520215",
+        "head_sha": "d8f0caefe586",
+        "created_at": "2026-04-06T09:58:58Z",
+        "note": "Older than the pin. Logs may be expired. Workflow shape at the pin still matches ci.yml in the pinned tree."
+      }
+    },
+    "our_failed_nix_attempts": {
+      "attempt1": "patchPhase rewrote a commented hsc2hs Hackage URL; missing tarball",
+      "attempt2": "cabal --offline stage0 needed git because SRP rewriter missed same-line subdir; make stable-cabal failed Cabal-6666"
+    }
+  },
+  "selected_path": {
+    "name": "CI cabal-first Makefile, system cabal, static darwin",
+    "falsifiable_claim": "A Nix derivation that runs `make QUIET=1 DYNAMIC=0 USE_SYSTEM_CABAL=1` with GHC0=nixpkgs ghc-9.8.4 and CABAL0=nixpkgs cabal-install, after freezing cabal.project SRP tags to flake-locked revs (and/or rewriting those SRPs to flake inputs), produces _build/dist/bin/ghc without executing the stage0 cabal-install bootstrap.",
+    "make_args": ["QUIET=1", "DYNAMIC=0", "USE_SYSTEM_CABAL=1"],
+    "default_goal": "all -> stage2",
+    "do_not": [
+      "Invent a separate cabal-install Hackage closure (stage0 stable-cabal)",
+      "Use branch ghc-9.14 / Hadrian as the oracle build",
+      "Treat GIT_COMMIT_ID or cabal-update index-state as the binary bind",
+      "Start a third compiler build before this plan is committed"
+    ]
+  }
+}

@@ -1,0 +1,10 @@
+.PHONY: stable-cabal
+stable-cabal: STAGE=stage0
+stable-cabal:
+ifeq (,$(USE_SYSTEM_CABAL))
+	$(call PHASE_START,cabal)
+	$(call LOG,Building $(CABAL))
+	$(CABAL_INSTALL_STAGE0) --with-compiler $(GHC0) cabal-install:exe:cabal
+	$(call PHASE_END_OK,cabal)
+	@touch $(STAGE0_STAMP)
+endif

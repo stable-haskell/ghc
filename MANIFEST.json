@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 166,
+  "file_count": 172,
   "files": [
     {
       "path": ".envrc",
@@ -530,6 +530,21 @@
       "sha256": "4260ff7c1867f01ca8011e8bb160aeebe6ba385574007f6ef76980f2cdfdbb78"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-20T115800Z-stable-ghc-ci-gap-map/README.md",
+      "bytes": 4766,
+      "sha256": "364ba3f31a4b610f5505acbf12ef1f3d3fb884abe6c555ec1f586b8dbfedd4be"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T115800Z-stable-ghc-ci-gap-map/SHA256SUMS",
+      "bytes": 160,
+      "sha256": "e00306fe997258d1fee419132bd6160e4081ab3c0f90f98f326e63d7feb11499"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T115800Z-stable-ghc-ci-gap-map/measurements.json",
+      "bytes": 4477,
+      "sha256": "c8dd2691479a4e83b1f73111883718d6cb59f32b2a5b9ec1af0ea2c1f8d2e06e"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -790,6 +805,16 @@
       "sha256": "f64da1f7cb60ff8ec99e880610ef6e9aca5e0cad204ede9fde50b56bbf7844a6"
     },
     {
+      "path": "tests/provenance/fixtures/ghc-src/.github/workflows/ci.yml",
+      "bytes": 8648,
+      "sha256": "df4df84e778c590e5c0f60400ee726679cfb3dd13f6c3921d6eae875faa0a8ba"
+    },
+    {
+      "path": "tests/provenance/fixtures/ghc-src/Makefile.stable-cabal.fragment",
+      "bytes": 279,
+      "sha256": "d66ce35beeb5a76c15fe3e525f688e45e60c905c897fb1fa6afd650ae77ed8eb"
+    },
+    {
       "path": "tests/provenance/fixtures/ghc-src/README.md",
       "bytes": 176,
       "sha256": "69b8e0f9a3ec878d34777d8b8fbc91994aa3bcfd56f7f36f94cb20838e7377f3"
@@ -823,6 +848,11 @@
       "path": "tests/provenance/fixtures/ghc-src/cabal.project.stage3",
       "bytes": 6435,
       "sha256": "a1d983897b8eb85335367bfb1bcdab561e6f4ba14031e95fccd1baf99c46f478"
+    },
+    {
+      "path": "tests/provenance/test_ci_bootstrap_path.py",
+      "bytes": 2619,
+      "sha256": "587cc72f054ab80da973ed9ab90010234f57bbdcbbde8f7f7bec2bd61892a6b9"
     },
     {
       "path": "tests/provenance/test_native_ghc_provenance.py",
