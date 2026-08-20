@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-alex-paths-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "3813803185265dbbb0db0a9d61c1d3b51b779b67",
+  "branch": "agent/grok/0020-alex-paths-review",
+  "worktree": ".worktrees/0020-alex-paths-review",
+  "objective": "Read-only review of P-ALEX-TOOL: verified Paths_alex cause and the proposal to use pinned nixpkgs alex as a bootstrap tool. Do not edit derivations, retry cabal-install-317, capture expected/0001, or start native GHC.",
+  "required_reading": [
+    "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/README.md",
+    "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/proposal.md",
+    "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/measurements.json",
+    "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/Paths_alex.hs",
+    "tests/provenance/test_alex_3530_paths.py",
+    "nix/cabal-install-317.nix",
+    "docs/operations/FAILURE-CLASSIFICATION.md",
+    "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal"
+  ],
+  "allow_paths": [".agent-runs/0020-alex-paths-review/"],
+  "deny_paths": [
+    "goals/",
+    "oracle/expected/",
+    "flake.nix",
+    "flake.lock",
+    "nix/",
+    "state/goal-state.json",
+    "AGENTS.md"
+  ],
+  "immutable_interfaces": [
+    "goals/0001-architecture-falsification-spikes.md acceptance criteria",
+    "oracle/expected/"
+  ],
+  "non_goals": [
+    "Do not patch.",
+    "Do not retry cabal-install-317.",
+    "Do not start native GHC.",
+    "Do not write oracle/expected/0001/.",
+    "Do not spawn agents."
+  ],
+  "acceptance_criteria": [
+    "Structured report attacking P-ALEX-TOOL: facts vs inferences, whether getDataDir cause is verified, whether nixpkgs alex is a tool not closure, remaining risks (hsc2hs, Lexer.x), children_active false."
+  ],
+  "required_tests": ["Do not run nix build .#cabal-install-317 or make native-ghc-nix"],
+  "resource_budget": {
+    "wall_seconds": 1800,
+    "no_output_seconds": 600,
+    "max_processes": 8,
+    "max_log_bytes": 10485760,
+    "max_worktree_bytes": 1073741824,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": ["Any edit of deny_paths", "Recursive agent spawn", "Any Nix/GHC compile"],
+  "expected_commits": 0,
+  "report_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.agent-runs/0020-alex-paths-review/report.json"
+}

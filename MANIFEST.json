@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 222,
+  "file_count": 226,
   "files": [
     {
       "path": ".envrc",
@@ -743,6 +743,26 @@
       "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/proposal.md",
       "bytes": 2016,
       "sha256": "87c39480ec4093e773242958c8882aad550c6616dfa0be9c5ed3b6eebe239062"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T130758Z-0020-alex-paths-review/README.md",
+      "bytes": 1499,
+      "sha256": "da73a4296e60579ae269ae8abaa37c530eb06270ed9281f316348e98671fa8b8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T130758Z-0020-alex-paths-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "4383def39b1d607dea07e0389be8de09c5944208efb29fbb510e8eb2e399b561"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T130758Z-0020-alex-paths-review/report.json",
+      "bytes": 25869,
+      "sha256": "5b7056a59517def8c3a8ffdfbefd45ee135ab6a7d5842d0cae2c1d2701ac5a6a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T130758Z-0020-alex-paths-review/task.json",
+      "bytes": 2409,
+      "sha256": "94af5efdb90b2e3580b157e3b85e63e0f48e576e22c264ba6507654ae3b5e9c9"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

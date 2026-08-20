@@ -1,0 +1,323 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-alex-paths-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "3813803185265dbbb0db0a9d61c1d3b51b779b67",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "Read-only review of experiment 2026-08-20T125749Z and proposal P-ALEX-TOOL. Missing getDataDir is verified as a nixpkgs Cabal-3.10.3.0 Paths-module patch (generated Paths_alex.hs warning + export list version/getBinDir only), not a missing data-files field (alex.cabal lists data-dir/data-files; Main.hs imports getDataDir; GHC-61689). alex is a Cabal-syntax preprocessor tool (exe:alex first plan unit; Lexer.x; build-tool-depends), not a cabal-install library closure. P-ALEX-TOOL does not patch generated or upstream source. It is conditionally sound if flake-locked pkgs.alex is 3.5.4.2 (satisfies < 3.5.4.1 || > 3.5.4.1) AND the bootstrap plan skips exe:alex (PATH-only alex is insufficient). nixpkgs alex version and CI alex-3.5.4.2 are not independently dumped in-tree. nix/cabal-install-317.nix must stay unchanged until the governor accepts this review; do not retry the unmodified derivation. Goal 0001 stays blocked. children_active is false.",
+  "observations": [
+    {
+      "kind": "decision-needed",
+      "text": "This reviewer does not complete Goal 0020, activate Goal 0001, write oracle/expected/0001/, edit nix/, patch GHC Makefile/alex/Paths_alex, or start any Cabal-tool or native GHC compile. Governor must keep nix/cabal-install-317.nix unchanged until this review is accepted. After acceptance, the next write slice may implement P-ALEX-TOOL (pinned nixpkgs alex as nativeBuildInput plus skip exe:alex/exe:hsc2hs in the bootstrap plan; invert tests in the same commit). An unstructured retry of the current drv is still forbidden.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/proposal.md:4-6,14-37",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:68-72,219",
+        "docs/operations/FAILURE-CLASSIFICATION.md:5,19-20",
+        "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal:1-18"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Worktree HEAD is 3813803185265dbbb0db0a9d61c1d3b51b779b67 (agent/grok/0020-alex-paths-review), matching the assigned base. Goal 0020 is active. Goal 0001 is blocked on 0000 and 0020. oracle/expected/ contains only smoke.json (no 0001/). nix/cabal-install-317.nix still runs bootstrap/bootstrap.py with hashed linux-9.8.4.json sources; nativeBuildInputs are bootstrapGhc, python3, pkg-config (no pkgs.alex). nix/native-ghc.nix still has USE_SYSTEM_CABAL=1. children_active is false. This review ran no nix build, no make native-ghc, no make cabal-install-317-nix.",
+      "evidence": [
+        "/Users/angerman/Projects/zw3rk/jvm-ghc/.git/refs/heads/agent/grok/0020-alex-paths-review",
+        "state/goal-state.json:3,19-25",
+        "nix/cabal-install-317.nix:44-64",
+        "nix/native-ghc.nix:88-94",
+        "oracle/expected/smoke.json present; oracle/expected/0001 absent"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT: Generated autogen Paths_alex.hs from hashed alex-3.5.3.0 (sdist sha256 a5cd52e2dd2837138523e2e24ec3435b8cf2624afd50725105e644226e0b9ec6; revision-0 alex.cabal sha256 f6fde8ff59e7e38f9e95eca8f5154fb611c9789d1d9538aa9745c6c3cd9495b4, matching linux-9.8.4.json) under GHC 9.8.4 Cabal-3.10.3.0 (ghc-pkg id Cabal-3.10.3.0-0939; compiler /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4) exports only version and getBinDir. Module WARNING: 'The following functions have been omitted by a nixpkgs-specific patch to Cabal: getLibDir, getDynLibDir, getDataDir, getLibexecDir, getSysconfDir'. No getDataDir :: binding. Paths_alex.hs sha256 612eaf7835fde45629dfc89acd7dc0cc7fe5fe095bfdbb58ed1c0d9b63cfde59.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/Paths_alex.hs:8-13,36-46",
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/configure.argv.txt:1-20",
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/measurements.json:8-41",
+        "tests/provenance/fixtures/cabal-src/linux-9.8.4.json:96-105"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT: This is not a missing data-files field and not a missing tarball hash. alex.cabal lists data-dir: data/ and data-files AlexTemplate.hs / AlexWrappers.hs. Main.hs.import is 'import Paths_alex ( version, getDataDir )'. Setup configure exit 0 does not write Paths_alex.hs; Setup build preprocesses, compiles Paths_alex, then fails at src/Main.hs:24 GHC-61689 'Module ‘Paths_alex’ does not export ‘getDataDir’'. Same error as the offline cabal-install-317 bootstrap log.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/alex.cabal:39-43,130-139",
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/Main.hs.import:1-2",
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/build.stderr:1-7",
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/build.stdout:1-21",
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/nix-build.log:68-99"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "Q1 classification: cause is verified. Host Cabal-3.10.3.0 shipped with nixpkgs GHC 9.8.4 has a nixpkgs-specific Paths generator that omits getDataDir even when the .cabal declares data-files. bootstrap.py compiles Setup.hs against that library, so alex-3.5.3.0 cannot be built as the first linux-9.8.4.json unit. Prior F20-317-1 inference ('Cabal 3.10 autogen omits getDataDir') is now dumped; the dump further identifies a nixpkgs patch rather than stock Cabal 3.10 behavior or a missing data-files field. Implementation defect of the current recipe; not infrastructure; not an oracle defect; not Goal 0001.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/Paths_alex.hs:8-13",
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/measurements.json:39-41",
+        "docs/operations/FAILURE-CLASSIFICATION.md:5,9"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 FACT: linux-9.8.4.json first hackage unit is component exe:alex package alex version 3.5.3.0. Next unit is local lib:Cabal-syntax 3.17.0.0. No happy package in the plan. Later exe:hsc2hs 0.68.10. cabal-install appears only as local lib:cabal-install and exe:cabal. Committed Cabal-syntax.build-tool-depends snippet: 'build-tool-depends: alex:alex < 3.5.4.1 || > 3.5.4.1' with comment https://github.com/haskell/alex/issues/288. alex is a preprocessor tool for that plan, not a library in the cabal-install runtime closure.",
+      "evidence": [
+        "tests/provenance/fixtures/cabal-src/linux-9.8.4.json:96-161,499-527",
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/Cabal-syntax.build-tool-depends:1-4",
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/README.md:43-48"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q2 inference: Cabal-syntax needs alex at build time to process Cabal-syntax/src/Distribution/Fields/Lexer.x; measurements claim no Lexer.hs in that tree. The snippet is four committed lines, not a full Cabal-syntax.cabal dump from flake-locked cabal-src 01d053ac. Plan order plus exe: component is enough to treat alex as a bootstrap tool rather than a cabal-install library dependency.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/measurements.json:26-31,43-45",
+        "tests/provenance/fixtures/cabal-src/linux-9.8.4.json:96-116"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT: Cabal-syntax constraint alex:alex < 3.5.4.1 || > 3.5.4.1 admits 3.5.3.0 and 3.5.4.2 and rejects only 3.5.4.1. flake.lock nixpkgs is 07e1d92cdc0ed416cfa11ff3ca40d17e61cfba7a (narHash sha256-PShzS87awOlE5XWkxUGBd/58/F+AtE2ZMgFffKj4r8s=). CI job 85750584380 stage0 is 'cabal install … cabal-install:exe:cabal' (PATH cabal / devx), not bootstrap.py; committed excerpt lists cabal-install-3.17.0.1 and does not mention alex. measurements.json asserts nixpkgs_alex_version 3.5.4.2, CI built alex-3.5.4.2, and devx PATH had alex-3.5.4.0 — those version strings are not independently dumped (no nix-instantiate, no CI log line in-tree).",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/Cabal-syntax.build-tool-depends:1-4",
+        "flake.lock:88-95",
+        "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/ci-job-85750584380-excerpt.txt:1-18",
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/measurements.json:31-36,47-53"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q3 inference: If flake-locked pkgs.alex is actually 3.5.4.2, it satisfies Cabal-syntax. Using that binary as a nativeBuildInput tool (not Makefile CABAL) is the offline analog of CI having some alex on PATH while cabal-install 3.17.0.1 remains the identity from cabal-src 01d053ac. It is not proven that nixpkgs-wrapped alex 3.5.4.2 and CI's cabal-built alex 3.5.4.2 generate identical Lexer.hs; template lookup via getDataDir/wrappers is a residual runtime risk for the tool, not a library-closure risk. Do not treat the CI 3.5.4.2 claim as independently rehashed.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/proposal.md:8-12,24-27",
+        "oracle/0001/evidence/2026-08-20T123217Z-0020-cabal-cli-review/README.md:22-27",
+        "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/ci-job-85750584380-excerpt.txt:1039-1290"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 FACT: P-ALEX-TOOL is marked not_executed. It forbids patching generated Paths_alex.hs, alex source, Cabal source, and the GHC Makefile. It forbids live cabal update/git/devx, native GHC, and oracle/expected/0001. It requires treating pkgs.alex as a nativeBuildInput, using GHC 9.8.4 bundled hsc2hs, skipping exe:alex and exe:hsc2hs in the bootstrap plan, keeping hashed Hackage library sdists and local cabal-src packages, and inverting tests that require compiling alex-3.5.3.0 in the same commit as the recipe change. The proposal does not illegally patch generated or upstream code.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/proposal.md:1-37",
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/measurements.json:47-53"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 FACT: bootstrap.py already passes --with-hsc2hs to GHC 9.8.4's hsc2hs while still compiling alex first (nix-build.log configure argv). The experiment configure.argv.txt likewise uses --with-hsc2hs=.../hsc2hs. Skipping hackage exe:hsc2hs-0.68.10 is therefore skipping a later plan unit, not inventing a new hsc2hs path. Whether hsc2hs-0.68.10 Setup would also miss getDataDir is not dumped.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/nix-build.log:71",
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/configure.argv.txt:15",
+        "tests/provenance/fixtures/cabal-src/linux-9.8.4.json:151-161"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-ALEX-1][high] nativeBuildInputs += pkgs.alex without removing/skipping the exe:alex 3.5.3.0 plan unit cannot unblock cabal-install-317. bootstrap.py builds plan units in order; the failed run compiled Setup and Main for alex-3.5.3.0 before any later extra-prog-path tool could matter. Violates Goal 0020 deliverable if the write slice only adds alex to PATH. Failure scenario: retry of a derivation that still runs bootstrap.py on unfiltered linux-9.8.4.json repeats GHC-61689. Smallest remediation is exactly P-ALEX-TOOL step 3 (filter plan or equivalent) plus step 1. The proposal text already includes the skip; do not weaken it.",
+      "evidence": [
+        "nix/cabal-install-317.nix:56-64",
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/nix-build.log:68-73,96-126",
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/proposal.md:24-32"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-ALEX-2][medium] measurements.json fact nixpkgs_alex_version=3.5.4.2 is not backed by an in-tree nix-instantiate/eval of pkgs.alex on flake.lock 07e1d92. If pkgs.alex were 3.5.4.1, Cabal-syntax would reject it. Smallest falsifier after acceptance: record `alex --numeric-version` / nix eval of the pinned package in the implementation commit (still not a cabal-install-317 retry of the old drv).",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/measurements.json:35-36",
+        "flake.lock:88-95",
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/Cabal-syntax.build-tool-depends:2-3"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-ALEX-3][medium] CI comparison that stage0 cabal-install 3.17 built alex-3.5.4.2 is not in ci-job-85750584380-excerpt.txt (prior F20-CLI-4: full log not in-tree). Treat as untrusted measurement, not a bind. Constraint soundness does not depend on CI having built 3.5.4.2.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/ci-job-85750584380-excerpt.txt:1-18",
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/measurements.json:31-34,43-44",
+        "oracle/0001/evidence/2026-08-20T123217Z-0020-cabal-cli-review/README.md:71-74"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-ALEX-4][medium] After skipping alex/hsc2hs, remaining plan units (process, network, HTTP, ed25519, … plus local Cabal) may still import getDataDir under the same patched Setup. Not dumped. Do not claim P-ALEX-TOOL is a complete bootstrap-py getDataDir cure; it is the smallest next recipe change for the known first-unit failure.",
+      "evidence": [
+        "tests/provenance/fixtures/cabal-src/linux-9.8.4.json:107-527",
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/Paths_alex.hs:8-9"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-317-1][high] still open on the current tree: nix/cabal-install-317.nix:56-64 with unfiltered linux-9.8.4.json cannot produce cabal-install 3.17.0.1. This review does not close that defect. P-ALEX-TOOL is the proposed remediation, not yet executed.",
+      "evidence": [
+        "nix/cabal-install-317.nix:56-64",
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/nix-build.log:68-126",
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/proposal.md:4-6"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "Q5 FACT/decision: yes, the Cabal derivation must stay unchanged until this review is accepted by the governor. deny_paths includes nix/. Goal remaining uncertainty and proposal.md both forbid editing nix/cabal-install-317.nix or retrying nix build .#cabal-install-317 until review. Accepting this review authorizes a later write slice to implement P-ALEX-TOOL; it does not authorize retrying drv /nix/store/4fb4s8037mz79mzag0dhs76272g04a2k-cabal-install-3.17.0.1.drv.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/proposal.md:4-6",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:219",
+        "docs/operations/FAILURE-CLASSIFICATION.md:5,19-20"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "Missing getDataDir is caused by alex.cabal omitting data-files or by a wrong tarball hash.",
+      "falsifier": "alex.cabal has data-dir/data-files; hashes match linux-9.8.4.json; generated Paths_alex.hs names a nixpkgs-specific Cabal patch and omits getDataDir from the export list.",
+      "outcome": "falsified; cause is the nixpkgs Cabal Paths patch"
+    },
+    {
+      "statement": "Stock (unpatched) Cabal 3.10.3.0 would omit getDataDir for this sdist; this is a generic Cabal 3.10 vs 3.17 PathsModule mismatch only.",
+      "falsifier": "Generated module WARNING string 'omitted by a nixpkgs-specific patch to Cabal' plus export list version/getBinDir only.",
+      "outcome": "falsified as the dumped mechanism; it is a nixpkgs patch on the bundled Cabal 3.10 generator. Whether unpatched Cabal 3.10 or Cabal 3.17 would emit getDataDir was not re-run and is no longer required to explain GHC-61689."
+    },
+    {
+      "statement": "alex-3.5.3.0 is a library in the cabal-install 3.17 runtime closure.",
+      "falsifier": "linux-9.8.4.json component is exe:alex; cabal-install units are local lib/exe; Cabal-syntax uses build-tool-depends alex:alex.",
+      "outcome": "falsified; alex is a bootstrap preprocessor tool"
+    },
+    {
+      "statement": "Pinned nixpkgs alex 3.5.4.2 violates Cabal-syntax build-tool-depends.",
+      "falsifier": "Constraint is < 3.5.4.1 || > 3.5.4.1; 3.5.4.2 is greater than 3.5.4.1.",
+      "outcome": "falsified for the numeric constraint IF the package version is 3.5.4.2; the version itself is not independently dumped (F20-ALEX-2)"
+    },
+    {
+      "statement": "Adding pkgs.alex to nativeBuildInputs without filtering the bootstrap plan is sufficient.",
+      "falsifier": "Failed bootstrap compiled alex-3.5.3.0 Setup/build as the first unit regardless of later PATH tools.",
+      "outcome": "falsified; F20-ALEX-1 — skip/filter exe:alex is mandatory"
+    },
+    {
+      "statement": "P-ALEX-TOOL illegally patches generated Paths_alex.hs or upstream alex/Cabal/GHC Makefile.",
+      "falsifier": "proposal.md Do-not list; measurements.json do_not_patch_* true; no nix/ edit in this experiment.",
+      "outcome": "falsified; the proposal forbids those patches"
+    },
+    {
+      "statement": "Skipping hackage exe:hsc2hs is already how bootstrap.py finds hsc2hs.",
+      "falsifier": "bootstrap.py already passes --with-hsc2hs to GHC 9.8.4 hsc2hs while the plan still lists exe:hsc2hs 0.68.10 later.",
+      "outcome": "partially confirmed for --with-hsc2hs; skipping the later unit is untested vs network/.hsc and vs getDataDir on hsc2hs Setup"
+    },
+    {
+      "statement": "No remaining bootstrap.py unit besides alex/hsc2hs can fail the same nixpkgs getDataDir omission.",
+      "falsifier": "Compile each remaining plan unit's Main/library against the same patched Cabal Setup and inspect autogen Paths_* / imports of getDataDir.",
+      "outcome": "not tested; F20-ALEX-4 residual"
+    },
+    {
+      "statement": "The Cabal derivation may be edited or retried in this review worktree.",
+      "falsifier": "task deny_paths includes nix/; proposal and goal remaining uncertainty forbid edit/retry until review is accepted.",
+      "outcome": "falsified; must stay unchanged until governor acceptance"
+    }
+  ],
+  "files_changed": [],
+  "commands": [],
+  "tests": [
+    {
+      "id": "nix-build-cabal-install-317",
+      "status": "not-run",
+      "evidence": "Forbidden this turn. Prior recorded failure oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/ (exit 1)."
+    },
+    {
+      "id": "make-native-ghc-nix",
+      "status": "not-run",
+      "evidence": "Forbidden this turn."
+    },
+    {
+      "id": "tests.provenance.test_alex_3530_paths",
+      "status": "not-run",
+      "evidence": "Read-only inspection of tests/provenance/test_alex_3530_paths.py against evidence files. Assertions match dumped Paths_alex.hs, alex.cabal data-files, Main.hs.import, plan exe:alex 3.5.3.0, proposal not_executed, and nix/cabal-install-317.nix still containing bootstrap.py. Not executed."
+    },
+    {
+      "id": "tests.provenance.test_cabal_install_317_recipe",
+      "status": "not-run",
+      "evidence": "Inspected; still requires bootstrap.py in nix/cabal-install-317.nix. P-ALEX-TOOL keeps bootstrap.py for libraries; invert only tests that require compiling alex-3.5.3.0, in the same commit as any future recipe change."
+    },
+    {
+      "id": "tests.provenance.test_cabal_install_317_identity",
+      "status": "not-run",
+      "evidence": "Inspected; characterizes the recorded alex getDataDir bootstrap failure. Not executed."
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/Paths_alex.hs",
+      "sha256": "612eaf7835fde45629dfc89acd7dc0cc7fe5fe095bfdbb58ed1c0d9b63cfde59"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/alex.cabal",
+      "sha256": "f6fde8ff59e7e38f9e95eca8f5154fb611c9789d1d9538aa9745c6c3cd9495b4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/proposal.md",
+      "sha256": "87c39480ec4093e773242958c8882aad550c6616dfa0be9c5ed3b6eebe239062"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/measurements.json",
+      "sha256": "4b74f860841a09596fc727c4e93951461cc4564fbf0523df9e541fd276b5105e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/README.md",
+      "sha256": "6563375bc4e991133b7fd574584067c38d75ccc890106c0df787b36ff53b8eba"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/build.stderr",
+      "sha256": "ca13b3ac90748f71708ddfa1231dd071e0735638436b290c0cfa0a0bc63e70b8"
+    },
+    {
+      "path": "nix/cabal-install-317.nix",
+      "sha256": "5871936d31861b045b7520f5d0b67814c35deccfb9521b4cdf0abf9c8dcfa299"
+    },
+    {
+      "path": "tests/provenance/test_alex_3530_paths.py",
+      "sha256": "61822e7b79febfd9e05d41ef7b9d7970c012ea2ad02eaad6ec65fb2842f87723"
+    }
+  ],
+  "resources": {
+    "wall_seconds": 420,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": 0,
+    "max_processes": 1,
+    "log_bytes": 0,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only adversarial review. Sole write is this report under .agent-runs/0020-alex-paths-review/. Did not edit goals/, oracle/expected/, flake.nix, flake.lock, nix/, state/goal-state.json, or AGENTS.md. Did not run Nix/GHC compiles or cabal-install-317 retry. Network disabled. No child agents."
+  },
+  "known_defects": [
+    "F20-317-1: current nix/cabal-install-317.nix + unfiltered linux-9.8.4.json cannot build alex-3.5.3.0 under nixpkgs-patched Cabal 3.10 Paths (GHC-61689 getDataDir). Still open; P-ALEX-TOOL not executed.",
+    "F20-ALEX-1: P-ALEX-TOOL is unsound if implemented as nativeBuildInputs alex without skipping exe:alex in the bootstrap plan.",
+    "F20-ALEX-2: nixpkgs alex 3.5.4.2 is asserted, not eval-dumped against flake.lock 07e1d92.",
+    "F20-ALEX-3: CI alex-3.5.4.2 is asserted; not present in the committed job excerpt.",
+    "F20-ALEX-4: other bootstrap.py units untested for the same getDataDir omission.",
+    "Goal 0020 remains incomplete: no artifacts/cabal-install-317/manifest.json, no artifacts/native-ghc/manifest.json.",
+    "Prior F20-CLI-1: USE_SYSTEM_CABAL=1 + nixpkgs cabal-install 3.16.1.0 remains in nix/native-ghc.nix; not edited this turn."
+  ],
+  "uncertainty": [
+    "libHSCabal-3.10.3.0 strings dump is claimed in measurements.json but not committed; the generated Paths_alex.hs WARNING is the in-tree fingerprint of the nixpkgs patch.",
+    "Cabal-syntax Lexer.x / full .cabal from cabal-src 01d053ac are not dumped; only a four-line build-tool-depends snippet.",
+    "Whether pkgs.alex on nixpkgs 07e1d92cdc0ed416cfa11ff3ca40d17e61cfba7a is exactly 3.5.4.2 (F20-ALEX-2).",
+    "Whether nixpkgs-wrapped alex templates (getDataDir/env wrappers) accept Cabal-syntax Lexer.x.",
+    "Whether bootstrap.py honors a filtered plan / extra-prog-path prebuilt alex without still configuring exe:alex.",
+    "Whether exe:hsc2hs-0.68.10 Setup also misses getDataDir; whether GHC 9.8.4 hsc2hs is sufficient for network-3.2.7.0 .hsc files.",
+    "Whether any remaining plan library imports getDataDir (F20-ALEX-4).",
+    "CI full log still not in-tree; alex-3.5.4.2 CI claim not independently rehashed.",
+    "This reviewer did not re-hash evidence bytes independently; SHA-256 values are taken from SHA256SUMS and MANIFEST.json."
+  ],
+  "review_points": [
+    "Q1: Verified. Missing getDataDir is the nixpkgs Cabal-3.10 Paths patch (WARNING + export list), not missing data-files and not a wrong hash.",
+    "Q2: Verified as a bootstrap tool for Cabal-syntax Lexer.x / build-tool-depends, not a cabal-install library closure.",
+    "Q3: Numeric constraint admits 3.5.4.2. Pin is flake-locked nixpkgs 07e1d92. Actual pkgs.alex version and CI 3.5.4.2 line are not independently dumped (medium). Conditionally sound vs constraint if the version claim holds.",
+    "Q4: Proposal does not patch generated/upstream code. Remaining risks: plan-filter is mandatory (high); hsc2hs skip untested; other getDataDir packages untested; bootstrap.py skip mechanics untested.",
+    "Q5: Yes. nix/cabal-install-317.nix must stay unchanged until the governor accepts this review. Then implement P-ALEX-TOOL; do not retry the unmodified derivation.",
+    "Governor: may accept P-ALEX-TOOL as the next write slice with F20-ALEX-1 as a non-negotiable implementation constraint. Do not mark Goal 0020 complete. Goal 0001 stays blocked. oracle/expected/0001 stays absent."
+  ],
+  "children_active": false
+}
