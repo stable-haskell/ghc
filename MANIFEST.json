@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 270,
+  "file_count": 281,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 3907,
-      "sha256": "4fbec7f6ee10393e12545a36e4aa0b1f67ea7f14f4212c3b2632bb64b41f0ea5"
+      "bytes": 3955,
+      "sha256": "f5264849e39cdf9a3ee6902a860253da446f019ec387ef2d56c8f43a4784f64c"
     },
     {
       "path": "README.md",
@@ -426,8 +426,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12195,
-      "sha256": "fa7997f4d15c53e3b99c3bc4879d85067e9ccf1f82dae772f636d915867b324c"
+      "bytes": 12171,
+      "sha256": "e829a37991e8c017b1adb9a6ec0df8ee6140ad300119bc60cd819ff9e0487160"
     },
     {
       "path": "goals/INDEX.md",
@@ -950,6 +950,56 @@
       "sha256": "e1b158547899e5a0c80eeba188e52e3ed8efb6b817a1c17f932921692ccc3a09"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-20T150456Z-0020-native-ghc-hpc-inject-happy-failure/README.md",
+      "bytes": 3181,
+      "sha256": "498483548b8664896ca39f973af09c64589962e67ca0bdb73eb047c8a47dd9d0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T150456Z-0020-native-ghc-hpc-inject-happy-failure/SHA256SUMS",
+      "bytes": 739,
+      "sha256": "b6b3126150921b567bd55e9fb7b1f59928ae588a1f16048336ff59f6c6ca3b9a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T150456Z-0020-native-ghc-hpc-inject-happy-failure/drv-inputs.json",
+      "bytes": 4260,
+      "sha256": "40f075da46a728595f861e22c144cba0b94b7f56bdb62425f1d4813fe9b5b9b7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T150456Z-0020-native-ghc-hpc-inject-happy-failure/identity-pre.txt",
+      "bytes": 349,
+      "sha256": "7b9d0c18b1e54bb716c01f3e06cb4f7dd094f969219c8b623d1949d0f8fed72c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T150456Z-0020-native-ghc-hpc-inject-happy-failure/measurements.json",
+      "bytes": 4882,
+      "sha256": "b2dd77b127e97370edd5dac5075c42277e11f328f41c830c6daf1f28db2f3acc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T150456Z-0020-native-ghc-hpc-inject-happy-failure/nix-build.log",
+      "bytes": 10811,
+      "sha256": "d5786a081d9224c178f8ce7e0db5cf1eb3f66c0e4a394b834cb26e7a9f9a965c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T150456Z-0020-native-ghc-hpc-inject-happy-failure/prefetch.log",
+      "bytes": 887,
+      "sha256": "c7f89bd5b02d9ea39569287f62a9f9310146823830c235f780924bfd2b8f154c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T150456Z-0020-native-ghc-hpc-inject-happy-failure/process-and-resources.json",
+      "bytes": 757,
+      "sha256": "ffac171d03dbd57f7df0b56a96e22f8724c9009420a9400e73a36479e38b0202"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T150456Z-0020-native-ghc-hpc-inject-happy-failure/solver-error.json",
+      "bytes": 328,
+      "sha256": "224d07f8cbd0e2c302ec6fbf14c6dee781f53f223682465f9add5a7e90909ae0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T150456Z-0020-native-ghc-hpc-inject-happy-failure/wrapper.log",
+      "bytes": 395,
+      "sha256": "81be0aca929207b31e8928502c2f603aa0f5ab308cdd950370134b8b0353cd49"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -1338,6 +1388,11 @@
       "path": "tests/provenance/test_hpc_0702_stage1_inject.py",
       "bytes": 8325,
       "sha256": "33d86e6ab8a36bee021688010d2f8af39f03eb075909538fe6301c47452ea834"
+    },
+    {
+      "path": "tests/provenance/test_hpc_inject_happy_residual.py",
+      "bytes": 4998,
+      "sha256": "4647f523ac2c39352f5e4d4ec51963efdfe41e6cf376cb7f4f4d3989c05617c2"
     },
     {
       "path": "tests/provenance/test_native_ghc_provenance.py",

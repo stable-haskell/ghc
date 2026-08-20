@@ -1,0 +1,20 @@
+=== native-ghc-prefetch 2026-08-20T15:03:35Z HEAD=9afa3866ab793fa203ba0ef9e0a31e5e67f374a3 ===
+        1.07 real         0.39 user         0.17 sys
+           137838592  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               10382  page reclaims
+                  88  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                7221  messages sent
+                7211  messages received
+                   0  signals received
+                9143  voluntary context switches
+                 382  involuntary context switches
+          4661252399  instructions retired
+          1320025484  cycles elapsed
+           115294808  peak memory footprint
+prefetch_exit=

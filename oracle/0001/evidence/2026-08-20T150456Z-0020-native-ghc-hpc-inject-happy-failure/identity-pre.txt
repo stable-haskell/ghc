@@ -1,0 +1,5 @@
+HEAD=9afa3866ab793fa203ba0ef9e0a31e5e67f374a3
+prefetch_store=/nix/store/bvggxl00x9ipzmklgp1fxi6mll4jlhi2-ghc-hackage-offline-tarballs
+hpc_sha256=f081380becd2836416eaa7cca507a124e1207bb2f825427ddf9151ca8f76b69d
+drv=/nix/store/inhsffjjj4vajg8x93iy3f9l7b2h49cz-ghc-jvm-native-oracle-9.14.drv
+sha256:0kx2r005fyf17zpdaxvriscrsw0m509dhaqz4lb3vl3g7wrzkc1n

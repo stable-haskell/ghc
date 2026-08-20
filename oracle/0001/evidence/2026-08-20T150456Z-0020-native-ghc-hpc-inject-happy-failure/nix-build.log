@@ -1,0 +1,137 @@
+this derivation will be built:
+  /nix/store/inhsffjjj4vajg8x93iy3f9l7b2h49cz-ghc-jvm-native-oracle-9.14.drv
+building '/nix/store/inhsffjjj4vajg8x93iy3f9l7b2h49cz-ghc-jvm-native-oracle-9.14.drv'...
+ghc-jvm-native-oracle> Running phase: unpackPhase
+ghc-jvm-native-oracle> unpacking source archive /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source
+ghc-jvm-native-oracle> source root is source
+ghc-jvm-native-oracle> Running phase: patchPhase
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-68460-777730127/source/cabal.project.stage0
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-68460-777730127/source/cabal.project.stage1
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-68460-777730127/source/cabal.project.stage2.common
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-68460-777730127/source/cabal.project.stage2.dynamic
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-68460-777730127/source/cabal.project.stage2.static
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-68460-777730127/source/cabal.project.stage3
+ghc-jvm-native-oracle> Running phase: updateAutotoolsGnuConfigScriptsPhase
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./rts/config.sub
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./libraries/ghc-internal/config.sub
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./config.sub
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./rts/config.guess
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./libraries/ghc-internal/config.guess
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./config.guess
+ghc-jvm-native-oracle> Running phase: buildPhase
+ghc-jvm-native-oracle> >>> Running autoreconf .
+ghc-jvm-native-oracle> autoreconf .
+ghc-jvm-native-oracle> ::endgroup::
+ghc-jvm-native-oracle> >>> Running autoreconf rts
+ghc-jvm-native-oracle> autoreconf rts
+ghc-jvm-native-oracle> configure.ac:214: warning: The macro 'AC_TRY_RUN' is obsolete.
+ghc-jvm-native-oracle> configure.ac:214: You should run autoupdate.
+ghc-jvm-native-oracle> ./lib/autoconf/general.m4:3053: AC_TRY_RUN is expanded from...
+ghc-jvm-native-oracle> lib/m4sugar/m4sh.m4:689: _AS_IF_ELSE is expanded from...
+ghc-jvm-native-oracle> lib/m4sugar/m4sh.m4:696: AS_IF is expanded from...
+ghc-jvm-native-oracle> ./lib/autoconf/general.m4:2305: AC_CACHE_VAL is expanded from...
+ghc-jvm-native-oracle> ./lib/autoconf/general.m4:2326: AC_CACHE_CHECK is expanded from...
+ghc-jvm-native-oracle> ../m4/fp_check_timer_create.m4:5: FP_CHECK_TIMER_CREATE is expanded from...
+ghc-jvm-native-oracle> configure.ac:214: the top level
+ghc-jvm-native-oracle> ::endgroup::
+ghc-jvm-native-oracle> >>> Running autoreconf libraries/ghc-internal
+ghc-jvm-native-oracle> autoreconf libraries/ghc-internal
+ghc-jvm-native-oracle> ::endgroup::
+ghc-jvm-native-oracle> >>> Running ./configure
+ghc-jvm-native-oracle> ./configure --no-create
+ghc-jvm-native-oracle> checking for python3... python3
+ghc-jvm-native-oracle> configure: creating ./config.status
+ghc-jvm-native-oracle> ::endgroup::
+ghc-jvm-native-oracle> ./config.status ghc/ghc-bin.cabal
+ghc-jvm-native-oracle> config.status: creating ghc/ghc-bin.cabal
+ghc-jvm-native-oracle> ./config.status compiler/GHC/CmmToLlvm/Version/Bounds.hs
+ghc-jvm-native-oracle> config.status: creating compiler/GHC/CmmToLlvm/Version/Bounds.hs
+ghc-jvm-native-oracle> ./config.status compiler/ghc.cabal
+ghc-jvm-native-oracle> config.status: creating compiler/ghc.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghc-boot/ghc-boot.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghc-boot/ghc-boot.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghc-boot-th/ghc-boot-th.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghc-boot-th/ghc-boot-th.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghc-heap/ghc-heap.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghc-heap/ghc-heap.cabal
+ghc-jvm-native-oracle> ./config.status libraries/template-haskell/template-haskell.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/template-haskell/template-haskell.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghci/ghci.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghci/ghci.cabal
+ghc-jvm-native-oracle> ./config.status utils/ghc-pkg/ghc-pkg.cabal
+ghc-jvm-native-oracle> config.status: creating utils/ghc-pkg/ghc-pkg.cabal
+ghc-jvm-native-oracle> ./config.status utils/ghc-iserv/ghc-iserv.cabal
+ghc-jvm-native-oracle> config.status: creating utils/ghc-iserv/ghc-iserv.cabal
+ghc-jvm-native-oracle> ./config.status utils/runghc/runghc.cabal
+ghc-jvm-native-oracle> config.status: creating utils/runghc/runghc.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghc-internal/ghc-internal.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghc-internal/ghc-internal.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghc-experimental/ghc-experimental.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghc-experimental/ghc-experimental.cabal
+ghc-jvm-native-oracle> ./config.status libraries/base/base.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/base/base.cabal
+ghc-jvm-native-oracle> ./config.status rts/include/ghcversion.h
+ghc-jvm-native-oracle> config.status: creating rts/include/ghcversion.h
+ghc-jvm-native-oracle> 'libraries/ghc-boot-th/changelog.md' -> 'libraries/ghc-boot-th-next/changelog.md'
+ghc-jvm-native-oracle> 'libraries/ghc-boot-th/LICENSE' -> 'libraries/ghc-boot-th-next/LICENSE'
+ghc-jvm-native-oracle> ::group::Synthesizing ghc-boot-th-next (copy & sed from ghc-boot-th)...
+ghc-jvm-native-oracle> ::endgroup::
+ghc-jvm-native-oracle> _build/cabal/bin/cabal --remote-repo-cache /nix/var/nix/builds/nix-68460-777730127/source/_build/packages --store-dir /nix/var/nix/builds/nix-68460-777730127/source/_build/stage1/store --logs-dir /nix/var/nix/builds/nix-68460-777730127/source/_build/stage1/logs build --project-file cabal.project.stage1 --builddir /nix/var/nix/builds/nix-68460-777730127/source/_build/stage1  --with-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --with-build-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --ghc-options "-ghcversion-file=/nix/var/nix/builds/nix-68460-777730127/source/rts/include/ghcversion.h" exe:deriveConstants exe:genapply exe:genprimopcode exe:ghc exe:ghc-pkg exe:ghc-toolchain-bin exe:hsc2hs exe:unlit
+ghc-jvm-native-oracle> Config file path source is default config file.
+ghc-jvm-native-oracle> Config file not found:
+ghc-jvm-native-oracle> /nix/var/nix/builds/nix-68460-777730127/cabal-home/config
+ghc-jvm-native-oracle> Writing default configuration to
+ghc-jvm-native-oracle> /nix/var/nix/builds/nix-68460-777730127/cabal-home/config
+ghc-jvm-native-oracle> Toolchains:
+ghc-jvm-native-oracle> - build compiler ghc-9.8.4
+ghc-jvm-native-oracle> - host compiler ghc-9.8.4
+ghc-jvm-native-oracle> **initSecureRepo** cabalPath = Path "/nix/var/nix/builds/nix-68460-777730127/source/_build/packages/hackage.haskell.org"
+ghc-jvm-native-oracle> Warning: The package list for 'hackage.haskell.org' does not exist. Run 'cabal
+ghc-jvm-native-oracle> update' to download it.
+ghc-jvm-native-oracle> Warning: There is no index-state for 'hackage.haskell.org' exactly at the
+ghc-jvm-native-oracle> requested timestamp (2025-10-26T19:17:08Z). Also, there are no index-states
+ghc-jvm-native-oracle> before the one requested, so the repository 'hackage.haskell.org' will be
+ghc-jvm-native-oracle> empty.
+ghc-jvm-native-oracle> Resolving dependencies...
+ghc-jvm-native-oracle> Error: [Cabal-7107]
+ghc-jvm-native-oracle> Could not resolve dependencies:
+ghc-jvm-native-oracle> [__0] trying: host:ghc == host:source:ghc-9.14 (user goal)
+ghc-jvm-native-oracle> [__1] trying: host:ghc:-with-libzstd
+ghc-jvm-native-oracle> [__2] trying: host:ghc:+build-tool-depends
+ghc-jvm-native-oracle> [__3] unknown package: build:ghc:happy:exe.happy (dependency of host:ghc +build-tool-depends -with-libzstd)
+ghc-jvm-native-oracle> [__3] fail (backjumping, conflict set: build:ghc:happy:exe.happy, host:ghc, host:ghc:build-tool-depends, host:ghc:with-libzstd)
+ghc-jvm-native-oracle> After searching the rest of the dependency tree exhaustively, these were the goals I've had most trouble fulfilling: host:ghc, host:ghc:build-tool-depends, host:ghc:with-libzstd, build:ghc:happy:exe.happy
+ghc-jvm-native-oracle> Try running with --minimize-conflict-set to improve the error message.
+ghc-jvm-native-oracle> make: *** [Makefile:601: stage1] Error 1
+error: Cannot build '/nix/store/inhsffjjj4vajg8x93iy3f9l7b2h49cz-ghc-jvm-native-oracle-9.14.drv'.
+       Reason: builder failed with exit code 2.
+       Output paths:
+         /nix/store/ll4nzwv0d2ns0r46pfg87imgbkvpy8px-ghc-jvm-native-oracle-9.14
+       Last 25 log lines:
+       > Config file not found:
+       > /nix/var/nix/builds/nix-68460-777730127/cabal-home/config
+       > Writing default configuration to
+       > /nix/var/nix/builds/nix-68460-777730127/cabal-home/config
+       > Toolchains:
+       > - build compiler ghc-9.8.4
+       > - host compiler ghc-9.8.4
+       > **initSecureRepo** cabalPath = Path "/nix/var/nix/builds/nix-68460-777730127/source/_build/packages/hackage.haskell.org"
+       > Warning: The package list for 'hackage.haskell.org' does not exist. Run 'cabal
+       > update' to download it.
+       > Warning: There is no index-state for 'hackage.haskell.org' exactly at the
+       > requested timestamp (2025-10-26T19:17:08Z). Also, there are no index-states
+       > before the one requested, so the repository 'hackage.haskell.org' will be
+       > empty.
+       > Resolving dependencies...
+       > Error: [Cabal-7107]
+       > Could not resolve dependencies:
+       > [__0] trying: host:ghc == host:source:ghc-9.14 (user goal)
+       > [__1] trying: host:ghc:-with-libzstd
+       > [__2] trying: host:ghc:+build-tool-depends
+       > [__3] unknown package: build:ghc:happy:exe.happy (dependency of host:ghc +build-tool-depends -with-libzstd)
+       > [__3] fail (backjumping, conflict set: build:ghc:happy:exe.happy, host:ghc, host:ghc:build-tool-depends, host:ghc:with-libzstd)
+       > After searching the rest of the dependency tree exhaustively, these were the goals I've had most trouble fulfilling: host:ghc, host:ghc:build-tool-depends, host:ghc:with-libzstd, build:ghc:happy:exe.happy
+       > Try running with --minimize-conflict-set to improve the error message.
+       > make: *** [Makefile:601: stage1] Error 1
+       For full logs, run:
+         nix log /nix/store/inhsffjjj4vajg8x93iy3f9l7b2h49cz-ghc-jvm-native-oracle-9.14.drv
