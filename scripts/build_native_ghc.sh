@@ -10,7 +10,8 @@ LOG="$BUILD_DIR/build.log"
 TIMEOUT_SECS="${GHC_BOOTSTRAP_TIMEOUT:-14400}"
 JOBS="${GHC_JOBS:-4}"
 GHC0="${GHC0:-}"
-CABAL="${CABAL:-$(command -v cabal || true)}"
+CABAL0="${CABAL0:-$(command -v cabal || true)}"
+CABAL_SRP_REV="01d053ac98e93b24f2f93234f0dbf185c63f1a88"
 
 if [[ -z "${GHC0}" ]]; then
   echo "GHC0 is unset; enter nix develop first" >&2
@@ -20,8 +21,8 @@ if [[ -z "${GHC_JVM_SRC:-}" ]]; then
   echo "GHC_JVM_SRC is unset; enter nix develop first" >&2
   exit 1
 fi
-if [[ -z "$CABAL" ]]; then
-  echo "cabal-install not found" >&2
+if [[ -z "$CABAL0" ]]; then
+  echo "bootstrap cabal-install (CABAL0) not found" >&2
   exit 1
 fi
 
@@ -33,17 +34,20 @@ if [[ ! -d "$SRC/compiler" ]]; then
   cp -R "$GHC_JVM_SRC"/. "$SRC/"
   chmod -R u+w "$SRC"
 fi
+# Freeze the floating Cabal SRP branch to the Goal 0000 pin.
+find "$SRC" -name 'cabal.project*' -print0 | xargs -0 \
+  sed -i.bak -e "s/tag: stable-haskell\\/master/tag: ${CABAL_SRP_REV}/g"
 
 {
   echo "=== native GHC bootstrap $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
   echo "src=$SRC"
   echo "GHC0=$GHC0"
-  echo "CABAL=$CABAL"
+  echo "CABAL0=$CABAL0"
   echo "timeout=${TIMEOUT_SECS}s jobs=$JOBS"
 } | tee "$LOG"
 
 # python timeout wrapper: kill the make process group on expiry; tee the log.
-export SRC JOBS GHC0 CABAL LOG TIMEOUT_SECS
+export SRC JOBS GHC0 CABAL0 LOG TIMEOUT_SECS
 python3 - <<'PY'
 import os, signal, subprocess, sys, time
 src = os.environ["SRC"]
@@ -54,8 +58,7 @@ argv = [
     "make",
     f"-j{jobs}",
     f"GHC0={os.environ['GHC0']}",
-    "USE_SYSTEM_CABAL=1",
-    f"CABAL={os.environ['CABAL']}",
+    f"CABAL0={os.environ['CABAL0']}",
     "THREADS=" + jobs,
     "all",
 ]
