@@ -15,7 +15,9 @@ SRP = re.compile(
     r"  subdir:(?P<sub>(?:\n          [^\n]+)+)\n?",
     re.MULTILINE,
 )
-URL = re.compile(r"https://hackage\.haskell\.org/package/[^ \n]+\.tar\.gz")
+URL = re.compile(
+    r"(?m)^( *)https://hackage\.haskell\.org/package/[^ \n]+\.tar\.gz"
+)
 
 LOCATION_MAP = {
     "https://github.com/stable-haskell/Cabal.git": "cabal",
@@ -58,12 +60,13 @@ def main() -> int:
     root = Path(args.root)
 
     def sub_url(match: re.Match[str]) -> str:
-        url = match.group(0)
+        indent = match.group(1)
+        url = match.group(0).strip()
         name = url.rsplit("/", 1)[-1]
         local = tarball_dir / name
         if not local.is_file():
             raise SystemExit(f"missing hashed tarball {local} for {url}")
-        return str(local)
+        return f"{indent}{local}"
 
     for proj in sorted(root.glob("cabal.project.stage*")):
         text = proj.read_text(encoding="utf-8")

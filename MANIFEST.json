@@ -456,8 +456,8 @@
     },
     {
       "path": "nix/patch-cabal-projects.py",
-      "bytes": 2620,
-      "sha256": "190522a8b9809121e6e34a115b8b219c26e0dfab991751137919bc3a3fe5bbe8"
+      "bytes": 2683,
+      "sha256": "5ada5a2556b396e757ec912fc372cdf76e8b8dadce38a44ebfa98d31b9dd8b19"
     },
     {
       "path": "oracle/0001/contract.json",
