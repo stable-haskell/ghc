@@ -99,9 +99,9 @@ class CiSolverMatrixTests(unittest.TestCase):
         hackage = HACKAGE.read_text(encoding="utf-8")
         self.assertIn('"alex-3.5.2.0"', hackage)
         self.assertIn('"happy-2.1.5"', hackage)
-        self.assertNotIn("alex-3.5.4.0", hackage)
-        self.assertNotIn("happy-2.1.7", hackage)
-        self.assertNotIn("happy-lib-2.1.7", hackage)
+        self.assertIn("alex-3.5.4.0", hackage)
+        self.assertIn("happy-2.1.7", hackage)
+        self.assertIn("happy-lib-2.1.7", hackage)
 
     def test_ci_plan_downloads_match_closed_set(self) -> None:
         plan = (EV / "ci-job-85750584380-stage1-plan-full.txt").read_text(
@@ -161,8 +161,8 @@ class CiSolverMatrixTests(unittest.TestCase):
             'tarfile.open("_build/packages/hackage.haskell.org/01-index.tar.gz", "w:gz").close()',
             nix,
         )
-        self.assertNotIn("happy-2.1.7", nix)
-        self.assertNotIn("alex-3.5.4.0", nix)
+        self.assertIn("happy-2.1.7", nix)
+        self.assertIn("alex-3.5.4.0", nix)
         self.assertNotIn("--allow-newer", nix)
         flake = FLAKE.read_text(encoding="utf-8")
         makefile = MAKEFILE.read_text(encoding="utf-8")

@@ -83,8 +83,8 @@ class HpcInjectHappyResidualTests(unittest.TestCase):
         hackage = HACKAGE.read_text(encoding="utf-8")
         self.assertIn('"happy-2.1.5"', hackage)
         self.assertIn('"alex-3.5.2.0"', hackage)
-        self.assertNotIn("happy-2.1.7", hackage)
-        self.assertNotIn("alex-3.5.4.0", hackage)
+        self.assertIn("happy-2.1.7", hackage)
+        self.assertIn("alex-3.5.4.0", hackage)
 
     def test_recipe_still_forbids_index_allow_newer_hide_and_makefile_patch(self) -> None:
         nix = NIX.read_text(encoding="utf-8")

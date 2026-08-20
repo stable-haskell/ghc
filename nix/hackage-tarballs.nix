@@ -11,6 +11,10 @@
     url = "https://hackage.haskell.org/package/alex-3.5.2.0/alex-3.5.2.0.tar.gz";
     sha256 = "02601mzx303gqicm1d528nqblnmwvc6mkmwyrl74f9s88vq04dli";
   };
+  "alex-3.5.4.0" = fetchurl {
+    url = "https://hackage.haskell.org/package/alex-3.5.4.0/alex-3.5.4.0.tar.gz";
+    sha256 = "1plasa0h85dfcga2h4yd1bqfi8smx4ghscyg299nh3lhqkr71sm9";
+  };
   "array-0.5.8.0" = fetchurl {
     url = "https://hackage.haskell.org/package/array-0.5.8.0/array-0.5.8.0.tar.gz";
     sha256 = "0sz6cm7p8n7kh8xyn0lpl7g6g744r57v9c2d827ng3b0mkb2s0is";
@@ -51,9 +55,17 @@
     url = "https://hackage.haskell.org/package/happy-2.1.5/happy-2.1.5.tar.gz";
     sha256 = "1i21bklax7fjh5l2a2yw1va0wx8ww1pf3f8082r53yavyqj2zy3s";
   };
+  "happy-2.1.7" = fetchurl {
+    url = "https://hackage.haskell.org/package/happy-2.1.7/happy-2.1.7.tar.gz";
+    sha256 = "0aky5m9r3420h88ghq0qf9ck09g8ysr1aqlgb531vlc2n050yfcy";
+  };
   "happy-lib-2.1.5" = fetchurl {
     url = "https://hackage.haskell.org/package/happy-lib-2.1.5/happy-lib-2.1.5.tar.gz";
     sha256 = "1swlva1h9shz8vwvi12b0dr66xrg627087n9p3scll5i5md6qnm2";
+  };
+  "happy-lib-2.1.7" = fetchurl {
+    url = "https://hackage.haskell.org/package/happy-lib-2.1.7/happy-lib-2.1.7.tar.gz";
+    sha256 = "0sgj004khhy95xlw514s7pl8vk02fmssh3sn7kxgmdgjlg2b49gn";
   };
   "haskeline-0.8.3.0" = fetchurl {
     url = "https://hackage.haskell.org/package/haskeline-0.8.3.0/haskeline-0.8.3.0.tar.gz";

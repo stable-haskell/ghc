@@ -32,6 +32,12 @@ class PatchCabalProjectsTests(unittest.TestCase):
                     s = line.strip()
                     if s.startswith("https://hackage.haskell.org/package/") and s.endswith(".tar.gz"):
                         (tdir / s.rsplit("/", 1)[-1]).write_bytes(b"x")
+            for name in (
+                "happy-lib-2.1.7.tar.gz",
+                "happy-2.1.7.tar.gz",
+                "alex-3.5.4.0.tar.gz",
+            ):
+                (tdir / name).write_bytes(b"x")
             old = sys.argv
             try:
                 sys.argv = [

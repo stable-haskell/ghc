@@ -2,9 +2,11 @@
 # CI cache-hit path: make QUIET=1 DYNAMIC=0 USE_SYSTEM_CABAL=1, flake-locked
 # SRPs, no stage0 cabal-install bootstrap, no floating IOG devx action.
 # Makefile CABAL is flake cabal-install-317 (cabal-src 01d053ac / 3.17.0.1).
-# Stage1 bind for the hpc library: patch-cabal-projects.py injects hashed
-# hpc-0.7.0.2.tar.gz from tarballDir into cabal.project.stage1 packages:.
-# Empty 01-index remains a Makefile stamp only; it is not the hpc bind.
+# Stage1 bind for CI index units: patch-cabal-projects.py injects hashed
+# hpc-0.7.0.2.tar.gz, happy-lib-2.1.7.tar.gz, happy-2.1.7.tar.gz, and
+# alex-3.5.4.0.tar.gz into cabal.project.stage1 packages:. Stage2 keeps
+# URL pins happy-2.1.5 / alex-3.5.2.0. Empty 01-index remains a Makefile
+# stamp only; it is not the package bind.
 # Do not hardcode Nix store paths. Do not patch the GHC Makefile.
 {
   lib,

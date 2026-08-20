@@ -83,6 +83,13 @@ def stub_url_tarballs(root: Path, tdir: Path, *, skip_hpc: bool) -> None:
                 if skip_hpc and name == "hpc-0.7.0.2.tar.gz":
                     continue
                 (tdir / name).write_bytes(b"x")
+    if not skip_hpc:
+        for name in (
+            "happy-lib-2.1.7.tar.gz",
+            "happy-2.1.7.tar.gz",
+            "alex-3.5.4.0.tar.gz",
+        ):
+            (tdir / name).write_bytes(b"x")
 
 
 class Hpc0702Stage1InjectTests(unittest.TestCase):

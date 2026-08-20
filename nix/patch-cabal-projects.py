@@ -19,7 +19,12 @@ LOCATION_MAP = {
 }
 
 HACKAGE_SECURITY_DEFAULT_SUB = "hackage-security"
-HPC_STAGE1_TARBALL = "hpc-0.7.0.2.tar.gz"
+STAGE1_INDEX_TARBALLS = (
+    "hpc-0.7.0.2.tar.gz",
+    "happy-lib-2.1.7.tar.gz",
+    "happy-2.1.7.tar.gz",
+    "alex-3.5.4.0.tar.gz",
+)
 
 
 def parse_srp_block(lines: list[str], start: int) -> tuple[dict[str, object], int]:
@@ -107,23 +112,39 @@ def rewrite_file(path: Path, roots: dict[str, str], tarball_dir: Path) -> None:
 
     text = URL.sub(sub_url, text)
     if path.name == "cabal.project.stage1":
-        text = inject_stage1_hpc(text, tarball_dir)
+        text = inject_stage1_index_units(text, tarball_dir)
     path.write_text(text, encoding="utf-8")
 
 
 def inject_stage1_hpc(text: str, tarball_dir: Path) -> str:
-    """Add hashed hpc-0.7.0.2 as a stage1 packages: path (not a 01-index)."""
-    local = tarball_dir / HPC_STAGE1_TARBALL
-    if not local.is_file():
-        raise SystemExit(f"missing hashed tarball {local} for stage1 hpc library")
-    line = f"  {local}"
-    if line in text.splitlines():
+    """Keep the hpc-only name; stage1 injects the full index-unit set."""
+    return inject_stage1_index_units(text, tarball_dir)
+
+
+def inject_stage1_index_units(text: str, tarball_dir: Path) -> str:
+    """Add hashed CI stage1 index units as packages: paths (not a 01-index)."""
+    missing: list[str] = []
+    add: list[str] = []
+    present = set(text.splitlines())
+    for name in STAGE1_INDEX_TARBALLS:
+        local = tarball_dir / name
+        if not local.is_file():
+            missing.append(str(local))
+            continue
+        line = f"  {local}"
+        if line not in present:
+            add.append(line)
+    if missing:
+        raise SystemExit(
+            "missing hashed tarball for stage1 index units: " + ",".join(missing)
+        )
+    if not add:
         return text
     needle = "packages:\n"
     idx = text.find(needle)
     if idx < 0:
         raise SystemExit("cabal.project.stage1 has no packages: stanza")
-    return text[:idx] + needle + line + "\n" + text[idx + len(needle) :]
+    return text[:idx] + needle + "\n".join(add) + "\n" + text[idx + len(needle) :]
 
 
 def main() -> int:
