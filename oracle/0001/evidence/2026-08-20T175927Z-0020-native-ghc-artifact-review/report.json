@@ -1,0 +1,386 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-native-ghc-artifact-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "995f9f99619bad0eda5b7b0fc498371ce5c4e1fa",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "Read-only adversarial review of the committed offline native GHC 9.14 artifact bind at 995f9f99619bad0eda5b7b0fc498371ce5c4e1fa (P-GHCBOOT-GITENV after 47d2a23). Isolation holds: Goal 0020 active, Goal 0001 blocked, oracle/expected/0001 absent, tree clean, no leftover nix-build, Cabal-6666 absent. The Nix compiler at /nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14/bin/ghc is hash-bound to flake-locked ghc-src rev 2c2ebfa8a18a017f023d3681efc98e6731281abd and narHash sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI= via src NAR + drv/output/binary SHA-256 7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af, not via ghc --info. GIT_COMMIT_ID is interpolated from ghc-src.rev; pkgs.git is absent; --info remains GIT_COMMIT_ID and is recorded as behavioral output. VERDICT: MUST NOT complete Goal 0020 and MUST NOT mark Goal 0001 ready. High gaps remain: default oracle runners still use the Goal 0000 host binary; no second clean rebuild or independent substitution record; F20-INDEX-NULL and the empty 01-index stamp are not waived.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation: git rev-parse HEAD is 995f9f99619bad0eda5b7b0fc498371ce5c4e1fa (Record the offline native GHC 9.14 artifact bind). Branch master. git status --porcelain empty at review start. state/goal-state.json active_goal 0020; Goal 0001 status blocked depends_on [0000, 0020]; Goal 0020 status active completion_commit null. oracle/expected contains only smoke.json; oracle/expected/0001 is absent. children_active false. This reviewer did not patch, commit, push, spawn agents, run nix build .#native-ghc, edit goals/, state/goal-state.json, flake.lock, or oracle/0001/src, or write oracle/expected/0001/.",
+      "evidence": [
+        "git rev-parse HEAD -> 995f9f99619bad0eda5b7b0fc498371ce5c4e1fa",
+        "git status --porcelain empty",
+        "state/goal-state.json:3,21-25,291-304",
+        "ls oracle/expected -> smoke.json only"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "VERDICT: MUST NOT complete Goal 0020 at this commit. MUST NOT mark Goal 0001 ready or active. MUST NOT write oracle/expected/0001/. The Nix artifact bind itself is real: GIT_COMMIT_ID is never the only bind. Governor MAY complete Goal 0020 only after the listed remediations, then set Goal 0001 ready (not active) with acceptance-criteria text unchanged. Unresolved high findings on this snapshot: F20-RUNNER-DEFAULT (INV-TEST-001), F20-SECOND-BUILD (I-063 / Goal 0020 AC second build or substitution), and F20-INDEX-NULL not waived.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:132-157",
+        "docs/architecture/INVARIANTS.md I-063",
+        "Agents.md INV-TEST-001"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT: the committed manifest hash-binds the Nix compiler binary to flake-locked ghc-src rev 2c2ebfa8a18a017f023d3681efc98e6731281abd and narHash sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI= via drv src / output / binary SHA-256, not via --info. flake.lock nodes.ghc-src.locked, sources/manifest.json ghc-src, and artifacts/native-ghc/manifest.json ghc_rev/ghc_nar_hash are identical. nix hash path of /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source equals that narHash. nix-store --query --hash of that path is sha256:0lklbn9qs3brdfwzrw6byxslr288spxw0rvgryf26ppklyhzkhz4 (manifest ghc-src-store). Deriver /nix/store/zj7chm3v062qinhl3k6zm4arvff4a6l5-ghc-jvm-native-oracle-9.14.drv has src=that store path; drv nix-store hash sha256:1q2h65y9wzibrwjph0rl1cm5fyzx7fv89ja5v6ivm22gxsmn0paq; drv file SHA-256 d08b85066bd1091442111c3b516969e035b6a8465bc9043c260226f376d7aab5. Output /nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14 hash sha256:0g50yx0xhr4idm95qdd4zjx2gjsh5yhvkwq6xqy2m870a197dyqm. Binary /bin/ghc SHA-256 7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af matches file bytes (170698208, Mach-O arm64). ghc --info Project Git commit id is GIT_COMMIT_ID; strings contains GIT_COMMIT_ID and does not contain 2c2ebfa8.",
+      "evidence": [
+        "artifacts/native-ghc/manifest.json:4-10,26-30,72-80",
+        "flake.lock nodes.ghc-src.locked.rev/narHash",
+        "nix hash path /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source -> sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+        "shasum -a 256 .../bin/ghc -> 7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af",
+        "ghc --info Project Git commit id GIT_COMMIT_ID"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 FACT: GIT_COMMIT_ID is interpolated from flake ghc-src.rev. flake.nix native-ghc and ghc-hackage-offline-tarballs both pass ghcSrcRev = ghc-src.rev. nix/native-ghc.nix: GIT_COMMIT_ID = ghcSrcRev; export GIT_COMMIT_ID=${ghcSrcRev}; assert builtins.match [0-9a-f]{40} ghcSrcRev. native-ghc.nix does not contain handwritten ghc-src 40-char 2c2ebfa8a18a017f023d3681efc98e6731281abd. pkgs.git is absent from native-ghc.nix and from the realized drv nativeBuildInputs and references (no git-2, /bin/git, gitMinimal). The drv env binding GIT_COMMIT_ID is 2c2ebfa8a18a017f023d3681efc98e6731281abd (Nix-interpolated, hashed into the drv). Residual handwritten 40-char in native-ghc.nix is cabal_src_rev 01d053ac98e93b24f2f93234f0dbf185c63f1a88 plus literal ghc_src_nar_hash in installPhase source.json (R50-SRCJSON); those are labels in $out/share, not the GIT_COMMIT_ID bind.",
+      "evidence": [
+        "flake.nix:56-65 ghcSrcRev = ghc-src.rev",
+        "nix/native-ghc.nix:11-12,18,35,57,91,124",
+        "tests/provenance/test_native_ghc_recipe.py:118-135",
+        "tests/provenance/test_ghc_boot_git_setup.py:117-128",
+        "nix-store --query --binding GIT_COMMIT_ID of zj7chm3v…drv"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT: the recorded build used network disabled. wrapper.log argv is nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline --out-link …/.cache/native-ghc; started 2026-08-20T17:16:40Z ended 17:49:46Z wall 1985.5s exit 0. measurements.json network disabled, leftover_nix_build none, cabal_6666 false, ghc_boot_completed true, log_sha256 81c63fae86e27793cec9b1b15eb8e49ad8e52864a57e05074f54fe009f1dc260 matching nix-build.log bytes. Log contains Completed ghc-boot-9.14 twice (stage1 Custom Setup, then later again) and no Cabal-6666, no 'The program git', no downloading/substituting/copying path lines. process-and-resources.json pgrep_native_ghc_nix_build no matching processes. This review pgrep also found no leftover nix-build. Cabal wrapper in the drv buildPhase is exec ${cabalInstall317}/bin/cabal --offline.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T174946Z-0020-native-ghc-success/wrapper.log:1,36",
+        "oracle/0001/evidence/2026-08-20T174946Z-0020-native-ghc-success/measurements.json:17,26-30",
+        "oracle/0001/evidence/2026-08-20T174946Z-0020-native-ghc-success/nix-build.log:1026,2902",
+        "nix/native-ghc.nix:96"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 FACT: --info Project Git commit id is still GIT_COMMIT_ID and is recorded as behavioral output, not the bind. manifest.project_git_commit_id is GIT_COMMIT_ID; notes say identity is src narHash + drv/output/binary hashes; git-commit-id-env kind is configure-skip. placeholder_is_sole_bind is fail-closed for empty-string and missing hashes (returns true). Committed manifest is not placeholder-only (returns false). whitespace/dummy non-empty hashes make the helper return false (truthy Python strings) — verify() still checks binary bytes, but the helper is not fail-closed for whitespace. make native-ghc-provenance passed (4 tests + verify_native_ghc_provenance.py).",
+      "evidence": [
+        "artifacts/native-ghc/manifest.json:13-14,91-97",
+        "scripts/verify_native_ghc_provenance.py:30-39,71-72",
+        "tests/provenance/test_native_ghc_provenance.py:32-54",
+        "make native-ghc-provenance exit 0"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q5 FACT: Cabal/Hackage/SRP/bootstrap inputs used by the realized drv are hashed FODs or flake-locked sources. native-ghc.drv references: ghc-src vxm9dwf6…, cabal-src capwlpxv…, hsc2hs 6qyyjmk…, hpc-bin an5jpyi…, hackage-security s8nmhqr…, cabal-install-3.17.0.1.drv dgrw15hw…, ghc-9.8.4.drv k7m2i9n…, ghc-hackage-offline-tarballs.drv 6gaamd8…, patch-cabal-projects.py, plus stdenv/gmp/ncurses/zlib/python/autoconf/automake/libtool/pkg-config/bash. Tarball dir /nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs hash sha256:17qnwfyif5c260clbnpayjcr5p093bz9y8apaf98xskk5l7hbgdq contains 34 hashed sdists including stage1 happy-lib-2.1.7 / happy-2.1.7 / alex-3.5.4.0 / hpc-0.7.0.2 and stage2 happy-2.1.5 / alex-3.5.2.0; its deriver references per-tarball fetchurl drvs from nix/hackage-tarballs.nix. Manifest inputs[] lists those content identities plus drv/output/binary/closure; it does not enumerate each FOD or stdenv/gmp/ncurses/zlib/python. cabal-index-state is not a drv input. Empty 01-index.tar.gz is created inside the builder (nix/native-ghc.nix:100) and is not a hashed Hackage index.",
+      "evidence": [
+        "nix-store --query --references zj7chm3v…drv",
+        "nix-store --query --references 6gaamd8…-ghc-hackage-offline-tarballs.drv",
+        "artifacts/native-ghc/manifest.json:15-95",
+        "nix/hackage-tarballs.nix",
+        "nix/native-ghc.nix:8-9,99-100",
+        "sources/manifest.json:144-157 nar_hash null sha256 null"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-RUNNER-DEFAULT][high] Oracle runners still default to the Goal 0000 host binary .cache/ghc-native/src/_build/dist/bin/ghc (scripts/run_oracle_smoke.py:16, scripts/run_oracle_0001.py:19). That host file (project tree) SHA-256 is still f7e764dcba6aa2893c11fa71087bbba4dd83001edeb31abec4bd320f8af4641d — the F13 binary — not 7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af. Goal 0020 AC requires the committed manifest to name the exact compiler file used by the native oracle runners. The manifest names the Nix store path. make native-ghc still runs scripts/build_native_ghc.sh into .cache/ghc-native. The --out-link .cache/native-ghc/bin/ghc is the bound binary (same SHA-256) but is not the runner default. INV-TEST-001: completing Goal 0020 / unblocking Goal 0001 while the default oracle is the unbound host compiler leaves F13 live for the oracle in use.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:132-135",
+        "scripts/run_oracle_smoke.py:16,59",
+        "scripts/run_oracle_0001.py:19,123",
+        "Makefile:30-31,52-53",
+        "shasum of /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/ghc-native/src/_build/dist/bin/ghc"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-SECOND-BUILD][high] Goal 0020 AC and I-063 require a second clean build or Nix substitution from the same derivation identity that reproduces the binary SHA-256 or the Nix output hash. Only one supervised realization is recorded (47d2a23, evidence 2026-08-20T174946Z). No rebuild, --check, --rebuild, or independent substitution evidence directory exists. Local presence of the output path is the first build, not a second event. Input-addressed Nix makes output-path identity a function of the drv hash (tautological with recording the drv); that is not detached rebuild evidence. Darwin stdenv impureHostDeps / host clang in settings increase the value of an actual second realization.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:144-146",
+        "docs/architecture/INVARIANTS.md I-063 Detached rebuild and hash comparison",
+        "oracle/0001/evidence/2026-08-20T174946Z-0020-native-ghc-success/measurements.json:5 head 47d2a23",
+        "oracle/0001/evidence/2026-08-20T134526Z-0020-cabal-317-review/report.json second compiler rebuild remains a Goal 0020 criterion"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F13][high residual as F20-RUNNER-DEFAULT; remediating for the Nix artifact] The Nix oracle binary is now hash-bound (Q1). That closes the original F13 hole for artifacts/native-ghc/manifest.json. It does not close F13 for the default runner path, which still executes the host bootstrap binary whose --info is GIT_COMMIT_ID and which has no committed hash chain. Do not treat ghc --info, smoke.json ghc_rev, or GIT_COMMIT_ID env as identity. Do not claim F13 waived.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T110000Z-native-ghc-provenance-f13/README.md",
+        "artifacts/native-ghc/manifest.json:13-14,97",
+        "scripts/run_oracle_smoke.py:16"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-INDEX-NULL][high, not waived] sources/manifest.json cabal-index-state still has nar_hash null and sha256 null while immutable is true. Empty 01-index.tar.gz remains a Makefile stamp (nix/native-ghc.nix:8-9,100). This successful closed-world build did not consume Hackage index bytes: cabal --offline, hashed local packages:/tarballs, empty stamp. A hashed 01-index is therefore not a missing drv input for this compiler identity, but the sources pin is still unlabeled-null and must not be treated as a hashed Hackage index. Prior reviews forbade waiving this. Completing Goal 0020 without an explicit residual record would hide it.",
+      "evidence": [
+        "sources/manifest.json:144-157",
+        "nix/native-ghc.nix:8-9,99-100",
+        "oracle/0001/evidence/2026-08-20T171200Z-0020-ghc-boot-git-review/report.json Q9 / F20-INDEX-NULL",
+        "oracle/0001/evidence/2026-08-20T154945Z-0020-stage1-index-units-review/report.json hashed 01-index not required for closed set"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-SRCJSON-NAR][medium] native-ghc.nix installPhase still hardcodes ghc_src_nar_hash sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI= and cabal_src_rev 01d053ac… in $out/share/native-ghc/source.json. ghc_src_rev uses ${ghcSrcRev}. A flake.lock bump can make the installed JSON narHash disagree with the src that was actually built. R50-SRCJSON residual. Not the GIT_COMMIT_ID bind.",
+      "evidence": [
+        "nix/native-ghc.nix:122-131",
+        "oracle/0001/evidence/2026-08-20T171200Z-0020-ghc-boot-git-review/report.json F20-GITENV-DRIFT / R50-SRCJSON"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-VERIFY-GAP][medium] verify_native_ghc_provenance.py does not re-check nix_output_hash / drv-file SHA-256 against nix-store, does not compare ghc_rev/narHash to flake.lock (only sources/manifest.json), and does not require project_git_commit_id == GIT_COMMIT_ID. placeholder_is_sole_bind is fail-closed for empty/missing hashes and fail-open for whitespace. This shell had no jsonschema module; verify used the required-key fallback. This reviewer independently confirmed store hashes and flake.lock equality.",
+      "evidence": [
+        "scripts/verify_native_ghc_provenance.py:30-81",
+        "python3 -c import jsonschema -> ModuleNotFoundError"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-HOST-CLANG][medium] The installed compiler settings record C/CPP command clang (host PATH), not a Nix store cc-wrapper. otool -L of bin/ghc: libiconv store path plus /usr/lib/libSystem.B.dylib. Runtime requisites are only the output and libiconv (fingerprint 47dd173153f35f6c1191bdb60ac08699ce28043745584f27f89a012c4002c99d recomputed). Darwin stdenv impurity; oracle Haskell CPP will invoke host clang. Not a silent GHC-src substitution.",
+      "evidence": [
+        "…/lib/settings C compiler command clang",
+        "otool -L …/bin/ghc",
+        "artifacts/native-ghc/runtime-closure.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q8 FACT: F13, F20-INDEX-NULL, and the empty 01-index stamp are not waived. F20-HAPPY-1 as unknown-happy is remediating on this recipe (stage1 hashed happy-lib-2.1.7 / happy-2.1.7 / alex-3.5.4.0 / hpc-0.7.0.2; log has Completed ghc-boot-9.14 and no Cabal-7107 / unknown package: build:ghc:happy in the success log search). F20-HPC-1b (synthetic filled index) remains a constraint; this recipe still writes an empty stamp rather than a fake hashed index.",
+      "evidence": [
+        "nix/native-ghc.nix:5-9,100",
+        "oracle/0001/evidence/2026-08-20T174946Z-0020-native-ghc-success/nix-build.log:1026",
+        "oracle/0001/evidence/2026-08-20T171200Z-0020-ghc-boot-git-review/README.md:28"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Goal 0020 acceptance-criteria score at this commit (observable evidence, not source presence): (1) manifest names Nix compiler file + SHA-256: partial — file named is not the runner default; (2) SHA-256 matches bytes: pass; (3) ghc-src rev/narHash: pass; (4) Nix drv/output identity with hashed Cabal/Hackage/bootstrap: pass for used inputs, residual unlabeled cabal-index-state; (5) recorded build network disabled: pass; (6) second clean build or substitution: fail/open; (7) GIT_COMMIT_ID never the only bind: pass; (8) provenance tests missing/mismatch/match/placeholder: pass; (9) make native-ghc-provenance documented and passes: pass; (10) independent reviewer no unresolved critical/high: fail (this report); (11) Goal 0001 ready, not active, criteria unchanged: not met (correctly still blocked); (12) oracle/expected/0001 absent: pass.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:132-157",
+        "state/goal-state.json Goal 0001 blocked",
+        "make native-ghc-provenance exit 0"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Goal 0001 contract.json ghc_rev remains 2c2ebfa8a18a017f023d3681efc98e6731281abd; frozen_before_implementation true; seeds/thresholds/oracle flags were not edited in 995f9f9. git show --stat HEAD is artifacts/native-ghc, evidence 174946Z, MANIFEST/SHA256SUMS, and two provenance test inversions (missing-manifest now uses a fake path; hpc residual now asserts manifest exists). oracle/0001/src untouched.",
+      "evidence": [
+        "oracle/0001/contract.json:2-37",
+        "git show --stat 995f9f9"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "The committed manifest binds the Nix compiler binary to flake-locked ghc-src only via --info / GIT_COMMIT_ID.",
+      "falsifier": "ghc --info Project Git commit id is GIT_COMMIT_ID and strings lack 2c2ebfa8, while src NAR + drv/output/binary SHA-256 match the pin.",
+      "outcome": "contradicted; bind is src/drv/output/binary hashes"
+    },
+    {
+      "statement": "native-ghc.nix contains a handwritten ghc-src 40-char duplicate and pkgs.git.",
+      "falsifier": "2c2ebfa8a18a017f023d3681efc98e6731281abd absent from native-ghc.nix; pkgs.git absent; flake interpolates ghc-src.rev; drv env is that rev.",
+      "outcome": "contradicted for ghc-src and pkgs.git; cabal_src_rev 40-char remains as a source.json label"
+    },
+    {
+      "statement": "The recorded build used network and left Cabal-6666 or leftover nix-build processes.",
+      "falsifier": "wrapper argv includes --offline; log has no Cabal-6666; leftover none; Completed ghc-boot-9.14.",
+      "outcome": "contradicted"
+    },
+    {
+      "statement": "placeholder_is_sole_bind fails closed for empty hashes and the committed manifest is placeholder-only.",
+      "falsifier": "empty/missing hashes -> true; committed manifest with hashes -> false; verify() == [].",
+      "outcome": "confirmed fail-closed for empty hashes; committed manifest is not placeholder-only; whitespace is a residual helper gap"
+    },
+    {
+      "statement": "A second clean rebuild or independent Nix substitution reproducing binary SHA-256 is recorded.",
+      "falsifier": "Only 2026-08-20T174946Z one-shot evidence; no rebuild/substitution directory.",
+      "outcome": "open/absent"
+    },
+    {
+      "statement": "Native oracle runners default to the bound Nix binary named in the manifest.",
+      "falsifier": "DEFAULT_GHC is .cache/ghc-native/…; that host file hash is f7e764dc… not 7152296f….",
+      "outcome": "contradicted"
+    },
+    {
+      "statement": "F13 / F20-INDEX-NULL / empty 01-index were waived by the artifact bind commit.",
+      "falsifier": "Goal file and sources/manifest.json still show null index hashes; empty stamp still in native-ghc.nix; runner still uses host binary.",
+      "outcome": "contradicted; not waived"
+    }
+  ],
+  "files_changed": [
+    "oracle/0001/evidence/2026-08-20T175927Z-0020-native-ghc-artifact-review/report.json"
+  ],
+  "commands": [
+    {
+      "argv": ["git", "rev-parse", "HEAD"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "995f9f99619bad0eda5b7b0fc498371ce5c4e1fa",
+      "stderr_log": null
+    },
+    {
+      "argv": ["git", "status", "--porcelain"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "",
+      "stderr_log": null
+    },
+    {
+      "argv": ["shasum", "-a", "256", "/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14/bin/ghc"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af  /nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "stderr_log": null
+    },
+    {
+      "argv": ["nix-store", "--query", "--hash", "/nix/store/zj7chm3v062qinhl3k6zm4arvff4a6l5-ghc-jvm-native-oracle-9.14.drv"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "sha256:1q2h65y9wzibrwjph0rl1cm5fyzx7fv89ja5v6ivm22gxsmn0paq",
+      "stderr_log": null
+    },
+    {
+      "argv": ["nix-store", "--query", "--hash", "/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "sha256:0g50yx0xhr4idm95qdd4zjx2gjsh5yhvkwq6xqy2m870a197dyqm",
+      "stderr_log": null
+    },
+    {
+      "argv": ["nix", "hash", "path", "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+      "stderr_log": null
+    },
+    {
+      "argv": ["/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14/bin/ghc", "--info"],
+      "exit_code": 0,
+      "duration_seconds": null,
+      "stdout_log": "Project Git commit id GIT_COMMIT_ID; Project version 9.14; Host platform aarch64-apple-darwin",
+      "stderr_log": null
+    },
+    {
+      "argv": ["make", "native-ghc-provenance"],
+      "exit_code": 0,
+      "duration_seconds": 0.2,
+      "stdout_log": "Ran 4 tests in 0.121s OK; native GHC provenance passed",
+      "stderr_log": null
+    },
+    {
+      "argv": ["pgrep", "-lf", "nix build|#native-ghc|cabal"],
+      "exit_code": 1,
+      "duration_seconds": null,
+      "stdout_log": "no matching leftover processes",
+      "stderr_log": null
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests.provenance.test_native_ghc_provenance",
+      "status": "passed",
+      "evidence": "make native-ghc-provenance; 4 tests OK in 0.121s at HEAD 995f9f9 (missing manifest, committed bind, placeholder-only, mismatch)"
+    },
+    {
+      "id": "scripts/verify_native_ghc_provenance.py",
+      "status": "passed",
+      "evidence": "native GHC provenance passed; binary sha256 match against /nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14/bin/ghc"
+    },
+    {
+      "id": "jsonschema native-ghc-artifact.schema.json",
+      "status": "not-run",
+      "evidence": "python jsonschema module missing in this shell; verify used required-key fallback; reviewer checked required fields against schemas/native-ghc-artifact.schema.json by hand"
+    },
+    {
+      "id": "nix build .#native-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden for this reviewer. Prior recorded success oracle/0001/evidence/2026-08-20T174946Z-0020-native-ghc-success/ (exit 0, --offline, log sha256 81c63fae86e27793cec9b1b15eb8e49ad8e52864a57e05074f54fe009f1dc260)"
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "oracle/expected lists only smoke.json; Path oracle/expected/0001 does not exist"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "artifacts/native-ghc/manifest.json",
+      "sha256": "d901e89c294ded1948470fe381fada139b35ad0232feb3efee27dc8a9193b7dd"
+    },
+    {
+      "path": "artifacts/native-ghc/runtime-closure.json",
+      "sha256": "b95273218981103e178178a647ae88fbf1e795d5a1745189777197416697e14d"
+    },
+    {
+      "path": "nix/native-ghc.nix",
+      "sha256": "00d6631afeaba4f35aad47492fc8a67a5ef3c1c87620c4a0ad6e90f86f787223"
+    },
+    {
+      "path": "scripts/verify_native_ghc_provenance.py",
+      "sha256": "06b4667b776e63573e0fc783819694e414a81f15d4cd3f35c049e26f6186f38f"
+    },
+    {
+      "path": "tests/provenance/test_native_ghc_provenance.py",
+      "sha256": "0cd1351daeaf56b066a968348565d11a6bca6f47605c6bda35bc955ed35ee002"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T174946Z-0020-native-ghc-success/nix-build.log",
+      "sha256": "81c63fae86e27793cec9b1b15eb8e49ad8e52864a57e05074f54fe009f1dc260"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T174946Z-0020-native-ghc-success/measurements.json",
+      "sha256": "1061149e1777b61740a3a2b5e56061756b3893ea1bbdf9f2f2b1130c13cf3db4"
+    },
+    {
+      "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+      "sha256": "f4350c70cdf154bfaf5fd8ce21a8a6652890b29201a28f7c62c2baa8216f5d31"
+    }
+  ],
+  "resources": {
+    "wall_seconds": 1500,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": 0,
+    "max_processes": 1,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only adversarial review in isolated worktree at 995f9f9. No patch of product code, no commit, no push, no recursive spawn. Did not edit goals/, state/goal-state.json, flake.lock, oracle/0001/src, or oracle/expected/0001/. Did not run nix build .#native-ghc. Optional nix-store / nix hash path queries of already-realized paths only. files_changed is this report.json only. children_active false."
+  },
+  "known_defects": [
+    "[high] F20-RUNNER-DEFAULT / F13 residual: scripts/run_oracle_smoke.py and scripts/run_oracle_0001.py default to .cache/ghc-native/src/_build/dist/bin/ghc (host SHA-256 f7e764dc…), not the bound Nix binary 7152296f…. Goal 0020 AC 'names the exact compiler file used by the native oracle runners' is not met. INV-TEST-001.",
+    "[high] F20-SECOND-BUILD / I-063: no second clean rebuild or independent Nix substitution record reproducing binary SHA-256 or output hash. One --offline realization at 47d2a23 only.",
+    "[high] F20-INDEX-NULL not waived: sources/manifest.json cabal-index-state nar_hash and sha256 still null (immutable true). Empty 01-index stamp remains. Not a missing hashed drv input after closed-world tarball inject; do not claim a hashed Hackage index.",
+    "[medium] empty 01-index: nix/native-ghc.nix:100 still writes an empty 01-index.tar.gz stamp; documented as Makefile stamp, not a package bind. F20-HPC-1b synthetic filled index still forbidden.",
+    "[medium] F20-SRCJSON-NAR: handwritten ghc_src_nar_hash and cabal_src_rev in native-ghc.nix installPhase source.json can drift from flake.lock.",
+    "[medium] F20-VERIFY-GAP: provenance verifier does not re-check drv/output store hashes or flake.lock; placeholder_is_sole_bind is not fail-closed for whitespace hashes.",
+    "[medium] F20-HOST-CLANG: installed GHC settings C/CPP command is host clang; Darwin impureHostDeps / libSystem remain.",
+    "[low] jsonschema module absent in this review shell; make native-ghc-provenance used the required-key fallback.",
+    "[low] $out/bin contains only ghc; settings unlit command is $topdir/../bin/unlit which is absent (literate Haskell).",
+    "[low] test_hpc_inject_happy_residual inverted from 'manifest absent' to 'manifest present' in 995f9f9; no longer a Goal-0020-incomplete guard."
+  ],
+  "uncertainty": [
+    "Bit-reproducibility of a second Darwin stdenv realization (host clang, impureHostDeps, sandbox) is unmeasured.",
+    "Whether cabal --offline plus empty 01-index plus hashed local packages excluded every unhashed Hackage byte is supported by the success log (no downloading) but not by a hashed index NAR.",
+    "jsonschema validation of the committed manifest was not executed in this shell.",
+    "This worktree has no .cache/ghc-native host binary; the f7e764dc… hash was observed on the project tree path /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/ghc-native/…, matching F13 evidence."
+  ],
+  "review_points": [
+    "Do not complete Goal 0020 at 995f9f9. Do not set Goal 0001 ready or active. Do not write oracle/expected/0001/.",
+    "Do not treat ghc --info Project Git commit id or GIT_COMMIT_ID env as the binary bind. Keep placeholder-only identity fail-closed.",
+    "Remediation 1 (required for AC1 / INV-TEST-001): point run_oracle_smoke.py and run_oracle_0001.py defaults at artifacts/native-ghc/manifest.json binary_path (or fail closed if that file is missing). Stop using .cache/ghc-native as the default oracle. Consider making make native-ghc a wrapper around the Nix out-link rather than scripts/build_native_ghc.sh, or document the host path as non-oracle.",
+    "Remediation 2 (required for AC6 / I-063): record a second clean nix build --offline --rebuild/--check of the same drv, or an independent substitution event, with matching binary SHA-256 7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af or output hash sha256:0g50yx0xhr4idm95qdd4zjx2gjsh5yhvkwq6xqy2m870a197dyqm. Do not count the first realization's store presence as substitution evidence.",
+    "Remediation 3: do not waive F20-INDEX-NULL. Either hash a real 01-index used as input, or record in the Goal 0020 completion text that the compiler bind used a closed-world hashed tarball set and an empty stamp, and that cabal-index-state hashes remain null.",
+    "Keep pkgs.git out. Do not add a git stub. Do not patch Version.hs to stringify GIT_COMMIT_ID so --info looks bound.",
+    "Optional: interpolate ghc_src_nar_hash from the flake input instead of a handwritten string in source.json; make verify() check flake.lock and nix-store hashes.",
+    "After remediations: independent reviewer must report no unresolved critical/high; then Goal 0020 complete and Goal 0001 ready (not active) with criteria text unchanged."
+  ],
+  "children_active": false
+}

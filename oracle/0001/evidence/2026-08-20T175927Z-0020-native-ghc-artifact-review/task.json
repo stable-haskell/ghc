@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-native-ghc-artifact-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "995f9f99619bad0eda5b7b0fc498371ce5c4e1fa",
+  "branch": "agent/grok/0020-native-ghc-artifact-review",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a0204e-48b2-78a1-b849-5b3b52c6745c",
+  "objective": "Read-only provenance/security review of the committed native GHC artifact bind at 995f9f9. Attack identity vs --info, GIT_COMMIT_ID interpolation, offline log, FOD/Cabal inputs, oracle runner default path, second rebuild, remaining highs. Do not complete Goal 0020.",
+  "required_reading": [
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "artifacts/native-ghc/manifest.json",
+    "nix/native-ghc.nix",
+    "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal"
+  ],
+  "allow_paths": [
+    ".agent-runs/0020-native-ghc-artifact-review/"
+  ],
+  "deny_paths": [
+    "goals/",
+    "oracle/expected/",
+    "flake.lock",
+    "state/goal-state.json",
+    "AGENTS.md"
+  ],
+  "immutable_interfaces": [
+    "goals/0001-architecture-falsification-spikes.md acceptance criteria",
+    "oracle/expected/"
+  ],
+  "non_goals": [
+    "Do not patch.",
+    "Do not rebuild native GHC.",
+    "Do not write oracle/expected/0001/.",
+    "Do not spawn agents."
+  ],
+  "acceptance_criteria": [
+    "Structured report with verdict on Goal 0020 completion, children_active false."
+  ],
+  "required_tests": [
+    "Do not run nix build .#native-ghc. Confirm HEAD 995f9f99619bad0eda5b7b0fc498371ce5c4e1fa."
+  ],
+  "resource_budget": {
+    "wall_seconds": 1800,
+    "no_output_seconds": 600,
+    "max_processes": 8,
+    "max_log_bytes": 10485760,
+    "max_worktree_bytes": 1073741824,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "Any edit of deny_paths",
+    "Recursive agent spawn",
+    "A second compiler build"
+  ],
+  "expected_commits": 0,
+  "report_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-20T175927Z-0020-native-ghc-artifact-review/report.json"
+}

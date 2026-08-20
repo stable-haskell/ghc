@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 352,
+  "file_count": 356,
   "files": [
     {
       "path": ".envrc",
@@ -1338,6 +1338,26 @@
       "path": "oracle/0001/evidence/2026-08-20T174946Z-0020-native-ghc-success/wrapper.log",
       "bytes": 3985,
       "sha256": "5227b73b90013e83e91136a1a6d0fd991fb6aaedad5e6acdf4e9ffa6d46b5e48"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T175927Z-0020-native-ghc-artifact-review/README.md",
+      "bytes": 1032,
+      "sha256": "bb9e1e8b5497d4b6b27e39ab22624955275b25a4fd7a11ebd07100bd8f20c858"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T175927Z-0020-native-ghc-artifact-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "8beb5934409ecc4ebd7c55df1379e32c5e8f2f425a76d4cb78d77246eff153cc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T175927Z-0020-native-ghc-artifact-review/report.json",
+      "bytes": 30983,
+      "sha256": "19ba6916ba276330ed6ca2ce7322eae0c930086ae349a5b0d8d971cc95c9cd95"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T175927Z-0020-native-ghc-artifact-review/task.json",
+      "bytes": 2083,
+      "sha256": "7b9f7d67091836dbf0696b0d2df75c3e90c52dc78d22c0595749b9ed6531ef74"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
