@@ -311,13 +311,13 @@
     },
     {
       "path": "goals/0000-repository-foundation-and-pins.md",
-      "bytes": 11706,
-      "sha256": "bc459370f48fe1c98a3f8a62ae1f96b40c85ac22f7cacc6ae1cc77438853967b"
+      "bytes": 14649,
+      "sha256": "7b1842b797511f29e91685c52fe27a8fc4b790dad62e30b9852074e20a9ee5fc"
     },
     {
       "path": "goals/0001-architecture-falsification-spikes.md",
-      "bytes": 12414,
-      "sha256": "da8fef72cf62e898a8e62a4c3fcc221c13a0becb186f4089747a50871c68385b"
+      "bytes": 12412,
+      "sha256": "121709fdb3ecc016736e6d24f35012894f1dc436eae292d406bc423dc4ccd861"
     },
     {
       "path": "goals/0002-ghc-to-jstg-adapter.md",
@@ -412,7 +412,7 @@
     {
       "path": "goals/INDEX.md",
       "bytes": 2961,
-      "sha256": "2ec1ab85d1b94905498dbf8dcb4cc5e0d5afa646954f331fb7bf3e68bf630357"
+      "sha256": "475a4bfcd737aafc370c7627a1e22775f880759284139b6990b8f90da80cdb38"
     },
     {
       "path": "goals/TEMPLATE.md",
@@ -576,8 +576,8 @@
     },
     {
       "path": "state/goal-state.json",
-      "bytes": 10081,
-      "sha256": "4f2a7bf9d88269fd53f753e5ba73ad528b865d3f3f717a3585da352ee0d6fc68"
+      "bytes": 10079,
+      "sha256": "596edf4f6d765ed97e5e0a30c917c68d44f2eff4571f4830e9259c1fd0a3b6df"
     },
     {
       "path": "state/leases.json",

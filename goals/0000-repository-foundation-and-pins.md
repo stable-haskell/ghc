@@ -1,6 +1,6 @@
 # Goal 0000 — Establish the Reproducible Repository, Source Pins, and Agent Governor
 
-- **Status:** active
+- **Status:** complete
 - **Mode:** foundation implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
@@ -144,22 +144,22 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 
 ## Completion record
 
-- **Outcome:** pending
-- **Prerequisite commits/artifacts verified:** pending
-- **Initial active-goal commit:** pending
-- **Final commit:** pending
-- **Commits:** pending
-- **Interfaces and protected paths reconciled:** pending
-- **Delegated runs, branches, budgets, and integration verdicts:** pending
-- **Independent reviewer and findings:** pending
-- **Exact commands and results:** pending
-- **Positive/negative/regression/differential/stress tests:** pending
-- **Oracle/profile/source/artifact hashes:** pending
-- **CPU/RSS/disk/process/model/log use:** pending
-- **Infrastructure retries/incidents:** pending
-- **Defects and permanent regressions:** pending
-- **Architecture/security/licensing decisions:** pending
-- **Target-defined/unsupported behavior introduced:** pending
-- **Remaining uncertainty:** pending
-- **Detached clean-checkout result:** pending
-- **Next permitted goal or remediation:** pending
+- **Outcome:** complete. Foundation pins, Nix shell, supervised fake-agent runner, and native Stable Haskell GHC 9.14 oracle smoke are in place. Goal 0001 is unblocked.
+- **Prerequisite commits/artifacts verified:** none (first goal). Handoff import `3b26349`.
+- **Initial active-goal commit:** `5459d5a`
+- **Final commit:** this completion commit on `master`
+- **Commits:** `3b26349` import; `ebb87a5` interface map; `5459d5a` active; `2d7a086` ADR 0007 and flake pins; `764310a` agent runner; `ebb5d98` oracle sources; `e216ba6`/`835b3d2`/`c96a400` GHC bootstrap fixes; `508b6ef` oracle expected; `ceb5146`/`4e8a02e` cache/object hygiene; `33b2132` review hardening.
+- **Interfaces and protected paths reconciled:** `docs/roadmap/INTERFACE-MAP.md`, `FILE-OWNERSHIP.md`. Integration route: in-tree backend hook on `stable-ghc-9.14`.
+- **Delegated runs, branches, budgets, and integration verdicts:** no write subagents. Governor implemented Goal 0000. Fake-agent tests used isolated worktrees and `GHC_JVM_LEASES`. Read-only adversarial review: explore subagent `01a01e7d-93ef-7d90-80c0-add3c3a8480f`.
+- **Independent reviewer and findings:** no remaining critical. HIGH items H5/H7/H2/H4 and denylist revert addressed in `33b2132`. Residual HIGH-class issues recorded as remaining uncertainty (OS sandbox, Hackage index-state at `cabal update`, unused disk-cap field).
+- **Exact commands and results:** `make check` passed on `master` and in detached worktree `/tmp/jvm-ghc-ready` at `4e8a02e`. `nix develop` provides Temurin 25.0.3, GHC 9.8.4 bootstrap, cabal-install 3.16.1.0, Python 3.12.14. `make native-ghc` succeeded in 1964s; compiler reports `version 9.14 (Stable Haskell Edition)`. `python3 scripts/run_oracle_smoke.py` passed 5 cases.
+- **Positive/negative/regression/differential/stress tests:** 23 foundation tests (origin/hash mismatch, GitLab lock owner, leases, env strip, denylist, malformed report, timeout/no-output/log-cap/process-cap, oracle missing-compiler). Native differential smoke: Hello/Arith/Seq/Adt exit 0; Bottom exit 1.
+- **Oracle/profile/source/artifact hashes:** profile `stable-ghc-9.14`. GHC `2c2ebfa8a18a017f023d3681efc98e6731281abd` narHash `sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=`. `oracle/expected/smoke.json` records that rev and the five normalized cases.
+- **CPU/RSS/disk/process/model/log use:** host 10 cores / 32 GiB. GHC bootstrap `THREADS=4`, wall ~33 minutes, log `.cache/ghc-native/build.log`. One heavy job.
+- **Infrastructure retries/incidents:** GHC bootstrap failed then recovered: nixpkgs cabal lacked `--with-build-compiler`; missing zlib; `sed` on Cabal fixtures; Makefile `-j` raced `cabal update`. Retries from the same source tree after each fix. No credential incident.
+- **Defects and permanent regressions:** none in the handoff contract. Review tests added for GitLab flake-lock substitution.
+- **Architecture/security/licensing decisions:** ADR 0007 accepted. JDK Class-File API is the bytecode library (no ASM). GHC license BSD-3-Clause; Temurin GPL-2.0-with-classpath-exception. Origin never `gitlab.haskell.org/ghc/ghc`.
+- **Target-defined/unsupported behavior introduced:** none. Agent runner is git-scope plus env sanitization, not an OS sandbox.
+- **Remaining uncertainty:** `cabal update` during bootstrap recorded index-state `2026-08-20T06:49:36Z` rather than hashing `cabal.project.common`'s `2025-10-26T19:17:08Z`; stage2 still uses explicit Hackage tarball URLs. Child processes can still read host files by absolute path. `max_worktree_bytes` is not yet enforced. Full OS sandbox is not implemented.
+- **Detached clean-checkout result:** `git worktree add /tmp/jvm-ghc-ready 4e8a02e` then `nix develop --command make check` passed (22 tests at that commit; 23 after hardening).
+- **Next permitted goal or remediation:** Goal 0001 architecture falsification spikes.

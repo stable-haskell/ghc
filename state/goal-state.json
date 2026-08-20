@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": "0000",
+  "active_goal": null,
   "goals": [
     {
       "id": "0000",
       "slug": "repository-foundation-and-pins",
       "title": "Establish the Reproducible Repository, Source Pins, and Agent Governor",
-      "status": "active",
+      "status": "complete",
       "depends_on": [],
       "goal_file": "goals/0000-repository-foundation-and-pins.md",
       "prompt_file": "goal-prompts/0000-repository-foundation-and-pins.goal",
@@ -19,7 +19,7 @@
       "id": "0001",
       "slug": "architecture-falsification-spikes",
       "title": "Falsify the Critical Stack, Reachability, FFI, and Bytecode Assumptions",
-      "status": "blocked",
+      "status": "ready",
       "depends_on": [
         "0000"
       ],
