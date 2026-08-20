@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-20T14:13:11Z",
+  "head_at_measurement": "a457d8401f748c87592ca2c3491986211daedfaa",
+  "build": {
+    "started_utc": "2026-08-20T14:12:31Z",
+    "ended_utc": "2026-08-20T14:13:11Z",
+    "wall_seconds_approx": 40.1,
+    "exit_status": 1,
+    "builder_exit_status": 2,
+    "timeout_hard_cap_seconds": 14400,
+    "no_output_hard_cap_seconds": 1200,
+    "timeout_reached": false,
+    "no_output_stall": false,
+    "heavy_jobs": 1,
+    "network": "disabled",
+    "peak_rss_bytes": 100696064,
+    "max_jobs": 1,
+    "cores": 4
+  },
+  "cleanup": {
+    "pgrep_native_ghc_nix_build": "no matching processes",
+    "leases": [],
+    "failed_output_path": "/nix/store/c7z92b9b0f00fym5hr3j7ri289yh0fki-ghc-jvm-native-oracle-9.14",
+    "failed_output_realized": false
+  },
+  "host": {
+    "physical_memory_gib": 32.0,
+    "filesystem_free_tib": 1.9
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "nix_exit_status": 1,
+  "builder_exit_status": 2,
+  "make_target": "stage1",
+  "makefile_line": 601,
+  "error": "Cabal-7107",
+  "argv_contains_with_build_compiler": true,
+  "with_build_compiler_accepted": true
+}

@@ -22,6 +22,10 @@ FAIL_316 = (
     ROOT
     / "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/cabal-3.16.1.0-with-build-compiler.txt"
 )
+FAIL_317 = (
+    ROOT
+    / "oracle/0001/evidence/2026-08-20T141229Z-0020-native-ghc-cabal317-stage1-failure/measurements.json"
+)
 
 FORBIDDEN_STORE = (
     "psw1xriwr6fj4pf91wych1kizc75dcdj",
@@ -121,6 +125,36 @@ class NativeGhcRecipeTests(unittest.TestCase):
         flake = FLAKE.read_text(encoding="utf-8")
         block = native_ghc_call_block(flake)
         self.assertIn("cabalInstall317", block)
+
+    def test_cabal317_native_ghc_was_falsified_by_cabal_7107(self) -> None:
+        record = json.loads(FAIL_317.read_text(encoding="utf-8"))
+        self.assertEqual(record["head"], "a457d8401f748c87592ca2c3491986211daedfaa")
+        self.assertEqual(record["command"]["exit_status"], 1)
+        self.assertEqual(record["command"]["network"], "disabled")
+        self.assertTrue(record["facts"]["cabal_tool"]["accepted_with_build_compiler"])
+        self.assertTrue(record["facts"]["cabal_tool"]["drv_reference_is_cabal_install_317"])
+        self.assertFalse(record["facts"]["cabal_tool"]["drv_reference_is_cabal_install_316"])
+        self.assertEqual(record["facts"]["stage1_error"]["code"], "Cabal-7107")
+        self.assertIsNone(record["facts"]["artifacts_native_ghc_manifest"])
+        self.assertEqual(record["facts"]["oracle_expected_0001"], "absent")
+        self.assertFalse(record["facts"]["second_compiler_build"])
+        log = (FAIL_317.parent / "nix-build.log").read_bytes()
+        digest = __import__("hashlib").sha256(log).hexdigest()
+        self.assertEqual(digest, record["facts"]["nix_build_log"]["sha256"])
+        self.assertEqual(
+            digest, "07c2c0ee510218b5693d0571249a9a4aa68f52df183858142aaea4eff33b22c2"
+        )
+        self.assertIn(b"Cabal-7107", log)
+        self.assertIn(b"--with-build-compiler=", log)
+        self.assertNotIn(b"unrecognized 'build' option", log)
+        drv_inputs = json.loads((FAIL_317.parent / "drv-inputs.json").read_text(encoding="utf-8"))
+        cabal_drv = next(
+            r for r in drv_inputs["references"] if "cabal-install-3.17.0.1.drv" in r["path"]
+        )
+        self.assertEqual(
+            cabal_drv["path"],
+            "/nix/store/dgrw15hw4pncxkw40jqi2z80791aygkr-cabal-install-3.17.0.1.drv",
+        )
 
     def test_ghc_src_pin_remains_2c2ebfa8(self) -> None:
         lock = json.loads((ROOT / "flake.lock").read_text(encoding="utf-8"))

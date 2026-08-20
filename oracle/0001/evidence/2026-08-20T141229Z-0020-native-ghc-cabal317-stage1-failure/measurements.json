@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "not_a_binary_bind": true,
+  "recorded_at_utc": "2026-08-20T14:12:31Z",
+  "head": "a457d8401f748c87592ca2c3491986211daedfaa",
+  "selected_path_result": "falsified",
+  "command": {
+    "argv": [
+      "nix",
+      "build",
+      ".#native-ghc",
+      "-L",
+      "--max-jobs",
+      "1",
+      "--cores",
+      "4",
+      "--offline",
+      "--out-link",
+      ".cache/native-ghc"
+    ],
+    "network": "disabled",
+    "started_utc": "2026-08-20T14:12:31Z",
+    "ended_utc": "2026-08-20T14:13:11Z",
+    "wall_seconds_approx": 40.1,
+    "exit_status": 1,
+    "timeout_reached": false,
+    "no_output_stall": false
+  },
+  "facts": {
+    "derivation": {
+      "path": "/nix/store/2nis48g5wgdxvid32pnsiddwgw0kp2nq-ghc-jvm-native-oracle-9.14.drv",
+      "file_sha256": "8d84b27aa441047c3eaf242d3b656925c0ebd082bd3079502a7fe223772d03d3",
+      "nix_store_query_hash": "sha256:1bsmb6lnwpn5vj0rza3c6hia02vji845sz3h61hl1vg1hn792wd5",
+      "failed_output_path": "/nix/store/c7z92b9b0f00fym5hr3j7ri289yh0fki-ghc-jvm-native-oracle-9.14"
+    },
+    "nix_build_log": {
+      "path": "oracle/0001/evidence/2026-08-20T141229Z-0020-native-ghc-cabal317-stage1-failure/nix-build.log",
+      "bytes": 6559,
+      "sha256": "07c2c0ee510218b5693d0571249a9a4aa68f52df183858142aaea4eff33b22c2"
+    },
+    "cabal_tool": {
+      "drv_reference_is_cabal_install_317": true,
+      "drv_reference_is_cabal_install_316": false,
+      "cabal_317_drv": "/nix/store/dgrw15hw4pncxkw40jqi2z80791aygkr-cabal-install-3.17.0.1.drv",
+      "accepted_with_build_compiler": true,
+      "log_has_build_compiler_ghc984": true,
+      "log_has_unrecognized_with_build_compiler": false
+    },
+    "stage1_error": {
+      "code": "Cabal-7107",
+      "make_target": "stage1",
+      "makefile": "Makefile:601",
+      "conflict": "host:directory==host:source:directory-1.3.10.0 vs host:installed:hpc-0.7.0.0 needing host:installed:directory-1.3.8.5",
+      "empty_hackage_index_warning": true,
+      "index_state_requested": "2025-10-26T19:17:08Z"
+    },
+    "git_commit_id_env_in_derivation": false,
+    "artifacts_native_ghc_manifest": null,
+    "oracle_expected_0001": "absent",
+    "second_compiler_build": false,
+    "leftover_processes": false,
+    "native_ghc_nix_patched_makefile": false,
+    "store_paths_hardcoded_in_recipe": false
+  },
+  "inferences": {
+    "cli_gate": "cabal-install 3.17.0.1 accepted --with-build-compiler. The prior 3.16 CLI falsifier did not recur.",
+    "solver": "Stage1 cabal solver failed because GHC 9.14 source directory-1.3.10.0 conflicts with GHC 9.8.4's installed hpc (directory-1.3.8.5). Empty hackage index is a recorded warning, not the Cabal-7107 message itself."
+  },
+  "hypotheses_not_tested": [
+    "A non-empty hashed 01-index matching cabal.project.stage1 index-state would change the solver outcome.",
+    "Allowing installed directory-1.3.8.5 instead of the in-tree 1.3.10.0 would resolve hpc.",
+    "Building with a later bootstrap GHC would avoid the installed hpc/directory conflict."
+  ],
+  "blocker": "native GHC oracle compiler did not build. Goal 0020 stays active. Goal 0001 stays blocked. Do not start a second native GHC compile. Do not capture oracle/expected/0001/."
+}

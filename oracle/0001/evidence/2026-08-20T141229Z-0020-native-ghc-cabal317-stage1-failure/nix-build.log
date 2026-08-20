@@ -1,0 +1,107 @@
+Running phase: unpackPhase
+@nix { "action": "setPhase", "phase": "unpackPhase" }
+unpacking source archive /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source
+source root is source
+Running phase: patchPhase
+@nix { "action": "setPhase", "phase": "patchPhase" }
+patched /nix/var/nix/builds/nix-62371-2653908846/source/cabal.project.stage0
+patched /nix/var/nix/builds/nix-62371-2653908846/source/cabal.project.stage1
+patched /nix/var/nix/builds/nix-62371-2653908846/source/cabal.project.stage2.common
+patched /nix/var/nix/builds/nix-62371-2653908846/source/cabal.project.stage2.dynamic
+patched /nix/var/nix/builds/nix-62371-2653908846/source/cabal.project.stage2.static
+patched /nix/var/nix/builds/nix-62371-2653908846/source/cabal.project.stage3
+Running phase: updateAutotoolsGnuConfigScriptsPhase
+@nix { "action": "setPhase", "phase": "updateAutotoolsGnuConfigScriptsPhase" }
+Updating Autotools / GNU config script to a newer upstream version: ./rts/config.sub
+Updating Autotools / GNU config script to a newer upstream version: ./libraries/ghc-internal/config.sub
+Updating Autotools / GNU config script to a newer upstream version: ./config.sub
+Updating Autotools / GNU config script to a newer upstream version: ./rts/config.guess
+Updating Autotools / GNU config script to a newer upstream version: ./libraries/ghc-internal/config.guess
+Updating Autotools / GNU config script to a newer upstream version: ./config.guess
+Running phase: buildPhase
+@nix { "action": "setPhase", "phase": "buildPhase" }
+>>> Running autoreconf .
+autoreconf .
+::endgroup::
+>>> Running autoreconf rts
+autoreconf rts
+configure.ac:214: warning: The macro 'AC_TRY_RUN' is obsolete.
+configure.ac:214: You should run autoupdate.
+./lib/autoconf/general.m4:3053: AC_TRY_RUN is expanded from...
+lib/m4sugar/m4sh.m4:689: _AS_IF_ELSE is expanded from...
+lib/m4sugar/m4sh.m4:696: AS_IF is expanded from...
+./lib/autoconf/general.m4:2305: AC_CACHE_VAL is expanded from...
+./lib/autoconf/general.m4:2326: AC_CACHE_CHECK is expanded from...
+../m4/fp_check_timer_create.m4:5: FP_CHECK_TIMER_CREATE is expanded from...
+configure.ac:214: the top level
+::endgroup::
+>>> Running autoreconf libraries/ghc-internal
+autoreconf libraries/ghc-internal
+::endgroup::
+>>> Running ./configure
+./configure --no-create 
+checking for python3... python3
+configure: creating ./config.status
+::endgroup::
+./config.status ghc/ghc-bin.cabal
+config.status: creating ghc/ghc-bin.cabal
+./config.status compiler/GHC/CmmToLlvm/Version/Bounds.hs
+config.status: creating compiler/GHC/CmmToLlvm/Version/Bounds.hs
+./config.status compiler/ghc.cabal
+config.status: creating compiler/ghc.cabal
+./config.status libraries/ghc-boot/ghc-boot.cabal
+config.status: creating libraries/ghc-boot/ghc-boot.cabal
+./config.status libraries/ghc-boot-th/ghc-boot-th.cabal
+config.status: creating libraries/ghc-boot-th/ghc-boot-th.cabal
+./config.status libraries/ghc-heap/ghc-heap.cabal
+config.status: creating libraries/ghc-heap/ghc-heap.cabal
+./config.status libraries/template-haskell/template-haskell.cabal
+config.status: creating libraries/template-haskell/template-haskell.cabal
+./config.status libraries/ghci/ghci.cabal
+config.status: creating libraries/ghci/ghci.cabal
+./config.status utils/ghc-pkg/ghc-pkg.cabal
+config.status: creating utils/ghc-pkg/ghc-pkg.cabal
+./config.status utils/ghc-iserv/ghc-iserv.cabal
+config.status: creating utils/ghc-iserv/ghc-iserv.cabal
+./config.status utils/runghc/runghc.cabal
+config.status: creating utils/runghc/runghc.cabal
+./config.status libraries/ghc-internal/ghc-internal.cabal
+config.status: creating libraries/ghc-internal/ghc-internal.cabal
+./config.status libraries/ghc-experimental/ghc-experimental.cabal
+config.status: creating libraries/ghc-experimental/ghc-experimental.cabal
+./config.status libraries/base/base.cabal
+config.status: creating libraries/base/base.cabal
+./config.status rts/include/ghcversion.h
+config.status: creating rts/include/ghcversion.h
+'libraries/ghc-boot-th/changelog.md' -> 'libraries/ghc-boot-th-next/changelog.md'
+'libraries/ghc-boot-th/LICENSE' -> 'libraries/ghc-boot-th-next/LICENSE'
+::group::Synthesizing ghc-boot-th-next (copy & sed from ghc-boot-th)...
+::endgroup::
+_build/cabal/bin/cabal --remote-repo-cache /nix/var/nix/builds/nix-62371-2653908846/source/_build/packages --store-dir /nix/var/nix/builds/nix-62371-2653908846/source/_build/stage1/store --logs-dir /nix/var/nix/builds/nix-62371-2653908846/source/_build/stage1/logs build --project-file cabal.project.stage1 --builddir /nix/var/nix/builds/nix-62371-2653908846/source/_build/stage1  --with-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --with-build-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --ghc-options "-ghcversion-file=/nix/var/nix/builds/nix-62371-2653908846/source/rts/include/ghcversion.h" exe:deriveConstants exe:genapply exe:genprimopcode exe:ghc exe:ghc-pkg exe:ghc-toolchain-bin exe:hsc2hs exe:unlit
+Config file path source is default config file.
+Config file not found:
+/nix/var/nix/builds/nix-62371-2653908846/cabal-home/config
+Writing default configuration to
+/nix/var/nix/builds/nix-62371-2653908846/cabal-home/config
+Toolchains:
+- build compiler ghc-9.8.4
+- host compiler ghc-9.8.4
+**initSecureRepo** cabalPath = Path "/nix/var/nix/builds/nix-62371-2653908846/source/_build/packages/hackage.haskell.org"
+Warning: The package list for 'hackage.haskell.org' does not exist. Run 'cabal
+update' to download it.
+Warning: There is no index-state for 'hackage.haskell.org' exactly at the
+requested timestamp (2025-10-26T19:17:08Z). Also, there are no index-states
+before the one requested, so the repository 'hackage.haskell.org' will be
+empty.
+Resolving dependencies...
+Error: [Cabal-7107]
+Could not resolve dependencies:
+[__0] trying: host:directory == host:source:directory-1.3.10.0 (user goal)
+[__1] trying: host:ghc == host:source:ghc-9.14 (user goal)
+[__2] trying: host:ghc:-with-libzstd
+[__3] next goal: host:hpc (dependency of host:ghc -with-libzstd)
+[__3] rejecting: host:hpc == host:installed:hpc-0.7.0.0-e0e8 (conflict: host:directory==host:source:directory-1.3.10.0, host:hpc => host:directory==host:installed:directory-1.3.8.5-5799)
+[__3] fail (backjumping, conflict set: host:directory, host:ghc, host:hpc, host:ghc:with-libzstd)
+After searching the rest of the dependency tree exhaustively, these were the goals I've had most trouble fulfilling: host:ghc, host:directory, host:ghc:with-libzstd, host:hpc
+Try running with --minimize-conflict-set to improve the error message.
+make: *** [Makefile:601: stage1] Error 1
