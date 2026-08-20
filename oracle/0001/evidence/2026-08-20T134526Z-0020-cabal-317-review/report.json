@@ -1,0 +1,393 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-cabal-317-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "c2f93fb967f0b2eaec7d065d86df61a4a5c7320c",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "Read-only adversarial review of the cabal-install 3.17.0.1 tool bind at HEAD c2f93fb. The recorded binary is Nix-bound to flake-locked cabal-src 01d053ac98e93b24f2f93234f0dbf185c63f1a88 and narHash sha256-7Xz2Cfwn/VPacFSK/blFela2lbfo+QN7luR51l6RLL0= plus derivation/output identity; --version is corroboration only. F20-ALEX-1 is closed (filtered plan; first unit lib:Cabal-syntax). F20-ALEX-4 getDataDir hits are Cabal-3.10 Paths deprecation warnings, not GHC-61689. The recorded build used --offline. nix/native-ghc.nix is unedited (USE_SYSTEM_CABAL=1, nixpkgs cabal-install). No critical/high provenance gap blocks a recipe edit that wires flake package cabal-install-317 as Makefile CABAL. A second rebuild of this tool is a Goal 0020 compiler-bind criterion and is not required before that recipe edit. Goal 0020 stays active/incomplete. Goal 0001 stays blocked. oracle/expected/0001/ is absent. No INV-TEST-003 weakening.",
+  "observations": [
+    {
+      "kind": "decision-needed",
+      "text": "VERDICT: the governor MAY edit nix/native-ghc.nix and the flake callPackage site to use pkgs.callPackage ./nix/cabal-install-317.nix (flake attribute cabal-install-317) as Makefile CABAL / the cabal-install argument. Do not hardcode Darwin store path /nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1. Do not mark Goal 0020 complete. Do not activate Goal 0001. Do not write oracle/expected/0001/. Do not start a native GHC compile from this review. A second clean rebuild of this cabal-install-317 tool is NOT required before the recipe edit; it remains a Goal 0020 oracle-compiler bind criterion (second clean compiler build or Nix substitution of that compiler derivation). Using this binary as CABAL with --with-build-compiler is still untested.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:144-146,219-220",
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/measurements.json:111-119",
+        "flake.nix:43-61",
+        "nix/native-ghc.nix:14,47,88-94",
+        "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal:18"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Worktree HEAD matches the assigned base. .git/HEAD is refs/heads/master; refs/heads/master and refs/heads/agent/grok/0020-cabal-317-review both equal c2f93fb967f0b2eaec7d065d86df61a4a5c7320c. Goal 0020 is active. Goal 0001 is blocked on 0000 and 0020. oracle/expected/ contains only smoke.json (no 0001/). artifacts/native-ghc/ is absent. artifacts/cabal-install-317/manifest.json is present. children_active is false. This review did not edit files, spawn agents, or run Nix/GHC compiles.",
+      "evidence": [
+        ".git/HEAD:1",
+        ".git/refs/heads/master:1",
+        ".git/refs/heads/agent/grok/0020-cabal-317-review:1",
+        "state/goal-state.json:4,19-25,292-302",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:3",
+        "goals/0001-architecture-falsification-spikes.md:3,157-174"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT: the recorded binary is not version-string-only. flake.lock cabal-src locked rev 01d053ac98e93b24f2f93234f0dbf185c63f1a88 and narHash sha256-7Xz2Cfwn/VPacFSK/blFela2lbfo+QN7luR51l6RLL0= match sources/manifest.json and the artifact manifest. The realized Nix derivation /nix/store/dgrw15hw4pncxkw40jqi2z80791aygkr-cabal-install-3.17.0.1.drv has src=/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source and out=/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1. The success log unpacked that source path. cabal-src-store hash sha256:1g9cj5gdcyg4jrxh7yg8nyavcmks8nwzv2jlf3d57z97zh4zcz7d, drv nix-store --query --hash sha256:03dkg13cmib42d5xwhvs7jd0sxvm7z6945mf0c62na7bx0xyysiy, output NAR hash sha256:03k8ba38qwj9d4bk4mgpjjpk3l9hy8j6w8whsyk2v5djwm8bj5sa, and binary_sha256 874c094db690e4ffac8d70af992f9ede8fc07d0b4b2aa217a46065ddb641a28e are recorded. Store source cabal-install.cabal Version is 3.17.0.1. The hardcoded $out/share/.../source.json rev string is a label, not the bind.",
+      "evidence": [
+        "flake.lock:3-17",
+        "sources/manifest.json:25-37",
+        "artifacts/cabal-install-317/manifest.json:3-11,18-41",
+        "/nix/store/dgrw15hw4pncxkw40jqi2z80791aygkr-cabal-install-3.17.0.1.drv:1 (src and out env)",
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/nix-build.log:2-8",
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/drv-inputs.json:2-5,40-42",
+        "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source/cabal-install/cabal-install.cabal:3-6"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-317-VERIFY-1][medium] scripts/verify_cabal_install_317.py binds the live binary SHA-256 and CLI, and checks manifest cabal_src_rev/narHash against hardcoded constants and sources/manifest.json, but does not read flake.lock and does not check nix_derivation/nix_output_hash against the live drv/output. A drifted flake.lock with a leftover store binary could still pass if sources/manifest.json stayed in lockstep. This does not collapse the current Nix bind to --version. Smallest remediation: assert flake.lock nodes.cabal-src.locked.rev/narHash and that the recorded drv src equals the cabal-src store path.",
+      "evidence": [
+        "scripts/verify_cabal_install_317.py:16-18,33-107",
+        "flake.lock:3-17",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:76,147"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 FACT: the recorded binary exists at /nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1/bin/cabal. identity-cli.txt records numeric-version 3.17.0.1 and both --with-compiler=PATH and --with-build-compiler=PATH. Store cabal-install Setup.hs defines with-build-compiler. The success log built executable cabal for cabal-install-3.17.0.1. This reviewer had no process-exec tool, so did not re-run cabal --numeric-version / cabal build --help / sha256sum / python3 scripts/verify_cabal_install_317.py. rg reports binary-file matches in that cabal executable for 3.17.0.1, with-compiler, and with-build-compiler.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/identity-cli.txt:1-7",
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/measurements.json:38-45",
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/nix-build.log:1886-1891",
+        "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source/cabal-install/src/Distribution/Client/Setup.hs:1049-1055",
+        "tests/provenance/fixtures/cabal-src/Setup.with-build-compiler.fragment:3-8"
+      ]
+    },
+    {
+      "kind": "unknown",
+      "text": "Q2 live CLI re-exec: not performed. This reviewer's tool set had no shell/exec. Residual: identity-cli.txt and measurements.json are writer-produced; binary string matches and Setup.hs are independently read. Treat numeric-version/help as corroborated, not re-executed.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/identity-cli.txt:1-7",
+        "scripts/verify_cabal_install_317.py:80-106"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT: skipping exe:alex / exe:hsc2hs did not substitute a different cabal-install tree. Derivation src is flake cabal-src. Store cabal-install.cabal Version is 3.17.0.1; Cabal.cabal is 3.17.0.1; Cabal-syntax.cabal is 3.17.0.0. The success log configured/built exe:cabal for cabal-install-3.17.0.1 from .../source/cabal-install. nixpkgs alex 3.5.4.2 is nativeBuildInputs (drv lists /nix/store/i1p1nlqigci0rd7ibgakk3bw1ls4qy8z-alex-3.5.4.2). GHC 9.8.4 bundled hsc2hs is passed as --with-hsc2hs. Cabal-syntax build-tool-depends admits alex < 3.5.4.1 || > 3.5.4.1, so 3.5.4.2 is in range. Lexer.hs was compiled from the Cabal-syntax build dir (generated).",
+      "evidence": [
+        "nix/cabal-install-317.nix:1-7,46-56,64-72",
+        "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source/cabal-install/cabal-install.cabal:5-6",
+        "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source/Cabal/Cabal.cabal:3",
+        "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source/Cabal-syntax/Cabal-syntax.cabal:3,61-63",
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/nix-build.log:73,99,1885-1891",
+        "nix/bootstrap-tools.json:5-16",
+        "artifacts/cabal-install-317/manifest.json:48-61,73"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-317-ALEXLEX][low] Generated Cabal-syntax Lexer.hs is produced by nixpkgs alex 3.5.4.2, not by compiling plan unit alex-3.5.3.0. That is a preprocessor-toolchain difference, not a silent substitution of another cabal-install source. Residual: Lexer.hs bytes may differ from a 3.5.3.0-generated file. Constraint soundness holds for 3.5.4.2.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/nix-build.log:99",
+        "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source/Cabal-syntax/Cabal-syntax.cabal:61-63",
+        "nix/bootstrap-tools.json:6-10"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 / F20-ALEX-1 FACT: exe:alex was excluded from the built plan, not merely added to PATH. nix/cabal-install-317.nix runs filter_cabal_bootstrap_plan.py on cabal-src bootstrap/linux-9.8.4.json. The filter fail-closes if exe:alex or exe:hsc2hs is missing from input or remains in output. Success log: using plan-bootstrap.json from /nix/store/0d9j4h0mh42yc6n5qzwm1v6kfai0m3la-cabal-317-bootstrap-sources; first compiled unit is lib:Cabal-syntax. rg finds no exe:alex, Building alex, exe:hsc2hs, or Building hsc2hs in the success log. Contrast the unfiltered failure at HEAD 279ce90, which compiled alex-3.5.3.0 first and died with GHC-61689. F20-ALEX-1 is closed for this recipe.",
+      "evidence": [
+        "nix/cabal-install-317.nix:3-6,37-40",
+        "scripts/filter_cabal_bootstrap_plan.py:3-7,15-41",
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/nix-build.log:19-21,70-77",
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/measurements.json:56-66,96-100",
+        "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/nix-build.log:68-99",
+        "oracle/0001/evidence/2026-08-20T130758Z-0020-alex-paths-review/report.json:116-122"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-317-SHAREPLAN][low] installPhase copies the unfiltered cabal-src bootstrap/linux-9.8.4.json to $out/share/cabal-install-317/plan-bootstrap.json, which still lists exe:alex and exe:hsc2hs. That share file is not the plan bootstrap.py used. Failure scenario: later auditors treat the installed JSON as the built plan. Smallest remediation: install the filtered plan (or both files with distinct names).",
+      "evidence": [
+        "nix/cabal-install-317.nix:79",
+        "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1/share/cabal-install-317/plan-bootstrap.json:99,153,515",
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/nix-build.log:20"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q5 / F20-ALEX-4 FACT: the success log contains getDataDir only inside GHC-15328/-Wdeprecations warnings: 'The following functions have been omitted by a nixpkgs-specific patch to Cabal: ... getDataDir ...'. Sites import Paths_*.version (Paths_Cabal, Paths_HTTP, Paths_regex_base, Paths_cabal_install), not getDataDir. There is no 'does not export getDataDir' and no GHC-61689. Those strings do not falsify the 3.17.0.1 bind.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/nix-build.log:365-376,672-691,1356-1368,1696-1708",
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/measurements.json:97-109,113",
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/README.md:48-50"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-ALEX-4 residual][medium] Later bootstrap units did compile under the nixpkgs Cabal-3.10 Paths generator. Residual is runtime use of omitted getDataDir/getLibDir on those autogen Paths_* modules, not a first-unit compile failure. cabal-install itself compiled without importing getDataDir (Version.hs uses PackageInfo.version). Unlikely to break Makefile CABAL, not proven zero. Does not block the native-ghc.nix recipe edit.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/nix-build.log:1696-1708,1898",
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/measurements.json:113",
+        "oracle/0001/evidence/2026-08-20T130758Z-0020-alex-paths-review/report.json:144-148"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q6 FACT: the recorded cabal-install-317 build was network-disabled. measurements.json command argv includes --offline and network=disabled, exit 0. Makefile cabal-install-317-nix uses nix build .#cabal-install-317 ... --offline. Success README states Network disabled (--offline). Prefetch of hashed bootstrap-sources and nixpkgs alex occurred before the offline build (fixed-output / already-realized inputs), which is the correct Nix pattern and is not a live Hackage refresh inside the cabal-install drv.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/measurements.json:8-26,52-54",
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/README.md:13,26",
+        "Makefile:39-40",
+        "nix/cabal-install-317.nix:64-72"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q7 FACT: nix/native-ghc.nix is unedited relative to the CI cache-hit path. It still takes cabal-install as an argument, wraps ${cabal-install}/bin/cabal --offline, and runs make USE_SYSTEM_CABAL=1. flake.nix native-ghc = pkgs.callPackage ./nix/native-ghc.nix { inherit ghc-src ...; bootstrapGhc = ... } does not pass cabalInstall317, so callPackage still injects nixpkgs cabal-install. native-ghc.nix contains no 3.16 version string; nixpkgs 3.16.1.0 lacking --with-build-compiler is the prior CI-path characterization (cabal-3.16.1.0-with-build-compiler.txt).",
+      "evidence": [
+        "nix/native-ghc.nix:1-3,14,47,78-94",
+        "flake.nix:56-61",
+        "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/cabal-3.16.1.0-with-build-compiler.txt:1-9",
+        "tests/provenance/test_cabal_install_317_recipe.py:96-104"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "Q8 RESULT: this cabal-install-317 bind is sufficient to edit the native-ghc recipe to use the flake cabal-install-317 package as Makefile CABAL. No unresolved critical/high provenance finding on the tool identity. Remaining gaps are medium/low test/label/residual-runtime issues and the untested CABAL-in-GHC-Makefile path. Goal 0020 compiler-bind second-build (goals/0020:144-146) applies to the native oracle compiler, not as a gate on this tool-recipe edit. I-063 detached rebuild remains owed for the compiler artifact.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:132-155,219",
+        "docs/architecture/INVARIANTS.md:63-68",
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/measurements.json:115-119"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q9 FACT: no oracle/expected/0001/ capture. oracle/expected/ lists only smoke.json. Goal 0001 status is blocked; acceptance-criteria text in that file states they are unchanged and capture/activation remain forbidden until 0020 completes. Goal 0020 status is active, not complete. No INV-TEST-003 weakening of Goal 0001 oracles/thresholds/normalizers was observed. Identity tests still fail-closed on missing/wrong manifest and still retain the alex getDataDir failure evidence.",
+      "evidence": [
+        "AGENTS.md:74-76",
+        "goals/0001-architecture-falsification-spikes.md:3,157-174",
+        "state/goal-state.json:19-25,292-295",
+        "tests/provenance/test_cabal_install_317_identity.py:36-47,72-77",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:68-72,155"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-317-LABEL][low] nix/cabal-install-317.nix installPhase writes cabal_src_rev as a literal string (GIT_COMMIT_ID class). The cryptographic bind is drv src = cabal-src plus output/binary hashes, not that JSON. Do not treat source.json as independent proof.",
+      "evidence": [
+        "nix/cabal-install-317.nix:80-88",
+        "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1/share/cabal-install-317/source.json:1-7",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:33,76,147"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "[FINDING F20-317-PLANVER][low] tests/provenance/fixtures/cabal-src/linux-9.8.4.json lists local cabal-install/Cabal as 3.17.0.0 while store .cabal Version fields are cabal-install 3.17.0.1 and Cabal 3.17.0.1 (Cabal-syntax is 3.17.0.0). Dist dirs used the plan version; registration used 3.17.0.1. Not a different source tree.",
+      "evidence": [
+        "tests/provenance/fixtures/cabal-src/linux-9.8.4.json:109-139,507-526",
+        "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source/cabal-install/cabal-install.cabal:6",
+        "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/nix-build.log:1882-1888"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "The recorded cabal-install binary is bound only by --version / numeric-version, not by flake-locked cabal-src plus Nix derivation/output identity.",
+      "falsifier": "drv src is the cabal-src store path; flake.lock rev/narHash match sources/manifest.json and the artifact manifest; output path/hash and binary_sha256 are recorded; log unpacked that source.",
+      "outcome": "falsified; Nix+manifest bind exists; --version is corroboration"
+    },
+    {
+      "statement": "Skipping exe:alex/exe:hsc2hs silently substitutes a different cabal-install than flake-locked 3.17.0.1 / 01d053ac.",
+      "falsifier": "src = cabal-src; cabal-install.cabal Version 3.17.0.1; log built exe:cabal for cabal-install-3.17.0.1 from that tree.",
+      "outcome": "falsified for source identity; residual F20-317-ALEXLEX on generated Lexer.hs toolchain"
+    },
+    {
+      "statement": "F20-ALEX-1 still holds: pkgs.alex was only added to PATH and exe:alex was still compiled.",
+      "falsifier": "filter_cabal_bootstrap_plan.py in the bootstrap-sources drv; success log first unit lib:Cabal-syntax; no exe:alex in the success log; failure log compiled alex first.",
+      "outcome": "falsified; F20-ALEX-1 closed for this recipe"
+    },
+    {
+      "statement": "getDataDir strings in the success log are GHC-61689 compile errors that falsify the bind.",
+      "falsifier": "All hits are -Wdeprecations on Paths_*.version imports; no 'does not export'.",
+      "outcome": "falsified; deprecation warnings; F20-ALEX-4 compile-failure residual closed, runtime residual remains medium"
+    },
+    {
+      "statement": "A second clean rebuild of cabal-install-317 is required before the governor may edit nix/native-ghc.nix.",
+      "falsifier": "Goal 0020 second-build AC names the oracle compiler; measurements.json lists tool rebuild as not required before native-ghc recipe review; this tool already has one offline drv/output/binary hash record.",
+      "outcome": "not required before the recipe edit; still required (or Nix substitution) before a Goal 0020 compiler bind"
+    },
+    {
+      "statement": "nix/native-ghc.nix was already switched to cabal-install-317.",
+      "falsifier": "USE_SYSTEM_CABAL=1 still present; flake native-ghc callPackage does not pass cabalInstall317.",
+      "outcome": "falsified; unedited"
+    },
+    {
+      "statement": "oracle/expected/0001/ was captured, Goal 0001 activated, or INV-TEST-003 was used to weaken an oracle after failure.",
+      "falsifier": "oracle/expected/ has only smoke.json; Goal 0001 status blocked; 0001 criteria text unchanged.",
+      "outcome": "falsified"
+    }
+  ],
+  "files_changed": [],
+  "commands": [
+    {
+      "argv": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "exit_code": null,
+      "duration_seconds": null,
+      "stdout_log": "not-exec; read .git/HEAD -> refs/heads/master and .git/refs/heads/master = c2f93fb967f0b2eaec7d065d86df61a4a5c7320c",
+      "stderr_log": "no process-exec tool in this reviewer"
+    },
+    {
+      "argv": [
+        "shasum",
+        "-a",
+        "256",
+        "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1/bin/cabal"
+      ],
+      "exit_code": null,
+      "duration_seconds": null,
+      "stdout_log": "not-exec; binary exists (read_file: cannot read binary); claimed sha256 874c094db690e4ffac8d70af992f9ede8fc07d0b4b2aa217a46065ddb641a28e",
+      "stderr_log": "no process-exec tool in this reviewer"
+    },
+    {
+      "argv": [
+        "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1/bin/cabal",
+        "--numeric-version"
+      ],
+      "exit_code": null,
+      "duration_seconds": null,
+      "stdout_log": "not-exec; identity-cli.txt records 3.17.0.1; rg binary match for 3.17.0.1",
+      "stderr_log": "no process-exec tool in this reviewer"
+    },
+    {
+      "argv": [
+        "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1/bin/cabal",
+        "build",
+        "--help"
+      ],
+      "exit_code": null,
+      "duration_seconds": null,
+      "stdout_log": "not-exec; identity-cli.txt lists --with-compiler and --with-build-compiler; rg binary match for both strings; Setup.hs:1051",
+      "stderr_log": "no process-exec tool in this reviewer"
+    },
+    {
+      "argv": [
+        "python3",
+        "scripts/verify_cabal_install_317.py"
+      ],
+      "exit_code": null,
+      "duration_seconds": null,
+      "stdout_log": "not-exec; script inspected; would hash the store binary and run the two CLI commands",
+      "stderr_log": "no process-exec tool in this reviewer"
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests.provenance.test_cabal_install_317_identity",
+      "status": "not-run",
+      "evidence": "Inspected. Characterizes bootstrap failure (getDataDir/alex) and success (offline 3.17.0.1, both flags, first unit Cabal-syntax, no Building alex). Fail-closed missing/wrong rev/version. Not executed."
+    },
+    {
+      "id": "tests.provenance.test_cabal_install_317_recipe",
+      "status": "not-run",
+      "evidence": "Inspected. Requires filter of exe:alex/exe:hsc2hs, nixpkgs alex 3.5.4.2, USE_SYSTEM_CABAL=1 still in native-ghc.nix, cabal-src lock 01d053ac. Not executed."
+    },
+    {
+      "id": "scripts.verify_cabal_install_317",
+      "status": "not-run",
+      "evidence": "Inspected. Would sha256 the store binary and exec --numeric-version / build --help. Does not check flake.lock or drv src. Not executed."
+    },
+    {
+      "id": "nix-build-cabal-install-317",
+      "status": "not-run",
+      "evidence": "Forbidden this turn. Prior recorded success oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/ (exit 0, --offline)."
+    },
+    {
+      "id": "make-native-ghc-nix",
+      "status": "not-run",
+      "evidence": "Forbidden this turn. native-ghc.nix unedited."
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "oracle/expected/ lists only smoke.json; no 0001 directory."
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/README.md",
+      "sha256": "3cc05dc803f7c88314b4c0cbea8143c1be95abbc6b74048d01f327e1faa58768"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/measurements.json",
+      "sha256": "05f012f2f2b20f3a89aabd806b0da61eb9feac24cefc0dc9cd85f3f72c73975c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/identity-cli.txt",
+      "sha256": "278ce0d92442d785cd8d2458dfb8dbeb36d1be92c55b185749a8a9ee3065bf29"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/drv-inputs.json",
+      "sha256": "770737cfbedeea8deea29daf37720867eca9745fd3ec72c50247b335fb14c7c0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/runtime-closure.json",
+      "sha256": "09ac7592c9c9e7bd6ba69619038bf2f4c37fbb8ad6ce4af5f4fca6a6d0221e1e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/nix-build.log",
+      "sha256": "b230e23e0bafe4a5806699b26361028ce6fc3b9be77093994a8370ebd607f238"
+    }
+  ],
+  "resources": {
+    "wall_seconds": 1200,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": 0,
+    "max_processes": 1,
+    "log_bytes": 0,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only adversarial review. No writes. Did not edit goals/, oracle/expected/, flake.nix, flake.lock, nix/, state/goal-state.json, AGENTS.md, or Paths_alex/Cabal/alex/hsc2hs/stable-ghc Makefile. Did not run Nix/GHC compiles, nix build .#cabal-install-317, nix build .#native-ghc, or make native-ghc-nix. No child agents. No process-exec tool, so cabal --numeric-version, cabal build --help, sha256sum, and python3 scripts/verify_cabal_install_317.py were not re-run; store path, drv, source tree, logs, and binary string matches were inspected instead."
+  },
+  "known_defects": [
+    "F20-317-VERIFY-1 medium: verify_cabal_install_317.py does not check flake.lock or live drv src / nix_output_hash.",
+    "F20-ALEX-4 residual medium: later units compiled under nixpkgs Cabal-3.10 Paths; getDataDir hits are deprecation warnings; runtime getDataDir on omitted Paths_* is unproven zero.",
+    "F20-317-SHAREPLAN low: $out/share/cabal-install-317/plan-bootstrap.json is the unfiltered original plan.",
+    "F20-317-LABEL low: source.json cabal_src_rev is a hardcoded installPhase string.",
+    "F20-317-PLANVER low: linux-9.8.4.json local cabal-install version 3.17.0.0 vs .cabal 3.17.0.1.",
+    "F20-317-ALEXLEX low: Lexer.hs generated by nixpkgs alex 3.5.4.2, not plan alex-3.5.3.0.",
+    "F20-CLI-1 still present in nix/native-ghc.nix: USE_SYSTEM_CABAL=1 + nixpkgs cabal-install via callPackage; expected until the governor recipe edit.",
+    "Goal 0020 incomplete: no artifacts/native-ghc/manifest.json; no compiler binary SHA-256; no second compiler rebuild.",
+    "Using cabal-install-317 as Makefile CABAL with --with-build-compiler is untested."
+  ],
+  "uncertainty": [
+    "This reviewer had no process-exec tool: did not independently sha256 the 89478016-byte binary, did not re-run cabal --numeric-version / build --help, did not run verify_cabal_install_317.py, did not convert flake narHash SRI to nix-store --query --hash of capwlpxvcr7gn2c19sdwbs56hmjyxw55-source.",
+    "Evidence file SHA-256 values are taken from the committed SHA256SUMS, not recomputed here.",
+    "Whether nixpkgs alex 3.5.4.2 emits the same Lexer.hs as alex-3.5.3.0 for Cabal-syntax Lexer.x.",
+    "Whether any runtime cabal-install code path would call omitted Paths_* getDataDir when used as GHC Makefile CABAL.",
+    "The recorded bind is aarch64-darwin (stdenv-darwin in the drv). A Linux native-ghc build must realize a Linux cabal-install-317, not paste the Darwin store path.",
+    "No second clean rebuild of drv dgrw15hw4pncxkw40jqi2z80791aygkr was recorded."
+  ],
+  "review_points": [
+    "Q1: Cryptographically bound via flake-locked cabal-src rev/narHash, Nix drv src, output identity, and binary_sha256. Not --version-only. verify() is weaker than the Nix bind (F20-317-VERIFY-1 medium).",
+    "Q2: Recorded identity-cli and measurements say 3.17.0.1 and both flags. Binary exists; Setup.hs defines with-build-compiler; rg binary matches. Live re-exec not performed (no exec tool).",
+    "Q3: Source identity of cabal-install 3.17.0.1 / 01d053ac is preserved. alex/hsc2hs skips replace bootstrap tools, not the cabal-install tree. Residual generated Lexer.hs toolchain (low).",
+    "Q4 F20-ALEX-1: Closed. exe:alex was filtered from the built plan; first unit lib:Cabal-syntax.",
+    "Q5 F20-ALEX-4: Deprecation warnings, not GHC-61689. Does not falsify the bind. Runtime residual remains medium.",
+    "Q6: Yes, recorded build used --offline / network disabled.",
+    "Q7: Yes, native-ghc.nix still USE_SYSTEM_CABAL=1 with nixpkgs cabal-install via unoverridden callPackage.",
+    "Q8: Sufficient to edit native-ghc.nix to wire flake cabal-install-317 as Makefile CABAL. No critical/high tool-bind gap. Second tool rebuild not required before that recipe edit; still required (or substitution) for the Goal 0020 compiler bind. Do not complete Goal 0020 from this review.",
+    "Q9: No oracle/expected/0001 capture, no Goal 0001 activation, no INV-TEST-003 weakening observed."
+  ],
+  "children_active": false
+}

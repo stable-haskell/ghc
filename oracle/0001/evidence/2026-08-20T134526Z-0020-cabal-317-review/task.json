@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-cabal-317-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "c2f93fb967f0b2eaec7d065d86df61a4a5c7320c",
+  "branch": "agent/grok/0020-cabal-317-review",
+  "worktree": ".worktrees/0020-cabal-317-review",
+  "objective": "Read-only provenance review of the cabal-install 3.17.0.1 offline Nix tool bind at HEAD c2f93fb. Attack whether the binary is hash-bound to flake-locked cabal-src 01d053ac, whether both CLI flags are evidenced, and whether P-ALEX-TOOL (nixpkgs alex 3.5.4.2 plus skipped exe:alex/exe:hsc2hs) preserves cabal-install identity. Do not edit, approve Goal 0020, capture expected/0001, activate Goal 0001, edit native-ghc, or start a compiler/Cabal rebuild.",
+  "required_reading": [
+    "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal",
+    "docs/operations/REVIEW-CHECKLIST.md",
+    "docs/operations/FAILURE-CLASSIFICATION.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "artifacts/cabal-install-317/manifest.json",
+    "schemas/cabal-install-317-artifact.schema.json",
+    "scripts/verify_cabal_install_317.py",
+    "tests/provenance/test_cabal_install_317_identity.py",
+    "tests/provenance/test_cabal_install_317_recipe.py",
+    "nix/cabal-install-317.nix",
+    "nix/bootstrap-tools.json",
+    "scripts/filter_cabal_bootstrap_plan.py",
+    "nix/native-ghc.nix",
+    "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/README.md",
+    "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/measurements.json",
+    "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/identity-cli.txt",
+    "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/drv-inputs.json",
+    "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/runtime-closure.json",
+    "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/measurements.json",
+    "oracle/0001/evidence/2026-08-20T130758Z-0020-alex-paths-review/report.json"
+  ],
+  "allow_paths": [
+    ".agent-runs/0020-cabal-317-review/"
+  ],
+  "deny_paths": [
+    "goals/",
+    "oracle/expected/",
+    "oracle/0001/src/",
+    "oracle/0001/contract.json",
+    "flake.nix",
+    "flake.lock",
+    "nix/",
+    "sources/manifest.json",
+    "state/goal-state.json",
+    "AGENTS.md",
+    "artifacts/"
+  ],
+  "immutable_interfaces": [
+    "goals/0001-architecture-falsification-spikes.md acceptance criteria",
+    "oracle/expected/",
+    "sources/manifest.json ghc-src rev and narHash"
+  ],
+  "non_goals": [
+    "Do not patch.",
+    "Do not edit nix/native-ghc.nix.",
+    "Do not start nix build .#native-ghc or .#cabal-install-317.",
+    "Do not write oracle/expected/0001/.",
+    "Do not activate Goal 0001.",
+    "Do not spawn agents.",
+    "Do not mark Goal 0020 complete."
+  ],
+  "acceptance_criteria": [
+    "Structured report matching schemas/subagent-report.schema.json with fact vs inference, file:line findings, severity (critical/high/medium/low/question), verdict on whether this cabal-install-317 bind is sufficient to edit native-ghc.nix, children_active false."
+  ],
+  "required_tests": [
+    "Read committed evidence, manifest, derivation, and tests. Optionally re-run cabal --numeric-version / build --help on the recorded nix store binary. Do not run make native-ghc-nix or nix build .#cabal-install-317."
+  ],
+  "resource_budget": {
+    "wall_seconds": 1800,
+    "no_output_seconds": 600,
+    "max_processes": 8,
+    "max_log_bytes": 10485760,
+    "max_worktree_bytes": 1073741824,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "Any edit of deny_paths",
+    "Recursive agent spawn",
+    "Any Nix/GHC compile or cabal-install-317 rebuild",
+    "Writing oracle/expected/0001"
+  ],
+  "expected_commits": 0,
+  "report_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.agent-runs/0020-cabal-317-review/report.json"
+}

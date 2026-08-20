@@ -82,7 +82,7 @@ d088243c3b82927c8b09de95e65142de522b9bf964aed4e3fcc9a70049156630  goals/0013-pri
 63b2b7b20a596ba1370eacb77be83daea45bc06e20b406519565292bc4e7845e  goals/0017-conformance-qualification-and-tooling.md
 b6e067d5d09c69d19dd9f13e6ebfc8e141e00f727ffc467174a922adc8e0a696  goals/0018-performance-and-jit-optimization.md
 d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec  goals/0019-release-upstreaming-and-version-adapters.md
-abb98fe0fbf1e758a4ab051ddbec4342b6f03c5d5510889be7daa1c81b1f02ba  goals/0020-native-ghc-reproducible-oracle-provenance.md
+c9a11f3c6d9e2ca9ba8e700770ca255658ee6d2d0bf31c4eb70500be58c3b129  goals/0020-native-ghc-reproducible-oracle-provenance.md
 78a084d35a7e5490640caf20abf680efcef69b27894d927209eaa49d7a4c5b9e  goals/INDEX.md
 579a2d776b9b87f80a8fda94def83208d9fbd73728dc35b60859d8d0903a0854  goals/TEMPLATE.md
 c467a40b5a83c82ff5eb24315b3e770c49a7a07ae0d225e5fdd7559ee1deacf9  inputs/01-source-cross-review.md
@@ -160,6 +160,10 @@ da73a4296e60579ae269ae8abaa37c530eb06270ed9281f316348e98671fa8b8  oracle/0001/ev
 b230e23e0bafe4a5806699b26361028ce6fc3b9be77093994a8370ebd607f238  oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/nix-build.log
 1f01bf79416532652be4cb8b0d9038120b1e258798227dfc2d1ee9c79b99572a  oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/process-and-resources.json
 09ac7592c9c9e7bd6ba69619038bf2f4c37fbb8ad6ce4af5f4fca6a6d0221e1e  oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/runtime-closure.json
+d8982d5af67f65a4cb963ce7af1a250deca54caf95759f4b9b0e1086ef609669  oracle/0001/evidence/2026-08-20T134526Z-0020-cabal-317-review/README.md
+517b8d98c43348a18f7786260d68788862581d083467c0f75685c54b706c61a2  oracle/0001/evidence/2026-08-20T134526Z-0020-cabal-317-review/SHA256SUMS
+75d7fdd6f82ac2cf92a99f87e2d920cd8691836576ffce57da75f86c5e2d194e  oracle/0001/evidence/2026-08-20T134526Z-0020-cabal-317-review/report.json
+c9063a86f8beb1a2a19e247a4520511ca3fb5c94d0f194503623a70d132a2219  oracle/0001/evidence/2026-08-20T134526Z-0020-cabal-317-review/task.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
