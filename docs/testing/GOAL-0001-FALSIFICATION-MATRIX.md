@@ -73,6 +73,12 @@ This matrix is frozen before spike implementation. Exact native outputs and thre
 | JVM-005 | repeated builds/paths | identical output hashes | names/order include nondeterminism |
 | JVM-006 | malformed JSTG/live metadata | reject before emission | invalid class reaches JVM |
 
+## Storage micro-prototype
+
+| ID | Scenario | Required observation | Falsifies design when |
+|---|---|---|---|
+| STOR-001 | host-object vs handle/slab measurements | raw host-object vs handle/slab measurements recorded; no semantic waiver from speed | performance used as a semantic pass |
+
 ## Decision rule
 
 The governor issues one result per architectural joint:

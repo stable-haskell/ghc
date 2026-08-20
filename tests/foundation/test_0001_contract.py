@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = ROOT / "oracle/0001/contract.json"
 MATRIX = ROOT / "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md"
 PROFILE = ROOT / "profiles/initial-profile.json"
+SCHEMA = ROOT / "schemas/goal-0001-experiment.schema.json"
+ID_RE = re.compile(r"\b(HRP-\d+|DEAD-\d+|STACK-\d+|FFI-\d+|JVM-\d+|STOR-\d+)\b")
 
 
 class Goal0001ContractTests(unittest.TestCase):
@@ -22,12 +24,12 @@ class Goal0001ContractTests(unittest.TestCase):
         self.assertEqual(contract["jdk_profile"], profile["jdk_profile"])
         self.assertTrue(contract["frozen_before_implementation"])
 
-    def test_matrix_ids_are_frozen(self) -> None:
+    def test_matrix_ids_match_contract(self) -> None:
         contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
         ids = {c["id"] for c in contract["cases"]}
         text = MATRIX.read_text(encoding="utf-8")
-        matrix_ids = set(re.findall(r"\b(HRP-\d+|DEAD-\d+|STACK-\d+|FFI-\d+|JVM-\d+)\b", text))
-        self.assertTrue(matrix_ids.issubset(ids), matrix_ids - ids)
+        matrix_ids = set(ID_RE.findall(text))
+        self.assertEqual(matrix_ids, ids)
 
     def test_named_oracle_sources_exist(self) -> None:
         contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
@@ -54,6 +56,7 @@ class Goal0001ContractTests(unittest.TestCase):
             if case.get("oracle_program")
         ]
         self.assertIn("WeakKeyDeadCycle.hs", named)
+        self.assertIn("NodupOnce.hs", named)
         runner = (ROOT / "scripts/run_oracle_0001.py").read_text(encoding="utf-8")
         self.assertNotIn("records_strict", runner)
         self.assertNotIn("timing_dependent_programs", runner)
@@ -75,6 +78,67 @@ class Goal0001ContractTests(unittest.TestCase):
         capture = json.loads(evidence.read_text(encoding="utf-8"))
         ids = [c["id"] for c in capture["cases"]]
         self.assertIn("WeakKeyDeadCycle", ids)
+
+    def test_hrp002_source_observes_derefweak_not_finalizer(self) -> None:
+        src = (ROOT / "oracle/0001/src/WeakKeyDeadCycle.hs").read_text(encoding="utf-8")
+        self.assertIn("deRefWeak", src)
+        self.assertIn("mkWeak", src)
+        self.assertNotIn("writeIORef cleared True", src)
+        self.assertNotIn("newIORef False", src)
+
+    def test_stack006_source_throws_after_effect_and_retries(self) -> None:
+        src = (ROOT / "oracle/0001/src/NodupOnce.hs").read_text(encoding="utf-8")
+        self.assertIn("throwIO", src)
+        self.assertIn("evaluate", src)
+        self.assertIn("try", src)
+        self.assertIn("noDuplicate", src)
+
+    def test_stack006_observation_matches_matrix(self) -> None:
+        contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
+        case = next(c for c in contract["cases"] if c["id"] == "STACK-006")
+        self.assertIn("exception after effect but before update under noDuplicate", case["required_observation"])
+        self.assertIn("no duplicate effect on resume/retry", case["required_observation"])
+        matrix = MATRIX.read_text(encoding="utf-8")
+        self.assertIn("exception after effect but before update under noDuplicate", matrix)
+
+    def test_src_and_evidence_are_protected(self) -> None:
+        contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
+        protected = contract["protected_paths"]
+        self.assertIn("oracle/0001/src/", protected)
+        self.assertIn("oracle/0001/evidence/", protected)
+        ownership = (ROOT / "docs/roadmap/FILE-OWNERSHIP.md").read_text(encoding="utf-8")
+        self.assertIn("`oracle/0001/src/`", ownership)
+
+    def test_schema_forbids_silent_oracle_keys(self) -> None:
+        schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+        oracle = schema["properties"]["oracle"]
+        self.assertEqual(oracle.get("additionalProperties"), False)
+        self.assertEqual(oracle["properties"]["network"]["const"], "disabled")
+        thresholds = schema["properties"]["thresholds"]
+        self.assertEqual(thresholds.get("additionalProperties"), False)
+        contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
+        try:
+            import jsonschema  # type: ignore
+        except ImportError:
+            return
+        jsonschema.validate(instance=contract, schema=schema)
+
+    def test_adversarial_review_report_digest(self) -> None:
+        report = (
+            ROOT
+            / "oracle/0001/evidence/2026-08-20T104746Z-adversarial-review-99729b4/report.json"
+        )
+        self.assertTrue(report.is_file())
+        digest = __import__("hashlib").sha256(report.read_bytes()).hexdigest()
+        self.assertEqual(
+            digest,
+            "00a77e43ee4365db902441295938698a9931cd7bafb677aeb5e3488a52dd2541",
+        )
+
+    def test_runner_has_write_expected_preflight(self) -> None:
+        runner = (ROOT / "scripts/run_oracle_0001.py").read_text(encoding="utf-8")
+        self.assertIn("write_expected_preflight", runner)
+        self.assertIn("comparable(", runner)
 
 
 if __name__ == "__main__":

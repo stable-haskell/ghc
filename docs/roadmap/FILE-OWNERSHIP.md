@@ -14,7 +14,7 @@ The path inventory is in [`INTERFACE-MAP.md`](./INTERFACE-MAP.md). This file is 
 - `sources/manifest.json`, `profiles/initial-profile.json`
 - JSTG major/minor version declarations
 - RTS ABI version declarations
-- `oracle/expected/`, `oracle/protected/`, `oracle/0001/contract.json`, `oracle/0001/evidence/`, qualification thresholds and normalizers
+- `oracle/expected/`, `oracle/protected/`, `oracle/0001/contract.json`, `oracle/0001/src/`, `oracle/0001/evidence/`, qualification thresholds and normalizers
 - `docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md`, `docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md`
 - `state/goal-state.json`, `state/leases.json`
 - release/signing/publishing configuration

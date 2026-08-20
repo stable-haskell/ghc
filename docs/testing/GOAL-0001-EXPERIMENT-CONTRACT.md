@@ -71,10 +71,10 @@ expected files.
 Named programs at freeze:
 
 - `WeakKeyLive.hs` — HRP-001
-- `WeakKeyDeadCycle.hs` — HRP-002
+- `WeakKeyDeadCycle.hs` — HRP-002; native probe is `deRefWeak` inactivity after major GC, not finalizer completion
 - `WeakChain.hs` — HRP-003
-- `NodupOnce.hs` — STACK-006
-- `DeepRec.hs` — STACK-001 (native contrast; JVM spike must not host-overflow)
+- `NodupOnce.hs` — STACK-006; native probe is exception after the effect then retry
+- `DeepRec.hs` — STACK-001 (native contrast only; depth 200 is not the overflow falsifier)
 
 Cases with `oracle_program: null` are spike/reference-model cases. Native
 GHC programs may be added later in a dedicated oracle commit without changing

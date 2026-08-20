@@ -11,21 +11,76 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from agent_env import sanitize_env  # noqa: E402
+
 SRC = ROOT / "oracle/0001/src"
 EXPECTED = ROOT / "oracle/expected/0001/programs.json"
 DEFAULT_GHC = ROOT / ".cache/ghc-native/src/_build/dist/bin/ghc"
 CONTRACT = ROOT / "oracle/0001/contract.json"
 
 
-def run(argv: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(argv, cwd=str(ROOT), capture_output=True, text=True)
+class CaptureError(RuntimeError):
+    pass
 
 
-def smoke_one(ghc: Path, hs: Path, out_dir: Path) -> dict:
+def write_expected_preflight(
+    *, dirty: bool, expected_exists: bool, compile_failures: list[str]
+) -> None:
+    if dirty:
+        raise CaptureError("refusing --write-expected on a dirty tree")
+    if expected_exists:
+        raise CaptureError("refusing --write-expected: expected file already exists")
+    if compile_failures:
+        raise CaptureError(
+            "refusing --write-expected: compile failures " + ",".join(compile_failures)
+        )
+
+
+def git_is_dirty() -> bool:
+    proc = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise CaptureError("git status failed; refusing --write-expected")
+    return bool(proc.stdout.strip())
+
+
+def run(
+    argv: list[str], env: dict[str, str] | None, timeout: int
+) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(
+            argv,
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        stdout = exc.stdout if isinstance(exc.stdout, str) else ""
+        stderr = exc.stderr if isinstance(exc.stderr, str) else ""
+        return subprocess.CompletedProcess(argv, 124, stdout, stderr + "\ntimeout\n")
+
+
+def smoke_one(
+    ghc: Path,
+    hs: Path,
+    out_dir: Path,
+    flags: list[str],
+    env: dict[str, str],
+    timeout: int,
+) -> dict:
     name = hs.stem
     bin_path = out_dir / name
     compile = run(
-        [str(ghc), "-O0", "-outputdir", str(out_dir), "-o", str(bin_path), str(hs)]
+        [str(ghc), *flags, "-outputdir", str(out_dir), "-o", str(bin_path), str(hs)],
+        env,
+        timeout,
     )
     record = {
         "id": name,
@@ -37,7 +92,7 @@ def smoke_one(ghc: Path, hs: Path, out_dir: Path) -> dict:
     }
     if compile.returncode != 0:
         return record
-    exe = run([str(bin_path)])
+    exe = run([str(bin_path)], env, timeout)
     record["run_exit"] = exe.returncode
     record["stdout"] = exe.stdout
     return record
@@ -53,15 +108,44 @@ def normalize(record: dict) -> dict:
     }
 
 
+def comparable(payload: dict) -> dict:
+    return {
+        "profile_id": payload.get("profile_id"),
+        "ghc_rev": payload.get("ghc_rev"),
+        "compiler_version": payload.get("compiler_version"),
+        "flags": payload.get("flags"),
+        "cases": payload.get("cases"),
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--ghc", type=Path, default=Path(os.environ.get("GHC_ORACLE", str(DEFAULT_GHC))))
     parser.add_argument("--write-expected", action="store_true")
     args = parser.parse_args()
+    contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
+    timeout = int(contract["thresholds"]["spike_no_output_seconds"])
+    flags = list(contract["oracle"]["flags"])
+    env = sanitize_env()
+
+    if args.write_expected:
+        try:
+            write_expected_preflight(
+                dirty=git_is_dirty(),
+                expected_exists=EXPECTED.is_file(),
+                compile_failures=[],
+            )
+        except CaptureError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+
     if not args.ghc.is_file():
         print(f"native oracle GHC not found: {args.ghc}", file=sys.stderr)
         return 2
-    contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
+    if contract.get("oracle", {}).get("network") != "disabled":
+        print("oracle network policy must be disabled", file=sys.stderr)
+        return 2
+
     out_dir = ROOT / ".cache/oracle-0001"
     out_dir.mkdir(parents=True, exist_ok=True)
     sources = sorted(SRC.glob("*.hs"))
@@ -78,33 +162,45 @@ def main() -> int:
     if extra:
         print(f"sources not named in contract: {extra}", file=sys.stderr)
         return 2
-    records = [smoke_one(args.ghc, SRC / name, out_dir) for name in named]
-    version = run([str(args.ghc), "--version"]).stdout.strip()
+    records = [
+        smoke_one(args.ghc, SRC / name, out_dir, flags, env, timeout) for name in named
+    ]
+    version = run([str(args.ghc), "--version"], env, timeout).stdout.strip()
     payload = {
         "profile_id": contract["profile_id"],
         "ghc_rev": contract["ghc_rev"],
         "compiler_version": version,
-        "flags": contract["oracle"]["flags"],
+        "flags": flags,
         "cases": [normalize(r) for r in records],
     }
     if args.write_expected:
+        failed = [r["id"] for r in records if r["compile_exit"] != 0]
+        try:
+            write_expected_preflight(
+                dirty=False,
+                expected_exists=EXPECTED.is_file(),
+                compile_failures=failed,
+            )
+        except CaptureError as exc:
+            print(str(exc), file=sys.stderr)
+            for r in records:
+                if r["compile_exit"] != 0:
+                    print(r["compile_stderr"], file=sys.stderr)
+            return 2
         EXPECTED.parent.mkdir(parents=True, exist_ok=True)
         EXPECTED.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         print(f"wrote {EXPECTED}")
-        failed = [r for r in records if r["compile_exit"] != 0]
-        if failed:
-            print("compile failures:", [r["id"] for r in failed], file=sys.stderr)
-            for r in failed:
-                print(r["compile_stderr"], file=sys.stderr)
-            return 1
         return 0
     if not EXPECTED.is_file():
         print(f"missing {EXPECTED}", file=sys.stderr)
         return 2
     expected = json.loads(EXPECTED.read_text(encoding="utf-8"))
-    if payload["cases"] != expected.get("cases"):
+    if comparable(payload) != comparable(expected):
         print("oracle 0001 mismatch", file=sys.stderr)
-        print(json.dumps({"expected": expected.get("cases"), "got": payload["cases"]}, indent=2), file=sys.stderr)
+        print(
+            json.dumps({"expected": comparable(expected), "got": comparable(payload)}, indent=2),
+            file=sys.stderr,
+        )
         return 1
     print(f"oracle 0001 passed ({len(payload['cases'])} programs)")
     return 0

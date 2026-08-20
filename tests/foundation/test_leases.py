@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from agent_leases import (  # noqa: E402
+    PROTECTED_PREFIXES,
     LeaseError,
     acquire,
     allow_sets_overlap,
@@ -67,6 +68,34 @@ class LeaseTests(unittest.TestCase):
                 "2099-01-01T00:00:00+00:00",
                 path=path,
             )
+
+    def test_oracle_0001_src_and_evidence_are_protected(self) -> None:
+        prefixes = list(PROTECTED_PREFIXES)
+        self.assertTrue(
+            path_in_prefixes("oracle/0001/src/WeakKeyDeadCycle.hs", prefixes)
+        )
+        self.assertTrue(
+            path_in_prefixes(
+                "oracle/0001/evidence/2026-08-20T101122Z-pre-freeze-contaminated-run/programs.json",
+                prefixes,
+            )
+        )
+
+    def test_allowing_oracle_src_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "leases.json"
+            path.write_text(json.dumps({"schema_version": 1, "leases": []}), encoding="utf-8")
+            with self.assertRaises(LeaseError):
+                acquire(
+                    "run-src",
+                    "0001",
+                    "agent/grok/0001-src",
+                    "/tmp/src",
+                    ["oracle/0001/src/"],
+                    ["goals/"],
+                    "2099-01-01T00:00:00+00:00",
+                    path=path,
+                )
 
 
 if __name__ == "__main__":

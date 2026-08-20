@@ -106,6 +106,8 @@ PROTECTED_PREFIXES = (
     "oracle/expected/",
     "oracle/protected/",
     "oracle/0001/contract.json",
+    "oracle/0001/src/",
+    "oracle/0001/evidence/",
     "docs/testing/GOAL-0001-FALSIFICATION-MATRIX.md",
     "docs/testing/GOAL-0001-EXPERIMENT-CONTRACT.md",
     "state/goal-state.json",
@@ -127,6 +129,12 @@ def acquire(
 ) -> dict[str, Any]:
     path = path or leases_path()
     allow_n = [normalize_path(p) for p in allow_paths]
+    for raw in allow_paths:
+        if path_in_prefixes(raw, list(PROTECTED_PREFIXES)):
+            raise LeaseError(f"allow path {raw!r} is protected")
+        for prot in PROTECTED_PREFIXES:
+            if paths_overlap(raw, prot):
+                raise LeaseError(f"allow path {raw!r} overlaps protected {prot!r}")
     deny_n = [normalize_path(p) for p in list(deny_paths) + list(PROTECTED_PREFIXES)]
     rec = {
         "run_id": run_id,

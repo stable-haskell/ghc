@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PYTHON ?= python3
 
-.PHONY: help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests develop agent-status native-ghc oracle-smoke
+.PHONY: help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests develop agent-status native-ghc oracle-smoke oracle-0001
 
 help: ## Show documented targets
 	@awk 'BEGIN {FS = ":.*## "; printf "GHC-JVM handoff targets:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -32,6 +32,9 @@ native-ghc: ## Bootstrap pinned Stable Haskell GHC (long; one heavy job)
 
 oracle-smoke: ## Compile and run the native GHC oracle smoke corpus
 	@$(PYTHON) scripts/run_oracle_smoke.py
+
+oracle-0001: ## Compile Goal 0001 native oracle programs (fails closed if expected is absent)
+	@$(PYTHON) scripts/run_oracle_0001.py
 
 doctor: ## Report required host commands for bootstrapping
 	@$(PYTHON) scripts/doctor.py

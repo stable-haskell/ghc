@@ -16,7 +16,8 @@
     "oracle",
     "decision_rule",
     "joints",
-    "cases"
+    "cases",
+    "protected_paths"
   ],
   "properties": {
     "schema_version": { "const": 1 },
@@ -39,8 +40,58 @@
         "storage_microbench": { "type": "integer" }
       }
     },
-    "thresholds": { "type": "object" },
-    "oracle": { "type": "object" },
+    "thresholds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hrp_max_fixed_point_rounds",
+        "hrp_max_chain_length",
+        "hrp_max_objects",
+        "hrp_random_graph_count",
+        "direct_call_fuel",
+        "java_accelerator_max_frames",
+        "haskell_logical_stack_limit",
+        "classfile_method_code_max",
+        "classfile_constant_pool_max",
+        "split_block_code_max",
+        "storage_iterations",
+        "storage_wall_seconds_max",
+        "spike_wall_seconds",
+        "spike_no_output_seconds",
+        "spike_max_processes",
+        "spike_max_log_bytes"
+      ],
+      "properties": {
+        "hrp_max_fixed_point_rounds": { "type": "integer" },
+        "hrp_max_chain_length": { "type": "integer" },
+        "hrp_max_objects": { "type": "integer" },
+        "hrp_random_graph_count": { "type": "integer" },
+        "direct_call_fuel": { "type": "integer" },
+        "java_accelerator_max_frames": { "type": "integer" },
+        "haskell_logical_stack_limit": { "type": "integer" },
+        "classfile_method_code_max": { "type": "integer" },
+        "classfile_constant_pool_max": { "type": "integer" },
+        "split_block_code_max": { "type": "integer" },
+        "storage_iterations": { "type": "integer" },
+        "storage_wall_seconds_max": { "type": "integer" },
+        "spike_wall_seconds": { "type": "integer" },
+        "spike_no_output_seconds": { "type": "integer" },
+        "spike_max_processes": { "type": "integer" },
+        "spike_max_log_bytes": { "type": "integer" }
+      }
+    },
+    "oracle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["compiler", "flags", "source_dir", "expected_dir", "network"],
+      "properties": {
+        "compiler": { "type": "string" },
+        "flags": { "type": "array", "items": { "type": "string" } },
+        "source_dir": { "type": "string" },
+        "expected_dir": { "type": "string" },
+        "network": { "const": "disabled" }
+      }
+    },
     "decision_rule": {
       "type": "array",
       "items": {
@@ -76,6 +127,7 @@
     },
     "protected_paths": {
       "type": "array",
+      "minItems": 1,
       "items": { "type": "string" }
     },
     "notes": { "type": "string" }

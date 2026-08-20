@@ -162,7 +162,7 @@ Commit with `Moritz Angermann <moritz@zw3rk.com>` and no LLM/tool attribution. D
 - **Commits:** pending
 - **Interfaces and protected paths reconciled:** pending
 - **Delegated runs, branches, budgets, and integration verdicts:** pending
-- **Independent reviewer and findings:** pending
+- **Independent reviewer and findings:** read-only run `0001-adv-review-99729b4` of `99729b4`; report SHA-256 `00a77e43ee4365db902441295938698a9931cd7bafb677aeb5e3488a52dd2541`. HIGH F1–F4 accepted and repaired in the freeze revision that follows that evidence commit (`deRefWeak` HRP-002 probe, exception-retry STACK-006 probe, `--write-expected` gate, protected `oracle/0001/src/` and `oracle/0001/evidence/`). Goal remains unactivated.
 - **Exact commands and results:** pending
 - **Positive/negative/regression/differential/stress tests:** pending
 - **Oracle/profile/source/artifact hashes:** pending

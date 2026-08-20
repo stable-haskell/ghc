@@ -31,6 +31,15 @@ class ManifestContractTests(unittest.TestCase):
         self.assertEqual(ghc["rev"], "2c2ebfa8a18a017f023d3681efc98e6731281abd")
         self.assertTrue(ghc["immutable"])
 
+    def test_skip_dir_names_use_relative_parts(self) -> None:
+        names = {".worktrees", ".cache"}
+        root = Path("/tmp/.worktrees/review")
+        tracked = root / "README.md"
+        skipped = root / ".cache" / "x"
+        self.assertFalse(any(part in names for part in tracked.relative_to(root).parts))
+        self.assertTrue(any(part in names for part in skipped.relative_to(root).parts))
+        self.assertTrue(any(part in names for part in tracked.parts))
+
     def test_flake_lock_gitlab_owner_fails(self) -> None:
         lock = json.loads((ROOT / "flake.lock").read_text(encoding="utf-8"))
         lock["nodes"]["ghc-src"]["locked"]["owner"] = "ghc"

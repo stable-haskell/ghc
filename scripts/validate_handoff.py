@@ -26,7 +26,8 @@ def iter_repo_files():
     for path in ROOT.rglob("*"):
         if not path.is_file():
             continue
-        if any(part in SKIP_DIR_NAMES for part in path.parts):
+        rel_parts = path.relative_to(ROOT).parts
+        if any(part in SKIP_DIR_NAMES for part in rel_parts):
             continue
         yield path
 
