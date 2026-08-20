@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "canonical_branch": "master",
-  "active_goal": null,
+  "active_goal": "0000",
   "goals": [
     {
       "id": "0000",
       "slug": "repository-foundation-and-pins",
       "title": "Establish the Reproducible Repository, Source Pins, and Agent Governor",
-      "status": "ready",
+      "status": "active",
       "depends_on": [],
       "goal_file": "goals/0000-repository-foundation-and-pins.md",
       "prompt_file": "goal-prompts/0000-repository-foundation-and-pins.goal",

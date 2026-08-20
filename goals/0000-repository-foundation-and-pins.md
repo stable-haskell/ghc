@@ -1,6 +1,6 @@
 # Goal 0000 — Establish the Reproducible Repository, Source Pins, and Agent Governor
 
-- **Status:** ready
+- **Status:** active
 - **Mode:** foundation implementation
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
 - **Target branch:** master
