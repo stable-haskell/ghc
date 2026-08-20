@@ -516,8 +516,8 @@
     },
     {
       "path": "scripts/build_native_ghc.sh",
-      "bytes": 3210,
-      "sha256": "78bd7c9aa9e09b41241fa877001d16d9c08c551896bb7af22c3b2520c77982a6"
+      "bytes": 3507,
+      "sha256": "1112499dab0452ef22eb2234c782bcf39dc278ecdf3649b4098eb2bff28f5538"
     },
     {
       "path": "scripts/doctor.py",

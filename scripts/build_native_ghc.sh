@@ -35,8 +35,19 @@ if [[ ! -d "$SRC/compiler" ]]; then
   chmod -R u+w "$SRC"
 fi
 # Freeze the floating Cabal SRP branch to the Goal 0000 pin.
-find "$SRC" -name 'cabal.project*' -print0 | xargs -0 \
-  sed -i.bak -e "s/tag: stable-haskell\\/master/tag: ${CABAL_SRP_REV}/g"
+# Only the GHC tree's project files; do not walk Cabal's own test fixtures.
+for proj in \
+  "$SRC"/cabal.project.stage0 \
+  "$SRC"/cabal.project.stage1 \
+  "$SRC"/cabal.project.stage2.common \
+  "$SRC"/cabal.project.stage2.static \
+  "$SRC"/cabal.project.stage2.dynamic \
+  "$SRC"/cabal.project.stage3
+do
+  if [[ -f "$proj" ]]; then
+    sed -i.bak -e "s/tag: stable-haskell\\/master/tag: ${CABAL_SRP_REV}/g" "$proj"
+  fi
+done
 
 {
   echo "=== native GHC bootstrap $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
