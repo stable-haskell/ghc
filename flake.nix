@@ -54,7 +54,7 @@
           jdk = pkgs.temurin-bin-25;
           bootstrap-ghc = pkgs.haskell.compiler.ghc984;
           native-ghc = pkgs.callPackage ./nix/native-ghc.nix {
-            inherit ghc-src cabal-src hsc2hs-src hackage-security-src hpc-bin-src;
+            inherit ghc-src cabal-src hsc2hs-src hackage-security-src hpc-bin-src cabalInstall317;
             bootstrapGhc = pkgs.haskell.compiler.ghc984;
           };
           cabal-install-317 = cabalInstall317;

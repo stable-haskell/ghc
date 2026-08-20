@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 241,
+  "file_count": 242,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 3465,
-      "sha256": "1de048affa0f696f795f8be7dfb3cfd3d190a361ab69cbea74202d2c20298f25"
+      "bytes": 3645,
+      "sha256": "d36f0f5c46b20eee5f03cf8d70c440a4804c30f3d054d49bfe12ede86b6af043"
     },
     {
       "path": "README.md",
@@ -186,8 +186,8 @@
     },
     {
       "path": "flake.nix",
-      "bytes": 2945,
-      "sha256": "b782283e1439dd5f351d5e3a26b0fd154de522596aeca6b85a5cc5249c5d5774"
+      "bytes": 2961,
+      "sha256": "0a738c7722317a44ecb35e602046f90a87f51cbae4f1cc3faa74b24916bc20a5"
     },
     {
       "path": "goal-prompts/0000-repository-foundation-and-pins.goal",
@@ -426,8 +426,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12089,
-      "sha256": "c9a11f3c6d9e2ca9ba8e700770ca255658ee6d2d0bf31c4eb70500be58c3b129"
+      "bytes": 11771,
+      "sha256": "6a397d1bc451f9bdefbeb95d7d2b8f03ef12e58679c4ddee44382df6c0a6c9fa"
     },
     {
       "path": "goals/INDEX.md",
@@ -471,8 +471,8 @@
     },
     {
       "path": "nix/native-ghc.nix",
-      "bytes": 2707,
-      "sha256": "f3380ee029288dec6d504c4a5658841901694d3363307bce2cfa70dd0366b82c"
+      "bytes": 3436,
+      "sha256": "4c2c57a086d0a43d667592aeef5073a23b0cc921cc5582700bd27d7faf04e315"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -1203,6 +1203,11 @@
       "path": "tests/provenance/test_native_ghc_provenance.py",
       "bytes": 3116,
       "sha256": "abb27ac01b33ea0bc180b2979df55d9095f572c7f9f7a2f1101dfbc8122140e0"
+    },
+    {
+      "path": "tests/provenance/test_native_ghc_recipe.py",
+      "bytes": 5785,
+      "sha256": "b9be3fa293383893bf98ecaf2f1cd7a906c1a45ccdca4582b2b1a857e5010729"
     },
     {
       "path": "tests/provenance/test_patch_cabal_projects.py",

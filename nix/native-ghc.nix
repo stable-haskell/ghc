@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # CI cache-hit path: make QUIET=1 DYNAMIC=0 USE_SYSTEM_CABAL=1, flake-locked
 # SRPs, no stage0 cabal-install bootstrap, no floating IOG devx action.
+# Makefile CABAL is flake cabal-install-317 (cabal-src 01d053ac / 3.17.0.1).
+# Do not hardcode Nix store paths. Do not patch the GHC Makefile.
 {
   lib,
   stdenv,
@@ -11,7 +13,7 @@
   hackage-security-src,
   hpc-bin-src,
   bootstrapGhc,
-  cabal-install,
+  cabalInstall317,
   autoconf,
   automake,
   libtool,
@@ -44,7 +46,7 @@ stdenv.mkDerivation {
 
   nativeBuildInputs = [
     bootstrapGhc
-    cabal-install
+    cabalInstall317
     autoconf
     automake
     libtool
@@ -75,10 +77,10 @@ stdenv.mkDerivation {
     export HOME="$TMPDIR"
     export CABAL_DIR="$TMPDIR/cabal-home"
     mkdir -p "$CABAL_DIR" _build/cabal/bin _build/packages/hackage.haskell.org
-    # CI cache-hit equivalent: system cabal at the Makefile CABAL path.
+    # CI cache-hit equivalent: cabal-install 3.17.0.1 at the Makefile CABAL path.
     cat > _build/cabal/bin/cabal <<EOF
     #!/bin/sh
-    exec ${cabal-install}/bin/cabal --offline "\$@"
+    exec ${cabalInstall317}/bin/cabal --offline "\$@"
     EOF
     chmod +x _build/cabal/bin/cabal
     # Satisfy Makefile 'hackage' order-only prereq without cabal update.
@@ -97,14 +99,29 @@ stdenv.mkDerivation {
 
   installPhase = ''
     runHook preInstall
-    mkdir -p $out/bin
+    mkdir -p $out/bin $out/share/native-ghc
     cp -a _build/dist/bin/ghc $out/bin/ghc
     if [ -e _build/dist/lib ]; then
       mkdir -p $out/lib
       cp -a _build/dist/lib/. $out/lib/
     fi
+    cp ${cabalInstall317}/share/cabal-install-317/source.json $out/share/native-ghc/cabal-input.json
+    cat > $out/share/native-ghc/source.json <<EOF
+    {
+      "ghc_src_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "ghc_src_nar_hash": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+      "cabal_tool": "cabal-install-317",
+      "cabal_src_rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+      "cabal_version": "3.17.0.1",
+      "network": "disabled"
+    }
+    EOF
     runHook postInstall
   '';
+
+  passthru = {
+    cabalInstall317 = cabalInstall317;
+  };
 
   meta = {
     description = "Pinned Stable Haskell GHC 9.14 native oracle (CI cache-hit make path)";
