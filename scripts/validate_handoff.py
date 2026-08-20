@@ -121,9 +121,22 @@ manifest_path = ROOT / "MANIFEST.json"
 if manifest_path.exists():
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     entries = {x["path"]: x for x in manifest.get("files", [])}
+    skip_dirs = {
+        ".git",
+        ".worktrees",
+        ".agent-runs",
+        ".direnv",
+        ".cache",
+        ".idea",
+        ".vscode",
+        "__pycache__",
+        "agent-scratch",
+    }
     actual_paths = []
     for path in sorted(ROOT.rglob("*")):
-        if not path.is_file() or ".git" in path.parts:
+        if not path.is_file():
+            continue
+        if any(part in skip_dirs for part in path.parts):
             continue
         rel = path.relative_to(ROOT).as_posix()
         if rel in {"MANIFEST.json", "SHA256SUMS"} or rel.endswith(".zip"):

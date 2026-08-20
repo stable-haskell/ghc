@@ -24,6 +24,9 @@ ready: check review-status resources ## Verify the scaffold is ready for the nex
 develop: ## Enter the pinned Nix development shell
 	nix develop
 
+agent-status: ## Show active leases and agent run directories
+	@$(PYTHON) scripts/run_agent.py status
+
 doctor: ## Report required host commands for bootstrapping
 	@$(PYTHON) scripts/doctor.py
 

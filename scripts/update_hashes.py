@@ -7,6 +7,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EXCLUDE = {"SHA256SUMS", "MANIFEST.json"}
+SKIP_DIR_NAMES = {
+    ".git",
+    ".worktrees",
+    ".agent-runs",
+    ".direnv",
+    ".cache",
+    ".idea",
+    ".vscode",
+    "__pycache__",
+    "agent-scratch",
+}
 
 
 def sha256(path: Path) -> str:
@@ -18,7 +29,9 @@ def sha256(path: Path) -> str:
 
 files = []
 for path in sorted(ROOT.rglob("*")):
-    if not path.is_file() or ".git" in path.parts:
+    if not path.is_file():
+        continue
+    if any(part in SKIP_DIR_NAMES for part in path.parts):
         continue
     rel = path.relative_to(ROOT).as_posix()
     if rel in EXCLUDE or rel.endswith(".zip"):

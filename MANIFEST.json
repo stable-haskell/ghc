@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 104,
+  "file_count": 116,
   "files": [
     {
       "path": ".envrc",
@@ -11,8 +11,8 @@
     },
     {
       "path": ".gitignore",
-      "bytes": 210,
-      "sha256": "9dd6b691b1a1fbb15c603d4e4804ef8ec344d3dc55362723727966025e0dfdfa"
+      "bytes": 243,
+      "sha256": "4d5e8b0dc84752b8daedad8881781935902aec773b28ae86be15356613cff24a"
     },
     {
       "path": "AGENTS.md",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 1791,
-      "sha256": "694b734a077c630c34a7dd32dd274bef7d3cea91454b5578a90f62d85e8472ca"
+      "bytes": 1894,
+      "sha256": "c179c4cb248aded79d1cd44933bbd7eec285419136c1a155de11c1cbfa958713"
     },
     {
       "path": "README.md",
@@ -470,6 +470,21 @@
       "sha256": "e042d19850d996c53d4621f7d383b739ed80ff635c3766412dacddeb53080675"
     },
     {
+      "path": "scripts/agent_env.py",
+      "bytes": 2123,
+      "sha256": "90b53188a623bf79de0f258e98ca155131e24ce0da5afe5c3d2fb484d4b4faf3"
+    },
+    {
+      "path": "scripts/agent_leases.py",
+      "bytes": 3593,
+      "sha256": "91f458f4c1feed648e237d72cd78fc7eccfafc534c8163a7cbf4d5caf703bf8e"
+    },
+    {
+      "path": "scripts/agent_supervisor.py",
+      "bytes": 3979,
+      "sha256": "a31202485e19807c336c8aec336a36c4a32c14ef51c3059d994d7afec6d7a321"
+    },
+    {
       "path": "scripts/doctor.py",
       "bytes": 592,
       "sha256": "51c2251eccd5dd408a6d2ceea821723aa0817641ecd2a0f82385112e02dfd271"
@@ -490,14 +505,19 @@
       "sha256": "cabe7022d346bb93053c8fdec061746559ff6190b3e5a7087cdebac8d1b44630"
     },
     {
+      "path": "scripts/run_agent.py",
+      "bytes": 10747,
+      "sha256": "b88020465fc9328553b3352c6df60f84c25bb864bae11ef01b48812b5770831a"
+    },
+    {
       "path": "scripts/update_hashes.py",
-      "bytes": 1116,
-      "sha256": "54cb8398499299b31234546131e903dcba7293c16eccc7acd59b8fa316589a8b"
+      "bytes": 1335,
+      "sha256": "ac18b04f320edf42016ed745f5eb76ba9ac444990cbb5f7f256f3028f6f495f0"
     },
     {
       "path": "scripts/validate_handoff.py",
-      "bytes": 6189,
-      "sha256": "774824c9014b79c61d440670e7113a8ee28c1c88fa321bef21941a7e7602b145"
+      "bytes": 6450,
+      "sha256": "9dc03d0dcb1d249b5ff732cacee0638c4ac374315ad03a6a2f8f2be3cf5e19f3"
     },
     {
       "path": "scripts/verify_sources.py",
@@ -520,9 +540,49 @@
       "sha256": "6161eaa6903b218752661343bb76713b72ad1f16462243cc1782815da572fcba"
     },
     {
+      "path": "tests/foundation/fakes/denylist.py",
+      "bytes": 201,
+      "sha256": "136e14140bad6f04a638c7c23bb16688760929af8cdb96052171f10df89b6425"
+    },
+    {
+      "path": "tests/foundation/fakes/env_probe.py",
+      "bytes": 603,
+      "sha256": "08799b2d57db585a11fc56b2938e97dcea96bf23e80e4fd273567b62a596486f"
+    },
+    {
+      "path": "tests/foundation/fakes/malformed.py",
+      "bytes": 180,
+      "sha256": "0cfb2334bfff394416a98835a0ef4b853bfd94715b97118e126288870b708352"
+    },
+    {
+      "path": "tests/foundation/fakes/success.py",
+      "bytes": 1516,
+      "sha256": "1bbcef8e738773efd4f23473c758e8faed75640a624d549c21dceac8d8806766"
+    },
+    {
+      "path": "tests/foundation/test_env.py",
+      "bytes": 1419,
+      "sha256": "658c6ceed1e08322f1187b1c5f88eeb3325941c6cb811c01aeccffef1476a98c"
+    },
+    {
+      "path": "tests/foundation/test_leases.py",
+      "bytes": 2217,
+      "sha256": "8dfa766145c031f238faea75ede4f9cdad55497a994c580c58a5e743c7baf81e"
+    },
+    {
       "path": "tests/foundation/test_manifest.py",
       "bytes": 5339,
       "sha256": "299a01430359d547cae4aee9c0bc82b99927e7b6f87838e453c8d0e95373754e"
+    },
+    {
+      "path": "tests/foundation/test_runner.py",
+      "bytes": 5879,
+      "sha256": "8ac1e6241c2546b150614d52dfbd6dffad2f4ca00b48068d7481bf9c29f19669"
+    },
+    {
+      "path": "tests/foundation/test_supervisor.py",
+      "bytes": 3981,
+      "sha256": "f64da1f7cb60ff8ec99e880610ef6e9aca5e0cad204ede9fde50b56bbf7844a6"
     }
   ]
 }

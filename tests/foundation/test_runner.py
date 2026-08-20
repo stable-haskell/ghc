@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+RUNNER = ROOT / "scripts/run_agent.py"
+FAKES = ROOT / "tests/foundation/fakes"
+
+
+def git_head() -> str:
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+
+
+def task_doc(run_id: str, worktree: str, branch: str, allow: list[str]) -> dict:
+    return {
+        "schema_version": 1,
+        "run_id": run_id,
+        "goal_id": "0000",
+        "role": "bounded-implementer",
+        "base_commit": git_head(),
+        "branch": branch,
+        "worktree": worktree,
+        "objective": "exercise the supervised agent runner with a fake agent",
+        "required_reading": ["AGENTS.md"],
+        "allow_paths": allow,
+        "deny_paths": ["goals/", "docs/adr/", "oracle/expected/"],
+        "immutable_interfaces": ["AGENTS.md"],
+        "non_goals": ["do not implement the compiler"],
+        "acceptance_criteria": ["scope is enforced"],
+        "required_tests": ["tests/foundation/test_runner.py"],
+        "resource_budget": {
+            "wall_seconds": 60,
+            "no_output_seconds": 60,
+            "max_processes": 8,
+            "max_log_bytes": 1048576,
+            "max_worktree_bytes": 1048576,
+            "retry_count": 1,
+        },
+        "network_policy": "disabled",
+        "stop_conditions": ["scope violation"],
+        "report_path": "report.json",
+    }
+
+
+class RunnerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.leases = Path(self.tmp.name) / "leases.json"
+        self.leases.write_text(json.dumps({"schema_version": 1, "leases": []}), encoding="utf-8")
+        self.env = os.environ.copy()
+        self.env["GHC_JVM_LEASES"] = str(self.leases)
+        self.env["GHC_JVM_AGENT_CLEANUP"] = "1"
+        self.env["GITHUB_TOKEN"] = "should-not-leak"
+        self.env["OPENAI_API_KEY"] = "should-not-leak"
+        self.run_ids: list[str] = []
+
+    def tearDown(self) -> None:
+        for rid in self.run_ids:
+            subprocess.run(["git", "branch", "-D", f"agent/grok/{rid}"], cwd=ROOT, check=False, capture_output=True)
+            subprocess.run(["git", "worktree", "prune"], cwd=ROOT, check=False, capture_output=True)
+        self.tmp.cleanup()
+
+    def _run(self, task: dict, fake: str) -> subprocess.CompletedProcess:
+        run_id = task["run_id"]
+        self.run_ids.append(run_id)
+        task_path = Path(self.tmp.name) / f"{run_id}.json"
+        task_path.write_text(json.dumps(task), encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, str(RUNNER), "run", "--task", str(task_path), sys.executable, str(FAKES / fake)],
+            cwd=ROOT,
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_success_fake_agent(self) -> None:
+        rid = "t-" + uuid.uuid4().hex[:10]
+        task = task_doc(rid, f".worktrees/{rid}", f"agent/grok/{rid}", ["tests/foundation/agent-scratch/"])
+        proc = self._run(task, "success.py")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        report = json.loads((ROOT / ".agent-runs" / rid / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "completed")
+
+    def test_denylist_edit_is_invalid_scope(self) -> None:
+        rid = "t-" + uuid.uuid4().hex[:10]
+        task = task_doc(rid, f".worktrees/{rid}", f"agent/grok/{rid}", ["tests/foundation/agent-scratch/"])
+        proc = self._run(task, "denylist.py")
+        self.assertNotEqual(proc.returncode, 0)
+        report = json.loads((ROOT / ".agent-runs" / rid / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "invalid-scope")
+        self.assertFalse(report["scope_check"]["denylist_untouched"])
+
+    def test_credentials_unavailable_in_child(self) -> None:
+        rid = "t-" + uuid.uuid4().hex[:10]
+        task = task_doc(rid, f".worktrees/{rid}", f"agent/grok/{rid}", ["tests/foundation/agent-scratch/"])
+        proc = self._run(task, "env_probe.py")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        probe = json.loads((ROOT / ".agent-runs" / rid / "env.json").read_text(encoding="utf-8"))
+        self.assertFalse(probe["GITHUB_TOKEN"])
+        self.assertFalse(probe["OPENAI_API_KEY"])
+        self.assertFalse(probe["SSH_AUTH_SOCK"])
+
+    def test_malformed_report_fails(self) -> None:
+        rid = "t-" + uuid.uuid4().hex[:10]
+        task = task_doc(rid, f".worktrees/{rid}", f"agent/grok/{rid}", ["tests/foundation/agent-scratch/"])
+        proc = self._run(task, "malformed.py")
+        self.assertNotEqual(proc.returncode, 0)
+        report = json.loads((ROOT / ".agent-runs" / rid / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "failed")
+        self.assertIn("malformed", report["summary"])
+
+    def test_overlapping_lease_rejected(self) -> None:
+        rid1 = "t-" + uuid.uuid4().hex[:10]
+        rid2 = "t-" + uuid.uuid4().hex[:10]
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from agent_leases import acquire  # noqa: WPS433
+
+        acquire(
+            rid1,
+            "0000",
+            f"agent/grok/{rid1}",
+            f".worktrees/{rid1}",
+            ["tests/foundation/agent-scratch/"],
+            ["goals/"],
+            "2099-01-01T00:00:00+00:00",
+            path=self.leases,
+        )
+        task = task_doc(rid2, f".worktrees/{rid2}", f"agent/grok/{rid2}", ["tests/foundation/agent-scratch/"])
+        proc = self._run(task, "success.py")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("lease rejected", proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
