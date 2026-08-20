@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "output": "/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14",
+  "output_nix_store_query_hash": "sha256:0g50yx0xhr4idm95qdd4zjx2gjsh5yhvkwq6xqy2m870a197dyqm",
+  "fingerprint_sha256": "47dd173153f35f6c1191bdb60ac08699ce28043745584f27f89a012c4002c99d",
+  "fingerprint_method": "sha256 of sorted 'hash  path\\n' lines from nix-store --query --requisites of the output",
+  "requisite_count": 2,
+  "requisites": [
+    {
+      "nix_store_query_hash": "sha256:0g50yx0xhr4idm95qdd4zjx2gjsh5yhvkwq6xqy2m870a197dyqm",
+      "path": "/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14"
+    },
+    {
+      "nix_store_query_hash": "sha256:1lgq2cycqn1ww6i2qrhxyj4wyrlppvz9s17yy00l0i06n48dbfzw",
+      "path": "/nix/store/x66vl94b37qshkwsbcwsa6izzl36467a-libiconv-115.100.1"
+    }
+  ]
+}

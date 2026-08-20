@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "goal_id": "0020",
+  "ghc_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "ghc_nar_hash": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+  "nix_derivation": "/nix/store/zj7chm3v062qinhl3k6zm4arvff4a6l5-ghc-jvm-native-oracle-9.14.drv",
+  "nix_output_path": "/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14",
+  "nix_output_hash": "sha256:0g50yx0xhr4idm95qdd4zjx2gjsh5yhvkwq6xqy2m870a197dyqm",
+  "binary_path": "/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "binary_sha256": "7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af",
+  "network": "disabled",
+  "build_offline": true,
+  "project_git_commit_id": "GIT_COMMIT_ID",
+  "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
+  "inputs": [
+    {
+      "id": "ghc-src",
+      "kind": "git",
+      "identity": "2c2ebfa8a18a017f023d3681efc98e6731281abd"
+    },
+    {
+      "id": "ghc-src-nar",
+      "kind": "nar",
+      "identity": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI="
+    },
+    {
+      "id": "ghc-src-store",
+      "kind": "nix-store",
+      "identity": "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source sha256:0lklbn9qs3brdfwzrw6byxslr288spxw0rvgryf26ppklyhzkhz4"
+    },
+    {
+      "id": "cabal-src",
+      "kind": "git",
+      "identity": "01d053ac98e93b24f2f93234f0dbf185c63f1a88"
+    },
+    {
+      "id": "cabal-src-nar",
+      "kind": "nar",
+      "identity": "sha256-7Xz2Cfwn/VPacFSK/blFela2lbfo+QN7luR51l6RLL0="
+    },
+    {
+      "id": "cabal-install-317",
+      "kind": "nix-store",
+      "identity": "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1 sha256:03k8ba38qwj9d4bk4mgpjjpk3l9hy8j6w8whsyk2v5djwm8bj5sa"
+    },
+    {
+      "id": "ghc-hackage-offline-tarballs",
+      "kind": "nix-store",
+      "identity": "/nix/store/bfdrsqv8hr1h8z4anjri58jsl0bmh1l6-ghc-hackage-offline-tarballs sha256:17qnwfyif5c260clbnpayjcr5p093bz9y8apaf98xskk5l7hbgdq"
+    },
+    {
+      "id": "hsc2hs-src",
+      "kind": "nix-store",
+      "identity": "/nix/store/6qyyjmklz3yi5d4yga0p4a07mp2870i1-source sha256:1anxsj0gb7y1hwjz5dfbdh27i9jzp7gn66ds32ddcc5akck57wqp"
+    },
+    {
+      "id": "hpc-bin-src",
+      "kind": "nix-store",
+      "identity": "/nix/store/an5jpyihbmgih4hyh0n0kjlvmfamvsmv-source sha256:14v3il60smyz6rqzdq7f5zq6vdqyl247mvc49k3vv94gnczzx4lb"
+    },
+    {
+      "id": "hackage-security-src",
+      "kind": "nix-store",
+      "identity": "/nix/store/s8nmhqrwl4iry5122dvn3iwxrrjnklvd-source sha256:040jcyik39ikwd5ra58sxrbydis36hnfd6ra86iw8al9c44rjmcr"
+    },
+    {
+      "id": "bootstrap-ghc",
+      "kind": "nixpkgs",
+      "identity": "ghc-9.8.4 /nix/store/k7m2i9n6dldnrsy1055dwr240sa1lwsr-ghc-9.8.4.drv sha256:0sfpfqrxz53jglxbmkfjk7saxchc2ibpwvyg3vvgx36sikgngzrq"
+    },
+    {
+      "id": "derivation-hash",
+      "kind": "nix-store",
+      "identity": "sha256:1q2h65y9wzibrwjph0rl1cm5fyzx7fv89ja5v6ivm22gxsmn0paq"
+    },
+    {
+      "id": "drv-file-sha256",
+      "kind": "sha256",
+      "identity": "d08b85066bd1091442111c3b516969e035b6a8465bc9043c260226f376d7aab5"
+    },
+    {
+      "id": "output-nar",
+      "kind": "nix-store",
+      "identity": "sha256:0g50yx0xhr4idm95qdd4zjx2gjsh5yhvkwq6xqy2m870a197dyqm"
+    },
+    {
+      "id": "runtime-closure-fingerprint",
+      "kind": "sha256",
+      "identity": "47dd173153f35f6c1191bdb60ac08699ce28043745584f27f89a012c4002c99d"
+    },
+    {
+      "id": "git-commit-id-env",
+      "kind": "configure-skip",
+      "identity": "GIT_COMMIT_ID from flake ghc-src.rev 2c2ebfa8a18a017f023d3681efc98e6731281abd (not a binary bind)"
+    }
+  ],
+  "notes": "Offline native GHC 9.14 oracle from P-GHCBOOT-GITENV at HEAD 47d2a23. --offline nix build .#native-ghc. ghc --info Project Git commit id remains the placeholder GIT_COMMIT_ID (Version.hs quotes). Identity is src narHash + drv/output/binary hashes. Not Goal 0020 complete until isolated review."
+}

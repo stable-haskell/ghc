@@ -21,10 +21,13 @@ from verify_native_ghc_provenance import (  # noqa: E402
 
 class NativeGhcProvenanceTests(unittest.TestCase):
     def test_missing_manifest_fails_closed(self) -> None:
-        self.assertFalse(MANIFEST.is_file())
-        errors = verify()
+        errors = verify(Path("/no-such-native-ghc-manifest.json"))
         self.assertTrue(errors)
         self.assertTrue(any("missing artifact manifest" in e for e in errors))
+
+    def test_committed_manifest_binds_binary(self) -> None:
+        self.assertTrue(MANIFEST.is_file())
+        self.assertEqual(verify(), [])
 
     def test_placeholder_alone_is_not_a_bind(self) -> None:
         self.assertTrue(

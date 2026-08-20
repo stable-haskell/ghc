@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 343,
+  "file_count": 352,
   "files": [
     {
       "path": ".envrc",
@@ -43,6 +43,16 @@
       "path": "artifacts/cabal-install-317/manifest.json",
       "bytes": 2865,
       "sha256": "6a8671a7ce9783a2962e491f37c6872268fb6df3d0de6235ebe79f89a1d18f1c"
+    },
+    {
+      "path": "artifacts/native-ghc/manifest.json",
+      "bytes": 3963,
+      "sha256": "d901e89c294ded1948470fe381fada139b35ad0232feb3efee27dc8a9193b7dd"
+    },
+    {
+      "path": "artifacts/native-ghc/runtime-closure.json",
+      "bytes": 840,
+      "sha256": "b95273218981103e178178a647ae88fbf1e795d5a1745189777197416697e14d"
     },
     {
       "path": "docs/adr/0001-post-unarise-jstg-seam.md",
@@ -1295,6 +1305,41 @@
       "sha256": "6c5c1d639223e6bde591322603c2c05e9decd5e4cde4b5f684559fdfef6fffcd"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-20T174946Z-0020-native-ghc-success/README.md",
+      "bytes": 474,
+      "sha256": "c7850af13409b975a60b904b2337ada7ff907a5d3f3acf7fd32ae2e94fb37b75"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T174946Z-0020-native-ghc-success/SHA256SUMS",
+      "bytes": 498,
+      "sha256": "1d06b75988c6fb5a00740391cfb14728326ad8bf223597264cd290077f042eda"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T174946Z-0020-native-ghc-success/measurements.json",
+      "bytes": 1706,
+      "sha256": "1061149e1777b61740a3a2b5e56061756b3893ea1bbdf9f2f2b1130c13cf3db4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T174946Z-0020-native-ghc-success/nix-build.log",
+      "bytes": 271110,
+      "sha256": "81c63fae86e27793cec9b1b15eb8e49ad8e52864a57e05074f54fe009f1dc260"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T174946Z-0020-native-ghc-success/process-and-resources.json",
+      "bytes": 760,
+      "sha256": "9c5fd16e4fa4a289338cdefc4b2a0256a012dd17ea697492ef549fefb738a484"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T174946Z-0020-native-ghc-success/runtime-closure.json",
+      "bytes": 840,
+      "sha256": "b95273218981103e178178a647ae88fbf1e795d5a1745189777197416697e14d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T174946Z-0020-native-ghc-success/wrapper.log",
+      "bytes": 3985,
+      "sha256": "5227b73b90013e83e91136a1a6d0fd991fb6aaedad5e6acdf4e9ffa6d46b5e48"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -1696,13 +1741,13 @@
     },
     {
       "path": "tests/provenance/test_hpc_inject_happy_residual.py",
-      "bytes": 4992,
-      "sha256": "1688161ef147e64dfbdf6d11e4230a87949078c40e47311385f5ba75cbb1dad4"
+      "bytes": 4991,
+      "sha256": "0638a189b253b7982e061b3d1439d5993731706a63808b5498708397ba54276c"
     },
     {
       "path": "tests/provenance/test_native_ghc_provenance.py",
-      "bytes": 3116,
-      "sha256": "abb27ac01b33ea0bc180b2979df55d9095f572c7f9f7a2f1101dfbc8122140e0"
+      "bytes": 3256,
+      "sha256": "0cd1351daeaf56b066a968348565d11a6bca6f47605c6bda35bc955ed35ee002"
     },
     {
       "path": "tests/provenance/test_native_ghc_recipe.py",

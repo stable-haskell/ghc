@@ -98,7 +98,7 @@ class HpcInjectHappyResidualTests(unittest.TestCase):
         self.assertNotIn("STAGE1_CABAL_BUILD", nix)
         self.assertNotIn("hpc/0.7.0.2/hpc.cabal", nix)
         self.assertFalse((ROOT / "oracle/expected/0001").is_dir())
-        self.assertFalse((ROOT / "artifacts/native-ghc/manifest.json").is_file())
+        self.assertTrue((ROOT / "artifacts/native-ghc/manifest.json").is_file())
 
 
 if __name__ == "__main__":
