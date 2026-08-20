@@ -1,0 +1,321 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-iface-determinism-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "8e1589c60d40f721963f3058ef0a1dc18ad3ac85",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "VERDICT: MUST NOT complete Goal 0020. MUST NOT mark Goal 0001 ready/active. MUST NOT write oracle/expected/0001/. MUST NOT weaken AC6 or I-063. Completing at 8e1589c would waive AC6 / I-063 / F20-SECOND-BUILD after the recorded 7152296f vs 6487a8b2 mismatch (INV-TEST-003). E1-E7 MAY be implemented sequentially after this review as recipe experiments on a new drv (AC6 then requires two matching realizations of that drv, not a silent match to 7152296f). MUST NOT implement a post-build UUID/strip/normalizer. MUST NOT treat string-removal as AC6. MUST NOT batch E1-E7 into one recipe change. P-DET-PREFIX as GHC -fdebug-prefix-map is correctly withdrawn.",
+  "observations": [
+    {
+      "kind": "result",
+      "text": "VERDICT: MUST NOT complete Goal 0020 at HEAD 8e1589c. Completing now would waive AC6 / I-063 after a recorded detached-rebuild hash mismatch (INV-TEST-003). E1-E7 MAY be sequential recipe experiments after this review. MUST NOT post-build normalizer.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:144-155,181-186,204-220",
+        "docs/architecture/INVARIANTS.md:68",
+        "Agents.md INV-TEST-003",
+        "oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/comparison.json:18-44"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT: .git/HEAD is 'ref: refs/heads/master'. .git/refs/heads/master is 8e1589c60d40f721963f3058ef0a1dc18ad3ac85. .git/COMMIT_EDITMSG subject is exactly 'Record --show-iface forensics and an ordered determinism plan.' Body says matching GHC dumps still differ after store-prefix-only normalisation and 'Do not edit the derivation.' .git/logs/HEAD and .git/logs/refs/heads/master last line: 314ade2237c4b978a866939805319f58b183b640 -> 8e1589c60d40f721963f3058ef0a1dc18ad3ac85, author Moritz Angermann <moritz@zw3rk.com>, message matches. COMMIT_EDITMSG has no Co-authored-by / generated-by / tool attribution. This reviewer did not patch, commit, push, spawn agents, run nix build, or edit denylist paths. children_active false (state/leases.json leases []).",
+      "evidence": [
+        ".git/HEAD:1",
+        ".git/refs/heads/master:1",
+        ".git/COMMIT_EDITMSG:1-6",
+        ".git/logs/HEAD last line",
+        ".git/logs/refs/heads/master last line",
+        "state/leases.json:3"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT: nix/native-ghc.nix SHA-256 is 00d6631afeaba4f35aad47492fc8a67a5ef3c1c87620c4a0ad6e90f86f787223 in SHA256SUMS, MANIFEST.json (4116 bytes), and 194000Z measurements.json. Same digest is recorded in 192200Z measurements.json and 175927Z review. native-ghc.nix has no debug-prefix-map, ffile-prefix-map, SOURCE_DATE_EPOCH, fobject-determinism, no_uuid, P-DET-STOREDIR, or $out/cabal-store. Cabal wrapper is exec cabalInstall317 --offline \"$@\". enableParallelBuilding = true; THREADS=$NIX_BUILD_CORES.",
+      "evidence": [
+        "SHA256SUMS:96",
+        "MANIFEST.json:483-486",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/measurements.json:286",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/measurements.json:32",
+        "nix/native-ghc.nix:75,87-109"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q1: nix/ was not in this commit. Recipe digest is unchanged since the successful bind / forensics commits; COMMIT_EDITMSG forbids editing the derivation; this slice is 194000Z evidence + characterization tests. Residual: zlib commit object at .git/objects/8e/1589c... could not be inflated here, so git show --stat of the tree was not reconstructed from the object.",
+      "evidence": [
+        ".git/COMMIT_EDITMSG:6",
+        "nix/native-ghc.nix digest 00d6631a... identical to 192200Z/175927Z",
+        ".git/objects/8e/1589c60d40f721963f3058ef0a1dc18ad3ac85 unreadable as text"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 FACT: Isolation holds. state/goal-state.json active_goal 0020; Goal 0020 status active, completion_commit null; Goal 0001 status blocked, depends_on [0000, 0020], not active. goals/0020 Status active; goals/0001 Status blocked. AC6 checkbox remains '- [ ] A second clean build' at goals/0020-native-ghc-reproducible-oracle-provenance.md:144-146. I-063 text is 'Release artifacts are reproducible and content-addressed' with proof 'Detached rebuild and hash comparison'. oracle/expected/ contains only smoke.json; oracle/expected/0001/ is absent.",
+      "evidence": [
+        "state/goal-state.json:3,19-25,291-303",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:3,144-155",
+        "goals/0001-architecture-falsification-spikes.md:3-7",
+        "docs/architecture/INVARIANTS.md:68",
+        "oracle/expected/smoke.json present; oracle/expected/0001 absent"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT: Matching compilers claimed and recorded: orig /nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14/bin/ghc (7152296f...) and rebuild /nix/store/vpsl64q976hs7qbjzfqr7kg5sq3c65s0-ghc-jvm-native-oracle-9.14/bin/ghc (6487a8b2...). Dummy.hi still exists as a binary at the orig store path (reader refused binary decode). third_build false; derivation_edited false. Norm prefixes only the two known $out paths to $GHC_ORACLE_OUT.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/measurements.json:6-22,11-13",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/summary.json:4-9",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/README.md:9-16"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT: After store-prefix-only norm, Dummy/Id/Prelude/Parser/ComponentsGraph: ABI=true src=true iface=false flags=false; still_contains_nix_var_builds_after_store_norm false. Paths_Cabal and Paths_haddock_api: ABI/src/iface/flags all false; still_contains_nix_var_builds_after_store_norm true. All seven records norm_equal false. orig dump SHA-256 equals norm_orig SHA-256 for every record (norm was a no-op on these dumps: no $out prefixes present). SHA256SUMS dump hashes match summary.json orig/rebuild/diff sha256 fields.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/summary.json records hash_keys_equal",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/SHA256SUMS:7-41",
+        "Dummy dump ABI d2b64118... iface 48c3c217 vs 609a47ec flags 4ba73e95 vs 9299f438 src 0d3ca1a4 both"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT spot-check Dummy: orig dump ABI d2b641185edec55bf9e5db6bee9551d3, iface 48c3c2172416cf42253e70b623366f9a, src 0d3ca1a441a7aed9ba761273f5408e3f, flags 4ba73e95a21b5ec063124fe3004cb684; rebuild iface 609a47ecbc4ef83dd01640a3bc63d251 flags 9299f4384bb387de7ce3d683607b7715; ABI/src/opt/hpc/plugin/orphan unchanged. Diff is exactly those two lines. No /nix/var/nix/builds in Dummy orig/rebuild dumps. Dummy dump SHA 1eb19eb0... / 6ec89767... match summary and SHA256SUMS. Diff SHA 0dce4fb4... match.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-orig/lib_aarch64-apple-darwin_ghc-prim-0.13.1_Dummy.hi.txt:8-15",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-rebuild/lib_aarch64-apple-darwin_ghc-prim-0.13.1_Dummy.hi.txt:8-15",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/diff-norm/lib_aarch64-apple-darwin_ghc-prim-0.13.1_Dummy.hi.diff"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT spot-check Paths_Cabal: orig ABI 416a609a8360cbd0d3e4fb525c368ca5 iface 6e1524616138777333cf96472d7f57b7 src b6d9771db8617dfd83b08b7925b8babf flags 7b958f28134257872365ec9eb0560263; rebuild ABI 9bea91c5ee0bb399e7f6dc723a0da2f2 iface cd8cd3e2784470d2385de4ffaeaf073b src b530d7251c8afd48898f15cff45135b9 flags fac8fc40d6660dfd44814a40b11ada41. After store-norm, six CStrings still contain /nix/var/nix/builds/nix-40913-764422641/source/_build/stage2/store/host/aarch64-apple-darwin/{bin,lib,share,libexec,etc} vs nix-41031-19990418 (nonce lengths 19 vs 18). Dump bytes 39319 vs 39313 (delta 6). No $GHC_ORACLE_OUT in orig dump.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-orig/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.txt:8-14,163,265,439,541,643,745",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/norm-rebuild/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.txt:8-14,163",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/summary.json:112-160"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT Parser.hi after store-norm: ABI 3bd74f59... src 82b21c39... match; iface a83bcb87 vs e2481eec; flags 6c0a29f8 vs 92a93d31. No /nix/var/nix/builds in Parser dumps. Parser.hs nonce lives in bin/ghc (builddir suffix), not in the .hi pretty-print.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/diff-norm/lib_aarch64-apple-darwin_ghc-9.14_GHC_Cmm_Parser.hi.diff",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/embedded-paths.json:15-21"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 FACT: Dummy orig_head_hex starts 01face64043931343000 = magic 0x01face64 + ULEB len 4 + '9140' + empty tag 00 occupying bytes 0-9. writeBinIface puts binaryInterfaceMagic (0x1face64 on 64-bit), show hiVersion, profileBuildTag, then putIfaceWithExtFields (forwardPutRel_ mi_ext_fields) then putWithTables [FastString, Name, IfaceType]. RelBinPtr serialises as Bin/putWord32. Dummy first_diff_offset 13, orig_bytes 822 rebuild_bytes 824; four BE Word32s 0x32b/0x2ab/0x283/0x253 vs 0x32d/0x2ad/0x285/0x255 (+2 each). Id.hi first_diff_offset 31, sizes equal 9523; four RelBin Word32s identical 0x2528/0x0cc3/0x0c16/0x0b02 then mi_iface_hash ULEB differs.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/measurements.json:24-48",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/GHC.Iface.Binary.writeBinIface.hs:12-20,31-36,71-116,122-125",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/compiler/GHC/Utils/Binary.hs:1245-1253,1864-1866,894-896"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 FACT: ModIface Binary puts mi_mod_info then mi_iface_hash then lazy blobs (deps, public, top_env, docs, self_recomp, simplified_core). Fingerprint put_ is two Word64; Word64 Binary is putULEB128, not 16 raw bytes. IfaceSelfRecomp stores flags as FingerprintWithValue hash (Just flags) only if Opt_WriteSelfRecompFlags; else Nothing. Dumps print 'flags: no detailed info, recompile with -fwrite-if-self-recomp-flags'. defaultFlags has Opt_WriteSelfRecompInfo, not Opt_WriteSelfRecompFlags. 192200Z hi-header sample note 'following 16-byte field differs' is superseded; 194000Z ULEB claim is the correct one.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/GHC.Unit.Module.ModIface.Binary.hs:22-28",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/compiler/GHC/Iface/Recomp.hs:1170-1173",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/GHC.Driver.DynFlags.defaultFlags.hs:28",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/hi-header.json:38"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q4: No material overclaim on magic / RelBin / Dummy 822 vs 824 / Id first_diff 31 / WriteSelfRecompFlags off. Mild overclaim: iface-header-layout.json labels histogram bin 12 (10 files) as pointer-carry 'kind fact'; that carry reading is inferred from the 192200Z histogram plus Word32 encoding, not proven per file in this slice. GHC.Utils.Binary.hs is cited in layout source_files but not committed under sources/; live ghc-src store confirms the encoding.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/iface-header-layout.json:35-40,65-70",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/hi-header.json:10-14",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/ (no GHC.Utils.Binary.hs excerpt)"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q5 FACT flags inventory vs source/CI/rebuild: -fobject-determinism exists (Session flagSpec, codeGenFlags contains Opt_ObjectDeterminism, defaultFlags does not). Absent from Makefile, cabal.project.common, native-ghc.nix, and 183116Z rebuild log. cabal.project.common has 'ghc-options: -fhide-source-paths -j'; Graph.hs showModMsg uses Opt_HideSourcePaths for progress text only. Pinned ghc-src has zero matches for debug-prefix-map / file-prefix-map / SOURCE_DATE_EPOCH / no_uuid. SOURCE_DATE_EPOCH absent from native-ghc.nix and rebuild log. Makefile STAGE1/STAGE2 pass -ghcversion-file=$(CURDIR)/rts/include/ghcversion.h; Hadrian uses relative rts/include/ghcversion.h; ghcVersionFile is not in IfaceDynFlags or fingerprintDynFlags. fingerprintDynFlags hashes flattenIncludes includePathsMinusImplicit. Live lib/settings C compiler link flags: --target=arm64-apple-darwin -Wl,-no_fixup_chains -Wl,-no_warn_duplicate_libraries; no -no_uuid. Rebuild log: 'checking for archiver @FILE support... @' and 'merge objects tool supports response files: True' only.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/flags-inventory.json",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/GHC.Driver.Session.object-determinism-flag.hs:9",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/cabal.project.common.program-options:4-5",
+        "oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/nix-build.log:258,1185-1186",
+        "/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14/lib/settings:1"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q5 FACT: 192200Z P-DET-PREFIX as GHC -fdebug-prefix-map is correctly withdrawn. Pinned GHC 9.14 has no Haskell -fdebug-prefix-map. C -optc-ffile-prefix-map remains E3, not a Haskell flag. Cabal Paths_* are a store-dir prefix, not a compiler prefix-map.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/proposal.md:64-73",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/proposal.md:9-12,96-97",
+        "ghc-src grep debug-prefix-map: no matches"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q6 FACT: generatePathsModule sets absolute = hasLibs || ...; libraries have hasLibs so absolute is always true; relocatable Paths are Windows executables only. computeInstallDirs sets pkgroot = takeDirectory (storePackageDBPath ...) = storeDirectory stage toolchain = storeRoot </> stage </> toolchain. Makefile STORE_DIR = $(STAGE_DIR)/store; CABAL_BUILD --store-dir $(CURDIR)/$(STORE_DIR). Rebuild log: --store-dir /nix/var/nix/builds/nix-41031-19990418/source/_build/stage2/store and runConfigureScript --prefix=.../store/host/aarch64-apple-darwin. Configure-time nonce-free store-dir ($out/...) is the lever without post-process. install-dirs prefix and --enable-relocatable do not override store libraries. Parser.hs strings are --builddir (source/_build/stage2/build/...), independent of store-dir. AutoApply.cmm.h strings are under store (source/_build/stage2/store/host/.../lib/rts-1.0.3/include/rts/AutoApply.cmm.h).",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/Cabal.PathsModule.generatePathsModule.hs:25-28,40-48",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/Cabal.ProjectPlanning.computeInstallDirs.hs:27-34",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/Makefile.cabal-build-argv:4-8",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/paths-configure-trace.md",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/embedded-paths.json:17-30",
+        "oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/nix-build.log:77,1217"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q7 FACT: proposal.md is labeled not executed; does not edit nix/native-ghc.nix; does not post-process $out; does not weaken AC6/I-063; forbids batching; rejects post-build UUID/strip/normalizer; rejects treating string-removal as AC6; rejects GHC -fdebug-prefix-map; rejects install-dirs prefix and --enable-relocatable as Paths_* fixes. E2 independent target is generated Parser.hs in bin/ghc (builddir, not store). E1 independent target lists Paths_*, store -I includePaths, and RTS AutoApply.cmm.h under store-dir.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/proposal.md:1-106"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q7: E1 store-dir does hit Paths (configure-time pkgroot) and AutoApply.cmm.h (__FILE__ under store). includePaths is hashed by fingerprintDynFlags, but Dummy's actual -I list is not dumped (WriteSelfRecompFlags off). Dummy flags fingerprint difference is therefore not proven to be a store-dir effect versus builddir -I (E2). E1's OR Dummy-flags conjunct can false-negative a correct store-dir rewrite and pressure batching with E2. Primary E1 falsifier should remain Paths_Cabal.hi nonce. E2 independently hits Parser.hs in bin/ghc. E4/E5/E7 cannot isolate their knobs while path/UUID-input bytes still differ; they are sequential, not independently runnable in isolation. That is ordered experiments, not a batch. E6 is a predicted no-op for flags.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/proposal.md:20-93",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/GHC.Iface.Recomp.Flags.fingerprintDynFlags.hs:25-29",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/embedded-paths.json:17-30"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q8 FACT: tests/provenance/test_iface_determinism.py is failing-first characterization of dumps, offsets, flags, Paths, plan, AC6 checkbox, I-063 text, and native-ghc.nix digest 00d6631a.... Makefile native-ghc-recipe includes tests.provenance.test_iface_determinism. Tests assert current mismatch (norm_equal false; non-Paths iface/flags false; Paths still have nix-PID-NONCE; AC6 still '- [ ]'). They would fail if AC6 were checked or if non-Paths dumps became equal. They lock the recorded defect; they are not an AC6 green bar. _sha() is used only for nix/native-ghc.nix; dump-file SHA-256 is not recomputed against summary.json (Dummy diff_sha256 is pinned from JSON).",
+      "evidence": [
+        "tests/provenance/test_iface_determinism.py",
+        "Makefile:46-47",
+        "MANIFEST.json:2217-2220"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q9 FACT: AC6 is still unchecked. comparison.json ac6_second_build_reproduces is not re-opened here; recorded binary SHA-256 7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af vs 6487a8b282b06689b57eff27a939bf0e7049f35056b86addd5712155c5c615d1. Completing Goal 0020 at this commit would waive AC6 after that mismatch (INV-TEST-003). Goal 0001 stays blocked. oracle/expected/0001/ remains absent.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md:144-146,155",
+        "oracle/0001/evidence/2026-08-20T183116Z-0020-native-ghc-rebuild/comparison.json:18-44",
+        "state/goal-state.json:19-25"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "genSym is fetchAddWord64Addr# on ghc_unique_counter64, not PID/time. flags-inventory Unique-supply claim matches Supply.hs. ModIface serialises Names/FastStrings, not Uniques, so Unique races are not a Dummy pretty-print cause.",
+      "evidence": [
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/compiler/GHC/Types/Unique/Supply.hs:258-275",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/flags-inventory.json Unique supply control"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "Dummy.hi flags fingerprint differs because fingerprintDynFlags hashed nonce-absolute includePaths (-I), and those -I are store-dir paths, so E1 --store-dir rewrite will make Dummy flags match.",
+      "falsifier": "After an E1-only recipe change, Paths_Cabal.hi is nonce-free but Dummy --show-iface flags fingerprint still differs; or -fwrite-if-self-recomp-flags dumps show Dummy includePaths contain builddir not store-dir.",
+      "outcome": "open; Dummy flags list not dumped (Opt_WriteSelfRecompFlags off). Do not treat Dummy flags match as the primary E1 falsifier."
+    },
+    {
+      "statement": "E1-E7 as ordered single-knob recipe experiments can be run sequentially without weakening AC6, provided each new drv is proven by two matching realizations and no post-build normalizer is used.",
+      "falsifier": "A slice batches two knobs, post-processes $out, checks AC6, captures oracle/expected/0001/, or treats string-removal as hash identity.",
+      "outcome": "open; MAY implement sequentially after this review; MUST NOT post-build normalizer."
+    },
+    {
+      "statement": "Completing Goal 0020 at 8e1589c would be an INV-TEST-003 waiver of AC6/I-063 after recorded mismatch.",
+      "falsifier": "A second clean build of drv zj7chm3v... reproduces binary SHA-256 7152296f... or the Nix output hash without recipe change or post-process.",
+      "outcome": "confirmed as forbidden; mismatch stands; verdict MUST NOT complete."
+    }
+  ],
+  "files_changed": [],
+  "commands": [],
+  "tests": [
+    {
+      "id": "tests.provenance.test_iface_determinism",
+      "status": "not-run",
+      "evidence": "No python/unittest subprocess in this read-only pass. Assertions were checked by reading the test and the dumps/JSON it pins. Makefile native-ghc-recipe includes the module."
+    },
+    {
+      "id": "tests.provenance.test_rebuild_nondeterminism",
+      "status": "not-run",
+      "evidence": "Prior characterization of 183116Z mismatch and AC6 checkbox; not re-executed. comparison.json still records ac6_second_build_reproduces false."
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/proposal.md",
+      "sha256": "9f4776bee7f5bd6cf29ee98b6148c2920cde4f128086e194194fee66c3fceeec"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/README.md",
+      "sha256": "97b49eb34c4aaf600dfd4b872bb2bcd8b5b8565b748780585e6fb9128886437a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/measurements.json",
+      "sha256": "ac0733352644e2ce86215b8f8ab5500d8ba92e9c22ffed98e6634a0570e84c93"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/flags-inventory.json",
+      "sha256": "0ede037e0a5a192803442497b1e21fdc366da8c51dd76a648c81232349cc0c1c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/iface-header-layout.json",
+      "sha256": "1ee02056a81500d0e235f03c3b323b1ca28411b3a73599ad1dc562d5590639e0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/paths-configure-trace.md",
+      "sha256": "b09b52799089d5ea3600d068d525110bbba30675325d241bb5555aefc046b9ef"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/show-iface/summary.json",
+      "sha256": "f0badfba1e0d6ba161496244a61ee46a1b1bb22837bac77aad588da9bf423a95"
+    },
+    {
+      "path": "tests/provenance/test_iface_determinism.py",
+      "sha256": "aee3bb619909e4a58e0f91351eb84edadfee35e94fdd3ab6b8357626f1173ae7"
+    },
+    {
+      "path": "nix/native-ghc.nix",
+      "sha256": "00d6631afeaba4f35aad47492fc8a67a5ef3c1c87620c4a0ad6e90f86f787223"
+    }
+  ],
+  "resources": {
+    "wall_seconds": 609.71,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": 0,
+    "max_processes": 1,
+    "log_bytes": 0,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only adversarial review. No patches, commits, pushes, subagents, nix build, compiler rebuild, oracle/expected/0001 write, or edits to nix/, flake.lock, accepted ADRs, or oracles. Network unused. SHA-256 values taken from committed SHA256SUMS/MANIFEST and cross-checked against summary.json dump hashes; sha256sum subprocess not available. Coordinator independently recomputed artifact SHA-256; all nine match. wall_seconds set from subagent duration 609.71s. Report bytes otherwise as returned."
+  },
+  "known_defects": [
+    "F20-SECOND-BUILD / AC6 fail: drv zj7chm3v... realizations 7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af vs 6487a8b282b06689b57eff27a939bf0e7049f35056b86addd5712155c5c615d1.",
+    "2215 .hi files differ; after store-prefix-norm, Dummy/Id/Prelude/Parser/ComponentsGraph still differ in interface hash and flags fingerprint; 2213 non-Paths .hi contain no /nix/var/nix/builds.",
+    "Paths_Cabal.hi and Paths_haddock_api.hi still bake /nix/var/nix/builds/nix-PID-NONCE store install dirs (ABI+src+iface+flags differ).",
+    "bin/ghc still embeds 303 nix-PID-NONCE strings (Parser.hs builddir class and AutoApply.cmm.h store class) from 192200Z; this slice did not re-strings the binaries.",
+    "Completing Goal 0020 at 8e1589c would violate INV-TEST-003 by waiving AC6/I-063 after a recorded mismatch."
+  ],
+  "uncertainty": [
+    "Git commit object at .git/objects/8e/1589c... was not zlib-inflated; author/message confirmed from refs/logs/COMMIT_EDITMSG; file list of HEAD vs parent inferred from unchanged native-ghc.nix digest plus COMMIT_EDITMSG, not from git show --stat.",
+    "SHA-256 of artifacts taken from committed SHA256SUMS/MANIFEST; dump hashes internally consistent with summary.json; no independent sha256sum subprocess.",
+    "Dummy/Id raw .hi bytes were not re-hashed from the live store (reader refused binary .hi). Hex heads in measurements.json were not recomputed from those files.",
+    "Dummy includePaths contents unknown; flags dumps have no detailed info.",
+    "Whether Nix stdenv exported SOURCE_DATE_EPOCH into the builder remains unmeasured (GHC 9.14 does not read it).",
+    "unittest tests.provenance.test_iface_determinism not executed in this pass."
+  ],
+  "review_points": [
+    "CRITICAL: Completing Goal 0020 at 8e1589c would waive AC6 / I-063 / F20-SECOND-BUILD after recorded mismatch (INV-TEST-003). Path: goals/0020-native-ghc-reproducible-oracle-provenance.md:144-146. Required: two matching detached rebuild hashes. Failure: mark complete / check AC6 / set Goal 0001 ready. Remediation: keep 0020 active; do not capture oracle/expected/0001/.",
+    "HIGH: Isolation intact (0020 active, 0001 blocked, AC6 unchecked, I-063 detached-rebuild proof unchanged, oracle/expected/0001 absent). Do not treat 194000Z forensics as AC6.",
+    "MEDIUM: E1 Dummy-flags conjunct is not proven as a store-dir includePaths effect. Path: proposal.md:20-32. False-negative risk if Dummy -I is builddir (E2). Smallest remediation: Paths_Cabal.hi nonce is the primary E1 falsifier; record Dummy flags as an observation, not a batching trigger. E1 implementation MUST rewrite only --store-dir, not --builddir.",
+    "MEDIUM: E4/E5/E7 are not independently falsifiable while path/payload bytes still differ. Sequential order is required. Batching remains forbidden.",
+    "LOW: test_iface_determinism.py does not recompute dump-file SHA-256 against summary.json (only pins Dummy diff_sha256 from JSON and hashes native-ghc.nix). Characterization would still pass if dumps were replaced but JSON mismatch fields kept, except the path-string checks on Dummy/Paths files.",
+    "LOW: iface-header-layout.json labels histogram bin 12 carry as fact; that is an inference from 192200Z hi-header.json:10-14 plus Word32 encoding.",
+    "QUESTION: Enable -fwrite-if-self-recomp-flags on a future experiment dump if Dummy includePaths must be classified before E1 vs E2.",
+    "FACT vs PROPOSAL split is honest. P-DET-PREFIX as GHC -fdebug-prefix-map is correctly withdrawn. Post-build UUID/strip/normalizer remains rejected. MAY sequential recipe experiments; MUST NOT post-build normalizer."
+  ],
+  "children_active": false
+}

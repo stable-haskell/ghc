@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 449,
+  "file_count": 453,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12290,
-      "sha256": "93335569c4d46e5a006c60768d8b41c6d77ccdac5573640863f09a9a4859ee0b"
+      "bytes": 12105,
+      "sha256": "ff7c53ee39cdaa74dbe81775b74eccaf021dcba80105202c736cce63775b85fe"
     },
     {
       "path": "goals/INDEX.md",
@@ -1808,6 +1808,26 @@
       "path": "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/hadrian.Ghc.ghcversion-file.hs",
       "bytes": 444,
       "sha256": "0264fd22bb5732a83392fbc71273ae91eb8d71c4f92ee54d3b59c96af507660f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T200000Z-0020-iface-determinism-review/README.md",
+      "bytes": 839,
+      "sha256": "2a98e80585132b9ef6c7730889e5ad6337159bb3aa4a412b4642faa0c1bc90e8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T200000Z-0020-iface-determinism-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "d3f7f6d1c0bb4c3e482cf51d063e8081f7959dd8687d174bc66dd906bed8a5be"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T200000Z-0020-iface-determinism-review/report.json",
+      "bytes": 28879,
+      "sha256": "bc48fa505a49f5efc1919d9ff34a4510f0f7c7819d28992e405aec1c2563d5c3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T200000Z-0020-iface-determinism-review/task.json",
+      "bytes": 2125,
+      "sha256": "9b71c8a0c9f74c18f80c0923bddfeba0e08281aac30c4afa1501ed41f041fa09"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-iface-determinism-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "8e1589c60d40f721963f3058ef0a1dc18ad3ac85",
+  "branch": "agent/grok/0020-iface-determinism-review",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a020c2-bda8-7c12-8a79-c784df3df00a",
+  "objective": "Read-only adversarial review of committed --show-iface forensics and ordered E1-E7 plan at 8e1589c. Do not complete Goal 0020, weaken AC6/I-063, or rebuild.",
+  "required_reading": [
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "docs/architecture/INVARIANTS.md",
+    "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/proposal.md",
+    "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal"
+  ],
+  "allow_paths": [
+    ".agent-runs/0020-iface-determinism-review/"
+  ],
+  "deny_paths": [
+    "goals/",
+    "oracle/expected/",
+    "flake.lock",
+    "state/goal-state.json",
+    "AGENTS.md",
+    "nix/"
+  ],
+  "immutable_interfaces": [
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md acceptance criteria",
+    "docs/architecture/INVARIANTS.md I-063",
+    "oracle/expected/"
+  ],
+  "non_goals": [
+    "Do not patch.",
+    "Do not rebuild native GHC.",
+    "Do not write oracle/expected/0001/.",
+    "Do not spawn agents.",
+    "Do not mark Goal 0020 complete."
+  ],
+  "acceptance_criteria": [
+    "Structured report matching schemas/subagent-report.schema.json with Goal 0020 completion verdict, children_active false."
+  ],
+  "required_tests": [
+    "Do not run nix build .#native-ghc. Confirm HEAD 8e1589c60d40f721963f3058ef0a1dc18ad3ac85."
+  ],
+  "resource_budget": {
+    "wall_seconds": 1800,
+    "no_output_seconds": 600,
+    "max_processes": 8,
+    "max_log_bytes": 10485760,
+    "max_worktree_bytes": 1073741824,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "Any edit of deny_paths",
+    "Recursive agent spawn",
+    "A third compiler build"
+  ],
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-20T200000Z-0020-iface-determinism-review/report.json"
+}
