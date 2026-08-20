@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-20T12:21:06Z",
+  "head_at_measurement": "410de53e8395e73725815c04b633ae5860abdbc3",
+  "build": {
+    "started_utc": "2026-08-20T12:06:20Z",
+    "log_mtime_utc": "2026-08-20T12:07:06Z",
+    "wall_seconds_approx": 46,
+    "exit_status": 2,
+    "timeout_hard_cap_seconds": 14400,
+    "no_output_hard_cap_seconds": 1200,
+    "timeout_reached": false,
+    "no_output_stall": false,
+    "heavy_jobs": 1,
+    "network": "disabled",
+    "peak_rss_bytes": null,
+    "peak_rss_note": "Not sampled during the ~46s stage1 failure. Host physical memory 32 GiB. Soft/hard incidents 70%/88% were not reached."
+  },
+  "cleanup": {
+    "pgrep_native_ghc_or_nix_build": "no matching processes",
+    "ps_filter_nix_build_native_ghc_cabal_install": "header only; no matching command lines",
+    "leases": [],
+    "failed_output_path": "/nix/store/cd9zw2sp5g61fdgwb2dz4kgshih6j4l6-ghc-jvm-native-oracle-9.14",
+    "failed_output_realized": false,
+    "worktrees": [
+      "/Users/angerman/Projects/zw3rk/jvm-ghc 410de53 [master]"
+    ]
+  },
+  "host": {
+    "physical_memory_gib": 32.0,
+    "filesystem_free_tib": 1.9
+  }
+}

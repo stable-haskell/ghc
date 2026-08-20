@@ -1,0 +1,21 @@
+969: Cache not found for input keys: cabal-v1-aarch64-darwin-3b4c9712bf36e3d2b15aa55c4cf3af149dae51adfc986fd76a1bad75ba9ec566
+1013: ##[group]Run make QUIET=1 DYNAMIC=0 
+1014: ^[[36;1mmake QUIET=1 DYNAMIC=0 ^[[0m
+1039: cabal --store-dir /Users/runner/work/ghc/ghc/_build/stage0/store --logs-dir /Users/runner/work/ghc/ghc/_build/stage0/logs install --installdir _build/cabal/bin/ --builddir /Users/runner/work/ghc/ghc/_build/stage0 --project-file cabal.project.stage0 --overwrite-policy=always --install-method=copy  --with-compiler ghc-9.8.4 cabal-install:exe:cabal
+1047: /Users/runner/work/ghc/ghc/_build/stage0/sdist/cabal-install-3.17.0.1.tar.gz
+1089:  - cabal-install-3.17.0.1 (lib) (requires build)
+1090:  - cabal-install-3.17.0.1 (exe:cabal) (requires build)
+1283: Starting     cabal-install-3.17.0.1 (lib)
+1284: Building     cabal-install-3.17.0.1 (lib)
+1285: Installing   cabal-install-3.17.0.1 (lib)
+1286: Completed    cabal-install-3.17.0.1 (lib)
+1287: Starting     cabal-install-3.17.0.1 (exe:cabal)
+1288: Building     cabal-install-3.17.0.1 (exe:cabal)
+1289: Installing   cabal-install-3.17.0.1 (exe:cabal)
+1290: Completed    cabal-install-3.17.0.1 (exe:cabal)
+1359: _build/cabal/bin/cabal --remote-repo-cache /Users/runner/work/ghc/ghc/_build/packages --store-dir /Users/runner/work/ghc/ghc/_build/stage1/store --logs-dir /Users/runner/work/ghc/ghc/_build/stage1/logs build --project-file cabal.project.stage1 --builddir /Users/runner/work/ghc/ghc/_build/stage1  --with-compiler=ghc-9.8.4 --with-build-compiler=ghc-9.8.4 --ghc-options "-ghcversion-file=/Users/runner/work/ghc/ghc/rts/include/ghcversion.h" exe:deriveConstants exe:genapply exe:genprimopcode exe:ghc exe:ghc-pkg exe:ghc-toolchain-bin exe:hsc2hs exe:unlit
+1385: HEAD is now at 01d053a Register: print --print-ipid output unconditionally
+1387: - build compiler ghc-9.8.4
+1388: - host compiler ghc-9.8.4
+1410: Build profile: -w ghc-9.8.4 -W ghc-9.8.4 -O1
+4670: |   stage1.executables                   |       11m  4s | OK     |

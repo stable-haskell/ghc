@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 179,
+  "file_count": 189,
   "files": [
     {
       "path": ".envrc",
@@ -421,8 +421,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11755,
-      "sha256": "1143970644381ebf6512ad59585af20af5d66e7495f1a363999ef3cee8cc0d03"
+      "bytes": 11788,
+      "sha256": "e99970ee173c054197f588d080ad53f567e2a60413c43d460e750677a2366927"
     },
     {
       "path": "goals/INDEX.md",
@@ -551,13 +551,18 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/SHA256SUMS",
-      "bytes": 432,
-      "sha256": "b7e44e9d116912e0aa04014b85803e27a63420441c06a3a926054055a7e65781"
+      "bytes": 692,
+      "sha256": "2563ba4e14bfe53d28e04090d6c53883445e393865376df0c2fdd6f28e01f2a5"
     },
     {
       "path": "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/cabal-3.16.1.0-with-build-compiler.txt",
       "bytes": 350,
       "sha256": "5120204e014a8580fb239964f84447f94a1dc25bde956e6bb7ba4333cdffcf06"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/drv-inputs.json",
+      "bytes": 4260,
+      "sha256": "905ec6807fd6e74f7f3e6879a65eaa8fc9bf17181c5de997569beecd3d3b8489"
     },
     {
       "path": "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/measurements.json",
@@ -573,6 +578,36 @@
       "path": "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/nix-store-hashes.txt",
       "bytes": 582,
       "sha256": "83da0ab976e9fa5fa18af4a49be8903969ae4180dae2c5e57ff05ea1889b0c8e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/process-and-resources.json",
+      "bytes": 1212,
+      "sha256": "eecb312bcf3f4a630712266c0afb5be757e6cc30ffc933e9bcac4c2c155c55ac"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/rejected-argv.json",
+      "bytes": 2034,
+      "sha256": "11881e7cf223a5d44b15e1e6f5ebb3af864fa0229e3fbd790775844171af5158"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/README.md",
+      "bytes": 3249,
+      "sha256": "489fb19402c0ae7f0446439bf269e5d93a28a351048f69690774dc32f27f7f85"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/SHA256SUMS",
+      "bytes": 257,
+      "sha256": "0cc6c402065c36166ba69fdd357f15ecb04965bded923df1f6c04108d992e9b9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/ci-job-85750584380-excerpt.txt",
+      "bytes": 2004,
+      "sha256": "edd9bee7f843ad0068a66b1cfbb005fe071ef0ad64337890e9f758c6cde90223"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/measurements.json",
+      "bytes": 5711,
+      "sha256": "078e97981671a7f315940c62f3194ae2a9596b58e1c719af4540ef3b702b07e5"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -835,6 +870,21 @@
       "sha256": "f64da1f7cb60ff8ec99e880610ef6e9aca5e0cad204ede9fde50b56bbf7844a6"
     },
     {
+      "path": "tests/provenance/fixtures/cabal-src/README.md",
+      "bytes": 191,
+      "sha256": "10aa801686ecd4dedc07f1e728523e674b1ad151e8fa097b3fa566236eb3d9ae"
+    },
+    {
+      "path": "tests/provenance/fixtures/cabal-src/Setup.with-build-compiler.fragment",
+      "bytes": 363,
+      "sha256": "aa95a7d418bf874346d35e4bc6452bd45e1f938ca6c3070fb2860bbbf7afb13c"
+    },
+    {
+      "path": "tests/provenance/fixtures/cabal-src/cabal-install.cabal.header",
+      "bytes": 294,
+      "sha256": "e8bf87aa749e72955a4eaa02fc43789b0a4b913e6a9a80dad64ff68a33cc64de"
+    },
+    {
       "path": "tests/provenance/fixtures/ghc-src/.github/workflows/ci.yml",
       "bytes": 8648,
       "sha256": "df4df84e778c590e5c0f60400ee726679cfb3dd13f6c3921d6eae875faa0a8ba"
@@ -886,8 +936,8 @@
     },
     {
       "path": "tests/provenance/test_ci_bootstrap_path.py",
-      "bytes": 5580,
-      "sha256": "72307c44cd64810347d8cec5ba6d0ddaf1b9d30faa0a81ba1dd6d2bb382ca724"
+      "bytes": 9083,
+      "sha256": "485532498cc8ccb4f8cd16e1e94d79d9b3b6fb7de48c32282f3f838e9a6846cf"
     },
     {
       "path": "tests/provenance/test_native_ghc_provenance.py",

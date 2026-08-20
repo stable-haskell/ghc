@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "derivation": "/nix/store/ipvf1gazcs6qi1hb0nv1cm464z94262p-ghc-jvm-native-oracle-9.14.drv",
+  "derivation_nix_store_query_hash": "sha256:170w5zsyvjw5irk08h24ijwbqnkbg2xs2j0xdiqp3zbgnc7bz7z1",
+  "derivation_file_sha256": "bbdf270e1c123ba079b516b46aff0766db4b205b17d9a8630d1c0032c34a3fdc",
+  "query": "nix-store --query --references and --hash of each reference",
+  "references": [
+    {
+      "nix_store_query_hash": "sha256:1kalkrpili8kz1qr1w7xziaq0vjcwbm4ad8xsb5f43s6palf9mjy",
+      "path": "/nix/store/l622p70vy8k5sh7y5wizi5f2mic6ynpg-source-stdenv.sh"
+    },
+    {
+      "nix_store_query_hash": "sha256:0fb2hr6wamcr5f9my5w3slxlv95p4xwn8lz8vzbcqmgj9jbb5243",
+      "path": "/nix/store/shkw4qm9qcw5sc5n1k5jznc83ny02r39-default-builder.sh"
+    },
+    {
+      "nix_store_query_hash": "sha256:0csz80m95sb6kcd5qkb73r5ac942vyxrwcxlr4w7jh5gkx7lii9z",
+      "path": "/nix/store/86kcbgkh8sj3vgw66rhcc2k524530az6-bash-5.3p15.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:1dm2kwhzmz2c9n223bvyin4nqycy4q1h61np41cg6h6zjfrlv9k7",
+      "path": "/nix/store/6943wq71j1ndw6si1fjbk1krxlbw2zw6-gmp-with-cxx-6.3.0.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:0zz8pc3mkfllpb3k97a97gy1ffpbfgn1vfi9hpl6xaznzsyirlng",
+      "path": "/nix/store/ipaxqqjdrq51qhz5nk7icgh7xkpq4g2j-ncurses-6.6.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:1pmlr5kqcb5ys4va3w6q2fysnhvkp4i6s7sykc8wnk9sm9vryhfv",
+      "path": "/nix/store/zv32zilz19r7njm3vr8dazgh8zhwy284-zlib-1.3.2.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:0iw1iwywm2vsz2xhchz72nrxcwyb08ybqq67pqi8vqn4rxxfi4df",
+      "path": "/nix/store/34jvdhwxrl852fqgnw5s3v0r83m8sgqi-stdenv-darwin.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:0jrbjsqq69wngg09a8p4mdz5sc8pb1si674n8jbfylxg66bi6bca",
+      "path": "/nix/store/0876l90nwfqy71s2j6y1alal7hc4210r-ghc-hackage-offline-tarballs.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:0k29knws4csdgnl108hra7fh5gbxvpk758q61hnrz03c69ad42j6",
+      "path": "/nix/store/6bz54alfyd7jz1m8wpkqbfxh1dl9iy04-pkg-config-wrapper-0.29.2.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:12x5b5g6kn1vifr2vdkwnb7ysz4m6rgynhi8spkv9757z7ka8x83",
+      "path": "/nix/store/6lqs87j33w7czrqvb1b0zhnx24cfsjy6-python3-3.14.7.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:1anxsj0gb7y1hwjz5dfbdh27i9jzp7gn66ds32ddcc5akck57wqp",
+      "path": "/nix/store/6qyyjmklz3yi5d4yga0p4a07mp2870i1-source"
+    },
+    {
+      "nix_store_query_hash": "sha256:1ax9iy0kvafi9z83y891aysrcvrb2yp9nhi34xcdv74snfdmpbcr",
+      "path": "/nix/store/a794ak4qwl04wypjy7z3vz15fq1xqjnh-libtool-2.6.2.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:14v3il60smyz6rqzdq7f5zq6vdqyl247mvc49k3vv94gnczzx4lb",
+      "path": "/nix/store/an5jpyihbmgih4hyh0n0kjlvmfamvsmv-source"
+    },
+    {
+      "nix_store_query_hash": "sha256:1g9cj5gdcyg4jrxh7yg8nyavcmks8nwzv2jlf3d57z97zh4zcz7d",
+      "path": "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source"
+    },
+    {
+      "nix_store_query_hash": "sha256:11nj7ymhgsp8ach6qm4pzpimq7vcd1rpkls095wr7ij3p5lw9jgl",
+      "path": "/nix/store/mga7990abdd17887227mkvcqnydjpp6a-autoconf-2.73.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:05i2kj5hq7i7555yqcih98cs4zv6sv4mdyz77w162jc9jpbgj3sp",
+      "path": "/nix/store/jkjwrc9yh59i9xd4dq18al2v6j5pbxrk-automake-1.18.1.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:0sfpfqrxz53jglxbmkfjk7saxchc2ibpwvyg3vvgx36sikgngzrq",
+      "path": "/nix/store/k7m2i9n6dldnrsy1055dwr240sa1lwsr-ghc-9.8.4.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:1nnd5bqk9ndj52yifi6mqpk2nsn334ccqzg4c9wz3hhlkwrkwfyr",
+      "path": "/nix/store/nfnaa14ysvzbyqnd5r4hclfa3km4938w-cabal-install-3.16.1.0.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:11k9vmrk4cvsk5db7x1mqwzlrdis9qvw4mkvv8wakk9bfj8rx9hv",
+      "path": "/nix/store/pjkcz5jjxjk6j147h0dsxl3zs4vmxwpa-patch-cabal-projects.py"
+    },
+    {
+      "nix_store_query_hash": "sha256:040jcyik39ikwd5ra58sxrbydis36hnfd6ra86iw8al9c44rjmcr",
+      "path": "/nix/store/s8nmhqrwl4iry5122dvn3iwxrrjnklvd-source"
+    },
+    {
+      "nix_store_query_hash": "sha256:0lklbn9qs3brdfwzrw6byxslr288spxw0rvgryf26ppklyhzkhz4",
+      "path": "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source"
+    }
+  ]
+}

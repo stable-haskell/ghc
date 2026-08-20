@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "not_a_binary_bind_to_ghc_rev": true,
+  "recorded_at_utc": "2026-08-20T12:22:00Z",
+  "head": "410de53e8395e73725815c04b633ae5860abdbc3",
+  "authoritative_ghc_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "facts": {
+    "ci_job": {
+      "run_id": 28905176254,
+      "job_id": 85750584380,
+      "url": "https://github.com/stable-haskell/ghc/actions/runs/28905176254/job/85750584380",
+      "name": "aarch64-darwin / ghc 98 / dynamic=0",
+      "head_sha": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "started_at": "2026-07-07T23:12:52Z",
+      "completed_at": "2026-07-08T00:55:30Z",
+      "job_conclusion": "failure",
+      "build_step_conclusion": "success",
+      "test_step_conclusion": "failure",
+      "full_log_bytes": 831726,
+      "full_log_sha256": "8954aaaa909bfe5d46cc64d3642da83bc0651efd6172f6b2a50f6a34465b80f6",
+      "full_log_fetch": "gh run view 28905176254 --repo stable-haskell/ghc --job 85750584380 --log"
+    },
+    "ci_cache": {
+      "step": "Cache stage0 cabal binary",
+      "result": "Cache not found for input keys: cabal-v1-aarch64-darwin-3b4c9712bf36e3d2b15aa55c4cf3af149dae51adfc986fd76a1bad75ba9ec566",
+      "use_system_cabal": false,
+      "make_command": "make QUIET=1 DYNAMIC=0"
+    },
+    "ci_stage0_cabal": {
+      "bootstrap_install_argv_prefix": "cabal --store-dir …/_build/stage0/store … install --installdir _build/cabal/bin/ --project-file cabal.project.stage0 --with-compiler ghc-9.8.4 cabal-install:exe:cabal",
+      "sdist": "cabal-install-3.17.0.1.tar.gz",
+      "built_package": "cabal-install-3.17.0.1 (exe:cabal)",
+      "completed": true,
+      "cabal_src_checkout": "HEAD is now at 01d053a Register: print --print-ipid output unconditionally"
+    },
+    "ci_stage1": {
+      "cabal_binary": "_build/cabal/bin/cabal",
+      "passed_with_build_compiler": true,
+      "argv_contains": "--with-build-compiler=ghc-9.8.4",
+      "toolchains_line": "- build compiler ghc-9.8.4",
+      "build_profile": "-w ghc-9.8.4 -W ghc-9.8.4 -O1",
+      "stage1_executables_timing": "11m 4s OK"
+    },
+    "pinned_cabal_src": {
+      "rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+      "narHash": "sha256-7Xz2Cfwn/VPacFSK/blFela2lbfo+QN7luR51l6RLL0=",
+      "store_path": "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source",
+      "nix_store_query_hash": "sha256:1g9cj5gdcyg4jrxh7yg8nyavcmks8nwzv2jlf3d57z97zh4zcz7d",
+      "cabal_install_version_field": "3.17.0.1",
+      "cabal_library_version_field": "3.17.0.1",
+      "with_build_compiler_defined": true,
+      "with_build_compiler_file": "cabal-install/src/Distribution/Client/Setup.hs",
+      "with_build_compiler_line": 1051
+    },
+    "nixpkgs_cabal_install": {
+      "version": "3.16.1.0",
+      "store_path": "/nix/store/xz2r3clcmbjnr8x1zxmpf0dq1raav22p-cabal-install-3.16.1.0",
+      "build_help_has_with_build_compiler": false,
+      "rejects_with_build_compiler": true
+    },
+    "ghc_makefile": {
+      "STAGE1_CABAL_BUILD_always_passes_with_build_compiler": true,
+      "USE_SYSTEM_CABAL_does_not_drop_that_flag": true,
+      "CABAL_default": "$(BUILD_DIR)/cabal/bin/cabal"
+    },
+    "failed_nix_attempt": {
+      "drv": "/nix/store/ipvf1gazcs6qi1hb0nv1cm464z94262p-ghc-jvm-native-oracle-9.14.drv",
+      "wrapped_cabal": "nixpkgs cabal-install 3.16.1.0 as _build/cabal/bin/cabal",
+      "exit_status": 2
+    }
+  },
+  "inferences": {
+    "ci_makefile_cabal_is_in_tree_3_17_0_1": "On this successful compiler build, Makefile CABAL is the in-tree cabal-install 3.17.0.1 built from cabal-src 01d053ac, not nixpkgs 3.16.1.0 and not the bootstrap cabal that ran stage0 install.",
+    "cache_hit_would_restore_that_same_binary": "CI USE_SYSTEM_CABAL=1 restores _build/cabal/bin from a cache of that stage0 cabal-install 3.17.0.1. This job was a cache miss, so it built that binary in-tree."
+  },
+  "hypotheses_not_tested": [
+    "nixpkgs cabal-install 3.16.1.0 can install cabal-install:exe:cabal 3.17.0.1 from rewritten flake-locked cabal.project.stage0 without git.",
+    "A cabal-install Hackage dependency closure for 3.17.0.1 can be fully hashed offline."
+  ],
+  "rejected_fixes": [
+    "Replace --with-build-compiler with --with-compiler (guess; CI uses both flags together).",
+    "Patch the GHC Makefile to drop --with-build-compiler (silently changes upstream semantics).",
+    "Keep nixpkgs cabal-install 3.16.1.0 as Makefile CABAL.",
+    "Add git to the Nix sandbox.",
+    "Depend on floating input-output-hk/actions/devx@latest."
+  ],
+  "proposed_fix_pending_review": {
+    "kind": "proposal",
+    "not_executed": true,
+    "statement": "The next native-ghc recipe must put cabal-install 3.17.0.1 from flake-locked cabal-src 01d053ac98e93b24f2f93234f0dbf185c63f1a88 (narHash sha256-7Xz2Cfwn/VPacFSK/blFela2lbfo+QN7luR51l6RLL0=) at _build/cabal/bin/cabal (Makefile CABAL). Keep make QUIET=1 DYNAMIC=0, keep --with-build-compiler, keep GHC0 = nixpkgs ghc-9.8.4, keep flake-locked SRPs, keep network disabled. Do not set GIT_COMMIT_ID as the bind.",
+    "how_to_obtain_the_binary": "CI cache-miss path: do not set USE_SYSTEM_CABAL; run Makefile stable-cabal / CABAL_INSTALL_STAGE0 so CABAL0 (a bootstrap cabal) installs cabal-install:exe:cabal from rewritten cabal.project.stage0 pointing at flake-locked cabal-src. Then stage1 uses that 3.17.0.1 binary. Bootstrap CABAL0 may remain nixpkgs cabal-install 3.16.1.0 only if it can perform that install offline; that is untested after the SRP rewriter fix."
+  },
+  "protected": {
+    "oracle_expected_0001": "absent",
+    "goal_0001_status": "blocked",
+    "goal_0020_status": "active",
+    "derivation_edited": false,
+    "second_compiler_build": false
+  }
+}

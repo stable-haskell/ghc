@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# First lines of flake-locked cabal-src 01d053ac cabal-install/cabal-install.cabal
+Cabal-Version:      3.6
+
+Name:               cabal-install
+Version:            3.17.0.1
+Synopsis:           The command-line interface for Cabal and Hackage.
+Description:

@@ -20,6 +20,12 @@ CI_PATH_FAIL = (
     ROOT
     / "oracle/0001/evidence/2026-08-20T120620Z-0020-ci-path-nix-failure/measurements.json"
 )
+RECON = (
+    ROOT
+    / "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/measurements.json"
+)
+CABAL_HDR = ROOT / "tests/provenance/fixtures/cabal-src/cabal-install.cabal.header"
+CABAL_FLAG = ROOT / "tests/provenance/fixtures/cabal-src/Setup.with-build-compiler.fragment"
 
 
 class CiBootstrapPathTests(unittest.TestCase):
@@ -116,6 +122,54 @@ class CiBootstrapPathTests(unittest.TestCase):
         log = (CI_PATH_FAIL.parent / "nix-build.log").read_bytes()
         digest = __import__("hashlib").sha256(log).hexdigest()
         self.assertEqual(digest, record["facts"]["nix_build_log"]["sha256"])
+        argv = json.loads((CI_PATH_FAIL.parent / "rejected-argv.json").read_text(encoding="utf-8"))
+        self.assertEqual(argv["nix_exit_status"], 2)
+        self.assertIn("--with-build-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc", argv["argv"])
+        resources = json.loads(
+            (CI_PATH_FAIL.parent / "process-and-resources.json").read_text(encoding="utf-8")
+        )
+        self.assertFalse(resources["build"]["timeout_reached"])
+        self.assertEqual(resources["cleanup"]["pgrep_native_ghc_or_nix_build"], "no matching processes")
+        self.assertFalse(resources["cleanup"]["failed_output_realized"])
+        drv_inputs = json.loads((CI_PATH_FAIL.parent / "drv-inputs.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            drv_inputs["derivation"],
+            "/nix/store/ipvf1gazcs6qi1hb0nv1cm464z94262p-ghc-jvm-native-oracle-9.14.drv",
+        )
+        cabal_drv = next(r for r in drv_inputs["references"] if "cabal-install-3.16.1.0.drv" in r["path"])
+        self.assertEqual(cabal_drv["nix_store_query_hash"], "sha256:1nnd5bqk9ndj52yifi6mqpk2nsn334ccqzg4c9wz3hhlkwrkwfyr")
+
+    def test_ci_successful_build_used_cabal_install_3_17_0_1_with_build_compiler(self) -> None:
+        record = json.loads(RECON.read_text(encoding="utf-8"))
+        self.assertEqual(record["facts"]["ci_job"]["job_id"], 85750584380)
+        self.assertEqual(record["facts"]["ci_job"]["head_sha"], "2c2ebfa8a18a017f023d3681efc98e6731281abd")
+        self.assertEqual(record["facts"]["ci_cache"]["use_system_cabal"], False)
+        self.assertEqual(record["facts"]["ci_stage0_cabal"]["built_package"], "cabal-install-3.17.0.1 (exe:cabal)")
+        self.assertTrue(record["facts"]["ci_stage1"]["passed_with_build_compiler"])
+        self.assertEqual(record["facts"]["pinned_cabal_src"]["cabal_install_version_field"], "3.17.0.1")
+        self.assertNotEqual(
+            record["facts"]["nixpkgs_cabal_install"]["version"],
+            record["facts"]["pinned_cabal_src"]["cabal_install_version_field"],
+        )
+        excerpt = (RECON.parent / "ci-job-85750584380-excerpt.txt").read_text(encoding="utf-8")
+        self.assertIn("Cache not found for input keys", excerpt)
+        self.assertIn("cabal-install-3.17.0.1 (exe:cabal)", excerpt)
+        self.assertIn("--with-build-compiler=ghc-9.8.4", excerpt)
+        self.assertIn("01d053a", excerpt)
+        self.assertNotIn("USE_SYSTEM_CABAL=1", excerpt)
+        self.assertTrue(record["proposed_fix_pending_review"]["not_executed"])
+        self.assertFalse(record["protected"]["derivation_edited"])
+        self.assertFalse(record["protected"]["second_compiler_build"])
+
+    def test_pinned_cabal_src_defines_with_build_compiler_at_3_17_0_1(self) -> None:
+        header = CABAL_HDR.read_text(encoding="utf-8")
+        self.assertIn("Name:               cabal-install", header)
+        self.assertIn("Version:            3.17.0.1", header)
+        flag = CABAL_FLAG.read_text(encoding="utf-8")
+        self.assertIn('["with-build-compiler", "with-build-hc"]', flag)
+        nix = NIX.read_text(encoding="utf-8")
+        self.assertIn("cabal-install", nix)
+        self.assertIn("USE_SYSTEM_CABAL=1", nix)
 
 
 if __name__ == "__main__":
