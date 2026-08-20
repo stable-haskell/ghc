@@ -1,6 +1,7 @@
 /.agent-runs/
 /.cache/
 /.direnv/
+.direnv/
 /.envrc.local
 /.gradle/
 /.idea/

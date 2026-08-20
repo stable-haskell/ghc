@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "profile_id": "stable-ghc-9.14",
+  "source_profile": "stable-ghc-9.14",
+  "jstg_abi": "jstg-0.1-draft",
+  "rts_abi": "ghc-jvm-rts-0.1-draft",
+  "jdk_profile": "jdk-25",
+  "classfile_major": 69,
+  "machine_model": "jvm64",
+  "platform_profile": "pure+ffm-darwin-aarch64",
+  "bytecode_library": "jdk-25-classfile-api",
+  "integration_route": "in-tree-backend-hook",
+  "ghc_origin": "https://github.com/stable-haskell/ghc",
+  "ghc_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "bootstrap_ghc": "9.8.4",
+  "word_bits": 64,
+  "notes": "Initial host is aarch64-darwin. Pure bytecode is the default execution profile; FFM is declared for later native-FFI work. See ADR 0006 and ADR 0007."
+}

@@ -2,12 +2,17 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 94,
+  "file_count": 104,
   "files": [
     {
+      "path": ".envrc",
+      "bytes": 48,
+      "sha256": "f589eba9ef762ad26b001e2dd30f99eda0d8a651b8d95b8c61b36af512c0364b"
+    },
+    {
       "path": ".gitignore",
-      "bytes": 201,
-      "sha256": "3734cbe23d7cf7f14343e29a9fae1f69dad7edae061033a14f4b2a46ca5e6bb7"
+      "bytes": 210,
+      "sha256": "9dd6b691b1a1fbb15c603d4e4804ef8ec344d3dc55362723727966025e0dfdfa"
     },
     {
       "path": "AGENTS.md",
@@ -26,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 1343,
-      "sha256": "3d300d7a0430b52392991e3e7a9fa0988b32ccb394d452ca6da3d635576bf83a"
+      "bytes": 1791,
+      "sha256": "694b734a077c630c34a7dd32dd274bef7d3cea91454b5578a90f62d85e8472ca"
     },
     {
       "path": "README.md",
@@ -65,14 +70,19 @@
       "sha256": "cb76f7965215913178991ec791fd6196aa6e4f61f709809347de59f684ef1428"
     },
     {
+      "path": "docs/adr/0007-stable-haskell-ghc-9.14-origin.md",
+      "bytes": 2537,
+      "sha256": "63ed34315ac71e47a18fd1ab1621cede31dacc1f3c0a6fcfc72ecca495bd561b"
+    },
+    {
       "path": "docs/architecture/COMPATIBILITY-CONTRACT.md",
       "bytes": 3604,
       "sha256": "166a45c0c3ced5a74f7f09f7705fb6513da731d3d3186a144fea4e5d21b9dd9b"
     },
     {
       "path": "docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md",
-      "bytes": 27317,
-      "sha256": "401bf7e5a034cc81985d92083c678fab4d0e7af9cc7a0bfc642afb5da1a3936b"
+      "bytes": 27353,
+      "sha256": "e20a8fdead525f352d660848883c6249540fa4d30c420fb6418bb63d0657c03a"
     },
     {
       "path": "docs/architecture/INVARIANTS.md",
@@ -121,8 +131,8 @@
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
-      "bytes": 2446,
-      "sha256": "7963a265b32b59aa13f2af41a4c14044aec693df2ea19e4e11190afe00816e56"
+      "bytes": 3026,
+      "sha256": "c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1"
     },
     {
       "path": "docs/roadmap/FILE-OWNERSHIP.md",
@@ -158,6 +168,16 @@
       "path": "docs/testing/RISK-REGISTER.md",
       "bytes": 4139,
       "sha256": "774f6bf10d5a200c4fb8068225dd96e7853ce4c3ebe2d0991e5808cc2f78d1bf"
+    },
+    {
+      "path": "flake.lock",
+      "bytes": 3304,
+      "sha256": "af3770c606020fd9ad7fd78e440ab1f0e0c4599b44441c5126e9c413f52b0a81"
+    },
+    {
+      "path": "flake.nix",
+      "bytes": 2404,
+      "sha256": "006c25d12cbbc546ec553371e674884617b2d764c1e2d97537bc8f15a3316a20"
     },
     {
       "path": "goal-prompts/0000-repository-foundation-and-pins.goal",
@@ -410,9 +430,14 @@
       "sha256": "8f4f04397f109b9e01980ff49ed083bbd056c27ff62e9fbf139c080b6285560b"
     },
     {
+      "path": "profiles/initial-profile.json",
+      "bytes": 717,
+      "sha256": "59168430bc6e539d5a780cf593e5914face5519147666e65dbecaa8d52af32d0"
+    },
+    {
       "path": "schemas/README.md",
-      "bytes": 625,
-      "sha256": "3b9bfff5e8e32f1d520eb0d302ef501f3cb779a02078512e5b28331d8e754d73"
+      "bytes": 674,
+      "sha256": "f149727ef3d1159318fd1d235ecd707be41c468b9be89491e092cf200ae98bec"
     },
     {
       "path": "schemas/goal-state.schema.json",
@@ -423,6 +448,16 @@
       "path": "schemas/leases.schema.json",
       "bytes": 1587,
       "sha256": "98c82507a7e8d4ba5398d2275ea253f9752b4e112b7ed391dc17aa22edaf286a"
+    },
+    {
+      "path": "schemas/profile.schema.json",
+      "bytes": 1371,
+      "sha256": "7845633b375816e89df06d90ff0f730c1c530caeac0b7a07332d2e1158b9a41f"
+    },
+    {
+      "path": "schemas/source-manifest.schema.json",
+      "bytes": 2386,
+      "sha256": "37e054d76cbc6493bca67e3bada98d46b91146d05058341281d936b973f03ef8"
     },
     {
       "path": "schemas/subagent-report.schema.json",
@@ -465,6 +500,16 @@
       "sha256": "774824c9014b79c61d440670e7113a8ee28c1c88fa321bef21941a7e7602b145"
     },
     {
+      "path": "scripts/verify_sources.py",
+      "bytes": 6684,
+      "sha256": "b4cf0130fd4f5c6e95857cb52b2c7a509e4535065cc98ce394a8190325d2d808"
+    },
+    {
+      "path": "sources/manifest.json",
+      "bytes": 5614,
+      "sha256": "199551855c1383aef0db67cbaee991e40588a879a9ad8149e3f1d1a2416bac85"
+    },
+    {
       "path": "state/goal-state.json",
       "bytes": 10081,
       "sha256": "4f2a7bf9d88269fd53f753e5ba73ad528b865d3f3f717a3585da352ee0d6fc68"
@@ -473,6 +518,11 @@
       "path": "state/leases.json",
       "bytes": 42,
       "sha256": "6161eaa6903b218752661343bb76713b72ad1f16462243cc1782815da572fcba"
+    },
+    {
+      "path": "tests/foundation/test_manifest.py",
+      "bytes": 5339,
+      "sha256": "299a01430359d547cae4aee9c0bc82b99927e7b6f87838e453c8d0e95373754e"
     }
   ]
 }

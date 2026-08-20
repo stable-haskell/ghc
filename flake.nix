@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: Apache-2.0
+{
+  description = "GHC Haskell on the JVM — Stable Haskell GHC 9.14 frontend pin";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    ghc-src = {
+      url = "github:stable-haskell/ghc/2c2ebfa8a18a017f023d3681efc98e6731281abd";
+      flake = false;
+    };
+    cabal-src = {
+      url = "github:stable-haskell/cabal/01d053ac98e93b24f2f93234f0dbf185c63f1a88";
+      flake = false;
+    };
+    hsc2hs-src = {
+      url = "github:stable-haskell/hsc2hs/d07eea1260894ce5fe456f881fbc62366c9eb1b7";
+      flake = false;
+    };
+    hackage-security-src = {
+      url = "github:stable-haskell/hackage-security/baaad2e189a8203966f7d3f752a348f02eefd1b2";
+      flake = false;
+    };
+    hpc-bin-src = {
+      url = "github:stable-haskell/hpc-bin/5923da3fe77993b7afc15b5163cffcaa7da6ecf5";
+      flake = false;
+    };
+  };
+
+  outputs = { self, nixpkgs, ghc-src, cabal-src, hsc2hs-src, hackage-security-src, hpc-bin-src }:
+    let
+      systems = [
+        "aarch64-darwin"
+        "x86_64-darwin"
+        "aarch64-linux"
+        "x86_64-linux"
+      ];
+      forAllSystems = nixpkgs.lib.genAttrs systems;
+    in
+    {
+      packages = forAllSystems (system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+        in
+        {
+          ghc-src = ghc-src;
+          cabal-src = cabal-src;
+          hsc2hs-src = hsc2hs-src;
+          hackage-security-src = hackage-security-src;
+          hpc-bin-src = hpc-bin-src;
+          jdk = pkgs.temurin-bin-25;
+          bootstrap-ghc = pkgs.haskell.compiler.ghc984;
+        });
+
+      devShells = forAllSystems (system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+        in
+        {
+          default = pkgs.mkShell {
+            name = "ghc-jvm";
+            packages = with pkgs; [
+              git
+              gnumake
+              python312
+              python312Packages.jsonschema
+              temurin-bin-25
+              haskell.compiler.ghc984
+              cabal-install
+              autoconf
+              automake
+              libtool
+              pkg-config
+              gmp
+              ncurses
+            ];
+            JAVA_HOME = "${pkgs.temurin-bin-25}";
+            GHC0 = "${pkgs.haskell.compiler.ghc984}/bin/ghc";
+            GHC_JVM_PROFILE = "stable-ghc-9.14";
+            GHC_JVM_SRC = "${ghc-src}";
+          };
+        });
+    };
+}

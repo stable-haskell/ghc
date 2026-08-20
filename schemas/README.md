@@ -6,5 +6,7 @@ These schemas constrain autonomous multi-agent execution before compiler-specifi
 - `subagent-report.schema.json` — machine-checkable completion/evidence report.
 - `leases.schema.json` — active path leases and status.
 - `goal-state.schema.json` — roadmap dependency/status state.
+- `source-manifest.schema.json` — immutable source pins.
+- `profile.schema.json` — named compatibility profile.
 
-Goal 0000 must choose and pin a JSON Schema validator inside Nix, add schema-validation Make targets, and test malformed/unknown-field cases. The handoff validator currently performs structural JSON checks without external dependencies.
+Nix pins `python3Packages.jsonschema`. `make source-verify` validates instances when that package is on `PYTHONPATH`. The handoff validator still parses JSON without it.

@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/ghc-jvm/profile-v1.schema.json",
+  "title": "GHC-JVM compatibility profile v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "profile_id",
+    "source_profile",
+    "jstg_abi",
+    "rts_abi",
+    "jdk_profile",
+    "machine_model",
+    "platform_profile",
+    "bytecode_library",
+    "integration_route",
+    "ghc_origin"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "profile_id": {
+      "type": "string"
+    },
+    "source_profile": {
+      "type": "string"
+    },
+    "jstg_abi": {
+      "type": "string"
+    },
+    "rts_abi": {
+      "type": "string"
+    },
+    "jdk_profile": {
+      "type": "string"
+    },
+    "classfile_major": {
+      "type": "integer"
+    },
+    "machine_model": {
+      "const": "jvm64"
+    },
+    "platform_profile": {
+      "type": "string"
+    },
+    "bytecode_library": {
+      "type": "string"
+    },
+    "integration_route": {
+      "enum": [
+        "in-tree-backend-hook",
+        "external-plugin"
+      ]
+    },
+    "ghc_origin": {
+      "type": "string"
+    },
+    "ghc_rev": {
+      "type": "string"
+    },
+    "bootstrap_ghc": {
+      "type": "string"
+    },
+    "word_bits": {
+      "const": 64
+    },
+    "notes": {
+      "type": "string"
+    }
+  }
+}

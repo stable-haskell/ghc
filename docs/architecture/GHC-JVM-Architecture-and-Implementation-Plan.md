@@ -3,7 +3,7 @@
 - **Status:** implementation baseline
 - **Date:** 2026-08-20
 - **Owner:** Moritz Angermann <moritz@zw3rk.com>
-- **Initial profile:** to be verified and pinned by Goal 0000
+- **Initial profile:** `stable-ghc-9.14` on `github:stable-haskell/ghc` (ADR 0007); JDK 25; jvm64
 - **Execution model:** one Grok governor, bounded isolated subagents
 
 ## 1. Purpose
