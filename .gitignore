@@ -21,6 +21,7 @@
 *.hprof
 *.jfr
 *.log
+!oracle/**/evidence/**/*.log
 *.tmp
 *.swp
 .DS_Store
