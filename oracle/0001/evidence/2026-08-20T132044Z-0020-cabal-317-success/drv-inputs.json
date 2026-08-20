@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "derivation": "/nix/store/dgrw15hw4pncxkw40jqi2z80791aygkr-cabal-install-3.17.0.1.drv",
+  "derivation_nix_store_query_hash": "sha256:03dkg13cmib42d5xwhvs7jd0sxvm7z6945mf0c62na7bx0xyysiy",
+  "derivation_file_sha256": "ee0fdffc1ee29a1eae7b0fb2a388af317deffe1127ef82fb9da954ea6d04ef4d",
+  "query": "nix-store --query --references and --hash of each reference",
+  "references": [
+    {
+      "nix_store_query_hash": "sha256:1kalkrpili8kz1qr1w7xziaq0vjcwbm4ad8xsb5f43s6palf9mjy",
+      "path": "/nix/store/l622p70vy8k5sh7y5wizi5f2mic6ynpg-source-stdenv.sh"
+    },
+    {
+      "nix_store_query_hash": "sha256:0fb2hr6wamcr5f9my5w3slxlv95p4xwn8lz8vzbcqmgj9jbb5243",
+      "path": "/nix/store/shkw4qm9qcw5sc5n1k5jznc83ny02r39-default-builder.sh"
+    },
+    {
+      "nix_store_query_hash": "sha256:0csz80m95sb6kcd5qkb73r5ac942vyxrwcxlr4w7jh5gkx7lii9z",
+      "path": "/nix/store/86kcbgkh8sj3vgw66rhcc2k524530az6-bash-5.3p15.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:1pmlr5kqcb5ys4va3w6q2fysnhvkp4i6s7sykc8wnk9sm9vryhfv",
+      "path": "/nix/store/zv32zilz19r7njm3vr8dazgh8zhwy284-zlib-1.3.2.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:0iw1iwywm2vsz2xhchz72nrxcwyb08ybqq67pqi8vqn4rxxfi4df",
+      "path": "/nix/store/34jvdhwxrl852fqgnw5s3v0r83m8sgqi-stdenv-darwin.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:0swn7n78vppa7vx7f8cydz6fwpf4zirpbv38zb9r5khhg27q48ds",
+      "path": "/nix/store/50c0fg8f3dkyfwr1adla94d7vwla7p5f-alex-3.5.4.2.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:0k29knws4csdgnl108hra7fh5gbxvpk758q61hnrz03c69ad42j6",
+      "path": "/nix/store/6bz54alfyd7jz1m8wpkqbfxh1dl9iy04-pkg-config-wrapper-0.29.2.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:12x5b5g6kn1vifr2vdkwnb7ysz4m6rgynhi8spkv9757z7ka8x83",
+      "path": "/nix/store/6lqs87j33w7czrqvb1b0zhnx24cfsjy6-python3-3.14.7.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:1g9cj5gdcyg4jrxh7yg8nyavcmks8nwzv2jlf3d57z97zh4zcz7d",
+      "path": "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source"
+    },
+    {
+      "nix_store_query_hash": "sha256:0sfpfqrxz53jglxbmkfjk7saxchc2ibpwvyg3vvgx36sikgngzrq",
+      "path": "/nix/store/k7m2i9n6dldnrsy1055dwr240sa1lwsr-ghc-9.8.4.drv"
+    },
+    {
+      "nix_store_query_hash": "sha256:0ifvbdi8glqgynjjkrfin6wwjlkfrlklyg3ka6n2bfa0szs44rpz",
+      "path": "/nix/store/v64ic5xr0m1l24l94cpv9cb7zylqda5w-cabal-317-bootstrap-sources.drv"
+    }
+  ]
+}

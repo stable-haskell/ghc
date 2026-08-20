@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 228,
+  "file_count": 237,
   "files": [
     {
       "path": ".envrc",
@@ -38,6 +38,11 @@
       "path": "README.md",
       "bytes": 5369,
       "sha256": "471a33e2a9347baf66512c4acddb964c30072037dd23576729bc008bce3b4c03"
+    },
+    {
+      "path": "artifacts/cabal-install-317/manifest.json",
+      "bytes": 2865,
+      "sha256": "6a8671a7ce9783a2962e491f37c6872268fb6df3d0de6235ebe79f89a1d18f1c"
     },
     {
       "path": "docs/adr/0001-post-unarise-jstg-seam.md",
@@ -421,8 +426,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11679,
-      "sha256": "d8ceaa65d703fcbadf909685906d835b6651b9f3a8d3ba66466b9268aaa4d45e"
+      "bytes": 12065,
+      "sha256": "abb98fe0fbf1e758a4ab051ddbec4342b6f03c5d5510889be7daa1c81b1f02ba"
     },
     {
       "path": "goals/INDEX.md",
@@ -768,6 +773,46 @@
       "path": "oracle/0001/evidence/2026-08-20T130758Z-0020-alex-paths-review/task.json",
       "bytes": 2409,
       "sha256": "94af5efdb90b2e3580b157e3b85e63e0f48e576e22c264ba6507654ae3b5e9c9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/README.md",
+      "bytes": 2680,
+      "sha256": "3cc05dc803f7c88314b4c0cbea8143c1be95abbc6b74048d01f327e1faa58768"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/SHA256SUMS",
+      "bytes": 585,
+      "sha256": "01c90275c95d5c8493613de98eea851a5e1fbc6e536aa7ec09fb12909e29fd26"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/drv-inputs.json",
+      "bytes": 2438,
+      "sha256": "770737cfbedeea8deea29daf37720867eca9745fd3ec72c50247b335fb14c7c0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/identity-cli.txt",
+      "bytes": 229,
+      "sha256": "278ce0d92442d785cd8d2458dfb8dbeb36d1be92c55b185749a8a9ee3065bf29"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/measurements.json",
+      "bytes": 5397,
+      "sha256": "05f012f2f2b20f3a89aabd806b0da61eb9feac24cefc0dc9cd85f3f72c73975c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/nix-build.log",
+      "bytes": 404782,
+      "sha256": "b230e23e0bafe4a5806699b26361028ce6fc3b9be77093994a8370ebd607f238"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/process-and-resources.json",
+      "bytes": 1130,
+      "sha256": "1f01bf79416532652be4cb8b0d9038120b1e258798227dfc2d1ee9c79b99572a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/runtime-closure.json",
+      "bytes": 1348,
+      "sha256": "09ac7592c9c9e7bd6ba69619038bf2f4c37fbb8ad6ce4af5f4fca6a6d0221e1e"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -1121,8 +1166,8 @@
     },
     {
       "path": "tests/provenance/test_cabal_install_317_identity.py",
-      "bytes": 4678,
-      "sha256": "0e54115046b9d94c4571ef897b0edf723787cba98962f35dbcee52482130e58d"
+      "bytes": 6500,
+      "sha256": "dbba742ec2ce35139440f5b4ba8f8dbe92c76b6916d055cb5541d38ca7b8284d"
     },
     {
       "path": "tests/provenance/test_cabal_install_317_recipe.py",

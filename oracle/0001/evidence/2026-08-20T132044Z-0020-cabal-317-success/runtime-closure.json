@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "output": "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1",
+  "output_nix_store_query_hash": "sha256:03k8ba38qwj9d4bk4mgpjjpk3l9hy8j6w8whsyk2v5djwm8bj5sa",
+  "fingerprint_sha256": "9cc8418843634313d367e8d730844e9b9120bfc6406af6883b2e873304a55ff8",
+  "fingerprint_method": "sha256 of sorted 'hash  path\\n' lines from nix-store --query --requisites of the output",
+  "requisites": [
+    {
+      "nix_store_query_hash": "sha256:03k8ba38qwj9d4bk4mgpjjpk3l9hy8j6w8whsyk2v5djwm8bj5sa",
+      "path": "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1"
+    },
+    {
+      "nix_store_query_hash": "sha256:1bnms0a1h85qk9l68lwgbhcnv8q3iv1mb8fr70xzffljq0hkvdkx",
+      "path": "/nix/store/w04zg2nbq1bm6767xnqkj129z52kprwn-libresolv-96"
+    },
+    {
+      "nix_store_query_hash": "sha256:1lgq2cycqn1ww6i2qrhxyj4wyrlppvz9s17yy00l0i06n48dbfzw",
+      "path": "/nix/store/x66vl94b37qshkwsbcwsa6izzl36467a-libiconv-115.100.1"
+    },
+    {
+      "nix_store_query_hash": "sha256:1p9rdd56n0aj7lryq154b2wpq9n55h0kjri4knvw1avmbii7swk7",
+      "path": "/nix/store/xm36788bm9i0s7fd2x24ny6r215mf59p-gmp-with-cxx-6.3.0"
+    },
+    {
+      "nix_store_query_hash": "sha256:0vhi6xh8dr1118nv28bz30gr36vi4vzx602ksnwcj1q9pazrgsfg",
+      "path": "/nix/store/yakc89h1xr3jzzrlffybpywh3qm0m0mc-libffi-40"
+    }
+  ]
+}

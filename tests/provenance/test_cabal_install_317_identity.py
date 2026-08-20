@@ -26,6 +26,10 @@ FAIL_EV = (
     ROOT
     / "oracle/0001/evidence/2026-08-20T124450Z-0020-cabal-317-bootstrap-failure/measurements.json"
 )
+SUCCESS_EV = (
+    ROOT
+    / "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/measurements.json"
+)
 
 
 class CabalInstall317IdentityTests(unittest.TestCase):
@@ -42,11 +46,40 @@ class CabalInstall317IdentityTests(unittest.TestCase):
         self.assertEqual(digest, record["facts"]["nix_build_log"]["sha256"])
         self.assertIn(b"getDataDir", log)
 
+    def test_success_evidence_is_317_offline_with_both_flags(self) -> None:
+        record = json.loads(SUCCESS_EV.read_text(encoding="utf-8"))
+        self.assertEqual(record["head"], "049db669531f780c23b1789e3202354c060e8e07")
+        self.assertEqual(record["command"]["exit_status"], 0)
+        self.assertEqual(record["command"]["network"], "disabled")
+        self.assertEqual(record["facts"]["binary"]["numeric_version"], "3.17.0.1")
+        self.assertTrue(record["facts"]["binary"]["accepts_with_compiler"])
+        self.assertTrue(record["facts"]["binary"]["accepts_with_build_compiler"])
+        self.assertEqual(record["facts"]["first_compiled_unit"], "lib:Cabal-syntax")
+        self.assertFalse(record["facts"]["log_contains_Building_alex"])
+        self.assertFalse(record["facts"]["log_contains_does_not_export_getDataDir"])
+        self.assertFalse(record["facts"]["native_ghc_nix_edited"])
+        self.assertFalse(record["facts"]["native_ghc_build"])
+        log = (SUCCESS_EV.parent / "nix-build.log").read_bytes()
+        digest = __import__("hashlib").sha256(log).hexdigest()
+        self.assertEqual(digest, record["facts"]["nix_build_log"]["sha256"])
+        self.assertEqual(
+            digest, "b230e23e0bafe4a5806699b26361028ce6fc3b9be77093994a8370ebd607f238"
+        )
+        self.assertIn(b"lib:Cabal-syntax", log)
+        self.assertNotIn(b"does not export", log)
+        self.assertNotIn(b"Building alex", log)
+
     def test_missing_manifest_fails_closed(self) -> None:
-        self.assertFalse(MANIFEST.is_file())
-        errors = verify()
+        missing = ROOT / "artifacts/cabal-install-317/does-not-exist.json"
+        self.assertFalse(missing.is_file())
+        errors = verify(missing)
         self.assertTrue(errors)
         self.assertTrue(any("missing artifact manifest" in e for e in errors))
+
+    def test_matching_manifest_binds_binary_and_cli_flags(self) -> None:
+        self.assertTrue(MANIFEST.is_file())
+        errors = verify()
+        self.assertEqual(errors, [])
 
     def test_wrong_version_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

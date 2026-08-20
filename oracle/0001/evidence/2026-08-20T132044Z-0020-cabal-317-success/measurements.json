@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "not_a_native_ghc_bind": true,
+  "recorded_at_utc": "2026-08-20T13:20:44Z",
+  "head": "049db669531f780c23b1789e3202354c060e8e07",
+  "command": {
+    "argv": [
+      "nix",
+      "build",
+      ".#cabal-install-317",
+      "-L",
+      "--max-jobs",
+      "1",
+      "--cores",
+      "4",
+      "--offline",
+      "--out-link",
+      ".cache/cabal-install-317"
+    ],
+    "network": "disabled",
+    "started_utc": "2026-08-20T13:20:44Z",
+    "ended_utc": "2026-08-20T13:33:05Z",
+    "wall_seconds_approx": 741,
+    "exit_status": 0,
+    "timeout_reached": false,
+    "no_output_stall": false
+  },
+  "facts": {
+    "derivation": {
+      "path": "/nix/store/dgrw15hw4pncxkw40jqi2z80791aygkr-cabal-install-3.17.0.1.drv",
+      "file_sha256": "ee0fdffc1ee29a1eae7b0fb2a388af317deffe1127ef82fb9da954ea6d04ef4d",
+      "nix_store_query_hash": "sha256:03dkg13cmib42d5xwhvs7jd0sxvm7z6945mf0c62na7bx0xyysiy",
+      "output_path": "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1",
+      "output_nix_store_query_hash": "sha256:03k8ba38qwj9d4bk4mgpjjpk3l9hy8j6w8whsyk2v5djwm8bj5sa"
+    },
+    "binary": {
+      "path": "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1/bin/cabal",
+      "bytes": 89478016,
+      "sha256": "874c094db690e4ffac8d70af992f9ede8fc07d0b4b2aa217a46065ddb641a28e",
+      "numeric_version": "3.17.0.1",
+      "version_text": "cabal-install version 3.17.0.1\ncompiled using version 3.17.0.1 of the Cabal library",
+      "accepts_with_compiler": true,
+      "accepts_with_build_compiler": true
+    },
+    "nix_build_log": {
+      "path": "oracle/0001/evidence/2026-08-20T132044Z-0020-cabal-317-success/nix-build.log",
+      "bytes": 404782,
+      "sha256": "b230e23e0bafe4a5806699b26361028ce6fc3b9be77093994a8370ebd607f238"
+    },
+    "bootstrap_sources": {
+      "path": "/nix/store/0d9j4h0mh42yc6n5qzwm1v6kfai0m3la-cabal-317-bootstrap-sources",
+      "nix_store_query_hash": "sha256:0yhff9bfc46594wjn461hl223v5hmr6v4jxnbaib8sxx627hv4m3",
+      "prefetched_before_offline_build": true,
+      "skipped_bootstrap_tools": [
+        {
+          "package": "alex",
+          "version": "3.5.3.0",
+          "component": "exe:alex"
+        },
+        {
+          "package": "hsc2hs",
+          "version": "0.68.10",
+          "component": "exe:hsc2hs"
+        }
+      ]
+    },
+    "tools": {
+      "alex": {
+        "origin": "nixpkgs",
+        "version": "3.5.4.2",
+        "path": "/nix/store/i1p1nlqigci0rd7ibgakk3bw1ls4qy8z-alex-3.5.4.2",
+        "nix_store_query_hash": "sha256:1vqab7gapjnvm4pys8682w5cprzxcvgriwgylnr9k07i72g9d7kb",
+        "version_text": "Alex version 3.5.4.2, (c) 2003 Chris Dornan and Simon Marlow"
+      },
+      "bootstrap_ghc": {
+        "origin": "nixpkgs",
+        "version": "9.8.4",
+        "path": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4",
+        "nix_store_query_hash": "sha256:0gc1jklzgd7gdi0sxs4isk6283pnfmsf9iq2nc44vai5hw4903jh"
+      },
+      "hsc2hs": {
+        "origin": "ghc-9.8.4-bundled",
+        "version": "0.68.10",
+        "path": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/hsc2hs-ghc-9.8.4"
+      }
+    },
+    "cabal_src_store": {
+      "path": "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source",
+      "nix_store_query_hash": "sha256:1g9cj5gdcyg4jrxh7yg8nyavcmks8nwzv2jlf3d57z97zh4zcz7d",
+      "rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+      "nar_hash": "sha256-7Xz2Cfwn/VPacFSK/blFela2lbfo+QN7luR51l6RLL0="
+    },
+    "runtime_closure_fingerprint_sha256": "9cc8418843634313d367e8d730844e9b9120bfc6406af6883b2e873304a55ff8",
+    "first_compiled_unit": "lib:Cabal-syntax",
+    "log_contains_getDataDir": true,
+    "log_contains_Building_alex": false,
+    "log_contains_Building_hsc2hs": false,
+    "log_contains_Lexer_hs": true,
+    "log_contains_with_hsc2hs_ghc": true,
+    "log_contains_Bootstrapping_finished": true,
+    "artifacts_cabal_install_317_manifest": "artifacts/cabal-install-317/manifest.json",
+    "oracle_expected_0001": "absent",
+    "native_ghc_nix_edited": false,
+    "native_ghc_build": false,
+    "leftover_processes": false,
+    "log_contains_does_not_export_getDataDir": false,
+    "getDataDir_log_kind": "GHC-15328/-Wdeprecations on Paths_Cabal.version imports while compiling Cabal-3.17 with the host Cabal-3.10 nixpkgs Paths patch. Not a Paths_alex getDataDir compile error."
+  },
+  "inferences": {
+    "p_alex_tool": "Skipping exe:alex and exe:hsc2hs and supplying nixpkgs alex 3.5.4.2 plus GHC hsc2hs unblocked bootstrap.py. First compiled unit was Cabal-syntax, not alex-3.5.3.0.",
+    "f20_alex_4": "This success does not prove every later bootstrap unit is immune to the nixpkgs Cabal 3.10 Paths_ getDataDir omission; it proves the known first-unit failure is gone and cabal-install 3.17.0.1 was produced."
+  },
+  "hypotheses_not_tested": [
+    "A second clean rebuild of the same drv reproduces the binary SHA-256 (Goal 0020 compiler-bind criterion; not required to bind this Cabal tool before native-ghc recipe review).",
+    "Using this binary as Makefile CABAL with --with-build-compiler builds native GHC stage1."
+  ],
+  "blocker": "cabal-install 3.17.0.1 tool exists and is hash-bound. Do not edit nix/native-ghc.nix until the isolated provenance review of this closure passes. Goal 0001 stays blocked. Do not capture oracle/expected/0001/."
+}

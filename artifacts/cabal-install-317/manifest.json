@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "goal_id": "0020",
+  "cabal_src_rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+  "cabal_src_nar_hash": "sha256-7Xz2Cfwn/VPacFSK/blFela2lbfo+QN7luR51l6RLL0=",
+  "cabal_version": "3.17.0.1",
+  "nix_derivation": "/nix/store/dgrw15hw4pncxkw40jqi2z80791aygkr-cabal-install-3.17.0.1.drv",
+  "nix_output_path": "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1",
+  "nix_output_hash": "sha256:03k8ba38qwj9d4bk4mgpjjpk3l9hy8j6w8whsyk2v5djwm8bj5sa",
+  "binary_path": "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1/bin/cabal",
+  "binary_sha256": "874c094db690e4ffac8d70af992f9ede8fc07d0b4b2aa217a46065ddb641a28e",
+  "network": "disabled",
+  "build_offline": true,
+  "accepts_with_compiler": true,
+  "accepts_with_build_compiler": true,
+  "inputs": [
+    {
+      "id": "cabal-src",
+      "kind": "git",
+      "identity": "01d053ac98e93b24f2f93234f0dbf185c63f1a88"
+    },
+    {
+      "id": "cabal-src-nar",
+      "kind": "nar",
+      "identity": "sha256-7Xz2Cfwn/VPacFSK/blFela2lbfo+QN7luR51l6RLL0="
+    },
+    {
+      "id": "cabal-src-store",
+      "kind": "nix-store",
+      "identity": "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source sha256:1g9cj5gdcyg4jrxh7yg8nyavcmks8nwzv2jlf3d57z97zh4zcz7d"
+    },
+    {
+      "id": "derivation-hash",
+      "kind": "nix-store",
+      "identity": "sha256:03dkg13cmib42d5xwhvs7jd0sxvm7z6945mf0c62na7bx0xyysiy"
+    },
+    {
+      "id": "output-nar",
+      "kind": "nix-store",
+      "identity": "sha256:03k8ba38qwj9d4bk4mgpjjpk3l9hy8j6w8whsyk2v5djwm8bj5sa"
+    },
+    {
+      "id": "runtime-closure-fingerprint",
+      "kind": "sha256",
+      "identity": "9cc8418843634313d367e8d730844e9b9120bfc6406af6883b2e873304a55ff8"
+    },
+    {
+      "id": "nixpkgs-alex",
+      "kind": "nixpkgs",
+      "identity": "alex-3.5.4.2 /nix/store/i1p1nlqigci0rd7ibgakk3bw1ls4qy8z-alex-3.5.4.2 sha256:1vqab7gapjnvm4pys8682w5cprzxcvgriwgylnr9k07i72g9d7kb"
+    },
+    {
+      "id": "bootstrap-ghc",
+      "kind": "nixpkgs",
+      "identity": "ghc-9.8.4 /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4 sha256:0gc1jklzgd7gdi0sxs4isk6283pnfmsf9iq2nc44vai5hw4903jh"
+    },
+    {
+      "id": "hsc2hs",
+      "kind": "ghc-bundled",
+      "identity": "hsc2hs-0.68.10 /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/hsc2hs-ghc-9.8.4"
+    },
+    {
+      "id": "bootstrap-sources",
+      "kind": "nix-store",
+      "identity": "/nix/store/0d9j4h0mh42yc6n5qzwm1v6kfai0m3la-cabal-317-bootstrap-sources sha256:0yhff9bfc46594wjn461hl223v5hmr6v4jxnbaib8sxx627hv4m3"
+    },
+    {
+      "id": "skipped-bootstrap-tools",
+      "kind": "plan-filter",
+      "identity": "exe:alex-3.5.3.0,exe:hsc2hs-0.68.10"
+    }
+  ],
+  "notes": "Offline cabal-install 3.17.0.1 tool bind from flake-locked cabal-src 01d053ac via P-ALEX-TOOL. Not a native GHC oracle bind. native-ghc.nix was not edited."
+}

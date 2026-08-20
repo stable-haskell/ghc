@@ -1,0 +1,7 @@
+numeric-version: 3.17.0.1
+--version:
+cabal-install version 3.17.0.1
+compiled using version 3.17.0.1 of the Cabal library
+build --help flags:
+ -w PATH or -wPATH, --with-compiler=PATH
+ -W PATH or -WPATH, --with-build-compiler=PATH

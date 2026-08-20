@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-20T13:38:00Z",
+  "head_at_measurement": "049db669531f780c23b1789e3202354c060e8e07",
+  "build": {
+    "started_utc": "2026-08-20T13:20:44Z",
+    "ended_utc": "2026-08-20T13:33:05Z",
+    "wall_seconds_approx": 741,
+    "buildPhase_minutes_seconds": "12 minutes 11 seconds",
+    "exit_status": 0,
+    "timeout_hard_cap_seconds": 14400,
+    "no_output_hard_cap_seconds": 1200,
+    "timeout_reached": false,
+    "no_output_stall": false,
+    "heavy_jobs": 1,
+    "network": "disabled",
+    "peak_rss_bytes": null,
+    "peak_rss_note": "Not sampled during the ~12m11s buildPhase. Host physical memory 32 GiB. Soft/hard incidents 70%/88% were not observed as a stop."
+  },
+  "cleanup": {
+    "pgrep_cabal_install_317_nix_build": "no matching processes",
+    "pgrep_bootstrap_py": "no matching processes",
+    "leases": [],
+    "output_realized": true,
+    "output_path": "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1"
+  },
+  "host": {
+    "physical_memory_gib": 32.0,
+    "filesystem_free_tib": 1.9
+  }
+}
