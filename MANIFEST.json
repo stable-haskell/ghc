@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 208,
+  "file_count": 222,
   "files": [
     {
       "path": ".envrc",
@@ -421,8 +421,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11745,
-      "sha256": "db42ea3f968b7c83175d1a135132aa3744dffb38759638369e426acd8b73340f"
+      "bytes": 11779,
+      "sha256": "b39daca483b10ce5e7f75c6bd8c5a22a6b21edc02359e8b076487e65a1c2ad0e"
     },
     {
       "path": "goals/INDEX.md",
@@ -678,6 +678,71 @@
       "path": "oracle/0001/evidence/2026-08-20T125220Z-0020-cabal-317-fail-review/task.json",
       "bytes": 2352,
       "sha256": "19f117fec892cc3cb3f53e29535a9617a0a16efaea8c6ba03e24dce88d586338"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/Cabal-syntax.build-tool-depends",
+      "bytes": 108,
+      "sha256": "ee7a39900bd241e7bf4906872066aa61c433481614ae2e6bb93aea940b876123"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/Main.hs.import",
+      "bytes": 93,
+      "sha256": "7eb0aabb8e0211c2e555787ce63c687c0a37f397d96483f984793355533e99c8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/Paths_alex.hs",
+      "bytes": 1523,
+      "sha256": "612eaf7835fde45629dfc89acd7dc0cc7fe5fe095bfdbb58ed1c0d9b63cfde59"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/README.md",
+      "bytes": 2563,
+      "sha256": "6563375bc4e991133b7fd574584067c38d75ccc890106c0df787b36ff53b8eba"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/SHA256SUMS",
+      "bytes": 983,
+      "sha256": "d15087716e1fda273a81ba1699f3a5c78a4d48db0dacca18f09aba875bd8a9bd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/alex.cabal",
+      "bytes": 4502,
+      "sha256": "f6fde8ff59e7e38f9e95eca8f5154fb611c9789d1d9538aa9745c6c3cd9495b4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/build.stderr",
+      "bytes": 220,
+      "sha256": "ca13b3ac90748f71708ddfa1231dd071e0735638436b290c0cfa0a0bc63e70b8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/build.stdout",
+      "bytes": 2535,
+      "sha256": "57da0ef1c379e470e67aa8ca57a4317e2ec0d44bc4ca415b4f6bc0a18cd7de48"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/configure.argv.txt",
+      "bytes": 966,
+      "sha256": "8d50c1057ad4a3f2acaddeab4d92c63d579b5df1fddd3e8b5de553f85bdcd615"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/configure.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/configure.stdout",
+      "bytes": 49,
+      "sha256": "3c0a75863011d0d94249888dc1ff14f5fa287a89e879a7724bd70545efb4e60c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/measurements.json",
+      "bytes": 3166,
+      "sha256": "4b74f860841a09596fc727c4e93951461cc4564fbf0523df9e541fd276b5105e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-20T125749Z-0020-alex-3530-paths-experiment/proposal.md",
+      "bytes": 2016,
+      "sha256": "87c39480ec4093e773242958c8882aad550c6616dfa0be9c5ed3b6eebe239062"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -1018,6 +1083,11 @@
       "path": "tests/provenance/fixtures/ghc-src/cabal.project.stage3",
       "bytes": 6435,
       "sha256": "a1d983897b8eb85335367bfb1bcdab561e6f4ba14031e95fccd1baf99c46f478"
+    },
+    {
+      "path": "tests/provenance/test_alex_3530_paths.py",
+      "bytes": 3721,
+      "sha256": "61822e7b79febfd9e05d41ef7b9d7970c012ea2ad02eaad6ec65fb2842f87723"
     },
     {
       "path": "tests/provenance/test_cabal_install_317_identity.py",

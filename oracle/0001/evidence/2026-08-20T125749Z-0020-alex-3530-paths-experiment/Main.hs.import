@@ -1,0 +1,3 @@
+import Util                  ( hline )
+import Paths_alex            ( version, getDataDir )
+

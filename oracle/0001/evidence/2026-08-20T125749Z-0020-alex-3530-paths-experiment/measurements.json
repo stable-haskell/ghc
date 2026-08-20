@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-20T12:57:49Z",
+  "head": "8da4d7a766654ca8346cedc2c79d23df314e3062",
+  "compiled_cabal": false,
+  "compiled_native_ghc": false,
+  "facts": {
+    "tarball_sha256": "a5cd52e2dd2837138523e2e24ec3435b8cf2624afd50725105e644226e0b9ec6",
+    "alex_cabal_sha256": "f6fde8ff59e7e38f9e95eca8f5154fb611c9789d1d9538aa9745c6c3cd9495b4",
+    "matches_bootstrap_json": true,
+    "ghc": "9.8.4",
+    "cabal_library": "3.10.3.0",
+    "configure_exit": 0,
+    "configure_emits_Paths_alex": false,
+    "build_exit": 1,
+    "paths_alex_sha256": "612eaf7835fde45629dfc89acd7dc0cc7fe5fe095bfdbb58ed1c0d9b63cfde59",
+    "paths_alex_warning": "The following functions have been omitted by a nixpkgs-specific patch to Cabal: getLibDir, getDynLibDir, getDataDir, getLibexecDir, getSysconfDir",
+    "paths_alex_exports": [
+      "version",
+      "getBinDir"
+    ],
+    "paths_alex_exports_getDataDir": false,
+    "main_hs_imports_getDataDir": true,
+    "alex_has_data_files": true,
+    "cabal_syntax_lexer_x": "Cabal-syntax/src/Distribution/Fields/Lexer.x (no Lexer.hs in tree)",
+    "cabal_syntax_build_tool_depends": "alex:alex < 3.5.4.1 || > 3.5.4.1",
+    "bootstrap_plan_alex": "exe:alex 3.5.3.0 first hackage unit",
+    "bootstrap_plan_happy": null,
+    "bootstrap_plan_hsc2hs": "exe:hsc2hs 0.68.10",
+    "ci_job_85750584380_alex": [
+      "devx PATH contains alex-3.5.4.0",
+      "stage0 cabal install built alex-3.5.4.2 (exe:alex) using cabal-install 3.17, not bootstrap.py"
+    ],
+    "nixpkgs_alex_version": "3.5.4.2",
+    "libHSCabal_contains_nixpkgs_warning_string": true
+  },
+  "cause": {
+    "kind": "verified",
+    "text": "nixpkgs GHC 9.8.4 bundles a patched Cabal-3.10.3.0 whose Paths module generator omits getDataDir. bootstrap.py compiles Setup.hs with that Cabal. alex-3.5.3.0 Main.hs imports getDataDir. Generated Paths_alex.hs exports only version and getBinDir and carries the nixpkgs warning pragma."
+  },
+  "inferences": {
+    "ci_succeeds_because": "CI does not use bootstrap.py. PATH cabal-install 3.17 (unpatched Cabal library) builds alex-3.5.4.2 as a build-tool.",
+    "alex_is_a_tool": "Cabal-syntax needs alex at build time to process Lexer.x. alex is not a library in the cabal-install runtime closure."
+  },
+  "proposal": {
+    "id": "P-ALEX-TOOL",
+    "not_executed": true,
+    "do_not_patch_generated_paths": true,
+    "do_not_patch_alex_source": true,
+    "do_not_patch_ghc_makefile": true,
+    "statement": "Do not compile alex-3.5.3.0 (or hackage hsc2hs) with the nixpkgs-patched Cabal Setup. Put pinned nixpkgs alex (3.5.4.2, satisfies Cabal-syntax constraint) on PATH as a nativeBuildInput bootstrap tool, use GHC's hsc2hs, and skip those exe: units in the bootstrap plan. Then bootstrap.py can build local Cabal-syntax with the tool. Review this proposal before editing nix/cabal-install-317.nix or retrying the Cabal-tool build."
+  },
+  "protected": {
+    "oracle_expected_0001": "absent",
+    "goal_0001": "blocked",
+    "native_ghc_nix_edited": false,
+    "cabal_install_317_nix_edited": false,
+    "second_cabal_tool_build": false
+  }
+}

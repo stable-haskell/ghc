@@ -1,0 +1,6 @@
+
+src/Main.hs:24:41: error: [GHC-61689]
+    Module ‘Paths_alex’ does not export ‘getDataDir’.
+   |
+24 | import Paths_alex            ( version, getDataDir )
+   |                                         ^^^^^^^^^^
