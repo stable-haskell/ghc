@@ -170,6 +170,61 @@ class E2BuilddirTests(unittest.TestCase):
         self.assertIn("tests.provenance.test_e1_storedir", makefile)
         self.assertIn("tests.provenance.test_e2_builddir", makefile)
 
+    def test_e2_first_realization_has_no_sandbox_nonce(self) -> None:
+        import json
+
+        ev = ROOT / "oracle/0001/evidence/2026-08-20T220200Z-0020-e2-builddir-build"
+        meas = json.loads((ev / "measurements.json").read_text(encoding="utf-8"))
+        self.assertEqual(meas["facts"]["drv"].split("/")[-1][:8], "wl2yh41p")
+        self.assertEqual(meas["command"]["exit_status"], 0)
+        self.assertFalse(meas["facts"]["e2_plan_falsifier_hit"])
+        self.assertFalse(meas["facts"]["e2_paths_falsifier_hit"])
+        self.assertEqual(meas["facts"]["e2_paths_cabal_hi_nonce_count"], 0)
+        self.assertEqual(meas["facts"]["e2_bin_ghc_nonce_count"], 0)
+        self.assertEqual(meas["facts"]["e2_paths_cabal_hi_out_stage2_store_count"], 6)
+        dump = (ev / "show-iface-Paths_Cabal.txt").read_text(encoding="utf-8")
+        self.assertIn(
+            "/nix/store/ah8vybajbffhkyc4snlx9ksqsayvkf3l-ghc-jvm-native-oracle-9.14/stage2/store/",
+            dump,
+        )
+        self.assertNotIn("/nix/var/nix/builds", dump)
+        self.assertNotIn("cabal-store", dump)
+
+    def test_e2_rebuild_ac6_fails_without_path_nonce(self) -> None:
+        import json
+
+        cmp_ = json.loads(
+            (
+                ROOT
+                / "oracle/0001/evidence/2026-08-20T223800Z-0020-e2-builddir-rebuild/comparison.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertFalse(cmp_["ac6_second_build_reproduces"])
+        self.assertFalse(cmp_["e2_plan_falsifier_hit"])
+        self.assertFalse(cmp_["e2_paths_falsifier_hit"])
+        self.assertTrue(cmp_["pretty_printed_paths_install_dirs_equal"])
+        self.assertTrue(cmp_["neither_embeds_sandbox_nonce"])
+        self.assertNotEqual(
+            cmp_["original"]["binary_sha256"],
+            cmp_["rebuild"]["binary_sha256"],
+        )
+        self.assertNotEqual(
+            cmp_["original"]["paths_cabal_hi_sha256"],
+            cmp_["rebuild"]["paths_cabal_hi_sha256"],
+        )
+        self.assertEqual(cmp_["original"]["paths_cabal_hi_nonce_count"], 0)
+        self.assertEqual(cmp_["rebuild"]["paths_cabal_hi_nonce_count"], 0)
+        self.assertEqual(cmp_["paths_hi_first_diff_offset"], 13)
+        log = (
+            ROOT
+            / "oracle/0001/evidence/2026-08-20T223800Z-0020-e2-builddir-rebuild/nix-build.log"
+        ).read_text(encoding="utf-8", errors="replace")
+        self.assertIn("may not be deterministic", log)
+        self.assertIn(
+            "wl2yh41paiwz1whx568jcyan7dzyv24q-ghc-jvm-native-oracle-9.14.drv",
+            log,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
