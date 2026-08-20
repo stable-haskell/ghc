@@ -1,0 +1,42 @@
+{
+  "profile_id": "stable-ghc-9.14",
+  "ghc_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "compiler_version": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
+  "cases": [
+    {
+      "id": "Adt",
+      "source": "oracle/src/Adt.hs",
+      "compile_exit": 0,
+      "run_exit": 0,
+      "stdout": "(A 3,B)\n"
+    },
+    {
+      "id": "Arith",
+      "source": "oracle/src/Arith.hs",
+      "compile_exit": 0,
+      "run_exit": 0,
+      "stdout": "8\n"
+    },
+    {
+      "id": "Bottom",
+      "source": "oracle/src/Bottom.hs",
+      "compile_exit": 0,
+      "run_exit": 1,
+      "stdout": ""
+    },
+    {
+      "id": "Hello",
+      "source": "oracle/src/Hello.hs",
+      "compile_exit": 0,
+      "run_exit": 0,
+      "stdout": "hello, ghc-jvm oracle\n"
+    },
+    {
+      "id": "Seq",
+      "source": "oracle/src/Seq.hs",
+      "compile_exit": 0,
+      "run_exit": 0,
+      "stdout": "2\n"
+    }
+  ]
+}

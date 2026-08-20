@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 125,
+  "file_count": 136,
   "files": [
     {
       "path": ".envrc",
@@ -435,9 +435,29 @@
       "sha256": "d0cdcaf3251107a652f5aacf68a797a0ca6ad0bdb79ef728f81e3f32579a7182"
     },
     {
+      "path": "oracle/expected/smoke.json",
+      "bytes": 946,
+      "sha256": "c3de8bf0969020b48f75123b9ea6bb5ead2893068a9ea13fb7dc1bf96020618f"
+    },
+    {
+      "path": "oracle/src/Adt.hi",
+      "bytes": 1371,
+      "sha256": "a172e36d917cc237ce22b9e646811962e9f6846960ff68a3badf58a825ac5c64"
+    },
+    {
       "path": "oracle/src/Adt.hs",
       "bytes": 132,
       "sha256": "fd5ae084e617051fe7ff9e5b28156f4fd3030db7809203871e05dfeafda6380a"
+    },
+    {
+      "path": "oracle/src/Adt.o",
+      "bytes": 8632,
+      "sha256": "22492125f83fe380505603c1f71e6faed59b055353d54f34996fcca4212454dc"
+    },
+    {
+      "path": "oracle/src/Arith.hi",
+      "bytes": 975,
+      "sha256": "1a7b4f49984b1c2a7e66a4df87e70de9f7c74123b0b0b28cff643a339c87f365"
     },
     {
       "path": "oracle/src/Arith.hs",
@@ -445,9 +465,29 @@
       "sha256": "f4e1c7f41b01ef7b03efdfb9b9d1967330ea00ef7edbf3464a9232cd7f792aef"
     },
     {
+      "path": "oracle/src/Arith.o",
+      "bytes": 3320,
+      "sha256": "97fd492806295fa3e1408e129c2a3523d777ce5f173f3cde6b5ea918c1802b25"
+    },
+    {
+      "path": "oracle/src/Bottom.hi",
+      "bytes": 975,
+      "sha256": "327bd9d186489424b371d87824ffe441c4343d930fd11a605601ba54e5c488e7"
+    },
+    {
       "path": "oracle/src/Bottom.hs",
       "bytes": 104,
       "sha256": "a50829dae9d65a792379fc6e21e97b156d96b6f78ac5ebbacb911108b66722ab"
+    },
+    {
+      "path": "oracle/src/Bottom.o",
+      "bytes": 5032,
+      "sha256": "143d77ed23bcfe2f39c742c082944cd0e8d99b7f1da6da7152e85bba727580fb"
+    },
+    {
+      "path": "oracle/src/Hello.hi",
+      "bytes": 937,
+      "sha256": "65ad3db106e3a43c935b8c5957378b3a0d4b881e9b49e977a86ad6ba1aabaf9c"
     },
     {
       "path": "oracle/src/Hello.hs",
@@ -455,9 +495,24 @@
       "sha256": "cafebd663a28262fe308a9b91bca5d6cb18d6ab52d121712489001f7abc1e6a6"
     },
     {
+      "path": "oracle/src/Hello.o",
+      "bytes": 2216,
+      "sha256": "e9831a0960942673b5d43c18850d177e59bbbb6d5162b481eaac952b86b0c2d6"
+    },
+    {
+      "path": "oracle/src/Seq.hi",
+      "bytes": 937,
+      "sha256": "fed149a0040c79d90d676617121646a39c1c93d0f82847ba8d47bde2d7f93b0a"
+    },
+    {
       "path": "oracle/src/Seq.hs",
       "bytes": 115,
       "sha256": "4d976421bc02a22c6b07c3218c4b02fc2f51ab76b347f70ccab3d1aead3f42ea"
+    },
+    {
+      "path": "oracle/src/Seq.o",
+      "bytes": 2208,
+      "sha256": "4a10e50eecfc858ee84e381a68543ac1acbe4238e58304ae5553ea2b3189939f"
     },
     {
       "path": "profiles/initial-profile.json",
@@ -546,8 +601,8 @@
     },
     {
       "path": "scripts/run_oracle_smoke.py",
-      "bytes": 3296,
-      "sha256": "b9a580f44fe2773f1bfd3be0000e7d5d89ade7fa716335277a1a740592e1dde9"
+      "bytes": 3576,
+      "sha256": "0394ed93604585e9923c207a9d38523a5a2fc1653cf14365d3f1f22411f6b9a7"
     },
     {
       "path": "scripts/update_hashes.py",

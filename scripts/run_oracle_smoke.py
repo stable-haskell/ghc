@@ -69,11 +69,13 @@ def main() -> int:
         return 2
     records = [smoke_one(args.ghc, hs, out_dir) for hs in sources]
     expected_path = EXPECTED / "smoke.json"
+    version = run([str(args.ghc), "--version"]).stdout.strip()
     if args.write_expected:
         EXPECTED.mkdir(parents=True, exist_ok=True)
         payload = {
             "profile_id": "stable-ghc-9.14",
-            "ghc": str(args.ghc),
+            "ghc_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+            "compiler_version": version,
             "cases": [normalize(r) for r in records],
         }
         expected_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -84,6 +86,9 @@ def main() -> int:
         return 2
     expected = json.loads(expected_path.read_text(encoding="utf-8"))
     got = [normalize(r) for r in records]
+    if expected.get("profile_id") != "stable-ghc-9.14":
+        print("oracle expected profile_id mismatch", file=sys.stderr)
+        return 1
     if got != expected.get("cases"):
         print("oracle smoke mismatch", file=sys.stderr)
         print(json.dumps({"expected": expected.get("cases"), "got": got}, indent=2), file=sys.stderr)
