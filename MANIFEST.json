@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 148,
+  "file_count": 151,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 2265,
-      "sha256": "1bb237e3a26fc83df53437415cee8e21b32cd3e848d8c1d5e6b1ac0a4d690ffc"
+      "bytes": 2503,
+      "sha256": "b8ad8b68b8b06832000d10220943ba6078b2e2073c4d256760d043b3742642cb"
     },
     {
       "path": "README.md",
@@ -561,8 +561,8 @@
     },
     {
       "path": "schemas/README.md",
-      "bytes": 753,
-      "sha256": "c245832bcecdbad57fda2b972cdec13c472b6d39d7971302cd337a001e45ddc3"
+      "bytes": 830,
+      "sha256": "deacddea3e2bfec7afcfbb139e0a4b7ac84a3a0744b2e8eb6083763a70630c57"
     },
     {
       "path": "schemas/goal-0001-experiment.schema.json",
@@ -578,6 +578,11 @@
       "path": "schemas/leases.schema.json",
       "bytes": 1587,
       "sha256": "98c82507a7e8d4ba5398d2275ea253f9752b4e112b7ed391dc17aa22edaf286a"
+    },
+    {
+      "path": "schemas/native-ghc-artifact.schema.json",
+      "bytes": 1692,
+      "sha256": "d50b59846554cb9f0363d328fba5e20195c1e83ab96eeaff016dff82c55492d5"
     },
     {
       "path": "schemas/profile.schema.json",
@@ -606,8 +611,8 @@
     },
     {
       "path": "scripts/agent_leases.py",
-      "bytes": 5555,
-      "sha256": "48a3bf1b068acf99a7ef56b908a78d47f07df30a89c4a8f90c12475eee38dbc6"
+      "bytes": 5584,
+      "sha256": "a7143dc51666f327ede65542f963aacc3ef90690d39ba4252499f5760edb4699"
     },
     {
       "path": "scripts/agent_supervisor.py",
@@ -663,6 +668,11 @@
       "path": "scripts/validate_handoff.py",
       "bytes": 6773,
       "sha256": "fe5cdae7a6bbd43d0bf8c3fa05798060fbd2b878863850a7391cc2386c97e256"
+    },
+    {
+      "path": "scripts/verify_native_ghc_provenance.py",
+      "bytes": 3247,
+      "sha256": "06b4667b776e63573e0fc783819694e414a81f15d4cd3f35c049e26f6186f38f"
     },
     {
       "path": "scripts/verify_sources.py",
@@ -721,8 +731,8 @@
     },
     {
       "path": "tests/foundation/test_leases.py",
-      "bytes": 3307,
-      "sha256": "9cfaa005135d6973b8e8dd75d660825434884131e3140ff553d08d736d9983cf"
+      "bytes": 3397,
+      "sha256": "ed451fd42db074870a528d7ad556cb69dfb2980616e859908a3193a9eaa72ed0"
     },
     {
       "path": "tests/foundation/test_manifest.py",
@@ -743,6 +753,11 @@
       "path": "tests/foundation/test_supervisor.py",
       "bytes": 3981,
       "sha256": "f64da1f7cb60ff8ec99e880610ef6e9aca5e0cad204ede9fde50b56bbf7844a6"
+    },
+    {
+      "path": "tests/provenance/test_native_ghc_provenance.py",
+      "bytes": 3116,
+      "sha256": "abb27ac01b33ea0bc180b2979df55d9095f572c7f9f7a2f1101dfbc8122140e0"
     }
   ]
 }

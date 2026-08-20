@@ -113,6 +113,7 @@ PROTECTED_PREFIXES = (
     "state/goal-state.json",
     "sources/manifest.json",
     "profiles/initial-profile.json",
+    "artifacts/native-ghc/",
     "AGENTS.md",
 )
 

@@ -80,6 +80,7 @@ class LeaseTests(unittest.TestCase):
                 prefixes,
             )
         )
+        self.assertTrue(path_in_prefixes("artifacts/native-ghc/manifest.json", prefixes))
 
     def test_allowing_oracle_src_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
