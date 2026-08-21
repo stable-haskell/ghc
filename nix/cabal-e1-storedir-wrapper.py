@@ -8,7 +8,8 @@ P-DET-BUILDDIR E2: --builddir -> $out/stageN.
 P-DET-C-FILEMAP E3: on cabal build, --ghc-options
 -optc-ffile-prefix-map=${NIX_BUILD_TOP}=/build.
 P-DET-OBJECT-DETERMINISM E4: on cabal build, --ghc-options
--fobject-determinism.
+-fobject-determinism only when --with-compiler is the stage1
+GHC 9.14 (not bootstrap ghc-9.8.4).
 Do not add E5-E7 knobs.
 """
 from __future__ import annotations
@@ -112,8 +113,45 @@ def object_determinism_flag() -> str:
     return "-fobject-determinism"
 
 
+def with_compiler_value(argv: list[str]) -> str | None:
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--with-compiler":
+            if i + 1 >= len(argv):
+                return None
+            val = argv[i + 1]
+            if val == "" or val.startswith("-"):
+                return None
+            return val
+        if arg.startswith("--with-compiler="):
+            val = arg.split("=", 1)[1]
+            if val == "":
+                return None
+            return val
+        i += 1
+    return None
+
+
+def is_stage1_ghc14_compiler(path: str | None) -> bool:
+    if path is None:
+        return False
+    posix = path.replace("\\", "/").strip().rstrip("/")
+    if not posix.endswith("/bin/ghc"):
+        return False
+    if "ghc-9.8.4" in posix:
+        return False
+    if "/stage1/store/" in posix:
+        return True
+    if "/cabal-store/stage1/" in posix:
+        return True
+    return False
+
+
 def inject_object_determinism(argv: list[str]) -> list[str]:
     if not is_build_invocation(argv):
+        return list(argv)
+    if not is_stage1_ghc14_compiler(with_compiler_value(argv)):
         return list(argv)
     flag = object_determinism_flag()
     ghc_opts = [

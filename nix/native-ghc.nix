@@ -20,7 +20,8 @@
 # -optc-ffile-prefix-map=${NIX_BUILD_TOP}=/build on cabal build.
 # C compiler only.
 # P-DET-OBJECT-DETERMINISM E4: wrapper injects
-# -fobject-determinism on cabal build. GHC flag.
+# -fobject-determinism on cabal build only when --with-compiler
+# is the stage1 GHC 9.14 (not bootstrap ghc-9.8.4).
 # Do not add E5-E7.
 {
   lib,

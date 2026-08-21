@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""E4 P-DET-OBJECT-DETERMINISM: GHC -fobject-determinism only.
+"""E4 P-DET-OBJECT-DETERMINISM: GHC -fobject-determinism, GHC 9.14 only.
 
-Reviewed mapping (281da11 + proposal.md E4): add -fobject-determinism
-to Cabal ghc-options on build invocations. Keep E1-E3. Do not add
-E5-E7. Do not post-process. Do not change THREADS or ghcversion-file.
+Reviewed remapping (4d1ef9c): inject -fobject-determinism only on
+Cabal build invocations whose --with-compiler is the stage1-built
+GHC 9.14. Stage1 bootstrap GHC 9.8.4 must not receive it. Keep E1-E3.
+Do not add E5-E7. Do not post-process.
 
 Failing-first contract. No compiler build in this module.
-Preserve E1/E2/E3 evidence and the frozen E1 wrapper fixture.
-Post-build falsifier of this new drv: after path strings are stable,
-HS*.o / archives still differ, or AC6 of the new drv fails.
+Preserve failed 7kfih24k evidence and the frozen E1 wrapper fixture.
 """
 from __future__ import annotations
 
@@ -46,6 +45,10 @@ E3_EVIDENCE = ROOT / "oracle/0001/evidence/2026-08-20T233800Z-0020-e3-c-filemap-
 E1_WRAPPER_SHA = "e303a4a850c8cf504143f989d60a4e4cf46359757424281ce14db1f142816cb1"
 E3_NIX_SHA = "4eacfa111816dd821e8b2fd314abad4b027d6d2e452985a8eb6284cbb5ffd585"
 E3_WRAPPER_SHA = "2e3a6f70c368719f30ccbfdc2a6e8d34abdd3145914040d1da91087b048d55ff"
+E4_ALLBUILD_NIX_SHA = "2de2319441a0aaf1781d87a1f4d6038a2642909639fcd399d768dd16d061146f"
+E4_ALLBUILD_WRAPPER_SHA = (
+    "a0af4ec072e30ced219bbf5b633a17a3987c1813bb58ca3bdb0c72e8c7900dd5"
+)
 PRE_E1_NIX_SHA = "00d6631afeaba4f35aad47492fc8a67a5ef3c1c87620c4a0ad6e90f86f787223"
 
 NONCE_STAGE2_STORE = (
@@ -58,6 +61,19 @@ NIX_BUILD_TOP = "/nix/var/nix/builds/nix-41031-19990418"
 OUT = "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ghc-jvm-native-oracle-9.14"
 FILEMAP = f"-optc-ffile-prefix-map={NIX_BUILD_TOP}=/build"
 OBJDET = "-fobject-determinism"
+BOOTSTRAP_GHC984 = (
+    "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc"
+)
+STAGE1_GHC14 = (
+    f"{NIX_BUILD_TOP}/source/_build/stage1/store/host/"
+    "aarch64-apple-darwin/bin/ghc"
+)
+STAGE1_GHC14_OUT_STORE = (
+    f"{OUT}/stage1/store/host/aarch64-apple-darwin/bin/ghc"
+)
+STAGE1_GHC14_CABAL_STORE = (
+    f"{OUT}/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc"
+)
 
 
 def load_wrapper():
@@ -83,8 +99,20 @@ class E4ObjectDeterminismTests(unittest.TestCase):
         self.assertIn("Cabal `program-options` / ghc-options", proposal)
         self.assertIn("HS*.o", proposal)
 
-    def test_wrapper_injects_object_determinism_on_build_only(self) -> None:
-        mod = load_wrapper()
+    def test_review_permits_ghc14_with_compiler_remap(self) -> None:
+        review = E4_REVIEW.read_text(encoding="utf-8")
+        self.assertIn("GHC 9.14-scoped", review)
+        self.assertIn("`--with-compiler`", review)
+        self.assertIn("MAY** proceed after this review", review)
+        self.assertIn("E5 **MUST", review)
+        report = json.loads(
+            (E4_REVIEW.parent / "report.json").read_text(encoding="utf-8")
+        )
+        self.assertTrue(report["stage2_only_remap_may_proceed_after_this_review"])
+        self.assertFalse(report["e5_may_proceed"])
+
+    def _stage2_argv(self, compiler: str, *, equals: bool = False) -> list[str]:
+        with_c = f"--with-compiler={compiler}" if equals else "--with-compiler"
         argv = [
             "--remote-repo-cache",
             "/tmp/packages",
@@ -97,37 +125,104 @@ class E4ObjectDeterminismTests(unittest.TestCase):
             "cabal.project.stage2.static",
             "--builddir",
             NONCE_BUILDDIR2,
-            "--ghc-options",
-            "-ghcversion-file=/nix/var/nix/builds/nix-41031-19990418/source/rts/include/ghcversion.h",
         ]
-        rewritten = mod.rewrite_argv(argv, OUT)
-        with_map = mod.inject_c_filemap(rewritten, NIX_BUILD_TOP)
-        new = mod.inject_object_determinism(with_map)
-        self.assertEqual(new[new.index("--store-dir") + 1], f"{OUT}/cabal-store/stage2")
-        self.assertEqual(new[new.index("--builddir") + 1], f"{OUT}/stage2")
-        ghc_opts = [
-            new[i + 1]
-            for i, arg in enumerate(new)
-            if arg == "--ghc-options" and i + 1 < len(new)
-        ]
-        self.assertIn(FILEMAP, ghc_opts)
-        self.assertIn(OBJDET, ghc_opts)
-        self.assertEqual(new[new.index(OBJDET) - 1], "--ghc-options")
-        self.assertEqual(OBJDET, "-fobject-determinism")
-        self.assertNotIn("THREADS=1", " ".join(new))
-        self.assertNotIn("no_uuid", " ".join(new))
-        self.assertNotIn("debug-prefix-map", " ".join(new))
-        self.assertNotIn("SOURCE_DATE_EPOCH", " ".join(new))
-        self.assertNotIn("-optP-ffile-prefix-map", " ".join(new))
-        self.assertNotIn(NONCE_STAGE2_STORE, new)
-        self.assertNotIn(NONCE_BUILDDIR2, new)
-        version = mod.inject_object_determinism(["--version"])
-        self.assertEqual(version, ["--version"])
-        self.assertNotIn(OBJDET, version)
+        if equals:
+            argv.append(with_c)
+        else:
+            argv.extend(["--with-compiler", compiler])
+        argv.extend(
+            [
+                "--with-build-compiler",
+                BOOTSTRAP_GHC984,
+                "--ghc-options",
+                "-ghcversion-file=/nix/var/nix/builds/nix-41031-19990418/source/rts/include/ghcversion.h",
+            ]
+        )
+        return argv
+
+    def test_wrapper_injects_object_determinism_for_stage1_ghc14(self) -> None:
+        mod = load_wrapper()
+        for compiler in (
+            STAGE1_GHC14,
+            STAGE1_GHC14_OUT_STORE,
+            STAGE1_GHC14_CABAL_STORE,
+        ):
+            rewritten = mod.rewrite_argv(self._stage2_argv(compiler), OUT)
+            with_map = mod.inject_c_filemap(rewritten, NIX_BUILD_TOP)
+            new = mod.inject_object_determinism(with_map)
+            ghc_opts = [
+                new[i + 1]
+                for i, arg in enumerate(new)
+                if arg == "--ghc-options" and i + 1 < len(new)
+            ]
+            self.assertIn(FILEMAP, ghc_opts)
+            self.assertIn(OBJDET, ghc_opts)
+            self.assertEqual(new[new.index(OBJDET) - 1], "--ghc-options")
+            self.assertNotIn("THREADS=1", " ".join(new))
+            self.assertNotIn("no_uuid", " ".join(new))
+            self.assertNotIn(NONCE_STAGE2_STORE, new)
+        eq_form = mod.inject_object_determinism(
+            self._stage2_argv(STAGE1_GHC14, equals=True)
+        )
+        self.assertIn(OBJDET, eq_form)
         already = mod.inject_object_determinism(
-            ["build", "--ghc-options", OBJDET]
+            [
+                "build",
+                "--with-compiler",
+                STAGE1_GHC14,
+                "--ghc-options",
+                OBJDET,
+            ]
         )
         self.assertEqual(already.count(OBJDET), 1)
+
+    def test_wrapper_does_not_inject_for_bootstrap_ghc984(self) -> None:
+        mod = load_wrapper()
+        argv = [
+            "--store-dir",
+            "/nix/var/nix/builds/nix-41031-19990418/source/_build/stage1/store",
+            "build",
+            "--project-file",
+            "cabal.project.stage1",
+            "--builddir",
+            "/nix/var/nix/builds/nix-41031-19990418/source/_build/stage1",
+            "--with-compiler",
+            BOOTSTRAP_GHC984,
+            "--with-build-compiler",
+            BOOTSTRAP_GHC984,
+        ]
+        new = mod.inject_object_determinism(mod.rewrite_argv(argv, OUT))
+        self.assertNotIn(OBJDET, new)
+        eq_form = mod.inject_object_determinism(
+            ["build", f"--with-compiler={BOOTSTRAP_GHC984}"]
+        )
+        self.assertNotIn(OBJDET, eq_form)
+        with_map = mod.inject_c_filemap(argv, NIX_BUILD_TOP)
+        self.assertIn(FILEMAP, with_map)
+
+    def test_wrapper_does_not_inject_when_with_compiler_missing_or_malformed(
+        self,
+    ) -> None:
+        mod = load_wrapper()
+        cases = [
+            ["build"],
+            ["build", "--with-compiler"],
+            ["build", "--with-compiler="],
+            ["build", "--with-compiler", "--offline"],
+            ["build", "--with-compiler", ""],
+            ["build", "--with-compiler", "/usr/bin/ghc"],
+            ["build", "--with-compiler", f"{OUT}/stage2/store/host/bin/ghc"],
+            ["build", "--with-compiler", STAGE1_GHC14 + "-pkg"],
+            ["--version"],
+            [
+                "build",
+                "--with-build-compiler",
+                STAGE1_GHC14,
+            ],
+        ]
+        for argv in cases:
+            new = mod.inject_object_determinism(argv)
+            self.assertNotIn(OBJDET, new, msg=repr(argv))
 
     def test_wrapper_source_is_object_determinism_not_later_knobs(self) -> None:
         text = WRAPPER.read_text(encoding="utf-8")
@@ -136,6 +231,9 @@ class E4ObjectDeterminismTests(unittest.TestCase):
         self.assertIn("inject_object_determinism", text)
         self.assertIn("inject_c_filemap", text)
         self.assertIn("P-DET-C-FILEMAP", text)
+        self.assertIn("is_stage1_ghc14_compiler", text)
+        self.assertIn("with_compiler_value", text)
+        self.assertIn("ghc-9.8.4", text)
         self.assertNotIn("THREADS=1", text)
         self.assertNotIn("no_uuid", text)
         self.assertNotIn("SOURCE_DATE_EPOCH", text)
@@ -163,8 +261,10 @@ class E4ObjectDeterminismTests(unittest.TestCase):
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         self.assertNotEqual(digest, PRE_E1_NIX_SHA)
         self.assertNotEqual(digest, E3_NIX_SHA)
+        self.assertNotEqual(digest, E4_ALLBUILD_NIX_SHA)
         wrap = hashlib.sha256(WRAPPER.read_bytes()).hexdigest()
         self.assertNotEqual(wrap, E3_WRAPPER_SHA)
+        self.assertNotEqual(wrap, E4_ALLBUILD_WRAPPER_SHA)
 
     def test_frozen_e1_fixture_has_no_object_determinism(self) -> None:
         digest = hashlib.sha256(E1_FIXTURE.read_bytes()).hexdigest()
