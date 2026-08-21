@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1405,
+  "file_count": 1407,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12457,
-      "sha256": "815f840780ab56ba8393caa8852cf0bebd0ee7bae5dcddce3998af4ecf1f8e7b"
+      "bytes": 12958,
+      "sha256": "a9f7f14af2d0683b4a6f73617d983b819ca434cf412449447b7106827e65ca87"
     },
     {
       "path": "goals/INDEX.md",
@@ -6495,6 +6495,16 @@
       "sha256": "cccae9a2f637c222c9c3c6582cabb73683edc8b5d03235ac4f51870484fef8fe"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T270000Z-0020-review-146-reserved/README.md",
+      "bytes": 1232,
+      "sha256": "c6b9b4d7597eebf35b3dba82212d1b88bb7c5d5c47c13762a5ede5814ac72bf6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T270000Z-0020-review-146-reserved/SHA256SUMS",
+      "bytes": 76,
+      "sha256": "93f2dba1479874a965142f7c4f5114961cdc7131f7bd2016bf8af64279f734b4"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -6651,8 +6661,8 @@
     },
     {
       "path": "scripts/review_status.py",
-      "bytes": 1172,
-      "sha256": "cabe7022d346bb93053c8fdec061746559ff6190b3e5a7087cdebac8d1b44630"
+      "bytes": 1250,
+      "sha256": "fb832ce6d10c821c252ae223f8db0d8b664df38af3813c3a58258b3816e2dbd5"
     },
     {
       "path": "scripts/run_agent.py",
@@ -6741,8 +6751,8 @@
     },
     {
       "path": "tests/foundation/test_goal_graph.py",
-      "bytes": 1639,
-      "sha256": "107f691c0b7ce8dc763f5b77854a4a120f7fd333cf53463d149af8e70c41c19f"
+      "bytes": 2141,
+      "sha256": "637c495429baa8667f62302f2aea35fc053d8338152a1d6d113b6a8489baf34e"
     },
     {
       "path": "tests/foundation/test_leases.py",
