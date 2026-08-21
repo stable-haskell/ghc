@@ -39,6 +39,10 @@ E4_REVIEW = (
     ROOT
     / "oracle/0001/evidence/2026-08-21T012600Z-0020-e4-object-determinism-review/README.md"
 )
+E4_GHC14_REVIEW = (
+    ROOT
+    / "oracle/0001/evidence/2026-08-21T020800Z-0020-e4-ghc14-compiler-review/README.md"
+)
 E1_EVIDENCE = ROOT / "oracle/0001/evidence/2026-08-20T202510Z-0020-e1-storedir-build"
 E2_EVIDENCE = ROOT / "oracle/0001/evidence/2026-08-20T220200Z-0020-e2-builddir-build"
 E3_EVIDENCE = ROOT / "oracle/0001/evidence/2026-08-20T233800Z-0020-e3-c-filemap-build"
@@ -364,6 +368,24 @@ class E4ObjectDeterminismTests(unittest.TestCase):
         self.assertTrue(report["stage2_only_remap_may_proceed_after_this_review"])
         self.assertFalse(report["e5_may_proceed"])
         self.assertIn("treat stage1 failure as AC6", report["must_not"])
+
+    def test_e4_ghc14_remap_review_must_not_complete(self) -> None:
+        review = E4_GHC14_REVIEW.read_text(encoding="utf-8")
+        self.assertIn("MUST NOT complete Goal 0020", review)
+        self.assertIn("wbjzpip6", review)
+        self.assertIn("build:Cabal-syntax", review)
+        self.assertIn("MUST NOT** proceed after this review", review)
+        report = json.loads(
+            (E4_GHC14_REVIEW.parent / "report.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(report["verdict"], "MUST NOT complete Goal 0020")
+        self.assertFalse(report["e4_first_realization_succeeded"])
+        self.assertTrue(report["e4_stage1_succeeded"])
+        self.assertEqual(report["e4_failed_stage"], "stage2")
+        self.assertEqual(report["ac6_of_wbjzpip6"], "not-run")
+        self.assertFalse(report["with_build_compiler_gate_may_proceed_after_this_review"])
+        self.assertFalse(report["e5_may_proceed"])
+        self.assertIn("treat stage2 failure as AC6", report["must_not"])
 
     def test_ac6_still_unchecked_and_expected_0001_absent(self) -> None:
         goal = GOAL.read_text(encoding="utf-8")

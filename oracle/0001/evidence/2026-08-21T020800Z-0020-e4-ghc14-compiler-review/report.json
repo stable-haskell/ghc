@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-e4-ghc14-compiler-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "54f9389ca0ef5195d03435c1c25f63b8569e6e73",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "VERDICT: MUST NOT complete Goal 0020. HEAD 54f9389 records E4 GHC 9.14 --with-compiler remap failure of drv wbjzpip6 at stage2: --with-compiler is stage1 GHC 9.14 and --with-build-compiler is GHC 9.8.4; -fobject-determinism still reaches build:Cabal-syntax. Stage1 succeeded. Object falsifier not evaluated. AC6 not-run. Completing now would waive AC6/I-063. Manifest still zj7chm3v / 7152296f. Failed all-build drv 7kfih24k preserved. A later remap that withholds -fobject-determinism whenever --with-build-compiler is GHC 9.8.4 MUST NOT proceed after this review: stage2 always pairs those compilers, so that gate would never inject on GHC 9.14 host units. Any other mapping needs a new isolated review of that exact mapping. E5 MUST NOT. MUST NOT post-process, batch E5-E7, write expected/0001, or treat this stage2 failure as AC6.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "HEAD is 54f9389ca0ef5195d03435c1c25f63b8569e6e73 on master. Subject: Record E4 GHC 9.14 remap stage2 failure: build-compiler 9.8.4. Recipe parent 28b5d5e. Prior E4 all-build review 4d1ef9c. 7kfih24k evidence preserved.",
+      "evidence": [
+        ".git/HEAD",
+        ".git/COMMIT_EDITMSG",
+        "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build/measurements.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Isolation: Goal 0020 active, Goal 0001 blocked, AC6 checkbox empty, oracle/expected/0001 absent.",
+      "evidence": [
+        "state/goal-state.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "oracle/expected/"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Drv wbjzpip6: stage1 succeeded; stage2 failed. Log: ghc-9.8.4: unrecognised flag: -fobject-determinism on build:Cabal-syntax-3.17.0.0 and build:genprimopcode. Stage2 argv --with-compiler=.../_build/stage1/store/.../bin/ghc and --with-build-compiler=...ghc-9.8.4/bin/ghc. Exit 1 wall 1348.9s. Object falsifier not evaluated. AC6 not-run.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T013900Z-0020-e4-ghc14-compiler-build/measurements.json",
+        "oracle/0001/evidence/2026-08-21T013900Z-0020-e4-ghc14-compiler-build/nix-build.log"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "Completing Goal 0020 now would waive AC6/I-063 (INV-TEST-003). artifacts/native-ghc/manifest.json still zj7chm3v / 7152296f.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "docs/architecture/INVARIANTS.md",
+        "artifacts/native-ghc/manifest.json"
+      ]
+    },
+    {
+      "kind": "decision-needed",
+      "text": "A wrapper gate that withholds -fobject-determinism whenever --with-build-compiler is GHC 9.8.4 MUST NOT proceed after this review: stage2 always uses that pair, so E4 would never inject on GHC 9.14 host units. Any other mapping that still delivers the flag to GHC 9.14 host units while not forwarding it to GHC 9.8.4 build: units needs a new isolated review of that exact mapping.",
+      "evidence": [
+        "nix/cabal-e1-storedir-wrapper.py",
+        "oracle/0001/evidence/2026-08-21T013900Z-0020-e4-ghc14-compiler-build/nix-build.log"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "Completing Goal 0020 at 54f9389 would satisfy AC6/I-063.",
+      "falsifier": "AC6 checkbox empty; wbjzpip6 has no second realization.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "Injecting only when --with-compiler is stage1 GHC 9.14 lets stage2 complete.",
+      "falsifier": "stage2 ghc-9.8.4 unrecognised flag on build: units",
+      "outcome": "falsified by wbjzpip6"
+    },
+    {
+      "statement": "Withholding whenever --with-build-compiler is GHC 9.8.4 still applies E4 to GHC 9.14 host objects.",
+      "falsifier": "stage2 always pairs --with-compiler GHC 9.14 with --with-build-compiler GHC 9.8.4",
+      "outcome": "predicted-falsified; do not execute without a new isolated review of a different mapping"
+    }
+  ],
+  "files_changed": [],
+  "commands": [],
+  "verdict": "MUST NOT complete Goal 0020",
+  "e4_first_realization_succeeded": false,
+  "e4_stage1_succeeded": true,
+  "e4_failed_stage": "stage2",
+  "ac6_of_wbjzpip6": "not-run",
+  "with_build_compiler_gate_may_proceed_after_this_review": false,
+  "e5_may_proceed": false,
+  "must_not": [
+    "complete 0020",
+    "unblock 0001",
+    "write expected/0001",
+    "post-process",
+    "batch E5-E7",
+    "treat stage2 failure as AC6"
+  ]
+}

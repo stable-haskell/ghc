@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-e4-ghc14-compiler-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "54f9389ca0ef5195d03435c1c25f63b8569e6e73",
+  "branch": "agent/grok/0020-e4-ghc14-compiler-review",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a0220f-7898-7720-8548-3c6447f0b786",
+  "objective": "Read-only adversarial review of E4 GHC 9.14 --with-compiler remap stage2 failure at 54f9389. Do not complete Goal 0020 or start E5.",
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-21T020800Z-0020-e4-ghc14-compiler-review/report.json",
+  "network_policy": "disabled"
+}
