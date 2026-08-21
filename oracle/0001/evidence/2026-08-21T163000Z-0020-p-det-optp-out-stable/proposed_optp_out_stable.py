@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 import tempfile
 from pathlib import Path
 
@@ -260,15 +261,36 @@ def transform_user_argv(argv: list[str], out: str, cwd: str) -> list[str]:
     return rewrite_optp_argv(expanded, out, cwd)
 
 
-def proposed_wrapper_script(real_ghc: str, helper: str, out: str) -> str:
-    """Wrap after MAY: python helper, objdet, no fwrite, no CLI --ghc-options."""
-    if FWRITE in real_ghc or FWRITE in helper or FWRITE in out:
-        raise OptPOutStableError("fwrite leaked into wrapper identity")
+def proposed_wrapper_script(
+    real_ghc: str, helper: str, out: str, python: str
+) -> str:
+    """Wrap after MAY: absolute python helper, objdet, no fwrite."""
+    for part in (real_ghc, helper, out, python):
+        if FWRITE in part:
+            raise OptPOutStableError("fwrite leaked into wrapper identity")
+        if "\x00" in part or "\n" in part:
+            raise OptPOutStableError("unsafe character in wrapper path")
+    if not python.startswith("/") or not helper.startswith("/") or not real_ghc.startswith("/"):
+        raise OptPOutStableError("wrapper paths must be absolute")
     return (
         "#!/bin/sh\n"
         "# SPDX-License-Identifier: Apache-2.0\n"
-        f'exec python3 "{helper}" --real-ghc "{real_ghc}" --out "{out}" -- "$@"\n'
+        f'exec "{python}" "{helper}" --real-ghc "{real_ghc}" --out "{out}" -- "$@"\n'
     )
+
+
+def argv_had_response_file(argv: list[str]) -> bool:
+    return any(a.startswith("@") and not a.startswith("@@") for a in argv)
+
+
+def unique_rsp_path(cwd: str) -> Path:
+    fd, name = tempfile.mkstemp(
+        prefix="ghc.",
+        suffix=".rsp",
+        dir=str(Path(cwd) / SHADOW_DIRNAME),
+    )
+    os.close(fd)
+    return Path(name)
 
 
 def ghc_argv_after_transform(
@@ -280,12 +302,86 @@ def ghc_argv_after_transform(
 ) -> list[str]:
     rewritten = transform_user_argv(user_argv, out, cwd)
     if had_response_file:
-        rsp = Path(cwd) / SHADOW_DIRNAME / "ghc.rsp"
-        rsp.parent.mkdir(parents=True, exist_ok=True)
+        (Path(cwd) / SHADOW_DIRNAME).mkdir(parents=True, exist_ok=True)
+        rsp = unique_rsp_path(cwd)
         rsp.write_text(escape_args(rewritten), encoding="utf-8")
         return [OBJDET, "@" + posix(os.path.relpath(str(rsp), cwd))]
     return [OBJDET, *rewritten]
 
 
-def argv_had_response_file(argv: list[str]) -> bool:
-    return any(a.startswith("@") and not a.startswith("@@") for a in argv)
+def parse_helper_argv(argv: list[str]) -> tuple[str, str, list[str]]:
+    real_ghc: str | None = None
+    out: str | None = None
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--":
+            user = argv[i + 1 :]
+            break
+        if arg == "--real-ghc" and i + 1 < len(argv):
+            real_ghc = argv[i + 1]
+            i += 2
+            continue
+        if arg == "--out" and i + 1 < len(argv):
+            out = argv[i + 1]
+            i += 2
+            continue
+        raise OptPOutStableError("unknown helper flag")
+    else:
+        user = []
+    if not real_ghc or not out:
+        raise OptPOutStableError("missing --real-ghc or --out")
+    if not real_ghc.startswith("/") or not out.startswith("/"):
+        raise OptPOutStableError("real-ghc and out must be absolute")
+    return real_ghc, out, user
+
+
+def cleanup_shadow(cwd: str) -> None:
+    d = Path(cwd) / SHADOW_DIRNAME
+    if not d.is_dir():
+        return
+    cwd_real = os.path.realpath(cwd)
+    dest_real = os.path.realpath(str(d))
+    if dest_real == cwd_real or not dest_real.startswith(cwd_real + os.sep):
+        raise OptPOutStableError("refuse to cleanup outside cwd")
+    for root, dirs, files in os.walk(str(d), topdown=False):
+        for name in files:
+            Path(root, name).unlink()
+        for name in dirs:
+            Path(root, name).rmdir()
+    d.rmdir()
+
+
+def main(argv: list[str] | None = None) -> int:
+    import subprocess
+
+    try:
+        real_ghc, out, user = parse_helper_argv(
+            list(sys.argv[1:] if argv is None else argv)
+        )
+        cwd = os.getcwd()
+        had = argv_had_response_file(user)
+        ghc_args = ghc_argv_after_transform(
+            user, out, cwd, had_response_file=had
+        )
+        if any(
+            a.startswith("@")
+            and not a.startswith("@" + SHADOW_DIRNAME)
+            for a in ghc_args
+        ):
+            raise OptPOutStableError("original response file would be forwarded")
+        proc = subprocess.run([real_ghc, *ghc_args], cwd=cwd)
+        rc = proc.returncode
+    except OptPOutStableError:
+        print("OptPOutStableError", file=sys.stderr)
+        rc = 2
+    finally:
+        try:
+            cleanup_shadow(os.getcwd())
+        except OptPOutStableError:
+            pass
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

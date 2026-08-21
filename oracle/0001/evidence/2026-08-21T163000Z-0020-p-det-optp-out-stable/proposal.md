@@ -20,7 +20,9 @@ Host wrap **only** (E4 farm `wrapper_script`). Never CLI
 1. Remove DX1 `-fwrite-if-self-recomp-flags` from the wrap (diagnostic
    separated; this remediation drv must not mix fwrite).
 2. Keep `-fobject-determinism`.
-3. Replace the bash `exec real_ghc … "$@"` with a Python helper that:
+3. Replace the bash `exec real_ghc … "$@"` with a Python helper
+   (`proposed_optp_out_stable.py` `main`: `--real-ghc` `--out` `--`
+   user argv; absolute interpreter) that:
    - expands `@rsp` with pinned GHC 2c2ebfa8 semantics and fails closed;
    - for each `-optP` value that is an **absolute regular file under
      the current `$out`**, copies it to a deterministic relative

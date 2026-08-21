@@ -61,7 +61,7 @@ class LiveRecipeNotWiredTests(unittest.TestCase):
         self.assertNotIn("optp_out_stable", wrap)
         proposed = PROPOSED.read_text(encoding="utf-8")
         self.assertNotIn(FWRITE, load_mod().proposed_wrapper_script(
-            "/out/bin/ghc", "/out/helper.py", "/out"
+            "/out/bin/ghc", "/out/helper.py", "/out", "/usr/bin/python3"
         ))
         self.assertIn(OBJDET, proposed)
         self.assertIn(
@@ -306,6 +306,7 @@ class OptPShadowTests(unittest.TestCase):
             "/nix/store/eeee/bin/ghc",
             "/nix/store/eeee/e4-host-ghc/bin/optp_out_stable.py",
             "/nix/store/eeee",
+            "/nix/store/eeee/bin/python3",
         )
         self.assertNotIn(FWRITE, script)
         self.assertIn(OBJDET, m.OBJDET)
@@ -335,3 +336,51 @@ class OptPShadowTests(unittest.TestCase):
             expanded = m.unescape_args(body)
             self.assertEqual(expanded[0], "-optP-include")
             self.assertNotIn(str(out), expanded[1])
+
+    def test_main_runs_fake_ghc_and_does_not_forward_original_rsp(self) -> None:
+        m = load_mod()
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out"
+            cwd = Path(td) / "cwd"
+            out.mkdir()
+            cwd.mkdir()
+            macros = out / "stage2" / "autogen" / "cabal_macros.h"
+            macros.parent.mkdir(parents=True)
+            macros.write_bytes(b"#define X 1\n")
+            orig_rsp = cwd / "in.rsp"
+            orig_rsp.write_text(
+                m.escape_args(["-optP-include", "-optP" + str(macros)]),
+                encoding="utf-8",
+            )
+            fake = cwd / "fake-ghc"
+            seen = cwd / "seen.txt"
+            fake.write_text(
+                "#!/bin/sh\n"
+                f'printf "%s\\n" "$@" > "{seen}"\n'
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake.chmod(0o755)
+            old = os.getcwd()
+            os.chdir(str(cwd))
+            try:
+                rc = m.main(
+                    [
+                        "--real-ghc",
+                        str(fake),
+                        "--out",
+                        str(out),
+                        "--",
+                        "@" + str(orig_rsp),
+                    ]
+                )
+            finally:
+                os.chdir(old)
+            self.assertEqual(rc, 0)
+            recorded = seen.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(recorded[0], OBJDET)
+            self.assertTrue(recorded[1].startswith("@"))
+            self.assertNotIn(str(orig_rsp), recorded[1])
+            self.assertNotIn(FWRITE, recorded)
+            self.assertFalse((cwd / SHADOW).exists())
+            self.assertEqual(m.main(["--out", str(out)]), 2)
