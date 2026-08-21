@@ -269,12 +269,64 @@ class HiSemanticDiffTests(unittest.TestCase):
         self.assertIn("uncommitted", q2)
 
     def test_084600_not_this_slice_evidence(self) -> None:
-        # The interrupted dir may exist untracked; it must not be treated
-        # as CI evidence and must not appear in this evidence pack.
+        # The interrupted dir must not be treated as CI evidence and must
+        # not appear in committed catalogs.
         self.assertTrue((EV / "quarantine/084600-interrupted-not-used.md").is_file())
         self.assertFalse((EV / "084600").exists())
+        self.assertFalse(
+            (
+                ROOT
+                / "oracle/0001/evidence/2026-08-21T084600Z-0020-ci-stage-topology"
+            ).exists()
+        )
+        sums = (ROOT / "SHA256SUMS").read_text(encoding="utf-8")
+        self.assertNotIn(
+            "oracle/0001/evidence/2026-08-21T084600Z-0020-ci-stage-topology/",
+            sums,
+        )
         listed = (EV / "ci-secondary/ci.yml").read_text(encoding="utf-8")
         self.assertIn("stable-ghc-9.14", listed)
+
+    def test_isolated_review_must_not_complete_or_start_e6_e7(self) -> None:
+        review = (
+            ROOT
+            / "oracle/0001/evidence/2026-08-21T090800Z-0020-hi-semantic-diff-review"
+        )
+        readme = (review / "README.md").read_text(encoding="utf-8")
+        self.assertIn("MUST NOT complete Goal 0020", readme)
+        self.assertIn("`e6_may_proceed` false", readme)
+        self.assertIn("`e7_may_proceed` false", readme)
+        report = json.loads((review / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["run_id"], "0020-hi-semantic-diff-review")
+        self.assertEqual(
+            report["base_commit"],
+            "1b37d6567a8c1a19275d4238ebf62e6bc2b9535a",
+        )
+        self.assertIsNone(report["final_commit"])
+        self.assertFalse(report["children_active"])
+        self.assertIn("e6_may_proceed=false", report["summary"])
+        self.assertIn("e7_may_proceed=false", report["summary"])
+        self.assertIn("MUST NOT complete Goal 0020", report["summary"])
+        defects = " ".join(report["known_defects"])
+        self.assertIn("e6_may_proceed=false", defects)
+        self.assertIn("e7_may_proceed=false", defects)
+        verify = json.loads(
+            (review / "coordinator-verify.json").read_text(encoding="utf-8")
+        )
+        self.assertFalse(verify["e6_may_proceed"])
+        self.assertFalse(verify["e7_may_proceed"])
+        self.assertFalse(verify["goal_0020_may_complete"])
+        self.assertFalse(verify["live_recipe_edited"])
+        self.assertTrue(verify["sha_recorded_before_workflow_inspection"])
+        self.assertEqual(
+            verify["stable_ghc_9_14_sha"],
+            "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+        )
+        self.assertEqual(verify["rejected_branch"], "ghc-9.14")
+        self.assertEqual(
+            verify["nix_native_ghc_sha256"],
+            "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
+        )
 
     def test_goal_0001_blocked_expected_absent_ac6_unchecked(self) -> None:
         goal = GOAL.read_text(encoding="utf-8")
