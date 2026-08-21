@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-e5-threads-forensics-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "a9fd04561cb583e61ea57b810974a9436e2dd74e",
+  "branch": "master",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a02334-17c6-7d81-94ef-a7eb03403777",
+  "objective": "Fresh isolated read-only adversarial review of E5 AC6 forensics at a9fd0456. Independently hashlib committed JSON/README. Do not complete Goal 0020, unblock Goal 0001, implement E6 or E7, execute check-ghc, post-process, or write oracle/expected/0001.",
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-21T072400Z-0020-e5-threads-forensics-review/report.json",
+  "network_policy": "disabled"
+}

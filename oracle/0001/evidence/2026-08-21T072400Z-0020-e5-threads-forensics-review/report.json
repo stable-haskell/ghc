@@ -1,0 +1,383 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-e5-threads-forensics-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "a9fd04561cb583e61ea57b810974a9436e2dd74e",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "VERDICT: MUST NOT complete Goal 0020. AC6 of drv 0qpldaycnz8x9lych91rhbvlp35gwppw FAILED by exact file hash inequality (INV-TEST-003 / I-063). Q1 FACT: forensics slice recorded preserved check tree .cache/forensics/9zx9g6p3… and did not execute the invalid-Nix-path compiler; SIGKILL is an observed limitation, not an AC6 explanation. Q2 FACT: committed hashes/cmp/Mach-O/codesign/--show-iface support AC6 failure without check-ghc execution (bin/ghc 775adac590ba117b89332cc3e97514e954c74a46ac53138bea67be1ac540d046 vs 6ec02fac2f7fcb54ec88570659d254426aa285c56e84fdae69bc3e841a96bf75, offset 1864; .hi RelBin 13). Q3 INFERENCE: completing Goal 0020 or unblocking Goal 0001 now would waive AC6/I-063. Q4 DECISION: CONFIRM prior MUST NOT — e6_may_proceed false (predicted no-op; Dummy flags still differ ece2d2f5 vs 0b108357). MUST NOT batch E7. MUST NOT post-process. Q5 INFERENCE: wrap identity, nonce-free $out, THREADS=1, Dummy ABI match, first-realization success, LC_UUID difference, and copied-ghc SIGKILL MUST NOT be treated as AC6. check_ghc_execution_required false. sigkill_is_root_cause false. oracle/expected/0001 absent. artifacts/native-ghc still names pre-E1 7152296f. Preserve 7kfih24k, wbjzpip6, r92vgm4a/rxsnqlz7, 0qpldayc/9zx9g6p3.",
+  "q1": {
+    "label": "FACT",
+    "answer": "yes",
+    "text": "The forensics slice preserved the raw check tree at .cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14 and did not execute the invalid-Nix-path compiler. SIGKILL is recorded as kind=observed-limitation, not_a_root_cause true, and the event text states it does not explain the AC6 hash mismatch."
+  },
+  "q2": {
+    "label": "FACT",
+    "answer": "yes",
+    "text": "Committed hashes, cmp offsets, Mach-O/codesign file inspection, and --show-iface dumps from known-good llniv2pm support AC6 failure of drv 0qpldayc by exact file hash inequality: bin/ghc 775adac5… vs 6ec02fac… at offset 1864; Paths_Cabal.hi and Dummy.hi first_diff_offset 13. Check-ghc execution is not required."
+  },
+  "q3": {
+    "label": "INFERENCE",
+    "answer": "yes-would-waive",
+    "text": "Completing Goal 0020 or unblocking Goal 0001 now would waive AC6/I-063 (INV-TEST-003). AC6 checkbox remains empty. Detached --rebuild of 0qpldayc mismatched."
+  },
+  "q4": {
+    "label": "DECISION",
+    "answer": "MUST NOT",
+    "text": "CONFIRM prior AC6 review: E6 P-DET-GHCVERSION-REL MUST NOT proceed after THIS forensics review as a live-recipe compiler experiment. Predicted no-op: ghcVersionFile is not in IfaceDynFlags/fingerprintDynFlags. Dummy flags fingerprints still differ after E5 (ece2d2f56492f156d06e4a8e108035e6 vs 0b1083573f3812c364dabd0eca24fd5f), independently reconfirmed by forensics show-iface via llniv2pm. Forensics LC_UUID/offset-1864 finding does not make E6 an AC6 closer and does not authorize E7. Do not spend a full compiler build to confirm a predicted no-op. Do not batch E7. Do not post-process."
+  },
+  "q5": {
+    "label": "INFERENCE",
+    "answer": "no",
+    "text": "Wrap-script identity, nonce-free $out, THREADS=1, Dummy ABI match, first-realization success, LC_UUID difference, and copied-ghc SIGKILL MUST NOT be treated as AC6. AC6 is a second clean build reproducing binary SHA-256 or Nix output hash of that exact drv."
+  },
+  "goal_0020_may_complete": false,
+  "goal_0001_may_unblock": false,
+  "e6_may_proceed": false,
+  "e7_may_proceed": false,
+  "p_det_threads_ac6_of_0qpldayc": "failed",
+  "check_ghc_execution_required": false,
+  "sigkill_is_root_cause": false,
+  "e6_constraints": "MUST NOT proceed as a live-recipe compiler experiment after this forensics review. CONFIRM prior AC6-review MUST NOT. ghcVersionFile is not in IfaceDynFlags/fingerprintDynFlags (in_IfaceDynFlags false; ghcVersionFile_hashed false). Dummy flags still differ after THREADS=1 (ece2d2f5 vs 0b108357), so E6 cannot close AC6. Skip the predicted no-op full build. Do not batch E7. Do not post-process $out. Do not add --with-hc-pkg. Do not re-inject CLI --ghc-options -fobject-determinism. Do not remove cabal.project.common -j as an E6/E7 add-on. Keep P-DET-HOST-GHC-FARM and THREADS=1 / enableParallelBuilding=false. Any later recipe edit creates a new drv; AC6 then requires two matching realizations of THAT drv, not a silent match to 7152296f or 775adac5.",
+  "e7_constraints": "MUST NOT proceed. MUST NOT batch with E6. LC_UUID 538DF664-BE90-30D6-85D9-9F1FE09BD865 vs 58999E2B-86F6-3529-B5AE-EC4D9B10A5EB is recorded; mach-o.json states it is not independently proven as a cause versus an effect of other content diffs. Proposal places E7 last because UUID can be a function of other bytes. 11367 .hi files still differ at RelBin offset 13, so equalizing LC_UUID cannot satisfy AC6 of 0qpldayc.",
+  "independent_hash_crosscheck": {
+    "kind": "fact",
+    "process_exec_hashlib": false,
+    "note": "This isolated reviewer has no process-exec hashlib and must not spawn children. Catalog SHA256SUMS values are transcribed as untrusted catalogs. Identity of bin/ghc and .hi SHA-256 strings was independently cross-checked across separately committed JSON files and raw otool/--show-iface dumps.",
+    "bin_ghc_original_sha256": "775adac590ba117b89332cc3e97514e954c74a46ac53138bea67be1ac540d046",
+    "bin_ghc_rebuild_sha256": "6ec02fac2f7fcb54ec88570659d254426aa285c56e84fdae69bc3e841a96bf75",
+    "bin_ghc_sha256_agrees_across": [
+      "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/comparison.json original.binary_sha256 / rebuild.binary_sha256",
+      "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/mach-o.json original.sha256 / rebuild.sha256",
+      "oracle/0001/evidence/2026-08-21T071000Z-0020-e5-threads-ac6-review/coordinator-verify.json orig_bin_ghc_sha256 / forensic_check_bin_ghc_sha256",
+      "oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/measurements.json facts.binary_sha256"
+    ],
+    "paths_cabal_hi_orig_sha256": "6241cc1d4f2a7c11e6cb2e9b99081f019fe506952e12e76e1ad9e8dd6e6e6f1c",
+    "paths_cabal_hi_copy_sha256": "4b9ba6d3e2fbadc5c94fce8f26a92d60bfcd3b40b03ab22030ac45d1c64402ff",
+    "dummy_hi_orig_sha256": "6d7861f2251fb6b890f3c784be55086388e7322ca4be0a86ac950b33a44b68c2",
+    "dummy_hi_copy_sha256": "01189e14a3312e392465073abddc782534b04c9d5b08097e08da91edba49d025",
+    "forensics_sha256sums_catalog": {
+      "README.md": "5597b9a0d2f4d5ff267d9a2ec783090154a909ee086c03e1b44fdb6086a754d3",
+      "embedded-paths.json": "644c868f2a1711305040963132cd083a5ca027cda1485c4c2e54fbad4887c67c",
+      "hi-header.json": "c809f4a8cc30dd9b80a66583a5ce5fdac3ca84580dbc065168070136132db6c3",
+      "inventory.json": "91ed4048bd47d60ccfd8dc1514280dad8ab385a811ef4a3c68ef846eadaa733e",
+      "limitation.json": "6d934cd47b777b4982f16714f12e0f28a74d0e7831554dadf2aedc0171f28c1a",
+      "mach-o.json": "1018e44ff30626218712d0a1b2f4027f331eaf46039c4511241062a870f28e49",
+      "measurements.json": "d4076c663319884606c5241843d6109cf8dd1babbd5a96a1b861bcceb010e61c"
+    },
+    "rebuild_sha256sums_catalog": {
+      "comparison.json": "a774048592d43f66e38a1b1ea42048882b8e98d73a405a747973aadd589906b7",
+      "show-iface-Dummy-orig.txt": "477502ba622d43e4b66f64d3cd1a67f8d09a8250cc775fffd08f6e21d8789120",
+      "show-iface-Dummy-check.txt": "13aa0d4a4e4c70f06874b99a243c4c2e14b3895d73b1e2209abe1db7308a77c0",
+      "show-iface-Paths_Cabal-orig.txt": "fa055b66d7ad73e130296cf8f8f95d2cf37def1f918b4851567f412fda79ce24",
+      "show-iface-Paths_Cabal-check.txt": "3cca8c3b54535a9f8a1c7872765f5701cb5488967fee2a0cd5b29960e88c6f2a"
+    },
+    "show_iface_catalog_agrees_forensics_vs_rebuild": true
+  },
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation HEAD a9fd04561cb583e61ea57b810974a9436e2dd74e matches required base_commit. .git/HEAD is ref: refs/heads/master. .git/refs/heads/master is a9fd04561cb583e61ea57b810974a9436e2dd74e. .git/logs/HEAD last line: f3788790805bd0543b88a7185d567951d4a76081 -> a9fd04561cb583e61ea57b810974a9436e2dd74e 'Record E5 AC6 forensics without executing the check ghc.'",
+      "evidence": [
+        ".git/HEAD",
+        ".git/refs/heads/master",
+        ".git/logs/HEAD"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "state/goal-state.json active_goal 0020; Goal 0001 status blocked depends_on [0000, 0020]; Goal 0020 completion_commit is not set in the 0020 object (status remains active in the goal file).",
+      "evidence": [
+        "state/goal-state.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Goal 0020 AC6 checkbox is empty: '- [ ] A second clean build (or Nix substitution from the same derivation identity) reproduces the binary SHA-256 or the Nix output hash.' I-063 remains 'Release artifacts are reproducible and content-addressed' / 'Detached rebuild and hash comparison'. INV-TEST-001/002/003 unchanged in AGENTS.md. oracle/expected/ lists only smoke.json; oracle/expected/0001 absent.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "docs/architecture/INVARIANTS.md",
+        "AGENTS.md",
+        "oracle/expected/smoke.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1: limitation.json kind=observed-limitation, not_a_root_cause true, this_slice_executed_check_ghc false, iface_reader=/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/bin/ghc, event contains SIGKILL and 'does not explain the AC6 hash mismatch'. measurements.json facts.check_ghc_executed false, hi_files_not_mutated true, e6_started false, e7_started false, raw_output_preserved true, preserved_copy=.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14. Forensics README states the check/forensic bin/ghc was not executed and labels SIGKILL an observed limitation (not a root cause). tests/provenance/test_e5_threads_forensics.py asserts those fields and asserts README does not contain 'SIGKILL caused' or 'SIGKILL is the cause'.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/limitation.json",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/measurements.json",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/README.md",
+        "tests/provenance/test_e5_threads_forensics.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 residual: this isolated worktree has no .cache directory. The forensic copy is a gitignored parent-tree path recorded in inventory.json. This reviewer did not execute check ghc and did not copy or hash that tree.",
+      "evidence": [
+        ".cache (absent)",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/inventory.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2: comparison.json same_derivation true; nix_derivation /nix/store/0qpldaycnz8x9lych91rhbvlp35gwppw-ghc-jvm-native-oracle-9.14.drv; ac6_second_build_reproduces false; binaries_equal false; wrap_scripts_equal true. original.binary_sha256 775adac590ba117b89332cc3e97514e954c74a46ac53138bea67be1ac540d046; rebuild.binary_sha256 6ec02fac2f7fcb54ec88570659d254426aa285c56e84fdae69bc3e841a96bf75; both binary_bytes 160999632; binary_first_diff_offset 1864; paths_hi_first_diff_offset 13; dummy_hi_first_diff_offset 13.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/comparison.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 Mach-O: mach-o.json original.sha256 equals 775adac5…; rebuild.sha256 equals 6ec02fac…; bytes 160999632 both; load_command_types_equal true; binary_first_diff_offset 1864; code_signature_dataoff 159751440 both. Independent raw otool-orig-ghc.txt LC_UUID 538DF664-BE90-30D6-85D9-9F1FE09BD865 and LC_CODE_SIGNATURE dataoff 159751440. Independent raw otool-copy-ghc.txt LC_UUID 58999E2B-86F6-3529-B5AE-EC4D9B10A5EB and LC_CODE_SIGNATURE dataoff 159751440. Those UUIDs and dataoff match mach-o.json. cmp_first_offsets first 16 bytes at 1864-1879 then jump to 159751568 (signature). mach-o.json note: UUID/signature not independently proven as a cause versus an effect; inspection used otool/codesign on files; the check compiler was not executed.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/mach-o.json",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/otool-orig-ghc.txt",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/otool-copy-ghc.txt"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 .hi RelBin 13: inventory content_changed 13486, content_changed_by_suffix .hi 11367, file_list_equal true, only_original 0, only_rebuild 0. hi-header.json changed_hi 11367, identical_hi 0, first_diff_offset_histogram['13']=4796, magic_prefix_hex starts with 01face64. paths_cabal first_diff_offset 13; dummy first_diff_offset 13. iface-header-layout.json FACT: bytes 10-13 are RelBinPtr to mi_ext_fields; LSB lives at offset 13.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/inventory.json",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/hi-header.json",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/iface-header-layout.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 --show-iface used known-good first realization only. Dummy-orig ABI 4d4d9e96409a14fcfb94bb3a3c876f7b flags ece2d2f56492f156d06e4a8e108035e6 iface 83964d33ab77a0186a6cdcf7287c0deb src a0ab9e4268aa5e2cdb9ebff5488d04c5. Dummy-copy ABI 4d4d9e96409a14fcfb94bb3a3c876f7b flags 0b1083573f3812c364dabd0eca24fd5f iface 29f0af5aa367535bf7034570a53dafb9 src a0ab9e4268aa5e2cdb9ebff5488d04c5. Dummy ABI equal; Dummy flags unequal. Paths_Cabal-orig ABI fbddbcc8b1efa98c602da79870af52c8 flags 764ccb52b00abb55cd17de6056f7872c. Paths_Cabal-copy ABI 6e05e8075528be12349cf050559835f8 flags 7d04b2df3280e2586723beafbd886e53. Printed RelBin path strings in both Paths dumps embed registered llniv2pm, not check 9zx9g6p3. hi-header.json dummy.orig_abi equals dummy.check_abi; dummy.orig_flags != dummy.check_flags.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/show-iface-Dummy-orig.txt",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/show-iface-Dummy-copy.txt",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/show-iface-Paths_Cabal-orig.txt",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/show-iface-Paths_Cabal-copy.txt",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/hi-header.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 embedded-paths.json: orig_nonce_in_bin_ghc 0, check_nonce_in_bin_ghc 0, orig_hash_llniv2pm_in_bin_ghc 303, check_hash_9zx9g6p3_in_bin_ghc 0, wrap_scripts_equal true. Matches comparison.json neither_embeds_sandbox_nonce true and wrap_scripts_equal true.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/embedded-paths.json",
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/comparison.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Live recipe nix/native-ghc.nix: THREADS=1; enableParallelBuilding = false; comment 'Do not add E6-E7.'; no ghcversion-file=rts/include/ghcversion.h. Makefile includes tests.provenance.test_e5_threads_forensics.",
+      "evidence": [
+        "nix/native-ghc.nix",
+        "Makefile"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 support: flags-inventory.json -ghcversion-file in_IfaceDynFlags false; fingerprintDynFlags ghcVersionFile_hashed false. proposal.md E6 is optional/likely no-op; skip full build to confirm a predicted no-op. test_iface_determinism.py asserts ghcVersionFile absent from IfaceDynFlags and fingerprintDynFlags excerpts.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/flags-inventory.json",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/proposal.md",
+        "tests/provenance/test_iface_determinism.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "artifacts/native-ghc/manifest.json still records drv zj7chm3v, output fwm0rr1n, binary_sha256 7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af. That is not E5 drv 0qpldayc / binary 775adac5.",
+      "evidence": [
+        "artifacts/native-ghc/manifest.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Farm AC6 remains failed on drv r92vgm4a. E5 did not retire that evidence. Failed drvs 7kfih24k, wbjzpip6, r92vgm4a named in E5 rebuild measurements.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T041600Z-0020-e4-host-ghc-farm-rebuild/comparison.json",
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/measurements.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Prior isolated AC6 review 0020-e5-threads-ac6-review at 6e187c8a: e6_may_proceed false; Dummy flags still differ; predicted no-op; MUST NOT complete. This forensics review independently reconfirms Dummy flags still differ via committed show-iface dumps and does not revise that E6 decision.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T071000Z-0020-e5-threads-ac6-review/report.json"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q3: Completing Goal 0020 or marking Goal 0001 ready at a9fd0456 would waive AC6/I-063 after a recorded detached-rebuild mismatch (INV-TEST-003). Manifest still names unreproducible pre-E1 7152296f. Forensics does not convert the mismatch into a pass.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "docs/architecture/INVARIANTS.md",
+        "artifacts/native-ghc/manifest.json"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q5: wrap_scripts_equal true coexists with binaries_equal false. Dummy ABI equal coexists with Dummy.hi bytes unequal (850 vs 848) and Dummy flags unequal. First realization of 0qpldayc succeeded and is not AC6. Nonce counts in bin/ghc are 0 on both sides and are not AC6. LC_UUID difference is a recorded content difference contributing to bin/ghc hash inequality; it is not the AC6 criterion (NAR/output hash of the whole derivation). Copied-ghc SIGKILL is an observed limitation after AC6 already failed as Nix exact-hash mismatch.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/comparison.json",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/limitation.json",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/mach-o.json",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/hi-header.json"
+      ]
+    },
+    {
+      "kind": "decision",
+      "text": "Q4: E6 MUST NOT proceed after this forensics review. CONFIRM prior MUST NOT. Dummy flags still differ, so remaining mismatch is outside predicted E6 scope. LC_UUID/offset 1864 does not promote E6 and does not authorize E7. MUST NOT batch E7. MUST NOT post-process.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/proposal.md",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/show-iface-Dummy-orig.txt",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/show-iface-Dummy-copy.txt",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/mach-o.json"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "The forensics slice preserved the raw check tree and avoided executing the invalid-Nix-path compiler; SIGKILL is recorded as an observed limitation and is not an AC6 explanation.",
+      "falsifier": "this_slice_executed_check_ghc true; limitation.json claims SIGKILL caused the hash mismatch; raw_output_preserved false.",
+      "outcome": "supported"
+    },
+    {
+      "statement": "Committed hashes/cmp/Mach-O/codesign/--show-iface support AC6 failure of drv 0qpldayc by exact file hash inequality without check-ghc execution.",
+      "falsifier": "bin/ghc SHA-256 strings equal; ac6_second_build_reproduces true; first_diff_offset not 1864; RelBin offset 13 absent.",
+      "outcome": "supported"
+    },
+    {
+      "statement": "A second clean --rebuild of drv 0qpldayc reproduces binary SHA-256 775adac5 or Nix output hash sha256:04mrbrd0 (AC6 / I-063).",
+      "falsifier": "Nix may not be deterministic; check 9zx9g6p3; recorded bin/ghc 6ec02fac; RelBin offset 13; ac6_second_build_reproduces false.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "Completing Goal 0020 or unblocking Goal 0001 at this HEAD would satisfy AC6/I-063.",
+      "falsifier": "AC6 checkbox empty; 0qpldayc --rebuild mismatched; Goal 0001 blocked.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "E6 P-DET-GHCVERSION-REL may proceed after this forensics review and can close Dummy flags / RelBin mismatch.",
+      "falsifier": "ghcVersionFile not in IfaceDynFlags; Dummy flags already differ after THREADS=1; proposal predicts no-op; 11367 .hi still differ.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "Wrap-script identity, nonce-free $out, THREADS=1, Dummy ABI match, first-realization success, LC_UUID difference, or copied-ghc SIGKILL is AC6.",
+      "falsifier": "AC6 is exact second-build hash equality; wrap_scripts_equal and Dummy ABI equal coexist with binaries_equal false; SIGKILL is labeled not_a_root_cause; LC_UUID is a recorded difference, not the gate.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "artifacts/native-ghc/manifest.json binds E5 drv 0qpldayc.",
+      "falsifier": "manifest still names zj7chm3v / 7152296f.",
+      "outcome": "falsified"
+    }
+  ],
+  "files_changed": [
+    "oracle/0001/evidence/2026-08-21T072400Z-0020-e5-threads-forensics-review/report.json",
+    "oracle/0001/evidence/2026-08-21T072400Z-0020-e5-threads-forensics-review/README.md",
+    "oracle/0001/evidence/2026-08-21T072400Z-0020-e5-threads-forensics-review/task.json"
+  ],
+  "commands": [],
+  "tests": [
+    {
+      "id": "tests.provenance.test_e5_threads_forensics",
+      "status": "not-run",
+      "evidence": "Read-only; no test execution this review. Source asserts SIGKILL is not root cause and check ghc was not executed."
+    },
+    {
+      "id": "AC6-0qpldayc",
+      "status": "failed",
+      "evidence": "comparison.json ac6_second_build_reproduces false; bin/ghc 775adac5 vs 6ec02fac; RelBin 13."
+    },
+    {
+      "id": "AC6-r92vgm4a",
+      "status": "failed",
+      "evidence": "Prior farm comparison.json ac6_second_build_reproduces false; not retired."
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "oracle/expected/ lists only smoke.json"
+    },
+    {
+      "id": "nix-build-native-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden this review."
+    },
+    {
+      "id": "execute-check-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden. check_ghc_execution_required false."
+    },
+    {
+      "id": "process-exec-hashlib-committed-json",
+      "status": "not-run",
+      "evidence": "No spawn children. Cross-checked SHA-256 identity strings across committed JSON and raw otool/show-iface dumps instead."
+    }
+  ],
+  "artifacts": [],
+  "resources": {
+    "wall_seconds": null,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": 0,
+    "max_processes": 1,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only adversarial review in isolated worktree subagent-01a02334-17c6-7d81-94ef-a7eb03403777 at a9fd0456. Writes limited to this evidence directory. No nix build, no --rebuild, no check-ghc execution, no E6/E7, no oracle/expected/0001, no children, no push, no post-process."
+  },
+  "known_defects": [
+    "CRITICAL / INV-TEST-003 / I-063: AC6 of live E5 drv 0qpldayc failed. Recorded bin/ghc 775adac5 vs 6ec02fac at cmp offset 1864; Paths_Cabal.hi RelBin offset 13; Dummy.hi -2 at offset 13; 13486 content diffs. Completing Goal 0020 now would waive AC6.",
+    "CRITICAL: Completing Goal 0020 or unblocking Goal 0001 now would waive AC6/I-063.",
+    "HIGH: artifacts/native-ghc/manifest.json is still the pre-E1 unreproducible bind zj7chm3v / 7152296f, not E5 0qpldayc / 775adac5.",
+    "HIGH: F13 native-oracle identity remains open for the committed bind (7152296f reports GIT_COMMIT_ID).",
+    "medium: Dummy.hi still differs at RelBin offset 13 across 0qpldayc realizations (850 vs 848) while Dummy ABI matches and Dummy flags differ.",
+    "medium: Paths_Cabal printed datadir strings match llniv2pm on both realizations while ABI/src/iface/flags hashes differ. Do not treat string match as AC6.",
+    "medium: LC_UUID differs; not independently proven as a cause versus an effect. Do not treat LC_UUID match as AC6. Do not batch E7.",
+    "medium: Farm AC6 of r92vgm4a remains failed; preserve that evidence."
+  ],
+  "uncertainty": [
+    "This isolated worktree has no .cache/forensics; store/forensic bin/ghc blobs were not independently rehashed here. Relied on committed JSON SHA-256 strings that agree across comparison.json, mach-o.json, coordinator-verify.json, and first-realization measurements, plus raw otool UUID/dataoff dumps.",
+    "Process-exec hashlib of committed JSON/README was not available (no spawn children). SHA256SUMS catalogs were transcribed and cross-checked catalog-to-catalog for show-iface dumps (forensics vs rebuild identical catalog hashes).",
+    "Whether remaining RelBin -2 / flags-fingerprint mismatch is cabal.project.common -j versus UniqueRenamer / other non-THREADS sources.",
+    "Whether generated Paths_Cabal.hs bytes differ across 0qpldayc realizations.",
+    "Whether bin/ghc payload besides LC_UUID (16 bytes at 1864) and LC_CODE_SIGNATURE is identical; first 32 recorded cmp offsets are only those two regions, but this reviewer did not re-run cmp on 160999632-byte blobs."
+  ],
+  "review_points": [
+    "MUST NOT complete Goal 0020.",
+    "MUST NOT unblock Goal 0001.",
+    "MUST NOT write oracle/expected/0001.",
+    "MUST NOT post-process $out.",
+    "MUST NOT execute check/forensic bin/ghc.",
+    "MUST NOT treat wrap identity, nonce-free $out, THREADS=1, Dummy ABI match, first-realization success, LC_UUID difference, or copied-ghc SIGKILL as AC6.",
+    "AC6 of drv 0qpldayc is failed; keep the checkbox empty.",
+    "check_ghc_execution_required is false. sigkill_is_root_cause is false.",
+    "artifacts/native-ghc/manifest.json is stale pre-E1 7152296f; do not treat it as an E5 bind.",
+    "E6 P-DET-GHCVERSION-REL MUST NOT proceed after this forensics review (CONFIRM prior MUST NOT; predicted no-op; Dummy flags still differ).",
+    "MUST NOT batch E7.",
+    "MUST NOT remove cabal.project.common -j as a silent E6/E7 add-on.",
+    "Keep P-DET-HOST-GHC-FARM and THREADS=1; MUST NOT add --with-hc-pkg; MUST NOT re-inject CLI --ghc-options -fobject-determinism.",
+    "Preserve failed drvs 7kfih24k, wbjzpip6, r92vgm4a/rxsnqlz7, and 0qpldayc/9zx9g6p3 evidence.",
+    "Any later recipe edit creates a new drv; AC6 then requires two matching realizations of THAT drv.",
+    "One heavy job; network disabled; do not push."
+  ],
+  "children_active": false,
+  "verdict": "AC6 of drv 0qpldayc FAILED. MUST NOT complete Goal 0020. E6 P-DET-GHCVERSION-REL MUST NOT proceed after this forensics review (predicted no-op; Dummy flags still differ). MUST NOT batch E7. MUST NOT unblock Goal 0001. Hashes verified across committed JSON: bin/ghc 775adac5 vs 6ec02fac, offset 1864; .hi RelBin 13.",
+  "must_not": [
+    "complete 0020",
+    "unblock 0001",
+    "write expected/0001",
+    "post-process",
+    "execute check-ghc",
+    "treat first-realization or wrap identity or Dummy ABI or THREADS=1 or LC_UUID or SIGKILL as AC6",
+    "proceed with E6 live-recipe compiler build after this review",
+    "batch E6-E7",
+    "add --with-hc-pkg",
+    "re-inject CLI --ghc-options -fobject-determinism",
+    "nix-build native-ghc in this review",
+    "push"
+  ]
+}

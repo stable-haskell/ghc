@@ -34,6 +34,11 @@ FARM_AC6 = (
     / "oracle/0001/evidence/2026-08-21T041600Z-0020-e4-host-ghc-farm-rebuild"
     / "comparison.json"
 )
+FORENSICS_REVIEW = (
+    ROOT
+    / "oracle/0001/evidence/2026-08-21T072400Z-0020-e5-threads-forensics-review"
+    / "README.md"
+)
 
 
 class E5ThreadsForensicsTests(unittest.TestCase):
@@ -126,6 +131,29 @@ class E5ThreadsForensicsTests(unittest.TestCase):
         makefile = MAKEFILE.read_text(encoding="utf-8")
         self.assertIn("tests.provenance.test_e5_threads_forensics", makefile)
         self.assertIn("tests.provenance.test_e5_threads", makefile)
+
+    def test_isolated_forensics_review_must_not_complete_or_start_e6(self) -> None:
+        review = FORENSICS_REVIEW.read_text(encoding="utf-8")
+        self.assertIn("MUST NOT complete Goal 0020", review)
+        self.assertIn("MUST NOT proceed after this review", review)
+        self.assertIn("observed", review.lower())
+        report = json.loads(
+            (FORENSICS_REVIEW.parent / "report.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(report["p_det_threads_ac6_of_0qpldayc"], "failed")
+        self.assertFalse(report["goal_0020_may_complete"])
+        self.assertFalse(report["goal_0001_may_unblock"])
+        self.assertFalse(report["e6_may_proceed"])
+        self.assertFalse(report["e7_may_proceed"])
+        self.assertFalse(report["check_ghc_execution_required"])
+        self.assertFalse(report["sigkill_is_root_cause"])
+        self.assertEqual(
+            report["base_commit"],
+            "a9fd04561cb583e61ea57b810974a9436e2dd74e",
+        )
+        goal = GOAL.read_text(encoding="utf-8")
+        self.assertIn("- [ ] A second clean build", goal)
+        self.assertFalse((ROOT / "oracle/expected/0001").exists())
 
 
 if __name__ == "__main__":

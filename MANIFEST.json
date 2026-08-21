@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 644,
+  "file_count": 648,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12432,
-      "sha256": "690b642db179bf6982ec25944a4e735b0679e6b85fec283dfce39f10991039ca"
+      "bytes": 12457,
+      "sha256": "815f840780ab56ba8393caa8852cf0bebd0ee7bae5dcddce3998af4ecf1f8e7b"
     },
     {
       "path": "goals/INDEX.md",
@@ -2735,6 +2735,26 @@
       "sha256": "fa055b66d7ad73e130296cf8f8f95d2cf37def1f918b4851567f412fda79ce24"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-21T072400Z-0020-e5-threads-forensics-review/README.md",
+      "bytes": 1246,
+      "sha256": "684e7d7a8c24ead2a1766f9d0f200fcee5805029c12b85ffce9cd6ab8527d755"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T072400Z-0020-e5-threads-forensics-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "ae31e2e0d1272780e242dcbe17a244df372c11b7d7b221cec7429c01f41d8639"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T072400Z-0020-e5-threads-forensics-review/report.json",
+      "bytes": 28537,
+      "sha256": "4f44ffbec35d9a27bf8bbe9aa8c29ebd50fc5291d70a7928a6ad58f7e583c046"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T072400Z-0020-e5-threads-forensics-review/task.json",
+      "bytes": 753,
+      "sha256": "7e0f26e73f89c17e731063b81870ec4985bb4dd1437960e8dc6e467ff4f52f7b"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -3171,8 +3191,8 @@
     },
     {
       "path": "tests/provenance/test_e5_threads_forensics.py",
-      "bytes": 6126,
-      "sha256": "a4e6c84e7a1c02e3a6889f84bd2a062c12e2a3c6c72593b407d39fab454d1361"
+      "bytes": 7422,
+      "sha256": "da8aa5f73402f8f4f542f51a33283cf6ee9a1cfa1bb1ba3bea3a558b7f312f27"
     },
     {
       "path": "tests/provenance/test_ghc_boot_git_setup.py",
