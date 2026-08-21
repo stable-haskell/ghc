@@ -1,0 +1,17 @@
+{
+  "seq": 1,
+  "raw_argv": [
+    "--numeric-version"
+  ],
+  "expanded_argv": [
+    "--numeric-version"
+  ],
+  "exec_argv": [
+    "--numeric-version"
+  ],
+  "response_files": [],
+  "compile": false,
+  "injected_fwrite": false,
+  "real_ghc": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "cwd": "/private/tmp/cabal-dummy-rsp-argv/src-a"
+}

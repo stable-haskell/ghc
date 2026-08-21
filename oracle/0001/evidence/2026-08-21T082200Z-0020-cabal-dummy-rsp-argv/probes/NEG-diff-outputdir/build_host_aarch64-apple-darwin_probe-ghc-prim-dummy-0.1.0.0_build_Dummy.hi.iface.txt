@@ -1,0 +1,99 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Dummy [self-recomp] 9140
+  ABI hash: 8ff2c43b800e66604036f74ee3bf3f56
+  interface hash: 4043450c02ec7c6139af966321ae6f91
+  export avails hash: 93b885adfe0da089cdf634904fd59f71
+  orphan-like hash: 8cd14c27f8c630e9d035cb723f81381d
+Self-Recomp
+  src hash: 0d3ca1a441a7aed9ba761273f5408e3f
+  flags: fingerprint: c64547e7377e24d87c8e6dbc836def86
+         main-is: Nothing
+         safe-mode: none
+         lang: Just Haskell2010
+         exts: [MonomorphismRestriction, DeepSubsumption, RelaxedPolyRec,
+                ForeignFunctionInterface, DoAndIfThenElse, EmptyDataDecls,
+                PatternGuards, DatatypeContexts, TraditionalRecordSyntax,
+                StarIsType, CUSKs, FieldSelectors, ListTuplePuns,
+                ImplicitStagePersistence]
+         cpp-options:
+           includes:
+             /tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/global-autogen/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (5be4c1a8e71983e573bfb7d529523db8) []
+         js-options:
+           includes:
+             /tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/global-autogen/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (00000000000000000000000000000000) []
+         cmm-options:
+           includes:
+             /tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/global-autogen/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (00000000000000000000000000000000) []
+         paths: hc
+         prof: Nothing
+         ticky:
+         codegen:
+           Opt_OmitYields
+         fat-iface: False
+         debug-level: 0
+         caller-cc-filters: []
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import  -/  GHC.Internal.Types 7d23df6381a0a43ffe5f6133a5611290]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+defaults:
+direct module dependencies:
+boot module dependencies:
+direct package dependencies: (normal, ghc-internal-9.1400.0)
+plugin package dependencies:
+orphans:
+family instance modules:
+0b1a6ce533d1f21b21ae8884df3e0418
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+e0b3a74a1e0b7dc328a18c1a13b0b17d
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+a34baace7d9d41cbffb51d7dd36a78c4
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Dummy"#]
+daeaac4a5451dc4a34c5f99fad26e16e
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+6075809f24e49cc002db3a990fafc4d6
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "probe-ghc-prim-dummy-0.1.0.0"#]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

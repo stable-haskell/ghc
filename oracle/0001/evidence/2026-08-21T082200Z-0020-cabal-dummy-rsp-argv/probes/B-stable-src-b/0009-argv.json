@@ -1,0 +1,20 @@
+{
+  "seq": 9,
+  "raw_argv": [
+    "-package-env=-",
+    "--print-global-package-db"
+  ],
+  "expanded_argv": [
+    "-package-env=-",
+    "--print-global-package-db"
+  ],
+  "exec_argv": [
+    "-package-env=-",
+    "--print-global-package-db"
+  ],
+  "response_files": [],
+  "compile": false,
+  "injected_fwrite": false,
+  "real_ghc": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "cwd": "/private/tmp/cabal-dummy-rsp-argv/src-b"
+}

@@ -1,0 +1,447 @@
+{
+  "e5_rsp_hits": 0,
+  "A_ok": true,
+  "B_ok": true,
+  "NEG_ok": true,
+  "A_cabal_rc": 0,
+  "B_cabal_rc": 0,
+  "NEG_cabal_rc": 0,
+  "A_flags": [
+    "a02cd9d2f8643cc04d8cfcc0380afeed",
+    "fe8ed25898719baafbee1d32e2057bcb",
+    "a02cd9d2f8643cc04d8cfcc0380afeed",
+    "fe8ed25898719baafbee1d32e2057bcb"
+  ],
+  "B_flags": [
+    "a02cd9d2f8643cc04d8cfcc0380afeed",
+    "fe8ed25898719baafbee1d32e2057bcb",
+    "a02cd9d2f8643cc04d8cfcc0380afeed",
+    "fe8ed25898719baafbee1d32e2057bcb"
+  ],
+  "NEG_flags": [
+    "3210d97c994d18c26436769b8dcdbdbe",
+    "c64547e7377e24d87c8e6dbc836def86",
+    "3210d97c994d18c26436769b8dcdbdbe",
+    "c64547e7377e24d87c8e6dbc836def86"
+  ],
+  "A_vs_B_flags_equal": true,
+  "A_vs_NEG_flags_equal": false,
+  "A_hashed": [
+    {
+      "seq": 12,
+      "hashed": {
+        "minus_I": [
+          "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen",
+          "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/global-autogen",
+          "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build"
+        ],
+        "optP": [
+          "-optP-include",
+          "-optP/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen/cabal_macros.h"
+        ],
+        "output_dirs": [
+          "-outputdir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-odir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-hidir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-hiedir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/extra-compilation-artifacts/hie",
+          "-stubdir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build"
+        ],
+        "pic": [],
+        "object_determinism": [],
+        "ghcversion_file": [],
+        "no_uuid": [],
+        "optc": [],
+        "import_paths": [
+          "-i.",
+          "-i/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-i/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen",
+          "-i/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/global-autogen"
+        ]
+      },
+      "n_expanded": 39
+    },
+    {
+      "seq": 15,
+      "hashed": {
+        "minus_I": [
+          "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen",
+          "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/global-autogen",
+          "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build"
+        ],
+        "optP": [
+          "-optP-include",
+          "-optP/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen/cabal_macros.h"
+        ],
+        "output_dirs": [
+          "-outputdir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-odir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-hidir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-hiedir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/extra-compilation-artifacts/hie",
+          "-stubdir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build"
+        ],
+        "pic": [],
+        "object_determinism": [],
+        "ghcversion_file": [],
+        "no_uuid": [],
+        "optc": [],
+        "import_paths": [
+          "-i.",
+          "-i/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-i/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen",
+          "-i/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/global-autogen"
+        ]
+      },
+      "n_expanded": 39
+    }
+  ],
+  "B_hashed": [
+    {
+      "seq": 12,
+      "hashed": {
+        "minus_I": [
+          "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen",
+          "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/global-autogen",
+          "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build"
+        ],
+        "optP": [
+          "-optP-include",
+          "-optP/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen/cabal_macros.h"
+        ],
+        "output_dirs": [
+          "-outputdir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-odir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-hidir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-hiedir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/extra-compilation-artifacts/hie",
+          "-stubdir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build"
+        ],
+        "pic": [],
+        "object_determinism": [],
+        "ghcversion_file": [],
+        "no_uuid": [],
+        "optc": [],
+        "import_paths": [
+          "-i.",
+          "-i/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-i/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen",
+          "-i/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/global-autogen"
+        ]
+      },
+      "n_expanded": 39
+    },
+    {
+      "seq": 15,
+      "hashed": {
+        "minus_I": [
+          "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen",
+          "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/global-autogen",
+          "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build"
+        ],
+        "optP": [
+          "-optP-include",
+          "-optP/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen/cabal_macros.h"
+        ],
+        "output_dirs": [
+          "-outputdir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-odir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-hidir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-hiedir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/extra-compilation-artifacts/hie",
+          "-stubdir /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build"
+        ],
+        "pic": [],
+        "object_determinism": [],
+        "ghcversion_file": [],
+        "no_uuid": [],
+        "optc": [],
+        "import_paths": [
+          "-i.",
+          "-i/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-i/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen",
+          "-i/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/global-autogen"
+        ]
+      },
+      "n_expanded": 39
+    }
+  ],
+  "NEG_hashed": [
+    {
+      "seq": 12,
+      "hashed": {
+        "minus_I": [
+          "-I/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen",
+          "-I/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/global-autogen",
+          "-I/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build"
+        ],
+        "optP": [
+          "-optP-include",
+          "-optP/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen/cabal_macros.h"
+        ],
+        "output_dirs": [
+          "-outputdir /tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-odir /tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-hidir /tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-hiedir /tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/extra-compilation-artifacts/hie",
+          "-stubdir /tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build"
+        ],
+        "pic": [],
+        "object_determinism": [],
+        "ghcversion_file": [],
+        "no_uuid": [],
+        "optc": [],
+        "import_paths": [
+          "-i.",
+          "-i/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-i/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen",
+          "-i/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/global-autogen"
+        ]
+      },
+      "n_expanded": 39
+    },
+    {
+      "seq": 15,
+      "hashed": {
+        "minus_I": [
+          "-I/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen",
+          "-I/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/global-autogen",
+          "-I/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build"
+        ],
+        "optP": [
+          "-optP-include",
+          "-optP/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen/cabal_macros.h"
+        ],
+        "output_dirs": [
+          "-outputdir /tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-odir /tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-hidir /tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-hiedir /tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/extra-compilation-artifacts/hie",
+          "-stubdir /tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build"
+        ],
+        "pic": [],
+        "object_determinism": [],
+        "ghcversion_file": [],
+        "no_uuid": [],
+        "optc": [],
+        "import_paths": [
+          "-i.",
+          "-i/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-i/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen",
+          "-i/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/global-autogen"
+        ]
+      },
+      "n_expanded": 39
+    }
+  ],
+  "A_hashed_norm": [
+    {
+      "seq": 12,
+      "hashed": {
+        "minus_I": [
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen",
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/global-autogen",
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build"
+        ],
+        "optP": [
+          "-optP-include",
+          "-optP$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen/cabal_macros.h"
+        ],
+        "output_dirs": [
+          "-outputdir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-odir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-hidir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-hiedir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/extra-compilation-artifacts/hie",
+          "-stubdir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build"
+        ],
+        "pic": [],
+        "object_determinism": [],
+        "ghcversion_file": [],
+        "no_uuid": [],
+        "optc": [],
+        "import_paths": [
+          "-i.",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/global-autogen"
+        ]
+      },
+      "n_expanded": 39
+    },
+    {
+      "seq": 15,
+      "hashed": {
+        "minus_I": [
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen",
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/global-autogen",
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build"
+        ],
+        "optP": [
+          "-optP-include",
+          "-optP$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen/cabal_macros.h"
+        ],
+        "output_dirs": [
+          "-outputdir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-odir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-hidir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-hiedir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/extra-compilation-artifacts/hie",
+          "-stubdir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build"
+        ],
+        "pic": [],
+        "object_determinism": [],
+        "ghcversion_file": [],
+        "no_uuid": [],
+        "optc": [],
+        "import_paths": [
+          "-i.",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/global-autogen"
+        ]
+      },
+      "n_expanded": 39
+    }
+  ],
+  "B_hashed_norm": [
+    {
+      "seq": 12,
+      "hashed": {
+        "minus_I": [
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen",
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/global-autogen",
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build"
+        ],
+        "optP": [
+          "-optP-include",
+          "-optP$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen/cabal_macros.h"
+        ],
+        "output_dirs": [
+          "-outputdir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-odir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-hidir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-hiedir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/extra-compilation-artifacts/hie",
+          "-stubdir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build"
+        ],
+        "pic": [],
+        "object_determinism": [],
+        "ghcversion_file": [],
+        "no_uuid": [],
+        "optc": [],
+        "import_paths": [
+          "-i.",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/global-autogen"
+        ]
+      },
+      "n_expanded": 39
+    },
+    {
+      "seq": 15,
+      "hashed": {
+        "minus_I": [
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen",
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/global-autogen",
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build"
+        ],
+        "optP": [
+          "-optP-include",
+          "-optP$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen/cabal_macros.h"
+        ],
+        "output_dirs": [
+          "-outputdir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-odir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-hidir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-hiedir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/extra-compilation-artifacts/hie",
+          "-stubdir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build"
+        ],
+        "pic": [],
+        "object_determinism": [],
+        "ghcversion_file": [],
+        "no_uuid": [],
+        "optc": [],
+        "import_paths": [
+          "-i.",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/global-autogen"
+        ]
+      },
+      "n_expanded": 39
+    }
+  ],
+  "A_B_hashed_norm_equal": true,
+  "NEG_hashed_norm": [
+    {
+      "seq": 12,
+      "hashed": {
+        "minus_I": [
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen",
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/global-autogen",
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build"
+        ],
+        "optP": [
+          "-optP-include",
+          "-optP$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen/cabal_macros.h"
+        ],
+        "output_dirs": [
+          "-outputdir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-odir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-hidir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-hiedir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/extra-compilation-artifacts/hie",
+          "-stubdir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build"
+        ],
+        "pic": [],
+        "object_determinism": [],
+        "ghcversion_file": [],
+        "no_uuid": [],
+        "optc": [],
+        "import_paths": [
+          "-i.",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/global-autogen"
+        ]
+      },
+      "n_expanded": 39
+    },
+    {
+      "seq": 15,
+      "hashed": {
+        "minus_I": [
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen",
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/global-autogen",
+          "-I$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build"
+        ],
+        "optP": [
+          "-optP-include",
+          "-optP$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen/cabal_macros.h"
+        ],
+        "output_dirs": [
+          "-outputdir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-odir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-hidir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-hiedir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/extra-compilation-artifacts/hie",
+          "-stubdir $BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build"
+        ],
+        "pic": [],
+        "object_determinism": [],
+        "ghcversion_file": [],
+        "no_uuid": [],
+        "optc": [],
+        "import_paths": [
+          "-i.",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/autogen",
+          "-i$BUILD/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/global-autogen"
+        ]
+      },
+      "n_expanded": 39
+    }
+  ],
+  "A_NEG_builddir_differs": true,
+  "e6_in_compile_argv": false,
+  "e7_in_compile_argv": false,
+  "approach": "sufficient-to-falsify-source-tmp-leak",
+  "reason": "Two clean Cabal Dummy builds with identical --builddir/--store-dir and different source/tmp roots produced equal flags hashes and equal source/tmp-normalized hashed argv.",
+  "negative_outputdir_changes_flags": true,
+  "live_recipe_proposal": null,
+  "e6_may_proceed": false,
+  "e7_may_proceed": false
+}

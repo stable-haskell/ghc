@@ -1,0 +1,10 @@
+{
+  "kind": "fact",
+  "orig": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14",
+  "copy": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14",
+  "rsp_hits": [],
+  "n_hits": 0,
+  "dummy_hi_orig": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/Dummy.hi",
+  "dummy_hi_copy": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/Dummy.hi",
+  "note": "Cabal 3.17 withTempFileEx deletes ghc.rsp after GHC returns (optKeepTempFiles default False)."
+}

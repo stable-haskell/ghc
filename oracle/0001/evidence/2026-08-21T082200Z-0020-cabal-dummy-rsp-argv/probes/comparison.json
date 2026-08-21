@@ -1,0 +1,109 @@
+{
+  "kind": "fact",
+  "not_an_oracle": true,
+  "e5_rsp_hits": 0,
+  "approach": "sufficient-to-falsify-source-tmp-leak",
+  "live_recipe_proposal": null,
+  "e6_may_proceed": false,
+  "e7_may_proceed": false,
+  "A_vs_B_flags_equal": true,
+  "A_B_hashed_norm_equal": true,
+  "negative_outputdir_changes_flags": true,
+  "bignum_src_hash": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+  "e5_dummy_src_hash": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+  "A": {
+    "cabal_rc": 0,
+    "builddir": "/tmp/cabal-dummy-rsp-argv/stable/build",
+    "src": "/tmp/cabal-dummy-rsp-argv/src-a",
+    "tmpdir": "/tmp/cabal-dummy-rsp-argv/tmp-a",
+    "hi": [
+      {
+        "rel": "build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/Dummy.hi",
+        "flags": "a02cd9d2f8643cc04d8cfcc0380afeed",
+        "abi": "7baee26f7837bdbfc61631f35359f3ff",
+        "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+        "hi_sha256": "8f4d84a65ae61dc271fe1eecf88c36f4aab4f8fd4d0c040dca3e6688a1c02ee7",
+        "bytes": 2721,
+        "detailed": true
+      },
+      {
+        "rel": "build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/Dummy.hi",
+        "flags": "fe8ed25898719baafbee1d32e2057bcb",
+        "abi": "8ff2c43b800e66604036f74ee3bf3f56",
+        "src": "0d3ca1a441a7aed9ba761273f5408e3f",
+        "hi_sha256": "311b382ef2df5dbb269ef11506fc282d0ce27665329d840882ee3e7e68b5e9be",
+        "bytes": 2660,
+        "detailed": true
+      }
+    ]
+  },
+  "B": {
+    "cabal_rc": 0,
+    "builddir": "/tmp/cabal-dummy-rsp-argv/stable/build",
+    "src": "/tmp/cabal-dummy-rsp-argv/src-b",
+    "tmpdir": "/tmp/cabal-dummy-rsp-argv/tmp-b",
+    "hi": [
+      {
+        "rel": "build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/Dummy.hi",
+        "flags": "a02cd9d2f8643cc04d8cfcc0380afeed",
+        "abi": "7baee26f7837bdbfc61631f35359f3ff",
+        "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+        "hi_sha256": "8f4d84a65ae61dc271fe1eecf88c36f4aab4f8fd4d0c040dca3e6688a1c02ee7",
+        "bytes": 2721,
+        "detailed": true
+      },
+      {
+        "rel": "build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/Dummy.hi",
+        "flags": "fe8ed25898719baafbee1d32e2057bcb",
+        "abi": "8ff2c43b800e66604036f74ee3bf3f56",
+        "src": "0d3ca1a441a7aed9ba761273f5408e3f",
+        "hi_sha256": "311b382ef2df5dbb269ef11506fc282d0ce27665329d840882ee3e7e68b5e9be",
+        "bytes": 2660,
+        "detailed": true
+      }
+    ]
+  },
+  "NEG": {
+    "cabal_rc": 0,
+    "builddir": "/tmp/cabal-dummy-rsp-argv/neg/build",
+    "src": "/tmp/cabal-dummy-rsp-argv/src-neg",
+    "tmpdir": "/tmp/cabal-dummy-rsp-argv/tmp-neg",
+    "hi": [
+      {
+        "rel": "build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/Dummy.hi",
+        "flags": "3210d97c994d18c26436769b8dcdbdbe",
+        "abi": "7baee26f7837bdbfc61631f35359f3ff",
+        "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+        "hi_sha256": "28a76d1b05ac64c37009080741ff1afd0e60119c0482484ad2c75f5cfd32b1fc",
+        "bytes": 2677,
+        "detailed": true
+      },
+      {
+        "rel": "build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/Dummy.hi",
+        "flags": "c64547e7377e24d87c8e6dbc836def86",
+        "abi": "8ff2c43b800e66604036f74ee3bf3f56",
+        "src": "0d3ca1a441a7aed9ba761273f5408e3f",
+        "hi_sha256": "52447794380552eac58549447f2be3d14c3b07f0ac4e388ba0a25bea6304aa21",
+        "bytes": 2611,
+        "detailed": true
+      }
+    ]
+  },
+  "A_hashed_minus_I": [
+    "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen",
+    "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/global-autogen",
+    "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build"
+  ],
+  "B_hashed_minus_I": [
+    "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen",
+    "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/global-autogen",
+    "-I/tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build"
+  ],
+  "NEG_hashed_minus_I": [
+    "-I/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/autogen",
+    "-I/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/global-autogen",
+    "-I/tmp/cabal-dummy-rsp-argv/neg/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build"
+  ],
+  "e6_in_compile_argv": false,
+  "e7_in_compile_argv": false
+}

@@ -1,0 +1,24 @@
+Toolchains:
+- build compiler ghc-9.14
+- host compiler ghc-9.14
+Resolving dependencies...
+Package probe-ghc-bignum-dummy-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package probe-ghc-prim-dummy-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Build profile: -w ghc-9.14 -W ghc-9.14 -O1
+In order, the following will be built (use -v for more details):
+ - host probe-ghc-bignum-dummy-0.1.0.0 (lib) (first run)
+ - host probe-ghc-prim-dummy-0.1.0.0 (lib) (first run)
+Configuring library for probe-ghc-bignum-dummy-0.1.0.0...
+Preprocessing library for probe-ghc-bignum-dummy-0.1.0.0...
+Building library for probe-ghc-bignum-dummy-0.1.0.0...
+[1 of 1] Compiling Dummy            ( Dummy.hs, /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-bignum-dummy-0.1.0.0/build/Dummy.o )
+Installing library in /tmp/cabal-dummy-rsp-argv/stable/build/store/host/aarch64-apple-darwin/lib/probe-ghc-bignum-dummy-0.1.0.0
+Configuring library for probe-ghc-prim-dummy-0.1.0.0...
+Preprocessing library for probe-ghc-prim-dummy-0.1.0.0...
+Building library for probe-ghc-prim-dummy-0.1.0.0...
+[1 of 1] Compiling Dummy            ( Dummy.hs, /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-prim-dummy-0.1.0.0/build/Dummy.o )
+Installing library in /tmp/cabal-dummy-rsp-argv/stable/build/store/host/aarch64-apple-darwin/lib/probe-ghc-prim-dummy-0.1.0.0
+
+--- STDERR ---
+Warning: No remote package servers have been specified. Usually you would have
+one specified in the config file.
