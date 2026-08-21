@@ -84,7 +84,7 @@ d088243c3b82927c8b09de95e65142de522b9bf964aed4e3fcc9a70049156630  goals/0013-pri
 63b2b7b20a596ba1370eacb77be83daea45bc06e20b406519565292bc4e7845e  goals/0017-conformance-qualification-and-tooling.md
 b6e067d5d09c69d19dd9f13e6ebfc8e141e00f727ffc467174a922adc8e0a696  goals/0018-performance-and-jit-optimization.md
 d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec  goals/0019-release-upstreaming-and-version-adapters.md
-fb3ec0f5539a409fe5ea0611f647caf1ed0008855b83c36bdf9f93e20751bca6  goals/0020-native-ghc-reproducible-oracle-provenance.md
+2f0015f510a608c365b66aa407b6eb1d1861ce187ae303a9ed7b149fbf7658f6  goals/0020-native-ghc-reproducible-oracle-provenance.md
 78a084d35a7e5490640caf20abf680efcef69b27894d927209eaa49d7a4c5b9e  goals/INDEX.md
 579a2d776b9b87f80a8fda94def83208d9fbd73728dc35b60859d8d0903a0854  goals/TEMPLATE.md
 c467a40b5a83c82ff5eb24315b3e770c49a7a07ae0d225e5fdd7559ee1deacf9  inputs/01-source-cross-review.md
@@ -481,6 +481,13 @@ c1eca4a17b8022d6e253c12e234af45db55abf97645c5069ccdd698466c2188c  oracle/0001/ev
 af6aec3af8d8ebf9aab64924505695e1a114c6fe7f5a5d185ddd9126eca6b1f6  oracle/0001/evidence/2026-08-21T031000Z-0020-e4-host-ghc-farm-review/SHA256SUMS
 5a62d5acaa78c5d68e7f671c2cd10cf4414dad917d12d09db2aa5057302384cc  oracle/0001/evidence/2026-08-21T031000Z-0020-e4-host-ghc-farm-review/report.json
 ef73dab325117af14a0051b254d0fea7dc09fcfb77cf4d472efc43a729144589  oracle/0001/evidence/2026-08-21T031000Z-0020-e4-host-ghc-farm-review/task.json
+0877790bef93bbd7186c8e0d12a83ad9684a45cd8140c1c21a59ba153fa0bc30  oracle/0001/evidence/2026-08-21T032700Z-0020-e4-host-ghc-farm-build/README.md
+080d427fb6f41d3183d24118131a72279d54ea52ab51e3a67631d78ae5c842e4  oracle/0001/evidence/2026-08-21T032700Z-0020-e4-host-ghc-farm-build/SHA256SUMS
+3806a36ae7b4219982f8fe6630336f684d3c8dd3eae8183fec6f9a2a04f2e3a1  oracle/0001/evidence/2026-08-21T032700Z-0020-e4-host-ghc-farm-build/measurements.json
+df090b580f6abd2bda985438dc7d0a97e8e33977ec201c8b4594dd3407cf1fcc  oracle/0001/evidence/2026-08-21T032700Z-0020-e4-host-ghc-farm-build/nix-build.log
+15471a288a9084a88e4288a7eb293e08500938f7d1bbb1060d20cfff79117cdd  oracle/0001/evidence/2026-08-21T032700Z-0020-e4-host-ghc-farm-build/show-iface-Paths_Cabal.txt
+5bfdb3fb948378b565527490fc21cdeba7bf391073b93c8a345eaeffc4ea87c3  oracle/0001/evidence/2026-08-21T032700Z-0020-e4-host-ghc-farm-build/supervise_nix_build.py
+9a120234b9d3a93faf0f9ce96860c65bed74d3daae7adef380e75e08aba3a81d  oracle/0001/evidence/2026-08-21T032700Z-0020-e4-host-ghc-farm-build/wrapper.log
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
