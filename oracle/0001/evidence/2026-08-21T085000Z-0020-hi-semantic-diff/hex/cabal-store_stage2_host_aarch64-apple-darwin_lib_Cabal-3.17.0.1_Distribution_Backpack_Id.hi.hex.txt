@@ -1,0 +1,6 @@
+rel cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/Id.hi
+orig_len 9524 copy_len 9524 first_diff 31
+orig_head64 01 fa ce 64 04 39 31 34 30 00 00 00 25 29 00 00 0c c4 00 00 0c 17 00 00 0b 03 00 00 01 00 00 8f 99 d1 9d aa ab c5 f7 b4 01 d8 bb bf bb f1 95 d5 e1 bc 01 00 00 02 8b 04 00 00 02 00 00 00 03 00
+copy_head64 01 fa ce 64 04 39 31 34 30 00 00 00 25 29 00 00 0c c4 00 00 0c 17 00 00 0b 03 00 00 01 00 00 a0 9c ea b6 8c a4 a7 c4 b4 01 82 e3 d3 c6 d8 d5 ab ef 6e 00 00 02 8b 04 00 00 02 00 00 00 03 00 00
+orig_at_diff 8f 99 d1 9d aa ab c5 f7 b4 01 d8 bb bf bb f1 95 d5 e1 bc 01 00 00 02 8b
+copy_at_diff a0 9c ea b6 8c a4 a7 c4 b4 01 82 e3 d3 c6 d8 d5 ab ef 6e 00 00 02 8b 04

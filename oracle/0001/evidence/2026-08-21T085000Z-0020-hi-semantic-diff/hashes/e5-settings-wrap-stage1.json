@@ -1,0 +1,47 @@
+{
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "check_ghc_executed": false,
+  "pairs": [
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+      "orig_exists": true,
+      "copy_exists": true,
+      "orig_sha256": "8feb5894780d0f944a5148906c57bda6cab3d609ae9c10497ce0d44dfd6a6138",
+      "orig_bytes": 173509744,
+      "copy_sha256": "f1c6474fabb90eb4ddf4fe98afa01fc09b7bd8c8e87711778f92d17ffcfa567d",
+      "copy_bytes": 173508272,
+      "equal": false
+    },
+    {
+      "rel": "e4-host-ghc/bin/ghc",
+      "orig_exists": true,
+      "copy_exists": true,
+      "orig_sha256": "3b6314c1ccd02d7bece385ac81b238ab78e01eee8ac0e446cd48ccf9173203ff",
+      "orig_bytes": 260,
+      "copy_sha256": "3b6314c1ccd02d7bece385ac81b238ab78e01eee8ac0e446cd48ccf9173203ff",
+      "copy_bytes": 260,
+      "equal": true
+    },
+    {
+      "rel": "lib/settings",
+      "orig_exists": true,
+      "copy_exists": true,
+      "orig_sha256": "0c89773c774e59024d774ad65944a2d5f24faeb986060149a8ae1d96c3acea3a",
+      "orig_bytes": 2093,
+      "copy_sha256": "0c89773c774e59024d774ad65944a2d5f24faeb986060149a8ae1d96c3acea3a",
+      "copy_bytes": 2093,
+      "equal": true
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/settings",
+      "orig_exists": true,
+      "copy_exists": true,
+      "orig_sha256": "0c89773c774e59024d774ad65944a2d5f24faeb986060149a8ae1d96c3acea3a",
+      "orig_bytes": 2093,
+      "copy_sha256": "0c89773c774e59024d774ad65944a2d5f24faeb986060149a8ae1d96c3acea3a",
+      "copy_bytes": 2093,
+      "equal": true
+    }
+  ]
+}

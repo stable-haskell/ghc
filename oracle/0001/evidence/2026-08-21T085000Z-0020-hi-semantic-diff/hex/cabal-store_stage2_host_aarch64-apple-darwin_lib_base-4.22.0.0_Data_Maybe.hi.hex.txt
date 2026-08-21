@@ -1,0 +1,6 @@
+rel cabal-store/stage2/host/aarch64-apple-darwin/lib/base-4.22.0.0/Data/Maybe.hi
+orig_len 1070 copy_len 1069 first_diff 13
+orig_head64 01 fa ce 64 04 39 31 34 30 00 00 00 04 23 00 00 03 0b 00 00 02 b6 00 00 02 86 00 00 01 00 00 d6 e6 ca dc 89 8d c0 cd 34 c5 e3 ed ef f1 94 e8 8b e7 01 00 00 00 15 00 01 00 02 00 01 02 00 00 02
+copy_head64 01 fa ce 64 04 39 31 34 30 00 00 00 04 22 00 00 03 0a 00 00 02 b5 00 00 02 85 00 00 01 00 00 d2 c1 a5 e7 f7 9f ff d1 66 b4 c2 ba b5 fb c4 9d b3 44 00 00 00 15 00 01 00 02 00 01 02 00 00 02 00
+orig_at_diff 23 00 00 03 0b 00 00 02 b6 00 00 02 86 00 00 01 00 00 d6 e6 ca dc 89 8d
+copy_at_diff 22 00 00 03 0a 00 00 02 b5 00 00 02 85 00 00 01 00 00 d2 c1 a5 e7 f7 9f

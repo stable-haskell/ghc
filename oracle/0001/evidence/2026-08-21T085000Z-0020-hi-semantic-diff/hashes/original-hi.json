@@ -1,0 +1,58 @@
+{
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "pairs": [
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/lib/ghc-bignum-1.4/Dummy.hi",
+      "orig_sha256": "6d7861f2251fb6b890f3c784be55086388e7322ca4be0a86ac950b33a44b68c2",
+      "copy_sha256": "01189e14a3312e392465073abddc782534b04c9d5b08097e08da91edba49d025",
+      "orig_bytes": 850,
+      "copy_bytes": 848,
+      "size_delta": -2,
+      "first_diff_offset": 13,
+      "orig_head16": "01face64043931343000000003470000",
+      "copy_head16": "01face64043931343000000003450000",
+      "orig_at_diff": "47000002ac0000028400000254000001",
+      "copy_at_diff": "45000002aa0000028200000252000001"
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/lib/ghc-prim-0.13.1/Dummy.hi",
+      "orig_sha256": "441cd7767d7c5ab299afa8d88bdddfcc2b51ca45dc6b16969defdeef5ddf335c",
+      "copy_sha256": "5679d9cd61b451b9a8232ecb9da441bcba8245a4d828e82ad686dd00303ab539",
+      "orig_bytes": 823,
+      "copy_bytes": 826,
+      "size_delta": 3,
+      "first_diff_offset": 13,
+      "orig_head16": "01face640439313430000000032c0000",
+      "copy_head16": "01face640439313430000000032f0000",
+      "orig_at_diff": "2c000002ac0000028400000254000001",
+      "copy_at_diff": "2f000002af0000028700000257000001"
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/lib/base-4.22.0.0/Data/Maybe.hi",
+      "orig_sha256": "cc5a7c01f4e302db518ac3300a49f2e6044904465b9d274431cad261eb768418",
+      "copy_sha256": "46d6dc64f0d9943374c5cc83d34fb069423fdf08a1bf734c6248c16fbe09c613",
+      "orig_bytes": 1070,
+      "copy_bytes": 1069,
+      "size_delta": -1,
+      "first_diff_offset": 13,
+      "orig_head16": "01face64043931343000000004230000",
+      "copy_head16": "01face64043931343000000004220000",
+      "orig_at_diff": "230000030b000002b600000286000001",
+      "copy_at_diff": "220000030a000002b500000285000001"
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/Id.hi",
+      "orig_sha256": "0fe2742fa5ee26c621a5370ae6787b78361426f044d7db9a52fd7395288cf67e",
+      "copy_sha256": "fd96a77acfcf2a75d4b7e7ca384ee2218e17b9a2612986c35a316237f65ca245",
+      "orig_bytes": 9524,
+      "copy_bytes": 9524,
+      "size_delta": 0,
+      "first_diff_offset": 31,
+      "orig_head16": "01face64043931343000000025290000",
+      "copy_head16": "01face64043931343000000025290000",
+      "orig_at_diff": "8f99d19daaabc5f7b401d8bbbfbbf195",
+      "copy_at_diff": "a09ceab68ca4a7c4b40182e3d3c6d8d5"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+-- excerpt cabal.project.common lines 80-90
+-- ghc-options hide-source-paths -j only
+    ghc-options: -optc-fvisibility=default
+    ghc-options: -optc-fvisibility-inlines-hidden
+
+package text
+  flags: -simdutf
+
+program-options
+  ghc-options: -fhide-source-paths -j
+
+constraints:
+  -- because allow-newer doesn't play well with the automatic os-string flag

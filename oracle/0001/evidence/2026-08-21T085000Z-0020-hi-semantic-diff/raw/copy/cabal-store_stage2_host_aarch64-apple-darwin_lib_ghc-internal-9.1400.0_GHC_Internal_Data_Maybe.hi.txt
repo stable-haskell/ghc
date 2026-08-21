@@ -1,0 +1,238 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface GHC.Internal.Data.Maybe [self-recomp] 9140
+  ABI hash: 60eb1fdc6b978240c8891f77ed3595b8
+  interface hash: a40a5cbabac1f24fabcb200375920dd4
+  export avails hash: ab945f2568ff9745f846c410fe422c83
+  orphan-like hash: b8e208d318eef9e78e7f4d8ca3652d10
+Self-Recomp
+  src hash: c920510c539f1157b2f7bfa3098cba18
+  flags: fingerprint: a2edd52a69509a5fc3ea0f86a6360652
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import  -/  ghc-internal:GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4
+             exports: {orphan_like: 2202471b550caa4b3b61c6521e53dc82 , imported avails: {implicit: f540de3acb29487a59d38cd121483e2a}}
+             . f1b3fbc105537a7f3283ff01c786ab76
+             build c7b2529244cb25aeb1c9259242c08ed1
+             const ef6e94ed2ca2f7b47c5543fa928f8479
+             foldr 2bb8c9d29053315aa4571ad356914ea1
+             id c7680e61e12cb3294a4db4718d9f3b6f,
+           import  -/  ghc-internal:GHC.Internal.Err 4ee2f121d3110d3e532b10b0c938ae9a
+             error fd17b8fdf6e9c6b543d8f8d0f1c19fb9,
+           import  -/  ghc-internal:GHC.Internal.Stack.Types 4b0cdc57a4b635bfc5aff89d701a8ab6
+             exports: {orphan_like: eec7c0cdc2ad598b98736ab175d0aa6d , imported avails: {explicit: [GHC.Internal.Stack.Types.HasCallStack{GHC.Internal.Stack.Types.HasCallStack}] , implicit_parents: {}}}
+             HasCallStack c2bccf0cadd7ed136126fbfa98bcf603]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  catMaybes
+  fromJust
+  fromMaybe
+  isJust
+  isNothing
+  listToMaybe
+  mapMaybe
+  maybe
+  maybeToList
+  GHC.Internal.Maybe.Maybe{GHC.Internal.Maybe.Just GHC.Internal.Maybe.Nothing}
+defaults:
+direct module dependencies: normal ghc-internal-9.1400.0:GHC.Internal.Base
+                            normal ghc-internal-9.1400.0:GHC.Internal.Stack.Types
+boot module dependencies: (ghc-internal-9.1400.0,
+                           GHC.Internal.Bignum.BigNat)
+                          (ghc-internal-9.1400.0, GHC.Internal.Bignum.Integer)
+                          (ghc-internal-9.1400.0, GHC.Internal.Bignum.Natural)
+                          (ghc-internal-9.1400.0, GHC.Internal.Enum {-# SOURCE #-})
+                          (ghc-internal-9.1400.0, GHC.Internal.Exception {-# SOURCE #-})
+                          (ghc-internal-9.1400.0, GHC.Internal.Exception.Type {-# SOURCE #-})
+                          (ghc-internal-9.1400.0, GHC.Internal.IO {-# SOURCE #-})
+                          (ghc-internal-9.1400.0, GHC.Internal.Num {-# SOURCE #-})
+                          (ghc-internal-9.1400.0, GHC.Internal.Real {-# SOURCE #-})
+direct package dependencies:
+plugin package dependencies:
+orphans: GHC.Internal.Base GHC.Internal.Prim.Ext
+family instance modules:
+3d683aa1533a24743222fca11a0d2ced
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+bc2908876fe96982ae2c1c1bdd90a628
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+7bbb1e8d9a16cb423a67d8eec3c90cc4
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "GHC.Internal.Data.Maybe"#]
+525777f8a79ee6e4ce345a7266d7286f
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+27c6b7193aaada765aa0771d30643fed
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ghc-internal"#]
+8f8984c90768bff271e73a1ccf71ee01
+  catMaybes :: [GHC.Internal.Maybe.Maybe a] -> [a]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @a ->
+              mapMaybe
+                @(GHC.Internal.Maybe.Maybe a)
+                @a
+                (GHC.Internal.Base.breakpoint @(GHC.Internal.Maybe.Maybe a))]
+23d462635f70b0edb3ac47b7aa075ec6
+  fromJust ::
+    GHC.Internal.Stack.Types.HasCallStack =>
+    GHC.Internal.Maybe.Maybe a -> a
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <MP(1S)><1L>,
+   Unfolding: Core: <vanilla>
+              \ @a
+                ($dIP['GHC.Internal.Types.Many] :: GHC.Internal.Stack.Types.HasCallStack)
+                (eta['GHC.Internal.Types.Many] :: GHC.Internal.Maybe.Maybe a) ->
+              case eta of wild {
+                GHC.Internal.Maybe.Nothing -> fromJust1 @a $dIP
+                GHC.Internal.Maybe.Just x -> x }]
+240248a370fc7a9a8c9612006a5eeed9
+  fromJust1 :: GHC.Internal.Stack.Types.HasCallStack => a
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1P(1S)>b, CPR: b]
+1c0d0d46c76dc405e337641942858ce7
+  fromMaybe :: a -> GHC.Internal.Maybe.Maybe a -> a
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <ML><1L>,
+   Unfolding: Core: <vanilla>
+              \ @a
+                (d['GHC.Internal.Types.Many] :: a)
+                (x['GHC.Internal.Types.Many] :: GHC.Internal.Maybe.Maybe a) ->
+              case x of wild {
+                GHC.Internal.Maybe.Nothing -> d GHC.Internal.Maybe.Just v -> v }]
+fa1f42d7a78db7c4ded4533669397535
+  isJust :: GHC.Internal.Maybe.Maybe a -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @a
+                (ds['GHC.Internal.Types.Many] :: GHC.Internal.Maybe.Maybe a) ->
+              case ds of wild {
+                GHC.Internal.Maybe.Nothing -> GHC.Internal.Types.False
+                GHC.Internal.Maybe.Just ipv -> GHC.Internal.Types.True }]
+0f9722eeffac3e1c86bb3481cef7dd2d
+  isNothing :: GHC.Internal.Maybe.Maybe a -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @a
+                (ds['GHC.Internal.Types.Many] :: GHC.Internal.Maybe.Maybe a) ->
+              case ds of wild {
+                GHC.Internal.Maybe.Nothing -> GHC.Internal.Types.True
+                GHC.Internal.Maybe.Just ipv -> GHC.Internal.Types.False }]
+4ce57531f84b636004ee99b0de51a791
+  listToMaybe :: [a] -> GHC.Internal.Maybe.Maybe a
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1L>, Inline: (sat-args=0),
+   Unfolding: Core: StableUser <0,FalseTrue>
+              \ @a ->
+              GHC.Internal.Base.foldr
+                @a
+                @(GHC.Internal.Maybe.Maybe a)
+                (\ (x['GHC.Internal.Types.Many] :: a) ->
+                 let {
+                   x1 :: GHC.Internal.Maybe.Maybe a NotJoinPoint []
+                   = GHC.Internal.Maybe.Just @a x
+                 } in
+                 \ (ds['GHC.Internal.Types.Many] :: GHC.Internal.Maybe.Maybe a) ->
+                 x1)
+                (GHC.Internal.Maybe.Nothing @a)]
+3f2a6b1e71ec87836ef01786eb30ce7a
+  mapMaybe :: (a -> GHC.Internal.Maybe.Maybe b) -> [a] -> [b]
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <LC(S,L)><1L>, Inline: [1]]
+5d0885dc600af572207b9da0cdf8209f
+  mapMaybeFB ::
+    (b -> r -> r) -> (a -> GHC.Internal.Maybe.Maybe b) -> a -> r -> r
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <MC(1,C(1,L))><1C(1,L)><L><L>,
+   Inline: [0] (sat-args=4),
+   Unfolding: Core: StableUser <4,FalseFalse>
+              \ @b
+                @r
+                @a
+                (cons['GHC.Internal.Types.Many] :: b -> r -> r)
+                (f['GHC.Internal.Types.Many] :: a -> GHC.Internal.Maybe.Maybe b)
+                (x['GHC.Internal.Types.Many] :: a)
+                (next['GHC.Internal.Types.Many] :: r) ->
+              case f x of wild {
+                GHC.Internal.Maybe.Nothing -> next
+                GHC.Internal.Maybe.Just r1 -> cons r1 next }]
+518ff2e86a1e11833d89ce0b07162a52
+  maybe :: b -> (a -> b) -> GHC.Internal.Maybe.Maybe a -> b
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <ML><MC(1,L)><1L>,
+   Unfolding: Core: <vanilla>
+              \ @b
+                @a
+                (n['GHC.Internal.Types.Many] :: b)
+                (ds['GHC.Internal.Types.Many] :: a -> b)
+                (ds1['GHC.Internal.Types.Many] :: GHC.Internal.Maybe.Maybe a) ->
+              case ds1 of wild {
+                GHC.Internal.Maybe.Nothing -> n
+                GHC.Internal.Maybe.Just x -> ds x }]
+2233621b5c70d54221c5ee146e9643c5
+  maybeToList :: GHC.Internal.Maybe.Maybe a -> [a]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @a
+                (ds['GHC.Internal.Types.Many] :: GHC.Internal.Maybe.Maybe a) ->
+              case ds of wild {
+                GHC.Internal.Maybe.Nothing -> GHC.Internal.Types.[] @a
+                GHC.Internal.Maybe.Just x
+                -> GHC.Internal.Types.: @a x (GHC.Internal.Types.[] @a) }]
+"mapMaybe" [~1] forall @b
+                       @t
+                       (f['GHC.Internal.Types.Many] :: t -> GHC.Internal.Maybe.Maybe b)
+                       (xs['GHC.Internal.Types.Many] :: [t]).
+  mapMaybe @t @b f xs
+  = GHC.Internal.Base.build
+      @b
+      (\ @b1
+         (c['GHC.Internal.Types.Many] :: b -> b1 -> b1)[OneShot]
+         (n['GHC.Internal.Types.Many] :: b1)[OneShot] ->
+       GHC.Internal.Base.foldr @t @b1 (mapMaybeFB @b @b1 @t c f) n xs)
+"mapMaybeList" [1] forall @a
+                          @a1
+                          (f['GHC.Internal.Types.Many] :: a -> GHC.Internal.Maybe.Maybe a1).
+  GHC.Internal.Base.foldr @a
+                          @[a1]
+                          (mapMaybeFB
+                             @a1
+                             @[a1]
+                             @a
+                             (\ (ds['GHC.Internal.Types.Many] :: a1)
+                                (ds1['GHC.Internal.Types.Many] :: [a1]) ->
+                              GHC.Internal.Types.: @a1 ds ds1)
+                             f)
+                          (GHC.Internal.Types.[] @a1)
+  = mapMaybe @a @a1 f
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: trustworthy
+require own pkg trusted: True
+docs:
+  Nothing
+extensible fields:
+

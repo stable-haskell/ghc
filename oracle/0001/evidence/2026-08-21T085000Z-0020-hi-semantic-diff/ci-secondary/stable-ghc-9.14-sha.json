@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_before_workflow_inspection": true,
+  "branch": "stable-ghc-9.14",
+  "owner_repo": "stable-haskell/ghc",
+  "resolved_via": "GET https://api.github.com/repos/stable-haskell/ghc/commits/stable-ghc-9.14",
+  "sha": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "html_url": "https://github.com/stable-haskell/ghc/commit/2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "commit_date": "2026-07-07T23:12:45Z",
+  "message0": "rts: also pass THREADED_RTS via -optc for Cmm in threaded ways (#191)",
+  "parents": [
+    "4ad586bbc2eb99d6bbd94b911b0db48d1c05cdf0"
+  ],
+  "matches_flake_lock_ghc_src": true,
+  "flake_lock_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "rejected_branches": [
+    "ghc-9.14",
+    "ghc-9.14.1-release"
+  ],
+  "rejected_sha_ghc_9_14_upstream_mirror": "902339d332fb4ce2b3c87dcac1ee6495d41ad886",
+  "note": "ADR 0007 rejects ghc-9.14 / ghc-9.14.1-release. Any evidence from those names is quarantined. Workflow inspection is permitted only after this record, and only at this SHA."
+}

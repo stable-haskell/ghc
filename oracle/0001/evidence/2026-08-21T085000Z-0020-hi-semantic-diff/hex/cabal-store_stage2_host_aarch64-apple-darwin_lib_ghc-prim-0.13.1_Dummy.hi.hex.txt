@@ -1,0 +1,6 @@
+rel cabal-store/stage2/host/aarch64-apple-darwin/lib/ghc-prim-0.13.1/Dummy.hi
+orig_len 823 copy_len 826 first_diff 13
+orig_head64 01 fa ce 64 04 39 31 34 30 00 00 00 03 2c 00 00 02 ac 00 00 02 84 00 00 02 54 00 00 01 00 00 a3 90 dc a4 92 d7 c5 d4 82 01 fd c0 f7 ba fb ef d7 82 67 00 00 00 0e 00 01 00 02 00 00 00 00 00 00
+copy_head64 01 fa ce 64 04 39 31 34 30 00 00 00 03 2f 00 00 02 af 00 00 02 87 00 00 02 57 00 00 01 00 00 db 88 b9 a6 99 9a e6 87 80 01 9a d1 d6 b2 8f b5 c2 ea 8b 01 00 00 00 0e 00 01 00 02 00 00 00 00 00
+orig_at_diff 2c 00 00 02 ac 00 00 02 84 00 00 02 54 00 00 01 00 00 a3 90 dc a4 92 d7
+copy_at_diff 2f 00 00 02 af 00 00 02 87 00 00 02 57 00 00 01 00 00 db 88 b9 a6 99 9a

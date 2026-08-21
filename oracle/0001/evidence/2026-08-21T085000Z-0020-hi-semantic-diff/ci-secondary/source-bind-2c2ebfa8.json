@@ -1,0 +1,80 @@
+{
+  "branch": "stable-ghc-9.14",
+  "sha": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "local_ghc_src": "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source",
+  "rejected_branch": "ghc-9.14",
+  "files": [
+    {
+      "rel": "compiler/GHC/Iface/Recomp/Flags.hs",
+      "ok": true,
+      "local_sha256": "2469945e5d49247a581b65ad94f7dd6973b88404a36ecb556cf8b215cdd96d11",
+      "github_sha256": "2469945e5d49247a581b65ad94f7dd6973b88404a36ecb556cf8b215cdd96d11",
+      "bytes": 9372,
+      "match": true
+    },
+    {
+      "rel": "compiler/GHC/Iface/Flags.hs",
+      "ok": true,
+      "local_sha256": "a9ab7503a86196d15564dd5d669919acd7356b4105e75e2ee1a6e1fafcff21e7",
+      "github_sha256": "a9ab7503a86196d15564dd5d669919acd7356b4105e75e2ee1a6e1fafcff21e7",
+      "bytes": 5773,
+      "match": true
+    },
+    {
+      "rel": "compiler/GHC/Iface/Load.hs",
+      "ok": true,
+      "local_sha256": "ddfc20939e738da068f700cbd696b5a8756cced3cf13c6fca1d9fd758a6f56ef",
+      "github_sha256": "ddfc20939e738da068f700cbd696b5a8756cced3cf13c6fca1d9fd758a6f56ef",
+      "bytes": 52953,
+      "match": true
+    },
+    {
+      "rel": "compiler/GHC/Utils/Binary.hs",
+      "ok": true,
+      "local_sha256": "484d9deba022d495745499a0a9e02daccc9d2325f0f07d81868b795f4856d1c3",
+      "github_sha256": "484d9deba022d495745499a0a9e02daccc9d2325f0f07d81868b795f4856d1c3",
+      "bytes": 69672,
+      "match": true
+    },
+    {
+      "rel": "compiler/GHC/Iface/Recomp.hs",
+      "ok": true,
+      "local_sha256": "e9e552b1a3456b0a6a11e25a9573dbf72cf0ae74a9df1d460f03bb2dd61d66c1",
+      "github_sha256": "e9e552b1a3456b0a6a11e25a9573dbf72cf0ae74a9df1d460f03bb2dd61d66c1",
+      "bytes": 84717,
+      "match": true
+    },
+    {
+      "rel": "compiler/GHC/Driver/Session.hs",
+      "ok": true,
+      "local_sha256": "fe566e2a160a754c35cf2f732e0c6012c48d5db7ea4e06e0b8455d59945966e0",
+      "github_sha256": "fe566e2a160a754c35cf2f732e0c6012c48d5db7ea4e06e0b8455d59945966e0",
+      "bytes": 178427,
+      "match": true
+    },
+    {
+      "rel": "compiler/GHC/Settings/IO.hs",
+      "ok": true,
+      "local_sha256": "73587dbfa345855d0e3c5318813e8a8f088ae8c399194f070028135ce6ee57fd",
+      "github_sha256": "73587dbfa345855d0e3c5318813e8a8f088ae8c399194f070028135ce6ee57fd",
+      "bytes": 13547,
+      "match": true
+    },
+    {
+      "rel": ".github/workflows/ci.yml",
+      "ok": true,
+      "local_sha256": "df4df84e778c590e5c0f60400ee726679cfb3dd13f6c3921d6eae875faa0a8ba",
+      "github_sha256": "df4df84e778c590e5c0f60400ee726679cfb3dd13f6c3921d6eae875faa0a8ba",
+      "bytes": 8648,
+      "match": true
+    },
+    {
+      "rel": "Makefile",
+      "ok": true,
+      "local_sha256": "deda1e672ddacc55a4177784c04c820fea5862e7cc7f599396c030cc548c5833",
+      "github_sha256": "deda1e672ddacc55a4177784c04c820fea5862e7cc7f599396c030cc548c5833",
+      "bytes": 44028,
+      "match": true
+    }
+  ]
+}

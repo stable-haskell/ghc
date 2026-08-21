@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-21T08:50:00Z",
+  "head": "e45256da22a713ee9d4f83edca35b80253578b8a",
+  "experiment": "hi-semantic-diff",
+  "facts": {
+    "live_recipe_edited": false,
+    "native_ghc_rebuilt": false,
+    "check_ghc_executed": false,
+    "e6_started": false,
+    "e7_started": false,
+    "oracle_expected_0001": "absent",
+    "iface_reader": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "native_ghc_nix_sha256": "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
+    "wrapper_sha256": "c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131",
+    "stable_ghc_9_14_sha": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "sha_recorded_before_workflow_inspection": true,
+    "rejected_branch": "ghc-9.14",
+    "ci_yml_sha256": "df4df84e778c590e5c0f60400ee726679cfb3dd13f6c3921d6eae875faa0a8ba",
+    "settings_sha256": "0c89773c774e59024d774ad65944a2d5f24faeb986060149a8ae1d96c3acea3a",
+    "wrap_ghc_sha256": "3b6314c1ccd02d7bece385ac81b238ab78e01eee8ac0e446cd48ccf9173203ff",
+    "stage1_ghc_orig_sha256": "8feb5894780d0f944a5148906c57bda6cab3d609ae9c10497ce0d44dfd6a6138",
+    "stage1_ghc_copy_sha256": "f1c6474fabb90eb4ddf4fe98afa01fc09b7bd8c8e87711778f92d17ffcfa567d",
+    "stage1_settings_equal": true,
+    "wrap_texts_equal": true
+  },
+  "e5": {
+    "orig": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14",
+    "copy": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14"
+  }
+}

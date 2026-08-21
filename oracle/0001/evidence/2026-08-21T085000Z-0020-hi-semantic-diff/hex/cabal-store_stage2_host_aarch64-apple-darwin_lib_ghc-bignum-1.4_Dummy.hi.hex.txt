@@ -1,0 +1,6 @@
+rel cabal-store/stage2/host/aarch64-apple-darwin/lib/ghc-bignum-1.4/Dummy.hi
+orig_len 850 copy_len 848 first_diff 13
+orig_head64 01 fa ce 64 04 39 31 34 30 00 00 00 03 47 00 00 02 ac 00 00 02 84 00 00 02 54 00 00 01 00 00 98 c0 de db ba a6 93 cb 83 01 eb 9b f0 c3 f2 9e b7 b6 6a 00 00 00 0e 00 01 00 02 00 00 00 00 00 00
+copy_head64 01 fa ce 64 04 39 31 34 30 00 00 00 03 45 00 00 02 aa 00 00 02 82 00 00 02 52 00 00 01 00 00 db a6 9d 9b aa eb ab f8 29 b9 df f6 a9 8a ae d1 81 f7 01 00 00 00 0e 00 01 00 02 00 00 00 00 00 00
+orig_at_diff 47 00 00 02 ac 00 00 02 84 00 00 02 54 00 00 01 00 00 98 c0 de db ba a6
+copy_at_diff 45 00 00 02 aa 00 00 02 82 00 00 02 52 00 00 01 00 00 db a6 9d 9b aa eb

@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+  push:
+    branches: [stable-ghc-9.14, stable-master]
+  workflow_dispatch:
+
+env:
+  CABAL_CACHE_PATH: _build/cabal/bin
+
+jobs:
+  cabal:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - plat: x86_64-linux
+            runner: ubuntu-24.04
+            ghc: '98'
+            dynamic: 0
+          - plat: x86_64-linux
+            runner: ubuntu-24.04
+            ghc: '98'
+            dynamic: 1
+          # - plat: aarch64-linux  # disabled: waiting for devx images to be fixed
+          #   runner: ubuntu-24.04-arm
+          #   ghc: '98'
+          #   dynamic: 0
+          # - plat: aarch64-linux
+          #   runner: ubuntu-24.04-arm
+          #   ghc: '98'
+          #   dynamic: 1
+          - plat: aarch64-darwin
+            runner: macos-latest
+            ghc: '98'
+            dynamic: 0
+          - plat: aarch64-darwin
+            runner: macos-latest
+            ghc: '98'
+            dynamic: 1
+
+    name: "${{ matrix.plat }} / ghc ${{ matrix.ghc }} / dynamic=${{ matrix.dynamic }}"
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: "recursive"
+
+    - uses: input-output-hk/actions/devx@latest
+      with:
+        platform: ${{ matrix.plat }}
+        compiler-nix-name: 'ghc98'
+        minimal: true
+        ghc: true
+
+    - name: Cache stage0 cabal binary
+      id: cabal-cache
+      uses: actions/cache@v5
+      with:
+        path: ${{ env.CABAL_CACHE_PATH }}
+        key: cabal-${{ vars.CACHE_VERSION || 'v1' }}-${{ matrix.plat }}-${{ hashFiles('cabal.project.stage0') }}
+
+    - name: Update hackage
+      shell: devx {0}
+      run: cabal update
+
+    # The Makefile will run configure (and boot), we also need to create a
+    # synthetic package before running configure.  Once this nuisance is fixed
+    # we can do proper configure + make again. Until then... we have to live
+    # with the hack of running everything from the make target.
+    # - name: Configure the build
+    #   shell: devx {0}
+    #   run: ./configure
+
+    - name: Start metrics collection
+      shell: bash  # bash (not devx): metrics tools use absolute paths to system binaries
+      run: ./mk/collect-metrics.sh start _build/metrics 0.5
+
+    - name: Build (dynamic=${{ matrix.dynamic }})
+      shell: devx {0}
+      run: make QUIET=1 DYNAMIC=${{ matrix.dynamic }} ${{ steps.cabal-cache.outputs.cache-hit == 'true' && 'USE_SYSTEM_CABAL=1' || '' }}
+
+    - name: Display build timings
+      if: ${{ !cancelled() }}
+      shell: devx {0}
+      run: make timing-summary
+

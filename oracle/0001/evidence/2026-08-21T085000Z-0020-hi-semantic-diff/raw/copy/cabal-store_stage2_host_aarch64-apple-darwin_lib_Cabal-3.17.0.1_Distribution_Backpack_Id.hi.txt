@@ -1,0 +1,250 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Distribution.Backpack.Id [self-recomp] 9140
+  ABI hash: 019a73eda64617e7c8ec79fcf5df5c28
+  interface hash: b4889d20c6da8e206edeaead88d4f182
+  export avails hash: a2d01d1bbe4ab47bcf58e0b392c55ff8
+  orphan-like hash: 90e272b57868ba7f0ee148e60e212a10
+Self-Recomp
+  src hash: 4348482dc6a0b1a58fe37446d64397c1
+  flags: fingerprint: b543c9d60a9ad57cb62069babc74fdaa
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 8f956f4cc63b417158715e07db9d0546
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import  -/  Cabal-3.17.0.1:Distribution.Simple.Compiler 36b3cbfac4c7a90a5c232f4b3eaeeabf
+             exports: {orphan_like: 5e08b6d68def3e0ada3e58b198175f2e , imported avails: {implicit: 5bc86439a186854f751930bd36e3b9c2}}
+             Compiler 0a24d69810b97292ec6978a4b9d58f22
+             packageKeySupported 175384b0675eb76fa7a051eebb5fc6b5
+             unifiedIPIDRequired 4b7ce31e1df00699b7da4e9a8dcc7d50
+             unitIdSupported c1b7c6bfea86e678bd6a4cf48e1c5935,
+           import  -/  Cabal-3.17.0.1:Distribution.Simple.Flag a555766be38c938197ef33177c6d3717
+             exports: {orphan_like: dccc6b160b7055a798b3b32eb637fd8a , imported avails: {explicit: [Distribution.Simple.Flag.Flag,
+                                                                                                    Distribution.Simple.Flag.NoFlag,
+                                                                                                    Distribution.Simple.Flag.Flag{Distribution.Simple.Flag.Flag}] , implicit_parents: {}}}
+             Flag ac7c68eebfc031b87cb2f15e32caef95
+             Flag fe770ca07d6ae03460d99e4a0882698d
+             NoFlag e50d7256cec30c152500d32830d16bb8,
+           import  -/  Cabal-3.17.0.1:Distribution.Simple.InstallDirs 806dfd7d1744b9b204d95aa34652938c
+             exports: {orphan_like: 5061e44efc879a71533c77d536a8d2ed , imported avails: {implicit: c7ef012877daa28b150ee52cd1905274}}
+             fromPathTemplate 3e8c2433a814a88597bb2a5dc3f71c7d
+             packageTemplateEnv 5558a7a52b6b314c64a46048570de96d
+             substPathTemplate 7a1e0b77b3cec159f84ecbf074a66dfd
+             toPathTemplate 9f4f94fd8465ee6d9f36a1ea4a772530,
+           import  -/  Cabal-3.17.0.1:Distribution.Simple.LocalBuildInfo 886be226caf7531d89d16b2d33ec1ba0
+             exports: {orphan_like: 90e272b57868ba7f0ee148e60e212a10 , imported avails: {implicit: ff3427126744897bbcb2bfaa4fb148f4}},
+           import  -/  Distribution.Compat.Prelude 2f4f26e68e614d95f4909ace3c961f99,
+           import  -/  Distribution.PackageDescription b6c2b086f1b834135f347d3899850c5e,
+           import  -/  Distribution.Parsec 0529015cf8db06ac802ded777db4f15a,
+           import  -/  Distribution.Pretty 6e610a7e9ea4c73263128521007ef92a,
+           import  -/  Distribution.Types.ComponentId 645dccd7020b5b1286f7cce5828e06c5,
+           import  -/  Distribution.Types.ComponentName 0b996af43124132c4fdf45a8eb88a913,
+           import  -/  Distribution.Types.Flag dffb972887d82eed4bbfa99654d76088,
+           import  -/  Distribution.Types.MungedPackageName 7db8fb140553d04e1b793c21be339491,
+           import  -/  Distribution.Types.PackageId 2d7a55b228e7a0210920fe2e9ab28be9,
+           import  -/  Distribution.Types.UnitId be3213f9e9de0a1e5b3a2a365c28e8fb,
+           import  -/  Distribution.Types.UnqualComponentName dd9c0b1cb70c2f2392d6f72e1433e55e,
+           import  -/  Distribution.Types.Version ba2a92ed712dc0cade36c939c209809b,
+           import  -/  Distribution.Utils.Base62 491ce2986b78fcd9aa74fbe0567861cf,
+           import  -/  Distribution.Version cb74899ebd8c2830574cb2c0b598359d,
+           import  -/  Prelude a6a4bc16907072e3734a0dac8c24457c,
+           import  -/  GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,
+           import  -/  GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,
+           import  -/  GHC.Internal.Data.Foldable 069f7be8b2993eae597dc8e76eecbe7c,
+           import  -/  GHC.Internal.Data.Maybe 60eb1fdc6b978240c8891f77ed3595b8,
+           import  -/  GHC.Internal.List ba3a8101a191f4b23648fd42a654af69,
+           import  -/  GHC.Internal.Show 51b982e0695b71fba4fc32de1325e79e,
+           import  -/  GHC.Internal.Unicode 46eb9cd89756ff11377c9def3754e439]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  computeCompatPackageKey
+  computeComponentId
+defaults:
+direct module dependencies: normal Cabal-3.17.0.1:Distribution.Simple.Compiler
+                            normal Cabal-3.17.0.1:Distribution.Simple.Flag
+                            normal Cabal-3.17.0.1:Distribution.Simple.InstallDirs
+                            normal Cabal-3.17.0.1:Distribution.Simple.LocalBuildInfo
+boot module dependencies:
+direct package dependencies: (normal, Cabal-syntax-3.17.0.0)
+                             (normal, base-4.22.0.0)
+plugin package dependencies:
+orphans: Data.Binary.Generic Data.ByteString.Builder
+         GHC.Internal.Base GHC.Internal.Data.NonEmpty GHC.Internal.Float
+         GHC.Internal.Prim.Ext Control.Monad.STM Data.Text Data.Text.Lazy
+         Data.Text.Show Data.Time.Calendar.Gregorian
+         Data.Time.Format.Format.Instances Data.Time.Format.ISO8601
+         Data.Time.Format.Parse Data.Time.Format.Parse.Instances
+         Data.Time.LocalTime.Internal.LocalTime
+         Data.Time.LocalTime.Internal.ZonedTime
+family instance modules: Distribution.Simple.Compiler
+                         Distribution.Simple.FileMonitor.Types
+                         Distribution.Simple.Glob.Internal Distribution.Simple.InstallDirs
+                         Distribution.Simple.InstallDirs.Internal
+                         Distribution.Simple.PackageIndex
+                         Distribution.Simple.PreProcess.Types
+                         Distribution.Simple.Program.GHC Distribution.Simple.Program.Types
+                         Distribution.Simple.Setup.Common Distribution.Simple.Setup.Config
+                         Distribution.Simple.SetupHooks.Rule
+                         Distribution.Types.ComponentLocalBuildInfo
+                         Distribution.Types.DumpBuildInfo Distribution.Types.GivenComponent
+                         Distribution.Types.LocalBuildConfig
+                         Distribution.Types.LocalBuildInfo Distribution.Types.TargetInfo
+                         Distribution.Utils.NubList Distribution.Verbosity
+                         Distribution.Verbosity.Internal Distribution.Backpack
+                         Distribution.CabalSpecVersion Distribution.Compat.Graph
+                         Distribution.Compiler Distribution.License Distribution.ModuleName
+                         Distribution.Parsec.Error Distribution.Parsec.Position
+                         Distribution.Parsec.Source Distribution.Parsec.Warning
+                         Distribution.SPDX.License Distribution.SPDX.LicenseExceptionId
+                         Distribution.SPDX.LicenseExpression
+                         Distribution.SPDX.LicenseReference Distribution.System
+                         Distribution.Types.AbiDependency Distribution.Types.AbiHash
+                         Distribution.Types.Benchmark Distribution.Types.BenchmarkInterface
+                         Distribution.Types.BenchmarkType Distribution.Types.BuildInfo
+                         Distribution.Types.BuildType Distribution.Types.Component
+                         Distribution.Types.ComponentId Distribution.Types.ComponentName
+                         Distribution.Types.ComponentRequestedSpec
+                         Distribution.Types.CondTree Distribution.Types.Condition
+                         Distribution.Types.ConfVar Distribution.Types.Dependency
+                         Distribution.Types.ExeDependency Distribution.Types.Executable
+                         Distribution.Types.ExecutableScope Distribution.Types.ExposedModule
+                         Distribution.Types.ExtraSource Distribution.Types.Flag
+                         Distribution.Types.ForeignLib Distribution.Types.ForeignLibOption
+                         Distribution.Types.ForeignLibType
+                         Distribution.Types.GenericPackageDescription
+                         Distribution.Types.IncludeRenaming
+                         Distribution.Types.InstalledPackageInfo
+                         Distribution.Types.LegacyExeDependency Distribution.Types.Library
+                         Distribution.Types.LibraryName Distribution.Types.LibraryVisibility
+                         Distribution.Types.Mixin Distribution.Types.Module
+                         Distribution.Types.ModuleReexport Distribution.Types.ModuleRenaming
+                         Distribution.Types.MungedPackageId
+                         Distribution.Types.MungedPackageName
+                         Distribution.Types.PackageDescription Distribution.Types.PackageId
+                         Distribution.Types.PackageName
+                         Distribution.Types.PackageVersionConstraint
+                         Distribution.Types.PkgconfigDependency
+                         Distribution.Types.PkgconfigName
+                         Distribution.Types.PkgconfigVersion
+                         Distribution.Types.PkgconfigVersionRange
+                         Distribution.Types.SetupBuildInfo Distribution.Types.SourceRepo
+                         Distribution.Types.TestSuite Distribution.Types.TestSuiteInterface
+                         Distribution.Types.TestType Distribution.Types.UnitId
+                         Distribution.Types.UnqualComponentName Distribution.Types.Version
+                         Distribution.Types.VersionRange.Internal Distribution.Utils.Path
+                         Distribution.Utils.ShortText Distribution.Utils.Structured
+                         Language.Haskell.Extension Control.Applicative Data.Array.Byte
+                         Data.Complex Data.Functor.Compose Data.Functor.Product
+                         Data.Functor.Sum Data.Semigroup Data.ByteString.Builder.Internal
+                         Data.ByteString.Internal.Type Data.ByteString.Lazy.Internal
+                         Data.ByteString.Short.Internal Data.Graph Data.IntMap.Internal
+                         Data.IntSet.Internal Data.Map.Internal Data.Sequence.Internal
+                         Data.Set.Internal Data.Tree Control.DeepSeq GHC.Internal.ByteOrder
+                         GHC.Internal.Control.Arrow GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Data.Version GHC.Internal.ForeignSrcLang
+                         GHC.Internal.Functor.ZipList GHC.Internal.Generics
+                         GHC.Internal.IO.Exception GHC.Internal.IsList
+                         GHC.Internal.LanguageExtensions GHC.Internal.TH.Syntax
+                         System.OsString.Internal.Types Text.PrettyPrint.Annotated.HughesPJ
+                         Text.PrettyPrint.HughesPJ Data.Text Data.Text.Lazy
+                         Data.Time.Calendar.CalendarDiffDays Data.Time.Calendar.Days
+                         Data.Time.Calendar.Month Data.Time.Calendar.Quarter
+                         Data.Time.Calendar.Week Data.Time.Clock.Internal.SystemTime
+                         Data.Time.Clock.Internal.UTCTime
+                         Data.Time.Clock.Internal.UniversalTime
+                         Data.Time.LocalTime.Internal.CalendarDiffTime
+                         Data.Time.LocalTime.Internal.LocalTime
+                         Data.Time.LocalTime.Internal.TimeOfDay
+                         Data.Time.LocalTime.Internal.TimeZone
+                         Data.Time.LocalTime.Internal.ZonedTime Control.Monad.Trans.Accum
+                         Control.Monad.Trans.Cont Control.Monad.Trans.Except
+                         Control.Monad.Trans.Identity Control.Monad.Trans.Maybe
+                         Control.Monad.Trans.RWS.CPS Control.Monad.Trans.RWS.Lazy
+                         Control.Monad.Trans.RWS.Strict Control.Monad.Trans.Reader
+                         Control.Monad.Trans.Select Control.Monad.Trans.State.Lazy
+                         Control.Monad.Trans.State.Strict Control.Monad.Trans.Writer.CPS
+                         Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict
+de478d35dbd3d1601189d350e84268de
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+da1d76e86f23e66164c717b02aa59bc5
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+40c16cae165bb632590f4d16685f6ea7
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Distribution.Backpack.Id"#]
+0869204d69b6aa048ef688d302d92a95
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+85ef19c6f2f73c7b8f582584b762990d
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Cabal-3.17.0.1"#]
+cf8b0a4a2a5e549758e28dd18d565f65
+  $wcomputeCompatPackageKey ::
+    Distribution.Compiler.CompilerFlavor
+    -> Data.Map.Internal.Map
+         GHC.Internal.Base.String GHC.Internal.Base.String
+    -> Distribution.Types.MungedPackageName.MungedPackageName
+    -> Distribution.Types.Version.Version
+    -> Distribution.Types.UnitId.UnitId
+    -> [GHC.Internal.Types.Char]
+  StrWork([!])
+  [LambdaFormInfo: LFReEntrant 5, Arity: 5,
+   Strictness: <SL><L><L><L><L>, Inline: [2]]
+997ce79f5bd43729c39044ad972e71f7
+  computeCompatPackageKey ::
+    Distribution.Simple.Compiler.Compiler
+    -> Distribution.Types.MungedPackageName.MungedPackageName
+    -> Distribution.Types.Version.Version
+    -> Distribution.Types.UnitId.UnitId
+    -> GHC.Internal.Base.String
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <1!P(1!P(SL,A),A,A,A,A,A,L)><L><L><L>, Inline: [2],
+   Unfolding: Core: StableSystem <4,TrueFalse>
+              \ (comp['GHC.Internal.Types.Many] :: Distribution.Simple.Compiler.Compiler)
+                (pkg_name['GHC.Internal.Types.Many] :: Distribution.Types.MungedPackageName.MungedPackageName)
+                (pkg_version['GHC.Internal.Types.Many] :: Distribution.Types.Version.Version)
+                (uid['GHC.Internal.Types.Many] :: Distribution.Types.UnitId.UnitId) ->
+              case comp of wild { Distribution.Simple.Compiler.Compiler ww ww1 ww2 ww3 ww4 ww5 ww6 ->
+              case ww of wild1 { Distribution.Compiler.CompilerId ww7 ww8 ->
+              $wcomputeCompatPackageKey ww7 ww6 pkg_name pkg_version uid } }]
+87960003e4131258a7f0fc5f3b054a61
+  computeComponentId ::
+    GHC.Internal.Types.Bool
+    -> Distribution.Simple.Flag.Flag GHC.Internal.Base.String
+    -> Distribution.Simple.Flag.Flag
+         Distribution.Types.ComponentId.ComponentId
+    -> Distribution.Types.PackageId.PackageIdentifier
+    -> Distribution.Types.ComponentName.ComponentName
+    -> GHC.Internal.Maybe.Maybe
+         ([Distribution.Types.ComponentId.ComponentId],
+          Distribution.Types.Flag.FlagAssignment)
+    -> Distribution.Types.ComponentId.ComponentId
+  [LambdaFormInfo: LFReEntrant 6, Arity: 6,
+   Strictness: <ML><ML><1L><L><L><ML>]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

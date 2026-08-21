@@ -1,0 +1,74 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Data.Maybe [self-recomp] 9140
+  ABI hash: 1f13b3b08e4194d192bc82f99f71e7d6
+  interface hash: 349b00689b92b356e717a0a71dfb71c5
+  export avails hash: ab945f2568ff9745f846c410fe422c83
+  orphan-like hash: 8f8c0f9389468fc5b6c8ef3e1e0d9465
+Self-Recomp
+  src hash: 7fa68dcf3abebefdc22f3138c5277a88
+  flags: fingerprint: 4be7eeddcd10e1e9d0af08a864d2cc41
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import safe GHC.Internal.Data.Maybe 60eb1fdc6b978240c8891f77ed3595b8]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  GHC.Internal.Data.Maybe.catMaybes
+  GHC.Internal.Data.Maybe.fromJust
+  GHC.Internal.Data.Maybe.fromMaybe
+  GHC.Internal.Data.Maybe.isJust
+  GHC.Internal.Data.Maybe.isNothing
+  GHC.Internal.Data.Maybe.listToMaybe
+  GHC.Internal.Data.Maybe.mapMaybe
+  GHC.Internal.Data.Maybe.maybe
+  GHC.Internal.Data.Maybe.maybeToList
+  GHC.Internal.Maybe.Maybe{GHC.Internal.Maybe.Just GHC.Internal.Maybe.Nothing}
+defaults:
+direct module dependencies:
+boot module dependencies:
+direct package dependencies: (normal, ghc-internal-9.1400.0)
+plugin package dependencies:
+trusted package dependencies: ghc-internal-9.1400.0
+orphans: GHC.Internal.Base GHC.Internal.Prim.Ext
+family instance modules:
+b3e41d5ac376b56daae535a7f4f5f62b
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+1fb72eb62ece3fb6bab35eca0f7ab395
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+dde8c00d27947185918576b27316f2ae
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Data.Maybe"#]
+ed80a3624cf1a090506bdf5ec267ab88
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+07e21f479b08566eb783787ae4f58949
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "base-4.22.0.0"#]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: safe
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+
