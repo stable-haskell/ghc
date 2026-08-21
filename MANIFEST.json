@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1006,
+  "file_count": 1011,
   "files": [
     {
       "path": ".envrc",
@@ -4520,6 +4520,31 @@
       "sha256": "0044a7793fff8e9aa02ad8eaddd33d3c8c08a625b26453454427d9e3c2c0285d"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-21T101200Z-0020-stage1-codesign-repair-review/README.md",
+      "bytes": 2581,
+      "sha256": "de87ee76c190cd2b25f8c20926063b6c3c642cfd452ced2410659b600ad391d6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T101200Z-0020-stage1-codesign-repair-review/SHA256SUMS",
+      "bytes": 320,
+      "sha256": "85d72fe0cf4d305e4fd0882eff5abf7f8a1e99aa2fc9d787cdccd7e3310fdaca"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T101200Z-0020-stage1-codesign-repair-review/coordinator-verify.json",
+      "bytes": 973,
+      "sha256": "30697ff58544ecf2ac38fe23c26597f192e2796ccf2b7a522622a428f653c8d1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T101200Z-0020-stage1-codesign-repair-review/report.json",
+      "bytes": 31162,
+      "sha256": "85a2b094c926fe6cc838094b2e9938f2d66e2a88a0b105a1ad004a534baac46d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T101200Z-0020-stage1-codesign-repair-review/task.json",
+      "bytes": 3753,
+      "sha256": "f9794e4cdbe738d1682add942e2d7c4c274f835e16caf922404c0df0323f6581"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -5021,8 +5046,8 @@
     },
     {
       "path": "tests/provenance/test_stage1_codesign_repair.py",
-      "bytes": 7670,
-      "sha256": "8a80b844459f7a339346b93e64d59f90a5c1046b0929334acfd35d32e02aa07f"
+      "bytes": 9216,
+      "sha256": "75b704c2929b5a8f941be3e9213a02af29ab8c371ad2ef97527d6c068ae6197f"
     },
     {
       "path": "tests/provenance/test_stage1_fwrite_ifacedynflags.py",

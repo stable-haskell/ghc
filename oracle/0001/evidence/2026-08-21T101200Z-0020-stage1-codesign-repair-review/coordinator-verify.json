@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "base_commit": "e27c8247c1383d1dd2514427139c8b85430e6b5d",
+  "review_run_id": "0020-stage1-codesign-repair-review",
+  "process_exec_hashlib": true,
+  "nix_native_ghc_sha256": "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
+  "wrapper_sha256": "c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131",
+  "report_sha256": "85a2b094c926fe6cc838094b2e9938f2d66e2a88a0b105a1ad004a534baac46d",
+  "readme_sha256": "de87ee76c190cd2b25f8c20926063b6c3c642cfd452ced2410659b600ad391d6",
+  "task_sha256": "f9794e4cdbe738d1682add942e2d7c4c274f835e16caf922404c0df0323f6581",
+  "e6_may_proceed": false,
+  "e7_may_proceed": false,
+  "goal_0020_may_complete": false,
+  "goal_0001_may_unblock": false,
+  "live_recipe_edited": false,
+  "original_copy_unchanged": true,
+  "dummy_hi_bytes_equal": true,
+  "opt_P_differs": false,
+  "re_sign_is_forensic_enablement_not_recipe": true
+}

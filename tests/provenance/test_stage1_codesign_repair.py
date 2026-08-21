@@ -147,6 +147,38 @@ class Stage1CodesignRepairTests(unittest.TestCase):
         self.assertIn("No live-recipe proposal", readme)
         self.assertIn("byte-for-byte unchanged", readme)
 
+    def test_isolated_review_must_not_complete_or_start_e6_e7(self) -> None:
+        review = (
+            ROOT
+            / "oracle/0001/evidence/2026-08-21T101200Z-0020-stage1-codesign-repair-review"
+        )
+        readme = (review / "README.md").read_text(encoding="utf-8")
+        self.assertIn("MUST NOT complete Goal 0020", readme)
+        report = json.loads((review / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["run_id"], "0020-stage1-codesign-repair-review")
+        self.assertEqual(
+            report["base_commit"],
+            "e27c8247c1383d1dd2514427139c8b85430e6b5d",
+        )
+        self.assertIsNone(report["final_commit"])
+        self.assertFalse(report["children_active"])
+        self.assertIn("e6_may_proceed=false", report["summary"])
+        self.assertIn("e7_may_proceed=false", report["summary"])
+        verify = json.loads(
+            (review / "coordinator-verify.json").read_text(encoding="utf-8")
+        )
+        self.assertFalse(verify["e6_may_proceed"])
+        self.assertFalse(verify["e7_may_proceed"])
+        self.assertFalse(verify["goal_0020_may_complete"])
+        self.assertTrue(verify["original_copy_unchanged"])
+        self.assertTrue(verify["dummy_hi_bytes_equal"])
+        self.assertFalse(verify["opt_P_differs"])
+        self.assertTrue(verify["re_sign_is_forensic_enablement_not_recipe"])
+        self.assertEqual(
+            verify["nix_native_ghc_sha256"],
+            "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
