@@ -12,3 +12,8 @@ absent. No push. No `--rebuild` until this first realization succeeds.
 
 Supervise scripts refuse unless `AUTHORIZED` exists (untracked). Wall
 14400 s, no-output 1200 s, `nix build .#native-ghc --offline`.
+
+First realization of drv `a1k70jpn` **failed** (non-AC6): wrap ghc
+`--numeric-version` / `--print-libdir` with `$out` `-optP` now rc 0,
+but Cabal install of C libraries still `OptPOutStableError`. See
+`diagnosis.md`. No `--rebuild`. Allowlist not broadened.

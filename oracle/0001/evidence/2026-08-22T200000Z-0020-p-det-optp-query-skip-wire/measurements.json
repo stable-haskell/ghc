@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "experiment": "P-DET-OPTP-QUERY-SKIP",
+  "wired_commit": "f59ed0f2770df38232100bf05f1f912dbd17e3c9",
+  "proposal_commit": "e80c1d53b74fe3a9d7927737f934d7578aab3326",
+  "review_may": "68c238f",
+  "facts": {
+    "live_recipe_edited": true,
+    "native_ghc_first_realization": true,
+    "native_ghc_rebuild": false,
+    "ac6_passed": false,
+    "e6_started": false,
+    "e7_started": false,
+    "adds_I_dot": false,
+    "fwrite_on_wrap_script": false,
+    "helper_sha256": "7d180cb77232b860daf8d19fdf8bf0dcf620d90e1a69a716d3e3c673eb7f4260",
+    "wrap_numeric_version_with_optp_rc": 0,
+    "wrap_print_libdir_with_optp_rc": 0,
+    "wrap_info_with_optp_rc": 2,
+    "optp_error_class": "Cabal-7125 install still OptPOutStableError",
+    "drv": "/nix/store/a1k70jpn2xxapcykqh8qn05mdid1vkl6-ghc-jvm-native-oracle-9.14.drv",
+    "incomplete_out": "/nix/store/yfi9n4lyfsd2z9iyq37w0da8284p37gd-ghc-jvm-native-oracle-9.14",
+    "supervise_exit": 1,
+    "wall_seconds": 882.6,
+    "peak_rss_bytes": 78987264,
+    "pin_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd"
+  },
+  "failed_packages": [
+    "libffi-clib-3.5.2",
+    "rts-fs-1.0.0.0",
+    "rts-headers-1.0.3"
+  ]
+}

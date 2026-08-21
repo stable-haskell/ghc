@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1281,
+  "file_count": 1289,
   "files": [
     {
       "path": ".envrc",
@@ -5856,13 +5856,43 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire/README.md",
-      "bytes": 684,
-      "sha256": "58085a0161e825b8745dbcf3d33ac4c80eb346e77adfdbf809a8f5e12612fcac"
+      "bytes": 943,
+      "sha256": "ab67b4c6cb4d90a074ed1abe0a46b705ab90670ed91c81df9859fbd8787d4805"
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire/SHA256SUMS",
-      "bytes": 256,
-      "sha256": "dc29670308d08640cece69b59518dd7816f254e4b4e7164fab1579b99c9149f0"
+      "bytes": 913,
+      "sha256": "6484696ea0ae9915dd37c951548dc427794e9bd976cebc8a78c243bca88ac9fa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire/diagnosis.md",
+      "bytes": 1957,
+      "sha256": "72e0f5d6939acb8fb746ddd70ac0903f1e2c3894434bb271f32f8ea4f742bc2d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire/logs/nix-build.log",
+      "bytes": 121270,
+      "sha256": "30b1c1a148dec92c374b1ae268aebfbb27d6c4fcc10c2c93827b37df2c9c9c62"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire/logs/nix-build.tail.txt",
+      "bytes": 6889,
+      "sha256": "1d7860aaa1174a219094e2a8d2f4c51f1bab97ab3361c096df7589a06c968a27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire/logs/wrapper.log",
+      "bytes": 1059,
+      "sha256": "d634b37bdceaf1e3c798f29a581d280cb2260e2cc3febb5cc0fe361e68bad3ca"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire/measurements.json",
+      "bytes": 1241,
+      "sha256": "84bb2aeec28bd5f4d94ad739ea7c8eaf41aafc5c1c7d18ed7844d7b7a2299bf6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire/nix-build.log",
+      "bytes": 121270,
+      "sha256": "30b1c1a148dec92c374b1ae268aebfbb27d6c4fcc10c2c93827b37df2c9c9c62"
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire/supervise_nix_build.py",
@@ -5873,6 +5903,16 @@
       "path": "oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire/supervise_nix_rebuild.py",
       "bytes": 4632,
       "sha256": "52d8fb0a2a39200e13003eec3d8cecda60d06e752208e03f01d1311868a49182"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire/wrap/ghc.sh",
+      "bytes": 461,
+      "sha256": "13d5f8e9288a848d0c6975041d5c67a2d92d7596ba01a01539836a8ede4be68f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire/wrapper.log",
+      "bytes": 1059,
+      "sha256": "d634b37bdceaf1e3c798f29a581d280cb2260e2cc3febb5cc0fe361e68bad3ca"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
