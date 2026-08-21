@@ -47,6 +47,16 @@ E4_GHC14 = (
     / "oracle/0001/evidence/2026-08-21T013900Z-0020-e4-ghc14-compiler-build"
     / "measurements.json"
 )
+FARM_BUILD = (
+    ROOT
+    / "oracle/0001/evidence/2026-08-21T032700Z-0020-e4-host-ghc-farm-build"
+    / "measurements.json"
+)
+FARM_REBUILD = (
+    ROOT
+    / "oracle/0001/evidence/2026-08-21T041600Z-0020-e4-host-ghc-farm-rebuild"
+    / "comparison.json"
+)
 PRE_FARM_NIX_SHA = "196dc54e6be2a3154d7816c1f24766e643035906e20a0632a31be4ac004c68f1"
 PRE_FARM_WRAP_SHA = "5f5e83a2c17acecdb3bbe568efafb47b362fe72fc2f9b3e21e5435f0e7d412d2"
 
@@ -394,3 +404,34 @@ class E4HostGhcFarmProposalTests(unittest.TestCase):
         self.assertFalse(syn["added_with_hc_pkg"])
         self.assertIn("ghc-pkg", syn["farm_siblings"])
         self.assertIn("hsc2hs", syn["farm_siblings"])
+
+    def test_farm_first_realization_succeeds_and_ac6_fails(self) -> None:
+        first = json.loads(FARM_BUILD.read_text(encoding="utf-8"))
+        self.assertEqual(first["facts"]["drv"].split("/")[-1][:8], "r92vgm4a")
+        self.assertEqual(first["command"]["exit_status"], 0)
+        self.assertTrue(first["facts"]["e4_first_realization_succeeded"])
+        self.assertTrue(first["facts"]["e4_stage2_succeeded"])
+        self.assertEqual(first["facts"]["e4_stage2_toolchains_host"], "ghc-9.14")
+        self.assertEqual(first["facts"]["e4_stage2_toolchains_build"], "ghc-9.8.4")
+        self.assertFalse(first["facts"]["e4_log_with_hc_pkg_override"])
+        self.assertFalse(first["facts"]["e4_unrecognised_flag_in_log"])
+        self.assertEqual(first["facts"]["e4_wrap_nonce_hits"], [])
+        self.assertTrue(first["facts"]["e4_wrap_script_has_object_determinism"])
+        self.assertEqual(first["facts"]["paths_cabal_hi"]["nonce_count"], 0)
+        self.assertEqual(first["facts"]["e4_bin_ghc_nonce_count"], 0)
+        self.assertFalse(first["facts"]["e5_started"])
+        cmp_ = json.loads(FARM_REBUILD.read_text(encoding="utf-8"))
+        self.assertFalse(cmp_["ac6_second_build_reproduces"])
+        self.assertTrue(cmp_["same_derivation"])
+        self.assertTrue(cmp_["wrap_scripts_equal"])
+        self.assertFalse(cmp_["binaries_equal"])
+        self.assertFalse(cmp_["paths_hi_equal"])
+        self.assertEqual(cmp_["paths_hi_first_diff_offset"], 13)
+        self.assertTrue(cmp_["neither_embeds_sandbox_nonce"])
+        self.assertEqual(cmp_["original"]["wrap_nonce_hits"], [])
+        self.assertEqual(cmp_["rebuild"]["wrap_nonce_hits"], [])
+        self.assertFalse(cmp_["e5_started"])
+        self.assertIn("may not be deterministic", cmp_["nix_error"])
+        goal = GOAL.read_text(encoding="utf-8")
+        self.assertIn("- [ ] A second clean build", goal)
+        self.assertFalse((ROOT / "oracle/expected/0001").exists())
