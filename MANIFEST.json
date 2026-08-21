@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1228,
+  "file_count": 1232,
   "files": [
     {
       "path": ".envrc",
@@ -5608,6 +5608,26 @@
       "path": "oracle/0001/evidence/2026-08-21T163000Z-0020-p-det-optp-out-stable/sources/GHC.Internal.ResponseFile.hs",
       "bytes": 3552,
       "sha256": "20983aafee3b19bd71971d87d103a9d39f6788211eb5a6930590c104de4c2e7d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T164500Z-0020-p-det-optp-out-stable-review/README.md",
+      "bytes": 6357,
+      "sha256": "4753206293efa82b99ff20f2e9dd089efea4f5d57232da344ef02a2be3ab928b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T164500Z-0020-p-det-optp-out-stable-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "3ac6f0d91dbc87962e45398239268186f656f9f651def55f4f2bca826bf1be00"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T164500Z-0020-p-det-optp-out-stable-review/report.json",
+      "bytes": 28211,
+      "sha256": "87b97e2cd2e21bb258d30b4991e216cf19a93cf65100a02a64c650c260510239"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T164500Z-0020-p-det-optp-out-stable-review/task.json",
+      "bytes": 2789,
+      "sha256": "f9f282bd4aed65ac8d502ea4aa01aab16300963318979b3c76314f2f9e01543d"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

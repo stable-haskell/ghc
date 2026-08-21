@@ -1119,6 +1119,10 @@ de8f46d37c9c1a52926448063beb82f41fe1b1f2c336192b5c1b0628a607ae56  oracle/0001/ev
 2998b57394e51ec8cd748e1974ecba0bbf621d4d5be87af4d1f0b823b0374330  oracle/0001/evidence/2026-08-21T163000Z-0020-p-det-optp-out-stable/sources/Cabal.Program.ResponseFile.escape.hs
 7aabbbba5187b40fb8c068b9817c303862ce195781981425d41db5356b64054d  oracle/0001/evidence/2026-08-21T163000Z-0020-p-det-optp-out-stable/sources/GHC.Driver.CmdLine.processArgs-at.hs
 20983aafee3b19bd71971d87d103a9d39f6788211eb5a6930590c104de4c2e7d  oracle/0001/evidence/2026-08-21T163000Z-0020-p-det-optp-out-stable/sources/GHC.Internal.ResponseFile.hs
+4753206293efa82b99ff20f2e9dd089efea4f5d57232da344ef02a2be3ab928b  oracle/0001/evidence/2026-08-21T164500Z-0020-p-det-optp-out-stable-review/README.md
+3ac6f0d91dbc87962e45398239268186f656f9f651def55f4f2bca826bf1be00  oracle/0001/evidence/2026-08-21T164500Z-0020-p-det-optp-out-stable-review/SHA256SUMS
+87b97e2cd2e21bb258d30b4991e216cf19a93cf65100a02a64c650c260510239  oracle/0001/evidence/2026-08-21T164500Z-0020-p-det-optp-out-stable-review/report.json
+f9f282bd4aed65ac8d502ea4aa01aab16300963318979b3c76314f2f9e01543d  oracle/0001/evidence/2026-08-21T164500Z-0020-p-det-optp-out-stable-review/task.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
