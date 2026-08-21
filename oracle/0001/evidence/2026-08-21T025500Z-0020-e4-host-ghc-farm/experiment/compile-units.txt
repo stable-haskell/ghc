@@ -1,0 +1,38 @@
+12:Running: /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --numeric-version
+13:Running: /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc '-package-env=-' --supported-languages
+14:Running: /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc '-package-env=-' --info
+20:looking for tool ghc-pkg near compiler in
+22:found ghc-pkg in
+26:looking for tool ghc-pkg near compiler in
+28:found ghc-pkg in
+31:Toolchains:
+32:- build compiler ghc-9.8.4
+33:- host compiler ghc-9.8.4
+52:Running: /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc '-package-env=-' --print-global-package-db
+60:Component graph for host:setuplib-0.1.0.0:planned component lib
+64:Component graph for build:setuplib-0.1.0.0:planned component lib
+172:configured setuplib-0.1.0.0 (build:setuplib-0.1.0.0)
+209:configured setuplib-0.1.0.0 (host:setuplib-0.1.0.0)
+314:configured setuplib-0.1.0.0 (build:setuplib-0.1.0.0)
+351:configured setuplib-0.1.0.0 (host:setuplib-0.1.0.0)
+357:build:setuplib-0.1.0.0
+374:[rebuildTarget] Rebuilding build:setuplib-0.1.0.0 with current status
+377:[rebuildPhase] Rebuilding build:setuplib-0.1.0.0 in
+380:[buildAndInstall] Building and installing build:setuplib-0.1.0.0
+385:[rebuildTarget] Rebuilding host:setuplib-0.1.0.0 with current status
+390:buildAndRegisterUnpackedPackage: build:setuplib-0.1.0.0
+391:[rebuildPhase] Rebuilding host:setuplib-0.1.0.0 in
+395:[buildAndInstall] Building and installing host:setuplib-0.1.0.0
+396:--- Configure phase build:setuplib-0.1.0.0
+403:buildAndRegisterUnpackedPackage: host:setuplib-0.1.0.0
+405:--- Configure phase host:setuplib-0.1.0.0
+407:--- Build phase build:setuplib-0.1.0.0
+409:--- Install phase (copy) build:setuplib-0.1.0.0
+410:--- Install phase (register) build:setuplib-0.1.0.0
+411:Running: /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc '-package-env=-' --abi-hash -fbuilding-cabal-package -O -dynamic -fPIC -osuf dyn_o -hisuf dyn_hi -outputdir /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/build/aarch64-apple-darwin/setuplib-0.1.0.0/build -odir /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/build/aarch64-apple-darwin/setuplib-0.1.0.0/build -hidir /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/build/aarch64-apple-darwin/setuplib-0.1.0.0/build -hiedir /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/build/aarch64-apple-darwin/setuplib-0.1.0.0/build/extra-compilation-artifacts/hie -stubdir /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/build/aarch64-apple-darwin/setuplib-0.1.0.0/build -i -isrc -i/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/build/aarch64-apple-darwin/setuplib-0.1.0.0/build -i/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/build/aarch64-apple-darwin/setuplib-0.1.0.0/build/autogen -i/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/build/aarch64-apple-darwin/setuplib-0.1.0.0/build/global-autogen -I/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/build/aarch64-apple-darwin/setuplib-0.1.0.0/build/autogen -I/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/build/aarch64-apple-darwin/setuplib-0.1.0.0/build/global-autogen -I/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/build/aarch64-apple-darwin/setuplib-0.1.0.0/build -optP-include -optP/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/build/aarch64-apple-darwin/setuplib-0.1.0.0/build/autogen/cabal_macros.h -this-unit-id setuplib-0.1.0.0 -hide-all-packages -Wmissing-home-modules -no-user-package-db -package-db /private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/store/build/aarch64-apple-darwin/package.conf.d -package-db /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/build/aarch64-apple-darwin/setuplib-0.1.0.0/package.conf.inplace -package-id base-4.19.2.0-89e1 -XHaskell2010 SetupLib
+445:Completed    setuplib-0.1.0.0 (lib)
+463:--- Build phase host:setuplib-0.1.0.0
+465:Failed to build setuplib-0.1.0.0.
+532:ghc-9.8.4: unrecognised flag: -fobject-determinism
+566:ghc-9.8.4: unrecognised flag: -fobject-determinism
+575:Running: /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc '-package-env=-' --make -fbuilding-cabal-package -odir /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/host/aarch64-apple-darwin/toy-0.1.0.0/setup -hidir /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/host/aarch64-apple-darwin/toy-0.1.0.0/setup -i -i. -optP-include -optP/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/host/aarch64-apple-darwin/toy-0.1.0.0/setup/setup_macros.h -hide-all-packages -no-user-package-db -package-db /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/store/build/aarch64-apple-darwin/package.conf.d -package-id Cabal-3.10.3.0-0939 -package-id base-4.19.2.0-89e1 -package-id setuplib-0.1.0.0 /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/host/aarch64-apple-darwin/toy-0.1.0.0/setup/setup.hs -o /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju/builddir/build/host/aarch64-apple-darwin/toy-0.1.0.0/setup/setup -threaded

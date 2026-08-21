@@ -1,0 +1,8 @@
+deriveConstants
+genapply
+genprimopcode
+ghc
+ghc-pkg
+ghc-toolchain-bin
+hsc2hs
+unlit

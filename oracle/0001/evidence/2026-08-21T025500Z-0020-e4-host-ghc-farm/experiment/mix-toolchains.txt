@@ -1,0 +1,22 @@
+Running: /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --numeric-version
+Running: /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc '-package-env=-' --supported-languages
+Running: /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc '-package-env=-' --info
+Compiler settings changed, reconfiguring...
+Running: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-2gny9i5l/out/e4-host-ghc/bin/ghc --numeric-version
+Running: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-2gny9i5l/out/e4-host-ghc/bin/ghc '-package-env=-' --supported-languages
+Running: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-2gny9i5l/out/e4-host-ghc/bin/ghc '-package-env=-' --info
+Running: /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc -dumpversion
+looking for tool ghc-pkg near compiler in
+/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin
+found ghc-pkg in
+/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4
+Running: /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-pkg-9.8.4 --version
+Running: /usr/bin/clang -dumpversion
+looking for tool ghc-pkg near compiler in
+/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-2gny9i5l/out/e4-host-ghc/bin
+found ghc-pkg in
+/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-2gny9i5l/out/e4-host-ghc/bin/ghc-pkg
+Running: /private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-2gny9i5l/out/e4-host-ghc/bin/ghc-pkg --version
+Toolchains:
+- build compiler ghc-9.8.4
+- host compiler ghc-9.14

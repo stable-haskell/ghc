@@ -1,0 +1,12 @@
+-fobject-determinism --numeric-version
+-fobject-determinism -package-env=- --supported-languages
+-fobject-determinism -package-env=- --info
+-fobject-determinism -package-env=- --print-global-package-db
+-fobject-determinism -package-env=- --print-libdir
+-fobject-determinism -package-env=- --print-libdir
+-fobject-determinism @/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc6731-42.rsp
+-fobject-determinism --numeric-version
+-fobject-determinism --supported-languages
+-fobject-determinism --info
+-fobject-determinism --print-libdir
+-fobject-determinism -hide-all-packages -c /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/7614-0.c -o /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/7614-1.o

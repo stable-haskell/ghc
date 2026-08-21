@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-21T02:59:00Z",
+  "head_at_investigation": "7d7a5a1fdd6752fc5a6d6c6b238cf31c92f0dba1",
+  "experiment": "E4 P-DET-HOST-GHC-FARM (7d7a5a1 alternative)",
+  "not_executed_proposal": "P-DET-HOST-GHC-FARM",
+  "parent_rejected": "P-DET-HOST-GHC-WRAP 9852f9b / 7d7a5a1",
+  "live_recipe_unchanged": true,
+  "recipe_sha256_native_ghc_nix": "196dc54e6be2a3154d7816c1f24766e643035906e20a0632a31be4ac004c68f1",
+  "recipe_sha256_cabal_wrapper": "5f5e83a2c17acecdb3bbe568efafb47b362fe72fc2f9b3e21e5435f0e7d412d2",
+  "cabal_src": {
+    "rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+    "store": "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source"
+  },
+  "stage1_layout": {
+    "source": "/nix/store/xikqjf9zw2swy9schmfsspgc5fnzqxm7-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin",
+    "names": [
+      "deriveConstants",
+      "genapply",
+      "genprimopcode",
+      "ghc",
+      "ghc-pkg",
+      "ghc-toolchain-bin",
+      "hsc2hs",
+      "unlit"
+    ],
+    "stage1_store_symlink_target": "../cabal-store/stage1"
+  },
+  "cabal_guessed_from_ghc": ["ghc-pkg", "hsc2hs", "haddock", "hpc", "runghc"],
+  "cabal_required_from_ghc": ["ghc-pkg"],
+  "facts": {
+    "adds_with_hc_pkg": false,
+    "realpath_to_cabal_store_stage1": true,
+    "e5_started": false,
+    "second_compiler_build": false,
+    "oracle_expected_0001": "absent",
+    "preserved_7kfih24k": true,
+    "preserved_wbjzpip6": true,
+    "preserved_9852f9b": true,
+    "preserved_7d7a5a1": true
+  },
+  "synthetic": {
+    "host_is_ghc14": true,
+    "build_is_ghc984": true,
+    "flag_on_host_argv": true,
+    "flag_on_build_running_lines": false,
+    "host_ghc_pkg_is_wrap_adjacent": true,
+    "build_ghc_pkg_is_ghc984": true,
+    "compile_build_setuplib_completed": true,
+    "compile_host_setuplib_unrecognised": true,
+    "nonce_hits": [],
+    "added_with_hc_pkg": false,
+    "farm_siblings": [
+      "deriveConstants",
+      "genapply",
+      "genprimopcode",
+      "ghc-pkg",
+      "ghc-toolchain-bin",
+      "hsc2hs",
+      "unlit"
+    ],
+    "mix": {
+      "work": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-2gny9i5l",
+      "host_compiler": "ghc-9.14",
+      "build_compiler": "ghc-9.8.4",
+      "host_ghc_pkg": "e4-host-ghc/bin/ghc-pkg",
+      "build_ghc_pkg": "ghc-9.8.4/bin/ghc-pkg-9.8.4",
+      "solver": "Cabal-7107 host:base (stage1 9.14 global package db empty); toolchain configure succeeded",
+      "nonce_hits": []
+    },
+    "compile": {
+      "work": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-farm-compile-lws9_9ju",
+      "note": "9.8.4 shims under writable $out/cabal-store/stage1; wrap injects -fobject-determinism",
+      "build_setuplib": "completed",
+      "host_setuplib": "unrecognised flag: -fobject-determinism",
+      "ghc984_running_lines_have_objdet": false,
+      "nonce_hits": []
+    }
+  }
+}
