@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-21T00:55:26Z",
+  "head": "1259b7422ee3bc902c9e5f18d5a460a98dcac8fc",
+  "experiment": "E3 P-DET-C-FILEMAP --rebuild",
+  "command": {
+    "argv": [
+      "nix",
+      "build",
+      ".#native-ghc",
+      "--rebuild",
+      "-L",
+      "--max-jobs",
+      "1",
+      "--cores",
+      "4",
+      "--offline"
+    ],
+    "started_utc": "2026-08-21T00:21:24Z",
+    "ended_utc": "2026-08-21T00:55:26Z",
+    "wall_seconds_approx": 2042.5,
+    "exit_status": 1,
+    "timeout_hard_cap_seconds": 14400,
+    "no_output_hard_cap_seconds": 1200,
+    "timeout_reached": false,
+    "no_output_stall": false,
+    "heavy_jobs": 1,
+    "network": "disabled",
+    "peak_rss_bytes": 32620544,
+    "max_jobs": 1,
+    "cores": 4,
+    "stop_reason": null
+  },
+  "facts": {
+    "drv": "/nix/store/rr05gxqd1cwmpyv6yrkvw5v85nyj9zf3-ghc-jvm-native-oracle-9.14.drv",
+    "original_output": "/nix/store/xikqjf9zw2swy9schmfsspgc5fnzqxm7-ghc-jvm-native-oracle-9.14",
+    "check_output": "/nix/store/v6z9j82riwfalnjxz9ld216d7bpnlxwz-ghc-jvm-native-oracle-9.14",
+    "check_valid": false,
+    "check_copy": ".cache/forensics/v6z9j82riwfalnjxz9ld216d7bpnlxwz-ghc-jvm-native-oracle-9.14",
+    "ac6_second_build_reproduces": false,
+    "sandbox_nonce": "nix-64603-4186502821",
+    "e3_plan_falsifier_hit": false,
+    "log_sha256": "a7f277ef5fcfe767785aa07930c7e4c8c445b2efb3ccc3ee51aa4ddd3cc22618",
+    "log_bytes": 276819,
+    "leftover_nix_build": "none",
+    "oracle_expected_0001": "absent"
+  }
+}

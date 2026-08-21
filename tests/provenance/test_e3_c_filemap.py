@@ -194,6 +194,80 @@ class E3CFilemapTests(unittest.TestCase):
         self.assertIn("tests.provenance.test_e2_builddir", makefile)
         self.assertIn("tests.provenance.test_e3_c_filemap", makefile)
 
+    def test_e3_first_realization_plan_falsifier_not_hit(self) -> None:
+        import json
+
+        ev = (
+            ROOT
+            / "oracle/0001/evidence/2026-08-20T233800Z-0020-e3-c-filemap-build"
+        )
+        meas = json.loads((ev / "measurements.json").read_text(encoding="utf-8"))
+        self.assertEqual(meas["facts"]["drv"].split("/")[-1][:8], "rr05gxqd")
+        self.assertEqual(meas["command"]["exit_status"], 0)
+        self.assertFalse(meas["facts"]["e3_plan_falsifier_hit"])
+        self.assertEqual(meas["facts"]["e3_bin_ghc_nonce_count"], 0)
+        self.assertEqual(meas["facts"]["e3_bin_ghc_build_source_count"], 0)
+        self.assertFalse(meas["facts"]["e3_autoapply_cmm_h_contains_nonce"])
+        self.assertEqual(
+            meas["facts"]["e3_bin_ghc_suffixes"][
+                "store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/rts/AutoApply.cmm.h"
+            ],
+            83,
+        )
+        dump = (ev / "show-iface-Paths_Cabal.txt").read_text(encoding="utf-8")
+        self.assertIn(
+            "/nix/store/xikqjf9zw2swy9schmfsspgc5fnzqxm7-ghc-jvm-native-oracle-9.14/stage2/store/",
+            dump,
+        )
+        self.assertNotIn("/nix/var/nix/builds", dump)
+        self.assertNotIn("cabal-store", dump)
+        scan = json.loads((ev / "object-scan.json").read_text(encoding="utf-8"))
+        self.assertEqual(scan["nonce_in_o_a_hi_or_bin_ghc"], 0)
+        self.assertEqual(
+            scan["libHSrts"]["threaded-debug"]["build_source"], 125
+        )
+        self.assertEqual(
+            scan["published_out_bin_ghc"]["build_source"], 0
+        )
+
+    def test_e3_rebuild_ac6_fails_without_c_nonce(self) -> None:
+        import json
+
+        cmp_ = json.loads(
+            (
+                ROOT
+                / "oracle/0001/evidence/2026-08-21T002200Z-0020-e3-c-filemap-rebuild/comparison.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertFalse(cmp_["ac6_second_build_reproduces"])
+        self.assertFalse(cmp_["e3_plan_falsifier_hit"])
+        self.assertTrue(cmp_["pretty_printed_paths_install_dirs_equal"])
+        self.assertTrue(cmp_["neither_embeds_sandbox_nonce"])
+        self.assertTrue(cmp_["both_embed_registered_out_xikqjf9z"])
+        self.assertNotEqual(
+            cmp_["original"]["binary_sha256"],
+            cmp_["rebuild"]["binary_sha256"],
+        )
+        self.assertNotEqual(
+            cmp_["original"]["paths_cabal_hi_sha256"],
+            cmp_["rebuild"]["paths_cabal_hi_sha256"],
+        )
+        self.assertEqual(cmp_["original"]["paths_cabal_hi_nonce_count"], 0)
+        self.assertEqual(cmp_["rebuild"]["paths_cabal_hi_nonce_count"], 0)
+        self.assertEqual(cmp_["paths_hi_first_diff_offset"], 13)
+        self.assertEqual(cmp_["dummy_hi_first_diff_offset"], 31)
+        self.assertTrue(cmp_["dummy_abi_src_equal"])
+        self.assertTrue(cmp_["dummy_iface_flags_differ"])
+        log = (
+            ROOT
+            / "oracle/0001/evidence/2026-08-21T002200Z-0020-e3-c-filemap-rebuild/nix-build.log"
+        ).read_text(encoding="utf-8", errors="replace")
+        self.assertIn("may not be deterministic", log)
+        self.assertIn(
+            "rr05gxqd1cwmpyv6yrkvw5v85nyj9zf3-ghc-jvm-native-oracle-9.14.drv",
+            log,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

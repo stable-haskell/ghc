@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "output": "/nix/store/xikqjf9zw2swy9schmfsspgc5fnzqxm7-ghc-jvm-native-oracle-9.14",
+  "sandbox_nonce": "nix-8983-1062583022",
+  "scanned_files": 21721,
+  "scanned_bytes": 6724605991,
+  "nonce_file_count": 210,
+  "nonce_in_o_a_hi_or_bin_ghc": 0,
+  "nonce_file_classes": {
+    "cache_config_plan_logs_setup": 198,
+    "package_conf_inplace": 8,
+    "config_status_config_log": 4
+  },
+  "build_source_file_count": 254,
+  "build_source_extensions": {
+    ".o": 248,
+    ".a": 4,
+    "ghc": 2
+  },
+  "build_source_is_debug_rts_only": true,
+  "published_out_bin_ghc": {
+    "path": "/nix/store/xikqjf9zw2swy9schmfsspgc5fnzqxm7-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "bytes": 170713776,
+    "nonce": 0,
+    "nix_var_builds": 0,
+    "build_source": 0,
+    "AutoApply.cmm.h": 83
+  },
+  "unstripped_cabal_store_ghc": {
+    "path": "/nix/store/xikqjf9zw2swy9schmfsspgc5fnzqxm7-ghc-jvm-native-oracle-9.14/cabal-store/stage2/host/aarch64-apple-darwin/bin/ghc",
+    "bytes": 170968384,
+    "nonce": 0,
+    "nix_var_builds": 0,
+    "build_source": 9,
+    "build_source_unique": [
+      "/build/source/rts/",
+      "/build/source/rts/adjustor/",
+      "/build/source/rts/eventlog/",
+      "/build/source/rts/hooks/",
+      "/build/source/rts/linker/",
+      "/build/source/rts/linker/macho/",
+      "/build/source/rts/posix/",
+      "/build/source/rts/prim/",
+      "/build/source/rts/sm/"
+    ],
+    "AutoApply.cmm.h": 83
+  },
+  "libHSrts": {
+    "threaded-debug": {
+      "build_source": 125,
+      "unique": ["/build/source/rts"],
+      "nonce": 0,
+      "AutoApply.cmm.h": 83
+    },
+    "nonthreaded-debug": {
+      "build_source": 123,
+      "nonce": 0,
+      "AutoApply.cmm.h": 83
+    },
+    "threaded-nodebug": {
+      "build_source": 0,
+      "nonce": 0,
+      "AutoApply.cmm.h": 0
+    },
+    "nonthreaded-nodebug": {
+      "build_source": 0,
+      "nonce": 0,
+      "AutoApply.cmm.h": 0
+    }
+  },
+  "note": "Nix stdenv strip -S applies to $out/bin and $out/lib only. cabal-store and stage2/build RTS objects keep DWARF /build/source/rts. Plan falsifier is nonce in AutoApply.cmm.h or other C suffixes in published bin/ghc, not DWARF remapping."
+}
