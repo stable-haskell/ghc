@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""P-DET-OPTP-OUT-STABLE argv/@rsp tests. Query-skip wired (review 68c238f MAY).
-
-Failing-first unit, negative, and boundary coverage of GHC 2c2ebfa8
-response-file unescape/expand, $out -optP shadow copies, pure
-query-mode passthrough, and the unwired argv-shape diagnostic.
+"""P-DET-OPTP-OUT-STABLE argv/@rsp tests. Argv-shape diagnostic wired
+(review b2f932d MAY). Query-skip allowlist unchanged.
 """
 from __future__ import annotations
 
@@ -81,13 +78,17 @@ class LiveRecipeWiredTests(unittest.TestCase):
     def test_live_wrap_execs_helper_no_fwrite(self) -> None:
         self.assertNotEqual(_sha256(NIX), PRE_PDET_NIX_SHA)
         self.assertNotEqual(_sha256(WRAPPER), DX1_WRAP_SHA)
-        self.assertEqual(_sha256(HELPER), QUERY_HELPER_SHA)
-        self.assertEqual(_sha256(HELPER), _sha256(QUERY_PROPOSED))
-        self.assertNotEqual(_sha256(HELPER), _sha256(PROPOSED))
+        self.assertEqual(_sha256(HELPER), _sha256(PROPOSED))
+        self.assertNotEqual(_sha256(HELPER), QUERY_HELPER_SHA)
+        self.assertEqual(_sha256(QUERY_PROPOSED), QUERY_HELPER_SHA)
         self.assertNotEqual(_sha256(HELPER), WIRED_HELPER_SHA)
         self.assertEqual(_sha256(WIRED_PROPOSED), WIRED_HELPER_SHA)
-        self.assertIn("ARGV_SHAPE_ON_ERROR", PROPOSED.read_text(encoding="utf-8"))
-        self.assertNotIn("ARGV_SHAPE_ON_ERROR", HELPER.read_text(encoding="utf-8"))
+        self.assertIn("ARGV_SHAPE_ON_ERROR", HELPER.read_text(encoding="utf-8"))
+        self.assertIn(
+            '"--numeric-version"',
+            HELPER.read_text(encoding="utf-8"),
+        )
+        self.assertIn('"--print-libdir"', HELPER.read_text(encoding="utf-8"))
         nix = NIX.read_text(encoding="utf-8")
         wrap = WRAPPER.read_text(encoding="utf-8")
         self.assertIn("Do not add E6-E7", nix)
@@ -155,6 +156,17 @@ class LiveRecipeWiredTests(unittest.TestCase):
         self.assertIn("P-DET-OPTP-QUERY-SKIP: supervise refused", qfirst)
         self.assertNotIn("--rebuild", qfirst)
         self.assertFalse((qwire / "AUTHORIZED").exists())
+        swire = ROOT / (
+            "oracle/0001/evidence/2026-08-22T230000Z-0020-p-det-optp-argv-shape-wire"
+        )
+        sfirst = (swire / "supervise_nix_build.py").read_text(encoding="utf-8")
+        srebuild = (swire / "supervise_nix_rebuild.py").read_text(encoding="utf-8")
+        self.assertIn("if not GATE.is_file()", sfirst)
+        self.assertIn("14400", sfirst)
+        self.assertIn("--rebuild", srebuild)
+        self.assertIn("P-DET-OPTP-ARGV-SHAPE: supervise refused", sfirst)
+        self.assertNotIn("--rebuild", sfirst)
+        self.assertFalse((swire / "AUTHORIZED").exists())
 
 
 class GhcResponseFileTests(unittest.TestCase):

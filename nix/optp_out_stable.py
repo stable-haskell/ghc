@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-OUT-STABLE proposed transform. Not wired into the live wrap.
 
+Revision 5 (a1k70jpn): Revision 4 query-skip plus a fail-closed redacted
+argv-shape diagnostic on OptPOutStableError. Do not broaden the skip
+allowlist. Disable ARGV_SHAPE_ON_ERROR before any AC6 run.
+
 Revision 4 (gp8dpa9f): Revision 3 shadows plus a narrow query-mode skip.
 Keep the stable relative -include string, copy the verified shadow under
 every primary source directory (plus cwd). No -I. / -iquote . .
@@ -282,6 +286,95 @@ OTHER_MODE_TOKENS = frozenset(
         "--abi-hash",
         "-e",
         "--frontend",
+    }
+)
+
+# Fail-closed stderr diagnostic. Never log raw argv or env.
+# Set False before any AC6 run.
+ARGV_SHAPE_ON_ERROR = True
+MAX_SHAPE_BYTES = 768
+MAX_SHAPE_TOKENS = 40
+SHAPE_PREFIX = "OptPArgvShape v1"
+SECRET_SUBSTR = (
+    "password",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "authorization",
+    "bearer",
+    "private_key",
+    "aws_secret",
+    "-----begin",
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "github_pat",
+    "sk_live",
+    "sk_test",
+    "akia",
+    "xoxb-",
+    "xoxp-",
+)
+ERROR_CODES = {
+    "no primary source directory": "no-primary-source",
+    "original response file would be forwarded": "orig-rsp",
+    "flag missing argument": "missing-arg",
+    "missing source": "missing-source",
+    "not a module name or a source file": "not-source",
+    "empty source token": "empty-source",
+    "source dir escapes writable tree": "source-escape",
+    "optP path traversal": "optp-traversal",
+    "optP path is a symlink": "optp-symlink",
+    "response-file nesting exceeds limit": "rsp-depth",
+    "empty response-file path": "rsp-empty",
+    "response file is a symlink": "rsp-symlink",
+    "response file is not a regular file": "rsp-not-file",
+    "response file too large": "rsp-too-large",
+}
+ID_FLAG_NAMES = frozenset(
+    {
+        "this-unit-id",
+        "this-package-name",
+        "this-component-id",
+        "package-id",
+        "package-name",
+        "package",
+        "plugin-package",
+        "plugin-package-id",
+        "hide-package",
+        "distrust",
+        "ignore-package",
+        "unit",
+        "base-unit-id",
+    }
+)
+PATH_FLAG_NAMES = frozenset(
+    {
+        "odir",
+        "hidir",
+        "hiedir",
+        "dumpdir",
+        "outputdir",
+        "stubdir",
+        "tmpdir",
+        "working-dir",
+        "ghcversion-file",
+        "package-db",
+        "package-conf",
+        "package-env",
+        "dep-makefile",
+        "dyno",
+        "hpcdir",
+        "o",
+        "ohi",
+        "dynohi",
+        "-show-iface",
+        "framework-path",
+        "I",
+        "i",
+        "L",
     }
 )
 
@@ -1186,16 +1279,244 @@ def cleanup_shadow(cwd: str) -> None:
     d.rmdir()
 
 
+def looks_secret(s: str) -> bool:
+    low = s.lower()
+    return any(p in low for p in SECRET_SUBSTR)
+
+
+def is_option_name_token(tok: str) -> bool:
+    if tok in OTHER_MODE_TOKENS or tok in QUERY_PASSTHROUGH_TOKENS:
+        return True
+    if not tok.startswith("-") or tok == "-":
+        return False
+    if "=" in tok or "/" in tok or "\\" in tok or "\x00" in tok:
+        return False
+    body = tok.lstrip("-")
+    if body == "?":
+        return True
+    if not body or not body[0].isalpha():
+        return False
+    for c in body:
+        if not (c.isalnum() or c in "_-"):
+            return False
+    return True
+
+
+def looks_path_value(s: str) -> bool:
+    if s.startswith("/") or s.startswith("./") or s.startswith("../"):
+        return True
+    return "/" in s or "\\" in s
+
+
+def is_macros_value(s: str) -> bool:
+    p = posix(s.rstrip("/"))
+    if p.endswith("/cabal_macros.h") or p == "cabal_macros.h":
+        return True
+    return False
+
+
+def placeholder_for_value(flag_name: str, value: str) -> str:
+    if looks_secret(value):
+        return "<redacted>"
+    if flag_name == "optP":
+        if is_macros_value(value):
+            return "<macros>"
+        if looks_path_value(value):
+            return "<path>"
+        if is_option_name_token(value):
+            return value
+        return "<cpp>"
+    if flag_name in ID_FLAG_NAMES:
+        return "<id>"
+    if flag_name in PATH_FLAG_NAMES or looks_path_value(value):
+        return "<path>"
+    return "<str>"
+
+
+def leftover_placeholder(tok: str) -> str:
+    if looks_secret(tok):
+        return "<redacted>"
+    if tok == "-":
+        return "-"
+    if looks_path_value(tok) or is_source_filename(tok) or is_haskell_src_filename(tok):
+        return "<src>"
+    if looks_like_module_name(tok):
+        return "<mod>"
+    return "<file>"
+
+
+def mode_token_set() -> frozenset[str]:
+    s = set(QUERY_PASSTHROUGH_TOKENS)
+    s.update(OTHER_MODE_TOKENS)
+    for k in PRINT_SETTING_KEYS:
+        s.add(print_setting_cli_token(k))
+    return frozenset(s)
+
+
+def redact_expanded_argv(expanded: list[str]) -> tuple[list[str], list[str], int]:
+    """Return (redacted tokens, mode tokens in order, leftover count)."""
+    modes: list[str] = []
+    out_toks: list[str] = []
+    leftover = 0
+    known_modes = mode_token_set()
+    i = 0
+    n = len(expanded)
+    while i < n:
+        arg = expanded[i]
+        if arg == "--":
+            out_toks.append("--")
+            i += 1
+            while i < n:
+                out_toks.append(leftover_placeholder(expanded[i]))
+                leftover += 1
+                i += 1
+            break
+        if arg.startswith("@") and not arg.startswith("@@"):
+            out_toks.append("@<rsp>")
+            i += 1
+            continue
+        if arg == "-" or not arg.startswith("-"):
+            out_toks.append(leftover_placeholder(arg))
+            leftover += 1
+            i += 1
+            continue
+        if arg in known_modes or (
+            arg.startswith("--print-") and is_option_name_token(arg)
+        ):
+            if looks_secret(arg):
+                out_toks.append("<redacted>")
+            else:
+                out_toks.append(arg)
+                if arg not in modes:
+                    modes.append(arg)
+            i += 1
+            continue
+        if arg == "-x" or (arg.startswith("-x") and len(arg) > 2 and not arg.startswith("-x=")):
+            if arg == "-x":
+                out_toks.append("-x")
+                if i + 1 < n:
+                    out_toks.append("<str>")
+                    i += 2
+                    continue
+                i += 1
+                continue
+            out_toks.append("-x<str>")
+            i += 1
+            continue
+        body = arg[1:]
+        matched = match_flag(body)
+        if matched is None:
+            if looks_secret(arg):
+                out_toks.append("<redacted>")
+            elif is_option_name_token(arg):
+                out_toks.append(arg)
+            else:
+                out_toks.append("<flag>")
+            i += 1
+            continue
+        name, rest, kind = matched
+        rest_no_eq = drop_eq(rest)
+        if kind == KIND_NOARG:
+            emit = "-" + body if rest == "" else "<flag>"
+            if looks_secret(arg):
+                out_toks.append("<redacted>")
+            elif is_option_name_token(arg):
+                out_toks.append(arg)
+            else:
+                out_toks.append(emit)
+            i += 1
+            continue
+        if kind in (KIND_PREFIX, KIND_ANY, KIND_OPTPREFIX) or (
+            kind == KIND_HAS and rest_no_eq != ""
+        ):
+            ph = placeholder_for_value(name, rest_no_eq)
+            if kind == KIND_HAS:
+                out_toks.append("-" + name + ph)
+            elif kind == KIND_ANY:
+                out_toks.append("-" + name + "<str>")
+            else:
+                out_toks.append("-" + name + ph)
+            i += 1
+            continue
+        if kind in (KIND_HAS, KIND_SEP):
+            out_toks.append("-" + name)
+            if i + 1 >= n:
+                out_toks.append("<missing>")
+                i += 1
+                continue
+            out_toks.append(placeholder_for_value(name, expanded[i + 1]))
+            i += 2
+            continue
+        out_toks.append("<flag>")
+        i += 1
+    return out_toks, modes, leftover
+
+
+def error_code(exc: BaseException) -> str:
+    msg = str(exc)
+    if msg in ERROR_CODES:
+        return ERROR_CODES[msg]
+    return "other"
+
+
+def argv_shape_line(user: list[str], exc: BaseException | None = None) -> str:
+    """Deterministic redacted argv shape. Never contains raw values."""
+    rsp = 1 if argv_had_response_file(user) else 0
+    try:
+        expanded = expand_response(user)
+    except OptPOutStableError:
+        expanded = []
+        for a in user:
+            if a.startswith("@") and not a.startswith("@@"):
+                expanded.append("@<rsp>")
+            elif looks_secret(a):
+                expanded.append("<redacted>")
+            elif is_option_name_token(a) and a in mode_token_set():
+                expanded.append(a)
+            elif a.startswith("-") and is_option_name_token(a):
+                expanded.append(a)
+            else:
+                expanded.append("<file>")
+    tokens, modes, leftover = redact_expanded_argv(expanded)
+    if len(tokens) > MAX_SHAPE_TOKENS:
+        tokens = tokens[:MAX_SHAPE_TOKENS] + ["<truncated>"]
+    mode_s = ",".join(modes) if modes else "none"
+    err = error_code(exc) if exc is not None else "ok"
+    head = (
+        SHAPE_PREFIX
+        + " modes="
+        + mode_s
+        + " leftover="
+        + str(leftover)
+        + " rsp="
+        + str(rsp)
+        + " n="
+        + str(min(len(tokens), MAX_SHAPE_TOKENS))
+        + " err="
+        + err
+        + " :"
+    )
+    body = " ".join(tokens)
+    line = head + ((" " + body) if body else "")
+    if len(line.encode("ascii", "replace")) > MAX_SHAPE_BYTES:
+        raw = line.encode("ascii", "replace")[: MAX_SHAPE_BYTES - 12] + b" <truncated>"
+        line = raw.decode("ascii", "replace")
+    return line
+
+
 def main(argv: list[str] | None = None) -> int:
     import subprocess
 
     created: list[str] = []
     cwd = os.getcwd()
     out = ""
+    user: list[str] = []
+    parsed = False
     try:
         real_ghc, out, user = parse_helper_argv(
             list(sys.argv[1:] if argv is None else argv)
         )
+        parsed = True
         had = argv_had_response_file(user)
         ghc_args = ghc_argv_after_transform(
             user, out, cwd, had_response_file=had, created=created
@@ -1209,8 +1530,13 @@ def main(argv: list[str] | None = None) -> int:
             raise OptPOutStableError("original response file would be forwarded")
         proc = subprocess.run([real_ghc, *ghc_args], cwd=cwd)
         rc = proc.returncode
-    except OptPOutStableError:
+    except OptPOutStableError as exc:
         print("OptPOutStableError", file=sys.stderr)
+        if ARGV_SHAPE_ON_ERROR and parsed:
+            try:
+                print(argv_shape_line(user, exc), file=sys.stderr)
+            except Exception:
+                print(SHAPE_PREFIX + " err=shape-failed", file=sys.stderr)
         rc = 2
     finally:
         try:
