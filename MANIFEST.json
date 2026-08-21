@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 855,
+  "file_count": 860,
   "files": [
     {
       "path": ".envrc",
@@ -3780,6 +3780,31 @@
       "sha256": "ba49bedb3f58a92a975136a3461b5bbaa96bb14ee359ba4c01cfe3489b2f74c9"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-21T083200Z-0020-cabal-dummy-rsp-argv-review/README.md",
+      "bytes": 1403,
+      "sha256": "fefe37bf97c7cbc0f0d4144a3ec94112c265aa4eee725b3a6ef97aaf00da2ea8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T083200Z-0020-cabal-dummy-rsp-argv-review/SHA256SUMS",
+      "bytes": 328,
+      "sha256": "8c1bf7c0f8f519e670b77887537f947084f08294748517d0e02da7728c52fae2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T083200Z-0020-cabal-dummy-rsp-argv-review/coordinator-verify.json",
+      "bytes": 899,
+      "sha256": "12c8b38450bef913baf6d67647f2a798c0bd2c376398134b7f2d52bec2500666"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T083200Z-0020-cabal-dummy-rsp-argv-review/report.json",
+      "bytes": 27235,
+      "sha256": "8699f8c4860596173ecb8d863d44d1ac7d433086b0d5179d58af4ccbc65de179"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T083200Z-0020-cabal-dummy-rsp-argv-review/task.json",
+      "bytes": 4003,
+      "sha256": "15e05a7ae58fa74f15f1cd6c83e0b4d8f848d301d9ad4512c3bc1787c1bce85c"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -4161,8 +4186,8 @@
     },
     {
       "path": "tests/provenance/test_cabal_dummy_rsp_argv.py",
-      "bytes": 7086,
-      "sha256": "3574eb5200806df3485693ff81f2b4528869ce09ca63a33df6dd58fcbc303c64"
+      "bytes": 8222,
+      "sha256": "6a403b42868568d95c360a43ea6d43bfd278fadac5b8026f6ec6b9314dde3f19"
     },
     {
       "path": "tests/provenance/test_cabal_install_317_identity.py",

@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-cabal-dummy-rsp-argv-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "9b6c45a1c4a5459fff1e40c2f1eb662dec7a7806",
+  "branch": "agent/grok/0020-cabal-dummy-rsp-argv-review",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a02371-4270-7372-90a4-e0a737f3ba3e",
+  "objective": "Fresh isolated read-only adversarial review of Goal 0020 Cabal Dummy @rsp argv probes at 9b6c45a. Independently check Dummy.hi.iface.txt, compile argv JSON, rsp inventory, tests, and live-recipe catalogs. Do not complete Goal 0020, unblock Goal 0001, edit the live recipe, run native-ghc, execute check-ghc, write oracle/expected/0001, or allow E6/E7 live-recipe experiments.",
+  "required_reading": [
+    "schemas/subagent-report.schema.json",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "state/goal-state.json",
+    "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/README.md",
+    "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/proposal.md",
+    "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/conclusion.json",
+    "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/measurements.json",
+    "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/comparison.json",
+    "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/analysis.json",
+    "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/e5-search/rsp-inventory.json",
+    "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/ghc_argv_wrap.py",
+    "tests/provenance/test_cabal_dummy_rsp_argv.py",
+    "nix/native-ghc.nix",
+    "nix/cabal-e1-storedir-wrapper.py"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-21T083200Z-0020-cabal-dummy-rsp-argv-review/"
+  ],
+  "deny_paths": [
+    "nix/native-ghc.nix",
+    "nix/cabal-e1-storedir-wrapper.py",
+    "oracle/expected/0001",
+    "artifacts/native-ghc/manifest.json",
+    "state/goal-state.json"
+  ],
+  "immutable_interfaces": [
+    "nix/native-ghc.nix SHA-256 0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
+    "nix/cabal-e1-storedir-wrapper.py SHA-256 c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131",
+    "Goal 0020 AC6 checkbox empty",
+    "Goal 0001 blocked",
+    "INV-TEST-001/002/003"
+  ],
+  "non_goals": [
+    "Do not patch.",
+    "Do not complete Goal 0020.",
+    "Do not unblock Goal 0001.",
+    "Do not edit nix/native-ghc.nix or nix/cabal-e1-storedir-wrapper.py.",
+    "Do not run nix build / native-ghc / --rebuild.",
+    "Do not execute the check/forensic compiler.",
+    "Do not write oracle/expected/0001.",
+    "Do not push.",
+    "Do not post-process artifacts.",
+    "Do not spawn children.",
+    "E6/E7 remain forbidden live-recipe experiments."
+  ],
+  "acceptance_criteria": [
+    "report.json conforms to schemas/subagent-report.schema.json with additionalProperties false",
+    "Q1-Q5 labeled FACT/INFERENCE/DECISION from raw iface/argv, not only analysis booleans",
+    "e6_may_proceed=false e7_may_proceed=false goal_0020_may_complete=false encoded in summary/review_points/known_defects",
+    "Expected commits 0"
+  ],
+  "required_tests": [
+    "tests.provenance.test_cabal_dummy_rsp_argv (source review; not executed this isolation)",
+    "AC6-0qpldayc remains failed"
+  ],
+  "resource_budget": {
+    "wall_seconds": 3600,
+    "no_output_seconds": 300,
+    "max_processes": 1,
+    "max_log_bytes": 1048576,
+    "max_worktree_bytes": 10485760,
+    "max_model_tokens": 400000,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "HEAD is not 9b6c45a1c4a5459fff1e40c2f1eb662dec7a7806",
+    "Live recipe bytes differ from pinned SHA-256 catalogs",
+    "Attempt to execute check-ghc or nix-build",
+    "Resource hard-cap"
+  ],
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-21T083200Z-0020-cabal-dummy-rsp-argv-review/report.json"
+}

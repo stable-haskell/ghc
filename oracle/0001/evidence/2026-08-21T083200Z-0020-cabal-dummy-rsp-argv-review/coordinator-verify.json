@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "base_commit": "9b6c45a1c4a5459fff1e40c2f1eb662dec7a7806",
+  "review_run_id": "0020-cabal-dummy-rsp-argv-review",
+  "process_exec_hashlib": true,
+  "nix_native_ghc_sha256": "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
+  "wrapper_sha256": "c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131",
+  "report_sha256": "8699f8c4860596173ecb8d863d44d1ac7d433086b0d5179d58af4ccbc65de179",
+  "readme_sha256": "fefe37bf97c7cbc0f0d4144a3ec94112c265aa4eee725b3a6ef97aaf00da2ea8",
+  "task_sha256": "15e05a7ae58fa74f15f1cd6c83e0b4d8f848d301d9ad4512c3bc1787c1bce85c",
+  "e6_may_proceed": false,
+  "e7_may_proceed": false,
+  "goal_0020_may_complete": false,
+  "goal_0001_may_unblock": false,
+  "live_recipe_edited": false,
+  "A_vs_B_flags_equal": true,
+  "negative_outputdir_changes_flags": true
+}

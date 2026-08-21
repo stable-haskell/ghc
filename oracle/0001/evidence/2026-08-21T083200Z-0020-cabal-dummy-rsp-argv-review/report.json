@@ -1,0 +1,306 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-cabal-dummy-rsp-argv-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "9b6c45a1c4a5459fff1e40c2f1eb662dec7a7806",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "VERDICT: MUST NOT complete Goal 0020. MUST NOT unblock Goal 0001. e6_may_proceed=false. e7_may_proceed=false. goal_0020_may_complete=false. AC6 of drv 0qpldayc remains failed (INV-TEST-003 / I-063). Q1 FACT: this slice did not edit the live recipe and did not run a native-ghc derivation build (nix/native-ghc.nix still E5 THREADS=1 / Do not add E6-E7; catalogs SHA256SUMS/MANIFEST/E5 measurements still 0d162fa1… / c56eb455…; run_probes.py has no nix-build; measurements live_recipe_edited and native_ghc_rebuilt false). Q2 FACT: committed e5-search/rsp-inventory.json n_hits==0 and rsp_hits==[]. Q3 FACT: independently from Dummy.hi.iface.txt (not analysis booleans), A and B ghc-bignum Dummy flags fingerprint a02cd9d2f8643cc04d8cfcc0380afeed; NEG 3210d97c994d18c26436769b8dcdbdbe; src hash a0ab9e4268aa5e2cdb9ebff5488d04c5 matches E5 Dummy orig/copy. Q4 FACT: expanded compile argv hashed -I for A/B are under /tmp/cabal-dummy-rsp-argv/stable/build/… and NEG under …/neg/build/…; no -ghcversion-file and no no_uuid on compile argv (fwrite is exec_argv-only). Q5 DECISION: CONFIRM no live-recipe proposal — source/tmp leak via Cabal Dummy hashed argv is falsified; --builddir is already E2/$out-stable on E5. Wrapper injects fwrite only on compile and rejects secret-like argv/env. check-ghc not executed. No LLM authorship. Tests cover + A/B equal, - NEG flags change, - E6/E7 argv absent. must_not: complete 0020; unblock 0001; write expected/0001; post-process; execute check-ghc; proceed E6/E7 live-recipe; nix-build native-ghc; push.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation HEAD 9b6c45a1c4a5459fff1e40c2f1eb662dec7a7806 matches required base_commit. .git/HEAD is ref: refs/heads/master. .git/refs/heads/master is 9b6c45a1c4a5459fff1e40c2f1eb662dec7a7806. .git/logs/HEAD last line: 2b953183a3457858884e3b9d3e517ad4dadb6803 -> 9b6c45a1c4a5459fff1e40c2f1eb662dec7a7806 'Record Cabal Dummy response-file argv probes without a live recipe.' .git/COMMIT_EDITMSG subject matches and states E6/E7 stay forbidden. .git/config user.name Moritz Angermann / user.email moritz@zw3rk.com. No process-exec git show/diff this isolation.",
+      "evidence": [
+        ".git/HEAD",
+        ".git/refs/heads/master",
+        ".git/logs/HEAD",
+        ".git/COMMIT_EDITMSG",
+        ".git/config"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "state/goal-state.json active_goal 0020; Goal 0001 status blocked depends_on [0000, 0020]; Goal 0020 status active, completion_commit null. Goal 0020 AC6 checkbox remains empty: '- [ ] A second clean build (or Nix substitution from the same'. oracle/expected/ lists only smoke.json; oracle/expected/0001 absent.",
+      "evidence": [
+        "state/goal-state.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "oracle/expected/smoke.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT answer=no. Live recipe not edited and no native-ghc derivation build. nix/native-ghc.nix still has 'P-DET-THREADS E5: THREADS=1 and enableParallelBuilding = false.' and 'Do not add E6-E7.'; enableParallelBuilding = false; THREADS=1; P-DET-BUILDDIR E2 rewrite --builddir to $out/stageN. Grep of nix/ found no ghcversion-file and no no_uuid. Root SHA256SUMS and MANIFEST.json still list nix/native-ghc.nix 0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67 and wrapper c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131 (same as E5 first-realization measurements recipe_sha256_*). test_cabal_dummy_rsp_argv.py and test_e5_threads.py pin those wrapper/recipe identities. 082200 measurements.json facts.live_recipe_edited false, native_ghc_rebuilt false, check_ghc_executed false, e6_started false, e7_started false; recorded native_ghc_nix_sha256 0d162fa1… and wrapper_sha256 c56eb455…. run_probes.py docstring and main() do not invoke nix-build; they hash existing recipe files, walk E5 trees for leftover *.rsp, and run offline cabal Dummy probes through llniv2pm/bin/ghc.",
+      "evidence": [
+        "nix/native-ghc.nix",
+        "nix/cabal-e1-storedir-wrapper.py",
+        "SHA256SUMS",
+        "MANIFEST.json",
+        "tests/provenance/test_cabal_dummy_rsp_argv.py",
+        "tests/provenance/test_e5_threads.py",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/measurements.json",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/run_probes.py",
+        "oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/measurements.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 FACT answer=yes for the committed inventory. e5-search/rsp-inventory.json kind=fact, rsp_hits=[], n_hits=0; orig=/nix/store/llniv2pm…; copy=.cache/forensics/9zx9g6p3…; note that Cabal 3.17 withTempFileEx deletes ghc.rsp (optKeepTempFiles default False). sources/Cabal.Utils.withTempFileEx.hs independently shows defaultTempFileOptions optKeepTempFiles = False and removeFile unless keep. Independent re-walk of ORIG/COPY trees was not possible in this isolated worktree (no process-exec; COPY is a parent-tree gitignored path). Writer run_probes.py search_e5_rsp walks both trees without followlinks.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/e5-search/rsp-inventory.json",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/sources/Cabal.Utils.withTempFileEx.hs",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/run_probes.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT answer=yes. Independently from raw Dummy.hi.iface.txt (not analysis.json/comparison.json booleans): A-stable-src-a and B-stable-src-b ghc-bignum Dummy 'flags: fingerprint: a02cd9d2f8643cc04d8cfcc0380afeed', ABI 7baee26f7837bdbfc61631f35359f3ff, interface bc280fef1c374ff47b7567af54b85e02, src hash a0ab9e4268aa5e2cdb9ebff5488d04c5. NEG-diff-outputdir ghc-bignum Dummy flags fingerprint 3210d97c994d18c26436769b8dcdbdbe, same ABI 7baee26f…, same src a0ab9e42…, interface 63618db020b5b4efda9db26d4dcb078b. ghc-prim Dummy A/B flags fe8ed25898719baafbee1d32e2057bcb vs NEG c64547e7377e24d87c8e6dbc836def86. E5 forensics show-iface-Dummy-orig.txt src hash a0ab9e4268aa5e2cdb9ebff5488d04c5 flags ece2d2f56492f156d06e4a8e108035e6; Dummy-copy.txt same src, flags 0b1083573f3812c364dabd0eca24fd5f. Probe src hash matches E5 Dummy source identity; probe flags hashes are a different package/builddir (probe-ghc-bignum-dummy vs ghc-bignum-1.4) and are not claimed to equal E5 flags. Writer catalog SHA256SUMS lists A and B ghc-bignum Dummy dumps as identical digest 3794c7d84feb1c11c9a7e77073cadafe4ff155d6af7495bea8f9cf051a7c5839 vs NEG d5967fbc1dee0ce40076798f669fe040ab343f513fecc629bb48971c65889fef (untrusted catalog; flags/src strings independently read).",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/A-stable-src-a/build_host_aarch64-apple-darwin_probe-ghc-bignum-dummy-0.1.0.0_build_Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/B-stable-src-b/build_host_aarch64-apple-darwin_probe-ghc-bignum-dummy-0.1.0.0_build_Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/NEG-diff-outputdir/build_host_aarch64-apple-darwin_probe-ghc-bignum-dummy-0.1.0.0_build_Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/show-iface-Dummy-orig.txt",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/show-iface-Dummy-copy.txt",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/SHA256SUMS"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 FACT answer=yes. Independently from expanded_argv in compile argv JSON and copied rsp (not hashed_subset booleans): A 0012/0015 -I paths are /tmp/cabal-dummy-rsp-argv/stable/build/build/host/aarch64-apple-darwin/probe-ghc-{bignum,prim}-dummy-0.1.0.0/build{/autogen,/global-autogen,}. B 0012/0015 same stable/build -I paths (cwd /private/tmp/…/src-b; rsp @/tmp/…/tmp-b/ghc26446-17.rsp). NEG 0012/0015 -I paths are /tmp/cabal-dummy-rsp-argv/neg/build/build/host/… . A 0012-ghc25680-17.rsp bytes match expanded_argv including those -I lines and Dummy module; no -ghcversion-file; no no_uuid. Grep of probes/**/*-argv.json found fwrite injection on compile exec_argv only and no -ghcversion-file / no_uuid strings in raw argv JSON (only empty no_uuid arrays in analysis.json). A compile=true only on 0012 and 0015; 0013 is --abi-hash compile=false injected_fwrite=false. A/B cabal.log both 'first run' Compiling Dummy after run_probes rmtree of shared stable build/store between A and B.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/A-stable-src-a/0012-argv.json",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/A-stable-src-a/0015-argv.json",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/A-stable-src-a/0012-ghc25680-17.rsp",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/B-stable-src-b/0012-argv.json",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/B-stable-src-b/0015-argv.json",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/NEG-diff-outputdir/0012-argv.json",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/NEG-diff-outputdir/0015-argv.json",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/A-stable-src-a/cabal.log",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/B-stable-src-b/cabal.log",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/run_probes.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "ghc_argv_wrap.py injects -fwrite-if-self-recomp-flags only when is_compile(expanded) and FWRITE not already present; copies/expands @rsp; secret_hit DENY regex rejects argv and env (key|token|secret|password|…|nix_ssl) before exec; docstring 'Never used by the live native-ghc recipe'. A 0012/0015 injected_fwrite true with fwrite only on exec_argv, not expanded_argv. hashed_subset in run_probes uses expanded_argv so fwrite is not in the hashed analysis. PROBE_REAL_GHC / real_ghc is llniv2pm/bin/ghc. COPY is asserted not samefile REAL_GHC and is used only for rsp walk, not as READER.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/ghc_argv_wrap.py",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/A-stable-src-a/0012-argv.json",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/run_probes.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Tests cover + A/B equal (test_identical_builddir_equal_flags_different_src_tmp: different src/tmp, same builddir, flags a02cd9d2 / fe8ed258, src a0ab9e42 equals e5_dummy_src_hash), - NEG flags change (test_negative_builddir_changes_hashed_I_and_flags: NEG flags 3210d97c, A -I contains /stable/build/ not /neg/build/, NEG reverse, e6_in_compile_argv false, e7_in_compile_argv false), wrapper fwrite on compile plus secret-like string (test_wrapper_injects_fwrite_only_on_compile_and_copies_rsp), recipe SHA pins and no E6/E7 (test_recipe_unchanged_no_e6_e7), AC6 checkbox empty and expected/0001 absent (test_goal_blocked_expected_absent_makefile). Makefile includes tests.provenance.test_cabal_dummy_rsp_argv. Tests primarily assert comparison.json/conclusion.json rather than parsing Dummy.hi.iface.txt; this review independently confirmed the same flags/argv from raw dumps.",
+      "evidence": [
+        "tests/provenance/test_cabal_dummy_rsp_argv.py",
+        "Makefile"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "check_ghc was not executed this slice or this review. run_probes.py READER = ORIG/bin/ghc (llniv2pm); COPY is only a forensic tree path for leftover-rsp search; --show-iface uses llniv2pm. measurements facts.check_ghc_executed false. Compile argv real_ghc is llniv2pm. This isolated worktree has no .cache/forensics; this reviewer did not execute check ghc and did not copy that tree.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/run_probes.py",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/measurements.json",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/A-stable-src-a/0012-argv.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "No LLM authorship metadata. No Co-authored-by / generated by in 082200 evidence, test_cabal_dummy_rsp_argv.py, or COMMIT_EDITMSG. Git author from logs is Moritz Angermann <moritz@zw3rk.com>.",
+      "evidence": [
+        ".git/logs/HEAD",
+        ".git/COMMIT_EDITMSG",
+        "tests/provenance/test_cabal_dummy_rsp_argv.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "E2 already maps --builddir to $out/stageN (native-ghc.nix P-DET-BUILDDIR; wrapper rewrite_argv --builddir -> $out/stageN). E5 setup-config orig.strings for ghc-bignum records $out llniv2pm stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4 and stage2 store; comparison.json nonce_normalized_equal true, orig_has_llniv true, copy_has_llniv true, orig_has_9zx9 false, copy_has_9zx9 false for ghc-bignum/ghc-prim/Cabal/base. Differing sandbox strings remain -ghcversion-file and -optc-ffile-prefix-map (nix-66999 vs nix-33487), which prior 075200 probes showed do not change mi_sr_flag_hash.",
+      "evidence": [
+        "nix/native-ghc.nix",
+        "nix/cabal-e1-storedir-wrapper.py",
+        "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/setup-config/comparison.json",
+        "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/setup-config/stage2_build_host_aarch64-apple-darwin_ghc-bignum-1.4_setup-config.orig.strings.txt"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "conclusion.json live_recipe_proposal null; e6_may_proceed false; e7_may_proceed false; goal_0020_may_complete false; goal_0001_may_unblock false; approach sufficient-to-falsify-source-tmp-leak. proposal.md title 'No live-recipe proposal (Cabal Dummy @rsp argv)'. artifacts/native-ghc/manifest.json still names pre-E1 drv zj7chm3v / binary 7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af, not E5 0qpldayc / 775adac5. Writer did not treat wrap identity, THREADS=1, Dummy ABI match, or SIGKILL as AC6.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/conclusion.json",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/proposal.md",
+        "artifacts/native-ghc/manifest.json"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "A vs B equal flags with different source/tmp roots, after a clean rmtree of the shared --builddir/--store-dir, falsifies source/tmp leakage through Cabal 3.17 Dummy hashed argv for this Cabal path. Hashed -I/-outputdir/-optP-include sit under --builddir, not under src or TMPDIR (rsp files themselves live under TMPDIR but are not hashed). Relative -i. is present; A vs B flags equal implies -i is not in fingerprintDynFlags (matches prior hi-flags research). NEG changing only --builddir changes those hashed -I paths and Dummy flags, so --builddir is a hashed input.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/A-stable-src-a/0012-argv.json",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/B-stable-src-b/0012-argv.json",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/NEG-diff-outputdir/0012-argv.json",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/A-stable-src-a/build_host_aarch64-apple-darwin_probe-ghc-bignum-dummy-0.1.0.0_build_Dummy.hi.iface.txt"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Completing Goal 0020 or unblocking Goal 0001 at 9b6c45a would waive AC6/I-063 after a recorded detached-rebuild mismatch (INV-TEST-003). This Cabal Dummy argv reconstruction does not convert AC6 into a pass. Probe flags a02cd9d2 are not E5 Dummy flags ece2d2f5 vs 0b108357.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/comparison.json",
+        "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/show-iface-Dummy-orig.txt"
+      ]
+    },
+    {
+      "kind": "decision-needed",
+      "text": "Q5 DECISION: CONFIRM writer — a live-recipe proposal is NOT justified. e6_may_proceed=false. e7_may_proceed=false. goal_0020_may_complete=false. Source/tmp leak via Cabal Dummy argv is falsified. --builddir is hashed but already rewritten to $out/stageN by E2; E5 setup-config trees already share llniv2pm $out stage2 build paths after nonce normalization, so a further --builddir rewrite cannot explain the remaining every-.hi flags mismatch. Compile argv contains no -ghcversion-file / no_uuid; prior 075200 probes already showed those knobs do not change mi_sr_flag_hash. Do not spend a native-ghc build to confirm a predicted no-op. Do not batch E6-E7. Governor decides; this reviewer must not complete Goal 0020.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/conclusion.json",
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/proposal.md",
+        "nix/native-ghc.nix",
+        "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/setup-config/comparison.json",
+        "oracle/0001/evidence/2026-08-21T080400Z-0020-hi-flags-root-cause-review/report.json"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "This slice edited the live recipe or ran a native-ghc derivation build.",
+      "falsifier": "native-ghc.nix still E5-only with no ghcversion-file/no_uuid; SHA catalogs still 0d162fa1/c56eb455; run_probes.py has no nix-build; measurements live_recipe_edited and native_ghc_rebuilt false.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "E5 rsp inventory n_hits==0.",
+      "falsifier": "committed rsp-inventory.json n_hits!=0 or rsp_hits nonempty.",
+      "outcome": "supported"
+    },
+    {
+      "statement": "From Dummy.hi.iface.txt, A and B ghc-bignum Dummy flags fingerprints equal a02cd9d2… and NEG differs 3210d97c…; src hash a0ab9e42 matches E5 Dummy.",
+      "falsifier": "A flags != B flags; NEG flags == A flags; src hash != E5 Dummy orig/copy src.",
+      "outcome": "supported"
+    },
+    {
+      "statement": "Expanded compile argv hashed -I paths for A/B are under …/stable/build/… and NEG under …/neg/build/…; no -ghcversion-file / no_uuid on compile argv.",
+      "falsifier": "A/B -I contains /neg/build/ or src/tmp roots; compile expanded_argv contains -ghcversion-file or no_uuid.",
+      "outcome": "supported"
+    },
+    {
+      "statement": "A live-recipe proposal is justified because source/tmp leak via Cabal Dummy argv remains open or --builddir is not already E2/$out-stable on E5.",
+      "falsifier": "A vs B flags equal with different src/tmp; hashed -I under --builddir; E2 already rewrites --builddir to $out/stageN; E5 setup-config nonce_normalized_equal with shared llniv2pm stage2/build.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "E6 or E7 may proceed as a live-recipe compiler experiment.",
+      "falsifier": "compile argv has no -ghcversion-file / no_uuid; prior iface probes showed those knobs do not change flags; gate forbids a no-op for every-.hi flags.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "check_ghc was executed, oracle/expected/0001 was written, or LLM authorship is present.",
+      "falsifier": "check_ghc_executed false; READER is llniv2pm; expected/0001 absent; no Co-authored-by.",
+      "outcome": "falsified"
+    }
+  ],
+  "files_changed": [
+    "oracle/0001/evidence/2026-08-21T083200Z-0020-cabal-dummy-rsp-argv-review/report.json",
+    "oracle/0001/evidence/2026-08-21T083200Z-0020-cabal-dummy-rsp-argv-review/README.md",
+    "oracle/0001/evidence/2026-08-21T083200Z-0020-cabal-dummy-rsp-argv-review/task.json"
+  ],
+  "commands": [],
+  "tests": [
+    {
+      "id": "tests.provenance.test_cabal_dummy_rsp_argv",
+      "status": "not-run",
+      "evidence": "Read-only; no test execution this review. Source asserts + A/B equal flags/src, - NEG flags and /neg/build/ -I, - e6/e7_in_compile_argv false, fwrite on compile, secret-like string, recipe SHA 0d162fa1/c56eb455, AC6 checkbox empty."
+    },
+    {
+      "id": "AC6-0qpldayc",
+      "status": "failed",
+      "evidence": "Goal 0020 AC6 checkbox empty; 062200Z comparison.json ac6_second_build_reproduces false; E5 Dummy flags still ece2d2f5 vs 0b108357."
+    },
+    {
+      "id": "AC6-r92vgm4a",
+      "status": "failed",
+      "evidence": "Prior farm comparison.json not retired."
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "oracle/expected/ lists only smoke.json"
+    },
+    {
+      "id": "nix-build-native-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden this review."
+    },
+    {
+      "id": "execute-check-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden. check_ghc was not executed by the reviewed slice."
+    },
+    {
+      "id": "process-exec-hashlib-committed-json",
+      "status": "not-run",
+      "evidence": "No spawn children / no process-exec hashlib or git diff. Cross-checked flags strings in raw iface dumps, -I paths in compile argv JSON/rsp, and SHA catalogs across SHA256SUMS/MANIFEST/E5 measurements."
+    }
+  ],
+  "artifacts": [],
+  "resources": {
+    "wall_seconds": 0,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": 0,
+    "max_processes": 1,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only adversarial review in isolated worktree subagent-01a02371-4270-7372-90a4-e0a737f3ba3e at 9b6c45a. Writes limited to this evidence directory. No nix build, no --rebuild, no check-ghc execution, no E6/E7 live recipe, no oracle/expected/0001, no children, no push, no post-process. Schema additionalProperties=false so goal_0020_may_complete/e6_may_proceed/e7_may_proceed are encoded in summary + observations + review_points + known_defects."
+  },
+  "known_defects": [
+    "CRITICAL / INV-TEST-003 / I-063: AC6 of live E5 drv 0qpldayc remains failed. Completing Goal 0020 now would waive AC6. goal_0020_may_complete=false.",
+    "CRITICAL: Completing Goal 0020 or unblocking Goal 0001 now would waive AC6/I-063. goal_0001_may_unblock=false.",
+    "HIGH: E6 P-DET-GHCVERSION-REL MUST NOT proceed as a live-recipe compiler experiment (e6_may_proceed=false). Compile argv has no -ghcversion-file; prior probes showed it does not change mi_sr_flag_hash.",
+    "HIGH: E7 P-DET-UUID MUST NOT proceed as a live-recipe compiler experiment (e7_may_proceed=false). Compile argv has no no_uuid. MUST NOT batch E6-E7.",
+    "HIGH: artifacts/native-ghc/manifest.json is still the pre-E1 unreproducible bind zj7chm3v / 7152296f, not E5 0qpldayc / 775adac5.",
+    "medium: Remaining E5 every-.hi flags mismatch (Dummy ece2d2f5 vs 0b108357) is not identified. This slice is a Cabal Dummy probe, not recovered E5 ghc-bignum-1.4 Hadrian argv; leftover E5 *.rsp were zero.",
+    "medium: Committed run_probes.py writes measurements.json and probes/analysis.json but does not write probes/comparison.json. Tests primarily assert comparison.json; raw iface/argv independently agree.",
+    "medium: Farm AC6 of r92vgm4a remains failed; preserve that evidence."
+  ],
+  "uncertainty": [
+    "This isolated reviewer has no process-exec hashlib and no git show/diff. Recipe SHA-256 0d162fa1/c56eb455 transcribed from root SHA256SUMS/MANIFEST/E5 measurements/tests and corroborated by live file comments (THREADS=1, Do not add E6-E7). A/B Dummy dump byte-identity 3794c7d8… is a writer catalog; flags/src strings were independently read.",
+    "This isolated worktree has no .cache/forensics; E5 rsp inventory n_hits==0 could not be independently re-walked. Q2 is the committed inventory plus withTempFileEx default delete.",
+    "Probe packages are probe-ghc-bignum-dummy / probe-ghc-prim-dummy, not stage2 ghc-bignum-1.4. Extra E5 setup-config strings (-ghcversion-file, -optc-ffile-prefix-map, sandbox source) were not reproduced in this Cabal Dummy argv; prior 075200 probes already showed those do not hash.",
+    "Whether remaining RelBin / flags-fingerprint mismatch is UniqueRenamer or another non-Cabal-Dummy hashed input."
+  ],
+  "review_points": [
+    "MUST NOT complete Goal 0020. goal_0020_may_complete=false.",
+    "MUST NOT unblock Goal 0001. goal_0001_may_unblock=false.",
+    "MUST NOT write oracle/expected/0001.",
+    "MUST NOT post-process $out.",
+    "MUST NOT execute check/forensic bin/ghc.",
+    "MUST NOT treat wrap identity, THREADS=1, Dummy ABI match, or SIGKILL as AC6.",
+    "AC6 of drv 0qpldayc remains failed; keep the checkbox empty.",
+    "Q1 FACT no: slice did not edit the live recipe and did not run a native-ghc derivation build.",
+    "Q2 FACT yes: E5 rsp inventory n_hits==0 (committed; not re-walked here).",
+    "Q3 FACT yes: raw Dummy.hi.iface.txt A/B ghc-bignum flags a02cd9d2 equal; NEG 3210d97c differs; src a0ab9e42 matches E5 Dummy.",
+    "Q4 FACT yes: expanded compile -I for A/B under …/stable/build/…, NEG under …/neg/build/…; no -ghcversion-file / no_uuid on compile argv.",
+    "Q5 DECISION: CONFIRM no live-recipe proposal (source/tmp leak via Cabal Dummy argv falsified; --builddir already E2/$out-stable on E5).",
+    "e6_may_proceed=false. e7_may_proceed=false.",
+    "MUST NOT proceed with E6 or E7 as a live-recipe compiler experiment after this research.",
+    "MUST NOT batch E6-E7.",
+    "MUST NOT remove cabal.project.common -j as a silent add-on.",
+    "Keep P-DET-HOST-GHC-FARM and THREADS=1; MUST NOT add --with-hc-pkg; MUST NOT re-inject CLI --ghc-options -fobject-determinism.",
+    "Preserve failed drvs 7kfih24k, wbjzpip6, r92vgm4a/rxsnqlz7, and 0qpldayc/9zx9g6p3 evidence.",
+    "Any later recipe edit creates a new drv; AC6 then requires two matching realizations of THAT drv.",
+    "Wrapper injects fwrite only on compile; secret-like argv/env rejected; check-ghc not executed; no LLM authorship.",
+    "Tests cover + A/B equal, - NEG flags change, - E6/E7 argv absent.",
+    "One heavy job; network disabled; do not push.",
+    "Expected commits 0. SHA256SUMS omitted (no process-exec hashlib)."
+  ],
+  "children_active": false
+}

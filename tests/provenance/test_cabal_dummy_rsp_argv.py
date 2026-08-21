@@ -140,6 +140,28 @@ class CabalDummyRspArgvTests(unittest.TestCase):
         makefile = MAKEFILE.read_text(encoding="utf-8")
         self.assertIn("tests.provenance.test_cabal_dummy_rsp_argv", makefile)
 
+    def test_isolated_review_must_not_complete_or_start_e6_e7(self) -> None:
+        review = (
+            ROOT
+            / "oracle/0001/evidence/2026-08-21T083200Z-0020-cabal-dummy-rsp-argv-review"
+        )
+        readme = (review / "README.md").read_text(encoding="utf-8")
+        self.assertIn("MUST NOT complete Goal 0020", readme)
+        report = json.loads((review / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["run_id"], "0020-cabal-dummy-rsp-argv-review")
+        self.assertEqual(
+            report["base_commit"],
+            "9b6c45a1c4a5459fff1e40c2f1eb662dec7a7806",
+        )
+        self.assertIsNone(report["final_commit"])
+        self.assertIn("e6_may_proceed=false", report["summary"])
+        self.assertIn("e7_may_proceed=false", report["summary"])
+        verify = json.loads((review / "coordinator-verify.json").read_text(encoding="utf-8"))
+        self.assertFalse(verify["e6_may_proceed"])
+        self.assertFalse(verify["goal_0020_may_complete"])
+        self.assertTrue(verify["A_vs_B_flags_equal"])
+        self.assertTrue(verify["negative_outputdir_changes_flags"])
+
 
 if __name__ == "__main__":
     unittest.main()
