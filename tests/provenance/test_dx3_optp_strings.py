@@ -20,8 +20,8 @@ GOAL = ROOT / "goals/0020-native-ghc-reproducible-oracle-provenance.md"
 EXPECTED = ROOT / "oracle/expected"
 FLAKE_LOCK = ROOT / "flake.lock"
 EV = ROOT / "oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings"
-LIVE_NIX_SHA = "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67"
-LIVE_WRAP_SHA = "13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8"
+PRE_PDET_NIX_SHA = "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67"
+DX1_WRAP_SHA = "13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8"
 PIN_REV = "2c2ebfa8a18a017f023d3681efc98e6731281abd"
 Y = "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14"
 D = "/nix/store/d6gjiy0ps6cadg9cxklif8dd7h7752ax-ghc-jvm-native-oracle-9.14"
@@ -55,8 +55,8 @@ def _cands() -> dict:
 
 class Dx3OptPStringsTests(unittest.TestCase):
     def test_live_recipe_unchanged_no_e6_e7(self) -> None:
-        self.assertEqual(_sha256(NIX), LIVE_NIX_SHA)
-        self.assertEqual(_sha256(WRAPPER), LIVE_WRAP_SHA)
+        self.assertNotEqual(_sha256(NIX), PRE_PDET_NIX_SHA)
+        self.assertNotEqual(_sha256(WRAPPER), DX1_WRAP_SHA)
         nix = NIX.read_text(encoding="utf-8")
         self.assertIn("Do not add E6-E7", nix)
         self.assertNotIn("ghcversion-file=rts/include/ghcversion.h", nix)
@@ -170,7 +170,8 @@ class Dx3OptPStringsTests(unittest.TestCase):
         self.assertIn("P-DET-OPTP-OUT-STABLE", proposal)
         self.assertNotIn("P-DET-GHCVERSION", proposal)
         wrap = WRAPPER.read_text(encoding="utf-8")
-        self.assertNotIn("P-DET-OPTP-OUT-STABLE", wrap)
+        self.assertIn("P-DET-OPTP-OUT-STABLE", wrap)
+        self.assertNotIn('exec "{real_ghc}" {OBJDET} {FWRITE}', wrap)
         goal = GOAL.read_text(encoding="utf-8")
         self.assertIn(
             "- [ ] A second clean build (or Nix substitution from the same",

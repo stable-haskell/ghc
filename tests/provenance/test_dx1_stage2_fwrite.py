@@ -27,11 +27,11 @@ FLAKE_LOCK = ROOT / "flake.lock"
 EV = ROOT / "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite"
 RUN = ROOT / "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run"
 PROPOSED = EV / "proposed_wrapper_script.py"
-LIVE_NIX_SHA = "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67"
+PRE_PDET_NIX_SHA = "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67"
 PRE_DX1_WRAP_SHA = (
     "c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131"
 )
-LIVE_WRAP_SHA = "13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8"
+DX1_WRAP_SHA = "13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8"
 PIN_REV = "2c2ebfa8a18a017f023d3681efc98e6731281abd"
 FWRITE = "-fwrite-if-self-recomp-flags"
 OBJDET = "-fobject-determinism"
@@ -81,10 +81,10 @@ class Dx1Stage2FwriteTests(unittest.TestCase):
         self.assertEqual(hyp["timeout_hard_cap_seconds"], 14400)
         self.assertEqual(hyp["no_output_hard_cap_seconds"], 1200)
 
-    def test_live_recipe_e5_wrap_only_fwrite(self) -> None:
-        self.assertEqual(_sha256(NIX), LIVE_NIX_SHA)
+    def test_live_recipe_e5_keeps_threads_fwrite_separated_after_pdet(self) -> None:
+        self.assertNotEqual(_sha256(NIX), PRE_PDET_NIX_SHA)
         self.assertNotEqual(_sha256(WRAPPER), PRE_DX1_WRAP_SHA)
-        self.assertEqual(_sha256(WRAPPER), LIVE_WRAP_SHA)
+        self.assertNotEqual(_sha256(WRAPPER), DX1_WRAP_SHA)
         nix = NIX.read_text(encoding="utf-8")
         wrap = WRAPPER.read_text(encoding="utf-8")
         self.assertIn("P-DET-THREADS E5", nix)
@@ -92,7 +92,8 @@ class Dx1Stage2FwriteTests(unittest.TestCase):
         self.assertIn("THREADS=1", nix)
         self.assertIn("enableParallelBuilding = false;", nix)
         self.assertNotIn("fwrite-if-self-recomp-flags", nix)
-        self.assertIn("fwrite-if-self-recomp-flags", wrap)
+        self.assertNotIn('exec "{real_ghc}" {OBJDET} {FWRITE}', wrap)
+        self.assertIn("P-DET-OPTP-OUT-STABLE", wrap)
         self.assertIn("Do not add E6-E7 knobs", wrap)
         self.assertNotIn("ghcversion-file=rts/include/ghcversion.h", nix)
         self.assertNotIn("no_uuid", nix)
@@ -208,12 +209,19 @@ class Dx1Stage2FwriteTests(unittest.TestCase):
         self.assertIn("{OBJDET} {FWRITE}", wiring)
         self.assertNotIn("--ghc-options", wiring)
 
-    def test_contract_live_wrapper_script_prepends_fwrite(self) -> None:
-        """Failing-first: live wrap must prepend fwrite after review wiring."""
+    def test_contract_live_wrapper_script_has_no_fwrite(self) -> None:
+        """DX1 fwrite is separated; P-DET wrap execs the optP helper."""
         live = load_mod(WRAPPER, "dx1_live_wrap_contract")
-        script = live.wrapper_script(STAGE1_GHC14)
-        self.assertIn(FWRITE, script)
-        self.assertLess(script.find(OBJDET), script.find(FWRITE))
+        script = live.wrapper_script(
+            STAGE1_GHC14,
+            "/out/e4-host-ghc/bin/optp_out_stable.py",
+            OUT,
+            "/usr/bin/python3",
+        )
+        self.assertNotIn(FWRITE, script)
+        self.assertIn("optp_out_stable.py", script)
+        self.assertIn("--real-ghc", script)
+        self.assertNotIn("--ghc-options", script)
 
     def test_supervise_refuses_without_authorized(self) -> None:
         first_src = (EV / "supervise_nix_build.py").read_text(encoding="utf-8")

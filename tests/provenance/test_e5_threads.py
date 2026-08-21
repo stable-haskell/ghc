@@ -118,13 +118,17 @@ class E5ThreadsTests(unittest.TestCase):
         self.assertNotIn("SOURCE_DATE_EPOCH", nix)
         self.assertNotIn("debug-prefix-map", nix)
         self.assertNotIn("debug-prefix-map", wrap)
-        self.assertEqual(
+        self.assertNotEqual(
             hashlib.sha256(WRAPPER.read_bytes()).hexdigest(), DX1_WRAP_SHA
         )
         self.assertNotEqual(
             hashlib.sha256(WRAPPER.read_bytes()).hexdigest(), PRE_E5_WRAP_SHA
         )
-        self.assertIn("-fwrite-if-self-recomp-flags", WRAPPER.read_text(encoding="utf-8"))
+        self.assertNotIn(
+            'exec "{real_ghc}" {OBJDET} {FWRITE}',
+            WRAPPER.read_text(encoding="utf-8"),
+        )
+        self.assertIn("P-DET-OPTP-OUT-STABLE", WRAPPER.read_text(encoding="utf-8"))
 
     def test_does_not_remove_cabal_project_common_j(self) -> None:
         common = COMMON_J.read_text(encoding="utf-8")

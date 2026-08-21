@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""P-DET-OPTP-OUT-STABLE proposed argv/@rsp tests. Live wrap not wired.
+"""P-DET-OPTP-OUT-STABLE argv/@rsp tests. Live wrap wired (review e318414 MAY).
 
 Failing-first unit, negative, and boundary coverage of GHC 2c2ebfa8
 response-file unescape/expand and $out -optP shadow copies.
@@ -27,8 +27,9 @@ EXPECTED = ROOT / "oracle/expected"
 FLAKE_LOCK = ROOT / "flake.lock"
 EV = ROOT / "oracle/0001/evidence/2026-08-21T163000Z-0020-p-det-optp-out-stable"
 PROPOSED = EV / "proposed_optp_out_stable.py"
-LIVE_NIX_SHA = "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67"
-LIVE_WRAP_SHA = "13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8"
+PRE_PDET_NIX_SHA = "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67"
+DX1_WRAP_SHA = "13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8"
+HELPER = ROOT / "nix/optp_out_stable.py"
 PIN_REV = "2c2ebfa8a18a017f023d3681efc98e6731281abd"
 FWRITE = "-fwrite-if-self-recomp-flags"
 OBJDET = "-fobject-determinism"
@@ -48,28 +49,43 @@ def load_mod():
     return mod
 
 
-class LiveRecipeNotWiredTests(unittest.TestCase):
-    def test_live_wrap_unchanged_fwrite_separated(self) -> None:
-        self.assertEqual(_sha256(NIX), LIVE_NIX_SHA)
-        self.assertEqual(_sha256(WRAPPER), LIVE_WRAP_SHA)
+class LiveRecipeWiredTests(unittest.TestCase):
+    def test_live_wrap_execs_helper_no_fwrite(self) -> None:
+        self.assertNotEqual(_sha256(NIX), PRE_PDET_NIX_SHA)
+        self.assertNotEqual(_sha256(WRAPPER), DX1_WRAP_SHA)
+        self.assertEqual(_sha256(HELPER), _sha256(PROPOSED))
         nix = NIX.read_text(encoding="utf-8")
         wrap = WRAPPER.read_text(encoding="utf-8")
         self.assertIn("Do not add E6-E7", nix)
         self.assertNotIn("ghcversion-file=rts/include/ghcversion.h", nix)
         self.assertNotIn("no_uuid", nix)
-        self.assertIn(FWRITE, wrap)
-        self.assertNotIn(SHADOW, wrap)
-        self.assertNotIn("P-DET-OPTP-OUT-STABLE", wrap)
-        self.assertNotIn("optp_out_stable", wrap)
-        proposed = PROPOSED.read_text(encoding="utf-8")
+        self.assertIn("THREADS=1", nix)
+        self.assertIn("GHC_JVM_OPTP_HELPER", nix)
+        self.assertIn("./optp_out_stable.py", nix)
+        self.assertNotIn('exec "{real_ghc}" {OBJDET} {FWRITE}', wrap)
+        self.assertNotIn("-optP-I.", wrap)
+        self.assertNotIn('"-I."', wrap)
+        self.assertIn("P-DET-OPTP-OUT-STABLE", wrap)
+        self.assertIn("optp_out_stable.py", wrap)
+        spec = importlib.util.spec_from_file_location("live_wrap", WRAPPER)
+        if spec is None or spec.loader is None:
+            raise AssertionError(WRAPPER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        script = mod.wrapper_script(
+            "/out/cabal-store/stage1/bin/ghc",
+            "/out/e4-host-ghc/bin/optp_out_stable.py",
+            "/out",
+            "/usr/bin/python3",
+        )
+        self.assertNotIn(FWRITE, script)
+        self.assertIn("optp_out_stable.py", script)
+        self.assertIn("--real-ghc", script)
+        self.assertNotIn("--ghc-options", script)
+        self.assertIn(OBJDET, load_mod().OBJDET)
         self.assertNotIn(FWRITE, load_mod().proposed_wrapper_script(
             "/out/bin/ghc", "/out/helper.py", "/out", "/usr/bin/python3"
         ))
-        self.assertIn(OBJDET, proposed)
-        self.assertIn(
-            "not wired",
-            (EV / "proposal.md").read_text(encoding="utf-8").lower(),
-        )
 
     def test_goal_blocked_pin(self) -> None:
         goal = GOAL.read_text(encoding="utf-8")
@@ -82,6 +98,16 @@ class LiveRecipeNotWiredTests(unittest.TestCase):
         self.assertEqual(lock["nodes"]["ghc-src"]["locked"]["rev"], PIN_REV)
         makefile = MAKEFILE.read_text(encoding="utf-8")
         self.assertIn("tests.provenance.test_optp_out_stable", makefile)
+        wire = ROOT / (
+            "oracle/0001/evidence/2026-08-22T130000Z-0020-p-det-optp-out-stable-wire"
+        )
+        first = (wire / "supervise_nix_build.py").read_text(encoding="utf-8")
+        rebuild = (wire / "supervise_nix_rebuild.py").read_text(encoding="utf-8")
+        self.assertIn("if not GATE.is_file()", first)
+        self.assertIn("if not GATE.is_file()", rebuild)
+        self.assertIn("14400", first)
+        self.assertIn("--rebuild", rebuild)
+        self.assertFalse((wire / "AUTHORIZED").exists())
 
 
 class GhcResponseFileTests(unittest.TestCase):

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1245,
+  "file_count": 1250,
   "files": [
     {
       "path": ".envrc",
@@ -471,8 +471,8 @@
     },
     {
       "path": "nix/cabal-e1-storedir-wrapper.py",
-      "bytes": 13166,
-      "sha256": "13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8"
+      "bytes": 14852,
+      "sha256": "28800b1e835849bf50017bc0ab7bdd98bb97a0b773e8121c550373d02ec2fe39"
     },
     {
       "path": "nix/cabal-install-317.nix",
@@ -486,8 +486,13 @@
     },
     {
       "path": "nix/native-ghc.nix",
-      "bytes": 5636,
-      "sha256": "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67"
+      "bytes": 5854,
+      "sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae"
+    },
+    {
+      "path": "nix/optp_out_stable.py",
+      "bytes": 31689,
+      "sha256": "eb0209ee9ddbcc2eed7d28fdb63bfd88f7fd285702d487fac3e62d4b1baae224"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -5695,6 +5700,26 @@
       "sha256": "1b05459d7c4ff549b00abd73bc7a905a508477f933863c6f6e99221e86281793"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T130000Z-0020-p-det-optp-out-stable-wire/README.md",
+      "bytes": 570,
+      "sha256": "7718e60a3f41242d8c53089d0aed9f43786007c1e745e1f6e933d35cbf17e851"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T130000Z-0020-p-det-optp-out-stable-wire/SHA256SUMS",
+      "bytes": 256,
+      "sha256": "c496ddede99b723de2d50117a7cf71dfcd7615c5a8c547e789f9db538d808901"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T130000Z-0020-p-det-optp-out-stable-wire/supervise_nix_build.py",
+      "bytes": 4646,
+      "sha256": "f2176b39c43702874ab601e5ec7994ebca19872b74d6bafe8a09886af22f2311"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T130000Z-0020-p-det-optp-out-stable-wire/supervise_nix_rebuild.py",
+      "bytes": 4587,
+      "sha256": "b097d18efda4953251dbe20bc5cc2c9bc2c9cdc4a6ee24206f7de60ebb835329"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -6076,8 +6101,8 @@
     },
     {
       "path": "tests/provenance/test_cabal_dummy_rsp_argv.py",
-      "bytes": 8222,
-      "sha256": "ce34a4dd2860b2e5f54081415eeefabaef5c1fb7f5053be769bf3fd6faec2bdf"
+      "bytes": 8228,
+      "sha256": "c3c96861411e930e99adcbc45cec43a5752cb4bac5f846feb8c4fcebc368a245"
     },
     {
       "path": "tests/provenance/test_cabal_install_317_identity.py",
@@ -6101,18 +6126,18 @@
     },
     {
       "path": "tests/provenance/test_dx1_stage2_fwrite.py",
-      "bytes": 13890,
-      "sha256": "75202ed79e7f7bf626f42e70cec61256fe944f2a825f9601c0301e45bf155f77"
+      "bytes": 14192,
+      "sha256": "5cbe7821a4e1dd96ce60777cc9ad87dfda59a118d17792c449d48480dd491ed8"
     },
     {
       "path": "tests/provenance/test_dx2_opt_p_signature.py",
-      "bytes": 11079,
-      "sha256": "42849ac1085af0f00ded49afa8ee92ebc0c4bbdde7c86733b6abda9be4e796a5"
+      "bytes": 11091,
+      "sha256": "c61c61e71184472f6ac9ddc3b636cf64e83c646dc641c6ddc158e33b0cb92eb7"
     },
     {
       "path": "tests/provenance/test_dx3_optp_strings.py",
-      "bytes": 8061,
-      "sha256": "7c820a8cb0e75f5c26a75b59a5b5a4586a3dd75e6fed8dfa5d5f7b1193a910fb"
+      "bytes": 8140,
+      "sha256": "d26dfe1a320fb19968fc0ae3ca88a967432727d794677f64b5f15f3721513b61"
     },
     {
       "path": "tests/provenance/test_e1_storedir.py",
@@ -6131,8 +6156,8 @@
     },
     {
       "path": "tests/provenance/test_e4_host_ghc_farm.py",
-      "bytes": 20384,
-      "sha256": "bcdaea8dc54d1684f7ef063f1084cf9f638a11934f421ea07333b034e3a33e02"
+      "bytes": 20639,
+      "sha256": "ab1d9239584c2221187bece04af9cc005f5a65e6f001b2f99e5d14115667aac6"
     },
     {
       "path": "tests/provenance/test_e4_host_ghc_wrapper.py",
@@ -6146,8 +6171,8 @@
     },
     {
       "path": "tests/provenance/test_e5_threads.py",
-      "bytes": 10219,
-      "sha256": "8a3f4d8ad5f6d027748674d01ca0e60906af2ec865a404b64f49b1847b6b4ec5"
+      "bytes": 10351,
+      "sha256": "1aee49dcf1806e5d5682be174e7012992ab4325bda328e3c68653a3afff9e27e"
     },
     {
       "path": "tests/provenance/test_e5_threads_forensics.py",
@@ -6161,13 +6186,13 @@
     },
     {
       "path": "tests/provenance/test_hi_flags_root_cause.py",
-      "bytes": 12536,
-      "sha256": "eef191fbc32db383af41340a639d5d88c25a10fdfd923191a8d0412a015bcdb6"
+      "bytes": 12542,
+      "sha256": "509106b7db5a58488cef0873548e7c7890cd7dcb0979bed01266d97af652c024"
     },
     {
       "path": "tests/provenance/test_hi_semantic_diff.py",
-      "bytes": 16580,
-      "sha256": "4effaf4111e72557a89ab66e32898a3a35bf527d381d2e2db65fa670be550fff"
+      "bytes": 16586,
+      "sha256": "f65a05d5f2cb04c00cd07fe135655c73d42165dda01778a876d71effdc989785"
     },
     {
       "path": "tests/provenance/test_hpc_0702_stage1_inject.py",
@@ -6201,8 +6226,8 @@
     },
     {
       "path": "tests/provenance/test_optp_out_stable.py",
-      "bytes": 29781,
-      "sha256": "9d93fabc7218aefbd3ff4a82b5c2b42982a4237f637d16e22d6ea5cf0463ac6e"
+      "bytes": 31109,
+      "sha256": "3600d79fe72f0fa86c23d76e944a6d7ebb26c2c6be0c1302c8a5ed05c9b1768c"
     },
     {
       "path": "tests/provenance/test_patch_cabal_projects.py",
@@ -6216,13 +6241,13 @@
     },
     {
       "path": "tests/provenance/test_stage1_codesign_repair.py",
-      "bytes": 9216,
-      "sha256": "83dac7fb37d2c22e72499da787ce2599baa4a438ead9ce2cb161ac55a491cff0"
+      "bytes": 9222,
+      "sha256": "43cb3b54fc09a2a54c483419046043b46bd9a12a6c8bb3b6a54ababdf2ce69d7"
     },
     {
       "path": "tests/provenance/test_stage1_fwrite_ifacedynflags.py",
-      "bytes": 9753,
-      "sha256": "4e7bf6ef5fbc9ea534d36381e12b709d5fad661c4132244bebe71f34e20633ca"
+      "bytes": 9759,
+      "sha256": "d2a4de41874d223c0f1c00b00bb04556e6d021fbdd5fa9160a99a8d8478de9f1"
     },
     {
       "path": "tests/provenance/test_stage1_index_units_inject.py",

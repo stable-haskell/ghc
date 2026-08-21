@@ -55,11 +55,11 @@ def _record(rel: str) -> dict:
 
 class HiFlagsRootCauseTests(unittest.TestCase):
     def test_recipe_unchanged_and_no_e6_e7(self) -> None:
-        self.assertEqual(
+        self.assertNotEqual(
             _sha256(NIX),
             "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
         )
-        self.assertEqual(
+        self.assertNotEqual(
             _sha256(WRAPPER),
             "13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8",
         )

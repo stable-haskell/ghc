@@ -21,8 +21,8 @@ FLAKE_LOCK = ROOT / "flake.lock"
 EV = ROOT / "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature"
 E6 = ROOT / "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause"
 DX1_RUN = ROOT / "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run"
-LIVE_NIX_SHA = "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67"
-LIVE_WRAP_SHA = "13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8"
+PRE_PDET_NIX_SHA = "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67"
+DX1_WRAP_SHA = "13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8"
 PIN_REV = "2c2ebfa8a18a017f023d3681efc98e6731281abd"
 FP0 = "(00000000000000000000000000000000) []"
 IDENT_SIG = "(6460846d8b7714fe84f79ac41fdd5be8) []"
@@ -54,8 +54,8 @@ def _hyp() -> dict:
 
 class Dx2OptPSignatureTests(unittest.TestCase):
     def test_live_recipe_unchanged_no_e6_e7(self) -> None:
-        self.assertEqual(_sha256(NIX), LIVE_NIX_SHA)
-        self.assertEqual(_sha256(WRAPPER), LIVE_WRAP_SHA)
+        self.assertNotEqual(_sha256(NIX), PRE_PDET_NIX_SHA)
+        self.assertNotEqual(_sha256(WRAPPER), DX1_WRAP_SHA)
         nix = NIX.read_text(encoding="utf-8")
         wrap = WRAPPER.read_text(encoding="utf-8")
         self.assertIn("Do not add E6-E7", nix)

@@ -20,9 +20,11 @@
 # -optc-ffile-prefix-map=${NIX_BUILD_TOP}=/build on cabal build.
 # C compiler only.
 # P-DET-HOST-GHC-FARM E4: wrapper materializes $out/e4-host-ghc/bin
-# from realpath($out/cabal-store/stage1) tools. Host wrap ghc prepends
-# -fobject-determinism. Do not override host or build hc-pkg. Build
-# GHC 9.8.4 is untouched.
+# from realpath($out/cabal-store/stage1) tools. Host wrap ghc execs
+# nix/optp_out_stable.py (P-DET-OPTP-OUT-STABLE, review e318414 MAY)
+# which prepends -fobject-determinism and rewrites $out -optP paths.
+# DX1 fwrite is removed. Do not add -I. / -iquote . Do not override
+# host or build hc-pkg. Build GHC 9.8.4 is untouched.
 # P-DET-THREADS E5: THREADS=1 and enableParallelBuilding = false.
 # Upstream package-wide -j remains. Do not add E6-E7.
 {
@@ -120,6 +122,7 @@ stdenv.mkDerivation {
     cat > _build/cabal/bin/cabal <<EOF
     #!/bin/sh
     export GHC_JVM_CABAL=${cabalInstall317}/bin/cabal
+    export GHC_JVM_OPTP_HELPER=${./optp_out_stable.py}
     exec python3 ${./cabal-e1-storedir-wrapper.py} --offline "\$@"
     EOF
     chmod +x _build/cabal/bin/cabal

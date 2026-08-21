@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""E1-E4: rewrite Cabal --store-dir/--builddir; inject C file-prefix-map;
-host GHC 9.14 wrap farm prepends -fobject-determinism then
--fwrite-if-self-recomp-flags (DX1 P-DIAG-STAGE2-FWRITE diagnostic).
+"""E1-E5 plus P-DET-OPTP-OUT-STABLE host wrap (review e318414 MAY).
 
 P-DET-STOREDIR E1: --store-dir -> $out/cabal-store/stageN.
 P-DET-BUILDDIR E2: --builddir -> $out/stageN.
@@ -12,13 +10,16 @@ P-DET-HOST-GHC-FARM E4 (review 282137c): dedicated $out/e4-host-ghc/bin
 wrap dir with sibling tool farm. Do NOT pass --with-hc-pkg or
 --with-build-hc-pkg. realpath every stage1 tool onto
 $out/cabal-store/stage1 before writing the ghc script or any symlink.
-Host wrap ghc prepends -fobject-determinism then
--fwrite-if-self-recomp-flags. Never CLI --ghc-options fwrite.
+P-DET-OPTP-OUT-STABLE: host wrap execs nix/optp_out_stable.py
+(--real-ghc --out) which prepends -fobject-determinism and rewrites
+$out -optP files to a stable relative shadow. DX1 fwrite is removed.
+Never CLI --ghc-options fwrite. Never add -I. / -iquote .
 Build GHC 9.8.4 is untouched. No recursive wrap. Do not add E6-E7 knobs.
 """
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 
 WRAP_BIN_REL = os.path.join("e4-host-ghc", "bin")
@@ -288,13 +289,39 @@ def plan_host_farm(argv: list[str], out: str) -> list[str]:
     return new
 
 
-def wrapper_script(real_ghc: str) -> str:
+def optp_helper_src() -> str:
+    env = os.environ.get("GHC_JVM_OPTP_HELPER", "")
+    if env:
+        if not os.path.isfile(env):
+            raise ValueError("GHC_JVM_OPTP_HELPER is not a file")
+        if contains_sandbox_nonce(env):
+            raise ValueError("GHC_JVM_OPTP_HELPER has sandbox nonce")
+        return os.path.realpath(env)
+    sibling = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "optp_out_stable.py"
+    )
+    if os.path.isfile(sibling):
+        real = os.path.realpath(sibling)
+        if contains_sandbox_nonce(real):
+            raise ValueError("optP helper sibling has sandbox nonce")
+        return real
+    raise ValueError("optP helper path missing")
+
+
+def wrapper_script(real_ghc: str, helper: str, out: str, python: str) -> str:
     if contains_sandbox_nonce(real_ghc):
         raise ValueError("wrapper_script: real_ghc still contains sandbox nonce")
+    for part in (real_ghc, helper, out, python):
+        if FWRITE in part:
+            raise ValueError("wrapper_script: fwrite leaked into wrapper identity")
+        if "\x00" in part or "\n" in part:
+            raise ValueError("wrapper_script: unsafe character in wrapper path")
+        if not part.startswith("/"):
+            raise ValueError("wrapper_script: paths must be absolute")
     return (
         "#!/bin/sh\n"
         "# SPDX-License-Identifier: Apache-2.0\n"
-        f'exec "{real_ghc}" {OBJDET} {FWRITE} "$@"\n'
+        f'exec "{python}" "{helper}" --real-ghc "{real_ghc}" --out "{out}" -- "$@"\n'
     )
 
 
@@ -318,9 +345,21 @@ def materialize_host_farm(given_ghc: str, wrap_bin: str, out: str) -> dict:
     if real_ghc is None:
         raise ValueError("materialize_host_farm: compiler is not a nonce-free stage1 ghc")
     os.makedirs(wrap_bin, exist_ok=True)
+    helper_src = optp_helper_src()
+    dest_helper = os.path.join(wrap_bin, "optp_out_stable.py")
+    shutil.copyfile(helper_src, dest_helper)
+    with open(helper_src, "rb") as fh:
+        src_bytes = fh.read()
+    with open(dest_helper, "rb") as fh:
+        dest_bytes = fh.read()
+    if dest_bytes != src_bytes:
+        raise ValueError("materialize_host_farm: helper copy is not byte-identical")
+    python = os.path.realpath(sys.executable)
     ghc = os.path.join(wrap_bin, "ghc")
     with open(ghc, "w", encoding="utf-8") as fh:
-        fh.write(wrapper_script(real_ghc))
+        fh.write(
+            wrapper_script(real_ghc, dest_helper, out, python)
+        )
     os.chmod(ghc, 0o755)
     src_dir = os.path.dirname(real_ghc)
     linked: list[str] = []
