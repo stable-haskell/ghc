@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "kind": "hypothesis",
+  "not_an_oracle": true,
+  "experiment": "DX1 P-DIAG-STAGE2-FWRITE",
+  "not_e6": true,
+  "not_e7": true,
+  "diagnosis_not_ac6_fix": true,
+  "executed": false,
+  "authorized": false,
+  "statement": "Two realizations of the same new DX1 drv, with E1-E5 unchanged and host GHC 9.14 wrap prepending -fwrite-if-self-recomp-flags after -fobject-determinism, store IfaceDynFlags in stage2 .hi files. The first differing IfaceDynFlags member between matching Dummy and ordinary pairs names the remaining hashed input that still differs in situ. Opt_WriteSelfRecompFlags is not in codeGenFlags, so flags fingerprints should still differ as in E5. Stage1 identity and opt_P_signature are already falsified under equal argv.",
+  "falsifier": "9.8.4 unrecognised flag in the Nix log; fwrite absent from wrap script; IfaceDynFlags missing (no detailed info) on Dummy; all IfaceDynFlags members equal while claiming a named member; outputs normalized; E6/E7 started; CLI --ghc-options fwrite; AUTHORIZED present before review.",
+  "protected_paths": [
+    "oracle/expected/",
+    "oracle/0001/contract.json",
+    "goals/0001-architecture-falsification-spikes.md",
+    "nix/native-ghc.nix E5 THREADS=1 until authorized wiring of wrap only",
+    "no E6 ghcversion-file",
+    "no E7 no_uuid",
+    "stable-ghc-9.14 @ 2c2ebfa8a18a017f023d3681efc98e6731281abd"
+  ],
+  "injection": "wrapper_script exec real_ghc -fobject-determinism -fwrite-if-self-recomp-flags. Never CLI --ghc-options fwrite. Never live strip_fwrite.",
+  "bootstrap_ghc984_unrecognised": "ghc-9.8.4: unrecognised flag: -fwrite-if-self-recomp-flags",
+  "timeout_hard_cap_seconds": 14400,
+  "no_output_hard_cap_seconds": 1200,
+  "heavy_jobs": 1,
+  "network": "disabled",
+  "realizations": [
+    "nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline --out-link .cache/native-ghc-dx1",
+    "nix build .#native-ghc --rebuild -L --max-jobs 1 --cores 4 --offline"
+  ]
+}

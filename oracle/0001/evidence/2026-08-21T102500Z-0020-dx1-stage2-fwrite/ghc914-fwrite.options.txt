@@ -1,0 +1,1 @@
+-fwrite-if-self-recomp-flags

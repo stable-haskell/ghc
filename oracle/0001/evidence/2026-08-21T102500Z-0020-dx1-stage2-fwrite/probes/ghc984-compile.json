@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "host-probe",
+  "not_an_oracle": true,
+  "compiler": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc",
+  "numeric_version": "9.8.4",
+  "argv": [
+    "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc",
+    "-c",
+    "Dummy.hs",
+    "-outputdir",
+    "<tmpdir>",
+    "-fwrite-if-self-recomp-flags"
+  ],
+  "rc": 1,
+  "stdout": "",
+  "stderr": "ghc-9.8.4: unrecognised flag: -fwrite-if-self-recomp-flags\n\nUsage: For basic information, try the `--help' option.\n",
+  "note": "Compile-mode reject. --version/--info with the same flag can still rc 0. Cabal host/build compile is -c/--make."
+}

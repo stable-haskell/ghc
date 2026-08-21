@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-21T10:36:00Z",
+  "head": "9b26e3654d779ecb8552a394361cbbf6b915333f",
+  "experiment": "DX1 P-DIAG-STAGE2-FWRITE proposal",
+  "facts": {
+    "live_recipe_edited": false,
+    "native_ghc_rebuilt": false,
+    "dx1_executed": false,
+    "authorized_file_present": false,
+    "e6_started": false,
+    "e7_started": false,
+    "oracle_expected_0001": "absent",
+    "native_ghc_nix_sha256": "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
+    "wrapper_sha256": "c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131",
+    "stable_ghc_9_14_sha": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "stable_ghc_9_14_narHash": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+    "ghc984_path": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc",
+    "ghc984_numeric_version": "9.8.4",
+    "ghc984_unrecognised_fwrite_compile": true,
+    "ghc984_fwrite_version_rc": 0,
+    "ghc984_fwrite_compile_rc": 1,
+    "ghc984_show_options_lists_fwrite": false,
+    "ghc914_stage1_show_options_lists_fwrite": true,
+    "ghc914_stage2_show_options_lists_fwrite": true,
+    "note_version_ignores_unknown_flag": "ghc-9.8.4 --version with fwrite rc 0; compile -c/--make/-e rc 1"
+  }
+}

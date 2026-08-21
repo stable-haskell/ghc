@@ -1,0 +1,16 @@
+--- a/nix/cabal-e1-storedir-wrapper.py
++++ b/nix/cabal-e1-storedir-wrapper.py
+@@
+ OBJDET = "-fobject-determinism"
++FWRITE = "-fwrite-if-self-recomp-flags"
+ NONCE_NEEDLE = "/nix/var/nix/builds/"
+@@
+ def wrapper_script(real_ghc: str) -> str:
+     if contains_sandbox_nonce(real_ghc):
+         raise ValueError("wrapper_script: real_ghc still contains sandbox nonce")
+     return (
+         "#!/bin/sh\n"
+         "# SPDX-License-Identifier: Apache-2.0\n"
+-        f'exec "{real_ghc}" {OBJDET} "$@"\n'
++        f'exec "{real_ghc}" {OBJDET} {FWRITE} "$@"\n'
+     )
