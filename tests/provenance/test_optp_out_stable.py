@@ -11,6 +11,8 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -160,9 +162,17 @@ class OptPShadowTests(unittest.TestCase):
             / "cabal_macros.h"
         )
         macros.parent.mkdir(parents=True)
-        macros.write_text("#define VERSION_ghc_bignum \"1.4\"\n", encoding="utf-8")
+        macros.write_text(
+            "#define VERSION_ghc_bignum \"1.4\"\n"
+            "#define PDET_MACROS_MARKER 7711\n",
+            encoding="utf-8",
+        )
         other = root / "other.h"
         other.write_text("#define OTHER 1\n", encoding="utf-8")
+        (cwd / "Dummy.hs").write_text("module Dummy where\n", encoding="utf-8")
+        nested = cwd / "compiler" / "GHC" / "Id.hs"
+        nested.parent.mkdir(parents=True)
+        nested.write_text("module GHC.Id where\n", encoding="utf-8")
         return m, td, out, cwd, macros, other
 
     def test_rewrites_out_path_and_copies_bytes(self) -> None:
@@ -183,6 +193,8 @@ class OptPShadowTests(unittest.TestCase):
             self.assertEqual(new[2], "-optP-DFOO=1")
             self.assertEqual(new[3], "-optP" + str(other))
             self.assertEqual(new[4:], ["-c", "Dummy.hs"])
+            self.assertNotIn("-I.", new)
+            self.assertFalse(any(a.startswith("-iquote") for a in new))
             rel = new[1][len("-optP") :]
             dest = (cwd / rel).resolve()
             self.assertEqual(dest.read_bytes(), macros.read_bytes())
@@ -226,16 +238,29 @@ class OptPShadowTests(unittest.TestCase):
             id_macros.parent.mkdir(parents=True)
             id_macros.write_text("#define __GLASGOW_HASKELL__ 914\n", encoding="utf-8")
             argv = [
+                "--make",
+                "-i.",
                 "-optP-include",
                 "-optP" + str(id_macros),
                 "-optP-Wno-nonportable-include-path",
                 "-optP-D__GLASGOW_HASKELL__=914",
+                "compiler/GHC/Id.hs",
             ]
             new = m.transform_user_argv(argv, str(out), str(cwd))
-            self.assertEqual(new[0], "-optP-include")
-            self.assertNotIn(str(out), new[1])
-            self.assertEqual(new[2], "-optP-Wno-nonportable-include-path")
-            self.assertEqual(new[3], "-optP-D__GLASGOW_HASKELL__=914")
+            self.assertEqual(new[0], "--make")
+            self.assertEqual(new[1], "-i.")
+            self.assertEqual(new[2], "-optP-include")
+            self.assertNotIn(str(out), new[3])
+            self.assertTrue(new[3].startswith("-optP" + SHADOW))
+            self.assertEqual(new[4], "-optP-Wno-nonportable-include-path")
+            self.assertEqual(new[5], "-optP-D__GLASGOW_HASKELL__=914")
+            self.assertEqual(new[6], "compiler/GHC/Id.hs")
+            rel = new[3][len("-optP") :]
+            self.assertEqual(
+                (cwd / "compiler" / "GHC" / rel).read_bytes(),
+                id_macros.read_bytes(),
+            )
+            self.assertEqual((cwd / rel).read_bytes(), id_macros.read_bytes())
         finally:
             td.cleanup()
 
@@ -263,7 +288,7 @@ class OptPShadowTests(unittest.TestCase):
         m, td, out, cwd, macros, _other = self._tree()
         try:
             new = m.transform_user_argv(
-                ["-O", "-optP", str(macros), "-c"],
+                ["-O", "-optP", str(macros), "-c", "Dummy.hs"],
                 str(out),
                 str(cwd),
             )
@@ -281,7 +306,9 @@ class OptPShadowTests(unittest.TestCase):
         def run() -> None:
             try:
                 m.transform_user_argv(
-                    ["-optP" + str(macros)], str(out), str(cwd)
+                    ["-optP" + str(macros), "-c", "Dummy.hs"],
+                    str(out),
+                    str(cwd),
                 )
             except BaseException as exc:
                 errors.append(exc)
@@ -294,7 +321,9 @@ class OptPShadowTests(unittest.TestCase):
                 t.join()
             self.assertEqual(errors, [])
             rel = m.transform_user_argv(
-                ["-optP" + str(macros)], str(out), str(cwd)
+                ["-optP" + str(macros), "-c", "Dummy.hs"],
+                str(out),
+                str(cwd),
             )[0][len("-optP") :]
             self.assertEqual((cwd / rel).read_bytes(), macros.read_bytes())
         finally:
@@ -320,9 +349,17 @@ class OptPShadowTests(unittest.TestCase):
             macros = out / "stage2" / "autogen" / "cabal_macros.h"
             macros.parent.mkdir(parents=True)
             macros.write_bytes(b"#define X 1\n")
+            (cwd / "Dummy.hs").write_text("module Dummy where\n", encoding="utf-8")
             rsp = cwd / "in.rsp"
             rsp.write_text(
-                m.escape_args(["-optP-include", "-optP" + str(macros)]),
+                m.escape_args(
+                    [
+                        "-optP-include",
+                        "-optP" + str(macros),
+                        "-c",
+                        "Dummy.hs",
+                    ]
+                ),
                 encoding="utf-8",
             )
             user = ["@" + str(rsp)]
@@ -347,9 +384,17 @@ class OptPShadowTests(unittest.TestCase):
             macros = out / "stage2" / "autogen" / "cabal_macros.h"
             macros.parent.mkdir(parents=True)
             macros.write_bytes(b"#define X 1\n")
+            (cwd / "Dummy.hs").write_text("module Dummy where\n", encoding="utf-8")
             orig_rsp = cwd / "in.rsp"
             orig_rsp.write_text(
-                m.escape_args(["-optP-include", "-optP" + str(macros)]),
+                m.escape_args(
+                    [
+                        "-optP-include",
+                        "-optP" + str(macros),
+                        "-c",
+                        "Dummy.hs",
+                    ]
+                ),
                 encoding="utf-8",
             )
             fake = cwd / "fake-ghc"
@@ -384,3 +429,357 @@ class OptPShadowTests(unittest.TestCase):
             self.assertNotIn(FWRITE, recorded)
             self.assertFalse((cwd / SHADOW).exists())
             self.assertEqual(m.main(["--out", str(out)]), 2)
+
+
+def _clang() -> str:
+    env = os.environ.get("CLANG")
+    if env and os.path.isfile(env) and os.access(env, os.X_OK):
+        return env
+    found = shutil.which("clang")
+    if found:
+        return found
+    if os.path.isfile("/usr/bin/clang") and os.access("/usr/bin/clang", os.X_OK):
+        return "/usr/bin/clang"
+    raise AssertionError("clang required for nested CPP probe")
+
+
+class NestedSourceAndBoundaryTests(unittest.TestCase):
+    def _tree(self):
+        m = load_mod()
+        td = tempfile.TemporaryDirectory()
+        root = Path(td.name)
+        out = root / "out"
+        cwd = root / "cwd"
+        out.mkdir()
+        cwd.mkdir()
+        macros = (
+            out
+            / "stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/autogen"
+            / "cabal_macros.h"
+        )
+        macros.parent.mkdir(parents=True)
+        macros.write_text(
+            "#define VERSION_ghc_bignum \"1.4\"\n"
+            "#define PDET_MACROS_MARKER 7711\n",
+            encoding="utf-8",
+        )
+        (cwd / "Dummy.hs").write_text("module Dummy where\n", encoding="utf-8")
+        nested = cwd / "compiler" / "GHC" / "Id.hs"
+        nested.parent.mkdir(parents=True)
+        nested.write_text(
+            '#include "local.h"\n'
+            "int pdet_macros = PDET_MACROS_MARKER;\n"
+            "int pdet_local = NESTED_LOCAL_MARKER;\n"
+            "module GHC.Id where\n",
+            encoding="utf-8",
+        )
+        (nested.parent / "local.h").write_text(
+            "#define NESTED_LOCAL_MARKER 4242\n",
+            encoding="utf-8",
+        )
+        (cwd / "unrelated.h").write_text(
+            "#define UNRELATED_CWD_MARKER 9999\n",
+            encoding="utf-8",
+        )
+        return m, td, out, cwd, macros, nested
+
+    def test_nested_compiler_ghc_id_hs_shadow_under_source_dir(self) -> None:
+        m, td, out, cwd, macros, nested = self._tree()
+        try:
+            argv = [
+                "-c",
+                "-optP-include",
+                "-optP" + str(macros),
+                "compiler/GHC/Id.hs",
+            ]
+            new = m.transform_user_argv(argv, str(out), str(cwd))
+            rel = new[2][len("-optP") :]
+            self.assertTrue(rel.startswith(SHADOW + "/"))
+            self.assertNotIn(str(out), rel)
+            self.assertNotIn("-I.", new)
+            nested_dest = nested.parent / rel
+            cwd_dest = cwd / rel
+            self.assertTrue(nested_dest.is_file())
+            self.assertEqual(nested_dest.read_bytes(), macros.read_bytes())
+            self.assertTrue(cwd_dest.is_file())
+            self.assertEqual(cwd_dest.read_bytes(), macros.read_bytes())
+        finally:
+            td.cleanup()
+
+    def test_two_sources_in_different_directories(self) -> None:
+        m, td, out, cwd, macros, nested = self._tree()
+        try:
+            other = cwd / "Data" / "Maybe.hs"
+            other.parent.mkdir(parents=True)
+            other.write_text("module Data.Maybe where\n", encoding="utf-8")
+            argv = [
+                "--make",
+                "-i.",
+                "-optP-include",
+                "-optP" + str(macros),
+                "Dummy.hs",
+                "compiler/GHC/Id.hs",
+                "Data/Maybe.hs",
+            ]
+            new = m.transform_user_argv(argv, str(out), str(cwd))
+            rel = new[3][len("-optP") :]
+            self.assertEqual((cwd / rel).read_bytes(), macros.read_bytes())
+            self.assertEqual(
+                (nested.parent / rel).read_bytes(), macros.read_bytes()
+            )
+            self.assertEqual(
+                (other.parent / rel).read_bytes(), macros.read_bytes()
+            )
+            self.assertEqual(rel, new[3][len("-optP") :])
+        finally:
+            td.cleanup()
+
+    def test_module_name_dummy_via_i_dot(self) -> None:
+        m, td, out, cwd, macros, _nested = self._tree()
+        try:
+            argv = [
+                "--make",
+                "-i",
+                "-i.",
+                "-optP-include",
+                "-optP" + str(macros),
+                "Dummy",
+            ]
+            new = m.transform_user_argv(argv, str(out), str(cwd))
+            rel = new[4][len("-optP") :]
+            self.assertEqual((cwd / rel).read_bytes(), macros.read_bytes())
+        finally:
+            td.cleanup()
+
+    def test_x_hs_generated_source_absolute(self) -> None:
+        m, td, out, cwd, macros, _nested = self._tree()
+        try:
+            gen = out / "stage2" / "autogen" / "Paths_ghc_bignum.hs"
+            gen.parent.mkdir(parents=True)
+            gen.write_text("module Paths_ghc_bignum where\n", encoding="utf-8")
+            argv = ["-c", "-x", "hs", str(gen), "-optP" + str(macros)]
+            new = m.transform_user_argv(argv, str(out), str(cwd))
+            rel = new[-1][len("-optP") :]
+            dest = gen.parent / rel
+            self.assertEqual(dest.read_bytes(), macros.read_bytes())
+            self.assertEqual((cwd / rel).read_bytes(), macros.read_bytes())
+        finally:
+            td.cleanup()
+
+    def test_missing_source_fail_closed(self) -> None:
+        m, td, out, cwd, macros, _nested = self._tree()
+        try:
+            with self.assertRaises(m.OptPOutStableError):
+                m.transform_user_argv(
+                    [
+                        "-c",
+                        "-optP" + str(macros),
+                        "compiler/GHC/Missing.hs",
+                    ],
+                    str(out),
+                    str(cwd),
+                )
+        finally:
+            td.cleanup()
+
+    def test_stdin_cwd_lookup_only(self) -> None:
+        m, td, out, cwd, macros, nested = self._tree()
+        try:
+            argv = ["-c", "-x", "hs", "-", "-optP" + str(macros)]
+            new = m.transform_user_argv(argv, str(out), str(cwd))
+            rel = new[-1][len("-optP") :]
+            self.assertEqual((cwd / rel).read_bytes(), macros.read_bytes())
+            self.assertFalse((nested.parent / rel).exists())
+        finally:
+            td.cleanup()
+
+    def test_read_only_source_dir_fail_closed(self) -> None:
+        m, td, out, cwd, macros, nested = self._tree()
+        nested_dir = nested.parent
+        try:
+            os.chmod(nested_dir, 0o555)
+            with self.assertRaises(m.OptPOutStableError):
+                m.transform_user_argv(
+                    ["-c", "-optP" + str(macros), "compiler/GHC/Id.hs"],
+                    str(out),
+                    str(cwd),
+                )
+        finally:
+            os.chmod(nested_dir, 0o755)
+            td.cleanup()
+
+    def test_malicious_suffix_and_symlink_source_dir(self) -> None:
+        m, td, out, cwd, macros, nested = self._tree()
+        try:
+            escape = Path(td.name) / "escape"
+            escape.mkdir()
+            link = cwd / "linked-src"
+            link.symlink_to(escape)
+            (link / "Evil.hs").write_text("module Evil where\n", encoding="utf-8")
+            with self.assertRaises(m.OptPOutStableError):
+                m.transform_user_argv(
+                    ["-c", "-optP" + str(macros), "linked-src/Evil.hs"],
+                    str(out),
+                    str(cwd),
+                )
+            with self.assertRaises(m.OptPOutStableError):
+                m.transform_user_argv(
+                    ["-optP" + str(out) + "/stage2/../other.h", "-c", "Dummy.hs"],
+                    str(out),
+                    str(cwd),
+                )
+            self.assertFalse((escape / SHADOW).exists())
+            self.assertTrue(nested.is_file())
+        finally:
+            td.cleanup()
+
+    def test_concurrent_identical_nested_creation(self) -> None:
+        m, td, out, cwd, macros, nested = self._tree()
+        errors: list[BaseException] = []
+
+        def run() -> None:
+            try:
+                m.transform_user_argv(
+                    ["-c", "-optP" + str(macros), "compiler/GHC/Id.hs"],
+                    str(out),
+                    str(cwd),
+                )
+            except BaseException as exc:
+                errors.append(exc)
+
+        try:
+            threads = [threading.Thread(target=run) for _ in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(errors, [])
+            rel = m.transform_user_argv(
+                ["-c", "-optP" + str(macros), "compiler/GHC/Id.hs"],
+                str(out),
+                str(cwd),
+            )
+            rel_s = [a[len("-optP") :] for a in rel if a.startswith("-optP" + SHADOW)][0]
+            dest = nested.parent / rel_s
+            self.assertEqual(dest.read_bytes(), macros.read_bytes())
+        finally:
+            td.cleanup()
+
+    def test_ambiguous_two_import_hits_fail_closed(self) -> None:
+        m, td, out, cwd, macros, _nested = self._tree()
+        try:
+            a = cwd / "a"
+            b = cwd / "b"
+            a.mkdir()
+            b.mkdir()
+            (cwd / "Dummy.hs").unlink()
+            (a / "Foo.hs").write_text("module Foo where\n", encoding="utf-8")
+            (b / "Foo.hs").write_text("module Foo where\n", encoding="utf-8")
+            with self.assertRaises(m.OptPOutStableError):
+                m.transform_user_argv(
+                    [
+                        "--make",
+                        "-i",
+                        "-ia",
+                        "-ib",
+                        "-optP" + str(macros),
+                        "Foo",
+                    ],
+                    str(out),
+                    str(cwd),
+                )
+        finally:
+            td.cleanup()
+
+    def test_clang_nested_include_exact_bytes_unrelated_search_unchanged(
+        self,
+    ) -> None:
+        m, td, out, cwd, macros, nested = self._tree()
+        clang = _clang()
+        macros_bytes = macros.read_bytes()
+        try:
+            argv = [
+                "-c",
+                "-optP-include",
+                "-optP" + str(macros),
+                "compiler/GHC/Id.hs",
+            ]
+            new = m.transform_user_argv(argv, str(out), str(cwd))
+            self.assertNotIn("-I.", new)
+            self.assertFalse(any(a.startswith("-iquote") for a in new))
+            rel = new[2][len("-optP") :]
+            self.assertTrue(rel.startswith(SHADOW + "/"))
+            self.assertEqual((cwd / rel).read_bytes(), macros_bytes)
+            self.assertEqual((nested.parent / rel).read_bytes(), macros_bytes)
+            trap = nested.parent / "NeedUnrelated.hs"
+            trap.write_text(
+                '#include "unrelated.h"\n'
+                "int unrelated = UNRELATED_CWD_MARKER;\n"
+                "module NeedUnrelated where\n",
+                encoding="utf-8",
+            )
+            clang_base = [
+                clang,
+                "-E",
+                "-P",
+                "-undef",
+                "-traditional",
+                "-Wno-invalid-pp-token",
+                "-Wno-unicode",
+                "-Wno-trigraphs",
+                "-x",
+                "assembler-with-cpp",
+                "-include",
+                rel,
+            ]
+            ok = subprocess.run(
+                clang_base + ["compiler/GHC/Id.hs"],
+                check=False,
+                capture_output=True,
+                text=True,
+                cwd=str(cwd),
+            )
+            no_idot = subprocess.run(
+                clang_base + ["compiler/GHC/NeedUnrelated.hs"],
+                check=False,
+                capture_output=True,
+                text=True,
+                cwd=str(cwd),
+            )
+            with_idot = subprocess.run(
+                clang_base + ["-I.", "compiler/GHC/NeedUnrelated.hs"],
+                check=False,
+                capture_output=True,
+                text=True,
+                cwd=str(cwd),
+            )
+            shutil.rmtree(cwd / SHADOW)
+            nested_only = subprocess.run(
+                clang_base + ["compiler/GHC/Id.hs"],
+                check=False,
+                capture_output=True,
+                text=True,
+                cwd=str(cwd),
+            )
+            shutil.copytree(nested.parent / SHADOW, cwd / SHADOW)
+            shutil.rmtree(nested.parent / SHADOW)
+            cwd_only = subprocess.run(
+                clang_base + ["compiler/GHC/Id.hs"],
+                check=False,
+                capture_output=True,
+                text=True,
+                cwd=str(cwd),
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertIn("int pdet_macros = 7711;", ok.stdout)
+            self.assertIn("int pdet_local = 4242;", ok.stdout)
+            self.assertNotIn("UNRELATED_CWD_MARKER", ok.stdout)
+            self.assertNotEqual(no_idot.returncode, 0, no_idot.stdout)
+            self.assertNotIn("int unrelated = 9999;", no_idot.stdout)
+            self.assertEqual(with_idot.returncode, 0, with_idot.stderr)
+            self.assertIn("int unrelated = 9999;", with_idot.stdout)
+            self.assertNotEqual(nested_only.returncode, 0, nested_only.stdout)
+            self.assertEqual(cwd_only.returncode, 0, cwd_only.stderr)
+            self.assertIn("int pdet_macros = 7711;", cwd_only.stdout)
+        finally:
+            td.cleanup()

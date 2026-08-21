@@ -3,6 +3,8 @@
   "kind": "host-measurement",
   "not_an_oracle": true,
   "experiment": "P-DET-OPTP-OUT-STABLE",
+  "revision": 3,
+  "addresses_review": "6702f19",
   "facts": {
     "live_recipe_edited": false,
     "native_ghc_rebuilt": false,
@@ -13,6 +15,8 @@
     "wrapper_sha256": "13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8",
     "pin_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
     "fwrite_still_on_live_wrap": true,
-    "proposed_wrap_has_fwrite": false
+    "proposed_wrap_has_fwrite": false,
+    "adds_I_dot": false,
+    "nested_source_dir_shadow": true
   }
 }

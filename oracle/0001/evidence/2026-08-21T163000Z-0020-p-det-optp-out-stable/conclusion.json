@@ -3,7 +3,9 @@
   "kind": "proposal",
   "not_an_oracle": true,
   "experiment": "P-DET-OPTP-OUT-STABLE",
-  "live_recipe_proposal": "wrap-only after MAY: shadow-copy $out -optP files to cwd-relative paths; remove DX1 fwrite; keep objdet",
+  "revision": 3,
+  "addresses_review": "6702f19",
+  "live_recipe_proposal": "wrap-only after MAY: shadow-copy $out -optP files under every primary source dir with a stable relative hashed string; no -I.; remove DX1 fwrite; keep objdet",
   "wired": false,
   "authorized": false,
   "e6_may_proceed": false,
@@ -12,5 +14,6 @@
   "goal_0001_may_unblock": false,
   "fwrite_separated": true,
   "native_ghc_rebuilt": false,
-  "live_recipe_edited": false
+  "live_recipe_edited": false,
+  "adds_I_dot": false
 }
