@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "kind": "hypothesis",
+  "not_an_oracle": true,
+  "experiment": "P-DET-OPTP-ARGV-SHAPE",
+  "revision": 5,
+  "addresses": "a1k70jpn",
+  "not_e6": true,
+  "not_e7": true,
+  "allowlist_unchanged": true,
+  "native_ghc_build": false,
+  "live_recipe_edit": false,
+  "executed": false,
+  "authorized": false,
+  "statement": "After MAY, copying this helper over the live wrap helper makes the next first realization of the new drv print a redacted OptPArgvShape line on Cabal-7125 OptPOutStableError. modes= names the Mode.hs / --print-* token (or none) without logging raw argv, paths, package IDs, macros contents, response-file bytes, or env. Transform still fail-closes and creates no shadows. Query-skip allowlist stays {--numeric-version, --print-libdir}.",
+  "falsifier": "Live wrap edited before MAY; allowlist broadened; shape line contains a path, package id, secret substring, env dump, or raw argv; transform succeeds or creates shadows on the failing probe; --rebuild started; E6/E7 started.",
+  "protected_paths": [
+    "oracle/expected/",
+    "nix/native-ghc.nix until MAY",
+    "nix/cabal-e1-storedir-wrapper.py until MAY",
+    "nix/optp_out_stable.py until MAY",
+    "query-skip allowlist",
+    "no E6 ghcversion-file",
+    "no E7 no_uuid",
+    "stable-ghc-9.14 @ 2c2ebfa8a18a017f023d3681efc98e6731281abd"
+  ],
+  "timeout_hard_cap_seconds": 14400,
+  "no_output_hard_cap_seconds": 1200,
+  "network": "disabled"
+}

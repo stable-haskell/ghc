@@ -3,13 +3,14 @@
 """P-DET-OPTP-OUT-STABLE argv/@rsp tests. Query-skip wired (review 68c238f MAY).
 
 Failing-first unit, negative, and boundary coverage of GHC 2c2ebfa8
-response-file unescape/expand, $out -optP shadow copies, and pure
-query-mode passthrough.
+response-file unescape/expand, $out -optP shadow copies, pure
+query-mode passthrough, and the unwired argv-shape diagnostic.
 """
 from __future__ import annotations
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -17,6 +18,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,7 +33,11 @@ WIRED_PROPOSED = EV / "proposed_optp_out_stable.py"
 EV_QUERY = ROOT / (
     "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip"
 )
-PROPOSED = EV_QUERY / "proposed_optp_out_stable.py"
+QUERY_PROPOSED = EV_QUERY / "proposed_optp_out_stable.py"
+EV_SHAPE = ROOT / (
+    "oracle/0001/evidence/2026-08-22T210000Z-0020-p-det-optp-argv-shape"
+)
+PROPOSED = EV_SHAPE / "proposed_optp_out_stable.py"
 WIRE_EV = ROOT / (
     "oracle/0001/evidence/2026-08-22T130000Z-0020-p-det-optp-out-stable-wire"
 )
@@ -44,6 +50,9 @@ OBJDET = "-fobject-determinism"
 SHADOW = ".p-det-optp-out-stable"
 WIRED_HELPER_SHA = (
     "eb0209ee9ddbcc2eed7d28fdb63bfd88f7fd285702d487fac3e62d4b1baae224"
+)
+QUERY_HELPER_SHA = (
+    "7d180cb77232b860daf8d19fdf8bf0dcf620d90e1a69a716d3e3c673eb7f4260"
 )
 
 
@@ -72,9 +81,13 @@ class LiveRecipeWiredTests(unittest.TestCase):
     def test_live_wrap_execs_helper_no_fwrite(self) -> None:
         self.assertNotEqual(_sha256(NIX), PRE_PDET_NIX_SHA)
         self.assertNotEqual(_sha256(WRAPPER), DX1_WRAP_SHA)
-        self.assertEqual(_sha256(HELPER), _sha256(PROPOSED))
+        self.assertEqual(_sha256(HELPER), QUERY_HELPER_SHA)
+        self.assertEqual(_sha256(HELPER), _sha256(QUERY_PROPOSED))
+        self.assertNotEqual(_sha256(HELPER), _sha256(PROPOSED))
         self.assertNotEqual(_sha256(HELPER), WIRED_HELPER_SHA)
         self.assertEqual(_sha256(WIRED_PROPOSED), WIRED_HELPER_SHA)
+        self.assertIn("ARGV_SHAPE_ON_ERROR", PROPOSED.read_text(encoding="utf-8"))
+        self.assertNotIn("ARGV_SHAPE_ON_ERROR", HELPER.read_text(encoding="utf-8"))
         nix = NIX.read_text(encoding="utf-8")
         wrap = WRAPPER.read_text(encoding="utf-8")
         self.assertIn("Do not add E6-E7", nix)
@@ -1116,3 +1129,262 @@ class QueryModePassthroughTests(unittest.TestCase):
                 EV_QUERY / "probes" / (query.strip("-") + ".plain.out")
             )
             self.assertEqual(plain.stdout, recorded.read_bytes(), query)
+
+
+class ArgvShapeDiagnosticTests(unittest.TestCase):
+    def _tree(self):
+        m = load_mod()
+        td = tempfile.TemporaryDirectory()
+        root = Path(td.name)
+        out = root / "out"
+        cwd = root / "cwd"
+        out.mkdir()
+        cwd.mkdir()
+        macros = (
+            out
+            / "stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/autogen"
+            / "cabal_macros.h"
+        )
+        macros.parent.mkdir(parents=True)
+        macros.write_text("#define VERSION_ghc_bignum \"1.4\"\n", encoding="utf-8")
+        (cwd / "Dummy.hs").write_text("module Dummy where\n", encoding="utf-8")
+        return m, td, out, cwd, macros
+
+    def test_attached_and_separate_optp_redaction(self) -> None:
+        m = load_mod()
+        attached = m.argv_shape_line(
+            [
+                "-optP-include",
+                "-optP/nix/store/deadbeef/cabal_macros.h",
+                "--info",
+            ],
+            m.OptPOutStableError("no primary source directory"),
+        )
+        separate = m.argv_shape_line(
+            [
+                "-optP",
+                "-include",
+                "-optP",
+                "/nix/store/deadbeef/cabal_macros.h",
+                "--info",
+            ],
+            m.OptPOutStableError("no primary source directory"),
+        )
+        self.assertEqual(
+            attached,
+            m.argv_shape_line(
+                [
+                    "-optP-include",
+                    "-optP/nix/store/deadbeef/cabal_macros.h",
+                    "--info",
+                ],
+                m.OptPOutStableError("no primary source directory"),
+            ),
+        )
+        self.assertIn("modes=--info", attached)
+        self.assertIn("-optP-include", attached)
+        self.assertIn("-optP<macros>", attached)
+        self.assertNotIn("deadbeef", attached)
+        self.assertNotIn("/nix/store", attached)
+        self.assertNotIn("cabal_macros", attached)
+        self.assertIn("modes=--info", separate)
+        self.assertIn("-optP", separate)
+        self.assertIn("-include", separate)
+        self.assertIn("<macros>", separate)
+        self.assertNotIn("deadbeef", separate)
+        self.assertIn("err=no-primary-source", attached)
+
+    def test_info_versus_other_mode_and_none(self) -> None:
+        m = load_mod()
+        info = m.argv_shape_line(["-optP-include", "--info"], None)
+        langs = m.argv_shape_line(
+            ["-optP-include", "--supported-languages"], None
+        )
+        none = m.argv_shape_line(["-optP-include"], None)
+        pdb = m.argv_shape_line(
+            ["-optP-include", "--print-global-package-db"], None
+        )
+        self.assertIn("modes=--info", info)
+        self.assertNotIn("modes=--info", langs)
+        self.assertIn("modes=--supported-languages", langs)
+        self.assertIn("modes=none", none)
+        self.assertIn("modes=--print-global-package-db", pdb)
+
+    def test_rsp_expanded_without_raw_contents(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            secret = "hunter2-password-token"
+            rsp = cwd / "ghc.rsp"
+            rsp.write_text(
+                m.escape_args(
+                    [
+                        "-optP-include",
+                        "-optP" + str(macros),
+                        "-this-unit-id",
+                        "libffi-clib-3.5.2-deadbeef",
+                        "--info",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            line = m.argv_shape_line(["@" + str(rsp)], None)
+            self.assertIn("rsp=1", line)
+            self.assertIn("modes=--info", line)
+            self.assertIn("<macros>", line)
+            self.assertIn("<id>", line)
+            self.assertNotIn(str(macros), line)
+            self.assertNotIn("deadbeef", line)
+            self.assertNotIn("libffi", line)
+            self.assertNotIn(str(cwd), line)
+            self.assertNotIn(secret, line)
+        finally:
+            td.cleanup()
+
+    def test_secret_like_values_never_emitted(self) -> None:
+        m = load_mod()
+        secret = "hunter2-password-token"
+        line = m.argv_shape_line(["-optP", secret, "--info"], None)
+        if secret in line or "hunter2" in line or "password" in line:
+            self.fail("secret leaked into argv shape")
+        self.assertIn("<redacted>", line)
+        self.assertIn("modes=--info", line)
+        begin = "-----BEGIN RSA PRIVATE KEY-----"
+        line2 = m.argv_shape_line(["-optP", begin, "--info"], None)
+        if "BEGIN" in line2 or "PRIVATE" in line2:
+            self.fail("pem leaked into argv shape")
+        self.assertIn("<redacted>", line2)
+
+    def test_path_and_package_id_redaction(self) -> None:
+        m = load_mod()
+        line = m.argv_shape_line(
+            [
+                "-this-unit-id",
+                "rts-fs-1.0.0.0-abc",
+                "-package-env",
+                "/nix/store/ffff/env",
+                "-optP/tmp/foo.h",
+                "-c",
+            ],
+            None,
+        )
+        self.assertIn("<id>", line)
+        self.assertIn("<path>", line)
+        self.assertNotIn("rts-fs", line)
+        self.assertNotIn("/nix/store", line)
+        self.assertNotIn("/tmp/foo", line)
+        self.assertIn("modes=-c", line)
+
+    def test_length_cap_keeps_modes_header(self) -> None:
+        m = load_mod()
+        argv = ["-O"] + ["-optP-DFOO=" + str(i) for i in range(80)] + ["--info"]
+        line = m.argv_shape_line(argv, None)
+        self.assertIn("modes=--info", line)
+        self.assertLessEqual(len(line.encode("ascii")), m.MAX_SHAPE_BYTES)
+        self.assertIn("<truncated>", line)
+        self.assertNotIn("FOO=79", line)
+
+    def test_main_fail_closed_emits_shape_no_shadows_no_env(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            fake = cwd / "fake-ghc"
+            fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake.chmod(0o755)
+            argv = [
+                "-optP-include",
+                "-optP" + str(macros),
+                "--info",
+            ]
+            old = os.getcwd()
+            os.environ["AWS_SECRET_ACCESS_KEY"] = "wJalc-not-a-real-secret"
+            buf = io.StringIO()
+            os.chdir(str(cwd))
+            try:
+                with redirect_stderr(buf):
+                    rc = m.main(
+                        [
+                            "--real-ghc",
+                            str(fake),
+                            "--out",
+                            str(out),
+                            "--",
+                            *argv,
+                        ]
+                    )
+            finally:
+                os.chdir(old)
+                del os.environ["AWS_SECRET_ACCESS_KEY"]
+            self.assertEqual(rc, 2)
+            err = buf.getvalue()
+            self.assertIn("OptPOutStableError", err)
+            self.assertIn("OptPArgvShape v1", err)
+            self.assertIn("modes=--info", err)
+            self.assertIn("<macros>", err)
+            self.assertNotIn(str(macros), err)
+            self.assertNotIn(str(out), err)
+            self.assertNotIn("wJalc", err)
+            self.assertNotIn("AWS_SECRET", err)
+            self.assertFalse((cwd / SHADOW).exists())
+            with self.assertRaises(m.OptPOutStableError):
+                m.transform_user_argv(argv, str(out), str(cwd))
+            self.assertFalse((cwd / SHADOW).exists())
+        finally:
+            td.cleanup()
+
+    def test_shape_disabled_constant_and_query_skip_silent(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            fake = cwd / "fake-ghc"
+            seen = cwd / "seen.txt"
+            fake.write_text(
+                "#!/bin/sh\n"
+                f'printf "%s\\n" "$@" > "{seen}"\n'
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake.chmod(0o755)
+            old = os.getcwd()
+            os.chdir(str(cwd))
+            buf = io.StringIO()
+            try:
+                with redirect_stderr(buf):
+                    rc = m.main(
+                        [
+                            "--real-ghc",
+                            str(fake),
+                            "--out",
+                            str(out),
+                            "--",
+                            "-optP-include",
+                            "-optP" + str(macros),
+                            "--numeric-version",
+                        ]
+                    )
+            finally:
+                os.chdir(old)
+            self.assertEqual(rc, 0)
+            self.assertNotIn("OptPArgvShape", buf.getvalue())
+            self.assertFalse((cwd / SHADOW).exists())
+            m.ARGV_SHAPE_ON_ERROR = False
+            buf2 = io.StringIO()
+            os.chdir(str(cwd))
+            try:
+                with redirect_stderr(buf2):
+                    rc2 = m.main(
+                        [
+                            "--real-ghc",
+                            str(fake),
+                            "--out",
+                            str(out),
+                            "--",
+                            "-optP" + str(macros),
+                            "--info",
+                        ]
+                    )
+            finally:
+                os.chdir(old)
+                m.ARGV_SHAPE_ON_ERROR = True
+            self.assertEqual(rc2, 2)
+            self.assertIn("OptPOutStableError", buf2.getvalue())
+            self.assertNotIn("OptPArgvShape", buf2.getvalue())
+        finally:
+            td.cleanup()

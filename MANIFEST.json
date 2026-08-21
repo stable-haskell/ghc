@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1289,
+  "file_count": 1296,
   "files": [
     {
       "path": ".envrc",
@@ -5915,6 +5915,41 @@
       "sha256": "d634b37bdceaf1e3c798f29a581d280cb2260e2cc3febb5cc0fe361e68bad3ca"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T210000Z-0020-p-det-optp-argv-shape/README.md",
+      "bytes": 394,
+      "sha256": "6dbea7ebd4f58ffd86db49862596eb50798324b22d09825da3e11288ba2cd1a2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T210000Z-0020-p-det-optp-argv-shape/SHA256SUMS",
+      "bytes": 496,
+      "sha256": "e21688d3a7ac4dda042a722292f76874ff5e405d39f0b1f887051fec90090849"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T210000Z-0020-p-det-optp-argv-shape/conclusion.json",
+      "bytes": 673,
+      "sha256": "9242596e42f88254e73c06351e993a7357233310c6e781947e8ec422707ec58f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T210000Z-0020-p-det-optp-argv-shape/hypothesis.json",
+      "bytes": 1447,
+      "sha256": "b99079a7f91f6021307549bb54b99be8bd3aa636edda56ce1f0ee973f5de0d09"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T210000Z-0020-p-det-optp-argv-shape/measurements.json",
+      "bytes": 760,
+      "sha256": "cee62269d8e6610a94580d6e5a2a4560c59526dae0228242ef556ebe46e41ada"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T210000Z-0020-p-det-optp-argv-shape/proposal.md",
+      "bytes": 3289,
+      "sha256": "b1bedf6d876f52065c2d882d53a1abb6b847caa5198e442e43dacab7a79d596a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T210000Z-0020-p-det-optp-argv-shape/proposed_optp_out_stable.py",
+      "bytes": 46354,
+      "sha256": "a754952491dce1bc9c948e74fc88bba952a3c955f2cecd845f8f43f8d296e903"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -6421,8 +6456,8 @@
     },
     {
       "path": "tests/provenance/test_optp_out_stable.py",
-      "bytes": 42989,
-      "sha256": "f8919a729eef611a2668126cb820bfc600766e008c674711929dff7fe2a776d1"
+      "bytes": 53186,
+      "sha256": "202627f3b1866afda7a4093653d7fe1806725772ef87726dea8fbf498a1ef3c5"
     },
     {
       "path": "tests/provenance/test_patch_cabal_projects.py",

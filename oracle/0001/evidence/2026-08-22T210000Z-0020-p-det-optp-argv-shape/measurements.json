@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "experiment": "P-DET-OPTP-ARGV-SHAPE",
+  "revision": 5,
+  "parent_failed_drv": "/nix/store/a1k70jpn2xxapcykqh8qn05mdid1vkl6-ghc-jvm-native-oracle-9.14.drv",
+  "parent_incomplete_out": "/nix/store/yfi9n4lyfsd2z9iyq37w0da8284p37gd-ghc-jvm-native-oracle-9.14",
+  "live_helper_sha256": "7d180cb77232b860daf8d19fdf8bf0dcf620d90e1a69a716d3e3c673eb7f4260",
+  "pin_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "facts": {
+    "live_recipe_edited": false,
+    "allowlist_changed": false,
+    "native_ghc_first_realization_retry": false,
+    "native_ghc_rebuild": false,
+    "e6_started": false,
+    "e7_started": false,
+    "max_shape_bytes": 768,
+    "max_shape_tokens": 40
+  }
+}

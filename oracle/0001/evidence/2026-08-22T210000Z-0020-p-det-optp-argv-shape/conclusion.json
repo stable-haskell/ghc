@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "conclusion",
+  "not_an_oracle": true,
+  "experiment": "P-DET-OPTP-ARGV-SHAPE",
+  "revision": 5,
+  "live_recipe_edit": false,
+  "native_ghc_build": false,
+  "e6_may_proceed": false,
+  "e7_may_proceed": false,
+  "goal_0020_may_complete": false,
+  "goal_0001_may_unblock": false,
+  "allowlist_may_change": false,
+  "awaiting_isolated_review": true,
+  "statement": "Proposal only. Isolated security/adversarial review must say MAY before copying this helper over nix/optp_out_stable.py. Then one first realization to capture the redacted shape; no --rebuild; no allowlist change without a later source-backed review of the captured mode."
+}
