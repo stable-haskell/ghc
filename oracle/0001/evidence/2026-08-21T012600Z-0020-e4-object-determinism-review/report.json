@@ -1,0 +1,155 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-e4-object-determinism-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "7a215d44a636d7e2391726b4b85dcce0c61a65f7",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "VERDICT: MUST NOT complete Goal 0020. HEAD 7a215d44 on master records E4 stage1 failure of drv 7kfih24k: bootstrap GHC 9.8.4 rejects -fobject-determinism. AC6 of 7kfih24k was not run. Completing now would waive AC6/I-063 (INV-TEST-003). E1 34b21a1, E2 9ea6f83, E3 281da11 MUST NOT complete. A later GHC 9.14-scoped --with-compiler remapping MAY proceed after this review only (new drv; two matching realizations of THAT drv). E5 MUST NOT proceed until that mapping is executed and reviewed. MUST NOT post-process, batch E5-E7, write expected/0001, or treat this stage1 failure as AC6.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "HEAD is 7a215d44a636d7e2391726b4b85dcce0c61a65f7 on refs/heads/master. COMMIT_EDITMSG subject is exactly 'Record E4 object-determinism stage1 failure: GHC 9.8.4 rejects flag.' Parent is recipe 50cdd03266bf28644d2e2c7de24fc47b92614581 ('Pass GHC -fobject-determinism on Cabal build'). Reflog author Moritz Angermann <moritz@zw3rk.com>. No Co-authored-by / generated-by. Leases empty. This reviewer did not patch, commit, push, run nix build, --rebuild, or write oracle/expected/0001/.",
+      "evidence": [
+        ".git/HEAD",
+        ".git/refs/heads/master",
+        ".git/COMMIT_EDITMSG",
+        ".git/logs/HEAD",
+        "state/leases.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Isolation holds. Goal 0020 is active (completion_commit null). Goal 0001 is blocked on 0000 and 0020, not ready/active. goals/INDEX.md matches. AC6 checkbox remains empty at goals/0020 lines 144-146. oracle/expected/ lists only smoke.json; oracle/expected/0001/ is absent.",
+      "evidence": [
+        "state/goal-state.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "goals/0001-architecture-falsification-spikes.md",
+        "goals/INDEX.md",
+        "oracle/expected/"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "INV-TEST-001/002/003 remain in AGENTS.md. I-063 remains 'Release artifacts are reproducible and content-addressed' with proof 'Detached rebuild and hash comparison.' Proposal.md E4 still forbids weakening AC6/I-063, post-build normalizers, and batching E1-E7.",
+      "evidence": [
+        "AGENTS.md",
+        "docs/architecture/INVARIANTS.md",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/proposal.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Recipe at 50cdd03 (live at HEAD): nix/cabal-e1-storedir-wrapper.py inject_object_determinism on every cabal `build` with no --with-compiler / GHC-version gate. E1 store-dir, E2 builddir, and E3 -optc-ffile-prefix-map remain. Docstring: Do not add E5-E7 knobs. native-ghc.nix: enableParallelBuilding = true; THREADS=$NIX_BUILD_CORES; no THREADS=1, no_uuid, SOURCE_DATE_EPOCH, debug-prefix-map, or enableParallelBuilding = false. Frozen E1 fixture is still SHA-256 e303a4a850c8cf504143f989d60a4e4cf46359757424281ce14db1f142816cb1 (store-dir only; no fobject-determinism).",
+      "evidence": [
+        "nix/cabal-e1-storedir-wrapper.py",
+        "nix/native-ghc.nix",
+        "tests/provenance/fixtures/e1-storedir/cabal-e1-storedir-wrapper.py",
+        "SHA256SUMS",
+        "tests/provenance/test_e4_object_determinism.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Independent listing agreement for E4 evidence hashes: README.md d11f7c8cb3139428c3e008f513e37f1a990941ae4c489a3b1e019b2e39d95022 and measurements.json 2d0c1c55f329ba09c8c0ab0955d71bc007cf0881391a9761034b6175b159a786 appear identically in root SHA256SUMS, evidence SHA256SUMS, and MANIFEST.json. nix-build.log 0e310ffbdbab9aeabac140a804507635956aea7efa005ed0101ee01f47eaccdb also matches measurements.json facts.log_sha256.",
+      "evidence": [
+        "SHA256SUMS",
+        "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build/SHA256SUMS",
+        "MANIFEST.json",
+        "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build/measurements.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "E4 first realization of /nix/store/7kfih24kagrz9bkyhqb20s1qzllcd914-ghc-jvm-native-oracle-9.14.drv failed. Supervised argv: nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline (no --rebuild). Network disabled. Exit 1. Wall 62.2s. Planned output /nix/store/z22kdlgngq4zm53rybg25zza8dyl5p41-ghc-jvm-native-oracle-9.14. Log contains 'ghc-9.8.4: unrecognised flag: -fobject-determinism' (genapply, ghc-boot-th-next, ghc-platform, rts-fs, rts-headers) and 'make: *** [Makefile:601: stage1] Error 1'. Stage1 cabal used --with-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build/measurements.json",
+        "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build/nix-build.log",
+        "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build/wrapper.log",
+        "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build/README.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "E4 object falsifier (after E1-E3 path strings stable, HS*.o / archives still differ) was NOT evaluated. measurements.json: e4_plan_object_falsifier_evaluated false; e4_first_realization_succeeded false; second_compiler_build false; ac6_second_build_reproduces null. AC6 of drv 7kfih24k is not-run. This stage1 flag-reject is not AC6 and is not string-removal-as-success.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build/measurements.json",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/proposal.md",
+        "tests/provenance/test_e4_object_determinism.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Prior isolated reviews MUST NOT complete Goal 0020: E1 34b21a1981e980f0c7695929ff401fc7e2c1af39; E2 9ea6f83d407e2f84de06ed73389c16beaf7cfd21; E3 281da11f0e0c758c2c2e28ba72357cf24ca3fcce. E3 review authorized E4 as '-fobject-determinism only' on every cabal build; that mapping is what 50cdd03 implemented and 7kfih24k falsified at bootstrap 9.8.4.",
+      "evidence": [
+        ".git/logs/HEAD",
+        "oracle/0001/evidence/2026-08-21T010600Z-0020-e3-c-filemap-review/README.md",
+        "oracle/0001/evidence/2026-08-20T214500Z-0020-e1-storedir-review/report.json",
+        "oracle/0001/evidence/2026-08-20T232300Z-0020-e2-builddir-review/report.json"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "Completing Goal 0020 now would waive AC6 and I-063 after recorded mismatches (INV-TEST-003). AC6 checkbox is still empty. artifacts/native-ghc/manifest.json is still the pre-E1 bind: drv zj7chm3v, output fwm0rr1n, binary SHA-256 7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af. Goal 0001 stays blocked. MUST NOT write oracle/expected/0001/.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "docs/architecture/INVARIANTS.md",
+        "AGENTS.md",
+        "artifacts/native-ghc/manifest.json",
+        "state/goal-state.json"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "DECISION: a later sequential remapping MAY inject -fobject-determinism only when Cabal --with-compiler / --with-compiler= is GHC 9.14 (stage2 / not bootstrap 9.8.4), after this review. Constraints: new drv; two matching realizations of THAT drv for AC6; keep E1-E3; MUST NOT batch E5-E7; MUST NOT post-process UUID/strip/normalizer; MUST NOT treat 7kfih24k stage1 failure as AC6. Any other mapping MUST NOT proceed without a new isolated review of that exact mapping.",
+      "evidence": [
+        "nix/cabal-e1-storedir-wrapper.py",
+        "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build/nix-build.log",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/proposal.md",
+        "oracle/0001/evidence/2026-08-21T010600Z-0020-e3-c-filemap-review/README.md"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "MUST NOT proceed to E5 until a GHC 9.14-scoped E4 mapping is executed and that execution is independently reviewed. e5_may_proceed is false at this commit.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/proposal.md",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "Completing Goal 0020 at 7a215d44 would satisfy AC6/I-063.",
+      "falsifier": "AC6 checkbox still '- [ ]'; drv 7kfih24k has no second matching realization; prior drv mismatches remain recorded.",
+      "outcome": "falsified; completing now would be an INV-TEST-003 waiver"
+    },
+    {
+      "statement": "After E1-E3 path classes are stable, HS*.o / archives still differ (proposal E4 object falsifier).",
+      "falsifier": "Two offline realizations of a GHC 9.14-scoped E4 drv with equal HS*.o/archive bytes, then still two matching binary/NAR hashes for AC6.",
+      "outcome": "not-evaluated; stage1 failed before any stage2 objects existed"
+    },
+    {
+      "statement": "Injecting -fobject-determinism only when --with-compiler is GHC 9.14 will pass stage1 and let the E4 object falsifier run.",
+      "falsifier": "The scoped mapping still reaches ghc-9.8.4, or GHC 9.14 also rejects the flag, or stage1 still fails.",
+      "outcome": "untested; this review authorizes that mapping only, it does not execute it"
+    }
+  ],
+  "files_changed": [],
+  "commands": [],
+  "verdict": "MUST NOT complete Goal 0020",
+  "e4_first_realization_succeeded": false,
+  "e4_bootstrap_ghc984_rejects_flag": true,
+  "ac6_of_7kfih24k": "not-run",
+  "stage2_only_remap_may_proceed_after_this_review": true,
+  "e5_may_proceed": false,
+  "must_not": [
+    "complete 0020",
+    "unblock 0001",
+    "write expected/0001",
+    "post-process",
+    "batch E5-E7",
+    "treat stage1 failure as AC6"
+  ]
+}

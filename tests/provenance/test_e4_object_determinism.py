@@ -36,6 +36,10 @@ E3_REVIEW = (
     ROOT
     / "oracle/0001/evidence/2026-08-21T010600Z-0020-e3-c-filemap-review/README.md"
 )
+E4_REVIEW = (
+    ROOT
+    / "oracle/0001/evidence/2026-08-21T012600Z-0020-e4-object-determinism-review/README.md"
+)
 E1_EVIDENCE = ROOT / "oracle/0001/evidence/2026-08-20T202510Z-0020-e1-storedir-build"
 E2_EVIDENCE = ROOT / "oracle/0001/evidence/2026-08-20T220200Z-0020-e2-builddir-build"
 E3_EVIDENCE = ROOT / "oracle/0001/evidence/2026-08-20T233800Z-0020-e3-c-filemap-build"
@@ -208,6 +212,23 @@ class E4ObjectDeterminismTests(unittest.TestCase):
             log,
         )
         self.assertIn("make: *** [Makefile:601: stage1] Error 1", log)
+
+    def test_e4_isolated_review_must_not_complete(self) -> None:
+        review = E4_REVIEW.read_text(encoding="utf-8")
+        self.assertIn("MUST NOT complete Goal 0020", review)
+        self.assertIn("unrecognised flag: -fobject-determinism", review)
+        self.assertIn("E5 **MUST", review)
+        self.assertIn("MUST NOT treat this", review)
+        report = json.loads(
+            (E4_REVIEW.parent / "report.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(report["verdict"], "MUST NOT complete Goal 0020")
+        self.assertFalse(report["e4_first_realization_succeeded"])
+        self.assertTrue(report["e4_bootstrap_ghc984_rejects_flag"])
+        self.assertEqual(report["ac6_of_7kfih24k"], "not-run")
+        self.assertTrue(report["stage2_only_remap_may_proceed_after_this_review"])
+        self.assertFalse(report["e5_may_proceed"])
+        self.assertIn("treat stage1 failure as AC6", report["must_not"])
 
     def test_ac6_still_unchecked_and_expected_0001_absent(self) -> None:
         goal = GOAL.read_text(encoding="utf-8")

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 524,
+  "file_count": 528,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11911,
-      "sha256": "da00133efb4b64e1c42d5291c7a34a45f91a42d8e2181f7f058dadd05c309e03"
+      "bytes": 11985,
+      "sha256": "57a7c879c4691834eaff78d9e1b50f6b9618dcfcedb4ea87ce57ecd9b6da77f9"
     },
     {
       "path": "goals/INDEX.md",
@@ -2155,6 +2155,26 @@
       "sha256": "1fe896bca4bea37d7d47d2021b87b1c03ca785b5287de2deafda0731f32dbfc9"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-21T012600Z-0020-e4-object-determinism-review/README.md",
+      "bytes": 862,
+      "sha256": "a40790443b5cf8a9b3fb6fdc4e1b6cc99a4b15fc06917168d8b17ba8d0525f54"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T012600Z-0020-e4-object-determinism-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "7626378fabaff9d150e59cf4423766b977659a461361fc0ecf1c2340eede255a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T012600Z-0020-e4-object-determinism-review/report.json",
+      "bytes": 10160,
+      "sha256": "01fde122ef85e2358cd4c65d295cfb3c6a706bf60ed8c72609242cc1f9752495"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T012600Z-0020-e4-object-determinism-review/task.json",
+      "bytes": 656,
+      "sha256": "50a43dd903e9dbc00a193a9b927d7af6ab3d835d3cfc59840ea236ffb4427bfe"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -2571,8 +2591,8 @@
     },
     {
       "path": "tests/provenance/test_e4_object_determinism.py",
-      "bytes": 10528,
-      "sha256": "5ef1ff65db05317e9f35571108e125661db62be05f387022d7a310724da19968"
+      "bytes": 11590,
+      "sha256": "7bf5d2db36c9e69a396003036c9ff1e769146aa9442d23eae78a7d85209c3382"
     },
     {
       "path": "tests/provenance/test_ghc_boot_git_setup.py",

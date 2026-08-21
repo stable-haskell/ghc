@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-e4-object-determinism-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "7a215d44a636d7e2391726b4b85dcce0c61a65f7",
+  "branch": "agent/grok/0020-e4-object-determinism-review",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a021e9-5008-7ac1-a3e3-fa5fb96719ee",
+  "objective": "Read-only adversarial review of E4 stage1 GHC 9.8.4 flag reject at 7a215d4. Do not complete Goal 0020 or start E5.",
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-21T012600Z-0020-e4-object-determinism-review/report.json",
+  "network_policy": "disabled"
+}
