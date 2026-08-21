@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-out-stable-review-2",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "c35c213fbc1cb1d783450038ec921b9074e2fbff",
+  "branch": "agent/grok/0020-p-det-optp-out-stable-review-2",
+  "worktree": "isolated",
+  "objective": "Fresh isolated review of P-DET-OPTP-OUT-STABLE after helper main() at c35c213. Prior 6d4ecb9 MUST NOT because helper had no CLI. Recheck main, unique rsp, no original @ forward, absolute python in proposed wrap, live wrap still unwired SHA 13d3d587. Verdict MUST say MAY or MUST NOT for live wiring. Do not wire, native-ghc, E6/E7, complete 0020, push.",
+  "required_reading": [
+    "oracle/0001/evidence/2026-08-21T163000Z-0020-p-det-optp-out-stable/proposed_optp_out_stable.py",
+    "oracle/0001/evidence/2026-08-21T163000Z-0020-p-det-optp-out-stable/proposal.md",
+    "oracle/0001/evidence/2026-08-21T164500Z-0020-p-det-optp-out-stable-review/README.md",
+    "tests/provenance/test_optp_out_stable.py",
+    "nix/cabal-e1-storedir-wrapper.py"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-21T165500Z-0020-p-det-optp-out-stable-review-2/"
+  ],
+  "deny_paths": [
+    "nix/native-ghc.nix",
+    "nix/cabal-e1-storedir-wrapper.py",
+    "oracle/expected/0001"
+  ],
+  "immutable_interfaces": [
+    "live wrap 13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8",
+    "E6/E7 forbidden"
+  ],
+  "non_goals": [
+    "Do not wire.",
+    "Do not native-ghc.",
+    "Do not complete Goal 0020.",
+    "Do not push."
+  ],
+  "acceptance_criteria": [
+    "explicit MAY or MUST NOT for live wiring",
+    "report.json schema-valid",
+    "e6_may_proceed false",
+    "goal_0020_may_complete false",
+    "Expected commits 0"
+  ],
+  "required_tests": [
+    "tests.provenance.test_optp_out_stable"
+  ],
+  "resource_budget": {
+    "wall_seconds": 3600,
+    "no_output_seconds": 300,
+    "max_processes": 1,
+    "max_log_bytes": 1048576,
+    "max_worktree_bytes": 10485760,
+    "max_model_tokens": 400000,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "HEAD is not c35c213fbc1cb1d783450038ec921b9074e2fbff"
+  ],
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-21T165500Z-0020-p-det-optp-out-stable-review-2/report.json"
+}

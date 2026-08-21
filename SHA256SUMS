@@ -1123,6 +1123,10 @@ c8d19fde953736eeae3b0ef2f3bcdea6e5551f73c6494ab6022cb128b13f81ee  oracle/0001/ev
 3ac6f0d91dbc87962e45398239268186f656f9f651def55f4f2bca826bf1be00  oracle/0001/evidence/2026-08-21T164500Z-0020-p-det-optp-out-stable-review/SHA256SUMS
 87b97e2cd2e21bb258d30b4991e216cf19a93cf65100a02a64c650c260510239  oracle/0001/evidence/2026-08-21T164500Z-0020-p-det-optp-out-stable-review/report.json
 f9f282bd4aed65ac8d502ea4aa01aab16300963318979b3c76314f2f9e01543d  oracle/0001/evidence/2026-08-21T164500Z-0020-p-det-optp-out-stable-review/task.json
+5f1d4cf10678ceaf3aab197d16da98b354912cbafa91aa47e052d0b0dd0ea9a8  oracle/0001/evidence/2026-08-21T165500Z-0020-p-det-optp-out-stable-review-2/README.md
+7a40c8d772ae78684265695030cb172dcc8c07c6dd112cc264e6ad63d88c0c02  oracle/0001/evidence/2026-08-21T165500Z-0020-p-det-optp-out-stable-review-2/SHA256SUMS
+9e6bdcaf5f6b90942e010de7c601f2b63210d20fc56a1dcc8b06e21f442740e7  oracle/0001/evidence/2026-08-21T165500Z-0020-p-det-optp-out-stable-review-2/report.json
+40d6d24dc7f5df1b9a62ad3f700cba7b5f5c2b1eb7edec1d1c7e76a7e09bfd8b  oracle/0001/evidence/2026-08-21T165500Z-0020-p-det-optp-out-stable-review-2/task.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
