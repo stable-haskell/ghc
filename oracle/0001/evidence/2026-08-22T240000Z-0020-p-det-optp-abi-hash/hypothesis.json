@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "kind": "hypothesis",
+  "not_an_oracle": true,
+  "experiment": "P-DET-OPTP-ABI-HASH",
+  "revision": 6,
+  "addresses": "jrm84gk0",
+  "not_e6": true,
+  "not_e7": true,
+  "native_ghc_build": false,
+  "live_recipe_edit": false,
+  "executed": false,
+  "authorized": false,
+  "statement": "After MAY, copying this helper over the live wrap helper makes Cabal install --abi-hash probes with $out -optP and leftover=0 succeed by forwarding original argv and creating no shadows, because 2c2ebfa8 DoAbiHash with empty leftovers hashes only hiVersion, does not preprocess or emit .hi/.o, and does not open -optP files. Mixed --abi-hash plus source leftover still transforms or fail-closes. ARGV_SHAPE_ON_ERROR is False. --info stays excluded.",
+  "falsifier": "Live wrap edited before MAY; --info or -E/-M added to allowlist; --abi-hash Dummy.hs skipped; empty --abi-hash stdout depends on -optP on pinned GHC; .hi/.o written by empty --abi-hash; ARGV_SHAPE left True; E6/E7 started; --rebuild of a failed first realization.",
+  "protected_paths": [
+    "oracle/expected/",
+    "nix/native-ghc.nix until MAY",
+    "nix/cabal-e1-storedir-wrapper.py until MAY",
+    "nix/optp_out_stable.py until MAY",
+    "no E6 ghcversion-file",
+    "no E7 no_uuid",
+    "stable-ghc-9.14 @ 2c2ebfa8a18a017f023d3681efc98e6731281abd"
+  ],
+  "timeout_hard_cap_seconds": 14400,
+  "no_output_hard_cap_seconds": 1200,
+  "network": "disabled"
+}

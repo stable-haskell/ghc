@@ -1,0 +1,2 @@
+ghc: on the commandline: cannot use `--abi-hash' with `-E'
+Usage: For basic information, try the `--help' option.

@@ -1,0 +1,237 @@
+[
+  {
+    "label": "A_empty",
+    "argv_kinds": [
+      "--abi-hash"
+    ],
+    "rc": 0,
+    "stdout": "45381b12b3012c9090f28ee151e441de\n",
+    "stderr": "",
+    "created_files": [],
+    "changed_files": [],
+    "stdout_sha256": "e25a5597bfcd820757c9e0bf75a387d308a2ab5ff798bf4edbb5998c1c00ece3",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "label": "B_optP_macros",
+    "argv_kinds": [
+      "-optP-include",
+      "-optP/nix/store/yx4xhv14dzmwcn0aimhk7ppwm9ln8d4h-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4/build/autogen/cabal_macros.h",
+      "--abi-hash"
+    ],
+    "rc": 0,
+    "stdout": "45381b12b3012c9090f28ee151e441de\n",
+    "stderr": "",
+    "created_files": [],
+    "changed_files": [],
+    "stdout_sha256": "e25a5597bfcd820757c9e0bf75a387d308a2ab5ff798bf4edbb5998c1c00ece3",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "label": "C_optP_other",
+    "argv_kinds": [
+      "-optP-include",
+      "-optP/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/abi-hash-probe-6nj0pllj/other_macros.h",
+      "--abi-hash"
+    ],
+    "rc": 0,
+    "stdout": "45381b12b3012c9090f28ee151e441de\n",
+    "stderr": "",
+    "created_files": [],
+    "changed_files": [],
+    "stdout_sha256": "e25a5597bfcd820757c9e0bf75a387d308a2ab5ff798bf4edbb5998c1c00ece3",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "label": "D_captured_like",
+    "argv_kinds": [
+      "-package-env=-",
+      "--abi-hash",
+      "-fbuilding-cabal-package",
+      "-O",
+      "-outputdir",
+      "<abs>",
+      "-odir",
+      "<abs>",
+      "-hidir",
+      "<abs>",
+      "-hiedir",
+      "<abs>",
+      "-stubdir",
+      "<abs>",
+      "-i/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/abi-hash-probe-6nj0pllj",
+      "-I/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/abi-hash-probe-6nj0pllj",
+      "-optP-include",
+      "-optP/nix/store/yx4xhv14dzmwcn0aimhk7ppwm9ln8d4h-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4/build/autogen/cabal_macros.h",
+      "-this-unit-id",
+      "libffi-clib-dummy",
+      "-hide-all-packages",
+      "-no-user-package-db",
+      "-package-db",
+      "<abs>",
+      "-XHaskell2010",
+      "-fobject-determinism"
+    ],
+    "rc": 0,
+    "stdout": "45381b12b3012c9090f28ee151e441de\n",
+    "stderr": "",
+    "created_files": [],
+    "changed_files": [],
+    "stdout_sha256": "e25a5597bfcd820757c9e0bf75a387d308a2ab5ff798bf4edbb5998c1c00ece3",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "label": "E_captured_like_no_optP",
+    "argv_kinds": [
+      "-package-env=-",
+      "--abi-hash",
+      "-fbuilding-cabal-package",
+      "-O",
+      "-outputdir",
+      "<abs>",
+      "-odir",
+      "<abs>",
+      "-hidir",
+      "<abs>",
+      "-this-unit-id",
+      "libffi-clib-dummy",
+      "-hide-all-packages",
+      "-no-user-package-db",
+      "-package-db",
+      "<abs>",
+      "-XHaskell2010",
+      "-fobject-determinism"
+    ],
+    "rc": 0,
+    "stdout": "45381b12b3012c9090f28ee151e441de\n",
+    "stderr": "",
+    "created_files": [],
+    "changed_files": [],
+    "stdout_sha256": "e25a5597bfcd820757c9e0bf75a387d308a2ab5ff798bf4edbb5998c1c00ece3",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "label": "F_missing_macros",
+    "argv_kinds": [
+      "-optP-include",
+      "-optP/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/abi-hash-probe-6nj0pllj/missing_macros.h",
+      "--abi-hash"
+    ],
+    "rc": 0,
+    "stdout": "45381b12b3012c9090f28ee151e441de\n",
+    "stderr": "",
+    "created_files": [],
+    "changed_files": [],
+    "stdout_sha256": "e25a5597bfcd820757c9e0bf75a387d308a2ab5ff798bf4edbb5998c1c00ece3",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "label": "G_mixed_Dummy_hs",
+    "argv_kinds": [
+      "-optP-include",
+      "-optP/nix/store/yx4xhv14dzmwcn0aimhk7ppwm9ln8d4h-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4/build/autogen/cabal_macros.h",
+      "--abi-hash",
+      "Dummy.hs"
+    ],
+    "rc": 1,
+    "stdout": "",
+    "stderr": "<command line>: Could not find module \u2018Dummy.hs\u2019.\nUse -v to see a list of the files searched for.\n",
+    "created_files": [],
+    "changed_files": [],
+    "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderr_sha256": "0b739b5617a1511861b3f7a404072f7e5295073a466832d5604ea4c3d3892834"
+  },
+  {
+    "label": "H_mixed_Dummy_mod",
+    "argv_kinds": [
+      "--abi-hash",
+      "Dummy"
+    ],
+    "rc": 1,
+    "stdout": "",
+    "stderr": "<command line>: Could not find module \u2018Dummy\u2019.\nUse -v to see a list of the files searched for.\n",
+    "created_files": [],
+    "changed_files": [],
+    "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderr_sha256": "8d9d16f92d705ec0426712a9ca246e8909d909efd51fe636a4f2722c0e5c9d55"
+  },
+  {
+    "label": "I_mixed_c",
+    "argv_kinds": [
+      "--abi-hash",
+      "-c",
+      "Dummy.hs"
+    ],
+    "rc": 1,
+    "stdout": "",
+    "stderr": "ghc: on the commandline: cannot use `--abi-hash' with `-c'\nUsage: For basic information, try the `--help' option.\n",
+    "created_files": [],
+    "changed_files": [],
+    "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderr_sha256": "ad72d1c4e16e0090ec365846615a3b4d89e93a142b0af9eb22016a736d1c2291"
+  },
+  {
+    "label": "J_compile_c",
+    "argv_kinds": [
+      "-c",
+      "Dummy.hs",
+      "-hidir",
+      "<abs>",
+      "-odir",
+      "<abs>"
+    ],
+    "rc": 1,
+    "stdout": "",
+    "stderr": "Dummy.hs:1:8: error: [GHC-87110]\n    Could not find module \u2018Prelude\u2019.\n    Use -v to see a list of the files searched for.\n  |\n1 | module Dummy where\n  |        ^^^^^\n\n",
+    "created_files": [],
+    "changed_files": [],
+    "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderr_sha256": "2fb97e5edd32200023ebd9d2a4857d89caaa9860a1e2237ca0bda740554fc3db"
+  },
+  {
+    "label": "J2_compile_c_dirs",
+    "argv_kinds": [
+      "-c",
+      "Dummy.hs",
+      "-hidir",
+      "<abs>",
+      "-odir",
+      "<abs>"
+    ],
+    "rc": 1,
+    "stdout": "",
+    "stderr": "Dummy.hs:1:8: error: [GHC-87110]\n    Could not find module \u2018Prelude\u2019.\n    Use -v to see a list of the files searched for.\n  |\n1 | module Dummy where\n  |        ^^^^^\n\n",
+    "created_files": [],
+    "changed_files": [],
+    "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderr_sha256": "2fb97e5edd32200023ebd9d2a4857d89caaa9860a1e2237ca0bda740554fc3db"
+  },
+  {
+    "label": "K_mixed_E",
+    "argv_kinds": [
+      "--abi-hash",
+      "-E"
+    ],
+    "rc": 1,
+    "stdout": "",
+    "stderr": "ghc: on the commandline: cannot use `--abi-hash' with `-E'\nUsage: For basic information, try the `--help' option.\n",
+    "created_files": [],
+    "changed_files": [],
+    "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderr_sha256": "3dc95da41a9b951c3efd5e39d7a6f6ee615503be29bf87338ab1c9a2af1eecd2"
+  },
+  {
+    "label": "L_mixed_info",
+    "argv_kinds": [
+      "--abi-hash",
+      "--info"
+    ],
+    "rc": 1,
+    "stdout": "",
+    "stderr": "ghc: on the commandline: cannot use `--abi-hash' with `--info'\nUsage: For basic information, try the `--help' option.\n",
+    "created_files": [],
+    "changed_files": [],
+    "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stderr_sha256": "54a5fc7b5ff23914beded9be73ab4aa9c6004324a45b9cb41f9ccd552b716ee6"
+  }
+]

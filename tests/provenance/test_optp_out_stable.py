@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-OUT-STABLE argv/@rsp tests. Argv-shape diagnostic wired
-(review b2f932d MAY). Query-skip allowlist unchanged.
+(review b2f932d MAY). Proposed P-DET-OPTP-ABI-HASH is not wired.
 """
 from __future__ import annotations
 
@@ -34,10 +34,14 @@ QUERY_PROPOSED = EV_QUERY / "proposed_optp_out_stable.py"
 EV_SHAPE = ROOT / (
     "oracle/0001/evidence/2026-08-22T210000Z-0020-p-det-optp-argv-shape"
 )
-PROPOSED = EV_SHAPE / "proposed_optp_out_stable.py"
+SHAPE_PROPOSED = EV_SHAPE / "proposed_optp_out_stable.py"
 EV_SHAPE_WIRE = ROOT / (
     "oracle/0001/evidence/2026-08-22T230000Z-0020-p-det-optp-argv-shape-wire"
 )
+EV_ABI = ROOT / (
+    "oracle/0001/evidence/2026-08-22T240000Z-0020-p-det-optp-abi-hash"
+)
+PROPOSED = EV_ABI / "proposed_optp_out_stable.py"
 WIRE_EV = ROOT / (
     "oracle/0001/evidence/2026-08-22T130000Z-0020-p-det-optp-out-stable-wire"
 )
@@ -54,6 +58,13 @@ WIRED_HELPER_SHA = (
 QUERY_HELPER_SHA = (
     "7d180cb77232b860daf8d19fdf8bf0dcf620d90e1a69a716d3e3c673eb7f4260"
 )
+SHAPE_HELPER_SHA = (
+    "a754952491dce1bc9c948e74fc88bba952a3c955f2cecd845f8f43f8d296e903"
+)
+ABI_HELPER_SHA = (
+    "6740cc618f201df561c3562610b689f92e1545599d556384c6b85481a0f5e57a"
+)
+EMPTY_ABI_HASH = "45381b12b3012c9090f28ee151e441de\n"
 
 
 def _sha256(path: Path) -> str:
@@ -77,21 +88,28 @@ def load_wired():
     return _load(HELPER)
 
 
+def load_shape():
+    return _load(SHAPE_PROPOSED)
+
+
 class LiveRecipeWiredTests(unittest.TestCase):
     def test_live_wrap_execs_helper_no_fwrite(self) -> None:
         self.assertNotEqual(_sha256(NIX), PRE_PDET_NIX_SHA)
         self.assertNotEqual(_sha256(WRAPPER), DX1_WRAP_SHA)
-        self.assertEqual(_sha256(HELPER), _sha256(PROPOSED))
+        self.assertEqual(_sha256(HELPER), SHAPE_HELPER_SHA)
+        self.assertEqual(_sha256(HELPER), _sha256(SHAPE_PROPOSED))
+        self.assertNotEqual(_sha256(HELPER), _sha256(PROPOSED))
+        self.assertEqual(_sha256(PROPOSED), ABI_HELPER_SHA)
         self.assertNotEqual(_sha256(HELPER), QUERY_HELPER_SHA)
         self.assertEqual(_sha256(QUERY_PROPOSED), QUERY_HELPER_SHA)
         self.assertNotEqual(_sha256(HELPER), WIRED_HELPER_SHA)
         self.assertEqual(_sha256(WIRED_PROPOSED), WIRED_HELPER_SHA)
-        self.assertIn("ARGV_SHAPE_ON_ERROR", HELPER.read_text(encoding="utf-8"))
-        self.assertIn(
-            '"--numeric-version"',
-            HELPER.read_text(encoding="utf-8"),
-        )
-        self.assertIn('"--print-libdir"', HELPER.read_text(encoding="utf-8"))
+        live = HELPER.read_text(encoding="utf-8")
+        prop = PROPOSED.read_text(encoding="utf-8")
+        self.assertIn("ARGV_SHAPE_ON_ERROR = True", live)
+        self.assertIn("ARGV_SHAPE_ON_ERROR = False", prop)
+        self.assertIn('"--abi-hash"', prop)
+        self.assertNotIn('"--abi-hash"', live.split("QUERY_PASSTHROUGH_TOKENS")[1].split(")")[0])
         nix = NIX.read_text(encoding="utf-8")
         wrap = WRAPPER.read_text(encoding="utf-8")
         self.assertIn("Do not add E6-E7", nix)
@@ -938,7 +956,10 @@ class QueryModePassthroughTests(unittest.TestCase):
         )
         self.assertIn("--print-libdir", m.QUERY_PASSTHROUGH_TOKENS)
         self.assertIn("--numeric-version", m.QUERY_PASSTHROUGH_TOKENS)
-        self.assertEqual(len(m.QUERY_PASSTHROUGH_TOKENS), 2)
+        self.assertIn("--abi-hash", m.QUERY_PASSTHROUGH_TOKENS)
+        self.assertEqual(len(m.QUERY_PASSTHROUGH_TOKENS), 3)
+        self.assertFalse(m.ARGV_SHAPE_ON_ERROR)
+        self.assertNotIn("--info", m.QUERY_PASSTHROUGH_TOKENS)
         self.assertIn("--info", m.OTHER_MODE_TOKENS)
         self.assertIn("-E", m.OTHER_MODE_TOKENS)
         self.assertIn("-M", m.OTHER_MODE_TOKENS)
@@ -1148,7 +1169,7 @@ class QueryModePassthroughTests(unittest.TestCase):
 
 class ArgvShapeDiagnosticTests(unittest.TestCase):
     def _tree(self):
-        m = load_mod()
+        m = load_shape()
         td = tempfile.TemporaryDirectory()
         root = Path(td.name)
         out = root / "out"
@@ -1166,7 +1187,7 @@ class ArgvShapeDiagnosticTests(unittest.TestCase):
         return m, td, out, cwd, macros
 
     def test_attached_and_separate_optp_redaction(self) -> None:
-        m = load_mod()
+        m = load_shape()
         attached = m.argv_shape_line(
             [
                 "-optP-include",
@@ -1210,7 +1231,7 @@ class ArgvShapeDiagnosticTests(unittest.TestCase):
         self.assertIn("err=no-primary-source", attached)
 
     def test_info_versus_other_mode_and_none(self) -> None:
-        m = load_mod()
+        m = load_shape()
         info = m.argv_shape_line(["-optP-include", "--info"], None)
         langs = m.argv_shape_line(
             ["-optP-include", "--supported-languages"], None
@@ -1256,7 +1277,7 @@ class ArgvShapeDiagnosticTests(unittest.TestCase):
             td.cleanup()
 
     def test_secret_like_values_never_emitted(self) -> None:
-        m = load_mod()
+        m = load_shape()
         secret = "hunter2-password-token"
         line = m.argv_shape_line(["-optP", secret, "--info"], None)
         if secret in line or "hunter2" in line or "password" in line:
@@ -1270,7 +1291,7 @@ class ArgvShapeDiagnosticTests(unittest.TestCase):
         self.assertIn("<redacted>", line2)
 
     def test_path_and_package_id_redaction(self) -> None:
-        m = load_mod()
+        m = load_shape()
         line = m.argv_shape_line(
             [
                 "-this-unit-id",
@@ -1290,7 +1311,7 @@ class ArgvShapeDiagnosticTests(unittest.TestCase):
         self.assertIn("modes=-c", line)
 
     def test_length_cap_keeps_modes_header(self) -> None:
-        m = load_mod()
+        m = load_shape()
         argv = ["-O"] + ["-optP-DFOO=" + str(i) for i in range(80)] + ["--info"]
         line = m.argv_shape_line(argv, None)
         self.assertIn("modes=--info", line)
@@ -1415,3 +1436,407 @@ class ArgvShapeDiagnosticTests(unittest.TestCase):
         self.assertIn("err=no-primary-source", text)
         self.assertIn("-optP<macros>", text)
         self.assertNotIn("/nix/store/", text)
+
+
+def _abi_stage1_ghc():
+    meas = json.loads((EV_ABI / "measurements.json").read_text(encoding="utf-8"))
+    out = Path(meas["parent_incomplete_out"])
+    ghc = out / "cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc"
+    if ghc.is_file() and os.access(str(ghc), os.X_OK):
+        return ghc
+    return None
+
+
+class AbiHashPassthroughTests(unittest.TestCase):
+    def _tree(self):
+        m = load_mod()
+        td = tempfile.TemporaryDirectory()
+        root = Path(td.name)
+        out = root / "out"
+        cwd = root / "cwd"
+        out.mkdir()
+        cwd.mkdir()
+        macros = (
+            out
+            / "stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/autogen"
+            / "cabal_macros.h"
+        )
+        macros.parent.mkdir(parents=True)
+        macros.write_text("#define VERSION_ghc_bignum \"1.4\"\n", encoding="utf-8")
+        (cwd / "Dummy.hs").write_text("module Dummy where\n", encoding="utf-8")
+        return m, td, out, cwd, macros
+
+    def test_classifier_empty_leftover_skips_mixed_does_not(self) -> None:
+        m = load_mod()
+        optp = ["-optP-include", "-optP/x/cabal_macros.h"]
+        self.assertTrue(m.is_pure_query_passthrough(optp + ["--abi-hash"]))
+        self.assertTrue(
+            m.is_pure_query_passthrough(
+                [
+                    "-package-env=-",
+                    "--abi-hash",
+                    "-O",
+                    "-odir",
+                    "/tmp/odir",
+                    "-hidir",
+                    "/tmp/hidir",
+                    "-optP-include",
+                    "-optP/x/cabal_macros.h",
+                    "-this-unit-id",
+                    "libffi-clib-dummy",
+                    "-package-db",
+                    "/tmp/pkg.conf.d",
+                    "-XHaskell2010",
+                ]
+            )
+        )
+        self.assertFalse(m.is_pure_query_passthrough(optp + ["--abi-hash", "Dummy.hs"]))
+        self.assertFalse(m.is_pure_query_passthrough(["--abi-hash", "Dummy"]))
+        self.assertFalse(m.is_pure_query_passthrough(["--abi-hash", "-c", "Dummy.hs"]))
+        self.assertFalse(m.is_pure_query_passthrough(["--abi-hash", "-E"]))
+        self.assertFalse(m.is_pure_query_passthrough(["--abi-hash", "--info"]))
+        self.assertFalse(m.is_pure_query_passthrough(["-abi-hash"]))
+        self.assertFalse(m.is_pure_query_passthrough(["--abi-hash=Prelude"]))
+        self.assertFalse(m.is_pure_query_passthrough(optp + ["--info"]))
+        self.assertFalse(m.is_pure_query_passthrough(["--abi-hash", "-"]))
+        self.assertFalse(m.is_pure_query_passthrough(["--abi-hash", "-x", "hs"]))
+
+    def test_abi_hash_passthrough_no_shadow(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            argv = ["-optP-include", "-optP" + str(macros), "--abi-hash"]
+            result = m.transform(argv, str(out), str(cwd))
+            self.assertTrue(result.passthrough)
+            self.assertEqual(result.argv, argv)
+            self.assertEqual(result.created, [])
+            self.assertIn(str(out), result.argv[1])
+            self.assertFalse((cwd / SHADOW).exists())
+            self.assertFalse((out / SHADOW).exists())
+        finally:
+            td.cleanup()
+
+    def test_captured_like_leftover_zero_passthrough(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            hidir = cwd / "hi"
+            odir = cwd / "o"
+            hidir.mkdir()
+            odir.mkdir()
+            pkgdb = cwd / "pkg.conf.d"
+            pkgdb.mkdir()
+            argv = [
+                "-package-env=-",
+                "--abi-hash",
+                "-fbuilding-cabal-package",
+                "-O",
+                "-odir",
+                str(odir),
+                "-hidir",
+                str(hidir),
+                "-optP-include",
+                "-optP" + str(macros),
+                "-this-unit-id",
+                "libffi-clib-dummy",
+                "-hide-all-packages",
+                "-no-user-package-db",
+                "-package-db",
+                str(pkgdb),
+                "-XHaskell2010",
+            ]
+            new = m.transform_user_argv(argv, str(out), str(cwd))
+            self.assertEqual(new, argv)
+            self.assertFalse(any(SHADOW in a for a in new))
+            self.assertFalse((cwd / SHADOW).exists())
+            self.assertEqual(list(hidir.iterdir()), [])
+            self.assertEqual(list(odir.iterdir()), [])
+        finally:
+            td.cleanup()
+
+    def test_missing_macros_still_passthrough(self) -> None:
+        m, td, out, cwd, _macros = self._tree()
+        try:
+            missing = out / "stage2" / "missing_macros.h"
+            argv = ["-optP-include", "-optP" + str(missing), "--abi-hash"]
+            new = m.transform_user_argv(argv, str(out), str(cwd))
+            self.assertEqual(new, argv)
+            self.assertFalse(missing.exists())
+            self.assertFalse((cwd / SHADOW).exists())
+        finally:
+            td.cleanup()
+
+    def test_abi_hash_rsp_forwards_original_at_no_files(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            rsp = cwd / "ghc.rsp"
+            inner = [
+                "-optP-include",
+                "-optP" + str(macros),
+                "--abi-hash",
+            ]
+            rsp.write_text(m.escape_args(inner), encoding="utf-8")
+            user = ["@" + str(rsp)]
+            new = m.transform_user_argv(user, str(out), str(cwd))
+            self.assertEqual(new, user)
+            ghc_argv = m.ghc_argv_after_transform(
+                user, str(out), str(cwd), had_response_file=True
+            )
+            self.assertEqual(ghc_argv, [OBJDET, user[0]])
+            self.assertIn(str(macros), rsp.read_text(encoding="utf-8"))
+            self.assertFalse((cwd / SHADOW).exists())
+        finally:
+            td.cleanup()
+
+    def test_fake_ghc_records_original_optp_no_shadow(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            fake = cwd / "fake-ghc"
+            seen = cwd / "seen.txt"
+            fake.write_text(
+                "#!/bin/sh\n"
+                f'printf "%s\\n" "$@" > "{seen}"\n'
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake.chmod(0o755)
+            argv = ["-optP-include", "-optP" + str(macros), "--abi-hash"]
+            old = os.getcwd()
+            os.chdir(str(cwd))
+            try:
+                rc = m.main(
+                    ["--real-ghc", str(fake), "--out", str(out), "--", *argv]
+                )
+            finally:
+                os.chdir(old)
+            self.assertEqual(rc, 0)
+            recorded = seen.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(recorded, [OBJDET, *argv])
+            self.assertFalse((cwd / SHADOW).exists())
+        finally:
+            td.cleanup()
+
+    def test_mixed_dummy_hs_transforms_not_skip(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            argv = [
+                "-optP-include",
+                "-optP" + str(macros),
+                "--abi-hash",
+                "Dummy.hs",
+            ]
+            new = m.transform_user_argv(argv, str(out), str(cwd))
+            self.assertNotEqual(new, argv)
+            self.assertTrue(new[1].startswith("-optP" + SHADOW))
+            rel = new[1][len("-optP") :]
+            self.assertTrue((cwd / rel).is_file())
+            self.assertEqual((cwd / rel).read_bytes(), macros.read_bytes())
+        finally:
+            td.cleanup()
+
+    def test_mixed_dummy_module_transforms_not_skip(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            argv = ["-optP" + str(macros), "--abi-hash", "Dummy"]
+            new = m.transform_user_argv(argv, str(out), str(cwd))
+            self.assertNotEqual(new, argv)
+            self.assertTrue(new[0].startswith("-optP" + SHADOW))
+        finally:
+            td.cleanup()
+
+    def test_mixed_c_e_info_fail_closed_or_transform(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        optp = ["-optP-include", "-optP" + str(macros)]
+        try:
+            for extra in (["--abi-hash", "-E"], ["--abi-hash", "--info"]):
+                with self.assertRaises(m.OptPOutStableError):
+                    m.transform_user_argv(optp + extra, str(out), str(cwd))
+                self.assertFalse((cwd / SHADOW).exists(), extra)
+            new = m.transform_user_argv(
+                optp + ["--abi-hash", "-c", "Dummy.hs"], str(out), str(cwd)
+            )
+            self.assertTrue(new[1].startswith("-optP" + SHADOW))
+        finally:
+            td.cleanup()
+
+    def test_malformed_single_dash_and_equals_fail_closed(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            for extra in (["-abi-hash"], ["--abi-hash=Prelude"]):
+                with self.assertRaises(m.OptPOutStableError):
+                    m.transform_user_argv(
+                        ["-optP" + str(macros)] + extra, str(out), str(cwd)
+                    )
+                self.assertFalse((cwd / SHADOW).exists(), extra)
+        finally:
+            td.cleanup()
+
+    def test_live_helper_still_fail_closes_abi_hash_optp(self) -> None:
+        m = load_wired()
+        td = tempfile.TemporaryDirectory()
+        try:
+            root = Path(td.name)
+            out = root / "out"
+            cwd = root / "cwd"
+            out.mkdir()
+            cwd.mkdir()
+            macros = (
+                out
+                / "stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/autogen"
+                / "cabal_macros.h"
+            )
+            macros.parent.mkdir(parents=True)
+            macros.write_text("#define VERSION_ghc_bignum \"1.4\"\n", encoding="utf-8")
+            self.assertTrue(m.ARGV_SHAPE_ON_ERROR)
+            self.assertNotIn("--abi-hash", m.QUERY_PASSTHROUGH_TOKENS)
+            with self.assertRaises(m.OptPOutStableError):
+                m.transform_user_argv(
+                    ["-optP-include", "-optP" + str(macros), "--abi-hash"],
+                    str(out),
+                    str(cwd),
+                )
+            self.assertFalse((cwd / SHADOW).exists())
+        finally:
+            td.cleanup()
+
+    def test_proposed_fail_closed_info_emits_no_shape(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            fake = cwd / "fake-ghc"
+            fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake.chmod(0o755)
+            old = os.getcwd()
+            buf = io.StringIO()
+            os.chdir(str(cwd))
+            try:
+                with redirect_stderr(buf):
+                    rc = m.main(
+                        [
+                            "--real-ghc",
+                            str(fake),
+                            "--out",
+                            str(out),
+                            "--",
+                            "-optP-include",
+                            "-optP" + str(macros),
+                            "--info",
+                        ]
+                    )
+            finally:
+                os.chdir(old)
+            self.assertEqual(rc, 2)
+            err = buf.getvalue()
+            self.assertIn("OptPOutStableError", err)
+            self.assertNotIn("OptPArgvShape", err)
+            self.assertFalse((cwd / SHADOW).exists())
+        finally:
+            td.cleanup()
+
+    def test_recorded_pinned_ghc_empty_abi_hash_identical(self) -> None:
+        probes = EV_ABI / "probes"
+        empty = (probes / "A_empty.stdout").read_text(encoding="utf-8")
+        self.assertEqual(empty, EMPTY_ABI_HASH)
+        for label in (
+            "A_empty",
+            "B_optP_macros",
+            "C_optP_other",
+            "D_captured_like",
+            "E_captured_like_no_optP",
+            "F_missing_macros",
+        ):
+            stdout = (probes / (label + ".stdout")).read_text(encoding="utf-8")
+            stderr = (probes / (label + ".stderr")).read_text(encoding="utf-8")
+            rc = int((probes / (label + ".rc")).read_text(encoding="utf-8").strip())
+            created = (probes / (label + ".created.txt")).read_text(encoding="utf-8")
+            self.assertEqual(rc, 0, label)
+            self.assertEqual(stdout, EMPTY_ABI_HASH, label)
+            self.assertEqual(stderr, "", label)
+            self.assertEqual(created, "", label)
+
+    def test_recorded_mixed_and_malformed_must_not_skip(self) -> None:
+        probes = EV_ABI / "probes"
+        mixed = {
+            "G_mixed_Dummy_hs": "Could not find module",
+            "H_mixed_Dummy_mod": "Could not find module",
+            "I_mixed_c": "cannot use `--abi-hash' with `-c'",
+            "K_mixed_E": "cannot use `--abi-hash' with `-E'",
+            "L_mixed_info": "cannot use `--abi-hash' with `--info'",
+        }
+        for label, needle in mixed.items():
+            rc = int((probes / (label + ".rc")).read_text(encoding="utf-8").strip())
+            stderr = (probes / (label + ".stderr")).read_text(encoding="utf-8")
+            stdout = (probes / (label + ".stdout")).read_text(encoding="utf-8")
+            created = (probes / (label + ".created.txt")).read_text(encoding="utf-8")
+            self.assertEqual(rc, 1, label)
+            self.assertIn(needle, stderr, label)
+            self.assertEqual(stdout, "", label)
+            self.assertEqual(created, "", label)
+        prelude_err = (probes / "M_Prelude.stderr").read_text(encoding="utf-8")
+        prelude_optp = (probes / "N_Prelude_optP.stderr").read_text(encoding="utf-8")
+        self.assertIn("Could not find module", prelude_err)
+        self.assertEqual(prelude_err, prelude_optp)
+
+    @unittest.skipUnless(_abi_stage1_ghc() is not None, "yx4xhv14 stage1 ghc absent")
+    def test_actual_pinned_ghc_abi_hash_with_and_without_optp(self) -> None:
+        ghc = _abi_stage1_ghc()
+        if ghc is None:
+            self.fail("stage1 ghc")
+        with tempfile.TemporaryDirectory() as td:
+            cwd = Path(td)
+            macros = cwd / "cabal_macros.h"
+            macros.write_text("#define VERSION_ghc_bignum \"1.4\"\n", encoding="utf-8")
+            missing = cwd / "missing_macros.h"
+            hidir = cwd / "hi"
+            odir = cwd / "o"
+            hidir.mkdir()
+            odir.mkdir()
+            (cwd / "Dummy.hs").write_text("module Dummy where\n", encoding="utf-8")
+            before = {p.name: p.stat().st_mtime_ns for p in cwd.rglob("*") if p.is_file()}
+            plain = subprocess.run(
+                [str(ghc), "--abi-hash"],
+                check=False,
+                capture_output=True,
+                cwd=str(cwd),
+            )
+            optp = subprocess.run(
+                [
+                    str(ghc),
+                    "-optP-include",
+                    "-optP" + str(macros),
+                    "--abi-hash",
+                ],
+                check=False,
+                capture_output=True,
+                cwd=str(cwd),
+            )
+            missing_run = subprocess.run(
+                [
+                    str(ghc),
+                    "-optP-include",
+                    "-optP" + str(missing),
+                    "--abi-hash",
+                ],
+                check=False,
+                capture_output=True,
+                cwd=str(cwd),
+            )
+            mixed = subprocess.run(
+                [str(ghc), "--abi-hash", "Dummy.hs"],
+                check=False,
+                capture_output=True,
+                cwd=str(cwd),
+            )
+            self.assertEqual(plain.returncode, 0)
+            self.assertEqual(optp.returncode, 0)
+            self.assertEqual(missing_run.returncode, 0)
+            self.assertEqual(plain.stdout, optp.stdout)
+            self.assertEqual(plain.stdout, missing_run.stdout)
+            self.assertEqual(plain.stdout.decode("ascii"), EMPTY_ABI_HASH)
+            self.assertEqual(plain.stderr, b"")
+            self.assertEqual(optp.stderr, b"")
+            self.assertEqual(missing.stat().st_mtime_ns if missing.exists() else 0, 0)
+            self.assertFalse(missing.exists())
+            self.assertEqual(mixed.returncode, 1)
+            self.assertIn(b"Could not find module", mixed.stderr)
+            self.assertEqual(list(hidir.iterdir()), [])
+            self.assertEqual(list(odir.iterdir()), [])
+            after = {p.name: p.stat().st_mtime_ns for p in cwd.rglob("*") if p.is_file()}
+            self.assertEqual(set(after) - set(before), set())
