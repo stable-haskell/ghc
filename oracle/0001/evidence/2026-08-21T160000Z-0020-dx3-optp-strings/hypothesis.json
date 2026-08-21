@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "hypothesis",
+  "not_an_oracle": true,
+  "experiment": "DX3 P-DIAG-OPTP-STRINGS",
+  "not_e6": true,
+  "not_e7": true,
+  "diagnosis_not_ac6_fix": true,
+  "native_ghc_build": false,
+  "live_recipe_edit": false,
+  "statement": "DX1 Dummy cpp-options.signature Fingerprint is fingerprintStrings of Cabal's ordered -optP list after addOptP prepends: [cabal_macros.h path, \"-include\"]. First realization hashes the E2 $out path under y7gqq93d; the --rebuild realization hashes the distinct $out path under d6gjiy0. Sandbox nonce paths do not match. Dumped cpp-options.includes (ifaceCppIncludes / -I / outputdir) are a different field and may show the registered y7gqq93d prefix even when the hashed -optP string is d6gjiy0.",
+  "falsifier": "Neither y7 nor d6 macros path yields an exact 32-hex match; sandbox paths match instead; fwrite Dummy compile with those -optP strings disagrees; live recipe edited; E6/E7 started.",
+  "protected_paths": [
+    "oracle/expected/",
+    "nix/native-ghc.nix",
+    "nix/cabal-e1-storedir-wrapper.py",
+    "no E6/E7",
+    "stable-ghc-9.14 @ 2c2ebfa8a18a017f023d3681efc98e6731281abd"
+  ]
+}

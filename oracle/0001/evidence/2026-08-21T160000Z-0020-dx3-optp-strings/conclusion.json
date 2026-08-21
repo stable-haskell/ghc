@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "diagnosis",
+  "not_an_oracle": true,
+  "experiment": "DX3 P-DIAG-OPTP-STRINGS",
+  "diagnosis_not_ac6_fix": true,
+  "not_e6": true,
+  "not_e7": true,
+  "live_recipe_edited": false,
+  "native_ghc_rebuilt": false,
+  "e6_may_proceed": false,
+  "e7_may_proceed": false,
+  "goal_0020_may_complete": false,
+  "goal_0001_may_unblock": false,
+  "exact_full_fingerprint_match_both_sides": true,
+  "named_first_list": [
+    "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/autogen/cabal_macros.h",
+    "-include"
+  ],
+  "named_check_list": [
+    "/nix/store/d6gjiy0ps6cadg9cxklif8dd7h7752ax-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/autogen/cabal_macros.h",
+    "-include"
+  ],
+  "named_first_fp": "9711c37daff6e712ea20f13bdb59235e",
+  "named_check_fp": "b0625122fab652163853820b259a17cb",
+  "root_is_out_derived_cabal_macros_path": true,
+  "sandbox_paths_match": false,
+  "includePaths_are_not_optP_strings": true,
+  "macros_contents_equal": true,
+  "dx2_ident_impl_validated": true,
+  "fwrite_confirmed": true,
+  "Id_single_macros_not_exact": true
+}

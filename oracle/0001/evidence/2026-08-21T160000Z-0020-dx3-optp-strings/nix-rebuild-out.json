@@ -1,0 +1,12 @@
+{
+  "first_setupDistPref_contains_y7": true,
+  "rebuild_checking_outputs_line": "checking outputs of '/nix/store/1wax7zhy0bbvwms2jmgflb9n4yf7hriq-ghc-jvm-native-oracle-9.14.drv'",
+  "rebuild_setupDistPref_d6_example": "/nix/store/d6gjiy0ps6cadg9cxklif8dd7h7752ax-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4",
+  "first_setupDistPref_y7_example": "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4",
+  "nix_error": "derivation '/nix/store/1wax7zhy0bbvwms2jmgflb9n4yf7hriq-ghc-jvm-native-oracle-9.14.drv' may not be deterministic: output \"/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14\" differs",
+  "registered_out": "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14",
+  "rebuild_out": "/nix/store/d6gjiy0ps6cadg9cxklif8dd7h7752ax-ghc-jvm-native-oracle-9.14",
+  "includePaths_check_dummy_are_y7_not_d6": true,
+  "optP_fingerprint_check_is_d6_not_y7": true,
+  "e2_maps_builddir_to_dollar_out_stageN": true
+}

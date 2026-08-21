@@ -1,0 +1,226 @@
+{
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "fingerprint_impl": "GHC.Internal.Fingerprint fingerprintString/fingerprintStrings @ 2c2ebfa8",
+  "hashed_order": "[macros_path, \"-include\"]  # addOptP prepends Cabal -optP-include then -optP<path>",
+  "dx2_ident_validation": {
+    "path": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/dx2-opt-p-rd2tgmbz/shared-out/autogen/cabal_macros.h",
+    "want": "6460846d8b7714fe84f79ac41fdd5be8",
+    "got": "6460846d8b7714fe84f79ac41fdd5be8",
+    "exact": true
+  },
+  "packages": [
+    {
+      "module": "Dummy_bignum",
+      "pkg": "ghc-bignum-1.4",
+      "want_first": "9711c37daff6e712ea20f13bdb59235e",
+      "want_check": "b0625122fab652163853820b259a17cb",
+      "candidates": {
+        "e2_out_first_y7": {
+          "path": "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/autogen/cabal_macros.h",
+          "fp": "9711c37daff6e712ea20f13bdb59235e",
+          "exists": true
+        },
+        "e2_out_check_d6": {
+          "path": "/nix/store/d6gjiy0ps6cadg9cxklif8dd7h7752ax-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/autogen/cabal_macros.h",
+          "fp": "b0625122fab652163853820b259a17cb",
+          "exists": true
+        },
+        "sandbox_first": {
+          "path": "/nix/var/nix/builds/nix-65628-524483053/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/autogen/cabal_macros.h",
+          "fp": "4fd75006e7d0b512c02ffbd9fd5580f0",
+          "exists": false
+        },
+        "sandbox_check": {
+          "path": "/nix/var/nix/builds/nix-19665-1464732888/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/autogen/cabal_macros.h",
+          "fp": "7ca291a9e831cd8a8c3604c687569ca4",
+          "exists": false
+        },
+        "relative_autogen": {
+          "path": "autogen/cabal_macros.h",
+          "fp": "5e10431380ede6a16824fa8f8861bad8",
+          "exists": false
+        }
+      },
+      "first_exact": true,
+      "check_exact": true,
+      "sandbox_first_exact": false,
+      "sandbox_check_exact": false,
+      "ordered_list": [
+        "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/autogen/cabal_macros.h",
+        "-include"
+      ],
+      "hashed_list_first": [
+        "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/autogen/cabal_macros.h",
+        "-include"
+      ],
+      "hashed_list_check": [
+        "/nix/store/d6gjiy0ps6cadg9cxklif8dd7h7752ax-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/autogen/cabal_macros.h",
+        "-include"
+      ]
+    },
+    {
+      "module": "Dummy_prim",
+      "pkg": "ghc-prim-0.13.1",
+      "want_first": "1946401fc39f0de63a854dd56fd08e74",
+      "want_check": "35ab9a97683f5d20422ca07fbe6d37a5",
+      "candidates": {
+        "e2_out_first_y7": {
+          "path": "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+          "fp": "1946401fc39f0de63a854dd56fd08e74",
+          "exists": true
+        },
+        "e2_out_check_d6": {
+          "path": "/nix/store/d6gjiy0ps6cadg9cxklif8dd7h7752ax-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+          "fp": "35ab9a97683f5d20422ca07fbe6d37a5",
+          "exists": true
+        },
+        "sandbox_first": {
+          "path": "/nix/var/nix/builds/nix-65628-524483053/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+          "fp": "9448fb544edcdacc4c8787bde2f3abd6",
+          "exists": false
+        },
+        "sandbox_check": {
+          "path": "/nix/var/nix/builds/nix-19665-1464732888/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+          "fp": "16639c3d7cff1442882eccc1da89fc4b",
+          "exists": false
+        },
+        "relative_autogen": {
+          "path": "autogen/cabal_macros.h",
+          "fp": "5e10431380ede6a16824fa8f8861bad8",
+          "exists": false
+        }
+      },
+      "first_exact": true,
+      "check_exact": true,
+      "sandbox_first_exact": false,
+      "sandbox_check_exact": false,
+      "ordered_list": [
+        "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+        "-include"
+      ],
+      "hashed_list_first": [
+        "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+        "-include"
+      ],
+      "hashed_list_check": [
+        "/nix/store/d6gjiy0ps6cadg9cxklif8dd7h7752ax-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+        "-include"
+      ]
+    },
+    {
+      "module": "Data.Maybe",
+      "pkg": "base-4.22.0.0",
+      "want_first": "fd40a0f41c66d81ab23e8d55264d6397",
+      "want_check": "9814f0d8f310841a06c9d647a12ca70e",
+      "candidates": {
+        "e2_out_first_y7": {
+          "path": "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/autogen/cabal_macros.h",
+          "fp": "fd40a0f41c66d81ab23e8d55264d6397",
+          "exists": true
+        },
+        "e2_out_check_d6": {
+          "path": "/nix/store/d6gjiy0ps6cadg9cxklif8dd7h7752ax-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/autogen/cabal_macros.h",
+          "fp": "9814f0d8f310841a06c9d647a12ca70e",
+          "exists": true
+        },
+        "sandbox_first": {
+          "path": "/nix/var/nix/builds/nix-65628-524483053/source/_build/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/autogen/cabal_macros.h",
+          "fp": "58f63761bf85c2fc4f469ac03f8dd570",
+          "exists": false
+        },
+        "sandbox_check": {
+          "path": "/nix/var/nix/builds/nix-19665-1464732888/source/_build/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/autogen/cabal_macros.h",
+          "fp": "2df2f0d9b26bad08eb7f4f622c492e93",
+          "exists": false
+        },
+        "relative_autogen": {
+          "path": "autogen/cabal_macros.h",
+          "fp": "5e10431380ede6a16824fa8f8861bad8",
+          "exists": false
+        }
+      },
+      "first_exact": true,
+      "check_exact": true,
+      "sandbox_first_exact": false,
+      "sandbox_check_exact": false,
+      "ordered_list": [
+        "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/autogen/cabal_macros.h",
+        "-include"
+      ],
+      "hashed_list_first": [
+        "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/autogen/cabal_macros.h",
+        "-include"
+      ],
+      "hashed_list_check": [
+        "/nix/store/d6gjiy0ps6cadg9cxklif8dd7h7752ax-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/autogen/cabal_macros.h",
+        "-include"
+      ]
+    },
+    {
+      "module": "Paths_Cabal",
+      "pkg": "Cabal-3.17.0.1",
+      "want_first": "ce6dae2830992a215a49fa997a9dd873",
+      "want_check": "9fb786bd331d9eb5512019062d597192",
+      "candidates": {
+        "e2_out_first_y7": {
+          "path": "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h",
+          "fp": "ce6dae2830992a215a49fa997a9dd873",
+          "exists": true
+        },
+        "e2_out_check_d6": {
+          "path": "/nix/store/d6gjiy0ps6cadg9cxklif8dd7h7752ax-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h",
+          "fp": "9fb786bd331d9eb5512019062d597192",
+          "exists": true
+        },
+        "sandbox_first": {
+          "path": "/nix/var/nix/builds/nix-65628-524483053/source/_build/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h",
+          "fp": "af5add77ddad569a63433f8d4cc3084e",
+          "exists": false
+        },
+        "sandbox_check": {
+          "path": "/nix/var/nix/builds/nix-19665-1464732888/source/_build/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h",
+          "fp": "466a1e8396d5ebf7aae8725e52fc4dcd",
+          "exists": false
+        },
+        "relative_autogen": {
+          "path": "autogen/cabal_macros.h",
+          "fp": "5e10431380ede6a16824fa8f8861bad8",
+          "exists": false
+        }
+      },
+      "first_exact": true,
+      "check_exact": true,
+      "sandbox_first_exact": false,
+      "sandbox_check_exact": false,
+      "ordered_list": [
+        "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h",
+        "-include"
+      ],
+      "hashed_list_first": [
+        "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h",
+        "-include"
+      ],
+      "hashed_list_check": [
+        "/nix/store/d6gjiy0ps6cadg9cxklif8dd7h7752ax-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h",
+        "-include"
+      ]
+    }
+  ],
+  "Id": {
+    "want_first": "308151f440576bc08fb4ec464d9ec362",
+    "want_check": "d38515cadea5f4f4a4816e77afcc9fb2",
+    "e2_out_first_y7_fp": "07f1e2458d2447b846973d3b1678ae48",
+    "e2_out_check_d6_fp": "30caa9d40b9a76c3102db63078132c9e",
+    "single_macros_exact": false,
+    "note": "compiler package has extra -optP; Dummy/Maybe/Paths_Cabal are the exact single-macros matches"
+  },
+  "fwrite": {
+    "first_y7_sig": "(9711c37daff6e712ea20f13bdb59235e) []",
+    "check_d6_sig": "(b0625122fab652163853820b259a17cb) []",
+    "first_exact": true,
+    "check_exact": true,
+    "compiler": "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc"
+  },
+  "macros_bytes_equal_first_vs_check_dummy_bignum": true
+}

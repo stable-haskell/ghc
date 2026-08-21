@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1197,
+  "file_count": 1213,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 4810,
-      "sha256": "cb942e5089da207bab6cfbcf04de9c29980286c5f385e8206d37e12baaeca931"
+      "bytes": 4849,
+      "sha256": "11de41aaee0584d8c078fb8d44fc6fad0c1afac6fcbb0ded50865c48f6e92757"
     },
     {
       "path": "README.md",
@@ -5465,6 +5465,81 @@
       "sha256": "5245b89acb46d14e55a84ac90af9286b6f2f6165829b3e65062cd93b8a947c37"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/README.md",
+      "bytes": 1744,
+      "sha256": "512e35ca6c483ba74fb12462251373d38b11cdb72b5a7ccb30ecd2e73f126503"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/SHA256SUMS",
+      "bytes": 1308,
+      "sha256": "35ab4dabf392578d28f15ad473b992970efda83eda7a241636992e0b3bc0a215"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/candidates.json",
+      "bytes": 10520,
+      "sha256": "847374bfdca4c0a0a18e699eb772c014d37c4e6bcf6ef4d95cf6c59a3928a3e8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/conclusion.json",
+      "bytes": 1205,
+      "sha256": "b31810303507907a6bb39c4fb8c3bb78fd83c406429bd3a8b4bc9aa6dd980954"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/fingerprint_strings.py",
+      "bytes": 1123,
+      "sha256": "4db2fc3ff77b908de7a066c3f0dc6c8ef28484090dd7e33019e9301036b03159"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/fwrite/check_d6.Dummy.hi.iface.txt",
+      "bytes": 2463,
+      "sha256": "7b3ec0e5ed506463957d65959196a64952754b25997fea8105a5449cbec0485c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/fwrite/first_y7.Dummy.hi.iface.txt",
+      "bytes": 2463,
+      "sha256": "ed9091f4d72ef83db1334724d1a1af8cfce24c3b5e6276cdba9db362571675a3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/hypothesis.json",
+      "bytes": 1157,
+      "sha256": "bf096d8550cc10e626f3f19dd8f630d0344d18f8cfe80364ecac519e6e9876ec"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/measurements.json",
+      "bytes": 684,
+      "sha256": "4823cda67bf71935d01936f333a17ce09ffb3878d8d9d2e138fa9ae252982c89"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/nix-rebuild-out.json",
+      "bytes": 1200,
+      "sha256": "febcf4a7bebe46bfcaa0205bd9207addcfb1bf673a38ea8c412387d95b43e4aa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/proposal.md",
+      "bytes": 1389,
+      "sha256": "f1a0f95a86cfb46a31101e85dd63742b32d89004cd6fd5a456aaa66aaac23695"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/sources/Cabal.GHC.Internal.ghcOptCppIncludes.hs",
+      "bytes": 510,
+      "sha256": "dd5bc114548af89792f16b50e34f0694ca1649cca68be93e09cb85aa881e245d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/sources/Cabal.Program.GHC.optP-include.hs",
+      "bytes": 466,
+      "sha256": "2a01d49e8346d9a7e63cd12675c74c9d80fed86efd6c478e5eb1941567451e4e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/sources/GHC.Driver.Session.addOptP.hs",
+      "bytes": 350,
+      "sha256": "d502b8ddb8023699a66a6a0fcabcd9da74672cc0f4af5b1019f68fdb17dcfd3d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/sources/GHC.Internal.Fingerprint.fingerprintString.hs",
+      "bytes": 1159,
+      "sha256": "33d26a244c318314e4f22e70ed8d651b849990ee13d98d0a6783da4b961b3fbe"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -5878,6 +5953,11 @@
       "path": "tests/provenance/test_dx2_opt_p_signature.py",
       "bytes": 11079,
       "sha256": "42849ac1085af0f00ded49afa8ee92ebc0c4bbdde7c86733b6abda9be4e796a5"
+    },
+    {
+      "path": "tests/provenance/test_dx3_optp_strings.py",
+      "bytes": 8061,
+      "sha256": "7c820a8cb0e75f5c26a75b59a5b5a4586a3dd75e6fed8dfa5d5f7b1193a910fb"
     },
     {
       "path": "tests/provenance/test_e1_storedir.py",
