@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-21T07:18:00Z",
+  "head": "f3788790805bd0543b88a7185d567951d4a76081",
+  "experiment": "E5 P-DET-THREADS forensics",
+  "facts": {
+    "drv": "/nix/store/0qpldaycnz8x9lych91rhbvlp35gwppw-ghc-jvm-native-oracle-9.14.drv",
+    "iface_reader": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "check_ghc_executed": false,
+    "hi_files_not_mutated": true,
+    "e6_started": false,
+    "e7_started": false,
+    "ac6_second_build_reproduces": false,
+    "oracle_expected_0001": "absent",
+    "raw_output_preserved": true,
+    "preserved_copy": ".cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14"
+  }
+}

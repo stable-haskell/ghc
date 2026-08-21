@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "kind": "observed-limitation",
+  "not_a_root_cause": true,
+  "not_an_oracle": true,
+  "event": "During earlier AC6 evidence collection, invoking the forensic-copy check compiler ($FORE/bin/ghc --show-iface) received SIGKILL. This slice did not repeat that execution. SIGKILL is an observed limitation of running an invalid-Nix-path copied compiler; it does not explain the AC6 hash mismatch.",
+  "this_slice_executed_check_ghc": false,
+  "iface_reader": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "iface_reader_is_first_realization": true,
+  "hi_files_not_mutated": true,
+  "ac6_failure_evidence": "nix may not be deterministic; exact file hashes differ"
+}

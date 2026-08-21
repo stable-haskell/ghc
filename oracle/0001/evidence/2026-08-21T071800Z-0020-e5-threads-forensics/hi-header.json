@@ -1,0 +1,148 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "total_hi": 11367,
+  "changed_hi": 11367,
+  "identical_hi": 0,
+  "magic_prefix_hex": "01face64043930383400",
+  "first_diff_offset_histogram": {
+    "84": 345,
+    "33": 795,
+    "85": 229,
+    "32": 1693,
+    "31": 2715,
+    "86": 112,
+    "82": 127,
+    "83": 209,
+    "46": 143,
+    "45": 50,
+    "30": 18,
+    "47": 66,
+    "10": 15,
+    "87": 8,
+    "81": 26,
+    "44": 4,
+    "80": 2,
+    "48": 2,
+    "13": 4796,
+    "12": 12
+  },
+  "size_delta_histogram_copy_minus_orig": {
+    "0": 3205,
+    "-1": 2324,
+    "1": 2436,
+    "2": 1852,
+    "-3": 233,
+    "-2": 958,
+    "-4": 25,
+    "5": 5,
+    "3": 297,
+    "4": 22,
+    "12": 2,
+    "-6": 3,
+    "-7": 3,
+    "-12": 1,
+    "-5": 1
+  },
+  "sample_heads": [
+    {
+      "path": "cabal-store/stage1/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/ComponentsGraph.hi",
+      "orig_size": 8879,
+      "check_size": 8879,
+      "first_diff_offset": 84,
+      "orig_head_hex": "01face64043930383400beadcba4e6e9e6b5fe01a083ddbfd59d928e03000022ae00000c5b00000b980000010000b7e1",
+      "check_head_hex": "01face64043930383400beadcba4e6e9e6b5fe01a083ddbfd59d928e03000022ae00000c5b00000b980000010000b7e1"
+    },
+    {
+      "path": "cabal-store/stage1/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/Configure.hi",
+      "orig_size": 12301,
+      "check_size": 12300,
+      "first_diff_offset": 33,
+      "orig_head_hex": "01face64043930383400cdcb98b2d788a3b7a001d7a5d88e93e491e294010000300c00001432000013a40000010000ad",
+      "check_head_hex": "01face64043930383400cdcb98b2d788a3b7a001d7a5d88e93e491e294010000300b00001431000013a30000010000ad"
+    },
+    {
+      "path": "cabal-store/stage1/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/ConfiguredComponent.hi",
+      "orig_size": 16058,
+      "check_size": 16058,
+      "first_diff_offset": 85,
+      "orig_head_hex": "01face64043930383400e9a5aa92cfa2f7b1cd019f8ec0e98fb1cef81100003eb90000232a000020e00000010000bde5",
+      "check_head_hex": "01face64043930383400e9a5aa92cfa2f7b1cd019f8ec0e98fb1cef81100003eb90000232a000020e00000010000bde5"
+    },
+    {
+      "path": "cabal-store/stage1/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/DescribeUnitId.hi",
+      "orig_size": 8099,
+      "check_size": 8099,
+      "first_diff_offset": 84,
+      "orig_head_hex": "01face64043930383400fbd1edae86ead8acf401d583f8e7feeabdbff50100001fa200000c7900000bee000001000094",
+      "check_head_hex": "01face64043930383400fbd1edae86ead8acf401d583f8e7feeabdbff50100001fa200000c7900000bee000001000094"
+    },
+    {
+      "path": "cabal-store/stage1/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/FullUnitId.hi",
+      "orig_size": 10442,
+      "check_size": 10441,
+      "first_diff_offset": 32,
+      "orig_head_hex": "01face64043930383400e9f2dff5d8d583837bdfa9acc39db3c19b8001000028c900001c3200001ad600000100008eef",
+      "check_head_hex": "01face64043930383400e9f2dff5d8d583837bdfa9acc39db3c19b8001000028c800001c3100001ad500000100008eef"
+    },
+    {
+      "path": "cabal-store/stage1/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/Id.hi",
+      "orig_size": 8568,
+      "check_size": 8569,
+      "first_diff_offset": 32,
+      "orig_head_hex": "01face64043930383400a5e382b5dc8592a443c1af8eb2ed88ddf18f010000217700000b7200000ae30000010000d8db",
+      "check_head_hex": "01face64043930383400a5e382b5dc8592a443c1af8eb2ed88ddf18f010000217800000b7300000ae40000010000d8db"
+    },
+    {
+      "path": "cabal-store/stage1/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/LinkedComponent.hi",
+      "orig_size": 18183,
+      "check_size": 18184,
+      "first_diff_offset": 31,
+      "orig_head_hex": "01face64043930383400aa91bbaa9ae9ddfb09b5818af599ade099260000470600002964000026dd0000010000eaae86",
+      "check_head_hex": "01face64043930383400aa91bbaa9ae9ddfb09b5818af599ade099260000470700002965000026de0000010000eaae86"
+    },
+    {
+      "path": "cabal-store/stage1/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/MixLink.hi",
+      "orig_size": 9645,
+      "check_size": 9645,
+      "first_diff_offset": 86,
+      "orig_head_hex": "01face64043930383400c985aafde0fafcec9b01add0d680dbb6edf2d601000025ac000011d1000011210000010000af",
+      "check_head_hex": "01face64043930383400c985aafde0fafcec9b01add0d680dbb6edf2d601000025ac000011d1000011210000010000af"
+    }
+  ],
+  "paths_cabal": {
+    "path": "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Paths_Cabal.hi",
+    "orig_sha256": "6241cc1d4f2a7c11e6cb2e9b99081f019fe506952e12e76e1ad9e8dd6e6e6f1c",
+    "copy_sha256": "4b9ba6d3e2fbadc5c94fce8f26a92d60bfcd3b40b03ab22030ac45d1c64402ff",
+    "orig_bytes": 10397,
+    "copy_bytes": 10395,
+    "first_diff_offset": 13,
+    "orig_abi": "fbddbcc8b1efa98c602da79870af52c8",
+    "copy_abi": "6e05e8075528be12349cf050559835f8",
+    "orig_iface": "d7813f357e07dcc2a6f4b2ff64cf8b96",
+    "copy_iface": "b809c0a77c24546ae22da3854e7ba32e",
+    "orig_src": "625f321c8b04da1518e2938d734b54c5",
+    "copy_src": "07c7325f96706bd716bb81be19bab0b9",
+    "orig_flags": "764ccb52b00abb55cd17de6056f7872c",
+    "copy_flags": "7d04b2df3280e2586723beafbd886e53",
+    "orig_head_hex": "01face6404393134300000002892000020ad00001ea100001d980000010000c2b99ff0d7e6cfc0d7019697bea6f6dfac",
+    "copy_head_hex": "01face6404393134300000002890000020ab00001e9f00001d960000010000eaa891e1f794f084b801aec6eef3d4f0e8"
+  },
+  "dummy": {
+    "path": "cabal-store/stage2/host/aarch64-apple-darwin/lib/ghc-bignum-1.4/Dummy.hi",
+    "orig_sha256": "6d7861f2251fb6b890f3c784be55086388e7322ca4be0a86ac950b33a44b68c2",
+    "copy_sha256": "01189e14a3312e392465073abddc782534b04c9d5b08097e08da91edba49d025",
+    "orig_bytes": 850,
+    "copy_bytes": 848,
+    "first_diff_offset": 13,
+    "orig_abi": "4d4d9e96409a14fcfb94bb3a3c876f7b",
+    "copy_abi": "4d4d9e96409a14fcfb94bb3a3c876f7b",
+    "orig_flags": "ece2d2f56492f156d06e4a8e108035e6",
+    "copy_flags": "0b1083573f3812c364dabd0eca24fd5f",
+    "check_abi": "4d4d9e96409a14fcfb94bb3a3c876f7b",
+    "check_flags": "0b1083573f3812c364dabd0eca24fd5f",
+    "orig_head_hex": "01face6404393134300000000347000002ac0000028400000254000001000098c0dedbbaa693cb8301eb9bf0c3f29eb7",
+    "copy_head_hex": "01face6404393134300000000345000002aa00000282000002520000010000dba69d9baaebabf829b9dff6a98aaed181"
+  }
+}

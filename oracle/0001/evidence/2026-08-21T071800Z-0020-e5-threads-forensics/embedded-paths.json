@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "orig_nonce_in_bin_ghc": 0,
+  "check_nonce_in_bin_ghc": 0,
+  "nix_var_builds_in_orig_bin": 0,
+  "nix_var_builds_in_copy_bin": 0,
+  "orig_hash_llniv2pm_in_bin_ghc": 303,
+  "copy_hash_llniv2pm_in_bin_ghc": 303,
+  "orig_hash_9zx9g6p3_in_bin_ghc": 0,
+  "check_hash_9zx9g6p3_in_bin_ghc": 0,
+  "paths_orig_llniv2pm": 7,
+  "paths_copy_llniv2pm": 7,
+  "paths_orig_9zx9g6p3": 0,
+  "paths_copy_9zx9g6p3": 0,
+  "wrap_scripts_equal": true
+}

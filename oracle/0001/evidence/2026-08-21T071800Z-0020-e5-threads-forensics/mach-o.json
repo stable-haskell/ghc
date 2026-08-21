@@ -1,0 +1,201 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "original": {
+    "path": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "bytes": 160999632,
+    "sha256": "775adac590ba117b89332cc3e97514e954c74a46ac53138bea67be1ac540d046",
+    "ncmds": 18,
+    "lc_uuid": "538DF664-BE90-30D6-85D9-9F1FE09BD865",
+    "cstring_size": "0x0000000000227b1d",
+    "data_filesize": 12779520,
+    "code_signature_dataoff": 159751440,
+    "code_signature_datasize": 1248192,
+    "codesign_exit": 0,
+    "codesign": "Identifier=ghc; CodeDirectory v=20400 size=1248168 flags=0x20002(adhoc,linker-signed) hashes=39002+0 location=embedded; Hash type=sha256 size=32; CandidateCDHash sha256=32dd3d6bac04496514ccd23c1267a46939a6034e; CandidateCDHashFull sha256=32dd3d6bac04496514ccd23c1267a46939a6034eabcb445e79ca18ac1d6fb202; Hash choices=sha256; CDHash=32dd3d6bac04496514ccd23c1267a46939a6034e; Signature=adhoc; TeamIdentifier=not set",
+    "codesign_excerpt": "Executable=/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/bin/ghc\nIdentifier=ghc\nFormat=Mach-O thin (arm64)\nCodeDirectory v=20400 size=1248168 flags=0x20002(adhoc,linker-signed) hashes=39002+0 location=embedded\nHash type=sha256 size=32\nCandidateCDHash sha256=32dd3d6bac04496514ccd23c1267a46939a6034e\nCandidateCDHashFull sha256=32dd3d6bac04496514ccd23c1267a46939a6034eabcb445e79ca18ac1d6fb202\nHash choices=sha256\nCMSDigest=32dd3d6bac04496514ccd23c1267a46939a6034eabcb445e79ca18ac1d6fb202\nCMSDigestType=2\nCDHash=32dd3d6bac04496514ccd23c1267a46939a6034e\nSignature=adhoc\nInfo.plist=not bound\nTeamIdentifier=not set\nSealed Resources=none\nInternal requirements=none"
+  },
+  "rebuild": {
+    "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "bytes": 160999632,
+    "sha256": "6ec02fac2f7fcb54ec88570659d254426aa285c56e84fdae69bc3e841a96bf75",
+    "ncmds": 18,
+    "lc_uuid": "58999E2B-86F6-3529-B5AE-EC4D9B10A5EB",
+    "cstring_size": "0x0000000000227b1d",
+    "data_filesize": 12779520,
+    "code_signature_dataoff": 159751440,
+    "code_signature_datasize": 1248192,
+    "codesign_exit": 0,
+    "codesign": "Identifier=ghc; CodeDirectory v=20400 size=1248168 flags=0x20002(adhoc,linker-signed) hashes=39002+0 location=embedded; Hash type=sha256 size=32; CandidateCDHash sha256=7ebb36a369bf20aaa62d87f1bf47580dcafb62b9; CandidateCDHashFull sha256=7ebb36a369bf20aaa62d87f1bf47580dcafb62b9330703cd8814e0de715e96e0; Hash choices=sha256; CDHash=7ebb36a369bf20aaa62d87f1bf47580dcafb62b9; Signature=adhoc; TeamIdentifier=not set",
+    "codesign_excerpt": "Executable=/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/bin/ghc\nIdentifier=ghc\nFormat=Mach-O thin (arm64)\nCodeDirectory v=20400 size=1248168 flags=0x20002(adhoc,linker-signed) hashes=39002+0 location=embedded\nHash type=sha256 size=32\nCandidateCDHash sha256=7ebb36a369bf20aaa62d87f1bf47580dcafb62b9\nCandidateCDHashFull sha256=7ebb36a369bf20aaa62d87f1bf47580dcafb62b9330703cd8814e0de715e96e0\nHash choices=sha256\nCMSDigest=7ebb36a369bf20aaa62d87f1bf47580dcafb62b9330703cd8814e0de715e96e0\nCMSDigestType=2\nCDHash=7ebb36a369bf20aaa62d87f1bf47580dcafb62b9\nSignature=adhoc\nInfo.plist=not bound\nTeamIdentifier=not set\nSealed Resources=none\nInternal requirements=none"
+  },
+  "load_command_count_orig": 18,
+  "load_command_count_copy": 18,
+  "load_command_types_equal": true,
+  "binary_first_diff_offset": 1864,
+  "binary_size_delta": 0,
+  "cmp_first_offsets": [
+    {
+      "offset": 1864,
+      "orig": 83,
+      "copy": 88
+    },
+    {
+      "offset": 1865,
+      "orig": 141,
+      "copy": 153
+    },
+    {
+      "offset": 1866,
+      "orig": 246,
+      "copy": 158
+    },
+    {
+      "offset": 1867,
+      "orig": 100,
+      "copy": 43
+    },
+    {
+      "offset": 1868,
+      "orig": 190,
+      "copy": 134
+    },
+    {
+      "offset": 1869,
+      "orig": 144,
+      "copy": 246
+    },
+    {
+      "offset": 1870,
+      "orig": 48,
+      "copy": 53
+    },
+    {
+      "offset": 1871,
+      "orig": 214,
+      "copy": 41
+    },
+    {
+      "offset": 1872,
+      "orig": 133,
+      "copy": 181
+    },
+    {
+      "offset": 1873,
+      "orig": 217,
+      "copy": 174
+    },
+    {
+      "offset": 1874,
+      "orig": 159,
+      "copy": 236
+    },
+    {
+      "offset": 1875,
+      "orig": 31,
+      "copy": 77
+    },
+    {
+      "offset": 1876,
+      "orig": 224,
+      "copy": 155
+    },
+    {
+      "offset": 1877,
+      "orig": 155,
+      "copy": 16
+    },
+    {
+      "offset": 1878,
+      "orig": 216,
+      "copy": 165
+    },
+    {
+      "offset": 1879,
+      "orig": 101,
+      "copy": 235
+    },
+    {
+      "offset": 159751568,
+      "orig": 121,
+      "copy": 244
+    },
+    {
+      "offset": 159751569,
+      "orig": 56,
+      "copy": 107
+    },
+    {
+      "offset": 159751570,
+      "orig": 124,
+      "copy": 193
+    },
+    {
+      "offset": 159751571,
+      "orig": 94,
+      "copy": 108
+    },
+    {
+      "offset": 159751572,
+      "orig": 191,
+      "copy": 71
+    },
+    {
+      "offset": 159751573,
+      "orig": 102,
+      "copy": 239
+    },
+    {
+      "offset": 159751574,
+      "orig": 70,
+      "copy": 76
+    },
+    {
+      "offset": 159751575,
+      "orig": 164,
+      "copy": 136
+    },
+    {
+      "offset": 159751576,
+      "orig": 20,
+      "copy": 168
+    },
+    {
+      "offset": 159751577,
+      "orig": 47,
+      "copy": 139
+    },
+    {
+      "offset": 159751578,
+      "orig": 240,
+      "copy": 71
+    },
+    {
+      "offset": 159751579,
+      "orig": 34,
+      "copy": 255
+    },
+    {
+      "offset": 159751580,
+      "orig": 92,
+      "copy": 117
+    },
+    {
+      "offset": 159751581,
+      "orig": 140,
+      "copy": 66
+    },
+    {
+      "offset": 159751582,
+      "orig": 128,
+      "copy": 153
+    },
+    {
+      "offset": 159751583,
+      "orig": 154,
+      "copy": 77
+    }
+  ],
+  "note": "LC_UUID / code-signature dataoff are recorded as differences. They are not independently proven as a cause versus an effect of other content diffs. Inspection used otool/codesign on files; the check compiler was not executed."
+}
