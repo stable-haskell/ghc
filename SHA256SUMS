@@ -84,7 +84,7 @@ d088243c3b82927c8b09de95e65142de522b9bf964aed4e3fcc9a70049156630  goals/0013-pri
 63b2b7b20a596ba1370eacb77be83daea45bc06e20b406519565292bc4e7845e  goals/0017-conformance-qualification-and-tooling.md
 b6e067d5d09c69d19dd9f13e6ebfc8e141e00f727ffc467174a922adc8e0a696  goals/0018-performance-and-jit-optimization.md
 d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec  goals/0019-release-upstreaming-and-version-adapters.md
-d2dcfcf3211e53fc380ad80ea64bc0b619f5c1005b0014d2c370714abec38c12  goals/0020-native-ghc-reproducible-oracle-provenance.md
+eb4367ec4c226edd865a958e9ae24d6bff407f0ec6cc8a1cf39796e4dc6a0b5c  goals/0020-native-ghc-reproducible-oracle-provenance.md
 78a084d35a7e5490640caf20abf680efcef69b27894d927209eaa49d7a4c5b9e  goals/INDEX.md
 579a2d776b9b87f80a8fda94def83208d9fbd73728dc35b60859d8d0903a0854  goals/TEMPLATE.md
 c467a40b5a83c82ff5eb24315b3e770c49a7a07ae0d225e5fdd7559ee1deacf9  inputs/01-source-cross-review.md
@@ -505,6 +505,14 @@ e5dd6cc6ff372f070bf0618bbdfc6d5ac5af25e9da638dce86d5b273ca1656dd  oracle/0001/ev
 36f7ae67a2c85d5d814ec8cf20231c57b3cf8f3b3eb98ffdfbe2b0c5e7306e32  oracle/0001/evidence/2026-08-21T051400Z-0020-review-96/SHA256SUMS
 c9875a4bca5d7f984bc82381578fb74c25d15a52cc62c746667575932b559f22  oracle/0001/evidence/2026-08-21T051400Z-0020-review-96/report.json
 00480be1dd9a61e9bca9a744b39f7a2e51a23977f75cad1a608488c0f78ae527  oracle/0001/evidence/2026-08-21T051400Z-0020-review-96/task.json
+2b274e836f50caa09b52ff1fd230d7a42058b92abba191ec69ac74f6fa6a8cf9  oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/README.md
+33601f3d34206538e052b26e6a7c42b0c94e34a3b4dc2bf4fda063713cee3e4a  oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/SHA256SUMS
+d0c44ea9113c3cbd1925e2608697fbdfa96bec65cc3886bde6e1ed5c941cb9e1  oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/measurements.json
+b3a380c9c7a01852d005fc0a057d673264412b43f553cebc792b92194e135898  oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/nix-build.log
+477502ba622d43e4b66f64d3cd1a67f8d09a8250cc775fffd08f6e21d8789120  oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/show-iface-Dummy.txt
+fa055b66d7ad73e130296cf8f8f95d2cf37def1f918b4851567f412fda79ce24  oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/show-iface-Paths_Cabal.txt
+5bfdb3fb948378b565527490fc21cdeba7bf391073b93c8a345eaeffc4ea87c3  oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/supervise_nix_build.py
+32b4d11f58a5c47f89a162452f21c5e1e764ecc791bd3a9a63de92254d8e426c  oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/wrapper.log
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs

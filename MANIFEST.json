@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 604,
+  "file_count": 612,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11919,
-      "sha256": "d2dcfcf3211e53fc380ad80ea64bc0b619f5c1005b0014d2c370714abec38c12"
+      "bytes": 11994,
+      "sha256": "eb4367ec4c226edd865a958e9ae24d6bff407f0ec6cc8a1cf39796e4dc6a0b5c"
     },
     {
       "path": "goals/INDEX.md",
@@ -2538,6 +2538,46 @@
       "path": "oracle/0001/evidence/2026-08-21T051400Z-0020-review-96/task.json",
       "bytes": 2938,
       "sha256": "00480be1dd9a61e9bca9a744b39f7a2e51a23977f75cad1a608488c0f78ae527"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/README.md",
+      "bytes": 2799,
+      "sha256": "2b274e836f50caa09b52ff1fd230d7a42058b92abba191ec69ac74f6fa6a8cf9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/SHA256SUMS",
+      "bytes": 587,
+      "sha256": "33601f3d34206538e052b26e6a7c42b0c94e34a3b4dc2bf4fda063713cee3e4a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/measurements.json",
+      "bytes": 17090,
+      "sha256": "d0c44ea9113c3cbd1925e2608697fbdfa96bec65cc3886bde6e1ed5c941cb9e1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/nix-build.log",
+      "bytes": 278455,
+      "sha256": "b3a380c9c7a01852d005fc0a057d673264412b43f553cebc792b92194e135898"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/show-iface-Dummy.txt",
+      "bytes": 2228,
+      "sha256": "477502ba622d43e4b66f64d3cd1a67f8d09a8250cc775fffd08f6e21d8789120"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/show-iface-Paths_Cabal.txt",
+      "bytes": 39639,
+      "sha256": "fa055b66d7ad73e130296cf8f8f95d2cf37def1f918b4851567f412fda79ce24"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/supervise_nix_build.py",
+      "bytes": 4316,
+      "sha256": "5bfdb3fb948378b565527490fc21cdeba7bf391073b93c8a345eaeffc4ea87c3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/wrapper.log",
+      "bytes": 2546,
+      "sha256": "32b4d11f58a5c47f89a162452f21c5e1e764ecc791bd3a9a63de92254d8e426c"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
