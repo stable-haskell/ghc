@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 976,
+  "file_count": 981,
   "files": [
     {
       "path": ".envrc",
@@ -4375,6 +4375,31 @@
       "sha256": "c43fa024ac70baf819a02c2dbfc7c02a72bb9016be496f1cc3bc31b6c3728fec"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-21T094400Z-0020-stage1-fwrite-ifacedynflags-review/README.md",
+      "bytes": 2140,
+      "sha256": "73b0f4431b226936ba4fb1f66304922d7461787782d79747363b02496df88221"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T094400Z-0020-stage1-fwrite-ifacedynflags-review/SHA256SUMS",
+      "bytes": 320,
+      "sha256": "cd030178173ae2bd752d59ac287570927a172962cb4fbe3df7ca24981048ac11"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T094400Z-0020-stage1-fwrite-ifacedynflags-review/coordinator-verify.json",
+      "bytes": 939,
+      "sha256": "8810db2314f2a3ffb475e5971fb9d22fbbd320f5bffaaad3bbd09d4fc97f259e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T094400Z-0020-stage1-fwrite-ifacedynflags-review/report.json",
+      "bytes": 29028,
+      "sha256": "aa0c1931f537fad80627480fc76a0aa553d89b4e1359b62d3f3b5f2afb675afd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T094400Z-0020-stage1-fwrite-ifacedynflags-review/task.json",
+      "bytes": 3467,
+      "sha256": "00489cb614c414a38b0542da8bee1baf97616e5570cd31bf34988c74d5136afc"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -4876,8 +4901,8 @@
     },
     {
       "path": "tests/provenance/test_stage1_fwrite_ifacedynflags.py",
-      "bytes": 8126,
-      "sha256": "3ca65b4f5577cf02ca7b5b3dcc94d803538c109e6d2620dbba6c34535019e515"
+      "bytes": 9753,
+      "sha256": "7cbc5352f776b88a919789fdb70cad6eafe801a9e32c89fe8e1df0ae4a7c99c8"
     },
     {
       "path": "tests/provenance/test_stage1_index_units_inject.py",

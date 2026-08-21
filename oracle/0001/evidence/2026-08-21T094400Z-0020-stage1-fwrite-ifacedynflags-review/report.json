@@ -1,0 +1,317 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-stage1-fwrite-ifacedynflags-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "b6688223fb30bf536cd1293955f9bbeb71d86b61",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "VERDICT: MUST NOT complete Goal 0020. MUST NOT unblock Goal 0001. e6_may_proceed=false. e7_may_proceed=false. goal_0020_may_complete=false. two_sided_ifacedynflags_diff false. Copy SIGKILL is not AC6. Interrupted leftovers are not a pair. AC6 of drv 0qpldayc remains failed (INV-TEST-003 / I-063). Q1 FACT: live recipe not edited; nix/native-ghc.nix SHA-256 catalog 0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67 still has Do not add E6-E7 and THREADS=1 / enableParallelBuilding=false; wrapper catalog c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131. Q2 FACT: copy compile.json rc -9 signal 9 Dummy.hi absent empty stdout/stderr; orig compile.json rc 0 Dummy.hi.iface.txt present; argv[1:] equal; env_sha256 equal; stage2 check compiler not in argv. Q3 FACT: orig Dummy.hi.iface.txt flags 25e3214229b542e9edb28f95b38334a8 src a0ab9e4268aa5e2cdb9ebff5488d04c5 signature (00000000000000000000000000000000) [] no no-detailed-info. Q4 FACT: info.txt n_value_diffs 3 keys unlit command, LibDir, Global Package DB; orig/copy settings equal; Haskell CPP flags strings equal. Q5 DECISION: confirm no live-recipe proposal. MUST NOT complete 0020. Goal 0020 AC6 checkbox empty; Goal 0001 blocked; oracle/expected/0001 absent. Tests cover + orig fwrite fingerprint0, + argv rest equal, - copy SIGKILL, - live recipe. must_not: complete 0020; unblock 0001; write expected/0001; post-process; execute COPY/bin/ghc; proceed E6/E7 live-recipe; nix-build native-ghc; treat SIGKILL as AC6; treat interrupted leftovers as a pair; push.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation HEAD b6688223fb30bf536cd1293955f9bbeb71d86b61 matches required base_commit. .git/HEAD is ref: refs/heads/master. .git/refs/heads/master is b6688223fb30bf536cd1293955f9bbeb71d86b61. .git/logs/HEAD last line: f4b3cb1e508efd97ddf82c87630c1f693c668a18 -> b6688223fb30bf536cd1293955f9bbeb71d86b61 'Record stage1 fwrite IfaceDynFlags probes without a live recipe.' .git/COMMIT_EDITMSG subject matches and states E6/E7 stay forbidden. .git/config user.name Moritz Angermann / user.email moritz@zw3rk.com. .git/grok-worktree-source is /Users/angerman/Projects/zw3rk/jvm-ghc. No process-exec git show/diff this isolation. No Co-authored-by.",
+      "evidence": [
+        ".git/HEAD",
+        ".git/refs/heads/master",
+        ".git/logs/HEAD",
+        ".git/COMMIT_EDITMSG",
+        ".git/config",
+        ".git/grok-worktree-source"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "state/goal-state.json active_goal 0020; Goal 0001 status blocked depends_on [0000, 0020] completion_commit null; Goal 0020 status active completion_commit null. leases.json leases []. Goal 0020 AC6 checkbox remains empty: '- [ ] A second clean build (or Nix substitution from the same'. oracle/expected/ lists only smoke.json; oracle/expected/0001 absent.",
+      "evidence": [
+        "state/goal-state.json",
+        "state/leases.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "oracle/expected/smoke.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT answer=no: live recipe not edited this slice and this review. Independently read nix/native-ghc.nix: 'P-DET-THREADS E5: THREADS=1 and enableParallelBuilding = false.'; 'Do not add E6-E7.'; enableParallelBuilding = false; THREADS=1 on the make line. Full file has no ghcversion-file and no no_uuid. Root SHA256SUMS and MANIFEST.json list nix/native-ghc.nix 0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67 (5636 bytes) and wrapper c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131. tests.provenance.test_stage1_fwrite_ifacedynflags.test_recipe_unchanged_no_e6_e7 pins those hashes and asserts Do not add E6-E7. test_e5_threads.py PRE_E5_WRAP_SHA still c56eb455 and asserts no ghcversion-file/no_uuid. 093500 measurements.json facts.live_recipe_edited false, native_ghc_rebuilt false, check_stage2_ghc_executed false, e6_started false, e7_started false; recorded native_ghc_nix_sha256 0d162fa1 and wrapper_sha256 c56eb455. This review did not edit nix/.",
+      "evidence": [
+        "nix/native-ghc.nix",
+        "nix/cabal-e1-storedir-wrapper.py",
+        "SHA256SUMS",
+        "MANIFEST.json",
+        "tests/provenance/test_stage1_fwrite_ifacedynflags.py",
+        "tests/provenance/test_e5_threads.py",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/measurements.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 FACT from raw compile records and stdio files, not only JSON booleans. copy compile.json: rc -9, signal 9, timeout false, stdout empty, stderr empty, hi_exists false. copy compile.stdout.txt and compile.stderr.txt are empty files; evidence SHA256SUMS lists both as e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 (SHA-256 of empty). copy Dummy.hi absent (read failed); copy Dummy.hi.iface.txt absent. orig compile.json: rc 0, hi_exists true, stdout empty, stderr empty; orig compile.stdout.txt and compile.stderr.txt empty with the same empty digest. orig Dummy.hi.iface.txt present. argv[1:] independently compared equal: -c Dummy.hs -outputdir/-odir/-hidir/-stubdir shared-out -fwrite-if-self-recomp-flags -fobject-determinism -fforce-recomp -no-user-package-db -package-db /nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/lib/package.conf.d -hide-all-packages -package ghc-internal -this-unit-id probe-dummy-0.1.0.0. env_sha256 equal c72c0e5d075898818a84fbfea837ec0accf951a00d0cb721f44433016aebd8cc. argv[0] differs (orig llniv2pm stage1, copy 9zx9g6p3 stage1). Stage2 check compiler COPY/bin/ghc (9zx9g6p3.../bin/ghc) is not in any probe argv; every probe argv[0] contains /cabal-store/stage1/. Empty.hs copy empty-compile.json same SIGKILL pattern; orig empty-compile.json rc 0.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/copy/compile.json",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/orig/compile.json",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/copy/compile.stdout.txt",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/copy/compile.stderr.txt",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/orig/compile.stdout.txt",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/orig/compile.stderr.txt",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/copy/empty-compile.json",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/orig/empty-compile.json",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/SHA256SUMS"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 checkout caveat (still FACT): orig Dummy.hi binary is absent from this worktree. .gitignore line '*.hi' has no oracle/evidence exception (logs have one). Evidence-pack SHA256SUMS lists probes/orig/Dummy.hi f4845cfc75c6f82a06cad34b268cbcb598a0578b2a6224421a0cefd8639931f4 matching compile.json hi_sha256, but root SHA256SUMS catalogs only Dummy.hi.iface.txt. Empty.hi also absent. The committed orig proof of fwrite is Dummy.hi.iface.txt, not a tracked Dummy.hi.",
+      "evidence": [
+        ".gitignore",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/SHA256SUMS",
+        "SHA256SUMS",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/orig/compile.json",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/orig/Dummy.hi.iface.txt"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT from raw orig Dummy.hi.iface.txt, not decoded JSON. flags: fingerprint: 25e3214229b542e9edb28f95b38334a8. src hash: a0ab9e4268aa5e2cdb9ebff5488d04c5. cpp-options signature: (00000000000000000000000000000000) []. js-options and cmm-options signatures the same fingerprint0 empty list. Grep of that dump finds no 'no detailed info'. Also present: Opt_ObjectDeterminism, ABI 4886eb9749e5819d0fed5bd55eb27478, interface hash 2b044e3f111e2c10ec36acc1d95ff875. Empty.hi.iface.txt independently has the same flags fingerprint 25e32142 and the same fingerprint0 signatures with a different src 680095d8aa998afdb554e845682cd354. decoded/orig-dummy-ifacedynflags.json matches those strings but was not trusted alone.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/orig/Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/orig/Empty.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/decoded/orig-dummy-ifacedynflags.json",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/sources/GHC.Settings.IO.toolSettings_opt_P_fingerprint.hs",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/sources/GHC.Driver.Session.opt_P_signature.hs"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 FACT from raw orig/copy info.txt and settings, not only info-diff.json. Each info.txt has 95 keys (lines 2-96). Independent line compare: values differ only at unlit command, LibDir, and Global Package DB (orig llniv2pm store paths vs copy 9zx9g6p3 forensics paths). All other 92 values equal, including Haskell CPP flags '-E -undef -traditional -Wno-invalid-pp-token -Wno-unicode -Wno-trigraphs' and C compiler flags '--target=arm64-apple-darwin -Qunused-arguments'. orig/copy settings files are the same single line including unlit command $topdir/../bin/unlit; evidence SHA256SUMS lists both as 0c89773c774e59024d774ad65944a2d5f24faeb986060149a8ae1d96c3acea3a. fingerprintDynFlags excerpt hashes main-is/safe/lang/exts/cpp/js/cmm/paths/prof/ticky/codegen; it does not hash unlit, LibDir, or Global Package DB. toolSettings_opt_P = [] and toolSettings_opt_P_fingerprint = fingerprint0; opt_P_signature is (wayOptP strings, toolSettings_opt_P_fingerprint). Those three --info diffs are $topdir expansions, not IfaceDynFlags members.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/orig/info.txt",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/copy/info.txt",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/orig/settings",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/copy/settings",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/decoded/info-diff.json",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/sources/GHC.Iface.Recomp.Flags.fingerprintDynFlags.hs",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/sources/GHC.Settings.IO.toolSettings_opt_P_fingerprint.hs"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "two_sided_ifacedynflags_diff is independently false. decoded/ifacedynflags-diff.json decoded array is []. copy Dummy.hi and Dummy.hi.iface.txt do not exist. run_probes.py two-sided show-iface loop continues only when both orig and copy .hi exist. Writer conclusion.json live_recipe_proposal null; e6_may_proceed false; e7_may_proceed false; goal_0020_may_complete false; goal_0001_may_unblock false; two_sided_ifacedynflags_diff false. proposal.md title 'No live-recipe proposal (stage1 fwrite IfaceDynFlags)'; forbids E6/E7, post-process, and a LibDir rewrite. These booleans were not trusted alone.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/decoded/ifacedynflags-diff.json",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/conclusion.json",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/proposal.md",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/run_probes.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Interrupted leftovers are not a pair. interrupted/README.md says not a comparison pair. interrupted/hashes.json not_a_pair true. Independent Dummy-orig-stage1.iface.txt: src a0ab9e4268aa5e2cdb9ebff5488d04c5, cpp signature fingerprint0 [], flags fingerprint cb395cb2e6d9f21fe904a08967036b7f, includes /tmp/s1-flags-shared. That flags fingerprint is not 25e32142 from the 093500 orig Dummy dump (includes work/shared-out). SHA256SUMS lists Dummy-orig-stage1.iface.txt and s1-flags-orig.iface.txt as the same digest ed3fcfaed286f178b7ce8f859c1b565f8d7a9e7131cdb10899211fe72b2f6c76. od.err mentions GHC.Internal.Bignum.Integer.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/interrupted/README.md",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/interrupted/hashes.json",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/interrupted/Dummy-orig-stage1.iface.txt",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/interrupted/od.err",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/SHA256SUMS"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "tests.provenance.test_stage1_fwrite_ifacedynflags source coverage: + orig fwrite fingerprint0 (test_orig_stored_opt_P_is_fingerprint0 reads Dummy.hi.iface.txt flags 25e32142 src a0ab9e42 fingerprint0 and asserts no 'no detailed info'); + argv rest equal (test_copy_compile_sigkill_orig_fwrite_dummy orig argv[1:] == copy argv[1:] and env_sha256 equal); - copy SIGKILL (same test copy rc -9 signal 9 hi_exists false empty stdout/stderr); - live recipe (test_recipe_unchanged_no_e6_e7 hashes 0d162fa1/c56eb455 and Do not add E6-E7; test_no_live_recipe_proposal live_recipe_proposal null and e6/e7/goal flags false). Makefile includes tests.provenance.test_stage1_fwrite_ifacedynflags. test_goal_blocked_expected_absent_makefile keeps AC6 checkbox empty. Tests not executed this isolation (source review).",
+      "evidence": [
+        "tests/provenance/test_stage1_fwrite_ifacedynflags.py",
+        "Makefile"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "run_probes.py docstring: Does not execute COPY/bin/ghc (stage2 check compiler). S1_REL is cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc. READER is ORIG/bin/ghc (llniv2pm), not COPY/bin/ghc (9zx9g6p3/bin/ghc). COPY/bin/ghc path does not appear in probe argv files. copy --version rc 0 stdout contains 9.14. copy --print-libdir is the stage1 lib path, matching copy info.txt LibDir. --info Stage field is '2' on both orig and copy stage1 binaries (equal, not a diff) and is not evidence that COPY/bin/ghc ran.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/run_probes.py",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/copy/version.json",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/copy/print-libdir.txt",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/orig/print-libdir.txt",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/copy/info.txt"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "AC6 of live E5 drv 0qpldayc remains failed. 062200Z comparison.json ac6_second_build_reproduces false; same_derivation true; nix_error output llniv2pm differs from 9zx9g6p3; original binary_sha256 775adac5… rebuild 6ec02fac…. Goal 0020 AC6 checkbox empty. artifacts/native-ghc/manifest.json still names pre-E1 drv zj7chm3v / binary 7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af, not E5 0qpldayc / 775adac5. Writer did not treat wrap identity, THREADS=1, fwrite fingerprint0, or copy SIGKILL as AC6.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/comparison.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "artifacts/native-ghc/manifest.json",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/proposal.md"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "test_copy_compile_sigkill_orig_fwrite_dummy asserts probes/orig/Dummy.hi is_file and sha256 f4845cfc. That path is absent here because .gitignore *.hi. Inference: that unittest would fail on a clean checkout even though the JSON/argv/SIGKILL/fingerprint0 assertions would pass against Dummy.hi.iface.txt. This is evidence-pack/test hygiene, not a live-recipe, not AC6, and not a reason to complete Goal 0020.",
+      "evidence": [
+        "tests/provenance/test_stage1_fwrite_ifacedynflags.py",
+        ".gitignore",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/probes/orig/Dummy.hi.iface.txt"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Dummy.hi.iface.txt, info.txt, and settings were not emitted by the committed run_probes.py main() two-sided loop (decoded=[] and the script never calls --info). Content is still independently readable and internally consistent with stage1 argv and print-libdir. Completing Goal 0020 or unblocking Goal 0001 at b6688223 would waive AC6/I-063 after a recorded detached-rebuild mismatch (INV-TEST-003). SIGKILL of copy stage1 -c is an observed limitation, not an AC6 pass.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/run_probes.py",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/comparison.json"
+      ]
+    },
+    {
+      "kind": "decision-needed",
+      "text": "Q5 DECISION: CONFIRM writer — a live-recipe proposal is NOT justified. two_sided_ifacedynflags_diff=false. e6_may_proceed=false. e7_may_proceed=false. goal_0020_may_complete=false. Copy SIGKILL is not AC6. Interrupted leftovers are not a pair. Orig stored opt_P_signature is fingerprint0; --info diffs are $topdir paths not IfaceDynFlags members; settings equal. No exact differing hashed IfaceDynFlags input is proven on copy. Do not turn SIGKILL, LibDir, unlit, or fingerprint0 into a knob. Do not batch E6-E7. Do not post-process $out. Do not execute COPY/bin/ghc. Governor decides; this reviewer must not complete Goal 0020.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/conclusion.json",
+        "oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/proposal.md",
+        "nix/native-ghc.nix",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "This slice edited the live recipe or ran a native-ghc derivation build.",
+      "falsifier": "native-ghc.nix still E5-only with Do not add E6-E7 and THREADS=1; SHA catalogs still 0d162fa1/c56eb455; measurements live_recipe_edited and native_ghc_rebuilt false.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "copy compile.json rc -9 signal 9 Dummy.hi absent empty stdout/stderr; orig compile.json rc 0 Dummy.hi.iface.txt present; argv[1:] equal; env_sha256 equal; stage2 check compiler not in argv.",
+      "falsifier": "copy rc not -9 or signal not 9, nonempty stdio, orig rc not 0, argv[1:] differ, env_sha256 differ, or COPY/bin/ghc in argv.",
+      "outcome": "supported"
+    },
+    {
+      "statement": "orig Dummy.hi.iface.txt has flags 25e32142, src a0ab9e42, signature fingerprint0 [], and no 'no detailed info'.",
+      "falsifier": "Dump missing those strings or containing 'no detailed info'.",
+      "outcome": "supported"
+    },
+    {
+      "statement": "Raw orig/copy info.txt have 3 value diffs (unlit command, LibDir, Global Package DB); settings files equal; Haskell CPP flags strings equal.",
+      "falsifier": "A fourth info value differs, settings bytes differ, or Haskell CPP flags strings differ.",
+      "outcome": "supported"
+    },
+    {
+      "statement": "A live-recipe proposal is justified because copy stored a differing IfaceDynFlags member, or because SIGKILL/LibDir is AC6.",
+      "falsifier": "copy produced no Dummy.hi; two_sided_ifacedynflags_diff false; AC6 of 0qpldayc still failed; writer proposal is null.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "E6 or E7 may proceed as a live-recipe compiler experiment after this probe.",
+      "falsifier": "Live recipe still says Do not add E6-E7; no two-sided IfaceDynFlags diff; SIGKILL is not a recipe.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "Goal 0020 may complete, Goal 0001 may unblock, COPY/bin/ghc was in compile argv, oracle/expected/0001 was written, or LLM authorship is present.",
+      "falsifier": "AC6 checkbox empty; 0001 blocked; expected/0001 absent; COPY/bin/ghc not in argv; no Co-authored-by.",
+      "outcome": "falsified"
+    }
+  ],
+  "files_changed": [
+    "oracle/0001/evidence/2026-08-21T094400Z-0020-stage1-fwrite-ifacedynflags-review/report.json",
+    "oracle/0001/evidence/2026-08-21T094400Z-0020-stage1-fwrite-ifacedynflags-review/README.md",
+    "oracle/0001/evidence/2026-08-21T094400Z-0020-stage1-fwrite-ifacedynflags-review/task.json"
+  ],
+  "commands": [],
+  "tests": [
+    {
+      "id": "tests.provenance.test_stage1_fwrite_ifacedynflags",
+      "status": "not-run",
+      "evidence": "Read-only source review; no unittest execution this isolation. Source asserts + orig fwrite fingerprint0 from Dummy.hi.iface.txt, + argv[1:] equal, - copy SIGKILL rc -9 signal 9, - live recipe SHA 0d162fa1/c56eb455 and live_recipe_proposal null, AC6 checkbox empty. Extra Dummy.hi is_file assertion would fail on this checkout because .gitignore *.hi."
+    },
+    {
+      "id": "AC6-0qpldayc",
+      "status": "failed",
+      "evidence": "Goal 0020 AC6 checkbox empty; 062200Z comparison.json ac6_second_build_reproduces false; copy SIGKILL is not AC6."
+    },
+    {
+      "id": "AC6-r92vgm4a",
+      "status": "failed",
+      "evidence": "Prior farm comparison.json not retired."
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "oracle/expected/ lists only smoke.json"
+    },
+    {
+      "id": "nix-build-native-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden this review."
+    },
+    {
+      "id": "execute-COPY-bin-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden. Probe argv use stage1 paths only. run_probes.py READER is ORIG/bin/ghc."
+    },
+    {
+      "id": "process-exec-hashlib-git",
+      "status": "not-run",
+      "evidence": "No spawn children / no process-exec hashlib, shasum, or git show. Cross-checked raw dumps, catalogs SHA256SUMS/MANIFEST, and live recipe text."
+    }
+  ],
+  "artifacts": [],
+  "resources": {
+    "wall_seconds": 0,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": 0,
+    "max_processes": 1,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only adversarial review in isolated worktree subagent-01a023b4-2267-7552-b454-fefa8711fab0 at b6688223. Writes limited to this evidence directory. No nix build, no --rebuild, no COPY/bin/ghc execution, no E6/E7 live recipe, no oracle/expected/0001, no children, no push, no post-process. Schema additionalProperties=false so goal_0020_may_complete/e6_may_proceed/e7_may_proceed are encoded in summary + observations + review_points + known_defects."
+  },
+  "known_defects": [
+    "CRITICAL / INV-TEST-003 / I-063: AC6 of live E5 drv 0qpldayc remains failed. Completing Goal 0020 now would waive AC6. goal_0020_may_complete=false. e6_may_proceed=false e7_may_proceed=false AC6 of 0qpldayc still failed.",
+    "CRITICAL: Completing Goal 0020 or unblocking Goal 0001 now would waive AC6/I-063. goal_0001_may_unblock=false.",
+    "HIGH: E6 P-DET-GHCVERSION-REL MUST NOT proceed as a live-recipe compiler experiment (e6_may_proceed=false). Live recipe still says Do not add E6-E7; two_sided_ifacedynflags_diff false.",
+    "HIGH: E7 P-DET-UUID MUST NOT proceed as a live-recipe compiler experiment (e7_may_proceed=false). MUST NOT batch E6-E7.",
+    "HIGH: Copy stage1 SIGKILL (signal 9, empty stdio, no Dummy.hi) is an observed limitation, not AC6 and not a live-recipe knob.",
+    "HIGH: artifacts/native-ghc/manifest.json is still the pre-E1 unreproducible bind zj7chm3v / 7152296f, not E5 0qpldayc / 775adac5.",
+    "HIGH: tests.provenance.test_stage1_fwrite_ifacedynflags.test_copy_compile_sigkill_orig_fwrite_dummy asserts probes/orig/Dummy.hi is_file, but .gitignore *.hi excludes it from the checkout. Evidence-pack SHA256SUMS lists Dummy.hi; root SHA256SUMS does not. This would fail a clean unittest run. Does not justify completing 0020.",
+    "medium: Dummy.hi.iface.txt / info.txt / settings were not emitted by committed run_probes.py two-sided main(); decoded=[] . Content was independently confirmed from the committed dumps.",
+    "medium: Interrupted Dummy-orig-stage1.iface.txt flags fingerprint cb395cb2 differs from 093500 orig 25e32142 (include path /tmp vs work/shared-out). Not a pair.",
+    "medium: Farm AC6 of r92vgm4a remains failed; preserve that evidence.",
+    "low: decoded/ifacedynflags-diff.json env_keys includes DEEPSEEK_BASE_URL (key only; values hashed not stored)."
+  ],
+  "uncertainty": [
+    "This isolated reviewer has no process-exec hashlib and no git show/diff. Recipe SHA-256 0d162fa1/c56eb455 transcribed from root SHA256SUMS/MANIFEST/093500 measurements/tests and corroborated by live file comments (THREADS=1, Do not add E6-E7).",
+    "COPY/bin/ghc non-execution is inferred from probe argv paths, run_probes.py S1_REL/READER, and measurements check_stage2_ghc_executed false. This isolation did not replay the probes.",
+    "How Dummy.hi.iface.txt was produced is not in committed run_probes.py main() (two-sided loop skipped). measurements iface_reader is ORIG/bin/ghc. Dump content independently matches claimed fingerprints.",
+    "orig Dummy.hi bytes f4845cfc cannot be rehashed here (file gitignored/absent). Compile JSON and evidence SHA256SUMS agree on that digest.",
+    "Whether a later copy Dummy.hi with fwrite would show a non-fingerprint0 opt_P_signature is the writer's cheap falsifier; this slice did not get that file."
+  ],
+  "review_points": [
+    "MUST NOT complete Goal 0020. goal_0020_may_complete=false.",
+    "MUST NOT unblock Goal 0001. goal_0001_may_unblock=false.",
+    "MUST NOT write oracle/expected/0001.",
+    "MUST NOT post-process $out.",
+    "MUST NOT execute COPY/bin/ghc (stage2 check compiler).",
+    "MUST NOT treat wrap identity, THREADS=1, fwrite fingerprint0, or SIGKILL as AC6.",
+    "Copy SIGKILL is not AC6. Interrupted leftovers are not a pair.",
+    "AC6 of drv 0qpldayc remains failed; keep the checkbox empty.",
+    "Q1 FACT: live recipe not edited; nix/native-ghc.nix SHA-256 0d162fa1 still has Do not add E6-E7 and THREADS=1; wrapper c56eb455.",
+    "Q2 FACT: copy compile.json rc -9 signal 9 Dummy.hi absent empty stdout/stderr; orig compile.json rc 0 Dummy.hi.iface.txt present; argv[1:] equal; env_sha256 equal; stage2 check compiler not in argv.",
+    "Q3 FACT: orig Dummy.hi.iface.txt flags 25e32142 src a0ab9e42 signature (0000…0) [] no 'no detailed info'.",
+    "Q4 FACT: info.txt n_value_diffs 3 keys unlit command, LibDir, Global Package DB; settings equal; Haskell CPP flags strings equal.",
+    "Q5 DECISION: CONFIRM no live-recipe proposal. two_sided_ifacedynflags_diff false. MUST NOT complete 0020.",
+    "e6_may_proceed=false. e7_may_proceed=false.",
+    "MUST NOT proceed with E6 or E7 as a live-recipe compiler experiment after this research.",
+    "MUST NOT batch E6-E7.",
+    "MUST NOT remove cabal.project.common -j as a silent add-on.",
+    "Keep P-DET-HOST-GHC-FARM and THREADS=1; MUST NOT add --with-hc-pkg; MUST NOT re-inject CLI --ghc-options -fobject-determinism.",
+    "Preserve failed drvs 7kfih24k, wbjzpip6, r92vgm4a/rxsnqlz7, and 0qpldayc/9zx9g6p3 evidence.",
+    "Any later recipe edit creates a new drv; AC6 then requires two matching realizations of THAT drv.",
+    "Tests cover + orig fwrite fingerprint0, + argv rest equal, - copy SIGKILL, - live recipe.",
+    "One heavy job; network disabled; do not push.",
+    "Expected commits 0. SHA256SUMS omitted (no process-exec hashlib)."
+  ],
+  "children_active": false
+}

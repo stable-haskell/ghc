@@ -168,6 +168,39 @@ class Stage1FwriteIfaceDynFlagsTests(unittest.TestCase):
         self.assertIn("No live-recipe proposal", readme)
         self.assertIn("SIGKILL", readme)
 
+    def test_isolated_review_must_not_complete_or_start_e6_e7(self) -> None:
+        review = (
+            ROOT
+            / "oracle/0001/evidence/2026-08-21T094400Z-0020-stage1-fwrite-ifacedynflags-review"
+        )
+        readme = (review / "README.md").read_text(encoding="utf-8")
+        self.assertIn("MUST NOT complete Goal 0020", readme)
+        report = json.loads((review / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["run_id"], "0020-stage1-fwrite-ifacedynflags-review")
+        self.assertEqual(
+            report["base_commit"],
+            "b6688223fb30bf536cd1293955f9bbeb71d86b61",
+        )
+        self.assertIsNone(report["final_commit"])
+        self.assertFalse(report["children_active"])
+        self.assertIn("e6_may_proceed=false", report["summary"])
+        self.assertIn("e7_may_proceed=false", report["summary"])
+        self.assertIn("MUST NOT complete Goal 0020", report["summary"])
+        verify = json.loads(
+            (review / "coordinator-verify.json").read_text(encoding="utf-8")
+        )
+        self.assertFalse(verify["e6_may_proceed"])
+        self.assertFalse(verify["e7_may_proceed"])
+        self.assertFalse(verify["goal_0020_may_complete"])
+        self.assertFalse(verify["live_recipe_edited"])
+        self.assertEqual(verify["copy_compile_signal"], 9)
+        self.assertTrue(verify["orig_opt_P_is_fingerprint0"])
+        self.assertFalse(verify["two_sided_ifacedynflags_diff"])
+        self.assertEqual(
+            verify["nix_native_ghc_sha256"],
+            "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

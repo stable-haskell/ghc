@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "base_commit": "b6688223fb30bf536cd1293955f9bbeb71d86b61",
+  "review_run_id": "0020-stage1-fwrite-ifacedynflags-review",
+  "process_exec_hashlib": true,
+  "nix_native_ghc_sha256": "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
+  "wrapper_sha256": "c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131",
+  "report_sha256": "aa0c1931f537fad80627480fc76a0aa553d89b4e1359b62d3f3b5f2afb675afd",
+  "readme_sha256": "73b0f4431b226936ba4fb1f66304922d7461787782d79747363b02496df88221",
+  "task_sha256": "00489cb614c414a38b0542da8bee1baf97616e5570cd31bf34988c74d5136afc",
+  "e6_may_proceed": false,
+  "e7_may_proceed": false,
+  "goal_0020_may_complete": false,
+  "goal_0001_may_unblock": false,
+  "live_recipe_edited": false,
+  "copy_compile_signal": 9,
+  "orig_opt_P_is_fingerprint0": true,
+  "two_sided_ifacedynflags_diff": false
+}
