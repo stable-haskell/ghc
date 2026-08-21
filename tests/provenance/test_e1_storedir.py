@@ -110,7 +110,6 @@ class E1StoredirTests(unittest.TestCase):
         self.assertIn("ln -sfn", text)
         self.assertIn("P-DET-STOREDIR", text)
         self.assertNotIn('== "--builddir"', text)
-        self.assertNotIn("fobject-determinism", text)
         self.assertNotIn("no_uuid", text)
         self.assertNotIn("SOURCE_DATE_EPOCH", text)
         self.assertIn("enableParallelBuilding = true;", text)

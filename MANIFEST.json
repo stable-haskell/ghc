@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 517,
+  "file_count": 518,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 4308,
-      "sha256": "85bdf2ae5315af5d47705261f94be316bf8ae47491a970d9160976d0d10b3ddf"
+      "bytes": 4352,
+      "sha256": "15ac8137ab9689de376b3d5d1c789072f6b1b760927adb5945730c1d4ae2beb3"
     },
     {
       "path": "README.md",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11921,
-      "sha256": "adef23abafde36f48b4a14a02e720ea74198b3f535b6ca5024b135533598d543"
+      "bytes": 11996,
+      "sha256": "a7826432b041ae9fd85c3c3313d806d489d42a62cb4b4acc9a1a296ccd8f1e75"
     },
     {
       "path": "goals/INDEX.md",
@@ -471,8 +471,8 @@
     },
     {
       "path": "nix/cabal-e1-storedir-wrapper.py",
-      "bytes": 4079,
-      "sha256": "2e3a6f70c368719f30ccbfdc2a6e8d34abdd3145914040d1da91087b048d55ff"
+      "bytes": 4714,
+      "sha256": "a0af4ec072e30ced219bbf5b633a17a3987c1813bb58ca3bdb0c72e8c7900dd5"
     },
     {
       "path": "nix/cabal-install-317.nix",
@@ -486,8 +486,8 @@
     },
     {
       "path": "nix/native-ghc.nix",
-      "bytes": 5315,
-      "sha256": "4eacfa111816dd821e8b2fd314abad4b027d6d2e452985a8eb6284cbb5ffd585"
+      "bytes": 5413,
+      "sha256": "2de2319441a0aaf1781d87a1f4d6038a2642909639fcd399d768dd16d061146f"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -2526,18 +2526,23 @@
     },
     {
       "path": "tests/provenance/test_e1_storedir.py",
-      "bytes": 8565,
-      "sha256": "71a52b9c8a628453a2e24c6a3c430960bd3d1a84a3d812c16e4028a3a912f41a"
+      "bytes": 8511,
+      "sha256": "0e9eec5979c520f565ea870f92afa05b6ae89fd0634aba3096a203b4be230946"
     },
     {
       "path": "tests/provenance/test_e2_builddir.py",
-      "bytes": 9851,
-      "sha256": "bbade95c714f091c9bc1a323226c2409929f456f160de75d7ba04988633d39ce"
+      "bytes": 9743,
+      "sha256": "08ea36aec12feb3de11a33e56b3b94a77c613058f5eb0e11f11828dbfd5ddee6"
     },
     {
       "path": "tests/provenance/test_e3_c_filemap.py",
-      "bytes": 13197,
-      "sha256": "31a9d3de16ebb2ef14b67b1caacbcb23b22165df5d6c7b08ebe8a97a5918e99d"
+      "bytes": 13089,
+      "sha256": "d2802cc12a8426409180067c6c506e6d849c57840754d5ae191c7fcac428bbf3"
+    },
+    {
+      "path": "tests/provenance/test_e4_object_determinism.py",
+      "bytes": 9365,
+      "sha256": "8bd8a4e8d54b6429d11bd18af588d5825683842d205bc081dbcd8c7ae34dad93"
     },
     {
       "path": "tests/provenance/test_ghc_boot_git_setup.py",
@@ -2556,8 +2561,8 @@
     },
     {
       "path": "tests/provenance/test_iface_determinism.py",
-      "bytes": 12765,
-      "sha256": "b7214e8eb594dabbeda065f63dcc8f9bb13f3a16b98567968dc8970978b30d4f"
+      "bytes": 12711,
+      "sha256": "0193ee83c8303b5abcf631a15e4da39dcfb05eb49ba897b322d1c9b53eb20a89"
     },
     {
       "path": "tests/provenance/test_index_not_used.py",

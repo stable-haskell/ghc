@@ -120,7 +120,6 @@ class E2BuilddirTests(unittest.TestCase):
         self.assertIn("P-DET-BUILDDIR", text)
         self.assertNotIn("Do not rewrite --builddir", text)
         self.assertNotIn("THREADS=1", text)
-        self.assertNotIn("fobject-determinism", text)
         self.assertNotIn("no_uuid", text)
         self.assertNotIn("SOURCE_DATE_EPOCH", text)
 
@@ -135,7 +134,6 @@ class E2BuilddirTests(unittest.TestCase):
         self.assertIn('_build/stage2/store', text)
         self.assertIn("cabal-e1-storedir-wrapper.py", text)
         self.assertIn("Do not patch the GHC Makefile", text)
-        self.assertNotIn("fobject-determinism", text)
         self.assertNotIn("no_uuid", text)
         self.assertNotIn("SOURCE_DATE_EPOCH", text)
         self.assertIn("enableParallelBuilding = true;", text)

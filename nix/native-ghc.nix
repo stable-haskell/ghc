@@ -18,7 +18,10 @@
 # symlink onto the E1 cabal-store so GHC1 still resolves.
 # P-DET-C-FILEMAP E3: wrapper injects
 # -optc-ffile-prefix-map=${NIX_BUILD_TOP}=/build on cabal build.
-# C compiler only. Do not add E4-E7.
+# C compiler only.
+# P-DET-OBJECT-DETERMINISM E4: wrapper injects
+# -fobject-determinism on cabal build. GHC flag.
+# Do not add E5-E7.
 {
   lib,
   stdenv,

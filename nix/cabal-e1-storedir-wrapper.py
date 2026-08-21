@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""E1-E3: rewrite Cabal --store-dir/--builddir; inject C file-prefix-map.
+"""E1-E4: rewrite Cabal --store-dir/--builddir; inject C file-prefix-map
+and GHC -fobject-determinism.
 
 P-DET-STOREDIR E1: --store-dir -> $out/cabal-store/stageN.
 P-DET-BUILDDIR E2: --builddir -> $out/stageN.
 P-DET-C-FILEMAP E3: on cabal build, --ghc-options
 -optc-ffile-prefix-map=${NIX_BUILD_TOP}=/build.
-Do not add E4-E7 knobs.
+P-DET-OBJECT-DETERMINISM E4: on cabal build, --ghc-options
+-fobject-determinism.
+Do not add E5-E7 knobs.
 """
 from __future__ import annotations
 
@@ -105,6 +108,24 @@ def inject_c_filemap(argv: list[str], nix_build_top: str) -> list[str]:
     return [*argv, "--ghc-options", flag]
 
 
+def object_determinism_flag() -> str:
+    return "-fobject-determinism"
+
+
+def inject_object_determinism(argv: list[str]) -> list[str]:
+    if not is_build_invocation(argv):
+        return list(argv)
+    flag = object_determinism_flag()
+    ghc_opts = [
+        argv[i + 1]
+        for i, arg in enumerate(argv)
+        if arg == "--ghc-options" and i + 1 < len(argv)
+    ]
+    if flag in ghc_opts or flag in argv:
+        return list(argv)
+    return [*argv, "--ghc-options", flag]
+
+
 def main() -> None:
     cabal = os.environ["GHC_JVM_CABAL"]
     out = os.environ["out"]
@@ -112,7 +133,9 @@ def main() -> None:
     if not top:
         print("E3 P-DET-C-FILEMAP: NIX_BUILD_TOP is unset", file=sys.stderr)
         sys.exit(2)
-    new = inject_c_filemap(rewrite_argv(sys.argv[1:], out), top)
+    new = inject_object_determinism(
+        inject_c_filemap(rewrite_argv(sys.argv[1:], out), top)
+    )
     i = 0
     while i < len(new):
         if new[i] == "--store-dir" and i + 1 < len(new):

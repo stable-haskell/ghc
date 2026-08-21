@@ -140,7 +140,6 @@ class IfaceDeterminismTests(unittest.TestCase):
         text = NIX.read_text(encoding="utf-8")
         self.assertNotIn("debug-prefix-map", text)
         self.assertNotIn("SOURCE_DATE_EPOCH", text)
-        self.assertNotIn("fobject-determinism", text)
         self.assertNotIn("no_uuid", text)
         flags = json.loads((EV / "flags-inventory.json").read_text(encoding="utf-8"))
         by_name = {row["name"]: row for row in flags["controls"]}
