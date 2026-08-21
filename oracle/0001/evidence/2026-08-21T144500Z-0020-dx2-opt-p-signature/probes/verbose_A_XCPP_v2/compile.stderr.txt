@@ -1,0 +1,139 @@
+Glasgow Haskell Compiler (Stable Haskell Edition), Version 9.14, stage 2 booted by GHC version 9.8.4
+Created temporary directory: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc68156_tmp_0
+*** systool:hs-cpp:
+*** Haskell C pre-processor:
+!!! systool:hs-cpp: finished in 1.12 milliseconds, allocated 0.269 megabytes
+*** Checking old interface for Dummy (use -ddump-hi-diffs for more details):
+*** Parser [Dummy]:
+!!! Parser [Dummy]: finished in 2.03 milliseconds, allocated 1.637 megabytes
+*** Renamer/typechecker [Dummy]:
+*** ConsistencyCheck [Dummy]:
+!!! ConsistencyCheck [Dummy]: finished in 0.02 milliseconds, allocated 0.018 megabytes
+!!! Renamer/typechecker [Dummy]: finished in 5.11 milliseconds, allocated 5.710 megabytes
+*** Desugar [Dummy]:
+Result size of Desugar (before optimization)
+  = {terms: 6, types: 1, coercions: 0, joins: 0/0}
+!!! Desugar [Dummy]: finished in 0.25 milliseconds, allocated 0.080 megabytes
+*** Desugar (after optimization) [Dummy]:
+Result size of Desugar (after optimization)
+  = {terms: 6, types: 1, coercions: 0, joins: 0/0}
+!!! Desugar (after optimization) [Dummy]: finished in 0.26 milliseconds, allocated 0.160 megabytes
+*** Simplifier [Dummy]:
+Result size of Simplifier iteration=1
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+Result size of Simplifier
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Simplifier [Dummy]: finished in 0.18 milliseconds, allocated 0.168 megabytes
+*** Specialise [Dummy]:
+Result size of Specialise
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Specialise [Dummy]: finished in 0.06 milliseconds, allocated 0.073 megabytes
+*** Float out(FOS {Lam = Just 0,
+                   Consts = True,
+                   JoinsToTop = False,
+                   OverSatApps = False}) [Dummy]:
+Result size of Float out(FOS {Lam = Just 0,
+               Consts = True,
+               JoinsToTop = False,
+               OverSatApps = False})
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Float out(FOS {Lam = Just 0,
+                   Consts = True,
+                   JoinsToTop = False,
+                   OverSatApps = False}) [Dummy]: finished in 0.10 milliseconds, allocated 0.127 megabytes
+*** Simplifier [Dummy]:
+Result size of Simplifier
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Simplifier [Dummy]: finished in 0.18 milliseconds, allocated 0.104 megabytes
+*** Simplifier [Dummy]:
+Result size of Simplifier
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Simplifier [Dummy]: finished in 0.10 milliseconds, allocated 0.101 megabytes
+*** Simplifier [Dummy]:
+Result size of Simplifier
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Simplifier [Dummy]: finished in 0.11 milliseconds, allocated 0.101 megabytes
+*** Float inwards [Dummy]:
+Result size of Float inwards
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Float inwards [Dummy]: finished in 0.05 milliseconds, allocated 0.066 megabytes
+*** Called arity analysis [Dummy]:
+Result size of Called arity analysis
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Called arity analysis [Dummy]: finished in 0.06 milliseconds, allocated 0.070 megabytes
+*** Simplifier [Dummy]:
+Result size of Simplifier
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Simplifier [Dummy]: finished in 14.13 milliseconds, allocated 0.101 megabytes
+*** Demand analysis (including Boxity) [Dummy]:
+Result size of Demand analysis (including Boxity)
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Demand analysis (including Boxity) [Dummy]: finished in 0.11 milliseconds, allocated 0.077 megabytes
+*** Constructed Product Result analysis [Dummy]:
+Result size of Constructed Product Result analysis
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Constructed Product Result analysis [Dummy]: finished in 0.07 milliseconds, allocated 0.068 megabytes
+*** Worker Wrapper binds [Dummy]:
+Result size of Worker Wrapper binds
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Worker Wrapper binds [Dummy]: finished in 0.12 milliseconds, allocated 0.066 megabytes
+*** Simplifier [Dummy]:
+Result size of Simplifier
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Simplifier [Dummy]: finished in 0.16 milliseconds, allocated 0.101 megabytes
+*** Exitification transformation [Dummy]:
+Result size of Exitification transformation
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Exitification transformation [Dummy]: finished in 0.10 milliseconds, allocated 0.066 megabytes
+*** Float out(FOS {Lam = Just 0,
+                   Consts = True,
+                   JoinsToTop = True,
+                   OverSatApps = True}) [Dummy]:
+Result size of Float out(FOS {Lam = Just 0,
+               Consts = True,
+               JoinsToTop = True,
+               OverSatApps = True})
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Float out(FOS {Lam = Just 0,
+                   Consts = True,
+                   JoinsToTop = True,
+                   OverSatApps = True}) [Dummy]: finished in 0.10 milliseconds, allocated 0.126 megabytes
+*** Common sub-expression [Dummy]:
+Result size of Common sub-expression
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Common sub-expression [Dummy]: finished in 0.09 milliseconds, allocated 0.073 megabytes
+*** Float inwards [Dummy]:
+Result size of Float inwards
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Float inwards [Dummy]: finished in 0.06 milliseconds, allocated 0.066 megabytes
+*** Simplifier [Dummy]:
+Result size of Simplifier
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Simplifier [Dummy]: finished in 0.12 milliseconds, allocated 0.102 megabytes
+*** Demand analysis [Dummy]:
+Result size of Demand analysis
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Demand analysis [Dummy]: finished in 0.07 milliseconds, allocated 0.074 megabytes
+*** CoreTidy [Dummy]:
+!!! CoreTidy [Dummy]: finished in 0.07 milliseconds, allocated 0.048 megabytes
+Result size of Tidy Core
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+*** LatePlugins [Dummy]:
+!!! LatePlugins [Dummy]: finished in 0.01 milliseconds, allocated 0.014 megabytes
+*** CorePrep [Dummy]:
+Result size of CorePrep
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! CorePrep [Dummy]: finished in 0.07 milliseconds, allocated 0.069 megabytes
+*** CoreToStg [Dummy]:
+*** Stg2Stg:
+!!! CoreToStg [Dummy]: finished in 0.07 milliseconds, allocated 0.044 megabytes
+*** CodeGen [Dummy]:
+!!! CodeGen [Dummy]: finished in 0.76 milliseconds, allocated 0.655 megabytes
+*** WriteIface [/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/dx2-opt-p-rd2tgmbz/shared-out/Dummy.hi]:
+!!! WriteIface [/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/dx2-opt-p-rd2tgmbz/shared-out/Dummy.hi]: finished in 0.41 milliseconds, allocated 1.081 megabytes
+*** systool:as:
+*** Assembler:
+!!! systool:as: finished in 2.06 milliseconds, allocated 0.109 megabytes
+*** Deleting temp files:
+Warning: deleting non-existent /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc68156_tmp_0/ghc_tmp_4.c
+*** Deleting temp dirs:

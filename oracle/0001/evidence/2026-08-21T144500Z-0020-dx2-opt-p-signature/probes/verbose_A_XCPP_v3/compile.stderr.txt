@@ -1,0 +1,146 @@
+Glasgow Haskell Compiler (Stable Haskell Edition), Version 9.14, stage 2 booted by GHC version 9.8.4
+Created temporary directory: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc75005_tmp_0
+*** systool:hs-cpp:
+*** Haskell C pre-processor:
+clang -E -undef -traditional -Wno-invalid-pp-token -Wno-unicode -Wno-trigraphs -include /tmp/dx2-v3/out/autogen/cabal_macros.h -I/tmp/dx2-v3/out -I/tmp/dx2-v3/out -I/tmp/dx2-v3/out/autogen -I/tmp/dx2-v3/out/global-autogen -I/tmp/dx2-v3/out -I/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/ghc-internal-9.1400.0/include -I/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include -I/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include -I/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-fs-1.0.0.0/include -I/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d/include -I/tmp/dx2-v3/out -I/tmp/dx2-v3/out -I/tmp/dx2-v3/out/autogen -I/tmp/dx2-v3/out/global-autogen -I/tmp/dx2-v3/out -include /tmp/dx2-v3/sandbox/source/rts/include/ghcversion.h -Ddarwin_BUILD_OS -Daarch64_BUILD_ARCH -Ddarwin_HOST_OS -Daarch64_HOST_ARCH -D__GLASGOW_HASKELL_TH__ -D__GLASGOW_HASKELL_ASSERTS_IGNORED__ -U__PIC__ -D__PIC__ -D__FMA__ '-D__IO_MANAGER_MIO__=1' -include/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc75005_tmp_0/ghc_tmp_2.h -x assembler-with-cpp Dummy.hs -o /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc75005_tmp_0/ghc_tmp_1.hscpp
+!!! systool:hs-cpp: finished in 1.09 milliseconds, allocated 0.334 megabytes
+*** Checking old interface for Dummy (use -ddump-hi-diffs for more details):
+*** Parser [Dummy]:
+!!! Parser [Dummy]: finished in 1.11 milliseconds, allocated 0.922 megabytes
+*** Renamer/typechecker [Dummy]:
+*** ConsistencyCheck [Dummy]:
+!!! ConsistencyCheck [Dummy]: finished in 0.01 milliseconds, allocated 0.018 megabytes
+!!! Renamer/typechecker [Dummy]: finished in 7.51 milliseconds, allocated 8.345 megabytes
+*** Desugar [Dummy]:
+Result size of Desugar (before optimization)
+  = {terms: 6, types: 1, coercions: 0, joins: 0/0}
+!!! Desugar [Dummy]: finished in 0.24 milliseconds, allocated 0.130 megabytes
+*** Desugar (after optimization) [Dummy]:
+Result size of Desugar (after optimization)
+  = {terms: 6, types: 1, coercions: 0, joins: 0/0}
+!!! Desugar (after optimization) [Dummy]: finished in 0.22 milliseconds, allocated 0.160 megabytes
+*** Simplifier [Dummy]:
+Result size of Simplifier iteration=1
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+Result size of Simplifier
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Simplifier [Dummy]: finished in 0.22 milliseconds, allocated 0.168 megabytes
+*** Specialise [Dummy]:
+Result size of Specialise
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Specialise [Dummy]: finished in 0.08 milliseconds, allocated 0.073 megabytes
+*** Float out(FOS {Lam = Just 0,
+                   Consts = True,
+                   JoinsToTop = False,
+                   OverSatApps = False}) [Dummy]:
+Result size of Float out(FOS {Lam = Just 0,
+               Consts = True,
+               JoinsToTop = False,
+               OverSatApps = False})
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Float out(FOS {Lam = Just 0,
+                   Consts = True,
+                   JoinsToTop = False,
+                   OverSatApps = False}) [Dummy]: finished in 0.12 milliseconds, allocated 0.127 megabytes
+*** Simplifier [Dummy]:
+Result size of Simplifier
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Simplifier [Dummy]: finished in 0.09 milliseconds, allocated 0.104 megabytes
+*** Simplifier [Dummy]:
+Result size of Simplifier
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Simplifier [Dummy]: finished in 0.17 milliseconds, allocated 0.101 megabytes
+*** Simplifier [Dummy]:
+Result size of Simplifier
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Simplifier [Dummy]: finished in 0.10 milliseconds, allocated 0.101 megabytes
+*** Float inwards [Dummy]:
+Result size of Float inwards
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Float inwards [Dummy]: finished in 0.08 milliseconds, allocated 0.066 megabytes
+*** Called arity analysis [Dummy]:
+Result size of Called arity analysis
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Called arity analysis [Dummy]: finished in 0.08 milliseconds, allocated 0.070 megabytes
+*** Simplifier [Dummy]:
+Result size of Simplifier
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Simplifier [Dummy]: finished in 0.13 milliseconds, allocated 0.101 megabytes
+*** Demand analysis (including Boxity) [Dummy]:
+Result size of Demand analysis (including Boxity)
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Demand analysis (including Boxity) [Dummy]: finished in 0.11 milliseconds, allocated 0.077 megabytes
+*** Constructed Product Result analysis [Dummy]:
+Result size of Constructed Product Result analysis
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Constructed Product Result analysis [Dummy]: finished in 0.14 milliseconds, allocated 0.068 megabytes
+*** Worker Wrapper binds [Dummy]:
+Result size of Worker Wrapper binds
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Worker Wrapper binds [Dummy]: finished in 0.07 milliseconds, allocated 0.066 megabytes
+*** Simplifier [Dummy]:
+Result size of Simplifier
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Simplifier [Dummy]: finished in 0.11 milliseconds, allocated 0.101 megabytes
+*** Exitification transformation [Dummy]:
+Result size of Exitification transformation
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Exitification transformation [Dummy]: finished in 0.06 milliseconds, allocated 0.066 megabytes
+*** Float out(FOS {Lam = Just 0,
+                   Consts = True,
+                   JoinsToTop = True,
+                   OverSatApps = True}) [Dummy]:
+Result size of Float out(FOS {Lam = Just 0,
+               Consts = True,
+               JoinsToTop = True,
+               OverSatApps = True})
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Float out(FOS {Lam = Just 0,
+                   Consts = True,
+                   JoinsToTop = True,
+                   OverSatApps = True}) [Dummy]: finished in 0.10 milliseconds, allocated 0.126 megabytes
+*** Common sub-expression [Dummy]:
+Result size of Common sub-expression
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Common sub-expression [Dummy]: finished in 0.07 milliseconds, allocated 0.073 megabytes
+*** Float inwards [Dummy]:
+Result size of Float inwards
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Float inwards [Dummy]: finished in 0.06 milliseconds, allocated 0.066 megabytes
+*** Simplifier [Dummy]:
+Result size of Simplifier
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Simplifier [Dummy]: finished in 0.09 milliseconds, allocated 0.102 megabytes
+*** Demand analysis [Dummy]:
+Result size of Demand analysis
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! Demand analysis [Dummy]: finished in 0.07 milliseconds, allocated 0.074 megabytes
+*** CoreTidy [Dummy]:
+!!! CoreTidy [Dummy]: finished in 0.06 milliseconds, allocated 0.047 megabytes
+Result size of Tidy Core
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+*** LatePlugins [Dummy]:
+!!! LatePlugins [Dummy]: finished in 0.01 milliseconds, allocated 0.014 megabytes
+*** CorePrep [Dummy]:
+Result size of CorePrep
+  = {terms: 14, types: 5, coercions: 0, joins: 0/0}
+!!! CorePrep [Dummy]: finished in 0.12 milliseconds, allocated 0.069 megabytes
+*** CoreToStg [Dummy]:
+*** Stg2Stg:
+!!! CoreToStg [Dummy]: finished in 0.07 milliseconds, allocated 0.044 megabytes
+*** CodeGen [Dummy]:
+DetRnM mapping: []
+                supply:54
+!!! CodeGen [Dummy]: finished in 0.72 milliseconds, allocated 0.636 megabytes
+*** WriteIface [/tmp/dx2-v3/out/Dummy.hi]:
+writeBinIface compression level: SafeExtraCompression
+!!! WriteIface [/tmp/dx2-v3/out/Dummy.hi]: finished in 0.67 milliseconds, allocated 1.054 megabytes
+*** systool:as:
+*** Assembler:
+clang '--target=arm64-apple-darwin' -Qunused-arguments -fno-common -U__PIC__ -D__PIC__ -x assembler -c /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc75005_tmp_0/ghc_tmp_3.s -o /tmp/dx2-v3/out/Dummy.o.tmp
+!!! systool:as: finished in 0.92 milliseconds, allocated 0.124 megabytes
+*** Deleting temp files:
+Deleting: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc75005_tmp_0/ghc_tmp_1.hscpp /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc75005_tmp_0/ghc_tmp_2.h /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc75005_tmp_0/ghc_tmp_3.s /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc75005_tmp_0/ghc_tmp_4.c
+Warning: deleting non-existent /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc75005_tmp_0/ghc_tmp_4.c
+*** Deleting temp dirs:
+Deleting: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc75005_tmp_0

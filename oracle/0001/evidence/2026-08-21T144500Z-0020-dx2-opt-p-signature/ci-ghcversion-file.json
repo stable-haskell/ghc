@@ -1,0 +1,14 @@
+{
+  "makefile_pattern": "$(call NORMALIZE_FP,$(CURDIR)/rts/include/ghcversion.h)",
+  "makefile_is_absolute_curdir": true,
+  "dx1_sandbox_example": "/nix/var/nix/builds/nix-65628-524483053/source/rts/include/ghcversion.h",
+  "ci_job_85750584380": "/Users/runner/work/ghc/ghc/rts/include/ghcversion.h",
+  "hadrian_relative": "rts/include/ghcversion.h",
+  "hadrian_is_not_this_pin_driver": true,
+  "same_absolute_curdir_pattern": true,
+  "ci_success_is_not_reproducibility": true,
+  "dx1_nix_log_contains_dummy_optP_rsp": false,
+  "closest_dummy_rsp": "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/A-stable-src-a/0012-ghc25680-17.rsp",
+  "dx1_log_scanned_for_optP_include": false,
+  "note_dx1_has_dummy_rsp_scan_noise": false
+}

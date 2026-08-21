@@ -1,0 +1,15 @@
+{
+  "verbosity": "-v3",
+  "extra": [
+    "-XCPP",
+    "-v3"
+  ],
+  "compiler": "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+  "hs_cpp_invoked": true,
+  "clang_E_line": "clang -E -undef -traditional -Wno-invalid-pp-token -Wno-unicode -Wno-trigraphs -include /tmp/dx2-v3/out/autogen/cabal_macros.h -I/tmp/dx2-v3/out -I/tmp/dx2-v3/out -I/tmp/dx2-v3/out/autogen -I/tmp/dx2-v3/out/global-autogen -I/tmp/dx2-v3/out -I/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/ghc-internal-9.1400.0/include -I/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include -I/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include -I/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-fs-1.0.0.0/include -I/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d/include -I/tmp/dx2-v3/out -I/tmp/dx2-v3/out -I/tmp/dx2-v3/out/autogen -I/tmp/dx2-v3/out/global-autogen -I/tmp/dx2-v3/out -include /tmp/dx2-v3/sandbox/source/rts/include/ghcversion.h -Ddarwin_BUILD_OS -Daarch64_BUILD_ARCH -Ddarwin_HOST_OS -Daarch64_HOST_ARCH -D__GLASGOW_HASKELL_TH__ -D__GLASGOW_HASKELL_ASSERTS_IGNORED__ -U__PIC__ -D__PIC__ -D__FMA__ '-D__IO_MANAGER_MIO__=1' -include/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc75005_tmp_0/ghc_tmp_2.h -x assembler-with-cpp Dummy.hs -o /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc75005_tmp_0/ghc_tmp_1.hscpp",
+  "include_cabal_macros": true,
+  "include_ghcversion_sandbox": true,
+  "include_count": 3,
+  "v2_did_not_print_clang_E": true,
+  "note": "Pipeline -include ghcversion.h is getGhcVersionIncludeFlags. Pipeline -include cabal_macros.h is -optP. Only the latter is in toolSettings_opt_P_fingerprint."
+}

@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "experiment": "DX2 P-DIAG-OPT-P-SIGNATURE",
+  "compiler": "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+  "compiler_sha256": "4102ba4efb2302cb741d703977adf91d34082cc50e91e113ddfa50d0f34240f6",
+  "wall_s": 1.979,
+  "timeout_hard_cap_seconds": 600,
+  "network": "disabled",
+  "facts": {
+    "live_recipe_edited": false,
+    "native_ghc_rebuilt": false,
+    "check_ghc_executed": false,
+    "e6_started": false,
+    "e7_started": false,
+    "native_ghc_nix_sha256": "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
+    "wrapper_sha256": "13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8",
+    "pin_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd"
+  },
+  "file_hashes": {
+    "Dummy.hs": "43fcda1d07ea9d2c6c1ac38ddf9c8edcdb8b66027d3264723193048dc7199bde",
+    "cabal_macros.h": "76fe33718b9fb6c6a93d8201ce7f1946f2b4a32670a66114b7671088f4f581e4",
+    "ghcversion.h": "a651dcfd5b303e8ca4667830de73f89af838dc7365a9daab975bf346f4116334",
+    "ghcversion.alt.h": "fffbd4052e26ca3405bc8f32bb5785c7862a89658d98f4f74e0083924119b100",
+    "gv_a": "a651dcfd5b303e8ca4667830de73f89af838dc7365a9daab975bf346f4116334",
+    "gv_b": "a651dcfd5b303e8ca4667830de73f89af838dc7365a9daab975bf346f4116334",
+    "macros_b": "76fe33718b9fb6c6a93d8201ce7f1946f2b4a32670a66114b7671088f4f581e4"
+  },
+  "analysis": {
+    "ident_repeat_equal": true,
+    "ident_signature_nonzero": true,
+    "A_path_changes_cpp_signature": false,
+    "A_equals_ident": true,
+    "B_contents_change_cpp_signature": false,
+    "B_equals_ident": true,
+    "C_omit_equals_ident": true,
+    "rsp_equals_ident": true,
+    "NEG_optP_path_changes_cpp_signature": true,
+    "nooptP_is_fingerprint0": true,
+    "nooptP_gv_path_changes_cpp_signature": false,
+    "A_src_equal": true,
+    "A_abi_equal": true,
+    "B_src_equal": true,
+    "fwrite_stored_detail": true,
+    "all_returncode_zero": true
+  },
+  "v3_preprocessor_captured": true
+}

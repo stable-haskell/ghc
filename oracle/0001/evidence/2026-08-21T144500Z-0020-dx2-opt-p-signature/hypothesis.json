@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "kind": "hypothesis",
+  "not_an_oracle": true,
+  "experiment": "DX2 P-DIAG-OPT-P-SIGNATURE",
+  "not_e6": true,
+  "not_e7": true,
+  "diagnosis_not_ac6_fix": true,
+  "native_ghc_build": false,
+  "live_recipe_edit": false,
+  "statement": "On stable-ghc-9.14 @ 2c2ebfa8, stored cpp-options.signature is IfaceCppOptions.ifaceCppSig = opt_P_signature = (wayOptP list, toolSettings_opt_P_fingerprint). addOptP prepends the -optP string and sets toolSettings_opt_P_fingerprint = fingerprintStrings of those strings. addGhcVersionFile only sets ghcVersionFile; getGhcVersionIncludeFlags emits pipeline ['-include', path] and does not call addOptP. picPOpts is hashed as ifaceCppOpts, not the signature. In-situ Dummy Cabal argv includes -optP-include cabal_macros.h so the Fingerprint half is non-zero with way list []. Changing only -ghcversion-file path (byte-identical contents), its contents at a stable path, or omitting it, therefore leaves cpp-options.signature equal. Changing the -optP include path changes it. The 075200Z E6-negative fwrite dumps had fingerprint0 because those probes passed no -optP, so they did not cover the in-situ non-zero toolSettings_opt_P_fingerprint condition.",
+  "falsifier": "A_path_a vs A_path_b cpp-options.signature differs; B contents change the signature; C omit changes it relative to ident; NEG_optP_path leaves it equal; ident signature is fingerprint0; live recipe edited; native-ghc rebuilt; E6/E7 started; check compiler executed; outputs normalized.",
+  "protected_paths": [
+    "oracle/expected/",
+    "oracle/0001/contract.json",
+    "goals/0001-architecture-falsification-spikes.md",
+    "nix/native-ghc.nix",
+    "nix/cabal-e1-storedir-wrapper.py",
+    "no E6 ghcversion-file rewrite in live recipe",
+    "no E7 no_uuid",
+    "stable-ghc-9.14 @ 2c2ebfa8a18a017f023d3681efc98e6731281abd"
+  ],
+  "compiler": "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+  "timeout_hard_cap_seconds": 600,
+  "no_output_hard_cap_seconds": 120,
+  "heavy_jobs": 0,
+  "network": "disabled",
+  "e6_reopen_requires": "A/B/C evidence that ghcversion-file is a hashed opt_P_signature input PLUS a fresh isolated review that explicitly revises the prior E6 prohibition"
+}

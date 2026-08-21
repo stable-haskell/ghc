@@ -1,0 +1,6 @@
+[
+  "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+  "-fobject-determinism",
+  "-fwrite-if-self-recomp-flags",
+  "@/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/dx2-opt-p-rd2tgmbz/dummy.rsp"
+]

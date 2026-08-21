@@ -1,0 +1,29 @@
+{
+  "name": "rsp_optP",
+  "returncode": 0,
+  "wall_s": 0.103,
+  "argv": [
+    "/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+    "-fobject-determinism",
+    "-fwrite-if-self-recomp-flags",
+    "@/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/dx2-opt-p-rd2tgmbz/dummy.rsp"
+  ],
+  "ghcversion": null,
+  "macros": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/dx2-opt-p-rd2tgmbz/shared-out/autogen/cabal_macros.h",
+  "macros_sha256": "76fe33718b9fb6c6a93d8201ce7f1946f2b4a32670a66114b7671088f4f581e4",
+  "ghcversion_sha256": null,
+  "hi_sha256": "a9687ac2b45e0dfa2e730cf5ffa5ad2f8b2b66eb5f6409049a139ce1a5551b20",
+  "hi_bytes": 2289,
+  "decoded": {
+    "abi": "7baee26f7837bdbfc61631f35359f3ff",
+    "iface": "c4fa20fd720c75b895668b9ae5e3c33f",
+    "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+    "flags": "6f09ffb567146df46cfa4efeecce62b8",
+    "cpp_signature": "(6460846d8b7714fe84f79ac41fdd5be8) []",
+    "js_signature": "(00000000000000000000000000000000) []",
+    "cmm_signature": "(00000000000000000000000000000000) []",
+    "cpp_opts": "-U__PIC__-D__PIC__",
+    "no_detailed_info": false
+  },
+  "show_iface_rc": 0
+}

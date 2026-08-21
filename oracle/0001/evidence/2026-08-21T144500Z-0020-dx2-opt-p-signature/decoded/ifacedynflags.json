@@ -1,0 +1,145 @@
+{
+  "ident_1": {
+    "abi": "7baee26f7837bdbfc61631f35359f3ff",
+    "iface": "c4fa20fd720c75b895668b9ae5e3c33f",
+    "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+    "flags": "6f09ffb567146df46cfa4efeecce62b8",
+    "cpp_signature": "(6460846d8b7714fe84f79ac41fdd5be8) []",
+    "js_signature": "(00000000000000000000000000000000) []",
+    "cmm_signature": "(00000000000000000000000000000000) []",
+    "cpp_opts": "-U__PIC__-D__PIC__",
+    "no_detailed_info": false
+  },
+  "ident_2": {
+    "abi": "7baee26f7837bdbfc61631f35359f3ff",
+    "iface": "c4fa20fd720c75b895668b9ae5e3c33f",
+    "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+    "flags": "6f09ffb567146df46cfa4efeecce62b8",
+    "cpp_signature": "(6460846d8b7714fe84f79ac41fdd5be8) []",
+    "js_signature": "(00000000000000000000000000000000) []",
+    "cmm_signature": "(00000000000000000000000000000000) []",
+    "cpp_opts": "-U__PIC__-D__PIC__",
+    "no_detailed_info": false
+  },
+  "A_path_a": {
+    "abi": "7baee26f7837bdbfc61631f35359f3ff",
+    "iface": "c4fa20fd720c75b895668b9ae5e3c33f",
+    "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+    "flags": "6f09ffb567146df46cfa4efeecce62b8",
+    "cpp_signature": "(6460846d8b7714fe84f79ac41fdd5be8) []",
+    "js_signature": "(00000000000000000000000000000000) []",
+    "cmm_signature": "(00000000000000000000000000000000) []",
+    "cpp_opts": "-U__PIC__-D__PIC__",
+    "no_detailed_info": false
+  },
+  "A_path_b": {
+    "abi": "7baee26f7837bdbfc61631f35359f3ff",
+    "iface": "c4fa20fd720c75b895668b9ae5e3c33f",
+    "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+    "flags": "6f09ffb567146df46cfa4efeecce62b8",
+    "cpp_signature": "(6460846d8b7714fe84f79ac41fdd5be8) []",
+    "js_signature": "(00000000000000000000000000000000) []",
+    "cmm_signature": "(00000000000000000000000000000000) []",
+    "cpp_opts": "-U__PIC__-D__PIC__",
+    "no_detailed_info": false
+  },
+  "B_contents_base": {
+    "abi": "7baee26f7837bdbfc61631f35359f3ff",
+    "iface": "c4fa20fd720c75b895668b9ae5e3c33f",
+    "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+    "flags": "6f09ffb567146df46cfa4efeecce62b8",
+    "cpp_signature": "(6460846d8b7714fe84f79ac41fdd5be8) []",
+    "js_signature": "(00000000000000000000000000000000) []",
+    "cmm_signature": "(00000000000000000000000000000000) []",
+    "cpp_opts": "-U__PIC__-D__PIC__",
+    "no_detailed_info": false
+  },
+  "B_contents_alt": {
+    "abi": "7baee26f7837bdbfc61631f35359f3ff",
+    "iface": "c4fa20fd720c75b895668b9ae5e3c33f",
+    "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+    "flags": "6f09ffb567146df46cfa4efeecce62b8",
+    "cpp_signature": "(6460846d8b7714fe84f79ac41fdd5be8) []",
+    "js_signature": "(00000000000000000000000000000000) []",
+    "cmm_signature": "(00000000000000000000000000000000) []",
+    "cpp_opts": "-U__PIC__-D__PIC__",
+    "no_detailed_info": false
+  },
+  "C_omit": {
+    "abi": "7baee26f7837bdbfc61631f35359f3ff",
+    "iface": "c4fa20fd720c75b895668b9ae5e3c33f",
+    "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+    "flags": "6f09ffb567146df46cfa4efeecce62b8",
+    "cpp_signature": "(6460846d8b7714fe84f79ac41fdd5be8) []",
+    "js_signature": "(00000000000000000000000000000000) []",
+    "cmm_signature": "(00000000000000000000000000000000) []",
+    "cpp_opts": "-U__PIC__-D__PIC__",
+    "no_detailed_info": false
+  },
+  "rsp_optP": {
+    "abi": "7baee26f7837bdbfc61631f35359f3ff",
+    "iface": "c4fa20fd720c75b895668b9ae5e3c33f",
+    "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+    "flags": "6f09ffb567146df46cfa4efeecce62b8",
+    "cpp_signature": "(6460846d8b7714fe84f79ac41fdd5be8) []",
+    "js_signature": "(00000000000000000000000000000000) []",
+    "cmm_signature": "(00000000000000000000000000000000) []",
+    "cpp_opts": "-U__PIC__-D__PIC__",
+    "no_detailed_info": false
+  },
+  "NEG_optP_path": {
+    "abi": "7baee26f7837bdbfc61631f35359f3ff",
+    "iface": "f42108181b563941ee2bdd2a34f2fd6a",
+    "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+    "flags": "47701756f38fe8497a8204729aa8ee61",
+    "cpp_signature": "(c0bbbbe42271aa8ede726e071fccbc41) []",
+    "js_signature": "(00000000000000000000000000000000) []",
+    "cmm_signature": "(00000000000000000000000000000000) []",
+    "cpp_opts": "-U__PIC__-D__PIC__",
+    "no_detailed_info": false
+  },
+  "nooptP_gv_a": {
+    "abi": "51a0b9578e8c175bbd4494b16391b9c6",
+    "iface": "a6d57aa4473cb2a811df928f6eaaf780",
+    "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+    "flags": "ecc47c6bf790552a56caaa53e30c75ce",
+    "cpp_signature": "(00000000000000000000000000000000) []",
+    "js_signature": "(00000000000000000000000000000000) []",
+    "cmm_signature": "(00000000000000000000000000000000) []",
+    "cpp_opts": "-U__PIC__-D__PIC__",
+    "no_detailed_info": false
+  },
+  "nooptP_gv_b": {
+    "abi": "51a0b9578e8c175bbd4494b16391b9c6",
+    "iface": "a6d57aa4473cb2a811df928f6eaaf780",
+    "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+    "flags": "ecc47c6bf790552a56caaa53e30c75ce",
+    "cpp_signature": "(00000000000000000000000000000000) []",
+    "js_signature": "(00000000000000000000000000000000) []",
+    "cmm_signature": "(00000000000000000000000000000000) []",
+    "cpp_opts": "-U__PIC__-D__PIC__",
+    "no_detailed_info": false
+  },
+  "verbose_A_v2": {
+    "abi": "7baee26f7837bdbfc61631f35359f3ff",
+    "iface": "c4fa20fd720c75b895668b9ae5e3c33f",
+    "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+    "flags": "6f09ffb567146df46cfa4efeecce62b8",
+    "cpp_signature": "(6460846d8b7714fe84f79ac41fdd5be8) []",
+    "js_signature": "(00000000000000000000000000000000) []",
+    "cmm_signature": "(00000000000000000000000000000000) []",
+    "cpp_opts": "-U__PIC__-D__PIC__",
+    "no_detailed_info": false
+  },
+  "verbose_A_XCPP_v2": {
+    "abi": "7baee26f7837bdbfc61631f35359f3ff",
+    "iface": "e71a1ac2d410b4d67fffe6f9330b0ccc",
+    "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+    "flags": "dde4f9bb6e4c78b35573c19162f17d52",
+    "cpp_signature": "(6460846d8b7714fe84f79ac41fdd5be8) []",
+    "js_signature": "(00000000000000000000000000000000) []",
+    "cmm_signature": "(00000000000000000000000000000000) []",
+    "cpp_opts": "-U__PIC__-D__PIC__",
+    "no_detailed_info": false
+  }
+}
