@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "experiment": "P-DET-OPTP-QUERY-SKIP",
+  "revision": 4,
+  "wired_commit": "23213fe4e56878c18b91389a2c76f5318f2e951b",
+  "parent_proposal_commit": "29390e1a8f71cbeec5d1613770a7379c1e4e070e",
+  "failed_drv": "/nix/store/gp8dpa9fn4d0zcs05mk5wzr92vg5r4l9-ghc-jvm-native-oracle-9.14.drv",
+  "incomplete_out": "/nix/store/6276wphlilj62759c2s64s82czhn3zd7-ghc-jvm-native-oracle-9.14",
+  "pin_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "live_helper_sha256": "eb0209ee9ddbcc2eed7d28fdb63bfd88f7fd285702d487fac3e62d4b1baae224",
+  "facts": {
+    "live_recipe_edited": false,
+    "native_ghc_first_realization_retry": false,
+    "native_ghc_rebuild": false,
+    "e6_started": false,
+    "e7_started": false,
+    "allowlist": ["--numeric-version", "--print-libdir"],
+    "stage1_numeric_version_plain_equals_optp": true,
+    "stage1_print_libdir_plain_equals_optp": true,
+    "stage1_numeric_version": "9.14",
+    "wrap_numeric_version_no_optp_rc": 0,
+    "wrap_numeric_version_with_optp_rc": 2,
+    "wrap_print_libdir_no_optp_rc": 0,
+    "wrap_print_libdir_with_optp_rc": 2,
+    "single_dash_numeric_version_unrecognised": true
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "kind": "conclusion",
+  "not_an_oracle": true,
+  "experiment": "P-DET-OPTP-QUERY-SKIP",
+  "revision": 4,
+  "live_recipe_edit": false,
+  "native_ghc_build": false,
+  "e6_may_proceed": false,
+  "e7_may_proceed": false,
+  "goal_0020_may_complete": false,
+  "goal_0001_may_unblock": false,
+  "awaiting_isolated_review": true,
+  "statement": "Proposal only. Live wrap remains 23213fe helper eb0209ee. Isolated review must say MAY before copying proposed_optp_out_stable.py over nix/optp_out_stable.py. Then first realization only; no --rebuild until that succeeds."
+}

@@ -1,0 +1,80 @@
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> checking whether the C compiler accepts  -O3... yes
+ghc-jvm-native-oracle> checking CFLAGS for most reasonable warnings... -Wall
+ghc-jvm-native-oracle> checking whether to enable maintainer-specific portions of Makefiles... no
+ghc-jvm-native-oracle> checking for sys/memfd.h... no
+ghc-jvm-native-oracle> checking for memfd_create... no
+ghc-jvm-native-oracle> checking for memcpy... yes
+ghc-jvm-native-oracle> checking for alloca.h... yes
+ghc-jvm-native-oracle> checking size of double... 8
+ghc-jvm-native-oracle> checking size of long double... 8
+ghc-jvm-native-oracle> checking whether byte ordering is bigendian... no
+ghc-jvm-native-oracle> checking assembler .cfi pseudo-op support... yes
+ghc-jvm-native-oracle> checking whether compiler supports pointer authentication... no
+ghc-jvm-native-oracle> checking for _ prefix in compiled symbols... yes
+ghc-jvm-native-oracle> checking whether the C compiler accepts -fno-lto... yes
+ghc-jvm-native-oracle> checking whether .eh_frame section should be read-only... yes
+ghc-jvm-native-oracle> checking for __attribute__((visibility("hidden")))... yes
+ghc-jvm-native-oracle> configure: versioning on shared library symbols is no
+ghc-jvm-native-oracle> configure: creating ./config.status
+ghc-jvm-native-oracle> config.status: creating include/ffi.h
+ghc-jvm-native-oracle> config.status: creating libffi-clib.buildinfo
+ghc-jvm-native-oracle> config.status: creating fficonfig.h
+ghc-jvm-native-oracle> config.status: executing buildir commands
+ghc-jvm-native-oracle> config.status: skipping top_srcdir/Makefile - not created
+ghc-jvm-native-oracle> config.status: executing depfiles commands
+ghc-jvm-native-oracle> config.status: executing libtool commands
+ghc-jvm-native-oracle> Building     libffi-clib-3.5.2 (lib)
+ghc-jvm-native-oracle> Installing   libffi-clib-3.5.2 (lib)
+ghc-jvm-native-oracle> Error: [Cabal-7125]
+ghc-jvm-native-oracle> Failed to build host:libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d (which is required by lib:threaded-nodebug from host:rts-1.0.3-threaded-nodebug, lib:threaded-debug from host:rts-1.0.3-threaded-debug and others). The failure occurred during the final install step. The exception was:
+ghc-jvm-native-oracle>   /nix/store/6276wphlilj62759c2s64s82czhn3zd7-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d: withFile: user error (Error: cabal:
+ghc-jvm-native-oracle> '/nix/store/6276wphlilj62759c2s64s82czhn3zd7-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc'
+ghc-jvm-native-oracle> exited with an error:
+ghc-jvm-native-oracle> OptPOutStableError
+ghc-jvm-native-oracle> )
+ghc-jvm-native-oracle> Failed to build host:rts-fs-1.0.0.0 (which is required by lib:threaded-nodebug from host:rts-1.0.3-threaded-nodebug, lib:threaded-debug from host:rts-1.0.3-threaded-debug and others). The failure occurred during the final install step. The exception was:
+ghc-jvm-native-oracle>   /nix/store/6276wphlilj62759c2s64s82czhn3zd7-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/rts-fs-1.0.0.0: withFile: user error (Error: cabal:
+ghc-jvm-native-oracle> '/nix/store/6276wphlilj62759c2s64s82czhn3zd7-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc'
+ghc-jvm-native-oracle> exited with an error:
+ghc-jvm-native-oracle> OptPOutStableError
+ghc-jvm-native-oracle> )
+ghc-jvm-native-oracle> Failed to build host:rts-headers-1.0.3 (which is required by lib:threaded-nodebug from host:rts-1.0.3-threaded-nodebug, lib:threaded-debug from host:rts-1.0.3-threaded-debug and others). The failure occurred during the final install step. The exception was:
+ghc-jvm-native-oracle>   /nix/store/6276wphlilj62759c2s64s82czhn3zd7-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/rts-headers-1.0.3: withFile: user error (Error: cabal:
+ghc-jvm-native-oracle> '/nix/store/6276wphlilj62759c2s64s82czhn3zd7-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc'
+ghc-jvm-native-oracle> exited with an error:
+ghc-jvm-native-oracle> OptPOutStableError
+ghc-jvm-native-oracle> )
+ghc-jvm-native-oracle> make: *** [Makefile:724: stage2] Error 1
+error: Cannot build '/nix/store/gp8dpa9fn4d0zcs05mk5wzr92vg5r4l9-ghc-jvm-native-oracle-9.14.drv'.
+       Reason: builder failed with exit code 2.
+       Output paths:
+         /nix/store/6276wphlilj62759c2s64s82czhn3zd7-ghc-jvm-native-oracle-9.14
+       Last 25 log lines:
+       > config.status: skipping top_srcdir/Makefile - not created
+       > config.status: executing depfiles commands
+       > config.status: executing libtool commands
+       > Building     libffi-clib-3.5.2 (lib)
+       > Installing   libffi-clib-3.5.2 (lib)
+       > Error: [Cabal-7125]
+       > Failed to build host:libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d (which is required by lib:threaded-nodebug from host:rts-1.0.3-threaded-nodebug, lib:threaded-debug from host:rts-1.0.3-threaded-debug and others). The failure occurred during the final install step. The exception was:
+       >   /nix/store/6276wphlilj62759c2s64s82czhn3zd7-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d: withFile: user error (Error: cabal:
+       > '/nix/store/6276wphlilj62759c2s64s82czhn3zd7-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc'
+       > exited with an error:
+       > OptPOutStableError
+       > )
+       > Failed to build host:rts-fs-1.0.0.0 (which is required by lib:threaded-nodebug from host:rts-1.0.3-threaded-nodebug, lib:threaded-debug from host:rts-1.0.3-threaded-debug and others). The failure occurred during the final install step. The exception was:
+       >   /nix/store/6276wphlilj62759c2s64s82czhn3zd7-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/rts-fs-1.0.0.0: withFile: user error (Error: cabal:
+       > '/nix/store/6276wphlilj62759c2s64s82czhn3zd7-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc'
+       > exited with an error:
+       > OptPOutStableError
+       > )
+       > Failed to build host:rts-headers-1.0.3 (which is required by lib:threaded-nodebug from host:rts-1.0.3-threaded-nodebug, lib:threaded-debug from host:rts-1.0.3-threaded-debug and others). The failure occurred during the final install step. The exception was:
+       >   /nix/store/6276wphlilj62759c2s64s82czhn3zd7-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/rts-headers-1.0.3: withFile: user error (Error: cabal:
+       > '/nix/store/6276wphlilj62759c2s64s82czhn3zd7-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc'
+       > exited with an error:
+       > OptPOutStableError
+       > )
+       > make: *** [Makefile:724: stage2] Error 1
+       For full logs, run:
+         nix log /nix/store/gp8dpa9fn4d0zcs05mk5wzr92vg5r4l9-ghc-jvm-native-oracle-9.14.drv

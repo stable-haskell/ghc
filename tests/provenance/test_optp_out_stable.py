@@ -26,7 +26,14 @@ GOAL = ROOT / "goals/0020-native-ghc-reproducible-oracle-provenance.md"
 EXPECTED = ROOT / "oracle/expected"
 FLAKE_LOCK = ROOT / "flake.lock"
 EV = ROOT / "oracle/0001/evidence/2026-08-21T163000Z-0020-p-det-optp-out-stable"
-PROPOSED = EV / "proposed_optp_out_stable.py"
+WIRED_PROPOSED = EV / "proposed_optp_out_stable.py"
+EV_QUERY = ROOT / (
+    "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip"
+)
+PROPOSED = EV_QUERY / "proposed_optp_out_stable.py"
+WIRE_EV = ROOT / (
+    "oracle/0001/evidence/2026-08-22T130000Z-0020-p-det-optp-out-stable-wire"
+)
 PRE_PDET_NIX_SHA = "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67"
 DX1_WRAP_SHA = "13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8"
 HELPER = ROOT / "nix/optp_out_stable.py"
@@ -34,26 +41,39 @@ PIN_REV = "2c2ebfa8a18a017f023d3681efc98e6731281abd"
 FWRITE = "-fwrite-if-self-recomp-flags"
 OBJDET = "-fobject-determinism"
 SHADOW = ".p-det-optp-out-stable"
+WIRED_HELPER_SHA = (
+    "eb0209ee9ddbcc2eed7d28fdb63bfd88f7fd285702d487fac3e62d4b1baae224"
+)
 
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def load_mod():
-    spec = importlib.util.spec_from_file_location("optp_out_stable", PROPOSED)
+def _load(path: Path):
+    spec = importlib.util.spec_from_file_location("optp_out_stable", path)
     if spec is None or spec.loader is None:
-        raise AssertionError(PROPOSED)
+        raise AssertionError(path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def load_mod():
+    return _load(PROPOSED)
+
+
+def load_wired():
+    return _load(HELPER)
 
 
 class LiveRecipeWiredTests(unittest.TestCase):
     def test_live_wrap_execs_helper_no_fwrite(self) -> None:
         self.assertNotEqual(_sha256(NIX), PRE_PDET_NIX_SHA)
         self.assertNotEqual(_sha256(WRAPPER), DX1_WRAP_SHA)
-        self.assertEqual(_sha256(HELPER), _sha256(PROPOSED))
+        self.assertEqual(_sha256(HELPER), WIRED_HELPER_SHA)
+        self.assertEqual(_sha256(HELPER), _sha256(WIRED_PROPOSED))
+        self.assertNotEqual(_sha256(HELPER), _sha256(PROPOSED))
         nix = NIX.read_text(encoding="utf-8")
         wrap = WRAPPER.read_text(encoding="utf-8")
         self.assertIn("Do not add E6-E7", nix)
@@ -107,6 +127,7 @@ class LiveRecipeWiredTests(unittest.TestCase):
         self.assertIn("if not GATE.is_file()", rebuild)
         self.assertIn("14400", first)
         self.assertIn("--rebuild", rebuild)
+        self.assertIn("P-DET-OPTP-OUT-STABLE: supervise refused", first)
         self.assertFalse((wire / "AUTHORIZED").exists())
 
 
@@ -592,6 +613,34 @@ class NestedSourceAndBoundaryTests(unittest.TestCase):
         finally:
             td.cleanup()
 
+    def test_live_helper_query_optp_fail_closed_gp8dpa9f(self) -> None:
+        """gp8dpa9f: live wrap still fail-closes query + $out -optP."""
+        m = load_wired()
+        td = tempfile.TemporaryDirectory()
+        try:
+            root = Path(td.name)
+            out = root / "out"
+            cwd = root / "cwd"
+            out.mkdir()
+            cwd.mkdir()
+            macros = (
+                out
+                / "stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/autogen"
+                / "cabal_macros.h"
+            )
+            macros.parent.mkdir(parents=True)
+            macros.write_text("#define VERSION_ghc_bignum \"1.4\"\n", encoding="utf-8")
+            for query in ("--numeric-version", "--print-libdir"):
+                with self.assertRaises(m.OptPOutStableError):
+                    m.transform_user_argv(
+                        ["-optP-include", "-optP" + str(macros), query],
+                        str(out),
+                        str(cwd),
+                    )
+                self.assertFalse((cwd / SHADOW).exists())
+        finally:
+            td.cleanup()
+
     def test_missing_source_fail_closed(self) -> None:
         m, td, out, cwd, macros, _nested = self._tree()
         try:
@@ -809,3 +858,248 @@ class NestedSourceAndBoundaryTests(unittest.TestCase):
             self.assertIn("int pdet_macros = 7711;", cwd_only.stdout)
         finally:
             td.cleanup()
+
+
+def _stage1_ghc():
+    meas = json.loads((WIRE_EV / "measurements.json").read_text(encoding="utf-8"))
+    out = Path(meas["facts"]["incomplete_out"])
+    ghc = out / "cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc"
+    if ghc.is_file() and os.access(str(ghc), os.X_OK):
+        return ghc
+    return None
+
+
+class QueryModePassthroughTests(unittest.TestCase):
+    def _tree(self):
+        m = load_mod()
+        td = tempfile.TemporaryDirectory()
+        root = Path(td.name)
+        out = root / "out"
+        cwd = root / "cwd"
+        out.mkdir()
+        cwd.mkdir()
+        macros = (
+            out
+            / "stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/autogen"
+            / "cabal_macros.h"
+        )
+        macros.parent.mkdir(parents=True)
+        macros.write_text("#define VERSION_ghc_bignum \"1.4\"\n", encoding="utf-8")
+        (cwd / "Dummy.hs").write_text("module Dummy where\n", encoding="utf-8")
+        return m, td, out, cwd, macros
+
+    def test_print_setting_libdir_token(self) -> None:
+        m = load_mod()
+        self.assertEqual(m.print_setting_cli_token("LibDir"), "--print-libdir")
+        self.assertEqual(
+            m.print_setting_cli_token("Project Git commit id"),
+            "--print-project-git-commit-id",
+        )
+        self.assertIn("--print-libdir", m.QUERY_PASSTHROUGH_TOKENS)
+        self.assertIn("--numeric-version", m.QUERY_PASSTHROUGH_TOKENS)
+        self.assertEqual(len(m.QUERY_PASSTHROUGH_TOKENS), 2)
+        self.assertIn("--info", m.OTHER_MODE_TOKENS)
+        self.assertIn("-E", m.OTHER_MODE_TOKENS)
+        self.assertIn("-M", m.OTHER_MODE_TOKENS)
+
+    def test_numeric_version_passthrough_no_shadow(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            argv = ["-optP-include", "-optP" + str(macros), "--numeric-version"]
+            result = m.transform(argv, str(out), str(cwd))
+            self.assertTrue(result.passthrough)
+            self.assertEqual(result.argv, argv)
+            self.assertEqual(result.created, [])
+            self.assertIn(str(out), result.argv[1])
+            self.assertFalse((cwd / SHADOW).exists())
+            self.assertFalse((out / SHADOW).exists())
+        finally:
+            td.cleanup()
+
+    def test_print_libdir_passthrough_no_shadow(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            argv = [
+                "-package-env=-",
+                "-optP-include",
+                "-optP" + str(macros),
+                "--print-libdir",
+            ]
+            new = m.transform_user_argv(argv, str(out), str(cwd))
+            self.assertEqual(new, argv)
+            self.assertFalse(any(SHADOW in a for a in new))
+            self.assertFalse((cwd / SHADOW).exists())
+        finally:
+            td.cleanup()
+
+    def test_query_rsp_forwards_original_at_no_files(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            rsp = cwd / "ghc.rsp"
+            inner = [
+                "-optP-include",
+                "-optP" + str(macros),
+                "--numeric-version",
+            ]
+            rsp.write_text(m.escape_args(inner), encoding="utf-8")
+            user = ["@" + str(rsp)]
+            new = m.transform_user_argv(user, str(out), str(cwd))
+            self.assertEqual(new, user)
+            ghc_argv = m.ghc_argv_after_transform(
+                user, str(out), str(cwd), had_response_file=True
+            )
+            self.assertEqual(ghc_argv, [OBJDET, user[0]])
+            self.assertTrue(rsp.is_file())
+            self.assertIn(str(macros), rsp.read_text(encoding="utf-8"))
+            self.assertFalse((cwd / SHADOW).exists())
+        finally:
+            td.cleanup()
+
+    def test_fake_ghc_records_original_optp_no_shadow(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            fake = cwd / "fake-ghc"
+            seen = cwd / "seen.txt"
+            fake.write_text(
+                "#!/bin/sh\n"
+                f'printf "%s\\n" "$@" > "{seen}"\n'
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake.chmod(0o755)
+            argv = ["-optP-include", "-optP" + str(macros), "--numeric-version"]
+            old = os.getcwd()
+            os.chdir(str(cwd))
+            try:
+                rc = m.main(
+                    ["--real-ghc", str(fake), "--out", str(out), "--", *argv]
+                )
+            finally:
+                os.chdir(old)
+            self.assertEqual(rc, 0)
+            recorded = seen.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(recorded, [OBJDET, *argv])
+            self.assertFalse((cwd / SHADOW).exists())
+            self.assertFalse((out / SHADOW).exists())
+        finally:
+            td.cleanup()
+
+    def test_info_e_m_print_other_fail_closed(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        optp = ["-optP-include", "-optP" + str(macros)]
+        try:
+            for extra in (
+                ["--info"],
+                ["-E"],
+                ["-M"],
+                ["--print-project-version"],
+                ["--print-global-package-db"],
+                ["--version"],
+                ["--help"],
+                ["--numeric-version", "--info"],
+                ["--print-libdir", "-c"],
+            ):
+                with self.assertRaises(m.OptPOutStableError):
+                    m.transform_user_argv(optp + extra, str(out), str(cwd))
+                self.assertFalse((cwd / SHADOW).exists(), extra)
+        finally:
+            td.cleanup()
+
+    def test_mixed_query_plus_source_still_transforms(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            argv = [
+                "-optP-include",
+                "-optP" + str(macros),
+                "--numeric-version",
+                "Dummy.hs",
+            ]
+            new = m.transform_user_argv(argv, str(out), str(cwd))
+            self.assertNotEqual(new, argv)
+            self.assertTrue(new[1].startswith("-optP" + SHADOW))
+            rel = new[1][len("-optP") :]
+            self.assertTrue((cwd / rel).is_file())
+            self.assertEqual((cwd / rel).read_bytes(), macros.read_bytes())
+        finally:
+            td.cleanup()
+
+    def test_mixed_missing_source_fail_closed(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            with self.assertRaises(m.OptPOutStableError):
+                m.transform_user_argv(
+                    [
+                        "-optP" + str(macros),
+                        "--print-libdir",
+                        "Missing.hs",
+                    ],
+                    str(out),
+                    str(cwd),
+                )
+            self.assertFalse((cwd / SHADOW).exists())
+        finally:
+            td.cleanup()
+
+    def test_single_dash_numeric_version_not_skip(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            with self.assertRaises(m.OptPOutStableError):
+                m.transform_user_argv(
+                    ["-optP" + str(macros), "-numeric-version"],
+                    str(out),
+                    str(cwd),
+                )
+        finally:
+            td.cleanup()
+
+    def test_stdin_leftover_not_skip(self) -> None:
+        m, td, out, cwd, macros = self._tree()
+        try:
+            new = m.transform_user_argv(
+                ["-optP" + str(macros), "--numeric-version", "-"],
+                str(out),
+                str(cwd),
+            )
+            self.assertTrue(new[0].startswith("-optP" + SHADOW))
+        finally:
+            td.cleanup()
+
+    def test_recorded_pinned_ghc_query_optp_identical(self) -> None:
+        nv_a = (EV_QUERY / "probes/numeric-version.plain.out").read_bytes()
+        nv_b = (EV_QUERY / "probes/numeric-version.optp.out").read_bytes()
+        pl_a = (EV_QUERY / "probes/print-libdir.plain.out").read_bytes()
+        pl_b = (EV_QUERY / "probes/print-libdir.optp.out").read_bytes()
+        self.assertEqual(nv_a, nv_b)
+        self.assertEqual(pl_a, pl_b)
+        self.assertEqual(nv_a, b"9.14\n")
+        self.assertTrue(pl_a.endswith(b"/lib\n"))
+
+    @unittest.skipUnless(_stage1_ghc() is not None, "gp8dpa9f stage1 ghc absent")
+    def test_actual_pinned_ghc_query_with_and_without_optp(self) -> None:
+        ghc = _stage1_ghc()
+        if ghc is None:
+            self.fail("stage1 ghc")
+        macros = Path(
+            (EV_QUERY / "probes/optp-macros.path.txt").read_text(encoding="utf-8").strip()
+        )
+        self.assertTrue(macros.is_file())
+        cases = ("--numeric-version", "--print-libdir")
+        for query in cases:
+            plain = subprocess.run(
+                [str(ghc), query],
+                check=False,
+                capture_output=True,
+            )
+            optp = subprocess.run(
+                [str(ghc), "-optP-include", "-optP" + str(macros), query],
+                check=False,
+                capture_output=True,
+            )
+            self.assertEqual(plain.returncode, 0, query)
+            self.assertEqual(optp.returncode, 0, query)
+            self.assertEqual(plain.stdout, optp.stdout, query)
+            self.assertEqual(plain.stderr, optp.stderr, query)
+            recorded = (
+                EV_QUERY / "probes" / (query.strip("-") + ".plain.out")
+            )
+            self.assertEqual(plain.stdout, recorded.read_bytes(), query)

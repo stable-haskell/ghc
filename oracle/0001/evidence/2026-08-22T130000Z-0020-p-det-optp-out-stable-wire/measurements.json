@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "experiment": "P-DET-OPTP-OUT-STABLE",
+  "wired_commit": "23213fe4e56878c18b91389a2c76f5318f2e951b",
+  "proposal_commit": "29390e1a8f71cbeec5d1613770a7379c1e4e070e",
+  "review_may": "e318414966af5b6358c07db94ccc6193c894e4f8",
+  "facts": {
+    "live_recipe_edited": true,
+    "native_ghc_first_realization": true,
+    "native_ghc_rebuild": false,
+    "ac6_passed": false,
+    "e6_started": false,
+    "e7_started": false,
+    "adds_I_dot": false,
+    "fwrite_on_wrap_script": false,
+    "helper_matches_29390e1": true,
+    "stage1_used_ghc984": true,
+    "optp_error_class": "no primary source directory",
+    "drv": "/nix/store/gp8dpa9fn4d0zcs05mk5wzr92vg5r4l9-ghc-jvm-native-oracle-9.14.drv",
+    "incomplete_out": "/nix/store/6276wphlilj62759c2s64s82czhn3zd7-ghc-jvm-native-oracle-9.14",
+    "supervise_exit": 1,
+    "wall_seconds": 873.5,
+    "peak_rss_bytes": 32227328,
+    "pin_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd"
+  },
+  "failed_packages": [
+    "libffi-clib-3.5.2",
+    "rts-fs-1.0.0.0",
+    "rts-headers-1.0.3"
+  ]
+}

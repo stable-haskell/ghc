@@ -11,3 +11,9 @@ absent. No push.
 
 Supervise scripts refuse unless `AUTHORIZED` exists (untracked). Wall
 14400 s, no-output 1200 s, `nix build .#native-ghc --offline`.
+
+First realization of drv `gp8dpa9f` **failed** (non-AC6): wrap ghc
+`OptPOutStableError` / `no primary source directory` on Cabal install
+of C libraries when GHC is invoked with `$out` `-optP` and no primary
+source (`--numeric-version` / `--print-libdir`). See `diagnosis.md`.
+No `--rebuild`. Wrap not broadened.

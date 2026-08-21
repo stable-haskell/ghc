@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "kind": "hypothesis",
+  "not_an_oracle": true,
+  "experiment": "P-DET-OPTP-QUERY-SKIP",
+  "revision": 4,
+  "addresses": "gp8dpa9f",
+  "not_e6": true,
+  "not_e7": true,
+  "diagnosis_not_ac6_fix": true,
+  "native_ghc_build": false,
+  "live_recipe_edit": false,
+  "executed": false,
+  "authorized": false,
+  "statement": "After MAY, copying this proposed helper over the live stage2 host-GHC wrap helper makes Cabal install probes of --numeric-version and --print-libdir with component $out -optP succeed by forwarding original argv and creating no shadows, because those 2c2ebfa8 modes exit before compile/CPP so unused -optP strings cannot enter .hi fingerprints. Mixed query+compile, --info, -E/-M, other --print-*, unknown modes, and source-like leftovers still transform or fail closed. First new drv realization may then proceed; --rebuild waits for that success.",
+  "falsifier": "Live wrap edited before MAY; skip allowlist includes --info/-E/-M/unknown --print-*; original -optP/@rsp rewritten on a pure allowlisted query; shadows created on a pure query; Dummy.hs leftover skipped; 9.8.4 wrapped; fwrite restored; -I. added; E6/E7 started; --rebuild of a failed first realization.",
+  "protected_paths": [
+    "oracle/expected/",
+    "nix/native-ghc.nix until MAY",
+    "nix/cabal-e1-storedir-wrapper.py until MAY",
+    "nix/optp_out_stable.py until MAY",
+    "no E6 ghcversion-file",
+    "no E7 no_uuid",
+    "stable-ghc-9.14 @ 2c2ebfa8a18a017f023d3681efc98e6731281abd"
+  ],
+  "timeout_hard_cap_seconds": 14400,
+  "no_output_hard_cap_seconds": 1200,
+  "network": "disabled"
+}
