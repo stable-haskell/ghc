@@ -313,6 +313,41 @@ class E4ObjectDeterminismTests(unittest.TestCase):
         )
         self.assertIn("make: *** [Makefile:601: stage1] Error 1", log)
 
+    def test_e4_ghc14_remap_fails_stage2_build_compiler_ghc984(self) -> None:
+        ev = (
+            ROOT
+            / "oracle/0001/evidence/2026-08-21T013900Z-0020-e4-ghc14-compiler-build"
+        )
+        meas = json.loads((ev / "measurements.json").read_text(encoding="utf-8"))
+        self.assertEqual(meas["facts"]["drv"].split("/")[-1][:8], "wbjzpip6")
+        self.assertEqual(meas["command"]["exit_status"], 1)
+        self.assertFalse(meas["facts"]["e4_first_realization_succeeded"])
+        self.assertTrue(meas["facts"]["e4_stage1_succeeded"])
+        self.assertEqual(meas["facts"]["e4_failed_stage"], "stage2")
+        self.assertTrue(meas["facts"]["e4_with_compiler_is_stage1_ghc14"])
+        self.assertTrue(meas["facts"]["e4_with_build_compiler_is_ghc984"])
+        self.assertFalse(meas["facts"]["e4_plan_object_falsifier_evaluated"])
+        self.assertIsNone(meas["facts"]["ac6_second_build_reproduces"])
+        self.assertEqual(
+            meas["facts"]["preserved_failed_allbuild_drv"],
+            "7kfih24kagrz9bkyhqb20s1qzllcd914",
+        )
+        log = (ev / "nix-build.log").read_text(encoding="utf-8", errors="replace")
+        self.assertIn("ghc-9.8.4: unrecognised flag: -fobject-determinism", log)
+        self.assertIn("Failed to build build:Cabal-syntax-3.17.0.0", log)
+        self.assertIn("make: *** [Makefile:728: stage2] Error 1", log)
+        self.assertIn(
+            "wbjzpip6hgalky8lcviv2hfx20mmb5fn-ghc-jvm-native-oracle-9.14.drv",
+            log,
+        )
+        failed = (
+            ROOT
+            / "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build"
+            / "measurements.json"
+        )
+        old = json.loads(failed.read_text(encoding="utf-8"))
+        self.assertEqual(old["facts"]["drv"].split("/")[-1][:8], "7kfih24k")
+
     def test_e4_isolated_review_must_not_complete(self) -> None:
         review = E4_REVIEW.read_text(encoding="utf-8")
         self.assertIn("MUST NOT complete Goal 0020", review)
