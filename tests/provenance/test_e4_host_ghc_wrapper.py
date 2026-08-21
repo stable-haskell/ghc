@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""E4 P-DET-HOST-GHC-WRAP proposal contract. Live recipe is unchanged.
+"""E4 P-DET-HOST-GHC-WRAP rejected mapping contract.
 
-Positive/negative/boundary tests of the proposed argv transformation.
-The live wrapper must still be the failed --ghc-options injection.
-No compiler build in this module. Preserve 7kfih24k and wbjzpip6.
+Positive/negative/boundary tests of the rejected argv transformation
+at 9852f9b / 7d7a5a1. Live recipe after review 282137c is
+P-DET-HOST-GHC-FARM (no --with-hc-pkg). Preserve 7kfih24k and wbjzpip6.
+No compiler build in this module.
 """
 from __future__ import annotations
 
@@ -43,8 +44,8 @@ E4_GHC14 = (
     / "oracle/0001/evidence/2026-08-21T013900Z-0020-e4-ghc14-compiler-build"
     / "measurements.json"
 )
-LIVE_NIX_SHA = "196dc54e6be2a3154d7816c1f24766e643035906e20a0632a31be4ac004c68f1"
-LIVE_WRAP_SHA = "5f5e83a2c17acecdb3bbe568efafb47b362fe72fc2f9b3e21e5435f0e7d412d2"
+PRE_FARM_NIX_SHA = "196dc54e6be2a3154d7816c1f24766e643035906e20a0632a31be4ac004c68f1"
+PRE_FARM_WRAP_SHA = "5f5e83a2c17acecdb3bbe568efafb47b362fe72fc2f9b3e21e5435f0e7d412d2"
 
 OUT = "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ghc-jvm-native-oracle-9.14"
 NIX_BUILD_TOP = "/nix/var/nix/builds/nix-41031-19990418"
@@ -123,20 +124,26 @@ class E4HostGhcWrapProposalTests(unittest.TestCase):
         self.assertTrue(meas["facts"]["wrap_dir_without_ghc_pkg_fails_cabal_7620"])
         self.assertTrue(meas["facts"]["with_hc_pkg_overrides_sibling_lookup"])
 
-    def test_live_recipe_still_injects_ghc_options_not_wrap_dir(self) -> None:
-        self.assertEqual(hashlib.sha256(NIX.read_bytes()).hexdigest(), LIVE_NIX_SHA)
-        self.assertEqual(
-            hashlib.sha256(LIVE_WRAPPER.read_bytes()).hexdigest(), LIVE_WRAP_SHA
+    def test_live_recipe_is_farm_not_rejected_wrap(self) -> None:
+        self.assertNotEqual(
+            hashlib.sha256(NIX.read_bytes()).hexdigest(), PRE_FARM_NIX_SHA
+        )
+        self.assertNotEqual(
+            hashlib.sha256(LIVE_WRAPPER.read_bytes()).hexdigest(), PRE_FARM_WRAP_SHA
         )
         live = load_mod(LIVE_WRAPPER, "live_e4_wrapper")
-        new = live.inject_object_determinism(stage2_argv(STAGE1_GHC14))
-        self.assertIn(OBJDET, new)
-        self.assertEqual(new[new.index(OBJDET) - 1], "--ghc-options")
-        self.assertIn(STAGE1_GHC14, new)
-        self.assertNotIn("e4-host-ghc", " ".join(new))
-        self.assertNotIn("--with-hc-pkg", new)
+        self.assertTrue(hasattr(live, "apply_host_farm"))
+        self.assertTrue(hasattr(live, "materialize_host_farm"))
+        self.assertFalse(hasattr(live, "inject_object_determinism"))
+        self.assertFalse(hasattr(live, "plan_host_wrap"))
+        text = LIVE_WRAPPER.read_text(encoding="utf-8")
+        self.assertIn("P-DET-HOST-GHC-FARM", text)
+        self.assertIn("Do NOT pass --with-hc-pkg", text)
+        self.assertNotIn("inject_object_determinism", text)
         nix = NIX.read_text(encoding="utf-8")
-        self.assertNotIn("e4-host-ghc", nix)
+        self.assertIn("e4-host-ghc", nix)
+        self.assertIn("P-DET-HOST-GHC-FARM", nix)
+        self.assertNotIn("--with-hc-pkg", nix)
         self.assertNotIn("THREADS=1", nix)
         self.assertNotIn("no_uuid", nix)
 

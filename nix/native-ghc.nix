@@ -19,10 +19,10 @@
 # P-DET-C-FILEMAP E3: wrapper injects
 # -optc-ffile-prefix-map=${NIX_BUILD_TOP}=/build on cabal build.
 # C compiler only.
-# P-DET-OBJECT-DETERMINISM E4: wrapper injects
-# -fobject-determinism on cabal build only when --with-compiler
-# is the stage1 GHC 9.14 (not bootstrap ghc-9.8.4).
-# Do not add E5-E7.
+# P-DET-HOST-GHC-FARM E4: wrapper materializes $out/e4-host-ghc/bin
+# from realpath($out/cabal-store/stage1) tools. Host wrap ghc prepends
+# -fobject-determinism. Do not override host or build hc-pkg. Build
+# GHC 9.8.4 is untouched. Do not add E5-E7.
 {
   lib,
   stdenv,

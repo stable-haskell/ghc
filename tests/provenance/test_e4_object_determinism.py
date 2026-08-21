@@ -144,43 +144,9 @@ class E4ObjectDeterminismTests(unittest.TestCase):
         )
         return argv
 
-    def test_wrapper_injects_object_determinism_for_stage1_ghc14(self) -> None:
-        mod = load_wrapper()
-        for compiler in (
-            STAGE1_GHC14,
-            STAGE1_GHC14_OUT_STORE,
-            STAGE1_GHC14_CABAL_STORE,
-        ):
-            rewritten = mod.rewrite_argv(self._stage2_argv(compiler), OUT)
-            with_map = mod.inject_c_filemap(rewritten, NIX_BUILD_TOP)
-            new = mod.inject_object_determinism(with_map)
-            ghc_opts = [
-                new[i + 1]
-                for i, arg in enumerate(new)
-                if arg == "--ghc-options" and i + 1 < len(new)
-            ]
-            self.assertIn(FILEMAP, ghc_opts)
-            self.assertIn(OBJDET, ghc_opts)
-            self.assertEqual(new[new.index(OBJDET) - 1], "--ghc-options")
-            self.assertNotIn("THREADS=1", " ".join(new))
-            self.assertNotIn("no_uuid", " ".join(new))
-            self.assertNotIn(NONCE_STAGE2_STORE, new)
-        eq_form = mod.inject_object_determinism(
-            self._stage2_argv(STAGE1_GHC14, equals=True)
-        )
-        self.assertIn(OBJDET, eq_form)
-        already = mod.inject_object_determinism(
-            [
-                "build",
-                "--with-compiler",
-                STAGE1_GHC14,
-                "--ghc-options",
-                OBJDET,
-            ]
-        )
-        self.assertEqual(already.count(OBJDET), 1)
-
-    def test_wrapper_does_not_inject_for_bootstrap_ghc984(self) -> None:
+    def test_wrapper_does_not_inject_ghc_options_for_bootstrap_or_malformed(
+        self,
+    ) -> None:
         mod = load_wrapper()
         argv = [
             "--store-dir",
@@ -195,19 +161,15 @@ class E4ObjectDeterminismTests(unittest.TestCase):
             "--with-build-compiler",
             BOOTSTRAP_GHC984,
         ]
-        new = mod.inject_object_determinism(mod.rewrite_argv(argv, OUT))
+        new = mod.apply_host_farm(mod.rewrite_argv(argv, OUT), OUT)
         self.assertNotIn(OBJDET, new)
-        eq_form = mod.inject_object_determinism(
-            ["build", f"--with-compiler={BOOTSTRAP_GHC984}"]
+        self.assertNotIn("e4-host-ghc", " ".join(new))
+        eq_form = mod.apply_host_farm(
+            ["build", f"--with-compiler={BOOTSTRAP_GHC984}"], OUT
         )
         self.assertNotIn(OBJDET, eq_form)
         with_map = mod.inject_c_filemap(argv, NIX_BUILD_TOP)
         self.assertIn(FILEMAP, with_map)
-
-    def test_wrapper_does_not_inject_when_with_compiler_missing_or_malformed(
-        self,
-    ) -> None:
-        mod = load_wrapper()
         cases = [
             ["build"],
             ["build", "--with-compiler"],
@@ -224,30 +186,33 @@ class E4ObjectDeterminismTests(unittest.TestCase):
                 STAGE1_GHC14,
             ],
         ]
-        for argv in cases:
-            new = mod.inject_object_determinism(argv)
-            self.assertNotIn(OBJDET, new, msg=repr(argv))
+        for case in cases:
+            got = mod.apply_host_farm(case, OUT)
+            self.assertNotIn(OBJDET, got, msg=repr(case))
+            self.assertNotIn("e4-host-ghc", " ".join(got), msg=repr(case))
 
-    def test_wrapper_source_is_object_determinism_not_later_knobs(self) -> None:
+    def test_wrapper_source_is_farm_not_later_knobs(self) -> None:
         text = WRAPPER.read_text(encoding="utf-8")
-        self.assertIn("P-DET-OBJECT-DETERMINISM", text)
+        self.assertIn("P-DET-HOST-GHC-FARM", text)
         self.assertIn("-fobject-determinism", text)
-        self.assertIn("inject_object_determinism", text)
+        self.assertIn("apply_host_farm", text)
+        self.assertIn("materialize_host_farm", text)
+        self.assertNotIn("inject_object_determinism", text)
         self.assertIn("inject_c_filemap", text)
         self.assertIn("P-DET-C-FILEMAP", text)
-        self.assertIn("is_stage1_ghc14_compiler", text)
-        self.assertIn("with_compiler_value", text)
         self.assertIn("ghc-9.8.4", text)
+        self.assertIn("Do NOT pass --with-hc-pkg", text)
         self.assertNotIn("THREADS=1", text)
         self.assertNotIn("no_uuid", text)
         self.assertNotIn("SOURCE_DATE_EPOCH", text)
         self.assertNotIn("debug-prefix-map", text)
         self.assertNotIn("enableParallelBuilding = false", text)
 
-    def test_native_ghc_nix_keeps_e1_e3_and_forbids_e5_e7(self) -> None:
+    def test_native_ghc_nix_keeps_e1_e3_farm_and_forbids_e5_e7(self) -> None:
         text = NIX.read_text(encoding="utf-8")
-        self.assertIn("P-DET-OBJECT-DETERMINISM", text)
+        self.assertIn("P-DET-HOST-GHC-FARM", text)
         self.assertIn("-fobject-determinism", text)
+        self.assertIn("e4-host-ghc", text)
         self.assertIn("P-DET-C-FILEMAP", text)
         self.assertIn("-optc-ffile-prefix-map", text)
         self.assertIn("cabal-e1-storedir-wrapper.py", text)

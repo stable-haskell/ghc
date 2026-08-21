@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11881,
-      "sha256": "33ebeaac124c427f0a6948a4b82692c1312cbdb47f4df88769db5072a49ed4cf"
+      "bytes": 12025,
+      "sha256": "fb3ec0f5539a409fe5ea0611f647caf1ed0008855b83c36bdf9f93e20751bca6"
     },
     {
       "path": "goals/INDEX.md",
@@ -471,8 +471,8 @@
     },
     {
       "path": "nix/cabal-e1-storedir-wrapper.py",
-      "bytes": 5815,
-      "sha256": "5f5e83a2c17acecdb3bbe568efafb47b362fe72fc2f9b3e21e5435f0e7d412d2"
+      "bytes": 12979,
+      "sha256": "c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131"
     },
     {
       "path": "nix/cabal-install-317.nix",
@@ -486,8 +486,8 @@
     },
     {
       "path": "nix/native-ghc.nix",
-      "bytes": 5480,
-      "sha256": "196dc54e6be2a3154d7816c1f24766e643035906e20a0632a31be4ac004c68f1"
+      "bytes": 5548,
+      "sha256": "45801ec55f78bce5fcf0d56498e87fe8294ff34f5b8b6d3e101a6f80ce21ba38"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -2836,18 +2836,18 @@
     },
     {
       "path": "tests/provenance/test_e4_host_ghc_farm.py",
-      "bytes": 13445,
-      "sha256": "9edc3c8e3b1b2a04673bedccf611994d6f8d8bb950dd913701873a2089789b3e"
+      "bytes": 17156,
+      "sha256": "b4dd99cc8c8b4e6f823be74c2c86686403400f4323e796832e977eb4f596f6da"
     },
     {
       "path": "tests/provenance/test_e4_host_ghc_wrapper.py",
-      "bytes": 11363,
-      "sha256": "569fcc8ed206b4903d90ac473e72d56d2fba08c94efc2776aae060e1d6dfa1d4"
+      "bytes": 11653,
+      "sha256": "ca3f08c8408be81bad3a767dc9752e905602c78b6d77db55ed1cf3d73f9a5f22"
     },
     {
       "path": "tests/provenance/test_e4_object_determinism.py",
-      "bytes": 18017,
-      "sha256": "52322a7c21994c6aa55d830ce34655f9cc6400b7f5086afdaec5b815b60add11"
+      "bytes": 16712,
+      "sha256": "c3c4f8bb20b76f80e55ab2902d50ba5f7c1138e9b3d5e45af17a6c88475de8fd"
     },
     {
       "path": "tests/provenance/test_ghc_boot_git_setup.py",

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""E4 P-DET-HOST-GHC-FARM proposal contract. Live recipe is unchanged.
+"""E4 P-DET-HOST-GHC-FARM live wiring under review 282137c.
 
-Review 7d7a5a1 alternative: wrap dir + sibling farm, no --with-hc-pkg,
-realpath onto $out/cabal-store/stage1. Preserve 9852f9b/7d7a5a1 and
-failed drvs 7kfih24k/wbjzpip6. No compiler build in this module.
+Wrap dir + sibling farm, no --with-hc-pkg, realpath onto
+$out/cabal-store/stage1. Preserve 9852f9b/7d7a5a1 and failed drvs
+7kfih24k/wbjzpip6. No compiler build in this module.
 """
 from __future__ import annotations
 
@@ -47,8 +47,8 @@ E4_GHC14 = (
     / "oracle/0001/evidence/2026-08-21T013900Z-0020-e4-ghc14-compiler-build"
     / "measurements.json"
 )
-LIVE_NIX_SHA = "196dc54e6be2a3154d7816c1f24766e643035906e20a0632a31be4ac004c68f1"
-LIVE_WRAP_SHA = "5f5e83a2c17acecdb3bbe568efafb47b362fe72fc2f9b3e21e5435f0e7d412d2"
+PRE_FARM_NIX_SHA = "196dc54e6be2a3154d7816c1f24766e643035906e20a0632a31be4ac004c68f1"
+PRE_FARM_WRAP_SHA = "5f5e83a2c17acecdb3bbe568efafb47b362fe72fc2f9b3e21e5435f0e7d412d2"
 
 OUT = "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ghc-jvm-native-oracle-9.14"
 NIX_BUILD_TOP = "/nix/var/nix/builds/nix-41031-19990418"
@@ -105,22 +105,105 @@ def stage2_argv(compiler: str, *, equals: bool = False) -> list[str]:
 
 
 class E4HostGhcFarmProposalTests(unittest.TestCase):
-    def test_rejected_parent_must_not_implement_and_live_unchanged(self) -> None:
+    def test_rejected_parent_wrap_stays_rejected(self) -> None:
         review = REJECTED_REVIEW.read_text(encoding="utf-8")
         self.assertIn("MUST NOT implement P-DET-HOST-GHC-WRAP", review)
         self.assertIn("buildHcPkg", review)
-        self.assertEqual(hashlib.sha256(NIX.read_bytes()).hexdigest(), LIVE_NIX_SHA)
-        self.assertEqual(
-            hashlib.sha256(LIVE_WRAPPER.read_bytes()).hexdigest(), LIVE_WRAP_SHA
+        self.assertNotEqual(
+            hashlib.sha256(NIX.read_bytes()).hexdigest(), PRE_FARM_NIX_SHA
         )
-        live = load_mod(LIVE_WRAPPER, "live_e4_wrapper")
-        new = live.inject_object_determinism(stage2_argv(STAGE1_GHC14_GIVEN))
-        self.assertEqual(new[new.index(OBJDET) - 1], "--ghc-options")
-        self.assertNotIn("e4-host-ghc", " ".join(new))
+        self.assertNotEqual(
+            hashlib.sha256(LIVE_WRAPPER.read_bytes()).hexdigest(), PRE_FARM_WRAP_SHA
+        )
         nix = NIX.read_text(encoding="utf-8")
-        self.assertNotIn("e4-host-ghc", nix)
         self.assertNotIn("THREADS=1", nix)
         self.assertNotIn("--with-hc-pkg", nix)
+
+    def test_live_wrapper_wires_farm_not_ghc_options(self) -> None:
+        live = load_mod(LIVE_WRAPPER, "live_e4_farm_wrapper")
+        self.assertTrue(hasattr(live, "apply_host_farm"))
+        self.assertTrue(hasattr(live, "materialize_host_farm"))
+        self.assertFalse(hasattr(live, "inject_object_determinism"))
+        text = LIVE_WRAPPER.read_text(encoding="utf-8")
+        self.assertIn("P-DET-HOST-GHC-FARM", text)
+        self.assertIn("apply_host_farm", text)
+        self.assertNotIn("inject_object_determinism", text)
+        self.assertIn("Do NOT pass --with-hc-pkg", text)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            stable = (
+                out
+                / "cabal-store"
+                / "stage1"
+                / "host"
+                / "aarch64-apple-darwin"
+                / "bin"
+            )
+            stable.mkdir(parents=True)
+            (stable / "ghc").write_text("real-ghc\n", encoding="utf-8")
+            (stable / "ghc-pkg").write_text("real-pkg\n", encoding="utf-8")
+            (stable / "hsc2hs").write_text("real-hsc\n", encoding="utf-8")
+            nonce_root = (
+                Path(tmp) / "nix" / "var" / "nix" / "builds" / "nix-95305-2043590137"
+            )
+            given_store = nonce_root / "source" / "_build" / "stage1" / "store"
+            given_store.parent.mkdir(parents=True)
+            os.symlink(out / "cabal-store" / "stage1", given_store)
+            given = given_store / "host" / "aarch64-apple-darwin" / "bin" / "ghc"
+            argv = stage2_argv(str(given))
+            new = live.apply_host_farm(argv, str(out))
+            wrap = str(out / "e4-host-ghc" / "bin" / "ghc")
+            self.assertEqual(live.with_compiler_value(new), wrap)
+            self.assertEqual(live.with_build_compiler_value(new), BOOTSTRAP_GHC984)
+            self.assertIsNone(live.with_hc_pkg_value(new))
+            ghc_opts = [
+                new[i + 1]
+                for i, arg in enumerate(new)
+                if arg == "--ghc-options" and i + 1 < len(new)
+            ]
+            self.assertIn(FILEMAP, ghc_opts)
+            self.assertNotIn(OBJDET, ghc_opts)
+            script = Path(wrap).read_text(encoding="utf-8")
+            self.assertIn(os.path.realpath(stable / "ghc"), script)
+            self.assertNotIn("nix-95305-2043590137", script)
+            self.assertTrue((Path(wrap).parent / "ghc-pkg").is_symlink())
+            hits = live.scan_nonce(str(Path(wrap).parent), extra_needles=("nix-95305-2043590137",))
+            self.assertEqual(hits, [])
+            already = [
+                "build",
+                "--with-compiler",
+                wrap,
+                "--with-build-compiler",
+                BOOTSTRAP_GHC984,
+                "--ghc-options",
+                FILEMAP,
+                "--ghc-options",
+                OBJDET,
+            ]
+            redone = live.apply_host_farm(already, str(out))
+            self.assertEqual(live.with_compiler_value(redone), wrap)
+            self.assertNotIn(OBJDET, redone)
+            self.assertEqual(redone.count("--with-compiler"), 1)
+            self.assertIsNone(live.with_hc_pkg_value(redone))
+            dangling = (
+                out
+                / "stage1"
+                / "store"
+                / "host"
+                / "aarch64-apple-darwin"
+                / "bin"
+            )
+            dangling.mkdir(parents=True)
+            (dangling / "ghc").write_text("not-cabal-store\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                live.apply_host_farm(stage2_argv(str(dangling / "ghc")), str(out))
+        bootstrap = live.apply_host_farm(stage2_argv(BOOTSTRAP_GHC984), str(OUT))
+        self.assertNotIn("e4-host-ghc", " ".join(bootstrap))
+        nix = NIX.read_text(encoding="utf-8")
+        self.assertIn("P-DET-HOST-GHC-FARM", nix)
+        self.assertIn("e4-host-ghc", nix)
+        self.assertNotIn("--with-hc-pkg", nix)
+        self.assertNotIn("THREADS=1", nix)
 
     def test_proposal_is_farm_not_with_hc_pkg_and_not_executed(self) -> None:
         text = PROPOSAL.read_text(encoding="utf-8")
