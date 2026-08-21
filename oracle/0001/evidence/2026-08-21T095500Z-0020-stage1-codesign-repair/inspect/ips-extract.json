@@ -1,0 +1,36 @@
+{
+  "source_ips": "/Users/angerman/Library/Logs/DiagnosticReports/ghc-2026-08-21-183805.ips",
+  "procName": "ghc",
+  "procPath": "/Users/USER/*/ghc",
+  "parentProc": "Python",
+  "pid": 48154,
+  "parentPid": 48003,
+  "captureTime": "2026-08-21 18:38:05.8583 +0900",
+  "exception": {
+    "codes": "0x0000000000000032, 0x0000000109f27218",
+    "rawCodes": [
+      50,
+      4461851160
+    ],
+    "type": "EXC_BAD_ACCESS",
+    "signal": "SIGKILL (Code Signature Invalid)",
+    "subtype": "UNKNOWN_0x32 at 0x0000000109f27218"
+  },
+  "termination": {
+    "flags": 0,
+    "code": 2,
+    "namespace": "CODESIGNING",
+    "indicator": "Invalid Page"
+  },
+  "codeSigningID": "ghc",
+  "usedImages0_path": "/Users/USER/*/ghc",
+  "usedImages0_name": "ghc",
+  "fault_frame0": {
+    "imageOffset": 90861048,
+    "symbol": "ghczmprim_GHCziCString_unpackCStringzh_info",
+    "symbolLocation": 16,
+    "imageIndex": 0
+  },
+  "vmRegionInfo": "0x109f27218 is in 0x104670000-0x10a198000;  bytes after start: 93024792  bytes before end: 2559463\n      REGION TYPE                    START - END         [ VSIZE] PRT/MAX SHRMOD  REGION DETAIL\n      UNUSED SPACE AT START\n--->  __TEXT                      104670000-10a198000    [ 91.2M] r-x/r-x SM=COW  /Users/USER/*/ghc\n      __DATA_CONST                10a198000-10a1a0000    [   32K] r--/rw- SM=COW  /Users/USER/*/ghc",
+  "note": "Personal identifiers (crashReporterKey, full thread dumps) omitted."
+}

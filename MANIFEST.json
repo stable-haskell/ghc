@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 981,
+  "file_count": 1006,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 4683,
-      "sha256": "93c40ca4c79a7bb8bc7c7bde877f4703e47b40a15aef223dd76d5808b631b6b7"
+      "bytes": 4728,
+      "sha256": "4050d0c46a999f0b510572159f777728ec832639d4d1e19422a64a323c0cf4af"
     },
     {
       "path": "README.md",
@@ -4400,6 +4400,126 @@
       "sha256": "00489cb614c414a38b0542da8bee1baf97616e5570cd31bf34988c74d5136afc"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/README.md",
+      "bytes": 1693,
+      "sha256": "fdc07733221dd4e0e3453e16b3d7b80566b87c28c5bd8eeda7e015587349512c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/SHA256SUMS",
+      "bytes": 2572,
+      "sha256": "c5517c0e9c5b2e05cbf644a1bd2bcb0b4beffdbc7317eb6a6049b7873ccf53b9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/conclusion.json",
+      "bytes": 1374,
+      "sha256": "de0692f19be5457f6cb51e9fd66d64bda5336e993a21c4135489ac4feec55e62"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/decoded/ifacedynflags-diff.json",
+      "bytes": 14787,
+      "sha256": "648fc16755e21ded51988b4a2a45a937bcc2e0f4185a56b1d821af2e77e053a4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/duplicate/codesign-force-sign.json",
+      "bytes": 777,
+      "sha256": "1cac61507b93197a66ce1789d4d17b67c56c9463b177123717f211ab8d92da62"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/duplicate/hashes.json",
+      "bytes": 1911,
+      "sha256": "e5dc4081933cc720f700bcab6a2af1a43648ee0628014e11ea2646c92add1a5f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/inspect/codesign.json",
+      "bytes": 15670,
+      "sha256": "c0fc5d3e12cc484bfcc8967c0f8934b80c88ca4f81aeefd42c8e6ecca4d397b1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/inspect/ips-extract.json",
+      "bytes": 1434,
+      "sha256": "cb835c77624fec75fb31808797e3c064e0d49b8ba92a9e0a957c450f96af4fcd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/inspect/killed-process.json",
+      "bytes": 432,
+      "sha256": "4eee2f1737ddba86f1abfabd82cf20a3a7c06aff794da50af4a7766e0afd313c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/measurements.json",
+      "bytes": 1022,
+      "sha256": "de82c6ca321e8981b676d62557f205ad8f33eeee777fd1f1f3443089429fe80b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/probes/orig/Dummy-compile.json",
+      "bytes": 1815,
+      "sha256": "3852e2c0e0892e3437a7d0584aeff432638031cca12cb92c9d1a89931f35693e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/probes/orig/Dummy-compile.stderr.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/probes/orig/Dummy.hi.iface.txt",
+      "bytes": 3822,
+      "sha256": "9689dda12e9fef40918cf79a5577c5faa4948c78024461111533a6762bb4c5e0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/probes/orig/Empty-compile.json",
+      "bytes": 1815,
+      "sha256": "80561ba36e65aa54bb0211c7b8240b5ce0c337e737aa5cb38ba3a7fe9cd1682f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/probes/orig/Empty-compile.stderr.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/probes/orig/Empty.hi.iface.txt",
+      "bytes": 3718,
+      "sha256": "2875f0ba9844c9889bc851f71d82574cd0a586c6caab81a94e4c42e90430d387"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/probes/repaired-copy/Dummy-compile.json",
+      "bytes": 1836,
+      "sha256": "71a5c3141b8c54204662f99444429195acce738befb3adc02d04d8a25cd68444"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/probes/repaired-copy/Dummy-compile.stderr.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/probes/repaired-copy/Dummy.hi.iface.txt",
+      "bytes": 3822,
+      "sha256": "9689dda12e9fef40918cf79a5577c5faa4948c78024461111533a6762bb4c5e0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/probes/repaired-copy/Empty-compile.json",
+      "bytes": 1836,
+      "sha256": "25e9414bd8f5d3c47257d95d5f64a2b11ebfff5c4f9d2070000b03085045359b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/probes/repaired-copy/Empty-compile.stderr.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/probes/repaired-copy/Empty.hi.iface.txt",
+      "bytes": 3718,
+      "sha256": "2875f0ba9844c9889bc851f71d82574cd0a586c6caab81a94e4c42e90430d387"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/proposal.md",
+      "bytes": 1052,
+      "sha256": "029f91440f3e218562101b09aa4698fd656990ce861d767d6d7c90265fbad003"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/run_experiment.py",
+      "bytes": 19681,
+      "sha256": "0044a7793fff8e9aa02ad8eaddd33d3c8c08a625b26453454427d9e3c2c0285d"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -4898,6 +5018,11 @@
       "path": "tests/provenance/test_rebuild_nondeterminism.py",
       "bytes": 5278,
       "sha256": "72ed058234b77df5cbd4ae99fbc19327bb31edcfc7384e3d25ba43ab084e24fb"
+    },
+    {
+      "path": "tests/provenance/test_stage1_codesign_repair.py",
+      "bytes": 7670,
+      "sha256": "8a80b844459f7a339346b93e64d59f90a5c1046b0929334acfd35d32e02aa07f"
     },
     {
       "path": "tests/provenance/test_stage1_fwrite_ifacedynflags.py",

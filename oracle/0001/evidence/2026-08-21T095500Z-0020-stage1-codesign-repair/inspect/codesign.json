@@ -1,0 +1,201 @@
+{
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "original_copy_ghc": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+  "original_copy_ghc_sha256_before": "f1c6474fabb90eb4ddf4fe98afa01fc09b7bd8c8e87711778f92d17ffcfa567d",
+  "orig_ghc_sha256": "8feb5894780d0f944a5148906c57bda6cab3d609ae9c10497ce0d44dfd6a6138",
+  "orig_copy_tree_not_modified_this_slice": true,
+  "bins": {
+    "ghc": {
+      "orig": {
+        "path": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+        "rc": 0,
+        "valid": true,
+        "stderr": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc: valid on disk\n/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc: satisfies its Designated Requirement",
+        "invalid_signature": false
+      },
+      "copy": {
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+        "rc": 1,
+        "valid": false,
+        "stderr": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc: invalid signature (code or signature have been modified)\nIn architecture: arm64",
+        "invalid_signature": true
+      },
+      "orig_sha256": "8feb5894780d0f944a5148906c57bda6cab3d609ae9c10497ce0d44dfd6a6138",
+      "copy_sha256": "f1c6474fabb90eb4ddf4fe98afa01fc09b7bd8c8e87711778f92d17ffcfa567d",
+      "bytes_equal": false
+    },
+    "unlit": {
+      "orig": {
+        "path": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/unlit",
+        "rc": 0,
+        "valid": true,
+        "stderr": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/unlit: valid on disk\n/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/unlit: satisfies its Designated Requirement",
+        "invalid_signature": false
+      },
+      "copy": {
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/unlit",
+        "rc": 0,
+        "valid": true,
+        "stderr": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/unlit: valid on disk\n/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/unlit: satisfies its Designated Requirement",
+        "invalid_signature": false
+      },
+      "orig_sha256": "e06ade26ca47440444f2b9c837ea0dab24afd76dcb0078339bc74d3ae60c15d0",
+      "copy_sha256": "e06ade26ca47440444f2b9c837ea0dab24afd76dcb0078339bc74d3ae60c15d0",
+      "bytes_equal": true
+    },
+    "ghc-pkg": {
+      "orig": {
+        "path": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc-pkg",
+        "rc": 0,
+        "valid": true,
+        "stderr": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc-pkg: valid on disk\n/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc-pkg: satisfies its Designated Requirement",
+        "invalid_signature": false
+      },
+      "copy": {
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc-pkg",
+        "rc": 1,
+        "valid": false,
+        "stderr": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc-pkg: invalid signature (code or signature have been modified)\nIn architecture: arm64",
+        "invalid_signature": true
+      },
+      "orig_sha256": "ab27937d6b2ac40f9b83e1ab0d390c5a3b173cbaf47307e69575a059c6f43026",
+      "copy_sha256": "fb618ca4c97eafc01502248e1da95e95759f38d817ddf29cb806386e32e56002",
+      "bytes_equal": false
+    },
+    "hsc2hs": {
+      "orig": {
+        "path": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/hsc2hs",
+        "rc": 0,
+        "valid": true,
+        "stderr": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/hsc2hs: valid on disk\n/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/hsc2hs: satisfies its Designated Requirement",
+        "invalid_signature": false
+      },
+      "copy": {
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/hsc2hs",
+        "rc": 1,
+        "valid": false,
+        "stderr": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/hsc2hs: invalid signature (code or signature have been modified)\nIn architecture: arm64",
+        "invalid_signature": true
+      },
+      "orig_sha256": "d57d2cb86de499e76e5c847bda26d6d7f8ffb5f0343b3f0a6f85125e5e8d7d68",
+      "copy_sha256": "253d0c87feeabb32ef7241987b3e43226dd2db92fff00637e577761c42e5a5f6",
+      "bytes_equal": false
+    },
+    "deriveConstants": {
+      "orig": {
+        "path": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/deriveConstants",
+        "rc": 0,
+        "valid": true,
+        "stderr": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/deriveConstants: valid on disk\n/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/deriveConstants: satisfies its Designated Requirement",
+        "invalid_signature": false
+      },
+      "copy": {
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/deriveConstants",
+        "rc": 0,
+        "valid": true,
+        "stderr": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/deriveConstants: valid on disk\n/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/deriveConstants: satisfies its Designated Requirement",
+        "invalid_signature": false
+      },
+      "orig_sha256": "8f879ecb0cac79ff2bf7b138f503eafe85378a34440ffc9f503eee8b192cbc40",
+      "copy_sha256": "8f879ecb0cac79ff2bf7b138f503eafe85378a34440ffc9f503eee8b192cbc40",
+      "bytes_equal": true
+    },
+    "genapply": {
+      "orig": {
+        "path": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/genapply",
+        "rc": 0,
+        "valid": true,
+        "stderr": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/genapply: valid on disk\n/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/genapply: satisfies its Designated Requirement",
+        "invalid_signature": false
+      },
+      "copy": {
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/genapply",
+        "rc": 0,
+        "valid": true,
+        "stderr": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/genapply: valid on disk\n/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/genapply: satisfies its Designated Requirement",
+        "invalid_signature": false
+      },
+      "orig_sha256": "dc7e0265e4f74d9510096f641a5624b27b6bd5d71bffa783c5f1ccf67ac82c9e",
+      "copy_sha256": "dc7e0265e4f74d9510096f641a5624b27b6bd5d71bffa783c5f1ccf67ac82c9e",
+      "bytes_equal": true
+    },
+    "genprimopcode": {
+      "orig": {
+        "path": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/genprimopcode",
+        "rc": 0,
+        "valid": true,
+        "stderr": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/genprimopcode: valid on disk\n/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/genprimopcode: satisfies its Designated Requirement",
+        "invalid_signature": false
+      },
+      "copy": {
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/genprimopcode",
+        "rc": 1,
+        "valid": false,
+        "stderr": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/genprimopcode: invalid signature (code or signature have been modified)\nIn architecture: arm64",
+        "invalid_signature": true
+      },
+      "orig_sha256": "45266811b0acbe947f523d79cfdb4998093ded199f297139b1fe6714ea03a832",
+      "copy_sha256": "1ca85d70a1aad6307c601c22c387d3ed24c7876e66e73edd416e86d3f589aa2c",
+      "bytes_equal": false
+    },
+    "ghc-toolchain-bin": {
+      "orig": {
+        "path": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc-toolchain-bin",
+        "rc": 0,
+        "valid": true,
+        "stderr": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc-toolchain-bin: valid on disk\n/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc-toolchain-bin: satisfies its Designated Requirement",
+        "invalid_signature": false
+      },
+      "copy": {
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc-toolchain-bin",
+        "rc": 0,
+        "valid": true,
+        "stderr": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc-toolchain-bin: valid on disk\n/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc-toolchain-bin: satisfies its Designated Requirement",
+        "invalid_signature": false
+      },
+      "orig_sha256": "d9028aa90fe76e449996907b629a11f6b5b52f181db3bfd61a03dc34e8548193",
+      "copy_sha256": "f696c342769f415b1f29cea7a60b560be0f8960c8e08fd6ac458047cf4f68a35",
+      "bytes_equal": false
+    }
+  },
+  "copy_ghc_display": "Executable=/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc\nIdentifier=ghc\nFormat=Mach-O thin (arm64)\nCodeDirectory v=20400 size=1345148 flags=0x20002(adhoc,linker-signed) hashes=42033+0 location=embedded\nVersionPlatform=1\nVersionMin=917504\nVersionSDK=918528\nHash type=sha256 size=32\nCandidateCDHash sha256=9abc7e8f1d8212d89f47be8aae6c6c086a08335b\nCandidateCDHashFull sha256=9abc7e8f1d8212d89f47be8aae6c6c086a08335bcd3eb794018a329bedbb9a54\nHash choices=sha256\nCMSDigest=9abc7e8f1d8212d89f47be8aae6c6c086a08335bcd3eb794018a329bedbb9a54\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=95584256\nExecutable Segment flags=0x1\nPage size=4096\nCDHash=9abc7e8f1d8212d89f47be8aae6c6c086a08335b\nSignature=adhoc\nInfo.plist=not bound\nTeamIdentifier=not set\nSealed Resources=none\nInternal requirements=none\n",
+  "orig_ghc_display": "Executable=/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc\nIdentifier=ghc\nFormat=Mach-O thin (arm64)\nCodeDirectory v=20400 size=1345148 flags=0x20002(adhoc,linker-signed) hashes=42033+0 location=embedded\nVersionPlatform=1\nVersionMin=917504\nVersionSDK=918528\nHash type=sha256 size=32\nCandidateCDHash sha256=09dba042a838a4fdfc1940265b9b9837a6222b66\nCandidateCDHashFull sha256=09dba042a838a4fdfc1940265b9b9837a6222b6635e87b0d9dfb21a5425e8fac\nHash choices=sha256\nCMSDigest=09dba042a838a4fdfc1940265b9b9837a6222b6635e87b0d9dfb21a5425e8fac\nCMSDigestType=2\nExecutable Segment base=0\nExecutable Segment limit=95584256\nExecutable Segment flags=0x1\nPage size=4096\nCDHash=09dba042a838a4fdfc1940265b9b9837a6222b66\nSignature=adhoc\nInfo.plist=not bound\nTeamIdentifier=not set\nSealed Resources=none\nInternal requirements=none\n",
+  "xattr_copy_ghc": "",
+  "ips": {
+    "source_ips": "/Users/angerman/Library/Logs/DiagnosticReports/ghc-2026-08-21-183805.ips",
+    "procName": "ghc",
+    "procPath": "/Users/USER/*/ghc",
+    "parentProc": "Python",
+    "pid": 48154,
+    "parentPid": 48003,
+    "captureTime": "2026-08-21 18:38:05.8583 +0900",
+    "exception": {
+      "codes": "0x0000000000000032, 0x0000000109f27218",
+      "rawCodes": [
+        50,
+        4461851160
+      ],
+      "type": "EXC_BAD_ACCESS",
+      "signal": "SIGKILL (Code Signature Invalid)",
+      "subtype": "UNKNOWN_0x32 at 0x0000000109f27218"
+    },
+    "termination": {
+      "flags": 0,
+      "code": 2,
+      "namespace": "CODESIGNING",
+      "indicator": "Invalid Page"
+    },
+    "codeSigningID": "ghc",
+    "usedImages0_path": "/Users/USER/*/ghc",
+    "usedImages0_name": "ghc",
+    "fault_frame0": {
+      "imageOffset": 90861048,
+      "symbol": "ghczmprim_GHCziCString_unpackCStringzh_info",
+      "symbolLocation": 16,
+      "imageIndex": 0
+    },
+    "vmRegionInfo": "0x109f27218 is in 0x104670000-0x10a198000;  bytes after start: 93024792  bytes before end: 2559463\n      REGION TYPE                    START - END         [ VSIZE] PRT/MAX SHRMOD  REGION DETAIL\n      UNUSED SPACE AT START\n--->  __TEXT                      104670000-10a198000    [ 91.2M] r-x/r-x SM=COW  /Users/USER/*/ghc\n      __DATA_CONST                10a198000-10a1a0000    [   32K] r--/rw- SM=COW  /Users/USER/*/ghc",
+    "note": "Personal identifiers (crashReporterKey, full thread dumps) omitted."
+  }
+}

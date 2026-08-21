@@ -1,0 +1,324 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "head": "d35e58a8df40fa0a678f0abe6feacb89c722de20",
+  "signing_kill": true,
+  "re_sign_is_forensic_enablement_not_recipe": true,
+  "check_stage2_ghc_executed": false,
+  "live_recipe_edited": false,
+  "original_copy_unchanged": true,
+  "compiles": [
+    {
+      "label": "orig",
+      "module": "Dummy",
+      "rc": 0,
+      "signal": null,
+      "hi_exists": true
+    },
+    {
+      "label": "repaired-copy",
+      "module": "Dummy",
+      "rc": 0,
+      "signal": null,
+      "hi_exists": true
+    },
+    {
+      "label": "orig",
+      "module": "Empty",
+      "rc": 0,
+      "signal": null,
+      "hi_exists": true
+    },
+    {
+      "label": "repaired-copy",
+      "module": "Empty",
+      "rc": 0,
+      "signal": null,
+      "hi_exists": true
+    }
+  ],
+  "decoded": [
+    {
+      "module": "Dummy.hi",
+      "orig_hi_sha256": "3f1508ecd3a37ae0495052b71bcc8ebe849cd248533802e911ede376d6950605",
+      "copy_hi_sha256": "3f1508ecd3a37ae0495052b71bcc8ebe849cd248533802e911ede376d6950605",
+      "hi_bytes_equal": true,
+      "orig_flags": "75f4fa6257601e31c86d08729aa96f93",
+      "copy_flags": "75f4fa6257601e31c86d08729aa96f93",
+      "flags_equal": true,
+      "orig_opt_P_fingerprint": "00000000000000000000000000000000",
+      "copy_opt_P_fingerprint": "00000000000000000000000000000000",
+      "opt_P_fingerprint_equal": true,
+      "has_detailed_flags_orig": true,
+      "has_detailed_flags_copy": true,
+      "orig_src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+      "copy_src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+      "first_differing_ifacedynflags_member": null,
+      "all_ifacedynflags_equal": true,
+      "fields": [
+        {
+          "field": "main-is",
+          "equal": true,
+          "orig": "Nothing",
+          "copy": "Nothing"
+        },
+        {
+          "field": "safe-mode",
+          "equal": true,
+          "orig": "none",
+          "copy": "none"
+        },
+        {
+          "field": "lang",
+          "equal": true,
+          "orig": "Nothing",
+          "copy": "Nothing"
+        },
+        {
+          "field": "exts",
+          "equal": true,
+          "orig": "MonomorphismRestriction, RelaxedPolyRec, ForeignFunctionInterface, ScopedTypeVariables, BangPatterns, NamedFieldPuns, GADTSyntax, DoAndIfThenElse, ConstraintKinds, PolyKinds, InstanceSigs, StandaloneDeriving, DeriveDataTypeable, DeriveFunctor, DeriveTraversable, DeriveFoldable, DeriveGeneric, DeriveLift, TypeSynonymInstances, FlexibleContexts, FlexibleInstances, ConstrainedClassMethods, MultiParamTypeClasses, ExistentialQuantification, EmptyDataDecls, KindSignatures, GeneralizedNewtypeDeriving, PostfixOperators, TupleSections, PatternGuards, RankNTypes, TypeOperators, ExplicitForAll, TraditionalRecordSyntax, BinaryLiterals, HexFloatLiterals, EmptyCase, NamedWildCards, TypeApplications, EmptyDataDeriving, NumericUnderscores, StarIsType, ImportQualifiedPost, StandaloneKindSignatures, FieldSelectors, ListTuplePuns, ImplicitStagePersistence",
+          "copy": "MonomorphismRestriction, RelaxedPolyRec, ForeignFunctionInterface, ScopedTypeVariables, BangPatterns, NamedFieldPuns, GADTSyntax, DoAndIfThenElse, ConstraintKinds, PolyKinds, InstanceSigs, StandaloneDeriving, DeriveDataTypeable, DeriveFunctor, DeriveTraversable, DeriveFoldable, DeriveGeneric, DeriveLift, TypeSynonymInstances, FlexibleContexts, FlexibleInstances, ConstrainedClassMethods, MultiParamTypeClasses, ExistentialQuantification, EmptyDataDecls, KindSignatures, GeneralizedNewtypeDeriving, PostfixOperators, TupleSections, PatternGuards, RankNTypes, TypeOperators, ExplicitForAll, TraditionalRecordSyntax, BinaryLiterals, HexFloatLiterals, EmptyCase, NamedWildCards, TypeApplications, EmptyDataDeriving, NumericUnderscores, StarIsType, ImportQualifiedPost, StandaloneKindSignatures, FieldSelectors, ListTuplePuns, ImplicitStagePersistence"
+        },
+        {
+          "field": "cpp.includes",
+          "equal": true,
+          "orig": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out",
+          "copy": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out"
+        },
+        {
+          "field": "cpp.opts",
+          "equal": true,
+          "orig": "-U__PIC__-D__PIC__",
+          "copy": "-U__PIC__-D__PIC__"
+        },
+        {
+          "field": "cpp.signature",
+          "equal": true,
+          "orig": "(00000000000000000000000000000000) []",
+          "copy": "(00000000000000000000000000000000) []"
+        },
+        {
+          "field": "js.includes",
+          "equal": true,
+          "orig": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out",
+          "copy": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out"
+        },
+        {
+          "field": "js.opts",
+          "equal": true,
+          "orig": "-U__PIC__-D__PIC__",
+          "copy": "-U__PIC__-D__PIC__"
+        },
+        {
+          "field": "js.signature",
+          "equal": true,
+          "orig": "(00000000000000000000000000000000) []",
+          "copy": "(00000000000000000000000000000000) []"
+        },
+        {
+          "field": "cmm.includes",
+          "equal": true,
+          "orig": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out",
+          "copy": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out"
+        },
+        {
+          "field": "cmm.opts",
+          "equal": true,
+          "orig": "-U__PIC__-D__PIC__",
+          "copy": "-U__PIC__-D__PIC__"
+        },
+        {
+          "field": "cmm.signature",
+          "equal": true,
+          "orig": "(00000000000000000000000000000000) []",
+          "copy": "(00000000000000000000000000000000) []"
+        },
+        {
+          "field": "paths",
+          "equal": true,
+          "orig": "hc",
+          "copy": "hc"
+        },
+        {
+          "field": "prof",
+          "equal": true,
+          "orig": "Nothing",
+          "copy": "Nothing"
+        },
+        {
+          "field": "ticky",
+          "equal": true,
+          "orig": "",
+          "copy": ""
+        },
+        {
+          "field": "codegen",
+          "equal": true,
+          "orig": "Opt_OmitYields Opt_ObjectDeterminism",
+          "copy": "Opt_OmitYields Opt_ObjectDeterminism"
+        },
+        {
+          "field": "fat-iface",
+          "equal": true,
+          "orig": "False",
+          "copy": "False"
+        },
+        {
+          "field": "debug-level",
+          "equal": true,
+          "orig": "0",
+          "copy": "0"
+        },
+        {
+          "field": "caller-cc-filters",
+          "equal": true,
+          "orig": "[]",
+          "copy": "[]"
+        }
+      ]
+    },
+    {
+      "module": "Empty.hi",
+      "orig_hi_sha256": "14518061995164eeb9a8a7d9789f87e2e65de0741be9c7595ff0c82369b02934",
+      "copy_hi_sha256": "14518061995164eeb9a8a7d9789f87e2e65de0741be9c7595ff0c82369b02934",
+      "hi_bytes_equal": true,
+      "orig_flags": "75f4fa6257601e31c86d08729aa96f93",
+      "copy_flags": "75f4fa6257601e31c86d08729aa96f93",
+      "flags_equal": true,
+      "orig_opt_P_fingerprint": "00000000000000000000000000000000",
+      "copy_opt_P_fingerprint": "00000000000000000000000000000000",
+      "opt_P_fingerprint_equal": true,
+      "has_detailed_flags_orig": true,
+      "has_detailed_flags_copy": true,
+      "orig_src": "680095d8aa998afdb554e845682cd354",
+      "copy_src": "680095d8aa998afdb554e845682cd354",
+      "first_differing_ifacedynflags_member": null,
+      "all_ifacedynflags_equal": true,
+      "fields": [
+        {
+          "field": "main-is",
+          "equal": true,
+          "orig": "Nothing",
+          "copy": "Nothing"
+        },
+        {
+          "field": "safe-mode",
+          "equal": true,
+          "orig": "none",
+          "copy": "none"
+        },
+        {
+          "field": "lang",
+          "equal": true,
+          "orig": "Nothing",
+          "copy": "Nothing"
+        },
+        {
+          "field": "exts",
+          "equal": true,
+          "orig": "MonomorphismRestriction, RelaxedPolyRec, ForeignFunctionInterface, ScopedTypeVariables, BangPatterns, NamedFieldPuns, GADTSyntax, DoAndIfThenElse, ConstraintKinds, PolyKinds, InstanceSigs, StandaloneDeriving, DeriveDataTypeable, DeriveFunctor, DeriveTraversable, DeriveFoldable, DeriveGeneric, DeriveLift, TypeSynonymInstances, FlexibleContexts, FlexibleInstances, ConstrainedClassMethods, MultiParamTypeClasses, ExistentialQuantification, EmptyDataDecls, KindSignatures, GeneralizedNewtypeDeriving, PostfixOperators, TupleSections, PatternGuards, RankNTypes, TypeOperators, ExplicitForAll, TraditionalRecordSyntax, BinaryLiterals, HexFloatLiterals, EmptyCase, NamedWildCards, TypeApplications, EmptyDataDeriving, NumericUnderscores, StarIsType, ImportQualifiedPost, StandaloneKindSignatures, FieldSelectors, ListTuplePuns, ImplicitStagePersistence",
+          "copy": "MonomorphismRestriction, RelaxedPolyRec, ForeignFunctionInterface, ScopedTypeVariables, BangPatterns, NamedFieldPuns, GADTSyntax, DoAndIfThenElse, ConstraintKinds, PolyKinds, InstanceSigs, StandaloneDeriving, DeriveDataTypeable, DeriveFunctor, DeriveTraversable, DeriveFoldable, DeriveGeneric, DeriveLift, TypeSynonymInstances, FlexibleContexts, FlexibleInstances, ConstrainedClassMethods, MultiParamTypeClasses, ExistentialQuantification, EmptyDataDecls, KindSignatures, GeneralizedNewtypeDeriving, PostfixOperators, TupleSections, PatternGuards, RankNTypes, TypeOperators, ExplicitForAll, TraditionalRecordSyntax, BinaryLiterals, HexFloatLiterals, EmptyCase, NamedWildCards, TypeApplications, EmptyDataDeriving, NumericUnderscores, StarIsType, ImportQualifiedPost, StandaloneKindSignatures, FieldSelectors, ListTuplePuns, ImplicitStagePersistence"
+        },
+        {
+          "field": "cpp.includes",
+          "equal": true,
+          "orig": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out",
+          "copy": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out"
+        },
+        {
+          "field": "cpp.opts",
+          "equal": true,
+          "orig": "-U__PIC__-D__PIC__",
+          "copy": "-U__PIC__-D__PIC__"
+        },
+        {
+          "field": "cpp.signature",
+          "equal": true,
+          "orig": "(00000000000000000000000000000000) []",
+          "copy": "(00000000000000000000000000000000) []"
+        },
+        {
+          "field": "js.includes",
+          "equal": true,
+          "orig": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out",
+          "copy": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out"
+        },
+        {
+          "field": "js.opts",
+          "equal": true,
+          "orig": "-U__PIC__-D__PIC__",
+          "copy": "-U__PIC__-D__PIC__"
+        },
+        {
+          "field": "js.signature",
+          "equal": true,
+          "orig": "(00000000000000000000000000000000) []",
+          "copy": "(00000000000000000000000000000000) []"
+        },
+        {
+          "field": "cmm.includes",
+          "equal": true,
+          "orig": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out",
+          "copy": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T095500Z-0020-stage1-codesign-repair/work/shared-out"
+        },
+        {
+          "field": "cmm.opts",
+          "equal": true,
+          "orig": "-U__PIC__-D__PIC__",
+          "copy": "-U__PIC__-D__PIC__"
+        },
+        {
+          "field": "cmm.signature",
+          "equal": true,
+          "orig": "(00000000000000000000000000000000) []",
+          "copy": "(00000000000000000000000000000000) []"
+        },
+        {
+          "field": "paths",
+          "equal": true,
+          "orig": "hc",
+          "copy": "hc"
+        },
+        {
+          "field": "prof",
+          "equal": true,
+          "orig": "Nothing",
+          "copy": "Nothing"
+        },
+        {
+          "field": "ticky",
+          "equal": true,
+          "orig": "",
+          "copy": ""
+        },
+        {
+          "field": "codegen",
+          "equal": true,
+          "orig": "Opt_OmitYields Opt_ObjectDeterminism",
+          "copy": "Opt_OmitYields Opt_ObjectDeterminism"
+        },
+        {
+          "field": "fat-iface",
+          "equal": true,
+          "orig": "False",
+          "copy": "False"
+        },
+        {
+          "field": "debug-level",
+          "equal": true,
+          "orig": "0",
+          "copy": "0"
+        },
+        {
+          "field": "caller-cc-filters",
+          "equal": true,
+          "orig": "[]",
+          "copy": "[]"
+        }
+      ]
+    }
+  ],
+  "env_sha256": "7451551313a617d6b46f6e1edc1c3e6f949e6a41b0b6bed75e9c40217f560276"
+}

@@ -1,0 +1,15 @@
+{
+  "killed_executable": "copy stage1 ghc",
+  "procName": "ghc",
+  "parentProc": "Python",
+  "exception_signal": "SIGKILL (Code Signature Invalid)",
+  "termination": {
+    "flags": 0,
+    "code": 2,
+    "namespace": "CODESIGNING",
+    "indicator": "Invalid Page"
+  },
+  "signing_kill": true,
+  "unlit_copy_valid": true,
+  "decision": "Ad-hoc re-sign duplicate ghc only. unlit already verifies. Do not modify preserved copy tree."
+}

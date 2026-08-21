@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-21T09:55:00Z",
+  "head": "d35e58a8df40fa0a678f0abe6feacb89c722de20",
+  "experiment": "stage1-codesign-repair",
+  "facts": {
+    "live_recipe_edited": false,
+    "native_ghc_rebuilt": false,
+    "check_stage2_ghc_executed": false,
+    "e6_started": false,
+    "e7_started": false,
+    "oracle_expected_0001": "absent",
+    "original_copy_unchanged": true,
+    "iface_reader": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "native_ghc_nix_sha256": "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
+    "wrapper_sha256": "c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131",
+    "stable_ghc_9_14_sha": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "dummy_hi_sha256_both": "3f1508ecd3a37ae0495052b71bcc8ebe849cd248533802e911ede376d6950605",
+    "empty_hi_sha256_both": "14518061995164eeb9a8a7d9789f87e2e65de0741be9c7595ff0c82369b02934"
+  }
+}

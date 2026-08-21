@@ -1,0 +1,18 @@
+{
+  "argv": [
+    "codesign",
+    "--force",
+    "--sign",
+    "-",
+    "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/dup-stage1-resign-9zx9g6p3/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc"
+  ],
+  "cwd": "/Users/angerman/Projects/zw3rk/jvm-ghc",
+  "argv_sha256": "aff2b1c94d6ed45a33964de9551dc1c7294115a21233cb60623c8de912f1221c",
+  "rc": 0,
+  "stdout": "",
+  "stderr": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/dup-stage1-resign-9zx9g6p3/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc: replacing existing signature\n",
+  "timeout": false,
+  "exception": null,
+  "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "stderr_sha256": "75fc9cf9b2991b7d69b17f74c2c70a664da4e750439ee6dbeb4a0fd4189da2f0"
+}

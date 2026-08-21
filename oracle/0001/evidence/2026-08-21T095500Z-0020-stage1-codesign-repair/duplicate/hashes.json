@@ -1,0 +1,38 @@
+{
+  "dup_root": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/dup-stage1-resign-9zx9g6p3",
+  "dup_ghc": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/dup-stage1-resign-9zx9g6p3/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+  "original_copy_sha256_before": "f1c6474fabb90eb4ddf4fe98afa01fc09b7bd8c8e87711778f92d17ffcfa567d",
+  "original_copy_sha256_after_dup": "f1c6474fabb90eb4ddf4fe98afa01fc09b7bd8c8e87711778f92d17ffcfa567d",
+  "original_copy_sha256_after_resign": "f1c6474fabb90eb4ddf4fe98afa01fc09b7bd8c8e87711778f92d17ffcfa567d",
+  "original_copy_unchanged": true,
+  "dup_sha256_before_resign": "f1c6474fabb90eb4ddf4fe98afa01fc09b7bd8c8e87711778f92d17ffcfa567d",
+  "dup_sha256_after_resign": "e83db032f551d1b36efa3d46e92258dfe4d3ec8efc9ca3a7f9ab7dd95bc1167b",
+  "dup_bytes_changed_by_resign": true,
+  "verify_after": {
+    "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/dup-stage1-resign-9zx9g6p3/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+    "rc": 0,
+    "valid": true,
+    "stderr": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/dup-stage1-resign-9zx9g6p3/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc: valid on disk\n/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/dup-stage1-resign-9zx9g6p3/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc: satisfies its Designated Requirement",
+    "invalid_signature": false
+  },
+  "resign_command": [
+    "codesign",
+    "--force",
+    "--sign",
+    "-",
+    "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/dup-stage1-resign-9zx9g6p3/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc"
+  ],
+  "required_macho_resigned": [
+    "ghc"
+  ],
+  "not_resigned": [
+    "unlit",
+    "ghc-pkg",
+    "hsc2hs",
+    "deriveConstants",
+    "genapply",
+    "genprimopcode",
+    "ghc-toolchain-bin"
+  ],
+  "note": "unlit already valid; Dummy -c does not exec ghc-pkg/hsc2hs."
+}
