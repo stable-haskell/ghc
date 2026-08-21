@@ -1164,6 +1164,10 @@ e3edf3648623e1e633ea0b75817a9f7662d9243af98ba60b389bf491dfee155a  oracle/0001/ev
 62cd6069752e6e1990eeeed3a5e1ce99e30dd105038bbfa1a3034a72e324c248  oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/sources/GHC.Driver.Session.Mode.mode_flags.hs
 2590202728b6e309782fde6225a1509d82224264be6a8b377d0b80e15ea14922  oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/sources/GHC.Driver.Session.Mode.setMode-dominant.hs
 907a66ccf9f67c969798ea3ab3d99b6f2e778123b6cec8d07147f19b64f4e404  oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/sources/GHC.Main.mode-dispatch.hs
+0aa4a82404793f82976454a236ff3a3e2cc5e687e8a0fad0f8714974e159481d  oracle/0001/evidence/2026-08-22T190000Z-0020-p-det-optp-query-skip-review/README.md
+80c333cd8203e299f163099ee09248b0e90d31869e0a92aff9debad3aa4fde59  oracle/0001/evidence/2026-08-22T190000Z-0020-p-det-optp-query-skip-review/SHA256SUMS
+8d3c2e4ecd99089f881311b4b2116e097f6eb5e2c9266a52c9413874a03f5f0a  oracle/0001/evidence/2026-08-22T190000Z-0020-p-det-optp-query-skip-review/report.json
+f19d1a60b2c0020dd9f2d6ed8adce5e2208f6f70a54abac54a24161143bb2cc4  oracle/0001/evidence/2026-08-22T190000Z-0020-p-det-optp-query-skip-review/task.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs

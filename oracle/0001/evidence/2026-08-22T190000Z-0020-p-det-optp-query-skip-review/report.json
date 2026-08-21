@@ -1,0 +1,254 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-query-skip-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "e80c1d53b74fe3a9d7927737f934d7578aab3326",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "VERDICT: MAY live-wire only this classification (copy proposed helper over nix/optp_out_stable.py). MUST NOT complete Goal 0020. MUST NOT unblock Goal 0001. MUST NOT start E6/E7. MUST NOT push. MUST NOT --rebuild. e6_may_proceed=false. e7_may_proceed=false. goal_0020_may_complete=false. goal_0001_may_unblock=false. Q1 FACT: live helper frozen at eb0209ee, byte-identical catalog to 29390e1 proposed, not equal to 7d180cb7. Q2 FACT: allowlist only --numeric-version and --print-libdir; both exit before compile/CPP; --info not allowlisted; -E/-M needsInputsMode True. Q3 FACT: skip preserves original -optP/@rsp, no shadows, prepends -fobject-determinism, original @ only on skip. Q4 FACT: mixed/unknown/--info/-E/-M/other --print-*/stdin/leftover still transform or fail closed; live helper still fail-closes gp8dpa9f. Q5 DECISION: MAY copy helper only. Writer conclusion.json booleans were not trusted. Expected commits 0.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation required HEAD e80c1d53b74fe3a9d7927737f934d7578aab3326. .git/refs/heads/master is that commit. COMMIT_EDITMSG subject: Propose P-DET-OPTP-QUERY-SKIP after gp8dpa9f. Isolation did not git commit, patch, push, nix-build, native-ghc, E6/E7, or --rebuild.",
+      "evidence": [
+        ".git/HEAD",
+        ".git/refs/heads/master",
+        ".git/COMMIT_EDITMSG"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "state/goal-state.json active_goal 0020; Goal 0001 blocked; Goal 0020 AC6 checkbox empty (`- [ ] A second clean build`). oracle/expected lists only smoke.json; oracle/expected/0001 absent.",
+      "evidence": [
+        "state/goal-state.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "oracle/expected"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT: HEAD SHA256SUMS and MANIFEST.json record nix/optp_out_stable.py SHA-256 eb0209ee9ddbcc2eed7d28fdb63bfd88f7fd285702d487fac3e62d4b1baae224 (31689 bytes). Same hash and byte length as oracle/0001/evidence/2026-08-21T163000Z-0020-p-det-optp-out-stable/proposed_optp_out_stable.py (29390e1 helper). New proposed helper SHA-256 7d180cb77232b860daf8d19fdf8bf0dcf620d90e1a69a716d3e3c673eb7f4260 (36704 bytes). Grep QUERY_PASSTHROUGH|passthrough is empty in live helper and in the 29390e1 proposed helper; the new helper defines QUERY_PASSTHROUGH_TOKENS of size 2. tests.provenance.test_optp_out_stable.LiveRecipeWiredTests.test_live_wrap_execs_helper_no_fwrite asserts those three equalities. Isolation did not execute hashlib; hashes are the committed catalog at this HEAD plus structural inequality.",
+      "evidence": [
+        "SHA256SUMS",
+        "MANIFEST.json",
+        "nix/optp_out_stable.py",
+        "oracle/0001/evidence/2026-08-21T163000Z-0020-p-det-optp-out-stable/proposed_optp_out_stable.py",
+        "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/proposed_optp_out_stable.py",
+        "tests/provenance/test_optp_out_stable.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Live wrap is already helper-shaped and is not this proposal's edit. nix/cabal-e1-storedir-wrapper.py wrapper_script is exec python helper --real-ghc --out -- \"$@\" with fwrite rejected in paths. Catalog SHA-256 28800b1e835849bf50017bc0ab7bdd98bb97a0b773e8121c550373d02ec2fe39 (14852 bytes). nix/native-ghc.nix catalog SHA-256 33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae (5854 bytes): THREADS=1, Do not add E6-E7, no ghcversion-file, no no_uuid. is_stage1_ghc14_given is false for ghc-9.8.4.",
+      "evidence": [
+        "nix/cabal-e1-storedir-wrapper.py",
+        "nix/native-ghc.nix",
+        "SHA256SUMS"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 FACT: QUERY_PASSTHROUGH_TOKENS is exactly {--numeric-version, --print-libdir}. Pinned 2c2ebfa8 Mode.hs: defFlag \"-numeric-version\" -> PreStartup ShowNumVersion; printSetting \"LibDir\" -> PreLoad PrintWithDynFlags. Main.hs: ShowNumVersion is putStrLn cProjectVersion with no runGhc. PrintWithDynFlags is runGhc; getSessionDynFlags; putStrLn (f dflags); no main'. parseDynamicFlags / parseTargetFiles live only in main' for PostLoad. --info is defFlag \"-info\" ShowInfo PreLoad and is in OTHER_MODE_TOKENS. -E is StopBefore StopPreprocess; -M is DoMkDependHS; needsInputsMode is True for DoMkDependHS, StopBefore _, and DoMake. OTHER_MODE_TOKENS covers every Mode.hs mode_flags CLI token except the two allowlisted tokens; remaining --print-* / -print-* are blocked by is_other_print_token prefix.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/proposed_optp_out_stable.py",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/ghc/GHC/Driver/Session/Mode.hs",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/ghc/Main.hs",
+        "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/sources/GHC.Driver.Session.Mode.mode_flags.hs",
+        "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/sources/GHC.Main.mode-dispatch.hs"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 FACT (probes): numeric-version.plain.out equals numeric-version.optp.out (bytes 9.14\\n). print-libdir.plain.out equals print-libdir.optp.out (stage1 libdir under 6276wphl). So unused -optP does not change those two query outputs on the recorded stage1 ghc.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/probes/numeric-version.plain.out",
+        "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/probes/numeric-version.optp.out",
+        "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/probes/print-libdir.plain.out",
+        "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/probes/print-libdir.optp.out"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT: proposed transform() expands @ only to classify, then if is_pure_query_passthrough returns TransformResult(argv=list(original argv), created=[], passthrough=True) before collect_out_optp_files / identify_source_dirs / rewrite_optp_argv. ghc_argv_after_transform on passthrough returns [OBJDET, *user_argv] and does not call unique_rsp_path. main() sets allow_orig_rsp from the same classifier and only then permits original @. test_numeric_version_passthrough_no_shadow asserts passthrough, argv identity including $out in -optP, created=[]. test_print_libdir_passthrough_no_shadow asserts argv identity and no SHADOW dir. test_query_rsp_forwards_original_at_no_files asserts original @ spelling, OBJDET prepended, rsp body still contains macros path, no SHADOW. test_fake_ghc_records_original_optp_no_shadow asserts recorded argv [OBJDET, *original] and no shadow files. test_main_runs_fake_ghc_and_does_not_forward_original_rsp still refuses original @ on the -c Dummy.hs path.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/proposed_optp_out_stable.py",
+        "tests/provenance/test_optp_out_stable.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 FACT: is_pure_query_passthrough returns False (then Revision 3 transform or fail-closed source ID) for OTHER_MODE_TOKENS, any other --print-*/-print-* token, -x, stdin -, and any leftover that does not start with -. Missing HasArg/SepArg raises OptPOutStableError. test_info_e_m_print_other_fail_closed covers --info, -E, -M, --print-project-version, --print-global-package-db, --version, --help, --numeric-version --info, --print-libdir -c. test_mixed_query_plus_source_still_transforms rewrites --numeric-version Dummy.hs. test_mixed_missing_source_fail_closed raises on Missing.hs. test_single_dash_numeric_version_not_skip raises. test_stdin_leftover_not_skip rewrites. Live nix/optp_out_stable.py main() still refuses every original @ and transform() has no skip; test_live_helper_query_optp_fail_closed_gp8dpa9f raises OptPOutStableError for --numeric-version and --print-libdir with $out -optP.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/proposed_optp_out_stable.py",
+        "nix/optp_out_stable.py",
+        "tests/provenance/test_optp_out_stable.py",
+        "oracle/0001/evidence/2026-08-22T130000Z-0020-p-det-optp-out-stable-wire/diagnosis.md"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "--print-libdir does start runGhc, but PreLoad does not call main', so user -optP never reaches parseDynamicFlags. Combined with byte-identical probes, unused $out -optP on that mode cannot enter .hi / opt_P_signature. --info uses the same PreLoad dispatch and is still excluded from the allowlist as required.",
+      "evidence": [
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/ghc/Main.hs",
+        "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/probes/print-libdir.plain.out",
+        "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/probes/print-libdir.optp.out"
+      ]
+    },
+    {
+      "kind": "decision-needed",
+      "text": "Q5 DECISION: MAY live-wire only this classification: copy proposed_optp_out_stable.py over nix/optp_out_stable.py. No wrap-script shape change, no -I., no fwrite restore, no E6/E7. e6_may_proceed=false. e7_may_proceed=false. goal_0020_may_complete=false. goal_0001_may_unblock=false. MUST NOT complete Goal 0020. MUST NOT unblock Goal 0001. MUST NOT write oracle/expected/0001. MUST NOT push. MUST NOT --rebuild. First realization is coordinator-owned after MAY, not this review.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/proposal.md",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "VERDICT: MAY live-wire only this classification (copy proposed helper over nix/optp_out_stable.py). No hole found that would compile/preprocess user source or rewrite pure-query -optP/@rsp. gp8dpa9f remains fail-closed on the live helper until the coordinator copy. AC6 remains empty.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T190000Z-0020-p-det-optp-query-skip-review/README.md"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "Live helper SHA-256 is still eb0209ee, byte-identical to the 29390e1 proposed helper, and not equal to the Revision 4 proposed helper.",
+      "falsifier": "SHA256SUMS/MANIFEST disagree; grep QUERY_PASSTHROUGH hits live helper; tests.LiveRecipeWiredTests hash assertions would fail.",
+      "outcome": "supported by HEAD catalog hashes, equal 31689-byte length, and skip-symbol grep"
+    },
+    {
+      "statement": "The skip allowlist is source-backed from 2c2ebfa8 Mode.hs/Main.hs and each allowlisted mode exits before compile/CPP of user source.",
+      "falsifier": "Allowlist includes --info/-E/-M/other --print-*; Main.hs calls main' for ShowNumVersion or PrintWithDynFlags LibDir; needsInputsMode False for -E/-M.",
+      "outcome": "supported by Mode.hs mode_flags, Main.hs dispatch, needsInputsMode, and OTHER_MODE completeness"
+    },
+    {
+      "statement": "On a pure allowlisted query the proposed helper preserves original -optP/@rsp, creates no shadows, prepends -fobject-determinism, and allows original @ only on that skip path; mixed/unknown/--info/-E/-M/other --print-*/stdin/leftover still transform or fail closed; live helper still fail-closes gp8dpa9f.",
+      "falsifier": "transform() rewrites -optP on --numeric-version; unique_rsp_path runs on skip; --info or -E skips; live transform() has skip.",
+      "outcome": "supported on source review of helper and tests; isolation did not re-execute unittest"
+    },
+    {
+      "statement": "Two clean rebuilds of live E5 drv 0qpldayc or DX1 drv 1wax7zhy reproduce binary SHA-256 so Goal 0020 may complete.",
+      "falsifier": "AC6 checkbox empty; standing AC6 failures.",
+      "outcome": "falsified; goal_0020_may_complete=false"
+    }
+  ],
+  "files_changed": [
+    "oracle/0001/evidence/2026-08-22T190000Z-0020-p-det-optp-query-skip-review/README.md",
+    "oracle/0001/evidence/2026-08-22T190000Z-0020-p-det-optp-query-skip-review/report.json",
+    "oracle/0001/evidence/2026-08-22T190000Z-0020-p-det-optp-query-skip-review/SHA256SUMS",
+    "oracle/0001/evidence/2026-08-22T190000Z-0020-p-det-optp-query-skip-review/task.json"
+  ],
+  "commands": [],
+  "tests": [
+    {
+      "id": "tests.provenance.test_optp_out_stable.LiveRecipeWiredTests",
+      "status": "not-run",
+      "evidence": "Isolation source-reviewed test_live_wrap_execs_helper_no_fwrite and test_goal_blocked_pin. Hash and wrap-shape assertions match the files. Unittest not executed (no children)."
+    },
+    {
+      "id": "tests.provenance.test_optp_out_stable.test_live_helper_query_optp_fail_closed_gp8dpa9f",
+      "status": "not-run",
+      "evidence": "Source review: load_wired() uses nix/optp_out_stable.py which has no skip; query + $out -optP raises in identify_source_dirs. Unittest not executed."
+    },
+    {
+      "id": "tests.provenance.test_optp_out_stable.QueryModePassthroughTests",
+      "status": "not-run",
+      "evidence": "Source review of skip identity, fake-ghc argv, no-shadow, --info/-E/-M/other --print-*/mixed/stdin/single-dash cases. Unittest not executed."
+    },
+    {
+      "id": "AC6-0qpldayc",
+      "status": "failed",
+      "evidence": "Goal 0020 AC6 checkbox empty; standing E5 mismatch."
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "oracle/expected/ lists only smoke.json"
+    },
+    {
+      "id": "nix-build-native-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden this review."
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "nix/optp_out_stable.py",
+      "sha256": "eb0209ee9ddbcc2eed7d28fdb63bfd88f7fd285702d487fac3e62d4b1baae224"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T163000Z-0020-p-det-optp-out-stable/proposed_optp_out_stable.py",
+      "sha256": "eb0209ee9ddbcc2eed7d28fdb63bfd88f7fd285702d487fac3e62d4b1baae224"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/proposed_optp_out_stable.py",
+      "sha256": "7d180cb77232b860daf8d19fdf8bf0dcf620d90e1a69a716d3e3c673eb7f4260"
+    },
+    {
+      "path": "nix/cabal-e1-storedir-wrapper.py",
+      "sha256": "28800b1e835849bf50017bc0ab7bdd98bb97a0b773e8121c550373d02ec2fe39"
+    },
+    {
+      "path": "nix/native-ghc.nix",
+      "sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae"
+    }
+  ],
+  "resources": {
+    "wall_seconds": 1200,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": null,
+    "max_processes": 1,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only isolated review of e80c1d53. Isolation writes limited to this evidence directory. No nix build, no live-recipe edit, no E6/E7, no wiring, no oracle/expected/0001, no push, no children."
+  },
+  "known_defects": [
+    "CRITICAL / INV-TEST-003 / I-063: AC6 of live E5 drv 0qpldayc remains failed. Completing Goal 0020 now would waive AC6. goal_0020_may_complete=false.",
+    "CRITICAL: AC6 of DX1 drv 1wax7zhy remains failed. This MAY is not AC6 of that drv or of gp8dpa9f.",
+    "HIGH: E6 P-DET-GHCVERSION-REL MUST NOT proceed (e6_may_proceed=false).",
+    "HIGH: E7 P-DET-UUID MUST NOT proceed (e7_may_proceed=false).",
+    "medium: fake-ghc argv-identity test covers --numeric-version only; --print-libdir skip is covered by transform_user_argv identity on the same classifier.",
+    "low: is_pure_query_passthrough treats QUERY tokens after -- as allowlist hits; GHC would treat them as leftovers. Not a Cabal gp8dpa9f path.",
+    "low: unknown dash flags mixed with an allowlisted query still skip; they are not Mode.hs compile modes.",
+    "low: PRINT_SETTING_KEYS is unused by the classifier; is_other_print_token uses a --print-/-print- prefix instead."
+  ],
+  "uncertainty": [
+    "Isolation did not execute hashlib or unittest (no children). Helper hashes are HEAD SHA256SUMS/MANIFEST plus skip-symbol grep.",
+    "Isolation did not re-execute the recorded stage1 ghc probes; compared committed probe bytes only.",
+    "Query tokens after -- are classified as queries; not observed in Cabal install probes."
+  ],
+  "review_points": [
+    "VERDICT: MAY live-wire only this classification (copy proposed helper over nix/optp_out_stable.py).",
+    "e6_may_proceed=false",
+    "e7_may_proceed=false",
+    "goal_0020_may_complete=false",
+    "goal_0001_may_unblock=false",
+    "Q1 FACT: live helper eb0209ee frozen, identical to 29390e1 proposed, not equal to 7d180cb7.",
+    "Q2 FACT: allowlist only --numeric-version (PreStartup ShowNumVersion) and --print-libdir (PreLoad PrintWithDynFlags LibDir); --info not allowlisted; -E/-M needsInputsMode True.",
+    "Q3 FACT: skip preserves original -optP/@rsp, no shadows, prepends -fobject-determinism, original @ only on skip. Fake-ghc test asserts argv identity.",
+    "Q4 FACT: mixed/unknown/--info/-E/-M/other --print-*/stdin/leftover transform or fail closed. Live helper still fail-closes gp8dpa9f.",
+    "Q5 DECISION: MAY copy helper only. No wrap-script shape change, no -I., no fwrite restore, no E6/E7.",
+    "MUST NOT complete Goal 0020.",
+    "MUST NOT unblock Goal 0001.",
+    "MUST NOT write oracle/expected/0001.",
+    "MUST NOT push.",
+    "MUST NOT --rebuild.",
+    "MUST NOT start E6/E7.",
+    "First realization is coordinator-owned after MAY, not this review.",
+    "Writer conclusion.json booleans were not trusted.",
+    "AC6-0qpldayc remains failed. AC6-1wax7zhy remains failed. gp8dpa9f is non-AC6.",
+    "Preserve 7kfih24k, wbjzpip6, r92vgm4a/rxsnqlz7, 0qpldayc/llniv2pm/9zx9g6p3, 1wax7zhy/y7gqq93d/d6gjiy0, gp8dpa9f/6276wphl.",
+    "Do not add -I. / -iquote .",
+    "Do not restore fwrite.",
+    "Do not wrap 9.8.4.",
+    "Do not patch the GHC Makefile or change flake.lock ghc-src pin 2c2ebfa8a18a017f023d3681efc98e6731281abd."
+  ],
+  "children_active": false
+}

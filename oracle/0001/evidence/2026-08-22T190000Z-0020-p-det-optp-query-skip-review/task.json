@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-query-skip-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "e80c1d53b74fe3a9d7927737f934d7578aab3326",
+  "branch": "agent/grok/0020-p-det-optp-query-skip-review",
+  "worktree": "isolated",
+  "objective": "Fresh isolated read-only adversarial review of P-DET-OPTP-QUERY-SKIP at e80c1d53. Answer Q1-Q5 as FACT/INFERENCE/DECISION. Verdict MUST be exactly MAY or MUST NOT for live wiring of only this classification (copy proposed helper over nix/optp_out_stable.py). Do not patch, wire, native-ghc, E6/E7, complete Goal 0020, unblock Goal 0001, or push.",
+  "required_reading": [
+    "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/proposal.md",
+    "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/proposed_optp_out_stable.py",
+    "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/sources/GHC.Driver.Session.Mode.mode_flags.hs",
+    "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/sources/GHC.Driver.Session.Mode.PreStartup-PreLoad.hs",
+    "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/sources/GHC.Driver.Session.Mode.setMode-dominant.hs",
+    "oracle/0001/evidence/2026-08-22T180000Z-0020-p-det-optp-query-skip/sources/GHC.Main.mode-dispatch.hs",
+    "oracle/0001/evidence/2026-08-22T130000Z-0020-p-det-optp-out-stable-wire/diagnosis.md",
+    "tests/provenance/test_optp_out_stable.py",
+    "nix/optp_out_stable.py",
+    "nix/cabal-e1-storedir-wrapper.py",
+    "nix/native-ghc.nix",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "schemas/subagent-report.schema.json"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-22T190000Z-0020-p-det-optp-query-skip-review/"
+  ],
+  "deny_paths": [
+    "nix/native-ghc.nix",
+    "nix/cabal-e1-storedir-wrapper.py",
+    "nix/optp_out_stable.py",
+    "goals/",
+    "oracle/expected/",
+    "state/goal-state.json"
+  ],
+  "immutable_interfaces": [
+    "live helper SHA-256 eb0209ee9ddbcc2eed7d28fdb63bfd88f7fd285702d487fac3e62d4b1baae224 until MAY copy",
+    "Goal 0020 AC6 empty",
+    "E6/E7 forbidden",
+    "stable-ghc-9.14 @ 2c2ebfa8a18a017f023d3681efc98e6731281abd"
+  ],
+  "non_goals": [
+    "Do not patch the proposal.",
+    "Do not git commit.",
+    "Do not push.",
+    "Do not edit nix/native-ghc.nix, nix/cabal-e1-storedir-wrapper.py, nix/optp_out_stable.py, goals/, oracle/expected/, state/goal-state.json, or accepted ADRs.",
+    "Do not native-ghc, nix build, E6/E7, --rebuild, first realization, Goal 0020 completion, or Goal 0001 unblock.",
+    "No children. Network disabled."
+  ],
+  "acceptance_criteria": [
+    "explicit MAY or MUST NOT for live wiring of only this classification",
+    "report.json schema-valid additionalProperties false",
+    "Q1-Q5 labeled FACT / INFERENCE / DECISION",
+    "e6_may_proceed false",
+    "e7_may_proceed false",
+    "goal_0020_may_complete false",
+    "goal_0001_may_unblock false",
+    "Writer conclusion.json booleans not trusted",
+    "Expected commits 0"
+  ],
+  "required_tests": [
+    "tests.provenance.test_optp_out_stable LiveRecipeWiredTests (source review)",
+    "tests.provenance.test_optp_out_stable QueryModePassthroughTests (source review)",
+    "tests.provenance.test_optp_out_stable.test_live_helper_query_optp_fail_closed_gp8dpa9f (source review)"
+  ],
+  "resource_budget": {
+    "wall_seconds": 3600,
+    "no_output_seconds": 300,
+    "max_processes": 1,
+    "max_log_bytes": 1048576,
+    "max_worktree_bytes": 10485760,
+    "max_model_tokens": 400000,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "HEAD is not e80c1d53b74fe3a9d7927737f934d7578aab3326",
+    "nix-build attempted",
+    "native-ghc attempted",
+    "E6/E7 started",
+    "live recipe edited",
+    "Goal 0020 marked complete"
+  ],
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-22T190000Z-0020-p-det-optp-query-skip-review/report.json"
+}
