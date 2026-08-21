@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "kind": "decision-needed-not-a-live-recipe",
+  "not_an_oracle": true,
+  "head": "22b19ab33c043c1305a23b9089b6a91c72bcbe85",
+  "live_recipe_proposal": null,
+  "e6_may_proceed": false,
+  "e7_may_proceed": false,
+  "e6_falsified_for_every_hi_flags": true,
+  "e7_falsified_for_every_hi_flags": true,
+  "ghc_alone_deterministic": true,
+  "reason_no_proposal": "No single compile-time input is both hashed into fingerprintDynFlags and shown to differ between the two E5 trees. The recorded E5 argv differences (sandbox -ghcversion-file, sandbox -optc-ffile-prefix-map, sandbox package source) do not change mi_sr_flag_hash. The hashed inputs that do change it (-I, -optP-include, -outputdir via setStubDir) are $out-stable in nonce-normalized setup-config.",
+  "proven_hashed_inputs": [
+    "-I / includePathsGlobal (fingerprintDynFlags ifaceCppIncludes)",
+    "-optP-include path (opt_P_signature)",
+    "-optP-D (opt_P_signature)",
+    "-outputdir / -stubdir via setStubDir addGlobalInclude",
+    "-fobject-determinism (codeGenFlags)"
+  ],
+  "proven_not_hashed": [
+    "-ghcversion-file (E6)",
+    "-optl-Wl,-no_uuid (E7)",
+    "-optc-ffile-prefix-map (E3 leftover)",
+    "-i importPaths",
+    "-j",
+    "TMPDIR",
+    "-this-unit-id (ABI only)",
+    "-fwrite-if-self-recomp-flags"
+  ],
+  "e5_recorded_differing_not_hashed": [
+    "-ghcversion-file=/nix/var/nix/builds/NONCE/source/rts/include/ghcversion.h",
+    "-optc-ffile-prefix-map=/nix/var/nix/builds/NONCE=/build",
+    "package source /nix/var/nix/builds/NONCE/source/libraries/<pkg>"
+  ],
+  "dummy_orig_flags": "ece2d2f56492f156d06e4a8e108035e6",
+  "dummy_copy_flags": "0b1083573f3812c364dabd0eca24fd5f",
+  "goal_0020_may_complete": false,
+  "goal_0001_may_unblock": false
+}

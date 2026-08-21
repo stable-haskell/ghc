@@ -1,0 +1,17 @@
+--- /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/norm-orig/cabal-store_stage2_host_aarch64-apple-darwin_lib_base-4.22.0.0_Prelude.hi.txt	2026-08-21 16:57:42
++++ /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/norm-copy/cabal-store_stage2_host_aarch64-apple-darwin_lib_base-4.22.0.0_Prelude.hi.txt	2026-08-21 16:57:42
+@@ -6,12 +6,12 @@
+      got    
+ interface Prelude [self-recomp] 9140
+   ABI hash: a6a4bc16907072e3734a0dac8c24457c
+-  interface hash: 510e1d17d7e3d0b07b992fff433f0891
++  interface hash: 525f6e22f364b1679905e2e72ed42d03
+   export avails hash: 9d177f845db623a7251678da1a110d93
+   orphan-like hash: 1c8b418c2c9162ea335c7567a1a697e3
+ Self-Recomp
+   src hash: 1ebe3d21de3244c3a422072b6cda77c0
+-  flags: fingerprint: 19bdf0555343f5e0ee87ed028da911ce
++  flags: fingerprint: 84fb746e98d36e32a189e2df4d16d949
+          flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+   opt hash: 95521a0551e7aab76f457b40b96ac86a
+   hpc hash: 93b885adfe0da089cdf634904fd59f71

@@ -1,0 +1,17 @@
+--- /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/orig/cabal-store_stage2_host_aarch64-apple-darwin_lib_ghc-bignum-1.4_Dummy.hi.txt	2026-08-21 16:57:41
++++ /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/copy/cabal-store_stage2_host_aarch64-apple-darwin_lib_ghc-bignum-1.4_Dummy.hi.txt	2026-08-21 16:57:41
+@@ -6,12 +6,12 @@
+      got    
+ interface Dummy [self-recomp] 9140
+   ABI hash: 4d4d9e96409a14fcfb94bb3a3c876f7b
+-  interface hash: 83964d33ab77a0186a6cdcf7287c0deb
++  interface hash: 29f0af5aa367535bf7034570a53dafb9
+   export avails hash: 93b885adfe0da089cdf634904fd59f71
+   orphan-like hash: 8cd14c27f8c630e9d035cb723f81381d
+ Self-Recomp
+   src hash: a0ab9e4268aa5e2cdb9ebff5488d04c5
+-  flags: fingerprint: ece2d2f56492f156d06e4a8e108035e6
++  flags: fingerprint: 0b1083573f3812c364dabd0eca24fd5f
+          flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+   opt hash: 95521a0551e7aab76f457b40b96ac86a
+   hpc hash: 93b885adfe0da089cdf634904fd59f71

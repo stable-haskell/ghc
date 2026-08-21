@@ -1,0 +1,17 @@
+--- /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/orig/cabal-store_stage2_host_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_Id.hi.txt	2026-08-21 16:57:41
++++ /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/copy/cabal-store_stage2_host_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_Id.hi.txt	2026-08-21 16:57:41
+@@ -6,12 +6,12 @@
+      got    
+ interface Distribution.Backpack.Id [self-recomp] 9140
+   ABI hash: 019a73eda64617e7c8ec79fcf5df5c28
+-  interface hash: b4ef155aa3b44c8fbcc354af176fddd8
++  interface hash: b4889d20c6da8e206edeaead88d4f182
+   export avails hash: a2d01d1bbe4ab47bcf58e0b392c55ff8
+   orphan-like hash: 90e272b57868ba7f0ee148e60e212a10
+ Self-Recomp
+   src hash: 4348482dc6a0b1a58fe37446d64397c1
+-  flags: fingerprint: 891ebf7c8c16ce5b1f1c530b6b04a0d4
++  flags: fingerprint: b543c9d60a9ad57cb62069babc74fdaa
+          flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+   opt hash: 8f956f4cc63b417158715e07db9d0546
+   hpc hash: 93b885adfe0da089cdf634904fd59f71

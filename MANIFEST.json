@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 648,
+  "file_count": 756,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 4509,
-      "sha256": "c9e129980de8be4fe7c86cefb06e95e20ca240b02117a53b27377bf7f3b11b71"
+      "bytes": 4551,
+      "sha256": "c22548d3e2430d11be88d00107e26f48fcbf878de6d3b0b413ef88a790e25a64"
     },
     {
       "path": "README.md",
@@ -2755,6 +2755,541 @@
       "sha256": "7e0f26e73f89c17e731063b81870ec4985bb4dd1437960e8dc6e467ff4f52f7b"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/README.md",
+      "bytes": 1642,
+      "sha256": "0027609cca190e52ffc3cd8e09f72174eed04b7fc7a620f0c7fc4480f7a8c95d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/SHA256SUMS",
+      "bytes": 13105,
+      "sha256": "2790922c3adf82a07214ed084e995a9647ecbc3a8ab94b7c915e1a304b722699"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/collect.py",
+      "bytes": 26242,
+      "sha256": "e27c3343c1d562d415e145e0dbce82ade98f0213a6f4c6755a6c3b09221c1238"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/conclusion.json",
+      "bytes": 1755,
+      "sha256": "ccb7c11bcade45a1b18f249f9db550f7beb86210581baa38256040b6ca539f0f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/measurements.json",
+      "bytes": 7804,
+      "sha256": "0086097d8896a929c934add273d90bd8dd8c5c34b1f0c249b7de16d5697c24ae"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/baseline_1.iface.txt",
+      "bytes": 1670,
+      "sha256": "5c1acecdcbefe418b96329cddef05297d246af50432ef751bc0c9a4191a2b43b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/baseline_2.iface.txt",
+      "bytes": 1670,
+      "sha256": "5c1acecdcbefe418b96329cddef05297d246af50432ef751bc0c9a4191a2b43b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/e6_ghcversion_a.iface.txt",
+      "bytes": 1670,
+      "sha256": "5c1acecdcbefe418b96329cddef05297d246af50432ef751bc0c9a4191a2b43b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/e6_ghcversion_absent.iface.txt",
+      "bytes": 1670,
+      "sha256": "5c1acecdcbefe418b96329cddef05297d246af50432ef751bc0c9a4191a2b43b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/e6_ghcversion_b.iface.txt",
+      "bytes": 1670,
+      "sha256": "5c1acecdcbefe418b96329cddef05297d246af50432ef751bc0c9a4191a2b43b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/e6_ghcversion_rel_cwd.iface.txt",
+      "bytes": 1670,
+      "sha256": "5c1acecdcbefe418b96329cddef05297d246af50432ef751bc0c9a4191a2b43b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/e7_absent.iface.txt",
+      "bytes": 1670,
+      "sha256": "5c1acecdcbefe418b96329cddef05297d246af50432ef751bc0c9a4191a2b43b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/e7_no_uuid.iface.txt",
+      "bytes": 1670,
+      "sha256": "5c1acecdcbefe418b96329cddef05297d246af50432ef751bc0c9a4191a2b43b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/env-filtered.json",
+      "bytes": 5837,
+      "sha256": "cee9401acb45217e0ae3b85f5859e4b7372eca92948fb7da9cded72bfbe313c3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/fwrite_e6_a.iface.txt",
+      "bytes": 3744,
+      "sha256": "4d83342be8137cf92b07ae9bbb6da577effa3874e7d44600b357a448eb44f95c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/fwrite_e6_b.iface.txt",
+      "bytes": 3744,
+      "sha256": "4d83342be8137cf92b07ae9bbb6da577effa3874e7d44600b357a448eb44f95c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/fwrite_e7.iface.txt",
+      "bytes": 3744,
+      "sha256": "4d83342be8137cf92b07ae9bbb6da577effa3874e7d44600b357a448eb44f95c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/fwrite_filemap_a.iface.txt",
+      "bytes": 3744,
+      "sha256": "4d83342be8137cf92b07ae9bbb6da577effa3874e7d44600b357a448eb44f95c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/fwrite_on.iface.txt",
+      "bytes": 3744,
+      "sha256": "4d83342be8137cf92b07ae9bbb6da577effa3874e7d44600b357a448eb44f95c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/fwrite_on_include_a.iface.txt",
+      "bytes": 3981,
+      "sha256": "5323f9366acf19c69a0f606a6c77d5363696476dd53f7f872936ffb5e8ed689e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/import_a.iface.txt",
+      "bytes": 1670,
+      "sha256": "5c1acecdcbefe418b96329cddef05297d246af50432ef751bc0c9a4191a2b43b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/import_b.iface.txt",
+      "bytes": 1670,
+      "sha256": "5c1acecdcbefe418b96329cddef05297d246af50432ef751bc0c9a4191a2b43b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/include_a.iface.txt",
+      "bytes": 1670,
+      "sha256": "3071be1640afbeb6722e643e7ad2a982a47ceaece8e0def0c9c4569d9e5f1d76"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/include_a_repeat.iface.txt",
+      "bytes": 1670,
+      "sha256": "3071be1640afbeb6722e643e7ad2a982a47ceaece8e0def0c9c4569d9e5f1d76"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/include_b.iface.txt",
+      "bytes": 1670,
+      "sha256": "0b13c548525e999efee498d03507d7ceccc15bfc0dce455dc07858e1409486e6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/j1.iface.txt",
+      "bytes": 1670,
+      "sha256": "5c1acecdcbefe418b96329cddef05297d246af50432ef751bc0c9a4191a2b43b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/j8.iface.txt",
+      "bytes": 1670,
+      "sha256": "5c1acecdcbefe418b96329cddef05297d246af50432ef751bc0c9a4191a2b43b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/object_determinism_off.iface.txt",
+      "bytes": 1670,
+      "sha256": "5c1acecdcbefe418b96329cddef05297d246af50432ef751bc0c9a4191a2b43b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/object_determinism_on.iface.txt",
+      "bytes": 1670,
+      "sha256": "250341214042886fa89540d09032f385b270cb4e9ad3bb7e8e651ee5fc616f0f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/optP_D_a.iface.txt",
+      "bytes": 1670,
+      "sha256": "d663abab878287949b1ce3240fe7a5a97d640d99f78269705f098245f0414d08"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/optP_D_b.iface.txt",
+      "bytes": 1670,
+      "sha256": "876daa087e8490dd05d2208978b88d730092c6d9e755eebb9a5ef5f375f30d2d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/optP_include_a.iface.txt",
+      "bytes": 1670,
+      "sha256": "afdd251d3f786fd61ce1f238bc097607b9be60486df8bee0ff073b64aaa6e59e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/optP_include_b.iface.txt",
+      "bytes": 1670,
+      "sha256": "68f7a97c102897939b7dc6e3d9a019eb1d9134ff15a1aa94911f3fbfff6a9645"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/optc_filemap_a.iface.txt",
+      "bytes": 1670,
+      "sha256": "5c1acecdcbefe418b96329cddef05297d246af50432ef751bc0c9a4191a2b43b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/optc_filemap_b.iface.txt",
+      "bytes": 1670,
+      "sha256": "5c1acecdcbefe418b96329cddef05297d246af50432ef751bc0c9a4191a2b43b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/outputdir_a.iface.txt",
+      "bytes": 1670,
+      "sha256": "c5bbc2562e5b73a6fab9ee261a4aaa1dd917542dac66dc5d7da3315a90c22657"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/outputdir_b.iface.txt",
+      "bytes": 1670,
+      "sha256": "97cb9431e3f987d338ec83b50cf0d796ffb718758779280dbf8d0e9e2315308b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/results.json",
+      "bytes": 61118,
+      "sha256": "ada50b9c5cbe17be55b19098c9a9ee6d57911db900d67d51b0cfc40c32b8070a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/rsp_include_a.iface.txt",
+      "bytes": 1670,
+      "sha256": "3071be1640afbeb6722e643e7ad2a982a47ceaece8e0def0c9c4569d9e5f1d76"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/rsp_include_b.iface.txt",
+      "bytes": 1670,
+      "sha256": "0b13c548525e999efee498d03507d7ceccc15bfc0dce455dc07858e1409486e6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/rsp_same_as_include_a.iface.txt",
+      "bytes": 1670,
+      "sha256": "3071be1640afbeb6722e643e7ad2a982a47ceaece8e0def0c9c4569d9e5f1d76"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/this_unit_a.iface.txt",
+      "bytes": 1670,
+      "sha256": "90d4a51e3ff32cffc38ed2519aae844d197f0a044438a1d4b7491ba9db2a6d7a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/this_unit_b.iface.txt",
+      "bytes": 1670,
+      "sha256": "2b14938811bb3047af32014c960486f9f921b3ec2abba5f86c2892c5edf6c3ee"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/tmpdir_a.iface.txt",
+      "bytes": 1670,
+      "sha256": "5c1acecdcbefe418b96329cddef05297d246af50432ef751bc0c9a4191a2b43b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/tmpdir_b.iface.txt",
+      "bytes": 1670,
+      "sha256": "5c1acecdcbefe418b96329cddef05297d246af50432ef751bc0c9a4191a2b43b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/verbose-v2.txt",
+      "bytes": 2524,
+      "sha256": "9288e394acc3812a424a0f36dfadf30e8b878f769fa8207284997a736df61fa2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/proposal.md",
+      "bytes": 4874,
+      "sha256": "efa89e5a34e075ce4dcba003f25feb8a3c43a387d81d7f4c8ec428d8a1aeb9af"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/setup-config/comparison.json",
+      "bytes": 5371,
+      "sha256": "4107c7d6e59027be2fa82af5371d1262d62db1ec8b0173ca0f8ba4679771fe51"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/setup-config/stage2_build_host_aarch64-apple-darwin_Cabal-3.17.0.1_setup-config.orig.strings.txt",
+      "bytes": 101301,
+      "sha256": "ce225efcacb04cfb5831bc96f068c40d954cfce2708225e3d4b48c8f35a4727b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/setup-config/stage2_build_host_aarch64-apple-darwin_base-4.22.0.0_setup-config.orig.strings.txt",
+      "bytes": 49620,
+      "sha256": "a2890f4455e8ca4c9ffe6bdf9f48b7722cb740dcc5e742bb540d96a1961d9770"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/setup-config/stage2_build_host_aarch64-apple-darwin_ghc-bignum-1.4_setup-config.orig.strings.txt",
+      "bytes": 52231,
+      "sha256": "d3c548b7e7f89b551dd808305f19c9819a22c27de1ff813a67eef607cdb0c9c7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/setup-config/stage2_build_host_aarch64-apple-darwin_ghc-prim-0.13.1_setup-config.orig.strings.txt",
+      "bytes": 47442,
+      "sha256": "8452a4ecded8ded675064b34f143c109b46758ef67b404c19426e5418066720f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/copy/cabal-store_stage2_host_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_Id.hi.txt",
+      "bytes": 15960,
+      "sha256": "0104d74d13aa37d11272b17c0f06d269e9b4ad8cbab2979104ec749cfaf45917"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/copy/cabal-store_stage2_host_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Paths_Cabal.hi.txt",
+      "bytes": 39639,
+      "sha256": "3cca8c3b54535a9f8a1c7872765f5701cb5488967fee2a0cd5b29960e88c6f2a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/copy/cabal-store_stage2_host_aarch64-apple-darwin_lib_base-4.22.0.0_Prelude.hi.txt",
+      "bytes": 11997,
+      "sha256": "e4163fc97e38192ef9188f2dfcab7c064bcde2b9602d170a80a4c8b19655ad9e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/copy/cabal-store_stage2_host_aarch64-apple-darwin_lib_ghc-bignum-1.4_Dummy.hi.txt",
+      "bytes": 2228,
+      "sha256": "13aa0d4a4e4c70f06874b99a243c4c2e14b3895d73b1e2209abe1db7308a77c0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/copy/cabal-store_stage2_host_aarch64-apple-darwin_lib_ghc-prim-0.13.1_Dummy.hi.txt",
+      "bytes": 2220,
+      "sha256": "3323aa30362f6238922571563d12375d1b1288bb48e08560940047aa61f36304"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/diff-norm/cabal-store_stage2_host_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_Id.hi.diff",
+      "bytes": 1179,
+      "sha256": "3ccde4ded60df220facea5f166a18a76ff23e29ad85d4e6654cd11a25e4d74cc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/diff-norm/cabal-store_stage2_host_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Paths_Cabal.hi.diff",
+      "bytes": 14529,
+      "sha256": "bad5f924e97563952722c7d3129309f388912b644960bd32f3b2ad205ea19215"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/diff-norm/cabal-store_stage2_host_aarch64-apple-darwin_lib_base-4.22.0.0_Prelude.hi.diff",
+      "bytes": 1126,
+      "sha256": "5d756c88d383c8309874bb9a25b889d69c91ee2fbebc9479caa61eda9001f02c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/diff-norm/cabal-store_stage2_host_aarch64-apple-darwin_lib_ghc-bignum-1.4_Dummy.hi.diff",
+      "bytes": 1122,
+      "sha256": "28269f4684249c12f309c0a6d1caf7f9b0cdb77df09add9d2176adcbdc187a15"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/diff-norm/cabal-store_stage2_host_aarch64-apple-darwin_lib_ghc-prim-0.13.1_Dummy.hi.diff",
+      "bytes": 1124,
+      "sha256": "80e5050d79d522ef27797215a6ea3b4c6d2cd239446b64fb034c9a5a8fe4eea3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/diff-raw/cabal-store_stage2_host_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_Id.hi.diff",
+      "bytes": 1169,
+      "sha256": "fd70ada8e557a740387e90fc7bd0d277b160ef36bf60ddcd1ebf0dbd63ee96bf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/diff-raw/cabal-store_stage2_host_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Paths_Cabal.hi.diff",
+      "bytes": 14519,
+      "sha256": "2249690e9c668a94f7f626ecdd8a0cebb85f9eff00a8336eb8e6a1d51868c028"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/diff-raw/cabal-store_stage2_host_aarch64-apple-darwin_lib_base-4.22.0.0_Prelude.hi.diff",
+      "bytes": 1116,
+      "sha256": "ecec6378608f69c9e9f1ac24b45835dd421e6aef71e482d950db863fcd845ea8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/diff-raw/cabal-store_stage2_host_aarch64-apple-darwin_lib_ghc-bignum-1.4_Dummy.hi.diff",
+      "bytes": 1112,
+      "sha256": "60cf446d70b3fbf9ba954a8dd84c17df767a890ae254b511f3adf0d2683a2610"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/diff-raw/cabal-store_stage2_host_aarch64-apple-darwin_lib_ghc-prim-0.13.1_Dummy.hi.diff",
+      "bytes": 1114,
+      "sha256": "d5b42098faf35856210acbc83edbdbdf8f722b0c3f644a92955d22176cd06341"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/norm-copy/cabal-store_stage2_host_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_Id.hi.txt",
+      "bytes": 15960,
+      "sha256": "0104d74d13aa37d11272b17c0f06d269e9b4ad8cbab2979104ec749cfaf45917"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/norm-copy/cabal-store_stage2_host_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Paths_Cabal.hi.txt",
+      "bytes": 39254,
+      "sha256": "da2622e6f8179c60aec28a22d364b423c2221bdd9a05cb279175c46eb4db9274"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/norm-copy/cabal-store_stage2_host_aarch64-apple-darwin_lib_base-4.22.0.0_Prelude.hi.txt",
+      "bytes": 11997,
+      "sha256": "e4163fc97e38192ef9188f2dfcab7c064bcde2b9602d170a80a4c8b19655ad9e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/norm-copy/cabal-store_stage2_host_aarch64-apple-darwin_lib_ghc-bignum-1.4_Dummy.hi.txt",
+      "bytes": 2228,
+      "sha256": "13aa0d4a4e4c70f06874b99a243c4c2e14b3895d73b1e2209abe1db7308a77c0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/norm-copy/cabal-store_stage2_host_aarch64-apple-darwin_lib_ghc-prim-0.13.1_Dummy.hi.txt",
+      "bytes": 2220,
+      "sha256": "3323aa30362f6238922571563d12375d1b1288bb48e08560940047aa61f36304"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/norm-orig/cabal-store_stage2_host_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_Id.hi.txt",
+      "bytes": 15960,
+      "sha256": "6d1b15b30126fe60db7709302c5722e716dbf799ae37ed7b8bef5b4cb8da44d1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/norm-orig/cabal-store_stage2_host_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Paths_Cabal.hi.txt",
+      "bytes": 39254,
+      "sha256": "6300a5a2da55b48d94b4913f3d1d71afb85d36fe3dcc0d9f369ac5578cf9e21d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/norm-orig/cabal-store_stage2_host_aarch64-apple-darwin_lib_base-4.22.0.0_Prelude.hi.txt",
+      "bytes": 11997,
+      "sha256": "5c98123e76cad95342fc4adafa3d56ac088186a35b1ad7979baf177581e98d90"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/norm-orig/cabal-store_stage2_host_aarch64-apple-darwin_lib_ghc-bignum-1.4_Dummy.hi.txt",
+      "bytes": 2228,
+      "sha256": "477502ba622d43e4b66f64d3cd1a67f8d09a8250cc775fffd08f6e21d8789120"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/norm-orig/cabal-store_stage2_host_aarch64-apple-darwin_lib_ghc-prim-0.13.1_Dummy.hi.txt",
+      "bytes": 2220,
+      "sha256": "bdd5f1d463a63416f41f8f9f50f23a899bda6327d89cd492e6642a03c72bd2d2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/orig/cabal-store_stage2_host_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_Id.hi.txt",
+      "bytes": 15960,
+      "sha256": "6d1b15b30126fe60db7709302c5722e716dbf799ae37ed7b8bef5b4cb8da44d1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/orig/cabal-store_stage2_host_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Paths_Cabal.hi.txt",
+      "bytes": 39639,
+      "sha256": "fa055b66d7ad73e130296cf8f8f95d2cf37def1f918b4851567f412fda79ce24"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/orig/cabal-store_stage2_host_aarch64-apple-darwin_lib_base-4.22.0.0_Prelude.hi.txt",
+      "bytes": 11997,
+      "sha256": "5c98123e76cad95342fc4adafa3d56ac088186a35b1ad7979baf177581e98d90"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/orig/cabal-store_stage2_host_aarch64-apple-darwin_lib_ghc-bignum-1.4_Dummy.hi.txt",
+      "bytes": 2228,
+      "sha256": "477502ba622d43e4b66f64d3cd1a67f8d09a8250cc775fffd08f6e21d8789120"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/orig/cabal-store_stage2_host_aarch64-apple-darwin_lib_ghc-prim-0.13.1_Dummy.hi.txt",
+      "bytes": 2220,
+      "sha256": "bdd5f1d463a63416f41f8f9f50f23a899bda6327d89cd492e6642a03c72bd2d2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/show-iface/summary.json",
+      "bytes": 12676,
+      "sha256": "9869ec97df8351d5e96921e9471cff845ba550b942307e6308be965bafee798a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/Cabal.BuildPaths.autogen.hs",
+      "bytes": 1080,
+      "sha256": "27ae5bbea091217993203d95a207bdab6e9c610c801aec29c21e5a3f58c5cf72"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/Cabal.GHC.Internal.includePaths.hs",
+      "bytes": 8724,
+      "sha256": "8bd2a69937e79b0e891c5576873195e81a6e0d828ab8c6c66c31cd49687d9eb4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/Cabal.Program.GHC.renderGhcOptions.hs",
+      "bytes": 12801,
+      "sha256": "35d8b1b84f04b7aa9eec06e6e3444e05e00b409f75be38a24ef4a388283a2a3e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/Cabal.Program.ResponseFile.hs",
+      "bytes": 869,
+      "sha256": "8dda46904647ebbf933b0d9b6ab05cb9075bc32cdb09e5918f69479f6f8864b4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.Driver.DynFlags.Note-Implicit-include-paths.hs",
+      "bytes": 1008,
+      "sha256": "c9a099b0c897673a9a8624fdc7333ae4ecfb4d03470f6bf147f93d1c9bfde012"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.Driver.DynFlags.ghcVersionFile.hs",
+      "bytes": 319,
+      "sha256": "38790d380489eb7ebf0654e64b675dd658b7635067ef06711bff88cf2ced32a0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.Driver.Flags.codeGenFlags.hs",
+      "bytes": 929,
+      "sha256": "0a21d3842b7844035b5dd25c6db62db33e177c662a3f432eb6f7d29e21c535ad"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.Driver.IncludeSpecs.hs",
+      "bytes": 2188,
+      "sha256": "46968baa3a141685628856eedec7161d93d0d9647d6ebca87deb5829f5ac951f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.Driver.Pipeline.Execute.collectIncludeDirs.hs",
+      "bytes": 813,
+      "sha256": "952e96c2d4d9504015df8733f9c4c8fa2977100b998556690ac79d57ec50b90b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.Driver.Pipeline.addImplicitQuoteInclude.hs",
+      "bytes": 522,
+      "sha256": "f34c2acecfa6e48cbf2ee47303a98f74579524ae8671ff461c465bb442dda3d0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.Driver.Session.addIncludePath-picPOpts.hs",
+      "bytes": 7111,
+      "sha256": "3b551379bac26040a23edd126aaeb0d0d59b8328e27889a4c347e6f4cb61b5b0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.Driver.Session.addIncludePath.hs",
+      "bytes": 237,
+      "sha256": "ec4d509072040a42db47caecf579e856f20db0b560bd32356817e0b5bd5097f8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.Driver.Session.augmentByWorkingDirectory.hs",
+      "bytes": 338,
+      "sha256": "6216e0a4f546d2f2fe0c4d3cbe17f0e2af11f3fef9b689ebbdee669c38657c3a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.Driver.Session.opt_P_signature.hs",
+      "bytes": 1480,
+      "sha256": "0724c72be6e7f206700377da17d82e3c3ec91bfffbfa61605d9a82c9a6becc0a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.Driver.Session.setStubDir-setOutputDir.hs",
+      "bytes": 2518,
+      "sha256": "c06edff934004bb0e0f52bd7e5fa4057f3612e90964c775c16d34dda20f81ecb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.Iface.Flags.IfaceDynFlags.hs",
+      "bytes": 5351,
+      "sha256": "8ba187091469922ff7dfc4fff6770b8048833150ed4a7577b89a967f64dae3bf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.Iface.Recomp.Binary.computeFingerprint.hs",
+      "bytes": 1857,
+      "sha256": "29ef7b4fa980f9aec2ae563381f6e826ef453c48113475b3973407228a2e1a66"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.Iface.Recomp.Flags.fingerprintDynFlags.hs",
+      "bytes": 6096,
+      "sha256": "122855285f533656c8662ce2f6683ffa7780b64028b4cd92888cda1255206233"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.Iface.Recomp.Types.IfaceSelfRecomp.hs",
+      "bytes": 3450,
+      "sha256": "25ef89e3c5b3bfd2c1797f406ccfc033fdbb4a912fbcb25d19f966488d32426a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.Iface.Recomp.mkSelfRecomp.hs",
+      "bytes": 27617,
+      "sha256": "f818d999656bf1a969776e4f6b5508132e7e6877d7f8dff4f42e6b07dc49b032"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.SysTools.Cpp.getGhcVersionIncludeFlags.hs",
+      "bytes": 5616,
+      "sha256": "9d5b99d554f4a882bf006dedf83cdde8acc56cbcb7eba30f98e5b4de4cdf7a35"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.SysTools.Cpp.offsetIncludePaths.hs",
+      "bytes": 403,
+      "sha256": "aad7bfbd49118fcb9896f7d036ab392b565a2ba1b3787687f4a82471b72a30b9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/GHC.Utils.Binary.FingerprintWithValue.hs",
+      "bytes": 1148,
+      "sha256": "787ed33ce697fc64f5023e4b44f890e6335b0bb4a901afa5778d0f38ca5c99ac"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/sources/README.md",
+      "bytes": 303,
+      "sha256": "2f452e52c25bd732bebb1b6053a485b292a71667261b055a7291c29a05bfc7f6"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -3198,6 +3733,11 @@
       "path": "tests/provenance/test_ghc_boot_git_setup.py",
       "bytes": 6911,
       "sha256": "2ced81f411429fa2e898d9453c0838cc2f7718095df751b94290d9b72408f480"
+    },
+    {
+      "path": "tests/provenance/test_hi_flags_root_cause.py",
+      "bytes": 10801,
+      "sha256": "33b66c08c9b049c6871a7aa13c49a2e034529a7ed47e01e2a7fe36411c1b22bd"
     },
     {
       "path": "tests/provenance/test_hpc_0702_stage1_inject.py",

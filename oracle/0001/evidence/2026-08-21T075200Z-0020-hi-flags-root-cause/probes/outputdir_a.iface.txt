@@ -1,0 +1,50 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Probe [self-recomp] 9140
+  ABI hash: cb0485071c9aad4eed2f44b363a71c84
+  interface hash: 04f13b071156d39a49988fc38200e606
+  export avails hash: 14112143a4361920c173a68552c4f7df
+  orphan-like hash: c64b00b2b7b003f88277f608310d1d42
+Self-Recomp
+  src hash: a18c21b8fa9a343c3cf2472a2c2f8d11
+  flags: fingerprint: 933cb37e48da90463f8c45ed11d61cb7
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 3b47163d50aa7c7ab50dabe1ce1cd755
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import  -/  Prelude a6a4bc16907072e3734a0dac8c24457c]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  x
+defaults:
+direct module dependencies:
+boot module dependencies:
+direct package dependencies: (normal, base-4.22.0.0)
+plugin package dependencies:
+orphans: GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext
+family instance modules: GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Generics GHC.Internal.IO.Exception
+76983433b864382ee6e867e03b7111a2
+  $trModule :: GHC.Internal.Types.Module
+  []
+eaa1443ef217addc07eeaebb4f59cd95
+  x :: GHC.Internal.Types.Int
+  []
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

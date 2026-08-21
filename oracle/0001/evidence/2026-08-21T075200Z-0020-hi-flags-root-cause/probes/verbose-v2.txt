@@ -1,0 +1,47 @@
+
+Glasgow Haskell Compiler (Stable Haskell Edition), Version 9.14, stage 2 booted by GHC version 9.14
+*** Checking old interface for Probe (use -ddump-hi-diffs for more details):
+*** Parser [Probe]:
+!!! Parser [Probe]: finished in 0.19 milliseconds, allocated 0.078 megabytes
+*** Renamer/typechecker [Probe]:
+*** ConsistencyCheck [Probe]:
+!!! ConsistencyCheck [Probe]: finished in 0.01 milliseconds, allocated 0.004 megabytes
+!!! Renamer/typechecker [Probe]: finished in 69.93 milliseconds, allocated 11.073 megabytes
+*** Desugar [Probe]:
+Result size of Desugar (before optimization)
+  = {terms: 9, types: 2, coercions: 0, joins: 0/0}
+!!! Desugar [Probe]: finished in 0.20 milliseconds, allocated 0.117 megabytes
+*** Desugar (after optimization) [Probe]:
+Result size of Desugar (after optimization)
+  = {terms: 9, types: 2, coercions: 0, joins: 0/0}
+!!! Desugar (after optimization) [Probe]: finished in 0.27 milliseconds, allocated 0.134 megabytes
+*** Simplifier [Probe]:
+Result size of Simplifier iteration=1
+  = {terms: 17, types: 6, coercions: 0, joins: 0/0}
+Result size of Simplifier
+  = {terms: 17, types: 6, coercions: 0, joins: 0/0}
+!!! Simplifier [Probe]: finished in 0.24 milliseconds, allocated 0.167 megabytes
+*** CoreTidy [Probe]:
+!!! CoreTidy [Probe]: finished in 0.04 milliseconds, allocated 0.026 megabytes
+Result size of Tidy Core
+  = {terms: 17, types: 6, coercions: 0, joins: 0/0}
+Created temporary directory: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc8154_tmp_0
+*** LatePlugins [Probe]:
+!!! LatePlugins [Probe]: finished in 0.00 milliseconds, allocated 0.001 megabytes
+*** CorePrep [Probe]:
+Result size of CorePrep
+  = {terms: 17, types: 6, coercions: 0, joins: 0/0}
+!!! CorePrep [Probe]: finished in 0.07 milliseconds, allocated 0.059 megabytes
+*** CoreToStg [Probe]:
+*** Stg2Stg:
+!!! CoreToStg [Probe]: finished in 0.06 milliseconds, allocated 0.035 megabytes
+*** CodeGen [Probe]:
+!!! CodeGen [Probe]: finished in 0.57 milliseconds, allocated 0.368 megabytes
+*** WriteIface [/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/hi-flags-probes-9st58v97/verbose/Probe.hi]:
+!!! WriteIface [/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/hi-flags-probes-9st58v97/verbose/Probe.hi]: finished in 0.38 milliseconds, allocated 1.061 megabytes
+*** systool:as:
+*** Assembler:
+!!! systool:as: finished in 0.84 milliseconds, allocated 0.104 megabytes
+*** Deleting temp files:
+Warning: deleting non-existent /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/ghc8154_tmp_0/ghc_tmp_2.c
+*** Deleting temp dirs:
