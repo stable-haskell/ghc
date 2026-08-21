@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-OUT-STABLE proposed transform. Not wired into the live wrap.
 
+Revision 6 (jrm84gk0): add --abi-hash to the pure-query skip allowlist
+after 2c2ebfa8 DoAbiHash source+probe proof. Set ARGV_SHAPE_ON_ERROR
+False for the eventual AC6 helper. Mixed leftover still fail-closed.
+
 Revision 5 (a1k70jpn): Revision 4 query-skip plus a fail-closed redacted
-argv-shape diagnostic on OptPOutStableError. Do not broaden the skip
-allowlist. Disable ARGV_SHAPE_ON_ERROR before any AC6 run.
+argv-shape diagnostic on OptPOutStableError.
 
 Revision 4 (gp8dpa9f): Revision 3 shadows plus a narrow query-mode skip.
 Keep the stable relative -include string, copy the verified shadow under
@@ -12,10 +15,11 @@ every primary source directory (plus cwd). No -I. / -iquote . .
 
 For an explicit allowlist of GHC 2c2ebfa8 modes that exit before any
 compile or preprocess (--numeric-version PreStartup ShowNumVersion;
---print-libdir PreLoad PrintWithDynFlags LibDir), forward the original
-user argv including -optP and @rsp byte-for-byte and create no shadows.
-Mixed query+compile, --info, -E/-M, other --print-*, unknown modes, or
-any source-like leftover still take the normal transform or fail closed.
+--print-libdir PreLoad PrintWithDynFlags LibDir; --abi-hash PostLoad
+DoAbiHash with empty leftover), forward the original user argv
+including -optP and @rsp byte-for-byte and create no shadows. Mixed
+query+compile, --info, -E/-M, other --print-*, unknown modes, or any
+source-like leftover still take the normal transform or fail closed.
 
 GHC 2c2ebfa8 response-file semantics (GHC.Internal.ResponseFile unescape/
 escape, GHC.Driver.CmdLine recursive @ expansion). Source identification
@@ -224,12 +228,16 @@ MODE_NOARG_FLAGS = frozenset(
 # Explicit skip allowlist. CLI tokens as Cabal/GHC pass them.
 # FACT 2c2ebfa8 Main.hs: ShowNumVersion prints cProjectVersion with no
 # session. printSetting "LibDir" prints compilerInfo after runGhc and
-# does not call main'. Do not add --info, -E, -M, --version, --help,
-# or other --print-* without a new source-backed review.
+# does not call main'. DoAbiHash enters main' but only fingerprints
+# hiVersion plus existing .hi mi_mod_hash; empty leftover hashes
+# hiVersion only and never preprocesses or emits .hi/.o (proved).
+# Do not add --info, -E, -M, --version, --help, or other --print-*
+# without a new source-backed review.
 QUERY_PASSTHROUGH_TOKENS = frozenset(
     {
         "--numeric-version",
         "--print-libdir",
+        "--abi-hash",
     }
 )
 
@@ -258,7 +266,10 @@ PRINT_SETTING_KEYS = (
     "C compiler link flags",
 )
 
-# Mode.hs mode_flags CLI tokens that are not the skip allowlist.
+# Mode.hs mode_flags CLI tokens. --abi-hash is also in QUERY;
+# is_pure_query_passthrough checks QUERY first, so empty leftover
+# --abi-hash still skips. Mixed --abi-hash plus another mode flag
+# still hits this set and does not skip.
 OTHER_MODE_TOKENS = frozenset(
     {
         "-?",
@@ -291,7 +302,7 @@ OTHER_MODE_TOKENS = frozenset(
 
 # Fail-closed stderr diagnostic. Never log raw argv or env.
 # Set False before any AC6 run.
-ARGV_SHAPE_ON_ERROR = True
+ARGV_SHAPE_ON_ERROR = False
 MAX_SHAPE_BYTES = 768
 MAX_SHAPE_TOKENS = 40
 SHAPE_PREFIX = "OptPArgvShape v1"
@@ -1052,10 +1063,11 @@ def is_pure_query_passthrough(expanded: list[str]) -> bool:
     """True iff argv is only allowlisted pre-compile queries plus flags.
 
     FACT (2c2ebfa8 Main.hs): ShowNumVersion and PrintWithDynFlags LibDir
-    exit before main'/parseTargetFiles. Leftover sources are ignored by
-    GHC but still block skip (operator: source-like leftover must take
-    the normal transform or fail closed). --info, -E, -M, other
-    --print-*, mixed modes: not skip.
+    exit before main'. DoAbiHash enters main' but with empty leftovers
+    hashes hiVersion only; it does not preprocess, compile, or emit
+    .hi/.o, and does not open -optP files (proved). Leftover sources
+    still block skip. --info, -E, -M, other --print-*, mixed modes:
+    not skip.
     """
     seen_query = False
     i = 0

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""P-DET-OPTP-OUT-STABLE argv/@rsp tests. Argv-shape diagnostic wired
-(review b2f932d MAY). Proposed P-DET-OPTP-ABI-HASH is not wired.
+"""P-DET-OPTP-OUT-STABLE argv/@rsp tests. P-DET-OPTP-ABI-HASH wired
+(review 170b702 MAY). ARGV_SHAPE_ON_ERROR is False.
 """
 from __future__ import annotations
 
@@ -96,9 +96,10 @@ class LiveRecipeWiredTests(unittest.TestCase):
     def test_live_wrap_execs_helper_no_fwrite(self) -> None:
         self.assertNotEqual(_sha256(NIX), PRE_PDET_NIX_SHA)
         self.assertNotEqual(_sha256(WRAPPER), DX1_WRAP_SHA)
-        self.assertEqual(_sha256(HELPER), SHAPE_HELPER_SHA)
-        self.assertEqual(_sha256(HELPER), _sha256(SHAPE_PROPOSED))
-        self.assertNotEqual(_sha256(HELPER), _sha256(PROPOSED))
+        self.assertEqual(_sha256(HELPER), ABI_HELPER_SHA)
+        self.assertEqual(_sha256(HELPER), _sha256(PROPOSED))
+        self.assertNotEqual(_sha256(HELPER), SHAPE_HELPER_SHA)
+        self.assertEqual(_sha256(SHAPE_PROPOSED), SHAPE_HELPER_SHA)
         self.assertEqual(_sha256(PROPOSED), ABI_HELPER_SHA)
         self.assertNotEqual(_sha256(HELPER), QUERY_HELPER_SHA)
         self.assertEqual(_sha256(QUERY_PROPOSED), QUERY_HELPER_SHA)
@@ -106,10 +107,10 @@ class LiveRecipeWiredTests(unittest.TestCase):
         self.assertEqual(_sha256(WIRED_PROPOSED), WIRED_HELPER_SHA)
         live = HELPER.read_text(encoding="utf-8")
         prop = PROPOSED.read_text(encoding="utf-8")
-        self.assertIn("ARGV_SHAPE_ON_ERROR = True", live)
+        self.assertIn("ARGV_SHAPE_ON_ERROR = False", live)
         self.assertIn("ARGV_SHAPE_ON_ERROR = False", prop)
         self.assertIn('"--abi-hash"', prop)
-        self.assertNotIn('"--abi-hash"', live.split("QUERY_PASSTHROUGH_TOKENS")[1].split(")")[0])
+        self.assertIn('"--abi-hash"', live.split("QUERY_PASSTHROUGH_TOKENS")[1].split(")")[0])
         nix = NIX.read_text(encoding="utf-8")
         wrap = WRAPPER.read_text(encoding="utf-8")
         self.assertIn("Do not add E6-E7", nix)
@@ -188,6 +189,17 @@ class LiveRecipeWiredTests(unittest.TestCase):
         self.assertIn("P-DET-OPTP-ARGV-SHAPE: supervise refused", sfirst)
         self.assertNotIn("--rebuild", sfirst)
         self.assertFalse((swire / "AUTHORIZED").exists())
+        awire = ROOT / (
+            "oracle/0001/evidence/2026-08-22T260000Z-0020-p-det-optp-abi-hash-wire"
+        )
+        afirst = (awire / "supervise_nix_build.py").read_text(encoding="utf-8")
+        arebuild = (awire / "supervise_nix_rebuild.py").read_text(encoding="utf-8")
+        self.assertIn("if not GATE.is_file()", afirst)
+        self.assertIn("14400", afirst)
+        self.assertIn("--rebuild", arebuild)
+        self.assertIn("P-DET-OPTP-ABI-HASH: supervise refused", afirst)
+        self.assertNotIn("--rebuild", afirst)
+        self.assertFalse((awire / "AUTHORIZED").exists())
 
 
 class GhcResponseFileTests(unittest.TestCase):
@@ -1670,7 +1682,8 @@ class AbiHashPassthroughTests(unittest.TestCase):
             td.cleanup()
 
     def test_live_helper_still_fail_closes_abi_hash_optp(self) -> None:
-        m = load_wired()
+        """jrm84gk0 helper (shape, pre-MAY copy) still fail-closes."""
+        m = load_shape()
         td = tempfile.TemporaryDirectory()
         try:
             root = Path(td.name)
@@ -1693,6 +1706,31 @@ class AbiHashPassthroughTests(unittest.TestCase):
                     str(out),
                     str(cwd),
                 )
+            self.assertFalse((cwd / SHADOW).exists())
+        finally:
+            td.cleanup()
+
+    def test_wired_live_helper_passthroughs_abi_hash(self) -> None:
+        m = load_wired()
+        td = tempfile.TemporaryDirectory()
+        try:
+            root = Path(td.name)
+            out = root / "out"
+            cwd = root / "cwd"
+            out.mkdir()
+            cwd.mkdir()
+            macros = (
+                out
+                / "stage2/build/host/aarch64-apple-darwin/ghc-bignum-1.4/build/autogen"
+                / "cabal_macros.h"
+            )
+            macros.parent.mkdir(parents=True)
+            macros.write_text("#define VERSION_ghc_bignum \"1.4\"\n", encoding="utf-8")
+            self.assertFalse(m.ARGV_SHAPE_ON_ERROR)
+            self.assertIn("--abi-hash", m.QUERY_PASSTHROUGH_TOKENS)
+            argv = ["-optP-include", "-optP" + str(macros), "--abi-hash"]
+            new = m.transform_user_argv(argv, str(out), str(cwd))
+            self.assertEqual(new, argv)
             self.assertFalse((cwd / SHADOW).exists())
         finally:
             td.cleanup()
