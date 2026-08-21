@@ -1105,6 +1105,10 @@ dd5bc114548af89792f16b50e34f0694ca1649cca68be93e09cb85aa881e245d  oracle/0001/ev
 2a01d49e8346d9a7e63cd12675c74c9d80fed86efd6c478e5eb1941567451e4e  oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/sources/Cabal.Program.GHC.optP-include.hs
 d502b8ddb8023699a66a6a0fcabcd9da74672cc0f4af5b1019f68fdb17dcfd3d  oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/sources/GHC.Driver.Session.addOptP.hs
 33d26a244c318314e4f22e70ed8d651b849990ee13d98d0a6783da4b961b3fbe  oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/sources/GHC.Internal.Fingerprint.fingerprintString.hs
+f200df566668bdd8b13ceb85cc2752ebe719fe6ec3dc14c4271767fa596eb637  oracle/0001/evidence/2026-08-21T161500Z-0020-dx3-optp-strings-review/README.md
+108d7e83da99de9de89c5e269ade7f38cd19c63c6964648bbc45fefc6680838a  oracle/0001/evidence/2026-08-21T161500Z-0020-dx3-optp-strings-review/SHA256SUMS
+78acdcc66762af2db2a760ac8478f47ef765c7f11dfe4e147a8662428ba81db6  oracle/0001/evidence/2026-08-21T161500Z-0020-dx3-optp-strings-review/report.json
+1f6481d4be535acf73fd5959394766053a19fc1d5313116ea878c33fbfd9fbda  oracle/0001/evidence/2026-08-21T161500Z-0020-dx3-optp-strings-review/task.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs

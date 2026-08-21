@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1213,
+  "file_count": 1217,
   "files": [
     {
       "path": ".envrc",
@@ -5538,6 +5538,26 @@
       "path": "oracle/0001/evidence/2026-08-21T160000Z-0020-dx3-optp-strings/sources/GHC.Internal.Fingerprint.fingerprintString.hs",
       "bytes": 1159,
       "sha256": "33d26a244c318314e4f22e70ed8d651b849990ee13d98d0a6783da4b961b3fbe"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T161500Z-0020-dx3-optp-strings-review/README.md",
+      "bytes": 5802,
+      "sha256": "f200df566668bdd8b13ceb85cc2752ebe719fe6ec3dc14c4271767fa596eb637"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T161500Z-0020-dx3-optp-strings-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "108d7e83da99de9de89c5e269ade7f38cd19c63c6964648bbc45fefc6680838a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T161500Z-0020-dx3-optp-strings-review/report.json",
+      "bytes": 31619,
+      "sha256": "78acdcc66762af2db2a760ac8478f47ef765c7f11dfe4e147a8662428ba81db6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T161500Z-0020-dx3-optp-strings-review/task.json",
+      "bytes": 3136,
+      "sha256": "1f6481d4be535acf73fd5959394766053a19fc1d5313116ea878c33fbfd9fbda"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
