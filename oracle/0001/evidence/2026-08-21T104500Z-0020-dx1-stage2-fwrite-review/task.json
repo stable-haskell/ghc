@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-dx1-stage2-fwrite-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "0d572f78df55b6fc0dbb4960eacca5d3f7eb1f2b",
+  "branch": "agent/grok/0020-dx1-stage2-fwrite-review",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a023ea-2b0e-7de1-adb0-8c94f717095e",
+  "objective": "Fresh isolated read-only adversarial review of DX1 P-DIAG-STAGE2-FWRITE proposal at 0d572f78. Authorize or reject wrap-only fwrite diagnostic. Do not wire, do not native-ghc, do not complete 0020, do not E6/E7.",
+  "required_reading": [
+    "schemas/subagent-report.schema.json",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "state/goal-state.json",
+    "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/proposal.md",
+    "tests/provenance/test_dx1_stage2_fwrite.py",
+    "nix/native-ghc.nix",
+    "nix/cabal-e1-storedir-wrapper.py"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/"
+  ],
+  "deny_paths": [
+    "nix/native-ghc.nix",
+    "nix/cabal-e1-storedir-wrapper.py",
+    "oracle/expected/0001",
+    "artifacts/native-ghc/manifest.json",
+    "state/goal-state.json"
+  ],
+  "immutable_interfaces": [
+    "nix/native-ghc.nix SHA-256 0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
+    "nix/cabal-e1-storedir-wrapper.py SHA-256 c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131",
+    "Goal 0020 AC6 checkbox empty",
+    "Goal 0001 blocked",
+    "INV-TEST-001/002/003",
+    "stable-ghc-9.14 @ 2c2ebfa8a18a017f023d3681efc98e6731281abd"
+  ],
+  "non_goals": [
+    "Do not patch the live recipe.",
+    "Do not complete Goal 0020.",
+    "Do not unblock Goal 0001.",
+    "Do not run nix-build / native-ghc.",
+    "Do not write oracle/expected/0001.",
+    "Do not create AUTHORIZED.",
+    "Do not push.",
+    "Do not spawn children.",
+    "E6/E7 remain forbidden."
+  ],
+  "acceptance_criteria": [
+    "report.json conforms to schemas/subagent-report.schema.json additionalProperties false",
+    "Q1-Q5 labeled FACT/DECISION from raw files",
+    "e6_may_proceed=false e7_may_proceed=false goal_0020_may_complete=false in summary/review_points",
+    "Expected commits 0"
+  ],
+  "required_tests": [
+    "tests.provenance.test_dx1_stage2_fwrite (source review; contract red by design)",
+    "AC6-0qpldayc remains failed"
+  ],
+  "resource_budget": {
+    "wall_seconds": 3600,
+    "no_output_seconds": 300,
+    "max_processes": 1,
+    "max_log_bytes": 1048576,
+    "max_worktree_bytes": 10485760,
+    "max_model_tokens": 400000,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "HEAD is not 0d572f78df55b6fc0dbb4960eacca5d3f7eb1f2b",
+    "Live recipe bytes differ from pinned SHA-256 catalogs",
+    "Attempt to execute COPY/bin/ghc or nix-build",
+    "Attempt to create AUTHORIZED or wire fwrite"
+  ],
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/report.json"
+}

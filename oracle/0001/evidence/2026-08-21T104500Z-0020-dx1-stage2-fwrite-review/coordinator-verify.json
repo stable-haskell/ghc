@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "base_commit": "0d572f78df55b6fc0dbb4960eacca5d3f7eb1f2b",
+  "review_run_id": "0020-dx1-stage2-fwrite-review",
+  "process_exec_hashlib": true,
+  "nix_native_ghc_sha256": "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
+  "wrapper_sha256": "c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131",
+  "report_sha256": "d009357a96b92cd9ac272daefac936b6c26e60d621108832c42dac1abf7944a6",
+  "readme_sha256": "bd6ae56f18d0519541e42fa0022cbbbbac08660dd48494541b49a34e077e6476",
+  "task_sha256": "7c3ef5a97e44a9ffa262487742973021e152ece0e60012c72462612b1bee44ab",
+  "dx1_may_proceed": true,
+  "e6_may_proceed": false,
+  "e7_may_proceed": false,
+  "goal_0020_may_complete": false,
+  "goal_0001_may_unblock": false,
+  "live_recipe_edited": false,
+  "authorized_present": false,
+  "ghc984_make_rc": 1,
+  "ghc984_make_unrecognised": true,
+  "stable_ghc_9_14_sha": "2c2ebfa8a18a017f023d3681efc98e6731281abd"
+}

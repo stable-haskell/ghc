@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1029,
+  "file_count": 1036,
   "files": [
     {
       "path": ".envrc",
@@ -4628,6 +4628,41 @@
       "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/supervise_nix_rebuild.py",
       "bytes": 4666,
       "sha256": "8e56766a7cce01a4248540fb3288405010f0d8ac4ed1ae2e1c52747ca9aefb25"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/README.md",
+      "bytes": 6022,
+      "sha256": "bd6ae56f18d0519541e42fa0022cbbbbac08660dd48494541b49a34e077e6476"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/SHA256SUMS",
+      "bytes": 492,
+      "sha256": "897991b9e7186dc346fd176207e922c94c30546b14ebf8923525a9f54c22a26a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/coordinator-verify.json",
+      "bytes": 1008,
+      "sha256": "70ba79385315cd7580f4aed9efaddff836ddf0ec925af42a59ee92ccf64252ef"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/ghc984-make.json",
+      "bytes": 591,
+      "sha256": "167f07041a4fd7d8962efc28c4bade01c7364a6f13205863d546d6675cc9b4b9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/ghc984-make.stderr.txt",
+      "bytes": 115,
+      "sha256": "a608f99d42e0457c5359f052e45ae6747ed70490346d4f6a3f03d56c78839d6b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/report.json",
+      "bytes": 26192,
+      "sha256": "d009357a96b92cd9ac272daefac936b6c26e60d621108832c42dac1abf7944a6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/task.json",
+      "bytes": 3041,
+      "sha256": "7c3ef5a97e44a9ffa262487742973021e152ece0e60012c72462612b1bee44ab"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

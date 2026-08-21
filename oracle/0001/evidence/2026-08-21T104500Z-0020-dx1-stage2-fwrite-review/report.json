@@ -1,0 +1,297 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-dx1-stage2-fwrite-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "0d572f78df55b6fc0dbb4960eacca5d3f7eb1f2b",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "VERDICT: DX1 P-DIAG-STAGE2-FWRITE MAY proceed after this review (bounded diagnostic only). dx1_may_proceed=true. e6_may_proceed=false. e7_may_proceed=false. goal_0020_may_complete=false. goal_0001_may_unblock=false. No critical/high finding opposes wrap-only -fwrite-if-self-recomp-flags after -fobject-determinism in wrapper_script only (never CLI --ghc-options). Compile-mode reject proven: probes/ghc984-compile.json rc 1 argv includes -c; raw stderr ghc-9.8.4 unrecognised flag. --version rc 0 is not treated as sufficient. Live recipe still E5 SHA-256 catalog 0d162fa1 / wrapper c56eb455; nix/ has no fwrite, no ghcversion-file, no no_uuid, no codesign; THREADS=1; enableParallelBuilding=false; Do not add E6-E7. DX1 is a new drv (wrap NAR change), not a re-check of 0qpldayc, not an AC6 fix. Goal 0020 AC6 checkbox empty. Goal 0001 blocked. oracle/expected/0001 absent. Pin 2c2ebfa8. AUTHORIZED absent. Supervise refuses without AUTHORIZED. make check does not include native-ghc-recipe. Contract test red by design. MUST NOT complete 0020, unblock 0001, start E6/E7, write expected/0001, or push.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation HEAD 0d572f78df55b6fc0dbb4960eacca5d3f7eb1f2b matches required base_commit. .git/HEAD is ref: refs/heads/master. .git/refs/heads/master is 0d572f78df55b6fc0dbb4960eacca5d3f7eb1f2b. .git/logs/HEAD last line: 9b26e3654d779ecb8552a394361cbbf6b915333f -> 0d572f78df55b6fc0dbb4960eacca5d3f7eb1f2b 'Record DX1 P-DIAG-STAGE2-FWRITE diagnostic proposal (not executed).' .git/COMMIT_EDITMSG subject matches; body says wrap-only fwrite, 9.8.4 compile rejects, live recipe remains E5, failing-first contract red until isolated review, not an AC6 fix, not E6/E7, no native-ghc build. .git/config user.name Moritz Angermann / user.email moritz@zw3rk.com. .git/grok-worktree-source is /Users/angerman/Projects/zw3rk/jvm-ghc. No Co-authored-by.",
+      "evidence": [
+        ".git/HEAD",
+        ".git/refs/heads/master",
+        ".git/logs/HEAD",
+        ".git/COMMIT_EDITMSG",
+        ".git/config",
+        ".git/grok-worktree-source"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "state/goal-state.json active_goal 0020; Goal 0001 status blocked depends_on [0000, 0020] completion_commit null; Goal 0020 status active completion_commit null. leases.json leases []. Goal 0001 file Status: blocked. Goal 0020 AC6 checkbox remains empty: '- [ ] A second clean build (or Nix substitution from the same'. oracle/expected/ lists only smoke.json; oracle/expected/0001 absent.",
+      "evidence": [
+        "state/goal-state.json",
+        "state/leases.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "goals/0001-architecture-falsification-spikes.md",
+        "oracle/expected/smoke.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT answer=yes for wrap-only mapping. Independently read live wrapper_script: exec \"{real_ghc}\" {OBJDET} \"$@\" with OBJDET=-fobject-determinism and no fwrite. Proposed wrapper_script adds FWRITE=-fwrite-if-self-recomp-flags after OBJDET on that exec line only. proposed_live_wiring.diff is that one-line change; it does not contain --ghc-options. apply_host_farm never injects --ghc-options fwrite. plan_host_farm strips only OBJDET from CLI. is_stage1_ghc14_given returns False if ghc-9.8.4 in path or path is wrap dir. materialize_host_farm runs only after is_stage1_ghc14_given. --with-build-compiler is never rewritten to wrap. Compile-mode reject: probes/ghc984-compile.json argv is ghc -c Dummy.hs -outputdir <tmpdir> -fwrite-if-self-recomp-flags, rc 1, stderr ghc-9.8.4: unrecognised flag: -fwrite-if-self-recomp-flags. Raw probes/ghc984-compile.stderr.txt and ghc984-fwrite.stderr.txt match that text and share SHA256SUMS digest a608f99d42e0457c5359f052e45ae6747ed70490346d4f6a3f03d56c78839d6b. ghc914-fwrite.options.txt contains -fwrite-if-self-recomp-flags. --version rc 0 is a measurements.json claim and is not used as compile-mode proof.",
+      "evidence": [
+        "nix/cabal-e1-storedir-wrapper.py",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/proposed_wrapper_script.py",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/proposed_live_wiring.diff",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/probes/ghc984-compile.json",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/probes/ghc984-compile.stderr.txt",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/ghc984-fwrite.stderr.txt",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/ghc914-fwrite.options.txt",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/proposal.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 FACT: live nix/native-ghc.nix still has P-DET-THREADS E5 THREADS=1, enableParallelBuilding = false, and Do not add E6-E7. Wrapper docstring Do not add E5-E7 knobs. Full-file read of both recipe files: no fwrite-if-self-recomp-flags, no ghcversion-file, no no_uuid, no codesign. Grep of nix/ for those strings is empty. Catalog SHA-256 from root SHA256SUMS and MANIFEST.json: nix/native-ghc.nix 0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67 (5636 bytes); wrapper c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131 (12979 bytes). Wrapper content change is a derivation input via python3 ${./cabal-e1-storedir-wrapper.py}, so DX1 wiring produces a new drv. Proposal and hypothesis.json label diagnosis_not_ac6_fix / not E6 / not E7 / executed false. AC6 of 0qpldayc remains failed (goal checkbox empty; prior 062200Z / e5 reviews). Goal 0001 blocked. oracle/expected/0001 absent.",
+      "evidence": [
+        "nix/native-ghc.nix",
+        "nix/cabal-e1-storedir-wrapper.py",
+        "SHA256SUMS",
+        "MANIFEST.json",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/proposal.md",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/hypothesis.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "oracle/0001/evidence/2026-08-21T071000Z-0020-e5-threads-ac6-review/README.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT: tests/provenance/test_dx1_stage2_fwrite.py test_live_recipe_unchanged_e5_no_fwrite pins LIVE_NIX_SHA 0d162fa1 and LIVE_WRAP_SHA c56eb455 and asserts fwrite absent from live nix and wrap, AUTHORIZED absent, dx1_executed false. test_contract_live_wrapper_script_prepends_fwrite asserts FWRITE in live wrapper_script after OBJDET; live script does not contain FWRITE, so that test is red by design. Makefile check target is validate source-verify foundation-tests only. native-ghc-recipe lists tests.provenance.test_dx1_stage2_fwrite. flake.lock nodes.ghc-src.locked.rev 2c2ebfa8a18a017f023d3681efc98e6731281abd owner stable-haskell repo ghc narHash sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=. sources/manifest.json same rev. supervise_nix_build.py and supervise_nix_rebuild.py return 2 when GATE AUTHORIZED is not a file. Proposal directory listing has no AUTHORIZED file.",
+      "evidence": [
+        "tests/provenance/test_dx1_stage2_fwrite.py",
+        "Makefile",
+        "flake.lock",
+        "sources/manifest.json",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/supervise_nix_build.py",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/supervise_nix_rebuild.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Pinned ghc-src store tree /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source independently read (source read, not a GHC execution and not nix build). compiler/GHC/Driver/Flags.hs codeGenFlags includes Opt_ObjectDeterminism and does not include Opt_WriteSelfRecompFlags. optimisationFlags list does not include Opt_WriteSelfRecompFlags. compiler/GHC/Iface/Recomp.hs mkSelfRecomp stores FingerprintWithValue flag_hash (Just flags) only if gopt Opt_WriteSelfRecompFlags. compiler/GHC/Iface/Flags.hs IfaceDynFlags constructor order matches the proposal member list; missingExtraFlagInfo is flags: no detailed info, recompile with -fwrite-if-self-recomp-flags. Session.hs flagSpec write-if-self-recomp-flags Opt_WriteSelfRecompFlags.",
+      "evidence": [
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/compiler/GHC/Driver/Flags.hs",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/compiler/GHC/Iface/Recomp.hs",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/compiler/GHC/Iface/Flags.hs",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/compiler/GHC/Driver/Session.hs",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/sources/GHC.Driver.Flags.codeGenFlags.hs",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/sources/GHC.Iface.Recomp.mkSelfRecomp.hs"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Prior isolated reviews independently required this isolation: stage1 identity does not explain E5 flags (101200Z codesign-repair review); copy Dummy.hi IfaceDynFlags equal fingerprint0 under equal argv; E6/E7 cannot change mi_sr_flag_hash (075200Z / 080400Z); E5 AC6 of 0qpldayc failed (071000Z / 072400Z). DX1 targets the remaining hashed IfaceDynFlags input in situ on stage2 host 9.14 wraps.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T101200Z-0020-stage1-codesign-repair-review/README.md",
+        "oracle/0001/evidence/2026-08-21T080400Z-0020-hi-flags-root-cause-review/README.md",
+        "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/proposal.md",
+        "oracle/0001/evidence/2026-08-21T071000Z-0020-e5-threads-ac6-review/README.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Cabal Dummy probe argv from 082200Z uses --make, not -c, as exec_argv[1]. DX1 committed compile probe is -c only. measurements.json note claims compile -c/--make/-e rc 1 without a dedicated --make probe file.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T082200Z-0020-cabal-dummy-rsp-argv/probes/A-stable-src-a/0012-argv.json",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/probes/ghc984-compile.json",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/measurements.json"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "GHC unrecognised-flag rejection shares the DynFlags parser for -c and --make; --version is the known short-circuit (writer measurements ghc984_fwrite_version_rc 0). Wrap-only mapping still never places fwrite on 9.8.4 even if the --make backstop were weaker. This inference does not oppose Q4 MAY.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/measurements.json",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/proposal.md"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Stage2 host Dummy/ghc-prim/Id/Paths_Cabal .hi files previously dumped with no detailed info were compiled by host GHC 9.14 (E4 wrap), so wrap-only fwrite reaches those files. Stage1 packages compiled by bootstrap 9.8.4 will not store IfaceDynFlags. That is a diagnostic limit, not a mapping leak.",
+      "evidence": [
+        "nix/cabal-e1-storedir-wrapper.py",
+        "oracle/0001/evidence/2026-08-21T085000Z-0020-hi-semantic-diff/README.md",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/proposal.md"
+      ]
+    },
+    {
+      "kind": "decision-needed",
+      "text": "Q4 DECISION: dx1_may_proceed=true. Governor MAY wire wrapper_script only, write AUTHORIZED in the 102500Z proposal directory, and run two serialized supervised realizations of the new drv (nix build then nix build --rebuild) under wall 14400s / no-output 1200s / one heavy job / --offline. Companion: invert SHA-pin / no-fwrite snapshot tests in the wiring commit or accept native-ghc-recipe remaining red. make check stays green either way.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/proposal.md",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/supervise_nix_build.py",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/supervise_nix_rebuild.py",
+        "tests/provenance/test_e5_threads.py",
+        "Makefile"
+      ]
+    },
+    {
+      "kind": "decision-needed",
+      "text": "Q5 DECISION: MUST NOT complete Goal 0020. MUST NOT unblock Goal 0001. MUST NOT start E6/E7. MUST NOT write oracle/expected/0001. MUST NOT push. Matching DX1 realizations would be AC6 of the new drv only after a separate provenance package and review; they would still not close 0qpldayc. e6_may_proceed=false e7_may_proceed=false goal_0020_may_complete=false goal_0001_may_unblock=false.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "state/goal-state.json",
+        "oracle/0001/evidence/2026-08-21T071000Z-0020-e5-threads-ac6-review/README.md"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "VERDICT: DX1 P-DIAG-STAGE2-FWRITE MAY proceed after this review. dx1_may_proceed=true. e6_may_proceed=false. e7_may_proceed=false. goal_0020_may_complete=false. goal_0001_may_unblock=false. No critical/high finding opposes the wrap-only mapping.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/README.md"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "Wrap-only -fwrite-if-self-recomp-flags after -fobject-determinism in wrapper_script cannot reach build GHC 9.8.4; a CLI leak fails closed with unrecognised flag on compile.",
+      "falsifier": "Live apply_host_farm or plan_host_farm injects fwrite onto --with-build-compiler 9.8.4, or 9.8.4 -c/--make accepts the flag (rc 0) while compiling Haskell.",
+      "outcome": "supported this review for the mapping and for -c rc 1; --make dedicated probe absent; in-situ Nix leak remains a run-time fail-closed observation"
+    },
+    {
+      "statement": "Opt_WriteSelfRecompFlags is not in codeGenFlags or optimisationFlags, so enabling fwrite stores IfaceDynFlags without changing mi_sr_flag_hash / mi_sr_opt_hash relative to an otherwise identical compile.",
+      "falsifier": "Pinned Flags.hs lists Opt_WriteSelfRecompFlags in codeGenFlags or optimisationFlags, or a shared-argv 9.14 probe shows flags hash change when only fwrite is added.",
+      "outcome": "supported this review from pinned ghc-src Flags.hs and prior E5 fwrite probe table (flags hash unchanged)"
+    },
+    {
+      "statement": "Two realizations of the new DX1 drv will store IfaceDynFlags in stage2 host .hi files; the first differing member names the remaining hashed input.",
+      "falsifier": "Dummy still prints no detailed info; all members equal while claiming a named member; 9.8.4 unrecognised flag in the Nix log; outputs normalized; E6/E7 started.",
+      "outcome": "open; requires authorized realizations after this MAY"
+    }
+  ],
+  "files_changed": [
+    "oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/README.md",
+    "oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/report.json"
+  ],
+  "commands": [],
+  "tests": [
+    {
+      "id": "tests.provenance.test_dx1_stage2_fwrite.test_proposal_is_diagnosis_not_ac6_or_e6_e7",
+      "status": "passed",
+      "evidence": "Source review of proposal.md / hypothesis.json: DX1 name, not AC6 fix, not E6, wrapper_script, never CLI fwrite, 14400, --rebuild, ifaceCppOptions, AUTHORIZED, E7 forbidden, executed false, authorized false."
+    },
+    {
+      "id": "tests.provenance.test_dx1_stage2_fwrite.test_live_recipe_unchanged_e5_no_fwrite",
+      "status": "passed",
+      "evidence": "Full-file read of live nix/wrap: E5 THREADS=1, Do not add E6-E7, fwrite absent; catalogs 0d162fa1/c56eb455; AUTHORIZED absent from proposal listing."
+    },
+    {
+      "id": "tests.provenance.test_dx1_stage2_fwrite.test_guard_ghc984_rejects_fwrite_and_live_farm_does_not_pass_it",
+      "status": "passed",
+      "evidence": "Raw compile stderr unrecognised flag; probe json rc 1 and -c; is_stage1_ghc14_given false for ghc-9.8.4 path; apply_host_farm on bootstrap argv does not add wrap; live does not strip fwrite from a leaked CLI."
+    },
+    {
+      "id": "tests.provenance.test_dx1_stage2_fwrite.test_live_ghc984_compile_rejects_fwrite",
+      "status": "not-run",
+      "evidence": "Would exec /nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc -c. This isolation has no process-exec. Committed -c probe json/stderr stand in."
+    },
+    {
+      "id": "tests.provenance.test_dx1_stage2_fwrite.test_proposed_wrap_injects_fwrite_after_objdet_never_cli",
+      "status": "passed",
+      "evidence": "proposed_wrapper_script.py exec line has OBJDET then FWRITE; no --ghc-options; no strip_fwrite; nonce path raises ValueError; proposed_live_wiring.diff matches."
+    },
+    {
+      "id": "tests.provenance.test_dx1_stage2_fwrite.test_contract_live_wrapper_script_prepends_fwrite",
+      "status": "failed",
+      "evidence": "Red by design until wiring. Live wrapper_script is exec real_ghc OBJDET \"$@\" with no FWRITE."
+    },
+    {
+      "id": "tests.provenance.test_dx1_stage2_fwrite.test_supervise_refuses_without_authorized",
+      "status": "not-run",
+      "evidence": "Would Popen supervise scripts. Source: GATE.is_file false returns 2 with no AUTHORIZED on stderr; first script has --out-link not --rebuild; rebuild script has --rebuild; WALL 14400 NO_OUTPUT 1200."
+    },
+    {
+      "id": "tests.provenance.test_dx1_stage2_fwrite.test_goal_blocked_expected_absent_makefile_pin",
+      "status": "passed",
+      "evidence": "AC6 checkbox empty; oracle/expected/0001 absent; Makefile lists test_dx1_stage2_fwrite; flake.lock ghc-src rev 2c2ebfa8; live nix has no ghcversion-file / no_uuid."
+    },
+    {
+      "id": "AC6-0qpldayc",
+      "status": "failed",
+      "evidence": "Goal 0020 AC6 checkbox empty; prior E5 reviews: MUST NOT complete 0020. DX1 does not re-check 0qpldayc."
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "oracle/expected/ lists only smoke.json"
+    },
+    {
+      "id": "nix-build-native-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden this review."
+    },
+    {
+      "id": "execute-COPY-bin-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden."
+    }
+  ],
+  "artifacts": [],
+  "resources": {
+    "wall_seconds": 0,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": null,
+    "max_processes": 1,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only adversarial review in isolated worktree at 0d572f78. Writes limited to oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/. No nix build, no --rebuild, no COPY/bin/ghc, no live-recipe edit, no AUTHORIZED, no E6/E7, no oracle/expected/0001, no children, no push, no post-process. Schema additionalProperties=false so dx1_may_proceed/e6_may_proceed/e7_may_proceed/goal_0020_may_complete/goal_0001_may_unblock are encoded in summary + observations + review_points + known_defects. Pinned ghc-src tree was read as files under /nix/store/vxm9dwf6...-source; that is not executing COPY/bin/ghc or nix build."
+  },
+  "known_defects": [
+    "CRITICAL / INV-TEST-003 / I-063: AC6 of live E5 drv 0qpldayc remains failed. Completing Goal 0020 now would waive AC6. goal_0020_may_complete=false. This standing defect does not oppose DX1 diagnosis.",
+    "CRITICAL: Completing Goal 0020 or unblocking Goal 0001 now would waive AC6/I-063. goal_0001_may_unblock=false.",
+    "HIGH: E6 P-DET-GHCVERSION-REL MUST NOT proceed as a live-recipe compiler experiment (e6_may_proceed=false). Live recipe still says Do not add E6-E7.",
+    "HIGH: E7 P-DET-UUID MUST NOT proceed as a live-recipe compiler experiment (e7_may_proceed=false). MUST NOT batch E6-E7.",
+    "HIGH: artifacts/native-ghc/manifest.json is still the pre-E1 unreproducible bind zj7chm3v / 7152296f, not E5 0qpldayc. Does not oppose DX1.",
+    "medium: path tests/provenance/test_dx1_stage2_fwrite.py requirement failing-first vs snapshot. Scenario: after authorized wiring, test_live_recipe_unchanged_e5_no_fwrite and other modules pinning wrapper c56eb455 (test_e5_threads.PRE_E5_WRAP_SHA, test_hi_flags_root_cause, test_hi_semantic_diff, test_stage1_codesign_repair, test_cabal_dummy_rsp_argv) go red. Evidence: those files pin c56eb455 and/or assert fwrite absent from live wrap. Smallest falsifier: wiring commit updates those pins/assertions or native-ghc-recipe is left red. Does not oppose the mapping; make check does not run them.",
+    "medium: path oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/probes/ghc984-compile.json requirement compile-mode reject for Cabal. Scenario: Cabal Dummy exec_argv uses --make (082200Z 0012-argv.json) while DX1 committed probe is -c only; measurements.json overclaims --make/-e rc 1 without those probe files. Evidence: probe argv has -c; 0012-argv.json expanded_argv contains --make. Smallest falsifier: ghc-9.8.4 --make Dummy.hs -fwrite-if-self-recomp-flags rc 1 with unrecognised flag. Does not oppose wrap-only mapping.",
+    "medium: path nix/cabal-e1-storedir-wrapper.py is_stage1_ghc14_given. Scenario: DX1 does not store IfaceDynFlags in stage1 .hi compiled by 9.8.4. Evidence: is_stage1_ghc14_given false for ghc-9.8.4; wrap never materialized for bootstrap. Smallest falsifier: a stage1 Dummy.hi from DX1 $out still prints no detailed info. Diagnostic limit, not a leak.",
+    "medium: path tests/provenance/test_dx1_stage2_fwrite.py test_supervise_refuses_without_authorized. Scenario: AUTHORIZED present and someone removes the exists check; supervise uses start_new_session so a 15s unittest timeout would not kill the nix pgid. Evidence: supervise_nix_build.py start_new_session=True; test asserts AUTHORIZED absent first. Smallest falsifier: keep assertFalse AUTHORIZED.exists as the first statement; do not run this unittest after AUTHORIZED.",
+    "low: path nix/native-ghc.nix comment Host wrap ghc prepends -fobject-determinism. Scenario: after DX1 wiring the comment is stale. Smallest falsifier: optional comment update in the wiring commit. Not required for NAR correctness.",
+    "low: path proposed_live_wiring.diff is a sketch (@@ without hunk headers), not git-apply-clean. Governor edits wrapper_script directly.",
+    "question: whether --show-iface ppr of stored IfaceDynFlags is complete enough to name the remaining hashed member (proposal already lists ppr/decoder gap as an expected stop)."
+  ],
+  "uncertainty": [
+    "This isolation has no process-exec hashlib, unittest, git show, or ghc-9.8.4. Recipe SHA-256 0d162fa1/c56eb455 transcribed from root SHA256SUMS/MANIFEST/tests/proposal measurements and corroborated by full-file read (THREADS=1, Do not add E6-E7, fwrite absent, wrapper_script OBJDET only).",
+    "9.8.4 -c rc 1 is from committed probe json/stderr, not a live re-exec. --make/-e rc 1 is a writer note plus parser inference.",
+    "Whether two DX1 realizations will name a hashed IfaceDynFlags member is open until the authorized run.",
+    "Whether every .hi in E5 (including 9.8.4-compiled stage1) can be diagnosed by wrap-only fwrite is open; proposal scope is stage2 host .hi.",
+    "Supervise ROOT=Path(__file__).resolve().parents[4] was counted from the proposal path; not executed."
+  ],
+  "review_points": [
+    "VERDICT: DX1 P-DIAG-STAGE2-FWRITE MAY proceed after this review (bounded diagnostic only).",
+    "dx1_may_proceed=true",
+    "e6_may_proceed=false",
+    "e7_may_proceed=false",
+    "goal_0020_may_complete=false",
+    "goal_0001_may_unblock=false",
+    "Q1 FACT: wrap-only fwrite after object-determinism in wrapper_script is the smallest mapping that cannot reach build GHC 9.8.4; -c compile reject rc 1 proven; --version rc 0 is not sufficient.",
+    "Q2 FACT: E1-E5 protected; E6/E7 absent from live nix/; AC6 of 0qpldayc still failed and is not re-run; Goal 0001 blocked; oracle/expected/0001 absent; DX1 is a new drv (wrap NAR), diagnosis not an AC6 fix.",
+    "Q3 FACT: live recipe still E5 no fwrite; contract test red by design; make check does not include native-ghc-recipe; 9.8.4 compile reject recorded; pin 2c2ebfa8; supervise refuses without AUTHORIZED; AUTHORIZED absent.",
+    "Q4 DECISION: MAY wire wrapper_script only, write AUTHORIZED in 102500Z proposal dir, run two serialized supervised realizations wall 14400s / no-output 1200s / one heavy job / offline.",
+    "Q5 DECISION: MUST NOT complete Goal 0020, unblock 0001, start E6/E7, write oracle/expected/0001, or push.",
+    "MUST NOT treat wrap identity, fwrite presence, or a matching DX1 pair as Goal 0020 completion or as AC6 of 0qpldayc.",
+    "MUST NOT pass --ghc-options -fwrite-if-self-recomp-flags.",
+    "MUST NOT add live strip_fwrite.",
+    "MUST NOT execute COPY/bin/ghc or .cache/forensics/9zx9g6p3/bin/ghc.",
+    "MUST NOT post-process $out, strip, UUID-normalize, or alter .hi.",
+    "MUST NOT patch the GHC Makefile or change flake.lock ghc-src pin 2c2ebfa8a18a017f023d3681efc98e6731281abd.",
+    "Preserve failed drvs 7kfih24k, wbjzpip6, r92vgm4a/rxsnqlz7, 0qpldayc/llniv2pm/9zx9g6p3.",
+    "If Nix log contains ghc-9.8.4 unrecognised flag, fail closed.",
+    "Preserve representative .hi from first $out before --rebuild. Reader is first-realization compiler only.",
+    "Wiring commit should invert SHA-pin / no-fwrite snapshot tests or accept native-ghc-recipe remaining red.",
+    "Keep assertFalse AUTHORIZED.exists first in the supervise unittest; do not invoke supervise from tests after AUTHORIZED.",
+    "One heavy job; network disabled; expected commits 0; do not push."
+  ],
+  "children_active": false
+}
