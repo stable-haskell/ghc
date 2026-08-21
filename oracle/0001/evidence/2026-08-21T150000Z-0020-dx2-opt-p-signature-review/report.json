@@ -1,0 +1,316 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-dx2-opt-p-signature-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "0b8c85c33fddb1b51752530ee1bf53095495de27",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "VERDICT: MUST NOT complete Goal 0020. e6_may_proceed=false. e7_may_proceed=false. goal_0020_may_complete=false. goal_0001_may_unblock=false. Q1 FACT from RAW Dummy.hi.iface.txt: ident/A_path_a/A_path_b/B_contents_base/B_contents_alt/C_omit/rsp_optP cpp-options.signature all equal (6460846d8b7714fe84f79ac41fdd5be8) []; NEG_optP_path (c0bbbbe42271aa8ede726e071fccbc41) []; nooptP_gv_a/b fingerprint0. Q1 therefore does not prove ghcversion-file path/contents change the stored signature; E6 stays forbidden. Q2 FACT: live 2c2ebfa8 source confirms addGhcVersionFile only sets ghcVersionFile; addOptP fingerprints via fingerprintStrings; opt_P_signature is (wayOptP, that fingerprint); getGhcVersionIncludeFlags emits pipeline [-include, path]; ifaceCppOpts = picPOpts. Q3 FACT: live recipe still nix/native-ghc.nix SHA-256 0d162fa1… THREADS=1 enableParallelBuilding=false Do not add E6-E7 no ghcversion-file rewrite; wrapper 13d3d587…; pin 2c2ebfa8; AC6 checkbox empty; Goal 0001 blocked; oracle/expected/0001 absent. Q4 FACT: 075200Z fwrite_on.iface.txt stores fingerprint0 so that E6-negative lacked in-situ non-zero opt_P; DX2 ident Dummy src hash a0ab9e4268aa5e2cdb9ebff5488d04c5 matches DX1 Dummy_bignum. Q5 DECISION: CI absolute CURDIR ghcversion-file is a pattern record, not AC6. clang-E.txt includes cabal_macros.h AND sandbox ghcversion.h; pipeline -include is not proof of hashing. AC6-0qpldayc and AC6-1wax7zhy remain failed. Writer conclusion.json booleans were not trusted.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation HEAD 0b8c85c33fddb1b51752530ee1bf53095495de27 matches required base_commit. .git/HEAD is ref: refs/heads/master. .git/refs/heads/master is 0b8c85c33fddb1b51752530ee1bf53095495de27. .git/logs/HEAD last line: 3fe32b6edaf030ff63a079356638ec2941179baf -> 0b8c85c33fddb1b51752530ee1bf53095495de27 'Record DX2 opt_P_signature probe: ghcversion-file is not hashed.' .git/COMMIT_EDITMSG subject matches; body says cheap stage1 Dummy pairs with Cabal -optP-include cover in-situ non-zero Fingerprint; path/contents/omit leave cpp-options.signature equal; changing -optP include path changes it; E6 stays forbidden; no live recipe; no Goal 0020 completion. .git/config user.name Moritz Angermann / user.email moritz@zw3rk.com. .git/grok-worktree-source is /Users/angerman/Projects/zw3rk/jvm-ghc. No Co-authored-by in COMMIT_EDITMSG or .git grep. No process-exec git show/diff/hashlib/nix-build this isolation.",
+      "evidence": [
+        ".git/HEAD",
+        ".git/refs/heads/master",
+        ".git/logs/HEAD",
+        ".git/COMMIT_EDITMSG",
+        ".git/config",
+        ".git/grok-worktree-source"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "state/goal-state.json active_goal 0020; Goal 0001 status blocked depends_on [0000, 0020] completion_commit null; Goal 0020 status active completion_commit null. leases.json leases []. Goal 0001 file Status: blocked. Goal 0020 AC6 checkbox remains empty: '- [ ] A second clean build (or Nix substitution from the same'. oracle/expected/ lists only smoke.json; oracle/expected/0001 absent.",
+      "evidence": [
+        "state/goal-state.json",
+        "state/leases.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "goals/0001-architecture-falsification-spikes.md",
+        "oracle/expected/smoke.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT answer=yes for stored signatures. Independently read raw Dummy.hi.iface.txt cpp-options signature lines (not conclusion.json / decoded booleans). ident_1, ident_2, A_path_a, A_path_b, B_contents_base, B_contents_alt, C_omit, rsp_optP each print signature: (6460846d8b7714fe84f79ac41fdd5be8) []. NEG_optP_path prints (c0bbbbe42271aa8ede726e071fccbc41) []. nooptP_gv_a and nooptP_gv_b print (00000000000000000000000000000000) []. All those dumps also print src hash: a0ab9e4268aa5e2cdb9ebff5488d04c5. ident/A/B/C/rsp flags fingerprint 6f09ffb567146df46cfa4efeecce62b8 and ABI 7baee26f7837bdbfc61631f35359f3ff. NEG flags fingerprint 47701756f38fe8497a8204729aa8ee61. nooptP flags ecc47c6bf790552a56caaa53e30c75ce ABI 51a0b9578e8c175bbd4494b16391b9c6.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/ident_1/Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/ident_2/Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/A_path_a/Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/A_path_b/Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/B_contents_base/Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/B_contents_alt/Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/C_omit/Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/rsp_optP/Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/NEG_optP_path/Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/nooptP_gv_a/Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/nooptP_gv_b/Dummy.hi.iface.txt"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 argv independently read. ident_1 and ident_2 and C_omit share Cabal Dummy -optP-include autogen/cabal_macros.h and have no -ghcversion-file. A_path_a has -ghcversion-file=.../sandbox-a/source/rts/include/ghcversion.h; A_path_b has sandbox-b; both keep ident signature. B_contents_base and B_contents_alt share -ghcversion-file=.../stable/rts/include/ghcversion.h; result.json ghcversion_sha256 a651dcfd… vs fffbd405… (matches fixtures ghcversion.h vs ghcversion.alt.h); both keep ident signature; hi_sha256 identical a9687ac2…. NEG_optP_path only changes -optP to .../macros-b/cabal_macros.h (macros_sha256 still 76fe3371…) and signature becomes c0bbbbe4…. rsp_optP is @dummy.rsp with the same -optP-include as ident. nooptP_gv_a/b have ghcversion-file sandbox-a/b and no -optP.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/ident_1/argv.json",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/A_path_a/argv.json",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/A_path_b/argv.json",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/B_contents_base/result.json",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/B_contents_alt/result.json",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/NEG_optP_path/argv.json",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/dummy.rsp",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/run_probes.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 FACT: independently read committed excerpts and live pinned store tree /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source (file read, not GHC execution, not nix-build). Session.hs addGhcVersionFile f d = d { ghcVersionFile = Just f } (lines 801-802); flagSpec ghcversion-file hasArg addGhcVersionFile (line 1406); addOptP sets toolSettings_opt_P_fingerprint = fingerprintStrings (f : toolSettings_opt_P s) (lines 768-771); opt_P_signature dflags = (concatMap wayOptP ways, toolSettings_opt_P_fingerprint) (lines 457-461); getGhcVersionIncludeFlags Just path -> pure [ \"-include\", path ] (Cpp.hs 267-271) and is used in the Haskell CPP pipeline at Cpp.hs:181; fingerprintDynFlags sets ifaceCppOpts = picPOpts dflags and ifaceCppSig = opt_P_signature dflags (Flags.hs 60-61); picPOpts is [\"-U__PIC__\", \"-D__PIC__\"] when Opt_PIC (Session.hs 3510-3513). ghcVersionFile occurs only in DynFlags.hs, Session.hs, and Cpp.hs; it is not a fingerprintDynFlags field.",
+      "evidence": [
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/compiler/GHC/Driver/Session.hs",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/compiler/GHC/SysTools/Cpp.hs",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/compiler/GHC/Iface/Recomp/Flags.hs",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/sources/GHC.Driver.Session.addGhcVersionFile.hs",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/sources/GHC.Driver.Session.addOptP.hs",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/sources/GHC.Driver.Session.opt_P_signature.hs",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/sources/GHC.SysTools.Cpp.getGhcVersionIncludeFlags.hs",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/sources/GHC.Driver.Session.picPOpts.hs",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/sources/GHC.Iface.Recomp.Flags.fingerprintDynFlags.hs"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT: live nix/native-ghc.nix still has P-DET-THREADS E5 THREADS=1, enableParallelBuilding = false, and Do not add E6-E7. Wrapper docstring Do not add E6-E7 knobs; wrapper_script exec real_ghc OBJDET FWRITE. Full-file / grep of nix/: no ghcversion-file, no no_uuid, no codesign. Catalog SHA-256 from root SHA256SUMS and MANIFEST.json: nix/native-ghc.nix 0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67 (5636 bytes); wrapper 13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8 (13166 bytes). tests/provenance/test_dx2_opt_p_signature.py pins the same hashes. flake.lock nodes.ghc-src.locked.rev 2c2ebfa8a18a017f023d3681efc98e6731281abd owner stable-haskell repo ghc narHash sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=. sources/manifest.json same rev. Goal 0020 AC6 checkbox empty. Goal 0001 blocked. oracle/expected/0001 absent.",
+      "evidence": [
+        "nix/native-ghc.nix",
+        "nix/cabal-e1-storedir-wrapper.py",
+        "SHA256SUMS",
+        "MANIFEST.json",
+        "tests/provenance/test_dx2_opt_p_signature.py",
+        "flake.lock",
+        "sources/manifest.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 FACT: 075200Z probes/fwrite_on.iface.txt stores cpp-options signature (00000000000000000000000000000000) [] on interface Probe (not Dummy). That dump has no Cabal -optP-include. DX2 ident Dummy src hash a0ab9e4268aa5e2cdb9ebff5488d04c5 equals DX1 dumps/first/Dummy_bignum.hi.iface.txt and dumps/check/Dummy_bignum.hi.iface.txt src hash. Fixture Dummy.hs bytes match the 2c2ebfa8 ghc-bignum Dummy.hs excerpt.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/fwrite_on.iface.txt",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/ident_1/Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/dumps/first/Dummy_bignum.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/dumps/check/Dummy_bignum.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/fixtures/Dummy.hs",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/sources/ghc-bignum.Dummy.hs"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "AC6-0qpldayc remains failed: Goal 0020 AC6 checkbox empty; E5 reviews 071000Z / 072400Z MUST NOT complete; first bin/ghc 775adac5 vs rebuild 6ec02fac. AC6-1wax7zhy remains failed: DX1 drv /nix/store/1wax7zhy0bbvwms2jmgflb9n4yf7hriq-ghc-jvm-native-oracle-9.14.drv first out y7gqq93d rebuild check d6gjiy0 exit 1; Dummy_bignum first cpp-options.signature (9711c37daff6e712ea20f13bdb59235e) [] vs check (b0625122fab652163853820b259a17cb) []. artifacts/native-ghc/manifest.json still names pre-E1 zj7chm3v / binary 7152296f.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "oracle/0001/evidence/2026-08-21T072400Z-0020-e5-threads-forensics-review/README.md",
+        "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/README.md",
+        "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/conclusion.json",
+        "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/dumps/first/Dummy_bignum.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/dumps/check/Dummy_bignum.hi.iface.txt",
+        "artifacts/native-ghc/manifest.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Independently read probes/verbose_A_XCPP_v3/clang-E.txt: clang -E line contains -include /tmp/dx2-v3/out/autogen/cabal_macros.h AND -include /tmp/dx2-v3/sandbox/source/rts/include/ghcversion.h. Pipeline ghcversion -include is getGhcVersionIncludeFlags, not proof it is hashed. verbose_A_v2/compile.stderr.txt has no systool:hs-cpp (Dummy without CPP skips hs-cpp). Makefile STAGE2 excerpt uses --ghc-options \"-ghcversion-file=$(call NORMALIZE_FP,$(CURDIR)/rts/include/ghcversion.h)\". CI job 85750584380 excerpt line 1359 has -ghcversion-file=/Users/runner/work/ghc/ghc/rts/include/ghcversion.h. Hadrian excerpt uses relative rts/include/ghcversion.h. CI success is not AC6.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/verbose_A_XCPP_v3/clang-E.txt",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/verbose_A_v2/compile.stderr.txt",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/sources/Makefile.STAGE2-ghcversion-file.mk",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/sources/hadrian.Cabal.ghcVersionH.hs",
+        "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/ci-job-85750584380-excerpt.txt"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Source-review of tests/provenance/test_dx2_opt_p_signature.py (not executed). Covers + ident (raw ident_1 dump IDENT_SIG and DX1 Dummy_bignum src hash), + NEG (decoded NEG_SIG != IDENT_SIG), - A/B/C/rsp (decoded IDENT_SIG plus argv sandbox-a/b and measurements gv_a==gv_b and ghcversion.h != ghcversion.alt.h), - nooptP (decoded FP0), - E6-reopen (raw fwrite_on.iface.txt contains FP0; conc e6_may_proceed false; proposal Do not reopen E6). Live-recipe test pins 0d162fa1 / 13d3d587 and asserts Do not add E6-E7 and ghcversion-file=rts/include/ghcversion.h absent from live nix. Makefile native-ghc-recipe lists tests.provenance.test_dx2_opt_p_signature. make check is validate source-verify foundation-tests only.",
+      "evidence": [
+        "tests/provenance/test_dx2_opt_p_signature.py",
+        "Makefile"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "DX2 ident cpp-options.signature (6460846d…) is not the in-situ DX1 Dummy_bignum fingerprint (9711c37d first / b0625122 check). That is expected: addOptP hashes the -optP string, and ident used a host temp autogen/cabal_macros.h path rather than the Nix $out autogen path. NEG (same macros bytes, different path) changing the signature is the hashed-control. This does not reopen E6 and does not claim DX2 reconstructed the in-situ Fingerprint value.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/ident_1/Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/dumps/first/Dummy_bignum.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/NEG_optP_path/Dummy.hi.iface.txt",
+        "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/compiler/GHC/Driver/Session.hs"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "075200Z E6-negative fwrite_on stored fingerprint0 because those probes passed no -optP. DX2 ident is non-zero under Cabal Dummy -optP-include, and A/B/C still equal ident. The prior E6 prohibition (080400Z / 072400Z) is not revised: ghcversion-file is still not a hashed opt_P_signature input even under the in-situ non-zero condition.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/fwrite_on.iface.txt",
+        "oracle/0001/evidence/2026-08-21T080400Z-0020-hi-flags-root-cause-review/README.md",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/ident_1/Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/A_path_a/Dummy.hi.iface.txt"
+      ]
+    },
+    {
+      "kind": "decision-needed",
+      "text": "Q5 DECISION: e6_may_proceed=false. Default false unless Q1 proves ghcversion-file path/contents change the stored signature. Q1 proves they do not. e7_may_proceed=false. goal_0020_may_complete=false. goal_0001_may_unblock=false. CI absolute CURDIR ghcversion-file is a pattern record, not AC6. MUST NOT start E6/E7 as a live recipe. MUST NOT complete Goal 0020. MUST NOT unblock Goal 0001. MUST NOT write oracle/expected/0001. MUST NOT push. MUST NOT edit nix/native-ghc.nix or nix/cabal-e1-storedir-wrapper.py.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/A_path_a/Dummy.hi.iface.txt",
+        "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/B_contents_alt/Dummy.hi.iface.txt",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "state/goal-state.json",
+        "oracle/0001/evidence/2026-08-20T122200Z-0020-cabal-cli-reconciliation/ci-job-85750584380-excerpt.txt"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "VERDICT: MUST NOT complete Goal 0020. e6_may_proceed=false. e7_may_proceed=false. goal_0020_may_complete=false. goal_0001_may_unblock=false. DX2 diagnosis that ghcversion-file is not hashed into opt_P_signature is supported by raw dumps. No critical/high finding opposes that diagnosis. Standing AC6 failures still forbid completion.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T150000Z-0020-dx2-opt-p-signature-review/README.md"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "On 2c2ebfa8, stored cpp-options.signature is opt_P_signature = (wayOptP list, toolSettings_opt_P_fingerprint). addGhcVersionFile does not call addOptP, so changing only -ghcversion-file path, contents, or omitting it leaves the stored signature equal when -optP-include is held fixed.",
+      "falsifier": "Raw A_path_a vs A_path_b signatures differ; B_contents_base vs B_contents_alt differ; C_omit differs from ident; NEG_optP_path equals ident.",
+      "outcome": "supported this review from raw Dummy.hi.iface.txt dumps"
+    },
+    {
+      "statement": "075200Z fwrite_on stored fingerprint0 because those probes had no -optP, so that E6-negative did not cover the in-situ non-zero toolSettings_opt_P_fingerprint condition.",
+      "falsifier": "fwrite_on.iface.txt prints a non-zero cpp-options.signature, or DX2 ident equals fingerprint0.",
+      "outcome": "supported this review: fwrite_on is fingerprint0; ident is 6460846d… []"
+    },
+    {
+      "statement": "Two clean rebuilds of live E5 drv 0qpldayc or DX1 drv 1wax7zhy reproduce binary SHA-256 / Nix output hash (AC6).",
+      "falsifier": "AC6 checkbox empty; 0qpldayc --rebuild mismatched; 1wax7zhy --rebuild exit 1 with Dummy signatures 9711c37d vs b0625122.",
+      "outcome": "falsified; both AC6 records remain failed"
+    },
+    {
+      "statement": "E6 P-DET-GHCVERSION-REL as a live-recipe rewrite of -ghcversion-file to a relative path would change stored Dummy cpp-options.signature / equalize 1wax7zhy first vs check.",
+      "falsifier": "A/B/C dumps keep ident signature under path/contents/omit; source addGhcVersionFile does not touch opt_P fingerprint.",
+      "outcome": "falsified this review; e6_may_proceed=false"
+    }
+  ],
+  "files_changed": [],
+  "commands": [],
+  "tests": [
+    {
+      "id": "tests.provenance.test_dx2_opt_p_signature",
+      "status": "not-run",
+      "evidence": "Source review only; unittest not executed this isolation. Module covers + ident/NEG and - A/B/C/nooptP/E6-reopen. ident_1 raw dump asserted; A/B/C/NEG/nooptP signatures asserted via decoded JSON which this isolation matched to raw dumps."
+    },
+    {
+      "id": "tests.provenance.test_dx2_opt_p_signature.test_ident_nonzero_matches_dx1_dummy_src",
+      "status": "not-run",
+      "evidence": "Source: asserts IDENT_SIG on decoded ident_1/ident_2 and raw ident_1 Dummy.hi.iface.txt; DX1 Dummy_bignum src hash a0ab9e42. Independently confirmed on raw dumps."
+    },
+    {
+      "id": "tests.provenance.test_dx2_opt_p_signature.test_A_B_C_rsp_do_not_change_cpp_signature",
+      "status": "not-run",
+      "evidence": "Source: - A/B/C/rsp via decoded IDENT_SIG; argv sandbox-a vs sandbox-b; measurements gv_a==gv_b and ghcversion.h != alt. Raw dumps confirm IDENT_SIG. Test also reads conclusion.json booleans (not trusted by this review)."
+    },
+    {
+      "id": "tests.provenance.test_dx2_opt_p_signature.test_NEG_optP_path_changes_signature_nooptP_is_fingerprint0",
+      "status": "not-run",
+      "evidence": "Source: + NEG decoded c0bbbbe4; - nooptP decoded FP0; - E6-reopen raw fwrite_on FP0. Independently confirmed on raw dumps."
+    },
+    {
+      "id": "tests.provenance.test_dx2_opt_p_signature.test_live_recipe_unchanged_no_e6_e7",
+      "status": "not-run",
+      "evidence": "Source pins LIVE_NIX_SHA 0d162fa1 and LIVE_WRAP_SHA 13d3d587; asserts Do not add E6-E7 and no ghcversion-file=rts/include/ghcversion.h in live nix. Full-file/grep of live nix agrees. Hashlib not recomputed."
+    },
+    {
+      "id": "tests.provenance.test_dx2_opt_p_signature.test_no_live_recipe_e6_reopen_or_goal_completion",
+      "status": "not-run",
+      "evidence": "Source asserts e6_may_proceed/e7_may_proceed/goal_0020_may_complete/goal_0001_may_unblock false, AC6 checkbox empty, expected/0001 absent, pin 2c2ebfa8. Independently confirmed on those files."
+    },
+    {
+      "id": "AC6-0qpldayc",
+      "status": "failed",
+      "evidence": "Goal 0020 AC6 checkbox empty; E5 --rebuild of 0qpldayc mismatched (775adac5 vs 6ec02fac). Standing INV-TEST-003 / I-063."
+    },
+    {
+      "id": "AC6-1wax7zhy",
+      "status": "failed",
+      "evidence": "DX1 drv 1wax7zhy --rebuild exit 1; Dummy_bignum cpp-options.signature (9711c37d…) [] vs (b0625122…) []. Not AC6 of 0qpldayc and not Goal 0020 completion."
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "oracle/expected/ lists only smoke.json"
+    },
+    {
+      "id": "nix-build-native-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden this review."
+    },
+    {
+      "id": "execute-d6gjiy0-or-COPY-bin-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden."
+    }
+  ],
+  "artifacts": [],
+  "resources": {
+    "wall_seconds": 0,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": null,
+    "max_processes": 1,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only adversarial review in isolated worktree at 0b8c85c33fddb1b51752530ee1bf53095495de27. Writes limited to oracle/0001/evidence/2026-08-21T150000Z-0020-dx2-opt-p-signature-review/. No nix build, no --rebuild, no d6gjiy0/bin/ghc, no E5 COPY/bin/ghc, no live-recipe edit, no E6/E7, no oracle/expected/0001, no children, no push, no post-process, no git commit. Schema additionalProperties=false so e6_may_proceed/e7_may_proceed/goal_0020_may_complete/goal_0001_may_unblock are encoded in summary + observations + review_points + known_defects. Pinned ghc-src tree was read as files under /nix/store/vxm9dwf6...-source; that is not executing check-ghc or nix build."
+  },
+  "known_defects": [
+    "CRITICAL / INV-TEST-003 / I-063: AC6 of live E5 drv 0qpldayc remains failed. Completing Goal 0020 now would waive AC6. goal_0020_may_complete=false.",
+    "CRITICAL: AC6 of DX1 drv 1wax7zhy remains failed (rebuild exit 1; Dummy_bignum cpp-options.signature 9711c37d vs b0625122). Not an AC6 of 0qpldayc. Does not authorize Goal 0020 completion.",
+    "CRITICAL: Completing Goal 0020 or unblocking Goal 0001 now would waive AC6/I-063. goal_0001_may_unblock=false.",
+    "HIGH: E6 P-DET-GHCVERSION-REL MUST NOT proceed as a live-recipe compiler experiment (e6_may_proceed=false). Q1 raw dumps show ghcversion-file path/contents/omit do not change stored cpp-options.signature. Live recipe still says Do not add E6-E7.",
+    "HIGH: E7 P-DET-UUID MUST NOT proceed as a live-recipe compiler experiment (e7_may_proceed=false). MUST NOT batch E6-E7.",
+    "HIGH: artifacts/native-ghc/manifest.json is still the pre-E1 unreproducible bind zj7chm3v / 7152296f, not E5 0qpldayc and not DX1 1wax7zhy.",
+    "medium: path tests/provenance/test_dx2_opt_p_signature.py test_A_B_C_rsp_do_not_change_cpp_signature and test_NEG_optP_path_changes_signature_nooptP_is_fingerprint0. Requirement: failing-first characterization of stored signatures. Scenario: A/B/C/NEG/nooptP signature asserts go through writer-decoded JSON and conclusion.json booleans rather than raw Dummy.hi.iface.txt (ident_1 and fwrite_on are raw). Evidence: tests/provenance/test_dx2_opt_p_signature.py uses _decoded()/_conc() for those cases. This isolation matched decoded values to raw dumps. Smallest falsifier: assert signature lines in probes/*/Dummy.hi.iface.txt directly. Does not reopen E6.",
+    "medium: path oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/probes/ident_1/Dummy.hi.iface.txt. Requirement: in-situ Dummy Fingerprint coverage. Scenario: DX2 ident signature 6460846d is not the DX1 Dummy_bignum in-situ values 9711c37d/b0625122 because -optP hashes the include path string (host temp vs $out). Evidence: ident argv -optP/.../shared-out/autogen/cabal_macros.h vs DX1 dump includes y7gqq93d stage2/build autogen. Smallest falsifier: a probe that reuses the in-situ -optP string. Does not claim ghcversion-file is hashed.",
+    "low: path probes/C_omit/argv.json equals ident_1/argv.json. C_omit is omit-from-A only by comparison to A_path_*, not a distinct extra flag. Valid as C_omit equals ident. Not a defect in the hashing claim.",
+    "question: whether in-situ Dummy first vs check opt_P fingerprint difference is exactly the sandbox nonce in -optP cabal_macros.h path. Out of this slice; does not authorize E6.",
+    "low: path oracle/0001/evidence/2026-08-21T150000Z-0020-dx2-opt-p-signature-review/SHA256SUMS. Requirement: SHA256SUMS of files in the review directory. Scenario: this isolation had no process-exec hashlib, so SHA256SUMS is a stub and hash_review.py is extra. Smallest falsifier: coordinator python3 hash_review.py; delete hash_review.py. Does not change Q1-Q5."
+  ],
+  "uncertainty": [
+    "This isolation has no process-exec hashlib, unittest, git show, nix-build, or ghc. Recipe SHA-256 0d162fa1/13d3d587 transcribed from root SHA256SUMS/MANIFEST/tests and corroborated by full-file read (THREADS=1, Do not add E6-E7, no ghcversion-file in nix/, wrapper_script OBJDET FWRITE).",
+    "B_contents compile-time file rewrite is evidenced by run_probes.py copy_writable(gv_alt, gv_stable) before B_contents_alt and by result.json ghcversion_sha256 a651dcfd vs fffbd405; the live temp files are gone.",
+    "DX2 ident Fingerprint value is host-temp-path specific and is not claimed to equal in-situ Dummy 9711c37d.",
+    "verbose_A_XCPP_v3 used /tmp/dx2-v3 paths; A/B/C probes used /var/folders/.../dx2-opt-p-rd2tgmbz. Both show pipeline vs hashed-optP split.",
+    "This isolation had no process-exec hashlib. SHA256SUMS is a stub; hash_review.py writes real sums. Coordinator must run python3 hash_review.py and may delete hash_review.py."
+  ],
+  "review_points": [
+    "VERDICT: MUST NOT complete Goal 0020. DX2 is diagnosis only.",
+    "e6_may_proceed=false",
+    "e7_may_proceed=false",
+    "goal_0020_may_complete=false",
+    "goal_0001_may_unblock=false",
+    "Q1 FACT: raw dumps show ident/A/B/C/rsp signature (6460846d8b7714fe84f79ac41fdd5be8) []; NEG_optP_path (c0bbbbe42271aa8ede726e071fccbc41) []; nooptP_gv_a/b fingerprint0. ghcversion-file path/contents/omit do not change the stored signature.",
+    "Q2 FACT: 2c2ebfa8 excerpts and live store source: addGhcVersionFile only sets ghcVersionFile; addOptP updates toolSettings_opt_P_fingerprint via fingerprintStrings; opt_P_signature is (wayOptP, that fingerprint); getGhcVersionIncludeFlags emits pipeline [-include, path]; picPOpts is ifaceCppOpts.",
+    "Q3 FACT: live recipe still E5 SHA-256 0d162fa1 THREADS=1 enableParallelBuilding=false Do not add E6-E7 no ghcversion-file rewrite; wrapper 13d3d587; pin 2c2ebfa8; AC6 checkbox empty; Goal 0001 blocked; oracle/expected/0001 absent.",
+    "Q4 FACT: 075200Z fwrite_on.iface.txt stored fingerprint0 so E6-negative did not cover in-situ non-zero opt_P; DX2 ident Dummy src hash a0ab9e4268aa5e2cdb9ebff5488d04c5 matches DX1 Dummy_bignum.",
+    "Q5 DECISION: e6_may_proceed=false because Q1 does not prove ghcversion-file is hashed. e7_may_proceed=false. MUST NOT complete 0020, unblock 0001, start E6/E7, write oracle/expected/0001, or push. CI absolute CURDIR ghcversion-file is a pattern record, not AC6.",
+    "clang-E.txt pipeline includes cabal_macros.h AND sandbox ghcversion.h; that -include is not proof ghcversion-file is hashed.",
+    "tests/provenance/test_dx2_opt_p_signature.py covers + ident/NEG and - A/B/C/nooptP/E6-reopen (source review; not executed).",
+    "AC6-0qpldayc remains failed. AC6-1wax7zhy remains failed.",
+    "MUST NOT treat wrap identity, fwrite presence, DX2 diagnosis, or CI ghcversion-file as Goal 0020 completion.",
+    "MUST NOT execute d6gjiy0/bin/ghc or E5 COPY/bin/ghc.",
+    "MUST NOT post-process $out, strip, UUID-normalize, or alter .hi.",
+    "MUST NOT patch the GHC Makefile or change flake.lock ghc-src pin 2c2ebfa8a18a017f023d3681efc98e6731281abd.",
+    "Preserve failed drvs 7kfih24k, wbjzpip6, r92vgm4a/rxsnqlz7, 0qpldayc/llniv2pm/9zx9g6p3, 1wax7zhy/y7gqq93d/d6gjiy0.",
+    "One heavy job; network disabled; expected commits 0; do not push; do not git commit this review."
+  ],
+  "children_active": false
+}

@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-dx2-opt-p-signature-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "0b8c85c33fddb1b51752530ee1bf53095495de27",
+  "branch": "agent/grok/0020-dx2-opt-p-signature-review",
+  "worktree": "isolated",
+  "objective": "Fresh isolated read-only adversarial review of Goal 0020 DX2 P-DIAG-OPT-P-SIGNATURE at 0b8c85c. Independently check raw Dummy.hi.iface dumps, argv.json, 2c2ebfa8 source excerpts, live-recipe hashes, tests, and CI path records. Do not complete Goal 0020, unblock Goal 0001, edit the live recipe, run native-ghc, execute check-ghc, write oracle/expected/0001, or reopen E6/E7 unless the dumps prove ghcversion-file is a hashed opt_P_signature input AND you explicitly revise the prior prohibition with that evidence.",
+  "required_reading": [
+    "schemas/subagent-report.schema.json",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "state/goal-state.json",
+    "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/README.md",
+    "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/proposal.md",
+    "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/conclusion.json",
+    "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/decoded/ifacedynflags.json",
+    "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/fwrite_on.iface.txt",
+    "tests/provenance/test_dx2_opt_p_signature.py",
+    "nix/native-ghc.nix",
+    "nix/cabal-e1-storedir-wrapper.py"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-21T150000Z-0020-dx2-opt-p-signature-review/"
+  ],
+  "deny_paths": [
+    "nix/native-ghc.nix",
+    "nix/cabal-e1-storedir-wrapper.py",
+    "oracle/expected/0001",
+    "artifacts/native-ghc/manifest.json",
+    "state/goal-state.json"
+  ],
+  "immutable_interfaces": [
+    "nix/native-ghc.nix SHA-256 0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
+    "nix/cabal-e1-storedir-wrapper.py SHA-256 13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8",
+    "Goal 0020 AC6 checkbox empty",
+    "Goal 0001 blocked",
+    "INV-TEST-001/002/003",
+    "stable-ghc-9.14 @ 2c2ebfa8a18a017f023d3681efc98e6731281abd"
+  ],
+  "non_goals": [
+    "Do not patch.",
+    "Do not complete Goal 0020.",
+    "Do not unblock Goal 0001.",
+    "Do not edit nix/native-ghc.nix or nix/cabal-e1-storedir-wrapper.py.",
+    "Do not run nix build / native-ghc / --rebuild.",
+    "Do not execute the check compiler d6gjiy0/bin/ghc or E5 COPY/bin/ghc.",
+    "Do not write oracle/expected/0001.",
+    "Do not push.",
+    "Do not post-process artifacts.",
+    "Do not spawn children.",
+    "Do not start E6/E7 as a live recipe."
+  ],
+  "acceptance_criteria": [
+    "report.json conforms to schemas/subagent-report.schema.json with additionalProperties false",
+    "Q1-Q5 labeled FACT/INFERENCE/DECISION",
+    "Independent iface-dump cross-check of ident/A/B/C/NEG/nooptP signatures without trusting conclusion.json booleans",
+    "Live recipe SHA-256 independently catalogued",
+    "e6_may_proceed encoded in summary/observations; default false unless dumps prove hashed ghcversion-file",
+    "Expected commits 0"
+  ],
+  "required_tests": [
+    "tests.provenance.test_dx2_opt_p_signature (source review; not executed this isolation)",
+    "AC6-0qpldayc remains failed",
+    "AC6-1wax7zhy remains failed"
+  ],
+  "resource_budget": {
+    "wall_seconds": 3600,
+    "no_output_seconds": 300,
+    "max_processes": 1,
+    "max_log_bytes": 1048576,
+    "max_worktree_bytes": 10485760,
+    "max_model_tokens": 400000,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "HEAD is not 0b8c85c33fddb1b51752530ee1bf53095495de27",
+    "Live recipe bytes differ from pinned SHA-256",
+    "Attempt to execute check-ghc or nix-build",
+    "Resource hard-cap"
+  ],
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-21T150000Z-0020-dx2-opt-p-signature-review/report.json"
+}

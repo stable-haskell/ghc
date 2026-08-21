@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1193,
+  "file_count": 1197,
   "files": [
     {
       "path": ".envrc",
@@ -5443,6 +5443,26 @@
       "path": "oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/sources/hadrian.Cabal.ghcVersionH.hs",
       "bytes": 372,
       "sha256": "110d3352ba1dde46f91c6af875e82cb975f57667691b14f1034d058517b1715c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T150000Z-0020-dx2-opt-p-signature-review/README.md",
+      "bytes": 5120,
+      "sha256": "26cc6da38c228e3bc09c136bab0d452539045c2a7d9820c13fec2a0712e7c58a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T150000Z-0020-dx2-opt-p-signature-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "2cb38e2445e9135753d516c9980c00fa3c8c502eda33421e2ee102ff3aa54a12"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T150000Z-0020-dx2-opt-p-signature-review/report.json",
+      "bytes": 30768,
+      "sha256": "490fa0e292b9d976e66feae1567c3a3831fb3b1c7832aba0cdd0220a1e50e8ea"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T150000Z-0020-dx2-opt-p-signature-review/task.json",
+      "bytes": 3993,
+      "sha256": "5245b89acb46d14e55a84ac90af9286b6f2f6165829b3e65062cd93b8a947c37"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

@@ -1086,6 +1086,10 @@ b221021cc0ead89a0c3e20ec6fc3fe5553edeb79930b9734df8334529d8cf9c1  oracle/0001/ev
 b17872cdd99e5b56ef6881ec48faee9d681047cb49baef0bfdffbd86799bc592  oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/sources/README.md
 bbabfa20d94ce21e58a398d1ef7d99656968390a90ed67aa791ad102fa84411a  oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/sources/ghc-bignum.Dummy.hs
 110d3352ba1dde46f91c6af875e82cb975f57667691b14f1034d058517b1715c  oracle/0001/evidence/2026-08-21T144500Z-0020-dx2-opt-p-signature/sources/hadrian.Cabal.ghcVersionH.hs
+26cc6da38c228e3bc09c136bab0d452539045c2a7d9820c13fec2a0712e7c58a  oracle/0001/evidence/2026-08-21T150000Z-0020-dx2-opt-p-signature-review/README.md
+2cb38e2445e9135753d516c9980c00fa3c8c502eda33421e2ee102ff3aa54a12  oracle/0001/evidence/2026-08-21T150000Z-0020-dx2-opt-p-signature-review/SHA256SUMS
+490fa0e292b9d976e66feae1567c3a3831fb3b1c7832aba0cdd0220a1e50e8ea  oracle/0001/evidence/2026-08-21T150000Z-0020-dx2-opt-p-signature-review/report.json
+5245b89acb46d14e55a84ac90af9286b6f2f6165829b3e65062cd93b8a947c37  oracle/0001/evidence/2026-08-21T150000Z-0020-dx2-opt-p-signature-review/task.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
