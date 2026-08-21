@@ -32,6 +32,11 @@ REJECTED_REVIEW = (
     / "oracle/0001/evidence/2026-08-21T024500Z-0020-e4-host-ghc-wrap-review"
     / "README.md"
 )
+FARM_REVIEW = (
+    ROOT
+    / "oracle/0001/evidence/2026-08-21T031000Z-0020-e4-host-ghc-farm-review"
+    / "README.md"
+)
 E4_ALLBUILD = (
     ROOT
     / "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build"
@@ -268,6 +273,28 @@ class E4HostGhcFarmProposalTests(unittest.TestCase):
         makefile = MAKEFILE.read_text(encoding="utf-8")
         self.assertIn("tests.provenance.test_e4_host_ghc_wrapper", makefile)
         self.assertIn("tests.provenance.test_e4_host_ghc_farm", makefile)
+
+    def test_isolated_review_may_proceed_farm_not_e5(self) -> None:
+        review = FARM_REVIEW.read_text(encoding="utf-8")
+        self.assertIn("MAY proceed after this review", review)
+        self.assertIn("materialize", review)
+        self.assertIn("E5 **MUST NOT**", review)
+        self.assertIn("wbjzpip6", review)
+        self.assertIn("7kfih24k", review)
+        report = json.loads((FARM_REVIEW.parent / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            report["verdict"],
+            "P-DET-HOST-GHC-FARM MAY proceed after this review",
+        )
+        self.assertTrue(report["p_det_host_ghc_farm_may_proceed_after_this_review"])
+        self.assertFalse(report["e5_may_proceed"])
+        self.assertTrue(report["live_recipe_unchanged"])
+        self.assertEqual(report["ac6_of_wbjzpip6"], "not-run")
+        self.assertIn("treat stage2 failure as AC6", report["must_not"])
+        self.assertIn(
+            "MUST wire materialize",
+            " ".join(report["review_points"]),
+        )
 
     def test_synthetic_distinct_identities_and_nonce_clean(self) -> None:
         meas = json.loads(MEAS.read_text(encoding="utf-8"))

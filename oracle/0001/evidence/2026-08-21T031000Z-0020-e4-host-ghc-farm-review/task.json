@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-e4-host-ghc-farm-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "f7eddcd7d76c785e6497103dc4ec4a991ce3ddf5",
+  "branch": "agent/grok/0020-e4-host-ghc-farm-review",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a02244-5e05-7b83-926a-cec453913991",
+  "objective": "Read-only adversarial review of P-DET-HOST-GHC-FARM at f7eddcd. Do not complete Goal 0020, start E5, or implement.",
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-21T031000Z-0020-e4-host-ghc-farm-review/report.json",
+  "network_policy": "disabled"
+}

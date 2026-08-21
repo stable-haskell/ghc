@@ -1,0 +1,163 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-e4-host-ghc-farm-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "f7eddcd7d76c785e6497103dc4ec4a991ce3ddf5",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "VERDICT: P-DET-HOST-GHC-FARM MAY proceed after this review as the next live-recipe mapping (new drv; two matching realizations of THAT drv). e5_may_proceed is false. Parent P-DET-HOST-GHC-WRAP 9852f9b / 7d7a5a1 stays rejected. Live recipe is still the failed --ghc-options mapping. Helper is not wired. Completing Goal 0020 now would waive AC6/I-063. Q1: omitting CLI --with-hc-pkg leaves projectConfigHcPkg empty so buildHcPkg does not alias host ghc-pkg; mix-toolchains.txt shows build ghc-pkg-9.8.4 vs wrap-dir ghc-pkg and host ghc-9.14 vs build ghc-9.8.4. Q2: realpath-before-write plus fail-closed nonce/prefix checks; synthetic nonce_hits []. Q3: Cabal requires ghc-pkg; guesses hsc2hs/haddock/hpc/runghc; E3 stage1 has ghc-pkg+hsc2hs, not haddock/hpc/runghc. PATH fallback residual for those three. Q4: mix is 9.14/9.8.4 configure identity; compile is 9.8.4 shims and does not prove 9.14 host compile argv (residual, not mapping unsafety). Wiring must call materialize fail-closed before plan and must not re-inject CLI --ghc-options -fobject-determinism. Failed drvs 7kfih24k and wbjzpip6 preserved.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation at f7eddcd. Goal 0020 active, Goal 0001 blocked, AC6 empty, oracle/expected/0001 absent.",
+      "evidence": [
+        "state/goal-state.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q5 live recipe unchanged. nix/native-ghc.nix SHA-256 196dc54e6be2a3154d7816c1f24766e643035906e20a0632a31be4ac004c68f1. nix/cabal-e1-storedir-wrapper.py SHA-256 5f5e83a2c17acecdb3bbe568efafb47b362fe72fc2f9b3e21e5435f0e7d412d2. Live wrapper still injects --ghc-options -fobject-determinism. Helper is not a cabal driver.",
+      "evidence": [
+        "SHA256SUMS",
+        "nix/cabal-e1-storedir-wrapper.py",
+        "nix/native-ghc.nix"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1: configureToolchains sets buildHcPkg = projectConfigBuildHcPkg <|> projectConfigHcPkg. Omitting --with-hc-pkg leaves both empty. mix-toolchains.txt: build ghc-pkg is ghc-9.8.4/bin/ghc-pkg-9.8.4; host ghc-pkg is wrap-dir ghc-pkg; host compiler ghc-9.14; build compiler ghc-9.8.4.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/sources/ProjectPlanning.configureToolchains.hs",
+        "oracle/0001/evidence/2026-08-21T025500Z-0020-e4-host-ghc-farm/experiment/mix-toolchains.txt"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2: resolve_stage1_realpath fail-closes on /nix/var/nix/builds/ or missing $out/cabal-store/stage1 prefix. measurements nonce_hits [].",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T025500Z-0020-e4-host-ghc-farm/cabal-e4-host-ghc-farm.py",
+        "oracle/0001/evidence/2026-08-21T025500Z-0020-e4-host-ghc-farm/measurements.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3: Cabal requires ghc-pkg; guesses hsc2hs, haddock, hpc, runghc. E3 stage1 bindir has ghc-pkg and hsc2hs, not haddock/hpc/runghc.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T025500Z-0020-e4-host-ghc-farm/sources/e3-stage1-bindir.txt"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4: mix is 9.14/9.8.4 configure. compile-units: build:setuplib completed; host:setuplib unrecognised flag. compile host compiler was ghc-9.8.4 shims. Mix could not compile (Cabal-7107 host:base; empty 9.14 global db).",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T025500Z-0020-e4-host-ghc-farm/experiment/compile-units.txt",
+        "oracle/0001/evidence/2026-08-21T025500Z-0020-e4-host-ghc-farm/experiment/mix-toolchains.txt"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q4 hole is residual, not mapping unsafety: wrap prepends -fobject-determinism; mix 9.14 configure through wrap succeeded.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T025500Z-0020-e4-host-ghc-farm/experiment/mix-toolchains.txt"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "Q6: Completing Goal 0020 now would waive AC6/I-063. wbjzpip6 AC6 not-run. Manifest still 7152296f.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "artifacts/native-ghc/manifest.json"
+      ]
+    },
+    {
+      "kind": "decision-needed",
+      "text": "P-DET-HOST-GHC-FARM MAY proceed after this review. Wiring must materialize fail-closed before plan, never add --with-hc-pkg, and not leave live --ghc-options -fobject-determinism. e5_may_proceed false.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T025500Z-0020-e4-host-ghc-farm/proposal.md"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "Omitting CLI --with-hc-pkg prevents buildHcPkg from aliasing host ghc-pkg.",
+      "falsifier": "mix-toolchains.txt would show build ghc-pkg in e4-host-ghc/bin.",
+      "outcome": "supported"
+    },
+    {
+      "statement": "The compile experiment proves -fobject-determinism only on a 9.14 host compile argv.",
+      "falsifier": "compile-units.txt host compiler ghc-9.8.4.",
+      "outcome": "falsified as a 9.14 compile-argv proof; identities still distinct at mix configure"
+    },
+    {
+      "statement": "Completing Goal 0020 at this HEAD would satisfy AC6/I-063.",
+      "falsifier": "AC6 checkbox empty; wbjzpip6 has no second matching realization.",
+      "outcome": "falsified"
+    }
+  ],
+  "files_changed": [],
+  "commands": [],
+  "tests": [
+    {
+      "id": "tests.provenance.test_e4_host_ghc_farm",
+      "status": "not-run"
+    },
+    {
+      "id": "AC6-wbjzpip6",
+      "status": "not-run"
+    }
+  ],
+  "artifacts": [],
+  "resources": {
+    "wall_seconds": 448.9,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": null,
+    "max_processes": null,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only adversarial review. No file writes by the reviewer. No nix build. oracle/expected/0001 absent."
+  },
+  "known_defects": [
+    "high (wiring, not mapping): plan_host_farm is not fail-closed on nonce; live wiring MUST call materialize_host_farm first.",
+    "high (wiring): live inject_object_determinism after farm plan would re-leak --ghc-options -fobject-determinism to GHC 9.8.4.",
+    "medium: compile experiment host=build=ghc-9.8.4; 9.14 host compile argv unobserved (Cabal-7107 empty 9.14 global db).",
+    "medium: PATH fallback remains for haddock/hpc/runghc."
+  ],
+  "uncertainty": [
+    "Whether any stage2 compiler unit requires haddock/hpc/runghc so PATH fallback becomes load-bearing.",
+    "GHC 9.14 subprocess/re-exec dropping wrap-prepended -fobject-determinism on some compile paths."
+  ],
+  "review_points": [
+    "MAY implement P-DET-HOST-GHC-FARM as proposal.md steps 1-7 only.",
+    "MUST wire materialize (fail-closed realpath onto $out/cabal-store/stage1) before rewriting --with-compiler.",
+    "MUST NOT add --with-hc-pkg or --with-build-hc-pkg.",
+    "MUST NOT leave live --ghc-options -fobject-determinism after the farm plan.",
+    "Do not complete Goal 0020.",
+    "Do not unblock Goal 0001.",
+    "Do not write oracle/expected/0001.",
+    "Do not post-process.",
+    "Do not batch E5-E7.",
+    "Do not treat wbjzpip6 stage2 failure as AC6."
+  ],
+  "children_active": false,
+  "verdict": "P-DET-HOST-GHC-FARM MAY proceed after this review",
+  "p_det_host_ghc_farm_may_proceed_after_this_review": true,
+  "e5_may_proceed": false,
+  "live_recipe_unchanged": true,
+  "ac6_of_wbjzpip6": "not-run",
+  "must_not": [
+    "complete 0020",
+    "unblock 0001",
+    "write expected/0001",
+    "post-process",
+    "batch E5-E7",
+    "treat stage2 failure as AC6"
+  ]
+}

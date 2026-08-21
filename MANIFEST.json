@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 575,
+  "file_count": 579,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11890,
-      "sha256": "8b72f9a000f6b157b6e36669143a7994c9356c964035723a86dbe4b911cf4a81"
+      "bytes": 11881,
+      "sha256": "33ebeaac124c427f0a6948a4b82692c1312cbdb47f4df88769db5072a49ed4cf"
     },
     {
       "path": "goals/INDEX.md",
@@ -2400,6 +2400,26 @@
       "sha256": "c1eca4a17b8022d6e253c12e234af45db55abf97645c5069ccdd698466c2188c"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-21T031000Z-0020-e4-host-ghc-farm-review/README.md",
+      "bytes": 918,
+      "sha256": "305e30148483c53951df5ffc7d3546206168ac27fdbc5fd569b685527c97c9a4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T031000Z-0020-e4-host-ghc-farm-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "af6aec3af8d8ebf9aab64924505695e1a114c6fe7f5a5d185ddd9126eca6b1f6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T031000Z-0020-e4-host-ghc-farm-review/report.json",
+      "bytes": 8060,
+      "sha256": "5a62d5acaa78c5d68e7f671c2cd10cf4414dad917d12d09db2aa5057302384cc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T031000Z-0020-e4-host-ghc-farm-review/task.json",
+      "bytes": 641,
+      "sha256": "ef73dab325117af14a0051b254d0fea7dc09fcfb77cf4d472efc43a729144589"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -2816,8 +2836,8 @@
     },
     {
       "path": "tests/provenance/test_e4_host_ghc_farm.py",
-      "bytes": 12284,
-      "sha256": "2e9228b1e0c927ac02300220aa7270d3fceda4a747d71920bfa2d13941af1c40"
+      "bytes": 13445,
+      "sha256": "9edc3c8e3b1b2a04673bedccf611994d6f8d8bb950dd913701873a2089789b3e"
     },
     {
       "path": "tests/provenance/test_e4_host_ghc_wrapper.py",
