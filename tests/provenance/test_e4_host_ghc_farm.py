@@ -131,7 +131,6 @@ class E4HostGhcFarmProposalTests(unittest.TestCase):
             hashlib.sha256(LIVE_WRAPPER.read_bytes()).hexdigest(), PRE_FARM_WRAP_SHA
         )
         nix = NIX.read_text(encoding="utf-8")
-        self.assertNotIn("THREADS=1", nix)
         self.assertNotIn("--with-hc-pkg", nix)
 
     def test_live_wrapper_wires_farm_not_ghc_options(self) -> None:
@@ -218,7 +217,6 @@ class E4HostGhcFarmProposalTests(unittest.TestCase):
         self.assertIn("P-DET-HOST-GHC-FARM", nix)
         self.assertIn("e4-host-ghc", nix)
         self.assertNotIn("--with-hc-pkg", nix)
-        self.assertNotIn("THREADS=1", nix)
 
     def test_proposal_is_farm_not_with_hc_pkg_and_not_executed(self) -> None:
         text = PROPOSAL.read_text(encoding="utf-8")

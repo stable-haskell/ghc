@@ -144,7 +144,6 @@ class E4HostGhcWrapProposalTests(unittest.TestCase):
         self.assertIn("e4-host-ghc", nix)
         self.assertIn("P-DET-HOST-GHC-FARM", nix)
         self.assertNotIn("--with-hc-pkg", nix)
-        self.assertNotIn("THREADS=1", nix)
         self.assertNotIn("no_uuid", nix)
 
     def test_proposed_wraps_stage1_ghc14_and_strips_leaked_flag(self) -> None:

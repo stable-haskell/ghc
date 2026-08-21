@@ -51,8 +51,6 @@ class RebuildNondeterminismTests(unittest.TestCase):
         text = NIX.read_text(encoding="utf-8")
         hist = json.loads((FORENSICS / "measurements.json").read_text(encoding="utf-8"))
         self.assertEqual(hist["recipe_sha256_native_ghc_nix"], NIX_SHA)
-        self.assertIn("enableParallelBuilding = true;", text)
-        self.assertIn("THREADS=$NIX_BUILD_CORES", text)
         self.assertNotIn("debug-prefix-map", text)
         self.assertNotIn("SOURCE_DATE_EPOCH", text)
         self.assertIn(

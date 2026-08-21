@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 603,
+  "file_count": 604,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 4433,
-      "sha256": "af2c925a79ef0d2635ba54c197580e843bab342605df4ebdc9eb13ea4b08e055"
+      "bytes": 4466,
+      "sha256": "6619d1f5503b6ab4704427cf509b6f0410b1d42155ca50cfab8fa0454d25a3e8"
     },
     {
       "path": "README.md",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11978,
-      "sha256": "92d20e554f59346e0098e7f2065e9b23e246ddf299cfea55a86c5df27a293934"
+      "bytes": 11919,
+      "sha256": "d2dcfcf3211e53fc380ad80ea64bc0b619f5c1005b0014d2c370714abec38c12"
     },
     {
       "path": "goals/INDEX.md",
@@ -486,8 +486,8 @@
     },
     {
       "path": "nix/native-ghc.nix",
-      "bytes": 5548,
-      "sha256": "45801ec55f78bce5fcf0d56498e87fe8294ff34f5b8b6d3e101a6f80ce21ba38"
+      "bytes": 5636,
+      "sha256": "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -2941,33 +2941,38 @@
     },
     {
       "path": "tests/provenance/test_e1_storedir.py",
-      "bytes": 8511,
-      "sha256": "0e9eec5979c520f565ea870f92afa05b6ae89fd0634aba3096a203b4be230946"
+      "bytes": 8283,
+      "sha256": "5cafe2d536c4754b5ee5118e0adb325ca79a4081f8b02e8b9041ab49f156519b"
     },
     {
       "path": "tests/provenance/test_e2_builddir.py",
-      "bytes": 9743,
-      "sha256": "08ea36aec12feb3de11a33e56b3b94a77c613058f5eb0e11f11828dbfd5ddee6"
+      "bytes": 9515,
+      "sha256": "3b90e8c6b0446e3ace026ffcd965b4d438a0bd760c096e81f05226bfc26987b5"
     },
     {
       "path": "tests/provenance/test_e3_c_filemap.py",
-      "bytes": 13089,
-      "sha256": "d2802cc12a8426409180067c6c506e6d849c57840754d5ae191c7fcac428bbf3"
+      "bytes": 12861,
+      "sha256": "64d0e1776d552f53541e3d396c820c9010cd030a5f1f1e198409ca7bd30a6235"
     },
     {
       "path": "tests/provenance/test_e4_host_ghc_farm.py",
-      "bytes": 20470,
-      "sha256": "df8ce0f05c218744f6422c53aee2c18d0cf529d01db9c70540a2d8f0336c29be"
+      "bytes": 20384,
+      "sha256": "bcdaea8dc54d1684f7ef063f1084cf9f638a11934f421ea07333b034e3a33e02"
     },
     {
       "path": "tests/provenance/test_e4_host_ghc_wrapper.py",
-      "bytes": 11653,
-      "sha256": "ca3f08c8408be81bad3a767dc9752e905602c78b6d77db55ed1cf3d73f9a5f22"
+      "bytes": 11610,
+      "sha256": "b5819ab5aa3b630222a7f9b438c101a300e9b140f6ee27e7e43d44c63c2d9260"
     },
     {
       "path": "tests/provenance/test_e4_object_determinism.py",
-      "bytes": 16712,
-      "sha256": "c3c4f8bb20b76f80e55ab2902d50ba5f7c1138e9b3d5e45af17a6c88475de8fd"
+      "bytes": 16484,
+      "sha256": "6b6c86a2c56b628faf19c35aa14945c7fdffb2e3573ce19a651093d92604350c"
+    },
+    {
+      "path": "tests/provenance/test_e5_threads.py",
+      "bytes": 6441,
+      "sha256": "d72159939d20c8124be6c91fc714847dfb713f5f48d5913b169fce5d1a63aed9"
     },
     {
       "path": "tests/provenance/test_ghc_boot_git_setup.py",
@@ -3011,8 +3016,8 @@
     },
     {
       "path": "tests/provenance/test_rebuild_nondeterminism.py",
-      "bytes": 5396,
-      "sha256": "0f01aeba9319a29fb5c83099ac252f23148b15b0b693fb101b884102a96220a7"
+      "bytes": 5278,
+      "sha256": "72ed058234b77df5cbd4ae99fbc19327bb31edcfc7384e3d25ba43ab084e24fb"
     },
     {
       "path": "tests/provenance/test_stage1_index_units_inject.py",

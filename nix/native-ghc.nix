@@ -22,7 +22,9 @@
 # P-DET-HOST-GHC-FARM E4: wrapper materializes $out/e4-host-ghc/bin
 # from realpath($out/cabal-store/stage1) tools. Host wrap ghc prepends
 # -fobject-determinism. Do not override host or build hc-pkg. Build
-# GHC 9.8.4 is untouched. Do not add E5-E7.
+# GHC 9.8.4 is untouched.
+# P-DET-THREADS E5: THREADS=1 and enableParallelBuilding = false.
+# Upstream package-wide -j remains. Do not add E6-E7.
 {
   lib,
   stdenv,
@@ -85,7 +87,7 @@ stdenv.mkDerivation {
   ];
 
   dontConfigure = true;
-  enableParallelBuilding = true;
+  enableParallelBuilding = false;
 
   postPatch = ''
     python3 ${./patch-cabal-projects.py} \
@@ -131,7 +133,7 @@ stdenv.mkDerivation {
       USE_SYSTEM_CABAL=1 \
       GHC0=${bootstrapGhc}/bin/ghc \
       CABAL0=_build/cabal/bin/cabal \
-      THREADS=$NIX_BUILD_CORES
+      THREADS=1
     runHook postBuild
   '';
 
