@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1381,
+  "file_count": 1385,
   "files": [
     {
       "path": ".envrc",
@@ -6373,6 +6373,26 @@
       "path": "oracle/0001/evidence/2026-08-22T240000Z-0020-p-det-optp-abi-hash/sources/GHC.Main.main-prime-DoAbiHash.hs",
       "bytes": 6220,
       "sha256": "f86f773908834f14a050493a09a3f4beb5e4dec7af868e58fa3d04c9c46680ec"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T250000Z-0020-p-det-optp-abi-hash-review/README.md",
+      "bytes": 4254,
+      "sha256": "a324cfbf6b2a4a8cd3597576712e6a1e503f2d7b9dc0001cb5d5354f370a3cf9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T250000Z-0020-p-det-optp-abi-hash-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "53716c24e2d865799c6e8cc4201431a38e4804007f2c2ceddc9d11c765b9a52e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T250000Z-0020-p-det-optp-abi-hash-review/report.json",
+      "bytes": 24231,
+      "sha256": "341009f8d38e29075c49ebb8c32da9c9328d7aeddd12db5b8165f415826e169a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T250000Z-0020-p-det-optp-abi-hash-review/task.json",
+      "bytes": 4241,
+      "sha256": "0b7f689463f383e3919214a83250682e79e1cba6f948475858dc3eeab74a2756"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

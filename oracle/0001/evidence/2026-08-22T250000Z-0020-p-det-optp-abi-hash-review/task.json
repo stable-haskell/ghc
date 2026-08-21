@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-abi-hash-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "dff5faaf5600a91edf4f4b383ccf4f7707f028de",
+  "branch": "agent/grok/0020-p-det-optp-abi-hash-review",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a025c3-0ece-7902-aa3d-80101f40d7c3",
+  "objective": "Fresh isolated read-only adversarial and security review of P-DET-OPTP-ABI-HASH at dff5faaf. Answer Q1-Q5 as FACT/SECURITY/DECISION. Verdict MUST be exactly MAY or MUST NOT for live wiring of only --abi-hash pure-mode passthrough plus ARGV_SHAPE_ON_ERROR False (copy proposed helper over nix/optp_out_stable.py). Do not patch, wire, native-ghc, E6/E7, complete Goal 0020, unblock Goal 0001, add --info, or push.",
+  "required_reading": [
+    "oracle/0001/evidence/2026-08-22T240000Z-0020-p-det-optp-abi-hash/proposal.md",
+    "oracle/0001/evidence/2026-08-22T240000Z-0020-p-det-optp-abi-hash/proposed_optp_out_stable.py",
+    "oracle/0001/evidence/2026-08-22T240000Z-0020-p-det-optp-abi-hash/sources/GHC.Main.abiHash.hs",
+    "oracle/0001/evidence/2026-08-22T240000Z-0020-p-det-optp-abi-hash/sources/GHC.Main.main-prime-DoAbiHash.hs",
+    "oracle/0001/evidence/2026-08-22T240000Z-0020-p-det-optp-abi-hash/sources/GHC.Driver.Session.Mode.DoAbiHash.hs",
+    "oracle/0001/evidence/2026-08-22T240000Z-0020-p-det-optp-abi-hash/sources/GHC.Driver.Session.Lint.checkOptions.hs",
+    "tests/provenance/test_optp_out_stable.py",
+    "nix/optp_out_stable.py",
+    "nix/cabal-e1-storedir-wrapper.py",
+    "nix/native-ghc.nix",
+    "docs/operations/SECURITY-AND-SUPPLY-CHAIN.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "schemas/subagent-report.schema.json"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-22T250000Z-0020-p-det-optp-abi-hash-review/"
+  ],
+  "deny_paths": [
+    "nix/native-ghc.nix",
+    "nix/cabal-e1-storedir-wrapper.py",
+    "nix/optp_out_stable.py",
+    "goals/",
+    "oracle/expected/",
+    "state/goal-state.json"
+  ],
+  "immutable_interfaces": [
+    "live helper SHA-256 a754952491dce1bc9c948e74fc88bba952a3c955f2cecd845f8f43f8d296e903 until MAY copy",
+    "QUERY_PASSTHROUGH_TOKENS live only --numeric-version and --print-libdir until MAY copy",
+    "Goal 0020 AC6 empty",
+    "E6/E7 forbidden",
+    "stable-ghc-9.14 @ 2c2ebfa8a18a017f023d3681efc98e6731281abd"
+  ],
+  "non_goals": [
+    "Do not patch the proposal.",
+    "Do not git commit.",
+    "Do not push.",
+    "Do not edit nix/native-ghc.nix, nix/cabal-e1-storedir-wrapper.py, nix/optp_out_stable.py, goals/, oracle/expected/, state/goal-state.json, or accepted ADRs.",
+    "Do not native-ghc, nix build, E6/E7, --rebuild, first realization, Goal 0020 completion, Goal 0001 unblock, or add --info.",
+    "No children. Network disabled."
+  ],
+  "acceptance_criteria": [
+    "explicit MAY or MUST NOT for live wiring of only --abi-hash skip plus ARGV_SHAPE_ON_ERROR False",
+    "report.json schema-valid additionalProperties false",
+    "Q1-Q5 labeled FACT / SECURITY / DECISION",
+    "e6_may_proceed false",
+    "e7_may_proceed false",
+    "goal_0020_may_complete false",
+    "goal_0001_may_unblock false",
+    "Writer conclusion.json booleans not trusted",
+    "Expected commits 0"
+  ],
+  "required_tests": [
+    "tests.provenance.test_optp_out_stable.AbiHashPassthroughTests (source review)",
+    "tests.provenance.test_optp_out_stable.LiveRecipeWiredTests (source review)",
+    "tests.provenance.test_optp_out_stable.QueryModePassthroughTests (source review)",
+    "tests.provenance.test_optp_out_stable.ArgvShapeDiagnosticTests (source review)"
+  ],
+  "resource_budget": {
+    "wall_seconds": 3600,
+    "no_output_seconds": 300,
+    "max_processes": 1,
+    "max_log_bytes": 1048576,
+    "max_worktree_bytes": 10485760,
+    "max_model_tokens": 400000,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "HEAD is not dff5faaf5600a91edf4f4b383ccf4f7707f028de",
+    "nix-build attempted",
+    "native-ghc attempted",
+    "E6/E7 started",
+    "live recipe edited",
+    "Goal 0020 marked complete"
+  ],
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-22T250000Z-0020-p-det-optp-abi-hash-review/report.json"
+}

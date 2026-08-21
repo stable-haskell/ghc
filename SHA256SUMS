@@ -1272,6 +1272,10 @@ d366fde2760c7326baa1b78adda18ed05ababf4800de457ade635a966a6a67a5  oracle/0001/ev
 60a7ebcc54308d812d01bfc533b59a9610aee47fcde4a524f6d3deedcd0bfe9e  oracle/0001/evidence/2026-08-22T240000Z-0020-p-det-optp-abi-hash/sources/GHC.Driver.Session.Mode.DoAbiHash.hs
 dc1d523f2b848fe685223cb8929a745c37cc93cfc047427acbb8baf372b75541  oracle/0001/evidence/2026-08-22T240000Z-0020-p-det-optp-abi-hash/sources/GHC.Main.abiHash.hs
 f86f773908834f14a050493a09a3f4beb5e4dec7af868e58fa3d04c9c46680ec  oracle/0001/evidence/2026-08-22T240000Z-0020-p-det-optp-abi-hash/sources/GHC.Main.main-prime-DoAbiHash.hs
+a324cfbf6b2a4a8cd3597576712e6a1e503f2d7b9dc0001cb5d5354f370a3cf9  oracle/0001/evidence/2026-08-22T250000Z-0020-p-det-optp-abi-hash-review/README.md
+53716c24e2d865799c6e8cc4201431a38e4804007f2c2ceddc9d11c765b9a52e  oracle/0001/evidence/2026-08-22T250000Z-0020-p-det-optp-abi-hash-review/SHA256SUMS
+341009f8d38e29075c49ebb8c32da9c9328d7aeddd12db5b8165f415826e169a  oracle/0001/evidence/2026-08-22T250000Z-0020-p-det-optp-abi-hash-review/report.json
+0b7f689463f383e3919214a83250682e79e1cba6f948475858dc3eeab74a2756  oracle/0001/evidence/2026-08-22T250000Z-0020-p-det-optp-abi-hash-review/task.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
