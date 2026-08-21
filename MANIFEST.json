@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1036,
+  "file_count": 1088,
   "files": [
     {
       "path": ".envrc",
@@ -4545,6 +4545,11 @@
       "sha256": "f9794e4cdbe738d1682add942e2d7c4c274f835e16caf922404c0df0323f6581"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/AUTHORIZED",
+      "bytes": 449,
+      "sha256": "7e83de41bc8973db8df0fd9fa0283bd78e4571bcdaba05228c37f5d270ea0de7"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/README.md",
       "bytes": 357,
       "sha256": "25b4cf20c3633cd5d06423eb061eefb4f5ef51ff7b43feefe726ddc1e55fc9c7"
@@ -4553,6 +4558,131 @@
       "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/SHA256SUMS",
       "bytes": 1501,
       "sha256": "edf0734be22ab8770e47b9c5c747f7b87c47a57a8d894a0a44df6fadc2b859b1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Data.Maybe.hi.iface.txt",
+      "bytes": 5815,
+      "sha256": "80f6e42b0e874155284ca001f47f5c32cceacf7ce8756cfac5dcfbc8f1defa88"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Data.Maybe.show-iface.stderr.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Dummy_bignum.hi.iface.txt",
+      "bytes": 5335,
+      "sha256": "0e17976c3e6a50dd93908d8aff83fd985cb7b93dfe14a22e553aa3aaed6f0eca"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Dummy_bignum.show-iface.stderr.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Dummy_prim.hi.iface.txt",
+      "bytes": 5342,
+      "sha256": "4150d123e810a9e78816002f966bc6f0cf2ea1a9838511d609d94fdfb44cc550"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Dummy_prim.show-iface.stderr.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Id.hi.iface.txt",
+      "bytes": 188668,
+      "sha256": "dfc8f73cdf4aa4b858a2099f4b9a267aff6ee95fcfb5e4095fd77c83951b5def"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Id.show-iface.stderr.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Paths_Cabal.hi.iface.txt",
+      "bytes": 42768,
+      "sha256": "1fa6f80cac7ac1a80e9fb0f4f4737cc3329ffa1f488afda50ad8da7a852621f5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/Paths_Cabal.show-iface.stderr.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/index.json",
+      "bytes": 13971,
+      "sha256": "6dd9fc9fcf108b527bba2e99a82a9b61b1a4134e96a5db40a3b90ead65366977"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/wrap-check.txt",
+      "bytes": 289,
+      "sha256": "75c8d73ae392f3aa3567b550924db3223638c5f29fc9b80fa1950b276534b58e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/check-hi/wrap-first.txt",
+      "bytes": 289,
+      "sha256": "75c8d73ae392f3aa3567b550924db3223638c5f29fc9b80fa1950b276534b58e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Data.Maybe.hi.iface.txt",
+      "bytes": 5815,
+      "sha256": "de635b7791e0415ce9f6f7fc25eda10e28e9593497a5fd629cfa1442a9262ca7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Data.Maybe.show-iface.stderr.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Dummy_bignum.hi.iface.txt",
+      "bytes": 5335,
+      "sha256": "ee807c42006ad411c053800a379cc3c43e53615a51256b1bec81a9717fafda30"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Dummy_bignum.show-iface.stderr.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Dummy_prim.hi.iface.txt",
+      "bytes": 5342,
+      "sha256": "63b19364f87e95a8db666a98320640ddef52f550c86bdc7c26dc608d1312192c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Dummy_prim.show-iface.stderr.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Id.hi.iface.txt",
+      "bytes": 188668,
+      "sha256": "b8faefb38bba7d5828a5a0f2adbc37df87604d136cf0b5297c8b6f1cc448c764"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Id.show-iface.stderr.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Paths_Cabal.hi.iface.txt",
+      "bytes": 42768,
+      "sha256": "de797849c3d3d09dbee64f31015ae3f1efbf92f88623180fef4adddcd8c79403"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/Paths_Cabal.show-iface.stderr.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/index.json",
+      "bytes": 2012,
+      "sha256": "9e4d20a0e33ce4c9226fba87fb22e8e97566f7bc3873a17633d8dfd2fc8d1a83"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/first-hi/wrap-ghc.txt",
+      "bytes": 289,
+      "sha256": "75c8d73ae392f3aa3567b550924db3223638c5f29fc9b80fa1950b276534b58e"
     },
     {
       "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/ghc914-fwrite.options.txt",
@@ -4573,6 +4703,16 @@
       "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/measurements.json",
       "bytes": 1315,
       "sha256": "cc1ede18ddf7ec7d539bce9b6f7aa5ebf47a87e801160285bda00f4d99ea7701"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/nix-build.log",
+      "bytes": 278389,
+      "sha256": "bc2fe7409b88214c9b0e25e1c636454e635dff82122b6e60aa9059de201e979b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/nix-rebuild.log",
+      "bytes": 278575,
+      "sha256": "0b37cb393a683b95b958addc6d6f55983603fed19079ee2328aa4696b42ebe2b"
     },
     {
       "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/probes/ghc984-compile.json",
@@ -4598,6 +4738,11 @@
       "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/proposed_wrapper_script.py",
       "bytes": 905,
       "sha256": "3b072268e558ab4d93c21c484dea363b4a0505c4073b25d5c3e9d66c5f4f8963"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/rebuild-wrapper.log",
+      "bytes": 5127,
+      "sha256": "9cf49caef1ef605348c2b5049d2b404ad1cbaa458e811495b5cdab95a1af5291"
     },
     {
       "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/sources/GHC.Driver.Flags.codeGenFlags.hs",
@@ -4628,6 +4773,11 @@
       "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/supervise_nix_rebuild.py",
       "bytes": 4666,
       "sha256": "8e56766a7cce01a4248540fb3288405010f0d8ac4ed1ae2e1c52747ca9aefb25"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/wrapper.log",
+      "bytes": 3738,
+      "sha256": "47468a6682bd3aada3222bce1edaf8f6ba5fd9d941fd785235ac92db6e817b9c"
     },
     {
       "path": "oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/README.md",
@@ -4663,6 +4813,116 @@
       "path": "oracle/0001/evidence/2026-08-21T104500Z-0020-dx1-stage2-fwrite-review/task.json",
       "bytes": 3041,
       "sha256": "7c3ef5a97e44a9ffa262487742973021e152ece0e60012c72462612b1bee44ab"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/README.md",
+      "bytes": 2136,
+      "sha256": "027ace613c4a45c811d6979f98cba1f7e29901468c09583e5c7ac315b6ee13b1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/SHA256SUMS",
+      "bytes": 1946,
+      "sha256": "469a6b12b662b2a3f48783c997b05221f4ecdd9aeb59fcf6d4cdc0e6c6398a37"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/check-hi-index.json",
+      "bytes": 13971,
+      "sha256": "6dd9fc9fcf108b527bba2e99a82a9b61b1a4134e96a5db40a3b90ead65366977"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/conclusion.json",
+      "bytes": 1207,
+      "sha256": "3c6a4e7201b1e54e85f8d041a8c42629f5cf1717266f987bd329436972c7c473"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/decoded/ifacedynflags-diff.json",
+      "bytes": 13802,
+      "sha256": "c5e8dffa8615acf3d5b4f83815ee7c7ecafa4ca288562f818f4243ba4b5bd3f7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/dumps/check/Data.Maybe.hi.iface.txt",
+      "bytes": 5815,
+      "sha256": "80f6e42b0e874155284ca001f47f5c32cceacf7ce8756cfac5dcfbc8f1defa88"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/dumps/check/Dummy_bignum.hi.iface.txt",
+      "bytes": 5335,
+      "sha256": "0e17976c3e6a50dd93908d8aff83fd985cb7b93dfe14a22e553aa3aaed6f0eca"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/dumps/check/Dummy_prim.hi.iface.txt",
+      "bytes": 5342,
+      "sha256": "4150d123e810a9e78816002f966bc6f0cf2ea1a9838511d609d94fdfb44cc550"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/dumps/check/Id.hi.iface.txt",
+      "bytes": 188668,
+      "sha256": "dfc8f73cdf4aa4b858a2099f4b9a267aff6ee95fcfb5e4095fd77c83951b5def"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/dumps/check/Paths_Cabal.hi.iface.txt",
+      "bytes": 42768,
+      "sha256": "1fa6f80cac7ac1a80e9fb0f4f4737cc3329ffa1f488afda50ad8da7a852621f5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/dumps/first/Data.Maybe.hi.iface.txt",
+      "bytes": 5815,
+      "sha256": "de635b7791e0415ce9f6f7fc25eda10e28e9593497a5fd629cfa1442a9262ca7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/dumps/first/Dummy_bignum.hi.iface.txt",
+      "bytes": 5335,
+      "sha256": "ee807c42006ad411c053800a379cc3c43e53615a51256b1bec81a9717fafda30"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/dumps/first/Dummy_prim.hi.iface.txt",
+      "bytes": 5342,
+      "sha256": "63b19364f87e95a8db666a98320640ddef52f550c86bdc7c26dc608d1312192c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/dumps/first/Id.hi.iface.txt",
+      "bytes": 188668,
+      "sha256": "b8faefb38bba7d5828a5a0f2adbc37df87604d136cf0b5297c8b6f1cc448c764"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/dumps/first/Paths_Cabal.hi.iface.txt",
+      "bytes": 42768,
+      "sha256": "de797849c3d3d09dbee64f31015ae3f1efbf92f88623180fef4adddcd8c79403"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/first-hi-index.json",
+      "bytes": 2012,
+      "sha256": "9e4d20a0e33ce4c9226fba87fb22e8e97566f7bc3873a17633d8dfd2fc8d1a83"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/measurements.json",
+      "bytes": 1259,
+      "sha256": "73098bb5c69cb453d1240ddfdcbc3e9f16489c0bd2ace00b474b3cf529a11844"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/nix-rebuild-error.txt",
+      "bytes": 209,
+      "sha256": "adb6a066e0f15713da947b4277bb3dbe5f5b6ca7783deee32e30431fc822ef31"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/rebuild-wrapper-last.txt",
+      "bytes": 75,
+      "sha256": "bc5370881b9cbaf79959e5996e2a93d5fe5a7d54163d94a7a215f18d954d62bb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/wrap-check.txt",
+      "bytes": 289,
+      "sha256": "75c8d73ae392f3aa3567b550924db3223638c5f29fc9b80fa1950b276534b58e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/wrap-first.txt",
+      "bytes": 289,
+      "sha256": "75c8d73ae392f3aa3567b550924db3223638c5f29fc9b80fa1950b276534b58e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run/wrapper-last.txt",
+      "bytes": 74,
+      "sha256": "e31eecbc4795869f9fcf4591e63bd114ab91c85bc659517ed19d9ee685b472c4"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -5071,8 +5331,8 @@
     },
     {
       "path": "tests/provenance/test_dx1_stage2_fwrite.py",
-      "bytes": 11281,
-      "sha256": "b870b8d5c9f505577652e33e82b262bcc65952399870a90315e3cdd041995215"
+      "bytes": 13890,
+      "sha256": "75202ed79e7f7bf626f42e70cec61256fe944f2a825f9601c0301e45bf155f77"
     },
     {
       "path": "tests/provenance/test_e1_storedir.py",

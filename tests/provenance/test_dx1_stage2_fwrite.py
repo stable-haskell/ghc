@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""DX1 P-DIAG-STAGE2-FWRITE proposal contract.
+"""DX1 P-DIAG-STAGE2-FWRITE proposal and run contract.
 
-Diagnosis, not AC6. Not E6/E7. Live recipe is still E5.
-Failing-first: test_contract_live_wrapper_script_prepends_fwrite is
-red until isolated review authorizes wiring.
+Diagnosis, not AC6. Not E6/E7. Wrap-only fwrite after review MAY.
 No compiler build in this module. A live GHC 9.8.4 -c probe is a
 flag-reject check only (not native-ghc).
 """
@@ -27,6 +25,7 @@ GOAL = ROOT / "goals/0020-native-ghc-reproducible-oracle-provenance.md"
 EXPECTED = ROOT / "oracle/expected"
 FLAKE_LOCK = ROOT / "flake.lock"
 EV = ROOT / "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite"
+RUN = ROOT / "oracle/0001/evidence/2026-08-21T133000Z-0020-dx1-stage2-fwrite-run"
 PROPOSED = EV / "proposed_wrapper_script.py"
 LIVE_NIX_SHA = "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67"
 PRE_DX1_WRAP_SHA = (
@@ -262,6 +261,53 @@ class Dx1Stage2FwriteTests(unittest.TestCase):
         self.assertEqual(locked["rev"], PIN_REV)
         self.assertEqual(locked["repo"], "ghc")
         self.assertEqual(locked["owner"], "stable-haskell")
+
+    def test_dx1_run_names_cpp_signature_member(self) -> None:
+        conc = json.loads((RUN / "conclusion.json").read_text(encoding="utf-8"))
+        self.assertEqual(conc["named_differing_member"], "cpp-options.signature")
+        self.assertEqual(conc["named_constructor_field"], "ifaceCppSig")
+        self.assertEqual(conc["named_ghc_value"], "opt_P_signature")
+        self.assertTrue(conc["dummy_abi_equal"])
+        self.assertTrue(conc["includes_equal"])
+        self.assertFalse(conc["goal_0020_may_complete"])
+        self.assertFalse(conc["e6_may_proceed"])
+        self.assertFalse(conc["check_bin_ghc_executed"])
+        dummy_f = (RUN / "dumps/first/Dummy_bignum.hi.iface.txt").read_text(
+            encoding="utf-8"
+        )
+        dummy_c = (RUN / "dumps/check/Dummy_bignum.hi.iface.txt").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("no detailed info", dummy_f)
+        self.assertNotIn("no detailed info", dummy_c)
+        self.assertIn("flags: fingerprint: ffd21fb7d0feb98704f96f3aead73a32", dummy_f)
+        self.assertIn("flags: fingerprint: bbeda5f6399e10cd0814595439e4846a", dummy_c)
+        self.assertIn("ABI hash: 4d4d9e96409a14fcfb94bb3a3c876f7b", dummy_f)
+        self.assertIn("ABI hash: 4d4d9e96409a14fcfb94bb3a3c876f7b", dummy_c)
+        self.assertIn("src hash: a0ab9e4268aa5e2cdb9ebff5488d04c5", dummy_f)
+        self.assertIn("src hash: a0ab9e4268aa5e2cdb9ebff5488d04c5", dummy_c)
+        self.assertIn("(9711c37daff6e712ea20f13bdb59235e) []", dummy_f)
+        self.assertIn("(b0625122fab652163853820b259a17cb) []", dummy_c)
+        maybe_f = (RUN / "dumps/first/Data.Maybe.hi.iface.txt").read_text(
+            encoding="utf-8"
+        )
+        maybe_c = (RUN / "dumps/check/Data.Maybe.hi.iface.txt").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("ABI hash: 1f13b3b08e4194d192bc82f99f71e7d6", maybe_f)
+        self.assertIn("ABI hash: 1f13b3b08e4194d192bc82f99f71e7d6", maybe_c)
+        self.assertIn("(fd40a0f41c66d81ab23e8d55264d6397) []", maybe_f)
+        self.assertIn("(9814f0d8f310841a06c9d647a12ca70e) []", maybe_c)
+        err = (RUN / "nix-rebuild-error.txt").read_text(encoding="utf-8")
+        self.assertIn("may not be deterministic", err)
+        self.assertIn("1wax7zhy0bbvwms2jmgflb9n4yf7hriq", err)
+        wrap = (RUN / "wrap-first.txt").read_text(encoding="utf-8")
+        self.assertIn(FWRITE, wrap)
+        self.assertIn(OBJDET, wrap)
+        self.assertLess(wrap.find(OBJDET), wrap.find(FWRITE))
+        self.assertEqual(
+            wrap, (RUN / "wrap-check.txt").read_text(encoding="utf-8")
+        )
 
 
 if __name__ == "__main__":

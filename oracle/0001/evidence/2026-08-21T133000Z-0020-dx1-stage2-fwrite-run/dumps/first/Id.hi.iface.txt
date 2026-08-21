@@ -1,0 +1,3802 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface GHC.Types.Id [self-recomp] 9140
+  ABI hash: c43324277f409046a51dbb3baecd8fc4
+  interface hash: 28d43babf5faf5bbd396bfad68b3be07
+  export avails hash: 81193bd4b2429cda497b3c28c2c0b01b
+  orphan-like hash: 78a922893f099f8fb9bd5cc445289bf5
+Self-Recomp
+  src hash: 238a036bf8ffacae18d64296666ed3c1
+  flags: fingerprint: a037bfef4b57fcdb106689ae91030afe
+         main-is: Nothing
+         safe-mode: none
+         lang: Just GHC2021
+         exts: [MonomorphismRestriction, MonoLocalBinds, RelaxedPolyRec,
+                ForeignFunctionInterface, ScopedTypeVariables, BangPatterns,
+                NamedFieldPuns, GADTSyntax, DoAndIfThenElse, ConstraintKinds,
+                PolyKinds, InstanceSigs, StandaloneDeriving, DeriveDataTypeable,
+                DeriveFunctor, DeriveTraversable, DeriveFoldable, DeriveGeneric,
+                DeriveLift, TypeSynonymInstances, FlexibleContexts,
+                FlexibleInstances, ConstrainedClassMethods, MultiParamTypeClasses,
+                ExistentialQuantification, EmptyDataDecls, KindSignatures,
+                GeneralizedNewtypeDeriving, PostfixOperators, TupleSections,
+                PatternGuards, RankNTypes, TypeOperators, ExplicitForAll,
+                TraditionalRecordSyntax, BinaryLiterals, HexFloatLiterals,
+                EmptyCase, NamedWildCards, TypeApplications, EmptyDataDeriving,
+                NumericUnderscores, StarIsType, ImportQualifiedPost,
+                StandaloneKindSignatures, FieldSelectors, ListTuplePuns,
+                ImplicitStagePersistence]
+         cpp-options:
+           includes:
+             /nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/global-autogen/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build./nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (308151f440576bc08fb4ec464d9ec362) []
+         js-options:
+           includes:
+             /nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/global-autogen/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build./nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (00000000000000000000000000000000) []
+         cmm-options:
+           includes:
+             /nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/global-autogen/nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build./nix/store/y7gqq93dpg27p2iz0svnhahbgqhrhq2y-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (00000000000000000000000000000000) []
+         paths: hc
+         prof: Nothing
+         ticky:
+         codegen:
+           Opt_OmitYields
+           Opt_ObjectDeterminism
+         fat-iface: False
+         debug-level: 0
+         caller-cc-filters: []
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import  -/  ghc-9.14:GHC.Builtin.PrimOps c0aaba18bfb99e24ffa19727a7518abb
+             exports: {orphan_like: 5e6b0d9ce66b2c515098e3641c23f2cb , imported avails: {explicit: [GHC.Builtin.PrimOps.PrimOp{GHC.Builtin.PrimOps.PrimOp}] , implicit_parents: {}}}
+             PrimOp 3e6d9313cd07dab8ccd0dd2571366c96,
+           import  -/  ghc-9.14:GHC.Builtin.Uniques 8c7a15d9e49f6b22db5e0ef1d91acde5
+             exports: {orphan_like: 1f077b2880335e45e391e25e8af01acb , imported avails: {explicit: [GHC.Builtin.Uniques.mkBuiltinUnique] , implicit_parents: {}}}
+             mkBuiltinUnique 4fc76c68ea28bd3fee81ae1c502df428,
+           import  -/  ghc-9.14:GHC.Core ed6037149353f6ecf8a84442793199d7
+             exports: {orphan_like: c2a3f744a147145dbb4e24fe122a7b67 , imported avails: {explicit: [GHC.Core.evaldUnfolding,
+                                                                                                    GHC.Core.hasSomeUnfolding,
+                                                                                                    GHC.Core.isCompulsoryUnfolding,
+                                                                                                    GHC.Core.isEvaldUnfolding,
+                                                                                                    GHC.Core.isStableUnfolding,
+                                                                                                    GHC.Core.noUnfolding,
+                                                                                                    GHC.Core.CoreExpr{GHC.Core.CoreExpr},
+                                                                                                    GHC.Core.CoreRule{GHC.Core.CoreRule},
+                                                                                                    GHC.Core.IdUnfoldingFun{GHC.Core.IdUnfoldingFun},
+                                                                                                    GHC.Core.Unfolding{GHC.Core.Unfolding,
+                                                                                                                       GHC.Core.BootUnfolding,
+                                                                                                                       GHC.Core.CoreUnfolding,
+                                                                                                                       GHC.Core.DFunUnfolding,
+                                                                                                                       GHC.Core.NoUnfolding,
+                                                                                                                       GHC.Core.OtherCon,
+                                                                                                                       GHC.Core.df_args,
+                                                                                                                       GHC.Core.df_bndrs,
+                                                                                                                       GHC.Core.df_con,
+                                                                                                                       GHC.Core.uf_cache,
+                                                                                                                       GHC.Core.uf_guidance,
+                                                                                                                       GHC.Core.uf_is_top,
+                                                                                                                       GHC.Core.uf_src,
+                                                                                                                       GHC.Core.uf_tmpl}] , implicit_parents: {GHC.Core.Unfolding}}}
+             CoreExpr b7f0c2a0521147cdf097f99df627b6f1
+             CoreRule 5a6521484bf30b02ef8c1b4390505290
+             CoreUnfolding d94c539f410af6fd3ce7946b0113c18f
+             IdUnfoldingFun 210aab7b521a6e8c6def4748f285dea3
+             NoUnfolding ec9112e071e3690bf5eb3272fb8d4c78
+             Unfolding a584d1c2ae306e8da8cd32d8e75c0a12
+             evaldUnfolding 494846eec4541aa51856cc98b572ebee
+             hasSomeUnfolding 8d1ff176c16d26691119b2ea1e86e8d8
+             isCompulsoryUnfolding 6d513830c66e3b9bfd25f187ace0e2c2
+             isEvaldUnfolding 98624dbaabd8d695b054f98cc45d2f26
+             isStableUnfolding fb3e2a63b1dbce655c8b2ca3a5f64550
+             noUnfolding 74a2987905058b736cac86ed984fbe92
+             uf_tmpl 10ecaeff55d2174ce9bb9f48b4b5590f,
+           import  -/  ghc-9.14:GHC.Core.Class be090c8f0b9ea758d26f67a205b1f1e5
+             exports: {orphan_like: c4d1f1526670278e37573a9e3dc970bd , imported avails: {implicit: f27da2f12f4069f7bd2fb2b30187f5a5}}
+             Class cb4e292f78b0c969d193fe926f6d9ecb,
+           import  -/  ghc-9.14:GHC.Core.DataCon 10a41f97480dcff446960c8e989d1ceb
+             exports: {orphan_like: c2e965068f5c6ed6135629c17c436c66 , imported avails: {implicit: ee8b255072e85c6c87ae95928ce8ebab}}
+             DataCon 879d704cfa57f89848baed1e4d65128c
+             StrictnessMark 73d66b24b0d32fa3395738848ebdc8fa
+             isMarkedStrict ea5b33888654cd51fc65b0d49e355c6a
+             isUnaryClassDataCon 42dc8afcb0bf0dfadecd71188028df03
+             isUnboxedSumDataCon 3948ec09c748cd8751d837a14286b9f1
+             isUnboxedTupleDataCon 6742f881dadbee4f5c854344c949fccf,
+           import  -/  ghc-9.14:GHC.Core.Multiplicity 8425813f3c97fd0ed1338b422a971205
+             exports: {orphan_like: 960e8239b6fac2514901d29de47009c2 , imported avails: {implicit: f9c71261e0926cbcda98b5cb8e5c802c}}
+             mkMultMul aa66723fb00b37dcf7b8155bf05fd6d1,
+           import  -/  ghc-9.14:GHC.Core.Predicate de2623c274c9fd42eebdede581a36a2d
+             exports: {orphan_like: 960e8239b6fac2514901d29de47009c2 , imported avails: {explicit: [GHC.Core.Predicate.isCoVarType] , implicit_parents: {}}}
+             isCoVarType eb401a94b7639d388e5041ee0b3c8939,
+           import  -/  ghc-9.14:GHC.Core.TyCo.Rep 02d04a4caadbc513d92b096a45de74f1
+             Kind 81f9106eb1d6ff401fcd475ce2af2cfe
+             Mult 2871955a890b3a5ab6d7d9d17d03684a
+             Scaled 6fc2e78d3fcd7b20ccc4abd3a2ea83ea
+             Scaled 598edf1d932d9d1254911685ecbbb729
+             Type 5acc8f61e6b12d6b131ef3a7298d395c,
+           import  -/  ghc-9.14:GHC.Core.Type 633087ebf4ae2ed6d52db54ede7e3010
+             exports: {orphan_like: 646ba05bf0d39597a5d3d1f36e34151a , imported avails: {implicit: 00cb8c01d56fa2f2bbec6f3b302d8f9c}}
+             ManyTy 2a09be90ad957d37b1bb65d164e9f273
+             isStrictType 8f6dbff761caf16f657c0a8f8a13bd12
+             mightBeLiftedType e7c036cb82c9b4e2c1b682ace77f6c72
+             seqType c1df4378f035c7eff83db53e718eb8ce
+             unrestricted 543524d19cfb4c7240272541ba94087f,
+           import  -/  ghc-9.14:GHC.Data.FastString af0e62a65e3991855222e153eebc19fd
+             exports: {orphan_like: 80ebcf18c1b8734c23df695ebb760e60 , imported avails: {implicit: 343b0feff97611e51f892306efcf6dda}}
+             FastString fdf10612ab123ed415761a7486707f94
+             fsLit 8ea788e5706e94a30cb08ad16aaec963,
+           import  -/  ghc-9.14:GHC.Data.Maybe 9f80f6b3a83591ba954f7a6430291931
+             exports: {orphan_like: fbbafb2cf0f6ec8e37c03e8bd11d475e , imported avails: {implicit: 57cd575290436449fef1094235f6d7f9}}
+             orElse 24e76cc75b8143a599b7289d77ea878d,
+           import  -/  ghc-9.14:GHC.Prelude 78fdc5d6555dcde1f627611cc0ba5e13
+             exports: {orphan_like: fbbafb2cf0f6ec8e37c03e8bd11d475e , imported avails: {implicit: 2f9376327c1daa095d2c72c98b4e934f}},
+           import  -/  ghc-9.14:GHC.Stg.EnforceEpt.TagSig 986f136abc76f59aebff6f881f5cb358
+             exports: {orphan_like: 77f631facbc27f39bfed32a830482aa5 , imported avails: {implicit: 257e89c5725b3a560801e745fb5add3d}}
+             TagSig e349913a068e82f181149ded7a797b36,
+           import  -/  ghc-9.14:GHC.StgToCmm.Types 7e9be56304750f09f63e2e39448dca24
+             LambdaFormInfo a427a4da4406a65d477b579cc716105c,
+           import  -/  ghc-9.14:GHC.Types.Basic 96646d0755ccccda3465e459cf7d316b
+             exports: {orphan_like: d4e489b36644cb19178cdb88bab273d3 , imported avails: {implicit: 3057c46add97bfec543fd289bfb93009}}
+             Activation 3bdf70ccd72d2a701d45d489dcc68f68
+             Arity a51300abdbf60dd2ef3a284df4defc69
+             CbvMark 806979cf8fa8468d08d56b6eb841ef8b
+             InlinePragma 8b9d6934dac058c9009998f36a59db28
+             JoinArity 4e548af0cdc68698f7dcbf2941199311
+             MarkedCbv 58d7e7b80acb7a79cd60e4d116c47865
+             NoOneShotInfo cbad23278d0b9159b7fe964a04fd477f
+             NotMarkedCbv ac5f124597b9e9d4634efdb804d621c5
+             OccInfo 4f6f861b6fb35d2c1a624c677f30cd85
+             OneShotInfo a975394c2d72040784184bb5081ee2c8
+             OneShotLam 7a5f72faa203f06c90f1f4410932a217
+             RepArity b53b91f97b91bdf6cd0eeb10b3bf3a23
+             RuleMatchInfo 2b887cf83bd2ba1047bc1ae8a75d620e
+             inlinePragmaActivation c1df88ca283967b0c16eb2c7305b8908
+             inlinePragmaRuleMatchInfo 0ce43dd4448c1867019349466bb3c771
+             isAlwaysActive c8fc987b27cea459dc37d9f701091787
+             isConLike 9a16bd0d040803ae5a91dd5a771450db
+             isDeadOcc 34be0f0c4ece4d09469ed15116a933cc
+             isMarkedCbv db66e26998ce6324458426ada004bd19
+             noOccInfo 6244ad9969bdc43dfa855e5f81a23c45
+             setInlinePragmaActivation 4b8cb0c3c2e45512f26710a90fbda583
+             zapOccTailCallInfo 6f73d2fafc2438909ef5884544a566c0,
+           import  -/  ghc-9.14:GHC.Types.Cpr b8dd30a4da352f17b5772a0bb5751889
+             exports: {orphan_like: 8e75e6bf851abbe40e3d35eda8e38b8d , imported avails: {implicit: 2891aba4555e213de255c7e5d429e9b0}}
+             CprSig baac74a9d7480befcf9b02e66d94037a
+             prependArgsCprSig 1e6d859702b08f0f224b3166183c6a5c,
+           import  -/  ghc-9.14:GHC.Types.Demand 0257ba24bb25fb79d0f6b6943be8281f
+             exports: {orphan_like: 8e75e6bf851abbe40e3d35eda8e38b8d , imported avails: {implicit: ba2be2765c594fb53e85e4244f72bdea}}
+             Demand cd681c13b86cc01cdf45788ebba736b1
+             DmdSig 2218082b7674cd488b9dfad0ba216d25
+             isDeadEndSig 143adb6389ee81ab5af7888ef85fb1a4
+             isStrUsedDmd 0ed56d9c9e36c51d2b288ed0e2882e66
+             nopSig b58d617a5a67371a6a141fca8e921651
+             prependArgsDmdSig c69d067756657d56ae1ef858b9d65f84,
+           import  -/  ghc-9.14:GHC.Types.ForeignCall 121c04c33a79e42b13151493be6adc7d
+             exports: {orphan_like: 42c4ea42bdfcdc1298c9847cf9c12955 , imported avails: {implicit: 8d12dcf41090b5af225da72387feeb0e}}
+             ForeignCall f00fb5fbd7448ede28878f31dd8c78dd,
+           import  -/  ghc-9.14:GHC.Types.Id.Info a6e224045f098586338988fd2d2f382e
+             exports: {orphan_like: e6bb2286d9de23cbf4b3e7ad13c75493 , imported avails: {implicit: aa1a1aa299e47e4c50053325c9633a43}}
+             CafInfo 6944fefccf4e75ffa3d9133ca1675939
+             ClassOpId 0b72198da6c6f6b284b3a2d1b982d0b1
+             CoVarId 20e918bc76194334ed9d3602835a68e7
+             DFunId 31131d12695e7c9c2ce2192c8c80b851
+             DataConWorkId 8111cb7390e09a10bd8937fdaa842b9c
+             DataConWrapId 5cb24e1bae09b21b911224dfdfbb3095
+             FCallId d8e93b3860b9a47af0faa8188b13b5fa
+             IdDetails 93c3e8be48dd81cc02e86f8a214dccad
+             IdInfo 06addfa5bfebe5b9d7d6de5e501e5bc8
+             JoinId 69cba7a0197e10a3082cb866c691265b
+             PrimOpId bdc458d15c2d7346c06b8d2e2379c289
+             RecSelData 8c8446f28ae515fe52931b4124062427
+             RecSelId df65096103bff6db21ad5a159303271c
+             RecSelParent fef8935eb5e5c49d2a7499a9e30bcb22
+             RecSelPatSyn 04843d0a96d87207e08747992954856c
+             RuleInfo 5667d58367a4db2965e0e4368da241a0
+             VanillaId 72812f3324e212739f08eb8521749267
+             WorkerLikeId ff6661a75aeb9aacc901b45c3cdd9844
+             arityInfo 3df8d6c4ad350bef77999dc4f1d4c75a
+             cafInfo df414b53d84de54a8d879d07aef683a2
+             callArityInfo b3df0e89ad360dfc06612707c4ec2e79
+             cprSigInfo fc641813fbf331eb63b4c0dbf47a2bbb
+             demandInfo 74751e017c83e8ce55208a47a8e9c7d7
+             dmdSigInfo 8fe4aa0be34b63449327d5ddc2eaa378
+             floatifyDemandInfo dae682e5c5d7bc9b9452256e77b22e38
+             inlinePragInfo d6036a7374ef584436a6ea2e4323b331
+             isEmptyRuleInfo c15202d4d300441516b82b070fd0d74a
+             lfInfo 6881dc7ee016660555bfbf281780335c
+             occInfo dfab70f6221dd4bd4f5e3fb0f4ae2f55
+             oneShotInfo 19f1f5d177fb8361ad122d5b41725f42
+             pprIdDetails 1a62c993a0f63a7f758fc8eb65ccb6c3
+             realUnfoldingInfo 2f14094e24ce91cf18e50db37d6fcef3
+             ruleInfo 7f4b4faeaf8150eea7d5c308e95c9342
+             ruleInfoRules 0f1a46f80e05b0e485f08b9934d627d1
+             sel_naughty 5d2cdb353f54e5c42ec75f7cb04b92ad
+             sel_tycon 1d2858012fb3524a78c126442aa7e091
+             setArityInfo a0fdf58e5e8c71a8378a995bd78801e5
+             setCafInfo 896c5f6bc3067afd4661bb9276b0079c
+             setCallArityInfo 4c08968eb026961894fed651641ea18b
+             setCprSigInfo f1d8bae7d5cf176121a33c45765be46d
+             setDemandInfo 729f83125dd78b1b21e8399cbdbdc16c
+             setDmdSigInfo ab1b47db417c93aeab7f6dafd22733da
+             setInlinePragInfo 80b592966fdbee7c1c333be5ae776360
+             setLFInfo 1298ebbf310ba8f12b358d06f50868e7
+             setOccInfo 9c543b3c19bb57761cd6f7c1b2fdcc90
+             setOneShotInfo cc97fa53dc7e312f4965edcd6d8ed0f6
+             setRuleInfo 2f6b2f4b1200d04ecea1cb609b330738
+             setTagSig a0b63a5cfe2edc9eede60c68b46e47a4
+             setUnfoldingInfo e89cf9e796bd24320e497c45220941c4
+             tagSig 1e8c793bf0efaae4a9ec3123fb3d1252
+             unfoldingInfo fd58ac9dc405847da82363ac440d4e2e
+             vanillaIdInfo 9dd077bbecb16e767cdc0c0d0d493acc
+             zapFragileInfo f02d8d9dd72cb3e43a0a1e36b153ba42
+             zapLamInfo a6b3fbaa33c3207fc39c38878c8777b5
+             zapTailCallInfo e299850569701207be8feaaac561f630
+             zapUsageEnvInfo ed5793447fd27991b3ed08d93aaec401
+             zapUsageInfo fc8ac325bf55e789667635f231e2b9e0
+             zapUsedOnceInfo 56a5185053af42ce3ac62f27fd4ef6dd,
+           import  -/  ghc-9.14:GHC.Types.Name 14ed0699ac228ddae15b50fd3f43ddea
+             exports: {orphan_like: 31f5994356438ec1576200cc0ee6064c , imported avails: {implicit: 1189854d6db7873993f124b1fed2ec1b}}
+             Name 25344ab6dbd9c594a8221df8bd54d93b
+             getName 752bda51338640be9fe847668e3ae970
+             isInternalName 370512ac93da4771b844eea333a46cd5
+             localiseName 314def25ae238dd30f8f9aeff2342089
+             mkDerivedInternalName c8737e404315d8562919323cb5eaccfe
+             mkInternalName 243a01e01d3da32b0445a431ee9595d8
+             mkSystemVarName c0571630c2218ee3336c74c15c04a85e
+             nameIsLocalOrFrom 65d081e974471ec7690d41ea384e3a42
+             nameNameSpace f8c2d6ccfda4917a0dc2c045d9604c1e,
+           import  -/  ghc-9.14:GHC.Types.Name.Occurrence 9eba74d4fb94b9ba05fff334d96a10e8
+             OccName 3b487d4db8a45844325916b9e3ca7e39
+             isFieldNameSpace c865efa53adc5bc9ff82d8c33fe902c9
+             mkWorkerOcc d67a6498d10a5f54547575adedd0c51f,
+           import  -/  ghc-9.14:GHC.Types.RepType 76259d85da020da8b3c5d1929acc5dfa
+             exports: {orphan_like: 8e75e6bf851abbe40e3d35eda8e38b8d , imported avails: {implicit: 15ca128f7103a95f64fbcdb2ca558eb3}}
+             countFunRepArgs c71718cbd5bcade68602e78f2133112c,
+           import  -/  ghc-9.14:GHC.Types.SrcLoc 3fae968338acbf64cfa7ff9df7c07239
+             exports: {orphan_like: fbbafb2cf0f6ec8e37c03e8bd11d475e , imported avails: {implicit: 10aae21d94158f52864d465eb372c0da}}
+             SrcSpan 27675fc1761672863298e6fb9b5422b1,
+           import  -/  ghc-9.14:GHC.Types.Unique e5162ef20ee4e5e50c12a13495bf6f03
+             exports: {orphan_like: fbbafb2cf0f6ec8e37c03e8bd11d475e , imported avails: {implicit: 17abb6f1553b6fe958246bda7b1823a8}}
+             Unique bfa2518ba2c2178f92e5917e2a4dd4e0,
+           import  -/  ghc-9.14:GHC.Types.Unique.Supply b323834a5ae37a745068248317c6cb04
+             exports: {orphan_like: fbbafb2cf0f6ec8e37c03e8bd11d475e , imported avails: {implicit: b6db0bd472d016f763fd84a505114184}}
+             MonadUnique 3dd52c6d34267b919ea6780008a0b0c2
+             getUniqueM 041029f45b7eab559c634c712051a107,
+           import  -/  ghc-9.14:GHC.Types.Var 02bff4dd7f12afbc63b5e0ce230c3d49
+             exports: {orphan_like: 32b9eca8a67f8656fba653f7fd3702fc , imported avails: {implicit: 41d6c2a7a1c1019f1ac3bfae5297f1ee}}
+             CoVar f3742672fe48dc16f55f367d3aff8c58
+             Id 77884e441095027aff5c0a3d8538dd78
+             InId 39bb69edef8e6c614ff747f50f85c46a
+             InVar 50eb5576616151c2c5ba171f333a2ada
+             JoinId f67856c79912ba2a3ee5bce6070881b9
+             OutId af50d895987429e281134e3417d29d26
+             OutVar e2721eefc8d3a7510ccfe50ebb1fd684
+             Var 1dacd3b4f43363d521170f961966bd40
+             globaliseId d469f305f3b94f86875b38886716dbf1
+             idDetails ad3af5d07b89565dcb9f95fbe26c7e23
+             idInfo fcc4022209fc3f0181daf72f90fb62bd
+             idMult 4fb9684ceb70140032c16be4e6b81579
+             isExportedId b842e07c07be2debafdfe7b25c487f1a
+             isGlobalId d6be3f47db2e766e067299cb4660ebd6
+             isId 504e31599a1d51393580a006d75a4583
+             isLocalId 763ce17abdfa45a5cb0d7f0ea3f69207
+             lazySetIdInfo ad2a45e3096557e815a9ba4470f94489
+             mkExportedLocalVar adc647d76f9400e69e9bdfe068d387b5
+             mkGlobalVar ed05c3f8b2dba3772997048674992fd5
+             mkLocalVar 85de7f35441122748235e3998316ce9d
+             setIdDetails 07a8b6ce7884012b993e7e0e99cdccab
+             setIdExported 127da219d5b5df1d3608d97c4e43f0ca
+             setIdMult 9c9f0b408718ad323f794e004716e0ed
+             setIdNotExported 3ec149aa9608f4fb212650830987a46a
+             setVarName 6691acbc1d20e494a834c6ea70b74fb6
+             setVarType ac0e0d0c4fbe4c12af4c174eeea7135f
+             setVarUnique 03956462bc20947ae2821c4bd52ca7d5
+             updateIdTypeAndMult 64801f6333ebce8ed0fd8800e45ceda9
+             updateIdTypeAndMultM bc25b66142ec7f9acf11df85cec2a0f4
+             updateIdTypeButNotMult 0fa4d4a5edb1fd43b8c661b1370efbe7
+             varName 4e271fdbd61ed6a71a9627cd52f51890
+             varType 279d19498b346e215c530738c58b2784
+             varUnique 636ce10ddc9b9c77b0ef6e0c38256c02,
+           import  -/  ghc-9.14:GHC.Unit.Module 9630f1cbf0164ba1b6f736996a93d92a
+             exports: {orphan_like: 42c4ea42bdfcdc1298c9847cf9c12955 , imported avails: {implicit: 20c7af30aeb1f6f47c42ac23858fad95}},
+           import  -/  ghc-9.14:GHC.Unit.Types 27ff066d7daca470d4fb125b77447305
+             Module 9801f5a4aacfe6685909abe833e2bc7d,
+           import  -/  ghc-9.14:GHC.Utils.Misc c0367a29ef9211a49a33221aa7b29601
+             exports: {orphan_like: 2284583e73c260cfb6a1bfd21089a6ec , imported avails: {implicit: d64779589c11e7926d23551bdb414a0c}}
+             HasDebugCallStack c004308d3b5c08a843d4075077bc8f6e
+             count 0761869254588fb6b50f75e1b74186fd
+             dropWhileEndLE d8b7905ed1c286a466370074be6903af,
+           import  -/  ghc-9.14:GHC.Utils.Outputable 3e9416399f6c223070a0fc124367366a
+             exports: {orphan_like: 558cd25c57a76db984bec2ede472356e , imported avails: {implicit: b7eb6d480259df2fef8cfec11ca50e13}}
+             $$ 68e3de9a1bc8b49e4a9c2eed5907c1d4
+             <+> 38862c702a82f70c9d6483094daa8094
+             <> e06685d1094f05566c11389b17e3b4bf
+             JoinPoint 8feb18262290c0c480e8fb2712d89935
+             JoinPointHood 924800380740e1d440f5018a23246c88
+             NotJoinPoint 3e0f379312d40fc3dd9700f94501bed3
+             ppr d95265cb2beabc10057b823ffb7edfe1
+             text 3268dd7ac67679607b3faef5165b8729,
+           import  -/  ghc-9.14:GHC.Utils.Panic d792b62cbbac1590d1e95ed78378d27e
+             exports: {orphan_like: fbbafb2cf0f6ec8e37c03e8bd11d475e , imported avails: {implicit: 2399b500f8d0ea8ac565604e20b34aa1}}
+             assertPpr 3b5d56a149f26ece0934f90bf34acddc
+             pprPanic 97a6b659a7bbf2229d32fbac36b14a06,
+           import  -/  ghc-9.14:GHC.Utils.Panic.Plain 81a43bd27c5a889e9f5ccf24e03b8e3b
+             assert 358350c510dfca608e48247bf0fdc951
+             panic 7f5ff86ce763ff59b13f0c8d90c694c7,
+           import  -/  ghc-9.14:GHC.Utils.Trace 30b26b9f44fc74b290880a63f6afbd5d
+             pprTrace b2918c2ad51fdc84ebef47202840e024
+             pprTraceDebug 048977b4f5990d4de1065680c63cb653
+             warnPprTrace 0723d8c5397b1f565df36b9c9971f7fe,
+           import  -/  GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,
+           import  -/  GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,
+           import  -/  GHC.Internal.Data.Foldable 069f7be8b2993eae597dc8e76eecbe7c,
+           import  -/  GHC.Internal.Data.Maybe 60eb1fdc6b978240c8891f77ed3595b8,
+           import  -/  GHC.Internal.List ba3a8101a191f4b23648fd42a654af69,
+           import  -/  GHC.Internal.Num 52a15cc6290a9f52be9108ca5ea13d6e]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  alwaysActiveUnfoldingFun
+  asJoinId
+  asJoinId_maybe
+  asNonWorkerLikeId
+  asWorkerLikeId
+  clearOneShotLambda
+  dataConWrapUnfolding_maybe
+  floatifyIdDemandInfo
+  hasNoBinding
+  idArity
+  idCafInfo
+  idCallArity
+  idCbvMarkArity
+  idCbvMarks_maybe
+  idCoreRules
+  idCprSig
+  idDataCon
+  idDemandInfo
+  idDmdSig
+  idFunRepArity
+  idHasRules
+  idInlineActivation
+  idInlinePragma
+  idIsFrom
+  idJoinArity
+  idJoinPointHood
+  idLFInfo_maybe
+  idName
+  idOccInfo
+  idOneShotInfo
+  idRuleMatchInfo
+  idScaledType
+  idSpecialisation
+  idTagSig_maybe
+  idType
+  idUnfolding
+  idUnique
+  isClassOpId
+  isClassOpId_maybe
+  isConLikeId
+  isDFunId
+  isDataConId
+  isDataConId_maybe
+  isDataConRecordSelector
+  isDataConWorkId
+  isDataConWorkId_maybe
+  isDataConWrapId
+  isDataConWrapId_maybe
+  isDeadBinder
+  isDeadEndId
+  isFCallId
+  isFCallId_maybe
+  isImplicitId
+  isJoinId
+  isNaughtyRecordSelector
+  isPatSynRecordSelector
+  isPrimOpId
+  isPrimOpId_maybe
+  isRecordSelector
+  isStrictId
+  isWorkerLikeId
+  lazySetIdInfo
+  localiseId
+  maybeModifyIdInfo
+  mkExportedLocalId
+  mkExportedVanillaId
+  mkGlobalId
+  mkLocalCoVar
+  mkLocalId
+  mkLocalIdOrCoVar
+  mkLocalIdWithInfo
+  mkScaledTemplateLocal
+  mkSysLocal
+  mkSysLocalM
+  mkSysLocalOrCoVar
+  mkSysLocalOrCoVarM
+  mkTemplateLocal
+  mkTemplateLocals
+  mkTemplateLocalsNum
+  mkUserLocal
+  mkUserLocalOrCoVar
+  mkVanillaGlobal
+  mkVanillaGlobalWithInfo
+  mkWorkerId
+  modifyIdInfo
+  modifyInlinePragma
+  noUnfoldingFun
+  realIdUnfolding
+  recordSelectorTyCon
+  recordSelectorTyCon_maybe
+  scaleIdBy
+  scaleVarBy
+  setCaseBndrEvald
+  setIdArity
+  setIdCafInfo
+  setIdCallArity
+  setIdCbvMarks
+  setIdCprSig
+  setIdDemandInfo
+  setIdDmdSig
+  setIdExported
+  setIdInfo
+  setIdLFInfo
+  setIdName
+  setIdNotExported
+  setIdOccInfo
+  setIdOneShotInfo
+  setIdSpecialisation
+  setIdTagSig
+  setIdType
+  setIdUnfolding
+  setIdUnique
+  setInlineActivation
+  setInlinePragma
+  setOneShotLambda
+  transferPolyIdInfo
+  updOneShotInfo
+  whenActiveUnfoldingFun
+  zapFragileIdInfo
+  zapIdDmdSig
+  zapIdOccInfo
+  zapIdTailCallInfo
+  zapIdUnfolding
+  zapIdUsageEnvInfo
+  zapIdUsageInfo
+  zapIdUsedOnceInfo
+  zapJoinId
+  zapLamIdInfo
+  zapStableUnfolding
+  GHC.Types.Var.globaliseId
+  GHC.Types.Var.idDetails
+  GHC.Types.Var.idInfo
+  GHC.Types.Var.idMult
+  GHC.Types.Var.isExportedId
+  GHC.Types.Var.isGlobalId
+  GHC.Types.Var.isId
+  GHC.Types.Var.isLocalId
+  GHC.Types.Var.setIdMult
+  GHC.Types.Var.updateIdTypeAndMult
+  GHC.Types.Var.updateIdTypeAndMultM
+  GHC.Types.Var.updateIdTypeButNotMult
+  GHC.Core.IdUnfoldingFun
+  GHC.Types.Var.Id
+  GHC.Types.Var.InId
+  GHC.Types.Var.InVar
+  GHC.Types.Var.JoinId
+  GHC.Types.Var.OutId
+  GHC.Types.Var.OutVar
+  GHC.Types.Var.Var
+  GHC.Utils.Outputable.JoinPointHood
+defaults:
+direct module dependencies: ghc-9.14:GHC.Builtin.PrimOps [boot]
+                            normal ghc-9.14:GHC.Builtin.Uniques normal ghc-9.14:GHC.Core
+                            normal ghc-9.14:GHC.Core.Class normal ghc-9.14:GHC.Core.DataCon
+                            normal ghc-9.14:GHC.Core.Multiplicity
+                            normal ghc-9.14:GHC.Core.Predicate normal ghc-9.14:GHC.Core.Type
+                            normal ghc-9.14:GHC.Data.FastString normal ghc-9.14:GHC.Data.Maybe
+                            normal ghc-9.14:GHC.Prelude
+                            normal ghc-9.14:GHC.Stg.EnforceEpt.TagSig
+                            normal ghc-9.14:GHC.Types.Basic normal ghc-9.14:GHC.Types.Cpr
+                            normal ghc-9.14:GHC.Types.Demand
+                            normal ghc-9.14:GHC.Types.ForeignCall
+                            normal ghc-9.14:GHC.Types.Id.Info normal ghc-9.14:GHC.Types.Name
+                            normal ghc-9.14:GHC.Types.RepType normal ghc-9.14:GHC.Types.SrcLoc
+                            normal ghc-9.14:GHC.Types.Unique
+                            normal ghc-9.14:GHC.Types.Unique.Supply
+                            normal ghc-9.14:GHC.Types.Var normal ghc-9.14:GHC.Unit.Module
+                            normal ghc-9.14:GHC.Utils.Misc normal ghc-9.14:GHC.Utils.Outputable
+                            normal ghc-9.14:GHC.Utils.Panic
+boot module dependencies: (ghc-9.14,
+                           GHC.Builtin.PrimOps {-# SOURCE #-})
+                          (ghc-9.14, GHC.Builtin.Types {-# SOURCE #-})
+                          (ghc-9.14, GHC.Cmm.CLabel {-# SOURCE #-}) (ghc-9.14, GHC.Core)
+                          (ghc-9.14, GHC.Core.Coercion) (ghc-9.14, GHC.Core.DataCon)
+                          (ghc-9.14, GHC.Core.Ppr {-# SOURCE #-})
+                          (ghc-9.14, GHC.Core.TyCo.FVs) (ghc-9.14, GHC.Core.TyCo.Ppr)
+                          (ghc-9.14, GHC.Core.TyCo.Rep) (ghc-9.14, GHC.Core.TyCon)
+                          (ghc-9.14, GHC.Core.Type)
+                          (ghc-9.14, GHC.CoreToIface {-# SOURCE #-})
+                          (ghc-9.14, GHC.Hs.Doc {-# SOURCE #-}) (ghc-9.14, GHC.Iface.Type)
+                          (ghc-9.14, GHC.Tc.Types.Origin {-# SOURCE #-})
+                          (ghc-9.14, GHC.Tc.Utils.TcType {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Id {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Id.Info)
+                          (ghc-9.14, GHC.Types.Id.Make {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Name) (ghc-9.14, GHC.Types.Name.Occurrence)
+                          (ghc-9.14, GHC.Types.TyThing {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Var) (ghc-9.14, GHC.Unit.Types)
+                          (ghc-9.14, Language.Haskell.Syntax.Expr {-# SOURCE #-})
+                          (ghc-9.14, Language.Haskell.Syntax.Type {-# SOURCE #-})
+direct package dependencies:
+plugin package dependencies:
+orphans: Data.Binary.Generic Data.ByteString.Builder
+         GHC.Core.Coercion.Axiom GHC.Core.DataCon GHC.Core.Ppr
+         GHC.Hs.Extension GHC.Hs.Specificity GHC.Types.Basic
+         GHC.Types.FieldLabel GHC.Types.Name GHC.ForeignSrcLang
+         GHC.LanguageExtensions GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext Control.Monad.STM
+         Data.Time.Calendar.Gregorian Data.Time.Format.Format.Instances
+         Data.Time.Format.ISO8601 Data.Time.Format.Parse
+         Data.Time.Format.Parse.Instances
+         Data.Time.LocalTime.Internal.LocalTime
+         Data.Time.LocalTime.Internal.ZonedTime
+family instance modules: Control.Applicative Data.Array.Byte
+                         Data.Complex Data.Functor.Compose Data.Functor.Product
+                         Data.Functor.Sum Data.Semigroup Data.ByteString.Builder.Internal
+                         Data.ByteString.Internal.Type Data.ByteString.Lazy.Internal
+                         Data.ByteString.Short.Internal Data.Graph Data.IntMap.Internal
+                         Data.IntSet.Internal Data.Map.Internal Data.Sequence.Internal
+                         Data.Set.Internal Data.Tree Control.DeepSeq GHC.Core.Map.Type
+                         GHC.Data.Bag GHC.Data.TrieMap GHC.Data.Word64Map.Internal
+                         GHC.Data.Word64Set.Internal GHC.Hs.Extension GHC.Types.Tickish
+                         GHC.Utils.Outputable GHC.Internal.ByteOrder
+                         GHC.Internal.Control.Arrow GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Data.Version GHC.Internal.ForeignSrcLang
+                         GHC.Internal.Functor.ZipList GHC.Internal.Generics
+                         GHC.Internal.IO.Exception GHC.Internal.IsList
+                         GHC.Internal.LanguageExtensions GHC.Internal.TH.Syntax
+                         System.OsString.Internal.Types Text.PrettyPrint.Annotated.HughesPJ
+                         Text.PrettyPrint.HughesPJ Data.Time.Calendar.CalendarDiffDays
+                         Data.Time.Calendar.Days Data.Time.Calendar.Month
+                         Data.Time.Calendar.Quarter Data.Time.Calendar.Week
+                         Data.Time.Clock.Internal.SystemTime
+                         Data.Time.Clock.Internal.UTCTime
+                         Data.Time.Clock.Internal.UniversalTime
+                         Data.Time.LocalTime.Internal.CalendarDiffTime
+                         Data.Time.LocalTime.Internal.LocalTime
+                         Data.Time.LocalTime.Internal.TimeOfDay
+                         Data.Time.LocalTime.Internal.TimeZone
+                         Data.Time.LocalTime.Internal.ZonedTime Control.Monad.Trans.Cont
+                         Control.Monad.Trans.Except Control.Monad.Trans.Identity
+                         Control.Monad.Trans.Maybe Control.Monad.Trans.RWS.Lazy
+                         Control.Monad.Trans.RWS.Strict Control.Monad.Trans.Reader
+                         Control.Monad.Trans.State.Lazy Control.Monad.Trans.State.Strict
+                         Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict
+fixities infixl 1 asJoinId, infixl 1 asJoinId_maybe,
+         infixl 1 idCafInfo, infixl 1 setIdArity, infixl 1 setIdCallArity,
+         infixl 1 setIdCbvMarks, infixl 1 setIdCprSig,
+         infixl 1 setIdDemandInfo, infixl 1 setIdDmdSig,
+         infixl 1 setIdOccInfo, infixl 1 setIdOneShotInfo,
+         infixl 1 setIdSpecialisation, infixl 1 setIdUnfolding,
+         infixl 1 setInlineActivation, infixl 1 setInlinePragma
+f65454308af9124e110028d7b99e10e4
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+a8a5babc2b4f6e36e3bfe566abf622f0
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+c67c514eaea6d31b0343497db6244d4a
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "GHC.Types.Id"#]
+12b4f53c249e8e185cf461b876975376
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+2e180687bf3b1e2e8596237d39e44c18
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ghc-9.14"#]
+5a8f6c55c6936957b54734b0b47fe6a5
+  $widCbvMarkArity :: GHC.Types.Var.Id -> GHC.Internal.Prim.Int#
+  StrWork([!])
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (fn['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case fn of wild {
+                DEFAULT
+                -> case idCbvMarkArity2 wild ret_ty GHC.Internal.Prim.Int# of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> 0#
+                     GHC.Types.Id.Info.JoinId _arity marks
+                     -> case marks of wild2 {
+                          GHC.Internal.Maybe.Nothing -> 0#
+                          GHC.Internal.Maybe.Just x -> idCbvMarkArity1 x }
+                     GHC.Types.Id.Info.WorkerLikeId marks -> idCbvMarkArity1 marks } }]
+a50b13b190de84062777e49060d9d9ea
+  $wmkScaledTemplateLocal ::
+    GHC.Internal.Prim.Int#
+    -> GHC.Core.TyCo.Rep.Scaled GHC.Core.TyCo.Rep.Type
+    -> GHC.Types.Var.Id
+  StrWork([~, !])
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <L><1L>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (ww['GHC.Internal.Types.Many] :: GHC.Internal.Prim.Int#)
+                (ds['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Scaled
+                                                   GHC.Core.TyCo.Rep.Type) ->
+              case ds of wild { GHC.Core.TyCo.Rep.Scaled w ty ->
+              case GHC.Core.Predicate.isEqPred ty of wild1 {
+                GHC.Internal.Types.False
+                -> case w of w1 { DEFAULT ->
+                   let {
+                     unbx :: GHC.Internal.Prim.Word64# NotJoinPoint []
+                     = GHC.Internal.Prim.or64#
+                         4755801206503243776#Word64
+                         (GHC.Internal.Prim.and64#
+                            (GHC.Internal.Prim.int64ToWord64#
+                               (GHC.Internal.Prim.intToInt64# ww))
+                            72057594037927935#Word64)
+                   } in
+                   GHC.Types.Var.Id
+                     (GHC.Types.Name.Name
+                        GHC.Types.Name.System
+                        mkScaledTemplateLocal1
+                        unbx
+                        GHC.Types.SrcLoc.noSrcSpan)
+                     unbx
+                     ty
+                     w1
+                     GHC.Types.Var.mkCoVar1
+                     GHC.Types.Id.Info.VanillaId
+                     GHC.Types.Id.Info.vanillaIdInfo }
+                GHC.Internal.Types.True
+                -> case GHC.Core.Type.$bManyTy of w1 { DEFAULT ->
+                   let {
+                     unbx :: GHC.Internal.Prim.Word64# NotJoinPoint []
+                     = GHC.Internal.Prim.or64#
+                         4755801206503243776#Word64
+                         (GHC.Internal.Prim.and64#
+                            (GHC.Internal.Prim.int64ToWord64#
+                               (GHC.Internal.Prim.intToInt64# ww))
+                            72057594037927935#Word64)
+                   } in
+                   GHC.Types.Var.Id
+                     (GHC.Types.Name.Name
+                        GHC.Types.Name.System
+                        mkScaledTemplateLocal1
+                        unbx
+                        GHC.Types.SrcLoc.noSrcSpan)
+                     unbx
+                     ty
+                     w1
+                     GHC.Types.Var.mkCoVar1
+                     GHC.Types.Id.Info.CoVarId
+                     GHC.Types.Id.Info.vanillaIdInfo } } }]
+a13933821b14b33569b3a40306f58f9f
+  $wmkTemplateLocal ::
+    GHC.Internal.Prim.Int#
+    -> GHC.Core.TyCo.Rep.Type -> GHC.Types.Var.Id
+  StrWork([~, !])
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <L><SL>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (ww['GHC.Internal.Types.Many] :: GHC.Internal.Prim.Int#)
+                (ty['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type) ->
+              case mkExportedLocalId1 of wild { DEFAULT ->
+              case GHC.Core.Predicate.isEqPred ty of wild1 {
+                GHC.Internal.Types.False
+                -> let {
+                     unbx :: GHC.Internal.Prim.Word64# NotJoinPoint []
+                     = GHC.Internal.Prim.or64#
+                         4755801206503243776#Word64
+                         (GHC.Internal.Prim.and64#
+                            (GHC.Internal.Prim.int64ToWord64#
+                               (GHC.Internal.Prim.intToInt64# ww))
+                            72057594037927935#Word64)
+                   } in
+                   GHC.Types.Var.Id
+                     (GHC.Types.Name.Name
+                        GHC.Types.Name.System
+                        mkScaledTemplateLocal1
+                        unbx
+                        GHC.Types.SrcLoc.noSrcSpan)
+                     unbx
+                     ty
+                     wild
+                     GHC.Types.Var.mkCoVar1
+                     GHC.Types.Id.Info.VanillaId
+                     GHC.Types.Id.Info.vanillaIdInfo
+                GHC.Internal.Types.True
+                -> case GHC.Core.Type.$bManyTy of w1 { DEFAULT ->
+                   let {
+                     unbx :: GHC.Internal.Prim.Word64# NotJoinPoint []
+                     = GHC.Internal.Prim.or64#
+                         4755801206503243776#Word64
+                         (GHC.Internal.Prim.and64#
+                            (GHC.Internal.Prim.int64ToWord64#
+                               (GHC.Internal.Prim.intToInt64# ww))
+                            72057594037927935#Word64)
+                   } in
+                   GHC.Types.Var.Id
+                     (GHC.Types.Name.Name
+                        GHC.Types.Name.System
+                        mkScaledTemplateLocal1
+                        unbx
+                        GHC.Types.SrcLoc.noSrcSpan)
+                     unbx
+                     ty
+                     w1
+                     GHC.Types.Var.mkCoVar1
+                     GHC.Types.Id.Info.CoVarId
+                     GHC.Types.Id.Info.vanillaIdInfo } } }]
+66b2ded15c478be133303bb640ca6d77
+  alwaysActiveUnfoldingFun :: GHC.Core.IdUnfoldingFun
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Core.Unfolding of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   case ds9 of wild2 { GHC.Types.Basic.InlinePragma ds16 ds17 ds18 ds19 ds20 ->
+                   case ds19 of wild3 {
+                     DEFAULT -> GHC.Core.NoUnfolding
+                     GHC.Types.Basic.AlwaysActive -> idUnfolding wild } } } }]
+facdd01cfd98645451d49f77acdc035d
+  asJoinId ::
+    GHC.Types.Var.Id
+    -> GHC.Types.Basic.JoinArity -> GHC.Types.Var.JoinId
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (arity['GHC.Internal.Types.Many] :: GHC.Types.Basic.JoinArity) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.setIdDetails1 ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id varName1 bx varType1 varMult2 idScope2 ds id_info2
+                -> GHC.Types.Var.Id
+                     varName1
+                     bx
+                     varType1
+                     varMult2
+                     idScope2
+                     (GHC.Types.Id.Info.JoinId
+                        arity
+                        (case ds of wild1 {
+                           DEFAULT -> GHC.Internal.Maybe.Nothing @[GHC.Types.Basic.CbvMark]
+                           GHC.Types.Id.Info.JoinId _arity marks -> marks
+                           GHC.Types.Id.Info.WorkerLikeId marks
+                           -> GHC.Internal.Maybe.Just @[GHC.Types.Basic.CbvMark] marks }))
+                     id_info2 }]
+19c7452ff29e956a0b68905ececdfa86
+  asJoinId_maybe ::
+    GHC.Types.Var.Id
+    -> GHC.Utils.Outputable.JoinPointHood -> GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (ds['GHC.Internal.Types.Many] :: GHC.Utils.Outputable.JoinPointHood) ->
+              case ds of wild {
+                GHC.Utils.Outputable.JoinPoint bx
+                -> case id of wild1 {
+                     DEFAULT
+                     -> case GHC.Types.Var.setIdDetails1 ret_ty GHC.Types.Var.Id of {}
+                     GHC.Types.Var.Id varName1 bx1 varType1 varMult2 idScope2 ds1 id_info2
+                     -> GHC.Types.Var.Id
+                          varName1
+                          bx1
+                          varType1
+                          varMult2
+                          idScope2
+                          (GHC.Types.Id.Info.JoinId
+                             (GHC.Internal.Types.I# bx)
+                             (case ds1 of wild2 {
+                                DEFAULT -> GHC.Internal.Maybe.Nothing @[GHC.Types.Basic.CbvMark]
+                                GHC.Types.Id.Info.JoinId _arity marks -> marks
+                                GHC.Types.Id.Info.WorkerLikeId marks
+                                -> GHC.Internal.Maybe.Just @[GHC.Types.Basic.CbvMark] marks }))
+                          id_info2 }
+                GHC.Utils.Outputable.NotJoinPoint -> zapJoinId id }]
+2e0e39ae35d01f8e6a999d9b0c7a1b45
+  asNonWorkerLikeId :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case asNonWorkerLikeId1 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> let {
+                     $j :: GHC.Types.Id.Info.IdDetails -> GHC.Types.Var.Id
+                       JoinPoint(1) [Arity: 1, Strictness: <L>]
+                     = \ (new_details['GHC.Internal.Types.Many] :: GHC.Types.Id.Info.IdDetails)[OneShot] ->
+                       GHC.Types.Var.Id ds bx ds1 ds2 ds3 new_details ds5
+                   } in
+                   case ds4 of wild1 {
+                     DEFAULT -> wild
+                     GHC.Types.Id.Info.JoinId arity ds7
+                     -> case ds7 of wild2 {
+                          GHC.Internal.Maybe.Nothing -> wild
+                          GHC.Internal.Maybe.Just ds8
+                          -> $j
+                               (GHC.Types.Id.Info.JoinId
+                                  arity
+                                  (GHC.Internal.Maybe.Nothing @[GHC.Types.Basic.CbvMark])) }
+                     GHC.Types.Id.Info.WorkerLikeId ds7
+                     -> $j GHC.Types.Id.Info.VanillaId } }]
+b189a6068e9996266dcba6c380ef99aa
+  asNonWorkerLikeId1 ::
+    GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+58f2da46bbcc92d08c0cc7e8863ab693
+  asWorkerLikeId :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT -> case asWorkerLikeId2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> let {
+                     $j :: GHC.Types.Id.Info.IdDetails -> GHC.Types.Var.Id
+                       JoinPoint(1) [Arity: 1, Strictness: <L>]
+                     = \ (new_details['GHC.Internal.Types.Many] :: GHC.Types.Id.Info.IdDetails)[OneShot] ->
+                       GHC.Types.Var.Id ds bx ds1 ds2 ds3 new_details ds5
+                   } in
+                   case ds4 of wild1 {
+                     DEFAULT -> wild
+                     GHC.Types.Id.Info.VanillaId -> $j zapJoinId1
+                     GHC.Types.Id.Info.JoinId _arity ds7
+                     -> case ds7 of wild2 {
+                          GHC.Internal.Maybe.Nothing
+                          -> $j (GHC.Types.Id.Info.JoinId _arity asWorkerLikeId1)
+                          GHC.Internal.Maybe.Just ds8 -> wild } } }]
+960afd458d8da3b41cffccf4a9bdadf9
+  asWorkerLikeId1 ::
+    GHC.Internal.Maybe.Maybe [GHC.Types.Basic.CbvMark]
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Maybe.Just
+                @[GHC.Types.Basic.CbvMark]
+                (GHC.Internal.Types.[] @GHC.Types.Basic.CbvMark)]
+1358e1d5a59b90fefbc9126ebece94ab
+  asWorkerLikeId2 :: GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+f22be7b15f06ae0e48c320a18715d8bc
+  clearOneShotLambda :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 inlinePragInfo1 occInfo1 dmdSigInfo1 cprSigInfo1 demandInfo1 bx1 lfInfo1 tagSig1 ->
+                   GHC.Types.Var.Id
+                     ds1
+                     bx
+                     ds2
+                     ds3
+                     ds4
+                     ds5
+                     (GHC.Types.Id.Info.IdInfo
+                        ruleInfo1
+                        realUnfoldingInfo1
+                        inlinePragInfo1
+                        occInfo1
+                        dmdSigInfo1
+                        cprSigInfo1
+                        demandInfo1
+                        (GHC.Internal.Prim.and64# bx1 18446744073709551614#Word64)
+                        lfInfo1
+                        tagSig1) } }]
+d35ea7a2a0d1e37e1702e1b58270a618
+  dataConWrapUnfolding_maybe ::
+    GHC.Types.Var.Id -> GHC.Internal.Maybe.Maybe GHC.Core.CoreExpr
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case dataConWrapUnfolding_maybe1 wild
+                   ret_ty (GHC.Internal.Maybe.Maybe GHC.Core.CoreExpr)
+                   of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Maybe.Nothing @GHC.Core.CoreExpr
+                     GHC.Types.Id.Info.DataConWrapId ds7
+                     -> case ds5 of wild2 { GHC.Types.Id.Info.IdInfo ds8 ds9 ds10 ds11 ds12 ds6 ds13 bx1 ds14 ds15 ->
+                        case ds9 of wild3 {
+                          DEFAULT -> GHC.Internal.Maybe.Nothing @GHC.Core.CoreExpr
+                          GHC.Core.CoreUnfolding ds16 ds17 ds18 ds19 ds20
+                          -> GHC.Internal.Maybe.Just @GHC.Core.CoreExpr ds16 } } } }]
+292f6d294711e37e3fc9819b770f7faf
+  dataConWrapUnfolding_maybe1 ::
+    GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+eb5a129d84e0acd5c156706c7ce18ab5
+  floatifyIdDemandInfo :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds ds7 ds8 ds9 ds10 ds11 ds12 bx1 ds13 ds14 ->
+                   GHC.Types.Var.Id
+                     ds1
+                     bx
+                     ds2
+                     ds3
+                     ds4
+                     ds5
+                     (GHC.Types.Id.Info.IdInfo
+                        ds
+                        ds7
+                        ds8
+                        ds9
+                        ds10
+                        ds11
+                        (GHC.Types.Demand.floatifyDmd ds12)
+                        bx1
+                        ds13
+                        ds14) } }]
+136a2a6030addde329c2a4ffe1fae4b5
+  hasNoBinding :: GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case hasNoBinding1 wild ret_ty GHC.Internal.Types.Bool of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT
+                     -> case ds5 of wild2 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds6 ds12 bx1 ds13 ds14 ->
+                        case ds8 of wild3 {
+                          DEFAULT -> GHC.Internal.Types.False
+                          GHC.Core.CoreUnfolding ds15 ds16 ds17 ds18 ds19
+                          -> case ds16 of wild4 {
+                               DEFAULT -> GHC.Internal.Types.False
+                               GHC.Types.Basic.CompulsorySrc -> GHC.Internal.Types.True } } }
+                     GHC.Types.Id.Info.DataConWorkId dc
+                     -> case dc of wild2 { GHC.Core.DataCon.MkData ds7 ds8 ds9 ds10 ds11 ds6 ds12 ds13 ds14 ds15 ds16 ds17 ds18 ds19 ds20 ds21 ds22 ds23 ds24 ds25 ds26 ds27 ds28 ds29 ds30 ->
+                        case ds27 of wild3 { GHC.Core.TyCon.TyCon bx1 ds31 ds32 ds33 ds34 ds35 ds36 ds37 ds38 ds39 ds40 ->
+                        case ds40 of wild4 {
+                          DEFAULT -> GHC.Internal.Types.False
+                          GHC.Core.TyCon.AlgTyCon ds41 ds42 ds43 ds44 ds45 ds46
+                          -> case ds44 of wild5 {
+                               DEFAULT -> GHC.Internal.Types.False
+                               GHC.Core.TyCon.TupleTyCon ds47 ds48
+                               -> case ds48 of wild6 {
+                                    DEFAULT -> GHC.Internal.Types.False
+                                    GHC.Types.Basic.UnboxedTuple -> GHC.Internal.Types.True }
+                               GHC.Core.TyCon.SumTyCon ds47 ds48 -> GHC.Internal.Types.True
+                               GHC.Core.TyCon.UnaryClassTyCon ds47
+                               -> GHC.Internal.Types.True } } } }
+                     GHC.Types.Id.Info.PrimOpId ds7 ds8 -> GHC.Internal.Types.True
+                     GHC.Types.Id.Info.FCallId ds7 -> GHC.Internal.Types.True } }]
+8869c4edb46c2715963ad91edb0a93d5
+  hasNoBinding1 :: GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+a2e226b2c87efe35d6ddba96f3e021d4
+  idArity :: GHC.Types.Var.Id -> GHC.Types.Basic.Arity
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild
+                   ret_ty GHC.Types.Id.Info.ArityInfo
+                   of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds ds7 ds8 ds9 ds10 ds11 ds12 bx1 ds13 ds14 ->
+                   GHC.Internal.Types.I#
+                     (GHC.Internal.Prim.word2Int#
+                        (GHC.Internal.Prim.word64ToWord#
+                           (GHC.Internal.Prim.uncheckedShiftRL64# bx1 33#))) } }]
+f129e4de7d03e16241cd58e7a6e8d204
+  idCafInfo :: GHC.Types.Var.Id -> GHC.Types.Id.Info.CafInfo
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild
+                   ret_ty GHC.Types.Id.Info.CafInfo
+                   of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds ds7 ds8 ds9 ds10 ds11 ds12 bx1 ds13 ds14 ->
+                   case GHC.Internal.Prim.and64# bx1 2#Word64 of wild2 {
+                     DEFAULT -> GHC.Types.Id.Info.NoCafRefs
+                     0#Word64 -> GHC.Types.Id.Info.MayHaveCafRefs } } }]
+ffee0f2fa9ea01b98fc4cf9e470b552b
+  idCallArity :: GHC.Types.Var.Id -> GHC.Types.Basic.Arity
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild
+                   ret_ty GHC.Types.Id.Info.ArityInfo
+                   of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds ds7 ds8 ds9 ds10 ds11 ds12 bx1 ds13 ds14 ->
+                   GHC.Internal.Types.I#
+                     (GHC.Internal.Prim.andI#
+                        (GHC.Internal.Prim.word2Int#
+                           (GHC.Internal.Prim.word64ToWord#
+                              (GHC.Internal.Prim.uncheckedShiftRL64# bx1 3#)))
+                        1073741823#) } }]
+16ea23f614c743afae8c145a3ae8c2fd
+  idCbvMarkArity :: GHC.Types.Var.Id -> GHC.Types.Basic.Arity
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>, CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (fn['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case $widCbvMarkArity fn of ww { DEFAULT ->
+              GHC.Internal.Types.I# ww }]
+bd0503648bc9d040e7ced6ff8657169d
+  idCbvMarkArity1 ::
+    [GHC.Types.Basic.CbvMark] -> GHC.Internal.Prim.Int#
+  StrWork([!])
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Internal.Types.Many] :: [GHC.Types.Basic.CbvMark])[OneShot] ->
+              GHC.Internal.List.$wlenAcc @GHC.Types.Basic.CbvMark x 0#]
+c49304c9ecfa020738392a89b1a95c7a
+  idCbvMarkArity2 :: GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+f6f197952b8e81215b509632880ca52c
+  idCbvMarks_maybe ::
+    GHC.Types.Var.Id
+    -> GHC.Internal.Maybe.Maybe [GHC.Types.Basic.CbvMark]
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case idCbvMarkArity2 wild
+                   ret_ty (GHC.Internal.Maybe.Maybe [GHC.Types.Basic.CbvMark])
+                   of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Maybe.Nothing @[GHC.Types.Basic.CbvMark]
+                     GHC.Types.Id.Info.JoinId _arity marks -> marks
+                     GHC.Types.Id.Info.WorkerLikeId marks
+                     -> GHC.Internal.Maybe.Just @[GHC.Types.Basic.CbvMark] marks } }]
+0e45ce17a32443640e4bb9d26e0ad90b
+  idCoreRules :: GHC.Types.Var.Id -> [GHC.Core.CoreRule]
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty [GHC.Core.CoreRule] of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   case ds7 of wild2 { GHC.Types.Id.Info.RuleInfo rules ds16 ->
+                   rules } } }]
+75adb16804c21a24aabd00feb07f132e
+  idCprSig :: GHC.Types.Var.Id -> GHC.Types.Cpr.CprSig
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild
+                   ret_ty GHC.Types.Cpr.CprSig
+                   of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   ds12 } }]
+d6dbc349c0c3127eecd332da0f1d13f8
+  idDataCon :: GHC.Types.Var.Id -> GHC.Core.DataCon.DataCon
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case idDataCon2 wild ret_ty GHC.Core.DataCon.DataCon of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> idDataCon1 wild
+                     GHC.Types.Id.Info.DataConWorkId con -> con
+                     GHC.Types.Id.Info.DataConWrapId con -> con } }]
+891a4bb8be2319af7594c15e413427f1
+  idDataCon1 :: GHC.Types.Var.Id -> GHC.Core.DataCon.DataCon
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+b5793a6270c1f82922c22d4fc326620c
+  idDataCon2 :: GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+40be80dcb2f82cebc4ce1997f5a50d22
+  idDemandInfo :: GHC.Types.Var.Id -> GHC.Types.Demand.Demand
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild
+                   ret_ty GHC.Types.Demand.Demand
+                   of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   ds13 } }]
+4bb4c72717a1aeda08532362a61d77cb
+  idDmdSig :: GHC.Types.Var.Id -> GHC.Types.Demand.DmdSig
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild
+                   ret_ty GHC.Types.Demand.DmdSig
+                   of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   ds11 } }]
+703a0d5d463a8157779f296d5d0bea14
+  idFunRepArity :: GHC.Types.Var.Id -> GHC.Types.Basic.RepArity
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (x['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case x of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild
+                   ret_ty GHC.Types.Basic.RepArity
+                   of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds ds7 ds8 ds9 ds10 ds11 ds12 bx1 ds13 ds14 ->
+                   case GHC.Types.RepType.$wcountFunRepArgs
+                          (GHC.Internal.Prim.word2Int#
+                             (GHC.Internal.Prim.word64ToWord#
+                                (GHC.Internal.Prim.uncheckedShiftRL64# bx1 33#)))
+                          ds2 of ww1 { DEFAULT ->
+                   GHC.Internal.Types.I# ww1 } } }]
+e97907f022a00fb80149d05f82ddfc71
+  idHasRules :: GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild
+                   ret_ty GHC.Internal.Types.Bool
+                   of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   case ds7 of wild2 { GHC.Types.Id.Info.RuleInfo rs ds16 ->
+                   case rs of wild3 {
+                     [] -> GHC.Internal.Types.False
+                     : ds17 ds18 -> GHC.Internal.Types.True } } } }]
+42f03aa562b360a40e48428b31831751
+  idInlineActivation ::
+    GHC.Types.Var.Id -> GHC.Types.Basic.Activation
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild
+                   ret_ty GHC.Types.Basic.Activation
+                   of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   case ds9 of wild2 { GHC.Types.Basic.InlinePragma ds16 ds17 ds18 ds19 ds20 ->
+                   ds19 } } }]
+068645b5b3cb9561f53161a6fca6a927
+  idInlinePragma :: GHC.Types.Var.Id -> GHC.Types.Basic.InlinePragma
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild
+                   ret_ty GHC.Types.Basic.InlinePragma
+                   of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   ds9 } }]
+d6095ae08eef95eb2f4f386ba417542c
+  idIsFrom ::
+    GHC.Unit.Types.Module
+    -> GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <LP(SL,SL)><1L>,
+   Unfolding: Core: <vanilla>
+              \ (mod['GHC.Internal.Types.Many] :: GHC.Unit.Types.Module)
+                (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              let {
+                $j :: GHC.Types.Name.NameSort -> GHC.Internal.Types.Bool
+                  JoinPoint(1) [Arity: 1, Strictness: <1L>]
+                = \ (ds['GHC.Internal.Types.Many] :: GHC.Types.Name.NameSort)[OneShot] ->
+                  let {
+                    $j1 :: GHC.Unit.Types.Module -> GHC.Internal.Types.Bool
+                      JoinPoint(1) [Arity: 1, Strictness: <1!P(1L,1!P(L,A,A,A))>,
+                                    Unfolding: Core: StableSystem <1,TrueFalse>
+                                               \ (mod1['GHC.Internal.Types.Many] :: GHC.Unit.Types.Module)[OneShot] ->
+                                               GHC.Types.Name.is_interactive_or_from mod mod1]
+                    = \ (mod1['GHC.Internal.Types.Many] :: GHC.Unit.Types.Module)[OneShot] ->
+                      GHC.Types.Name.is_interactive_or_from mod mod1
+                  } in
+                  case ds of wild1 {
+                    DEFAULT -> GHC.Internal.Types.True
+                    GHC.Types.Name.External mod1 -> $j1 mod1
+                    GHC.Types.Name.WiredIn mod1 ds3 ds4 -> $j1 mod1 }
+              } in
+              case id of wild {
+                GHC.Types.Var.TyVar ds1 bx ds2
+                -> case ds1 of wild1 { GHC.Types.Name.Name ds ds4 bx1 ds5 ->
+                   $j ds }
+                GHC.Types.Var.TcTyVar ds1 bx ds2 ds3
+                -> case ds1 of wild1 { GHC.Types.Name.Name ds ds4 bx1 ds5 ->
+                   $j ds }
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds1 of wild1 { GHC.Types.Name.Name ds ds7 bx1 ds8 ->
+                   $j ds } }]
+5b809ef3c30d6abc10d908e4a251531d
+  idJoinArity :: GHC.Types.Var.JoinId -> GHC.Types.Basic.JoinArity
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.JoinId) ->
+              case id of wild {
+                DEFAULT -> idJoinArity1 wild
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds5 of wild1 {
+                     DEFAULT -> idJoinArity1 wild
+                     GHC.Types.Id.Info.JoinId arity _marks -> arity } }]
+cec7e780ed3b67db2a86eff2d1ce3628
+  idJoinArity1 :: GHC.Types.Var.JoinId -> GHC.Types.Basic.JoinArity
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+8d4acd7d864376ae8b71407c2ff7a29c
+  idJoinPointHood ::
+    GHC.Types.Var.Var -> GHC.Utils.Outputable.JoinPointHood
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Var) ->
+              case id of wild {
+                DEFAULT -> GHC.Utils.Outputable.NotJoinPoint
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds5 of wild1 {
+                     DEFAULT -> GHC.Utils.Outputable.NotJoinPoint
+                     GHC.Types.Id.Info.JoinId arity _marks
+                     -> GHC.Utils.Outputable.$WJoinPoint arity } }]
+3f3a10e75a3dc80fdf58ae7b6b58abcd
+  idLFInfo_maybe ::
+    GHC.Types.Var.Id
+    -> GHC.Internal.Maybe.Maybe GHC.StgToCmm.Types.LambdaFormInfo
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case x of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild
+                   ret_ty (GHC.Internal.Maybe.Maybe GHC.StgToCmm.Types.LambdaFormInfo)
+                   of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   ds14 } }]
+e10736c36aaecd11db83ef0f70fa36d4
+  idName :: GHC.Types.Var.Id -> GHC.Types.Name.Name
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>, Unfolding: Core: <vanilla> GHC.Types.Var.varName]
+3b6073f90b5fd0859e33d6f8eb050d72
+  idOccInfo :: GHC.Types.Var.Id -> GHC.Types.Basic.OccInfo
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild
+                   ret_ty GHC.Types.Basic.OccInfo
+                   of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   ds10 } }]
+d6cb612d8e9c8c91984ff2d0d7f6babb
+  idOneShotInfo :: GHC.Types.Var.Id -> GHC.Types.Basic.OneShotInfo
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild
+                   ret_ty GHC.Types.Basic.OneShotInfo
+                   of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds ds7 ds8 ds9 ds10 ds11 ds12 bx1 ds13 ds14 ->
+                   case GHC.Internal.Prim.and64# bx1 1#Word64 of wild2 {
+                     DEFAULT -> GHC.Types.Basic.OneShotLam
+                     0#Word64 -> GHC.Types.Basic.NoOneShotInfo } } }]
+061d06e81b3da56ca10bffc27b8cac53
+  idRuleMatchInfo ::
+    GHC.Types.Var.Id -> GHC.Types.Basic.RuleMatchInfo
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild
+                   ret_ty GHC.Types.Basic.RuleMatchInfo
+                   of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   case ds9 of wild2 { GHC.Types.Basic.InlinePragma ds16 ds17 ds18 ds19 ds20 ->
+                   ds20 } } }]
+4347b5fa60ea648b4a3d7faea975d508
+  idScaledType ::
+    GHC.Types.Var.Id -> GHC.Core.TyCo.Rep.Scaled GHC.Core.TyCo.Rep.Type
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <SL>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              GHC.Core.TyCo.Rep.Scaled
+                @GHC.Core.TyCo.Rep.Type
+                (GHC.Types.Var.idMult1 id)
+                (GHC.Types.Var.varType id)]
+c075bde1347de2f612d71d865031821c
+  idSpecialisation :: GHC.Types.Var.Id -> GHC.Types.Id.Info.RuleInfo
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild
+                   ret_ty GHC.Types.Id.Info.RuleInfo
+                   of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   ds7 } }]
+da1dbd797ed7eea72d0c303412951b70
+  idTagSig_maybe ::
+    GHC.Types.Var.Id
+    -> GHC.Internal.Maybe.Maybe GHC.Stg.EnforceEpt.TagSig.TagSig
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case x of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild
+                   ret_ty (GHC.Internal.Maybe.Maybe GHC.Stg.EnforceEpt.TagSig.TagSig)
+                   of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   ds15 } }]
+869fc4553ac85b9390653c5433f3f127
+  idType :: GHC.Types.Var.Id -> GHC.Core.TyCo.Rep.Kind
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>, Unfolding: Core: <vanilla> GHC.Types.Var.varType]
+146523d992cb5bedb7d5de1f3a94f9f8
+  idUnfolding :: GHC.Core.IdUnfoldingFun
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Core.Unfolding of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds ds7 ds8 ds9 ds10 ds11 ds12 bx1 ds13 ds14 ->
+                   case ds9 of wild2 {
+                     DEFAULT -> ds7
+                     GHC.Types.Basic.IAmALoopBreaker ds15 ds16
+                     -> case ds15 of wild3 {
+                          GHC.Internal.Types.False
+                          -> case ds7 of wild4 {
+                               DEFAULT -> GHC.Core.NoUnfolding
+                               GHC.Core.OtherCon ds17 -> GHC.Core.evaldUnfolding
+                               GHC.Core.DFunUnfolding ds17 ds18 ds19 -> GHC.Core.evaldUnfolding
+                               GHC.Core.CoreUnfolding ds17 ds18 ds19 ds20 ds21
+                               -> case ds20 of wild5 { GHC.Core.UnfoldingCache ds22 ds23 ds24 ds25 ->
+                                  case ds22 of wild6 {
+                                    GHC.Internal.Types.False -> GHC.Core.NoUnfolding
+                                    GHC.Internal.Types.True -> GHC.Core.evaldUnfolding } } }
+                          GHC.Internal.Types.True -> ds7 } } } }]
+036f0504302645922d76421f2ab2f2ee
+  idUnique :: GHC.Types.Var.Id -> GHC.Types.Unique.Unique
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1L>, CPR: 1,
+   Unfolding: Core: <vanilla> GHC.Types.Var.realUnique]
+af89418b94c297a3d7ed68a4618dd622
+  isClassOpId :: GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case isClassOpId1 wild ret_ty GHC.Internal.Types.Bool of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Types.False
+                     GHC.Types.Id.Info.ClassOpId ds7 ds8 -> GHC.Internal.Types.True } }]
+3e186f559883ea045132e0a9ce8baf01
+  isClassOpId1 :: GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+31e33d935486b63efaa5b725662a2c53
+  isClassOpId_maybe ::
+    GHC.Types.Var.Id -> GHC.Internal.Maybe.Maybe GHC.Core.Class.Class
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case isClassOpId_maybe1 wild
+                   ret_ty (GHC.Internal.Maybe.Maybe GHC.Core.Class.Class)
+                   of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Maybe.Nothing @GHC.Core.Class.Class
+                     GHC.Types.Id.Info.ClassOpId cls ds7
+                     -> GHC.Internal.Maybe.Just @GHC.Core.Class.Class cls } }]
+0838015b826ad38906e53ff0949ad1e9
+  isClassOpId_maybe1 ::
+    GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+1242846a9cb73472ad90f5b86f078dca
+  isConLikeId :: GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild
+                   ret_ty GHC.Internal.Types.Bool
+                   of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   case ds9 of wild2 { GHC.Types.Basic.InlinePragma ds16 ds17 ds18 ds19 ds20 ->
+                   case ds20 of wild3 {
+                     GHC.Types.Basic.ConLike -> GHC.Internal.Types.True
+                     GHC.Types.Basic.FunLike -> GHC.Internal.Types.False } } } }]
+488cc3317d06cbb5b5d171843ebd0bfd
+  isDFunId :: GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT -> case isDFunId1 wild ret_ty GHC.Internal.Types.Bool of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Types.False
+                     GHC.Types.Id.Info.DFunId ds7 -> GHC.Internal.Types.True } }]
+e050a02f4dfeb3506db6d67174252269
+  isDFunId1 :: GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+3019eecc06f6cdb497b9e7f7066f64b5
+  isDataConId :: GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case isDataConId1 wild ret_ty GHC.Internal.Types.Bool of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Types.False
+                     GHC.Types.Id.Info.DataConWorkId ds7 -> GHC.Internal.Types.True
+                     GHC.Types.Id.Info.DataConWrapId ds7 -> GHC.Internal.Types.True } }]
+3a044cacc74efe80e56db42f42293307
+  isDataConId1 :: GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+704b15842fd412acab812f1ada2a50ae
+  isDataConId_maybe ::
+    GHC.Types.Var.Id
+    -> GHC.Internal.Maybe.Maybe GHC.Core.DataCon.DataCon
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case idDataCon2 wild
+                   ret_ty (GHC.Internal.Maybe.Maybe GHC.Core.DataCon.DataCon)
+                   of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Maybe.Nothing @GHC.Core.DataCon.DataCon
+                     GHC.Types.Id.Info.DataConWorkId con
+                     -> GHC.Internal.Maybe.Just @GHC.Core.DataCon.DataCon con
+                     GHC.Types.Id.Info.DataConWrapId con
+                     -> GHC.Internal.Maybe.Just @GHC.Core.DataCon.DataCon con } }]
+8bd0494fab81d51a6bf2094402051525
+  isDataConRecordSelector ::
+    GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case isDataConRecordSelector1 wild
+                   ret_ty GHC.Internal.Types.Bool
+                   of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Types.False
+                     GHC.Types.Id.Info.RecSelId ds7 ds8 ds9 ds10
+                     -> case ds7 of wild2 {
+                          GHC.Types.Id.Info.RecSelData ds11 -> GHC.Internal.Types.True
+                          GHC.Types.Id.Info.RecSelPatSyn ipv
+                          -> GHC.Internal.Types.False } } }]
+6a71e0b126cbcdd74344feb02c0212d4
+  isDataConRecordSelector1 ::
+    GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+2c0470d6acff3291c8c4b6af91c41a81
+  isDataConWorkId :: GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case isDataConWorkId1 wild ret_ty GHC.Internal.Types.Bool of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Types.False
+                     GHC.Types.Id.Info.DataConWorkId ds7 -> GHC.Internal.Types.True } }]
+d3d83b683bf3fc7e5afe6a47c2dc8e69
+  isDataConWorkId1 :: GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+f65c3f4d6db88bcef5d924b103b00fc5
+  isDataConWorkId_maybe ::
+    GHC.Types.Var.Id
+    -> GHC.Internal.Maybe.Maybe GHC.Core.DataCon.DataCon
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case isDataConWorkId_maybe1 wild
+                   ret_ty (GHC.Internal.Maybe.Maybe GHC.Core.DataCon.DataCon)
+                   of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Maybe.Nothing @GHC.Core.DataCon.DataCon
+                     GHC.Types.Id.Info.DataConWorkId con
+                     -> GHC.Internal.Maybe.Just @GHC.Core.DataCon.DataCon con } }]
+6d884e6294b4a85ec3b80fa80d2c163f
+  isDataConWorkId_maybe1 ::
+    GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+80a7c18cda782ebb60538f2690260f60
+  isDataConWrapId :: GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case isDataConWrapId1 wild ret_ty GHC.Internal.Types.Bool of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Types.False
+                     GHC.Types.Id.Info.DataConWrapId ds7 -> GHC.Internal.Types.True } }]
+1d244acf23e3ba0a97de7c8fc7fc57ae
+  isDataConWrapId1 :: GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+6bb2b17eaee7ac35b06d167071230c4f
+  isDataConWrapId_maybe ::
+    GHC.Types.Var.Id
+    -> GHC.Internal.Maybe.Maybe GHC.Core.DataCon.DataCon
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case isDataConWrapId_maybe1 wild
+                   ret_ty (GHC.Internal.Maybe.Maybe GHC.Core.DataCon.DataCon)
+                   of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Maybe.Nothing @GHC.Core.DataCon.DataCon
+                     GHC.Types.Id.Info.DataConWrapId con
+                     -> GHC.Internal.Maybe.Just @GHC.Core.DataCon.DataCon con } }]
+0dc6cf429d0d799ca6990175374313f6
+  isDataConWrapId_maybe1 ::
+    GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+ec368b6ad0427c7c083ea2485355b8ee
+  isDeadBinder :: GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (bndr['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case bndr of wild {
+                DEFAULT -> GHC.Internal.Types.False
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   case ds10 of wild2 {
+                     DEFAULT -> GHC.Internal.Types.False
+                     GHC.Types.Basic.IAmDead -> GHC.Internal.Types.True } } }]
+81f1b0dcba54392e2f748123d3f8129c
+  isDeadEndId :: GHC.Types.Var.Var -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (v1['GHC.Internal.Types.Many] :: GHC.Types.Var.Var) ->
+              case v1 of wild {
+                DEFAULT -> GHC.Internal.Types.False
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   case ds11
+                          `cast`
+                        GHC.Types.Demand.N:DmdSig of wild2 { GHC.Types.Demand.DmdType env ds16 ->
+                   case env of wild3 { GHC.Types.Demand.DE ds17 ds18 ->
+                   case ds18 of wild4 {
+                     DEFAULT -> GHC.Internal.Types.True
+                     GHC.Types.Demand.Dunno -> GHC.Internal.Types.False } } } } }]
+3e16203cadc1f8053ceab842f3d79807
+  isFCallId :: GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case isFCallId1 wild ret_ty GHC.Internal.Types.Bool of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Types.False
+                     GHC.Types.Id.Info.FCallId ds7 -> GHC.Internal.Types.True } }]
+70acece9d394e7f48cb28a3f4f8fa9c8
+  isFCallId1 :: GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+371c4421671d72ac2e0087af430271ea
+  isFCallId_maybe ::
+    GHC.Types.Var.Id
+    -> GHC.Internal.Maybe.Maybe GHC.Types.ForeignCall.ForeignCall
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case isFCallId_maybe1 wild
+                   ret_ty (GHC.Internal.Maybe.Maybe GHC.Types.ForeignCall.ForeignCall)
+                   of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT
+                     -> GHC.Internal.Maybe.Nothing @GHC.Types.ForeignCall.ForeignCall
+                     GHC.Types.Id.Info.FCallId call
+                     -> GHC.Internal.Maybe.Just
+                          @GHC.Types.ForeignCall.ForeignCall
+                          call } }]
+0733adc089e9e9413840dffe83e00e34
+  isFCallId_maybe1 :: GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+401bbd9709d12bd2e13f2f0c40f5ccd0
+  isImplicitId :: GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case isImplicitId1 wild ret_ty GHC.Internal.Types.Bool of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Types.False
+                     GHC.Types.Id.Info.DataConWorkId ds7 -> GHC.Internal.Types.True
+                     GHC.Types.Id.Info.DataConWrapId ds7 -> GHC.Internal.Types.True
+                     GHC.Types.Id.Info.ClassOpId ds7 ds8 -> GHC.Internal.Types.True
+                     GHC.Types.Id.Info.PrimOpId ds7 ds8 -> GHC.Internal.Types.True
+                     GHC.Types.Id.Info.FCallId ds7 -> GHC.Internal.Types.True } }]
+84b13e0068ef2fda8a0196ee8d165aee
+  isImplicitId1 :: GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+0a056b02d7945b9da0c05fae4daf6018
+  isJoinId :: GHC.Types.Var.Var -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Var) ->
+              case id of wild {
+                DEFAULT -> GHC.Internal.Types.False
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds5 of wild1 {
+                     DEFAULT -> GHC.Internal.Types.False
+                     GHC.Types.Id.Info.JoinId ds ds7 -> GHC.Internal.Types.True } }]
+68aa550ce1d420c54231b838465f89ee
+  isNaughtyRecordSelector ::
+    GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case isNaughtyRecordSelector1 wild
+                   ret_ty GHC.Internal.Types.Bool
+                   of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Types.False
+                     GHC.Types.Id.Info.RecSelId ds7 ds8 ds9 ds10 -> ds9 } }]
+d09d6fc4412b14c50969310d5e7a8698
+  isNaughtyRecordSelector1 ::
+    GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+2ff371331c5a931532db1774c6d0ea94
+  isPatSynRecordSelector ::
+    GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case isPatSynRecordSelector1 wild
+                   ret_ty GHC.Internal.Types.Bool
+                   of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Types.False
+                     GHC.Types.Id.Info.RecSelId ds7 ds8 ds9 ds10
+                     -> case ds7 of wild2 {
+                          GHC.Types.Id.Info.RecSelData ipv -> GHC.Internal.Types.False
+                          GHC.Types.Id.Info.RecSelPatSyn ds11
+                          -> GHC.Internal.Types.True } } }]
+eaa2fe7ac073f7c3689572d1b2f11dc6
+  isPatSynRecordSelector1 ::
+    GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+43ded6d09193ce300d609d1c5e3973ee
+  isPrimOpId :: GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case isPrimOpId1 wild ret_ty GHC.Internal.Types.Bool of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Types.False
+                     GHC.Types.Id.Info.PrimOpId ds7 ds8 -> GHC.Internal.Types.True } }]
+1ca8ab4abeef185be34d1cf9fca2ff30
+  isPrimOpId1 :: GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+29aec1285ba8a6563f4eccecbca7ca73
+  isPrimOpId_maybe ::
+    GHC.Types.Var.Id
+    -> GHC.Internal.Maybe.Maybe GHC.Builtin.PrimOps.PrimOp
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case isPrimOpId_maybe1 wild
+                   ret_ty (GHC.Internal.Maybe.Maybe GHC.Builtin.PrimOps.PrimOp)
+                   of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Maybe.Nothing @GHC.Builtin.PrimOps.PrimOp
+                     GHC.Types.Id.Info.PrimOpId op ds7
+                     -> GHC.Internal.Maybe.Just @GHC.Builtin.PrimOps.PrimOp op } }]
+d5b79037abbe946943079476e5ecca02
+  isPrimOpId_maybe1 ::
+    GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+934f1f974fa2b5fb2a3e3dd47911e40a
+  isRecordSelector :: GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case isRecordSelector1 wild ret_ty GHC.Internal.Types.Bool of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Types.False
+                     GHC.Types.Id.Info.RecSelId ds7 ds8 ds9 ds10
+                     -> GHC.Internal.Types.True } }]
+f4f774924a2a06d927b0a76d969efebb
+  isRecordSelector1 ::
+    GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+e3d4e39ff2c67b3c39d86c44730ca127
+  isStrictId :: GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <SL>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              let {
+                $j :: GHC.Internal.Types.Bool JoinPoint(0) []
+                = case GHC.Core.Type.isUnliftedType1
+                         (GHC.Types.Var.varType id) of wild {
+                    GHC.Internal.Types.False
+                    -> case id of wild1 {
+                         DEFAULT
+                         -> case GHC.Types.Var.idInfo2 wild1
+                            ret_ty GHC.Internal.Types.Bool
+                            of {}
+                         GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                         -> case ds6 of wild2 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                            case ds13 of wild3 {
+                              DEFAULT -> GHC.Internal.Types.False
+                              GHC.Types.Demand.D bx2 sd
+                              -> case GHC.Internal.Prim.andI# bx2 1# of wild4 {
+                                   DEFAULT -> GHC.Internal.Types.False
+                                   0#
+                                   -> case GHC.Internal.Prim.andI# bx2 6# of wild5 {
+                                        DEFAULT -> GHC.Internal.Types.True
+                                        0# -> GHC.Internal.Types.False } } } } }
+                    GHC.Internal.Types.True -> GHC.Internal.Types.True }
+              } in
+              case id of wild {
+                DEFAULT -> $j
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds5 of wild1 {
+                     DEFAULT -> $j
+                     GHC.Types.Id.Info.JoinId ds ds7 -> GHC.Internal.Types.False } }]
+f290cadfcf5a5ac5e1b15e20b74789fa
+  isWorkerLikeId :: GHC.Types.Var.Id -> GHC.Internal.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case isWorkerLikeId1 wild ret_ty GHC.Internal.Types.Bool of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> GHC.Internal.Types.False
+                     GHC.Types.Id.Info.JoinId ds7 ds8
+                     -> case ds8 of wild2 {
+                          GHC.Internal.Maybe.Nothing -> GHC.Internal.Types.False
+                          GHC.Internal.Maybe.Just ds9 -> GHC.Internal.Types.True }
+                     GHC.Types.Id.Info.WorkerLikeId ds7 -> GHC.Internal.Types.True } }]
+3976bc6c9375d9ae432455051fbac7cf
+  isWorkerLikeId1 :: GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+591dfa3e84565c905d479e91a37c2f68
+  lazySetIdInfo ::
+    GHC.Types.Var.Id -> GHC.Types.Id.Info.IdInfo -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><L>, CPR: 3,
+   Unfolding: Core: <vanilla> GHC.Types.Var.lazySetIdInfo]
+3276f6c27b5affe74da090a4e21d83f9
+  localiseId :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <SL>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              let {
+                $j :: GHC.Types.Name.NameSort
+                      -> GHC.Types.Name.Occurrence.OccName
+                      -> GHC.Internal.Prim.Word64#
+                      -> GHC.Types.SrcLoc.SrcSpan
+                      -> GHC.Types.Var.Id
+                  JoinPoint(4) [Arity: 4, Strictness: <ML><L><L><1L>]
+                = \ (ww['GHC.Internal.Types.Many] :: GHC.Types.Name.NameSort)[OneShot]
+                    (ww1['GHC.Internal.Types.Many] :: GHC.Types.Name.Occurrence.OccName)[OneShot]
+                    (ww2['GHC.Internal.Types.Many] :: GHC.Internal.Prim.Word64#)[OneShot]
+                    (ww3['GHC.Internal.Types.Many] :: GHC.Types.SrcLoc.SrcSpan)[OneShot] ->
+                  case ww3 of ww4 { DEFAULT ->
+                  let {
+                    $j1 :: GHC.Types.Var.Id JoinPoint(0) []
+                    = case GHC.Types.Var.idMult1 id of w1 { DEFAULT ->
+                      GHC.Types.Var.Id
+                        (GHC.Types.Name.Name GHC.Types.Name.Internal ww1 ww2 ww4)
+                        ww2
+                        (GHC.Types.Var.varType id)
+                        w1
+                        GHC.Types.Var.mkCoVar1
+                        (case id of wild {
+                           DEFAULT -> localiseId1 wild
+                           GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5 -> ds4 })
+                        (GHC.Types.Var.idInfo1 id) }
+                  } in
+                  case id of wild {
+                    DEFAULT -> $j1
+                    GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                    -> case ds4 of wild1 {
+                         GHC.Types.Var.GlobalId -> $j1
+                         GHC.Types.Var.LocalId ds7
+                         -> case ww of wild2 {
+                              DEFAULT -> wild
+                              GHC.Types.Name.External ds11 -> $j1
+                              GHC.Types.Name.WiredIn ds11 ds12 ds13 -> $j1 } } } }
+              } in
+              case id of wild {
+                GHC.Types.Var.TyVar ds1 bx ds2
+                -> case ds1 of wild1 { GHC.Types.Name.Name ww ww1 ww2 ww3 ->
+                   $j ww ww1 ww2 ww3 }
+                GHC.Types.Var.TcTyVar ds1 bx ds2 ds3
+                -> case ds1 of wild1 { GHC.Types.Name.Name ww ww1 ww2 ww3 ->
+                   $j ww ww1 ww2 ww3 }
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds1 of wild1 { GHC.Types.Name.Name ww ww1 ww2 ww3 ->
+                   $j ww ww1 ww2 ww3 } }]
+e8c3d0dbfca2e3dd41f071b9d64a5f91
+  localiseId1 :: GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+dd8ee7c5c89e2636ccea58c7f96af170
+  maybeModifyIdInfo ::
+    GHC.Internal.Maybe.Maybe GHC.Types.Id.Info.IdInfo
+    -> GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: GHC.Internal.Maybe.Maybe
+                                                   GHC.Types.Id.Info.IdInfo)
+                (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case ds of wild {
+                GHC.Internal.Maybe.Nothing -> id
+                GHC.Internal.Maybe.Just new_info
+                -> case id of wild1 {
+                     DEFAULT
+                     -> case GHC.Types.Var.lazySetIdInfo1 ret_ty GHC.Types.Var.Id of {}
+                     GHC.Types.Var.Id varName1 bx varType1 varMult2 idScope2 id_details2 ds1
+                     -> GHC.Types.Var.Id
+                          varName1
+                          bx
+                          varType1
+                          varMult2
+                          idScope2
+                          id_details2
+                          new_info } }]
+feffb0badbf267f5fcddae658fb23ef5
+  mkExportedLocalId ::
+    GHC.Types.Id.Info.IdDetails
+    -> GHC.Types.Name.Name
+    -> GHC.Core.TyCo.Rep.Type
+    -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <L><1L><L>,
+   Unfolding: Core: <vanilla>
+              \ (details['GHC.Internal.Types.Many] :: GHC.Types.Id.Info.IdDetails)
+                (name['GHC.Internal.Types.Many] :: GHC.Types.Name.Name)
+                (ty['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type) ->
+              case mkExportedLocalId1 of w { DEFAULT ->
+              case name of wild { GHC.Types.Name.Name ds1 ds2 bx ds3 ->
+              GHC.Types.Var.Id
+                wild
+                bx
+                ty
+                w
+                GHC.Types.Var.mkExportedLocalVar1
+                details
+                GHC.Types.Id.Info.vanillaIdInfo } }]
+07ccffbacbaebcb583db4340e7ccc6d0
+  mkExportedLocalId1 :: GHC.Core.TyCo.Rep.Type
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Magic.noinline
+                @GHC.Core.TyCo.Rep.Type
+                (GHC.Internal.Magic.noinline
+                   @GHC.Core.TyCo.Rep.Type
+                   GHC.Builtin.Types.manyDataConTy)]
+e983b0a4a03b190e8b68ce1520eede68
+  mkExportedVanillaId ::
+    GHC.Types.Name.Name -> GHC.Core.TyCo.Rep.Type -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><L>,
+   Unfolding: Core: <vanilla>
+              \ (name['GHC.Internal.Types.Many] :: GHC.Types.Name.Name)
+                (ty['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type) ->
+              case mkExportedLocalId1 of w { DEFAULT ->
+              case name of wild { GHC.Types.Name.Name ds1 ds2 bx ds3 ->
+              GHC.Types.Var.Id
+                wild
+                bx
+                ty
+                w
+                GHC.Types.Var.mkExportedLocalVar1
+                GHC.Types.Id.Info.VanillaId
+                GHC.Types.Id.Info.vanillaIdInfo } }]
+f42663cae8ad8334448ba052dcfdf512
+  mkGlobalId ::
+    GHC.Types.Id.Info.IdDetails
+    -> GHC.Types.Name.Name
+    -> GHC.Core.TyCo.Rep.Type
+    -> GHC.Types.Id.Info.IdInfo
+    -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <L><1L><L><L>, CPR: 3(, , , , 1, ,),
+   Unfolding: Core: <vanilla> GHC.Types.Var.mkGlobalVar]
+010feddedf9d50f0090586c2bde7ffcf
+  mkLocalCoVar ::
+    GHC.Utils.Misc.HasDebugCallStack =>
+    GHC.Types.Name.Name
+    -> GHC.Core.TyCo.Rep.Type -> GHC.Types.Var.CoVar
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <A><1L><L>,
+   Unfolding: Core: StableSystem <3,TrueTrue>
+              \ ($dCUnit['GHC.Internal.Types.Many] :: GHC.Utils.Misc.HasDebugCallStack)
+                (name['GHC.Internal.Types.Many] :: GHC.Types.Name.Name)
+                (ty['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type) ->
+              case GHC.Core.Type.$bManyTy of w1 { DEFAULT ->
+              case name of wild { GHC.Types.Name.Name ds1 ds2 bx ds3 ->
+              GHC.Types.Var.Id
+                wild
+                bx
+                ty
+                w1
+                GHC.Types.Var.mkCoVar1
+                GHC.Types.Id.Info.CoVarId
+                GHC.Types.Id.Info.vanillaIdInfo } }]
+1e215950d7189c174ecaca3c86a46038
+  mkLocalId ::
+    GHC.Utils.Misc.HasDebugCallStack =>
+    GHC.Types.Name.Name
+    -> GHC.Core.TyCo.Rep.Mult
+    -> GHC.Core.TyCo.Rep.Type
+    -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <A><1L><1L><L>,
+   Unfolding: Core: StableSystem <4,TrueTrue>
+              \ ($dCUnit['GHC.Internal.Types.Many] :: GHC.Utils.Misc.HasDebugCallStack)
+                (name['GHC.Internal.Types.Many] :: GHC.Types.Name.Name)
+                (w['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Mult)
+                (ty['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type) ->
+              case w of w1 { DEFAULT ->
+              case name of wild { GHC.Types.Name.Name ds1 ds2 bx ds3 ->
+              GHC.Types.Var.Id
+                wild
+                bx
+                ty
+                w1
+                GHC.Types.Var.mkCoVar1
+                GHC.Types.Id.Info.VanillaId
+                GHC.Types.Id.Info.vanillaIdInfo } }]
+f622214f4f6f061aa5deb500a35ad523
+  mkLocalIdOrCoVar ::
+    GHC.Utils.Misc.HasDebugCallStack =>
+    GHC.Types.Name.Name
+    -> GHC.Core.TyCo.Rep.Mult
+    -> GHC.Core.TyCo.Rep.Type
+    -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <A><1L><ML><SL>,
+   Unfolding: Core: StableSystem <4,TrueFalse>
+              \ ($dCUnit['GHC.Internal.Types.Many] :: GHC.Utils.Misc.HasDebugCallStack)
+                (name['GHC.Internal.Types.Many] :: GHC.Types.Name.Name)
+                (w['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Mult)
+                (ty['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type) ->
+              case GHC.Core.Predicate.isEqPred ty of wild {
+                GHC.Internal.Types.False
+                -> case w of w1 { DEFAULT ->
+                   case name of wild1 { GHC.Types.Name.Name ds1 ds2 bx ds3 ->
+                   GHC.Types.Var.Id
+                     wild1
+                     bx
+                     ty
+                     w1
+                     GHC.Types.Var.mkCoVar1
+                     GHC.Types.Id.Info.VanillaId
+                     GHC.Types.Id.Info.vanillaIdInfo } }
+                GHC.Internal.Types.True
+                -> case GHC.Core.Type.$bManyTy of w1 { DEFAULT ->
+                   case name of wild1 { GHC.Types.Name.Name ds1 ds2 bx ds3 ->
+                   GHC.Types.Var.Id
+                     wild1
+                     bx
+                     ty
+                     w1
+                     GHC.Types.Var.mkCoVar1
+                     GHC.Types.Id.Info.CoVarId
+                     GHC.Types.Id.Info.vanillaIdInfo } } }]
+aae8e0b6f91dda0fcced0a38cbbff7d1
+  mkLocalIdWithInfo ::
+    GHC.Utils.Misc.HasDebugCallStack =>
+    GHC.Types.Name.Name
+    -> GHC.Core.TyCo.Rep.Mult
+    -> GHC.Core.TyCo.Rep.Type
+    -> GHC.Types.Id.Info.IdInfo
+    -> GHC.Types.Var.Id
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 5,
+   Arity: 5, Strictness: <A><1L><1L><L><L>,
+   Unfolding: Core: StableSystem <5,TrueTrue>
+              \ ($dCUnit['GHC.Internal.Types.Many] :: GHC.Utils.Misc.HasDebugCallStack)
+                (name['GHC.Internal.Types.Many] :: GHC.Types.Name.Name)
+                (w['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Mult)
+                (ty['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type)
+                (info['GHC.Internal.Types.Many] :: GHC.Types.Id.Info.IdInfo) ->
+              case w of w1 { DEFAULT ->
+              case name of wild { GHC.Types.Name.Name ds1 ds2 bx ds3 ->
+              GHC.Types.Var.Id
+                wild
+                bx
+                ty
+                w1
+                GHC.Types.Var.mkCoVar1
+                GHC.Types.Id.Info.VanillaId
+                info } }]
+34aa2ab20cded3f22078ec94f800f0fa
+  mkScaledTemplateLocal ::
+    GHC.Internal.Types.Int
+    -> GHC.Core.TyCo.Rep.Scaled GHC.Core.TyCo.Rep.Type
+    -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(L)><1L>, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (i['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int)
+                (ds['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Scaled
+                                                   GHC.Core.TyCo.Rep.Type) ->
+              case i of wild { GHC.Internal.Types.I# ww ->
+              $wmkScaledTemplateLocal ww ds }]
+224f3a052da2fe1771835004ee11da7e
+  mkScaledTemplateLocal1 :: GHC.Types.Name.Occurrence.OccName
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Types.Name.Occurrence.OccName
+                GHC.Types.Name.Occurrence.VarName
+                mkScaledTemplateLocal2]
+7b3ecc8115a7633f7f27964e4866879b
+  mkScaledTemplateLocal2 :: GHC.Data.FastString.FastString
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Data.FastString.$wmkFastStringBytes mkScaledTemplateLocal3 1#]
+5257afe69f68e7436245ecef35b0b3f8
+  mkScaledTemplateLocal3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "v"#]
+2f8b5e757d5c4ffab1e7baee36daf2c8
+  mkSysLocal ::
+    GHC.Data.FastString.FastString
+    -> GHC.Types.Unique.Unique
+    -> GHC.Core.TyCo.Rep.Mult
+    -> GHC.Core.TyCo.Rep.Type
+    -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <L><1!P(L)><1L><L>,
+   Unfolding: Core: StableSystem <4,TrueTrue>
+              \ (fs['GHC.Internal.Types.Many] :: GHC.Data.FastString.FastString)
+                (uniq['GHC.Internal.Types.Many] :: GHC.Types.Unique.Unique)
+                (w['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Mult)
+                (ty['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type) ->
+              case w of w1 { DEFAULT ->
+              case uniq
+                     `cast`
+                   GHC.Types.Unique.N:Unique of cowrap_unbx { GHC.Internal.Word.W64# unbx ->
+              GHC.Types.Var.Id
+                (GHC.Types.Name.Name
+                   GHC.Types.Name.System
+                   (GHC.Types.Name.Occurrence.OccName
+                      GHC.Types.Name.Occurrence.VarName
+                      fs)
+                   unbx
+                   GHC.Types.SrcLoc.noSrcSpan)
+                unbx
+                ty
+                w1
+                GHC.Types.Var.mkCoVar1
+                GHC.Types.Id.Info.VanillaId
+                GHC.Types.Id.Info.vanillaIdInfo } }]
+0c98da6956283524cb21939d7d888865
+  mkSysLocalM ::
+    GHC.Types.Unique.Supply.MonadUnique m =>
+    GHC.Data.FastString.FastString
+    -> GHC.Core.TyCo.Rep.Mult
+    -> GHC.Core.TyCo.Rep.Type
+    -> m GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <SP(1P(A,1C(1,C(1,L)),A,LC(S,L)),A,ML,A)><L><L><L>,
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonadUnique['GHC.Internal.Types.Many] :: GHC.Types.Unique.Supply.MonadUnique
+                                                              m)
+                (eta['GHC.Internal.Types.Many] :: GHC.Data.FastString.FastString)
+                (eta1['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Mult)
+                (eta2['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type) ->
+              let {
+                lvl23 :: GHC.Types.Name.Occurrence.OccName NotJoinPoint []
+                = GHC.Types.Name.Occurrence.OccName
+                    GHC.Types.Name.Occurrence.VarName
+                    eta
+              } in
+              let {
+                $dMonad :: GHC.Internal.Base.Monad m NotJoinPoint []
+                = GHC.Types.Unique.Supply.$p1MonadUnique @m $dMonadUnique
+              } in
+              GHC.Internal.Base.>>=
+                @m
+                $dMonad
+                @GHC.Types.Unique.Unique
+                @GHC.Types.Var.Id
+                (GHC.Types.Unique.Supply.getUniqueM @m $dMonadUnique)
+                (\ (uniq['GHC.Internal.Types.Many] :: GHC.Types.Unique.Unique) ->
+                 GHC.Internal.Base.return
+                   @m
+                   $dMonad
+                   @GHC.Types.Var.Id
+                   (case eta1 of w1 { DEFAULT ->
+                    case uniq
+                           `cast`
+                         GHC.Types.Unique.N:Unique of cowrap_unbx { GHC.Internal.Word.W64# unbx ->
+                    GHC.Types.Var.Id
+                      (GHC.Types.Name.Name
+                         GHC.Types.Name.System
+                         lvl23
+                         unbx
+                         GHC.Types.SrcLoc.noSrcSpan)
+                      unbx
+                      eta2
+                      w1
+                      GHC.Types.Var.mkCoVar1
+                      GHC.Types.Id.Info.VanillaId
+                      GHC.Types.Id.Info.vanillaIdInfo } }))]
+4feaa9622744eb6a1cf9b1586b95692c
+  mkSysLocalOrCoVar ::
+    GHC.Data.FastString.FastString
+    -> GHC.Types.Unique.Unique
+    -> GHC.Core.TyCo.Rep.Mult
+    -> GHC.Core.TyCo.Rep.Type
+    -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <L><1!P(L)><ML><SL>,
+   Unfolding: Core: StableSystem <4,TrueFalse>
+              \ (fs['GHC.Internal.Types.Many] :: GHC.Data.FastString.FastString)
+                (uniq['GHC.Internal.Types.Many] :: GHC.Types.Unique.Unique)
+                (w['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Mult)
+                (ty['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type) ->
+              case GHC.Core.Predicate.isEqPred ty of wild {
+                GHC.Internal.Types.False
+                -> case w of w1 { DEFAULT ->
+                   case uniq
+                          `cast`
+                        GHC.Types.Unique.N:Unique of cowrap_unbx { GHC.Internal.Word.W64# unbx ->
+                   GHC.Types.Var.Id
+                     (GHC.Types.Name.Name
+                        GHC.Types.Name.System
+                        (GHC.Types.Name.Occurrence.OccName
+                           GHC.Types.Name.Occurrence.VarName
+                           fs)
+                        unbx
+                        GHC.Types.SrcLoc.noSrcSpan)
+                     unbx
+                     ty
+                     w1
+                     GHC.Types.Var.mkCoVar1
+                     GHC.Types.Id.Info.VanillaId
+                     GHC.Types.Id.Info.vanillaIdInfo } }
+                GHC.Internal.Types.True
+                -> case GHC.Core.Type.$bManyTy of w1 { DEFAULT ->
+                   case uniq
+                          `cast`
+                        GHC.Types.Unique.N:Unique of cowrap_unbx { GHC.Internal.Word.W64# unbx ->
+                   GHC.Types.Var.Id
+                     (GHC.Types.Name.Name
+                        GHC.Types.Name.System
+                        (GHC.Types.Name.Occurrence.OccName
+                           GHC.Types.Name.Occurrence.VarName
+                           fs)
+                        unbx
+                        GHC.Types.SrcLoc.noSrcSpan)
+                     unbx
+                     ty
+                     w1
+                     GHC.Types.Var.mkCoVar1
+                     GHC.Types.Id.Info.CoVarId
+                     GHC.Types.Id.Info.vanillaIdInfo } } }]
+c0f75118d1a6a8f8760b781b43ae0b5f
+  mkSysLocalOrCoVarM ::
+    GHC.Types.Unique.Supply.MonadUnique m =>
+    GHC.Data.FastString.FastString
+    -> GHC.Core.TyCo.Rep.Mult
+    -> GHC.Core.TyCo.Rep.Type
+    -> m GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <SP(1P(A,1C(1,C(1,L)),A,LC(S,L)),A,ML,A)><L><L><L>,
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonadUnique['GHC.Internal.Types.Many] :: GHC.Types.Unique.Supply.MonadUnique
+                                                              m)
+                (eta['GHC.Internal.Types.Many] :: GHC.Data.FastString.FastString)
+                (eta1['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Mult)
+                (eta2['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type) ->
+              let {
+                lvl23 :: GHC.Types.Name.Occurrence.OccName NotJoinPoint []
+                = GHC.Types.Name.Occurrence.OccName
+                    GHC.Types.Name.Occurrence.VarName
+                    eta
+              } in
+              let {
+                lvl24 :: GHC.Internal.Types.Bool NotJoinPoint []
+                = GHC.Core.Predicate.isEqPred eta2
+              } in
+              let {
+                $dMonad :: GHC.Internal.Base.Monad m NotJoinPoint []
+                = GHC.Types.Unique.Supply.$p1MonadUnique @m $dMonadUnique
+              } in
+              GHC.Internal.Base.>>=
+                @m
+                $dMonad
+                @GHC.Types.Unique.Unique
+                @GHC.Types.Var.Id
+                (GHC.Types.Unique.Supply.getUniqueM @m $dMonadUnique)
+                (\ (uniq['GHC.Internal.Types.Many] :: GHC.Types.Unique.Unique) ->
+                 GHC.Internal.Base.return
+                   @m
+                   $dMonad
+                   @GHC.Types.Var.Id
+                   (case lvl24 of wild {
+                      GHC.Internal.Types.False
+                      -> case eta1 of w1 { DEFAULT ->
+                         case uniq
+                                `cast`
+                              GHC.Types.Unique.N:Unique of cowrap_unbx { GHC.Internal.Word.W64# unbx ->
+                         GHC.Types.Var.Id
+                           (GHC.Types.Name.Name
+                              GHC.Types.Name.System
+                              lvl23
+                              unbx
+                              GHC.Types.SrcLoc.noSrcSpan)
+                           unbx
+                           eta2
+                           w1
+                           GHC.Types.Var.mkCoVar1
+                           GHC.Types.Id.Info.VanillaId
+                           GHC.Types.Id.Info.vanillaIdInfo } }
+                      GHC.Internal.Types.True
+                      -> case GHC.Core.Type.$bManyTy of w1 { DEFAULT ->
+                         case uniq
+                                `cast`
+                              GHC.Types.Unique.N:Unique of cowrap_unbx { GHC.Internal.Word.W64# unbx ->
+                         GHC.Types.Var.Id
+                           (GHC.Types.Name.Name
+                              GHC.Types.Name.System
+                              lvl23
+                              unbx
+                              GHC.Types.SrcLoc.noSrcSpan)
+                           unbx
+                           eta2
+                           w1
+                           GHC.Types.Var.mkCoVar1
+                           GHC.Types.Id.Info.CoVarId
+                           GHC.Types.Id.Info.vanillaIdInfo } } }))]
+c01d5968034d38015a312ab267c83031
+  mkTemplateLocal ::
+    GHC.Internal.Types.Int
+    -> GHC.Core.TyCo.Rep.Type -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(L)><SL>, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (i['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int)
+                (ty['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type) ->
+              case i of wild { GHC.Internal.Types.I# ww ->
+              $wmkTemplateLocal ww ty }]
+f009dde8848d0d46f310baa8f2b37b0b
+  mkTemplateLocals :: [GHC.Core.TyCo.Rep.Type] -> [GHC.Types.Var.Id]
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (tys['GHC.Internal.Types.Many] :: [GHC.Core.TyCo.Rep.Type]) ->
+              mkTemplateLocals_go 1# tys]
+a041b4718e767cf571a6ba6599413c2c
+  mkTemplateLocalsNum ::
+    GHC.Internal.Types.Int
+    -> [GHC.Core.TyCo.Rep.Type] -> [GHC.Types.Var.Id]
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(L)><1L>, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (n['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int)
+                (tys['GHC.Internal.Types.Many] :: [GHC.Core.TyCo.Rep.Type]) ->
+              case n of wild { GHC.Internal.Types.I# ww ->
+              mkTemplateLocals_go ww tys }]
+c9c94382f85f9511c241e81861d489d4
+  mkTemplateLocals_go ::
+    GHC.Internal.Prim.Int#
+    -> [GHC.Core.TyCo.Rep.Type] -> [GHC.Types.Var.Var]
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <L><1L>]
+426126dc855419f0779756d9ee7bedce
+  mkUserLocal ::
+    GHC.Types.Name.Occurrence.OccName
+    -> GHC.Types.Unique.Unique
+    -> GHC.Core.TyCo.Rep.Mult
+    -> GHC.Core.TyCo.Rep.Type
+    -> GHC.Types.SrcLoc.SrcSpan
+    -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 5, Arity: 5,
+   Strictness: <L><1!P(L)><1L><L><1L>,
+   Unfolding: Core: StableSystem <5,TrueTrue>
+              \ (occ['GHC.Internal.Types.Many] :: GHC.Types.Name.Occurrence.OccName)
+                (uniq['GHC.Internal.Types.Many] :: GHC.Types.Unique.Unique)
+                (w['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Mult)
+                (ty['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type)
+                (loc['GHC.Internal.Types.Many] :: GHC.Types.SrcLoc.SrcSpan) ->
+              case w of w1 { DEFAULT ->
+              case uniq
+                     `cast`
+                   GHC.Types.Unique.N:Unique of cowrap_unbx { GHC.Internal.Word.W64# unbx ->
+              case loc of wild { DEFAULT ->
+              GHC.Types.Var.Id
+                (GHC.Types.Name.Name GHC.Types.Name.Internal occ unbx wild)
+                unbx
+                ty
+                w1
+                GHC.Types.Var.mkCoVar1
+                GHC.Types.Id.Info.VanillaId
+                GHC.Types.Id.Info.vanillaIdInfo } } }]
+375e59096553696af4d7f65db72ace1f
+  mkUserLocalOrCoVar ::
+    GHC.Types.Name.Occurrence.OccName
+    -> GHC.Types.Unique.Unique
+    -> GHC.Core.TyCo.Rep.Mult
+    -> GHC.Core.TyCo.Rep.Type
+    -> GHC.Types.SrcLoc.SrcSpan
+    -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 5, Arity: 5,
+   Strictness: <L><1!P(L)><ML><SL><1L>,
+   Unfolding: Core: StableSystem <5,TrueFalse>
+              \ (occ['GHC.Internal.Types.Many] :: GHC.Types.Name.Occurrence.OccName)
+                (uniq['GHC.Internal.Types.Many] :: GHC.Types.Unique.Unique)
+                (w['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Mult)
+                (ty['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type)
+                (loc['GHC.Internal.Types.Many] :: GHC.Types.SrcLoc.SrcSpan) ->
+              case GHC.Core.Predicate.isEqPred ty of wild {
+                GHC.Internal.Types.False
+                -> case w of w1 { DEFAULT ->
+                   case uniq
+                          `cast`
+                        GHC.Types.Unique.N:Unique of cowrap_unbx { GHC.Internal.Word.W64# unbx ->
+                   case loc of wild1 { DEFAULT ->
+                   GHC.Types.Var.Id
+                     (GHC.Types.Name.Name GHC.Types.Name.Internal occ unbx wild1)
+                     unbx
+                     ty
+                     w1
+                     GHC.Types.Var.mkCoVar1
+                     GHC.Types.Id.Info.VanillaId
+                     GHC.Types.Id.Info.vanillaIdInfo } } }
+                GHC.Internal.Types.True
+                -> case GHC.Core.Type.$bManyTy of w1 { DEFAULT ->
+                   case uniq
+                          `cast`
+                        GHC.Types.Unique.N:Unique of cowrap_unbx { GHC.Internal.Word.W64# unbx ->
+                   case loc of wild1 { DEFAULT ->
+                   GHC.Types.Var.Id
+                     (GHC.Types.Name.Name GHC.Types.Name.Internal occ unbx wild1)
+                     unbx
+                     ty
+                     w1
+                     GHC.Types.Var.mkCoVar1
+                     GHC.Types.Id.Info.CoVarId
+                     GHC.Types.Id.Info.vanillaIdInfo } } } }]
+6a6cb8a974a0a51c56051a10df922846
+  mkVanillaGlobal ::
+    GHC.Utils.Misc.HasDebugCallStack =>
+    GHC.Types.Name.Name -> GHC.Core.TyCo.Rep.Type -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <A><1L><L>,
+   Unfolding: Core: StableSystem <3,TrueTrue>
+              \ ($dCUnit['GHC.Internal.Types.Many] :: GHC.Utils.Misc.HasDebugCallStack)
+                (name['GHC.Internal.Types.Many] :: GHC.Types.Name.Name)
+                (ty['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type) ->
+              case mkExportedLocalId1 of w { DEFAULT ->
+              case name of wild { GHC.Types.Name.Name ds1 ds2 bx ds3 ->
+              GHC.Types.Var.Id
+                wild
+                bx
+                ty
+                w
+                GHC.Types.Var.GlobalId
+                GHC.Types.Id.Info.VanillaId
+                GHC.Types.Id.Info.vanillaIdInfo } }]
+f9916258ab8778389894184b6cbefbce
+  mkVanillaGlobalWithInfo ::
+    GHC.Utils.Misc.HasDebugCallStack =>
+    GHC.Types.Name.Name
+    -> GHC.Core.TyCo.Rep.Type
+    -> GHC.Types.Id.Info.IdInfo
+    -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <A><1L><L><L>,
+   Unfolding: Core: StableSystem <4,TrueTrue>
+              \ ($dCUnit['GHC.Internal.Types.Many] :: GHC.Utils.Misc.HasDebugCallStack)
+                (nm['GHC.Internal.Types.Many] :: GHC.Types.Name.Name)
+                (ty['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type)
+                (info['GHC.Internal.Types.Many] :: GHC.Types.Id.Info.IdInfo) ->
+              case mkExportedLocalId1 of w { DEFAULT ->
+              case nm of wild { GHC.Types.Name.Name ds1 ds2 bx ds3 ->
+              GHC.Types.Var.Id
+                wild
+                bx
+                ty
+                w
+                GHC.Types.Var.GlobalId
+                GHC.Types.Id.Info.VanillaId
+                info } }]
+f901f9fad2844250919d8f0ff84451be
+  mkWorkerId ::
+    GHC.Types.Unique.Unique
+    -> GHC.Types.Var.Id -> GHC.Core.TyCo.Rep.Type -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <1!P(L)><1L><L>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ (uniq['GHC.Internal.Types.Many] :: GHC.Types.Unique.Unique)
+                (unwrkr['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (ty['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type) ->
+              case GHC.Core.Type.$bManyTy of w1 { DEFAULT ->
+              let {
+                $j :: GHC.Types.Name.Occurrence.OccName
+                      -> GHC.Types.SrcLoc.SrcSpan -> GHC.Types.Var.Id
+                  JoinPoint(2) [Arity: 2, Strictness: <LP(A,SL)><SL>]
+                = \ (ds2['GHC.Internal.Types.Many] :: GHC.Types.Name.Occurrence.OccName)[OneShot]
+                    (ds3['GHC.Internal.Types.Many] :: GHC.Types.SrcLoc.SrcSpan)[OneShot] ->
+                  case ds3 of ds1 { DEFAULT ->
+                  case uniq
+                         `cast`
+                       GHC.Types.Unique.N:Unique of cowrap_unbx { GHC.Internal.Word.W64# unbx ->
+                  GHC.Types.Var.Id
+                    (GHC.Types.Name.Name
+                       GHC.Types.Name.Internal
+                       (GHC.Types.Name.Occurrence.mkWorkerOcc ds2)
+                       unbx
+                       ds1)
+                    unbx
+                    ty
+                    w1
+                    GHC.Types.Var.mkCoVar1
+                    GHC.Types.Id.Info.VanillaId
+                    GHC.Types.Id.Info.vanillaIdInfo } }
+              } in
+              case unwrkr of wild {
+                GHC.Types.Var.TyVar ds1 bx ds2
+                -> case ds1 of wild1 { GHC.Types.Name.Name ds4 ds5 bx1 ds3 ->
+                   $j ds5 ds3 }
+                GHC.Types.Var.TcTyVar ds1 bx ds2 ds3
+                -> case ds1 of wild1 { GHC.Types.Name.Name ds4 ds5 bx1 ds6 ->
+                   $j ds5 ds6 }
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds1 of wild1 { GHC.Types.Name.Name ds7 ds8 bx1 ds9 ->
+                   $j ds8 ds9 } } }]
+7069b547044e0e8e56603ece83dca0db
+  modifyIdInfo ::
+    GHC.Utils.Misc.HasDebugCallStack =>
+    (GHC.Types.Id.Info.IdInfo -> GHC.Types.Id.Info.IdInfo)
+    -> GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <A><1C(1,L)><SL>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ ($dCUnit['GHC.Internal.Types.Many] :: GHC.Utils.Misc.HasDebugCallStack)
+                (fn['GHC.Internal.Types.Many] :: GHC.Types.Id.Info.IdInfo
+                                                 -> GHC.Types.Id.Info.IdInfo)
+                (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case fn
+                     (GHC.Types.Var.idInfo1
+                        id) of info { GHC.Types.Id.Info.IdInfo ipv ipv1 ipv2 ipv3 ipv4 ipv5 ipv6 ipv7 ipv8 ipv9 ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.lazySetIdInfo1 ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id varName1 bx varType1 varMult2 idScope2 id_details2 ds
+                -> GHC.Types.Var.Id
+                     varName1
+                     bx
+                     varType1
+                     varMult2
+                     idScope2
+                     id_details2
+                     info } }]
+5ee68a36b18f7188b773ec85b286f6f4
+  modifyInlinePragma ::
+    GHC.Types.Var.Id
+    -> (GHC.Types.Basic.InlinePragma -> GHC.Types.Basic.InlinePragma)
+    -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SL><1C(1,L)>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (fn['GHC.Internal.Types.Many] :: GHC.Types.Basic.InlinePragma
+                                                 -> GHC.Types.Basic.InlinePragma) ->
+              let {
+                info :: GHC.Types.Id.Info.IdInfo NotJoinPoint []
+                = GHC.Types.Var.idInfo1 id
+              } in
+              case fn
+                     (case info of wild { GHC.Types.Id.Info.IdInfo ds1 ds2 ds3 ds4 ds5 ds6 ds7 bx ds8 ds9 ->
+                      ds3 }) of pr1 { GHC.Types.Basic.InlinePragma ipv ipv1 ipv2 ipv3 ipv4 ->
+              case info of wild { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 ds occInfo1 dmdSigInfo1 cprSigInfo1 demandInfo1 bx lfInfo1 tagSig1 ->
+              case id of wild1 {
+                DEFAULT
+                -> case GHC.Types.Var.lazySetIdInfo1 ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id varName1 bx1 varType1 varMult2 idScope2 id_details2 ds1
+                -> GHC.Types.Var.Id
+                     varName1
+                     bx1
+                     varType1
+                     varMult2
+                     idScope2
+                     id_details2
+                     (GHC.Types.Id.Info.IdInfo
+                        ruleInfo1
+                        realUnfoldingInfo1
+                        pr1
+                        occInfo1
+                        dmdSigInfo1
+                        cprSigInfo1
+                        demandInfo1
+                        bx
+                        lfInfo1
+                        tagSig1) } } }]
+b1ebc942bda94fb9db6f77c6d654112f
+  noUnfoldingFun :: GHC.Core.IdUnfoldingFun
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <A>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (_id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              GHC.Core.NoUnfolding]
+26f3e599e355f26735e7a8929b2d3574
+  realIdUnfolding :: GHC.Types.Var.Id -> GHC.Core.Unfolding
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Core.Unfolding of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   ds8 } }]
+6526d36eb7c15690b68a885aec6c8122
+  recordSelectorTyCon ::
+    GHC.Types.Var.Id -> GHC.Types.Id.Info.RecSelParent
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case recordSelectorTyCon2 wild
+                   ret_ty GHC.Types.Id.Info.RecSelParent
+                   of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT -> recordSelectorTyCon1
+                     GHC.Types.Id.Info.RecSelId ds7 ds8 ds9 ds10 -> ds7 } }]
+5f7a5b90516fd9e578b8a7857c76c5db
+  recordSelectorTyCon1 :: GHC.Types.Id.Info.RecSelParent
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+b965d10f74f70ceaafe7aa694d4e27a4
+  recordSelectorTyCon2 ::
+    GHC.Types.Var.Id -> GHC.Types.Id.Info.IdDetails
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <S>b, CPR: b]
+51d1d67383f7a1f875047bab1e9e8423
+  recordSelectorTyCon_maybe ::
+    GHC.Types.Var.Id
+    -> GHC.Internal.Maybe.Maybe GHC.Types.Id.Info.RecSelParent
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case recordSelectorTyCon2 wild
+                   ret_ty (GHC.Internal.Maybe.Maybe GHC.Types.Id.Info.RecSelParent)
+                   of {}
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> case ds4 of wild1 {
+                     DEFAULT
+                     -> GHC.Internal.Maybe.Nothing @GHC.Types.Id.Info.RecSelParent
+                     GHC.Types.Id.Info.RecSelId ds7 ds8 ds9 ds10
+                     -> GHC.Internal.Maybe.Just @GHC.Types.Id.Info.RecSelParent ds7 } }]
+a8ccd3347ee6fcf5ad39b19da21a8885
+  scaleIdBy ::
+    GHC.Core.TyCo.Rep.Mult -> GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SL><SL>,
+   Unfolding: Core: <vanilla>
+              \ (m['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Mult)
+                (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case GHC.Core.Multiplicity.mkMultMul
+                     m
+                     (GHC.Types.Var.idMult1 id) of r1 { DEFAULT ->
+              case id of wild {
+                DEFAULT -> GHC.Types.Var.setIdMult1 r1 wild
+                GHC.Types.Var.Id ds bx ds1 ds2 ds3 ds4 ds5
+                -> GHC.Types.Var.Id ds bx ds1 r1 ds3 ds4 ds5 } }]
+962211e74782ca6c4122be9818b0c59f
+  scaleVarBy ::
+    GHC.Core.TyCo.Rep.Mult -> GHC.Types.Var.Var -> GHC.Types.Var.Var
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (m['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Mult)
+                (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Var) ->
+              case id of wild {
+                DEFAULT -> wild
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case GHC.Core.Multiplicity.mkMultMul m ds3 of r1 { DEFAULT ->
+                   GHC.Types.Var.Id ds1 bx ds2 r1 ds4 ds5 ds6 } }]
+9b65e358a1f882b19e9199f01efa9ba5
+  setCaseBndrEvald ::
+    GHC.Core.DataCon.StrictnessMark
+    -> GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (str['GHC.Internal.Types.Many] :: GHC.Core.DataCon.StrictnessMark)
+                (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case str of wild {
+                GHC.Core.DataCon.MarkedStrict
+                -> case id of wild1 {
+                     DEFAULT
+                     -> case GHC.Types.Var.idInfo2 wild1 ret_ty GHC.Types.Var.Id of {}
+                     GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                     -> case ds6 of wild2 { GHC.Types.Id.Info.IdInfo ruleInfo1 ds inlinePragInfo1 occInfo1 dmdSigInfo1 cprSigInfo1 demandInfo1 bx1 lfInfo1 tagSig1 ->
+                        GHC.Types.Var.Id
+                          ds1
+                          bx
+                          ds2
+                          ds3
+                          ds4
+                          ds5
+                          (GHC.Types.Id.Info.IdInfo
+                             ruleInfo1
+                             GHC.Core.evaldUnfolding
+                             inlinePragInfo1
+                             occInfo1
+                             dmdSigInfo1
+                             cprSigInfo1
+                             demandInfo1
+                             bx1
+                             lfInfo1
+                             tagSig1) } }
+                GHC.Core.DataCon.NotMarkedStrict -> id }]
+5b74fa65aa566a3027104df0f9c267c0
+  setIdArity ::
+    GHC.Types.Var.Id -> GHC.Types.Basic.Arity -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1!P(L)>,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (arity['GHC.Internal.Types.Many] :: GHC.Types.Basic.Arity) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 inlinePragInfo1 occInfo1 dmdSigInfo1 cprSigInfo1 demandInfo1 bx1 lfInfo1 tagSig1 ->
+                   case arity of wild2 { GHC.Internal.Types.I# i ->
+                   GHC.Types.Var.Id
+                     ds1
+                     bx
+                     ds2
+                     ds3
+                     ds4
+                     ds5
+                     (GHC.Types.Id.Info.IdInfo
+                        ruleInfo1
+                        realUnfoldingInfo1
+                        inlinePragInfo1
+                        occInfo1
+                        dmdSigInfo1
+                        cprSigInfo1
+                        demandInfo1
+                        (GHC.Internal.Prim.or64#
+                           (GHC.Internal.Prim.uncheckedShiftL64#
+                              (GHC.Internal.Prim.int64ToWord64#
+                                 (GHC.Internal.Prim.intToInt64# i))
+                              33#)
+                           (GHC.Internal.Prim.and64# bx1 8589934591#Word64))
+                        lfInfo1
+                        tagSig1) } } }]
+30563cb10d578925f8dcccb34a46ccb1
+  setIdCafInfo ::
+    GHC.Types.Var.Id -> GHC.Types.Id.Info.CafInfo -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (caf_info['GHC.Internal.Types.Many] :: GHC.Types.Id.Info.CafInfo) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 inlinePragInfo1 occInfo1 dmdSigInfo1 cprSigInfo1 demandInfo1 bx1 lfInfo1 tagSig1 ->
+                   case caf_info of wild2 {
+                     GHC.Types.Id.Info.MayHaveCafRefs
+                     -> GHC.Types.Var.Id
+                          ds1
+                          bx
+                          ds2
+                          ds3
+                          ds4
+                          ds5
+                          (GHC.Types.Id.Info.IdInfo
+                             ruleInfo1
+                             realUnfoldingInfo1
+                             inlinePragInfo1
+                             occInfo1
+                             dmdSigInfo1
+                             cprSigInfo1
+                             demandInfo1
+                             (GHC.Internal.Prim.and64# bx1 18446744073709551613#Word64)
+                             lfInfo1
+                             tagSig1)
+                     GHC.Types.Id.Info.NoCafRefs
+                     -> GHC.Types.Var.Id
+                          ds1
+                          bx
+                          ds2
+                          ds3
+                          ds4
+                          ds5
+                          (GHC.Types.Id.Info.IdInfo
+                             ruleInfo1
+                             realUnfoldingInfo1
+                             inlinePragInfo1
+                             occInfo1
+                             dmdSigInfo1
+                             cprSigInfo1
+                             demandInfo1
+                             (GHC.Internal.Prim.or64# bx1 2#Word64)
+                             lfInfo1
+                             tagSig1) } } }]
+65e18ef9c1f32e5feaea374f51b1ae3c
+  setIdCallArity ::
+    GHC.Types.Var.Id -> GHC.Types.Basic.Arity -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1!P(L)>,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (arity['GHC.Internal.Types.Many] :: GHC.Types.Basic.Arity) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 inlinePragInfo1 occInfo1 dmdSigInfo1 cprSigInfo1 demandInfo1 bx1 lfInfo1 tagSig1 ->
+                   case arity of wild2 { GHC.Internal.Types.I# i ->
+                   GHC.Types.Var.Id
+                     ds1
+                     bx
+                     ds2
+                     ds3
+                     ds4
+                     ds5
+                     (GHC.Types.Id.Info.IdInfo
+                        ruleInfo1
+                        realUnfoldingInfo1
+                        inlinePragInfo1
+                        occInfo1
+                        dmdSigInfo1
+                        cprSigInfo1
+                        demandInfo1
+                        (GHC.Internal.Prim.or64#
+                           (GHC.Internal.Prim.uncheckedShiftL64#
+                              (GHC.Internal.Prim.uncheckedShiftRL64# bx1 33#)
+                              33#)
+                           (GHC.Internal.Prim.and64#
+                              (GHC.Internal.Prim.or64#
+                                 (GHC.Internal.Prim.uncheckedShiftL64#
+                                    (GHC.Internal.Prim.int64ToWord64#
+                                       (GHC.Internal.Prim.intToInt64# i))
+                                    3#)
+                                 (GHC.Internal.Prim.and64# bx1 7#Word64))
+                              8589934591#Word64))
+                        lfInfo1
+                        tagSig1) } } }]
+77fd4ddb32aadd4c33dec2136ef5f4f0
+  setIdCbvMarks ::
+    GHC.Types.Var.Id -> [GHC.Types.Basic.CbvMark] -> GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <SL><SL>]
+f668a0ff8e00fd47db6ae41df7e37d44
+  setIdCprSig ::
+    GHC.Types.Var.Id -> GHC.Types.Cpr.CprSig -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (sig['GHC.Internal.Types.Many] :: GHC.Types.Cpr.CprSig) ->
+              case sig
+                     `cast`
+                   GHC.Types.Cpr.N:CprSig of nt { GHC.Types.Cpr.CprType ipv ipv1 ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 inlinePragInfo1 occInfo1 dmdSigInfo1 ds demandInfo1 bx1 lfInfo1 tagSig1 ->
+                   GHC.Types.Var.Id
+                     ds1
+                     bx
+                     ds2
+                     ds3
+                     ds4
+                     ds5
+                     (GHC.Types.Id.Info.IdInfo
+                        ruleInfo1
+                        realUnfoldingInfo1
+                        inlinePragInfo1
+                        occInfo1
+                        dmdSigInfo1
+                        nt `cast` (Sym GHC.Types.Cpr.N:CprSig)
+                        demandInfo1
+                        bx1
+                        lfInfo1
+                        tagSig1) } } }]
+de3c2d61c2f3cd7948ebfde7234aea55
+  setIdDemandInfo ::
+    GHC.Types.Var.Id -> GHC.Types.Demand.Demand -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (dmd['GHC.Internal.Types.Many] :: GHC.Types.Demand.Demand) ->
+              case dmd of dd1 { DEFAULT ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 inlinePragInfo1 occInfo1 dmdSigInfo1 cprSigInfo1 ds bx1 lfInfo1 tagSig1 ->
+                   GHC.Types.Var.Id
+                     ds1
+                     bx
+                     ds2
+                     ds3
+                     ds4
+                     ds5
+                     (GHC.Types.Id.Info.IdInfo
+                        ruleInfo1
+                        realUnfoldingInfo1
+                        inlinePragInfo1
+                        occInfo1
+                        dmdSigInfo1
+                        cprSigInfo1
+                        dd1
+                        bx1
+                        lfInfo1
+                        tagSig1) } } }]
+65dbd6b634059637e6fe96a722592298
+  setIdDmdSig ::
+    GHC.Types.Var.Id -> GHC.Types.Demand.DmdSig -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (sig['GHC.Internal.Types.Many] :: GHC.Types.Demand.DmdSig) ->
+              case sig
+                     `cast`
+                   GHC.Types.Demand.N:DmdSig of nt { GHC.Types.Demand.DmdType ipv ipv1 ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 inlinePragInfo1 occInfo1 ds cprSigInfo1 demandInfo1 bx1 lfInfo1 tagSig1 ->
+                   GHC.Types.Var.Id
+                     ds1
+                     bx
+                     ds2
+                     ds3
+                     ds4
+                     ds5
+                     (GHC.Types.Id.Info.IdInfo
+                        ruleInfo1
+                        realUnfoldingInfo1
+                        inlinePragInfo1
+                        occInfo1
+                        nt `cast` (Sym GHC.Types.Demand.N:DmdSig)
+                        cprSigInfo1
+                        demandInfo1
+                        bx1
+                        lfInfo1
+                        tagSig1) } } }]
+ebd6f703baedf721dfbc62b65519fef5
+  setIdExported :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla> GHC.Types.Var.setIdExported]
+ac6df6a188fd390e3b4f1000c15f69ea
+  setIdInfo ::
+    GHC.Types.Var.Id -> GHC.Types.Id.Info.IdInfo -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (info['GHC.Internal.Types.Many] :: GHC.Types.Id.Info.IdInfo) ->
+              case info of info1 { GHC.Types.Id.Info.IdInfo ipv ipv1 ipv2 ipv3 ipv4 ipv5 ipv6 ipv7 ipv8 ipv9 ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.lazySetIdInfo1 ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id varName1 bx varType1 varMult2 idScope2 id_details2 ds
+                -> GHC.Types.Var.Id
+                     varName1
+                     bx
+                     varType1
+                     varMult2
+                     idScope2
+                     id_details2
+                     info1 } }]
+63096c739f278e7249f28768a1d92295
+  setIdLFInfo ::
+    GHC.Types.Var.Id
+    -> GHC.StgToCmm.Types.LambdaFormInfo -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (lf['GHC.Internal.Types.Many] :: GHC.StgToCmm.Types.LambdaFormInfo) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 inlinePragInfo1 occInfo1 dmdSigInfo1 cprSigInfo1 demandInfo1 bx1 ds tagSig1 ->
+                   GHC.Types.Var.Id
+                     ds1
+                     bx
+                     ds2
+                     ds3
+                     ds4
+                     ds5
+                     (GHC.Types.Id.Info.IdInfo
+                        ruleInfo1
+                        realUnfoldingInfo1
+                        inlinePragInfo1
+                        occInfo1
+                        dmdSigInfo1
+                        cprSigInfo1
+                        demandInfo1
+                        bx1
+                        (GHC.Internal.Maybe.Just @GHC.StgToCmm.Types.LambdaFormInfo lf)
+                        tagSig1) } }]
+0226fb19281c96b8204ce572097065f4
+  setIdName ::
+    GHC.Types.Var.Id -> GHC.Types.Name.Name -> GHC.Types.Var.Id
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla> GHC.Types.Var.setVarName]
+2172739f9ab65f31bf04f18a8d65bbf3
+  setIdNotExported :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>, CPR: 3(, , , , 2(1), ,),
+   Unfolding: Core: <vanilla> GHC.Types.Var.setIdNotExported]
+4ef753a4651bbaf5d57d6726d701ed74
+  setIdOccInfo ::
+    GHC.Types.Var.Id -> GHC.Types.Basic.OccInfo -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (occ_info['GHC.Internal.Types.Many] :: GHC.Types.Basic.OccInfo) ->
+              case occ_info of oc1 { DEFAULT ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 inlinePragInfo1 ds dmdSigInfo1 cprSigInfo1 demandInfo1 bx1 lfInfo1 tagSig1 ->
+                   GHC.Types.Var.Id
+                     ds1
+                     bx
+                     ds2
+                     ds3
+                     ds4
+                     ds5
+                     (GHC.Types.Id.Info.IdInfo
+                        ruleInfo1
+                        realUnfoldingInfo1
+                        inlinePragInfo1
+                        oc1
+                        dmdSigInfo1
+                        cprSigInfo1
+                        demandInfo1
+                        bx1
+                        lfInfo1
+                        tagSig1) } } }]
+fd3829a654dea6633ca0e2fdc50ac88f
+  setIdOneShotInfo ::
+    GHC.Types.Var.Id -> GHC.Types.Basic.OneShotInfo -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (one_shot['GHC.Internal.Types.Many] :: GHC.Types.Basic.OneShotInfo) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 inlinePragInfo1 occInfo1 dmdSigInfo1 cprSigInfo1 demandInfo1 bx1 lfInfo1 tagSig1 ->
+                   case one_shot of wild2 {
+                     GHC.Types.Basic.NoOneShotInfo
+                     -> GHC.Types.Var.Id
+                          ds1
+                          bx
+                          ds2
+                          ds3
+                          ds4
+                          ds5
+                          (GHC.Types.Id.Info.IdInfo
+                             ruleInfo1
+                             realUnfoldingInfo1
+                             inlinePragInfo1
+                             occInfo1
+                             dmdSigInfo1
+                             cprSigInfo1
+                             demandInfo1
+                             (GHC.Internal.Prim.and64# bx1 18446744073709551614#Word64)
+                             lfInfo1
+                             tagSig1)
+                     GHC.Types.Basic.OneShotLam
+                     -> GHC.Types.Var.Id
+                          ds1
+                          bx
+                          ds2
+                          ds3
+                          ds4
+                          ds5
+                          (GHC.Types.Id.Info.IdInfo
+                             ruleInfo1
+                             realUnfoldingInfo1
+                             inlinePragInfo1
+                             occInfo1
+                             dmdSigInfo1
+                             cprSigInfo1
+                             demandInfo1
+                             (GHC.Internal.Prim.or64# bx1 1#Word64)
+                             lfInfo1
+                             tagSig1) } } }]
+0f1c63e61e39a306d4aa5f7ea99333fe
+  setIdSpecialisation ::
+    GHC.Types.Var.Id -> GHC.Types.Id.Info.RuleInfo -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (spec_info['GHC.Internal.Types.Many] :: GHC.Types.Id.Info.RuleInfo) ->
+              case spec_info of sp1 { GHC.Types.Id.Info.RuleInfo ipv ipv1 ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds realUnfoldingInfo1 inlinePragInfo1 occInfo1 dmdSigInfo1 cprSigInfo1 demandInfo1 bx1 lfInfo1 tagSig1 ->
+                   GHC.Types.Var.Id
+                     ds1
+                     bx
+                     ds2
+                     ds3
+                     ds4
+                     ds5
+                     (GHC.Types.Id.Info.IdInfo
+                        sp1
+                        realUnfoldingInfo1
+                        inlinePragInfo1
+                        occInfo1
+                        dmdSigInfo1
+                        cprSigInfo1
+                        demandInfo1
+                        bx1
+                        lfInfo1
+                        tagSig1) } } }]
+0f0cadf5c878649b436e0ff6c98d91b4
+  setIdTagSig ::
+    GHC.Types.Var.Id
+    -> GHC.Stg.EnforceEpt.TagSig.TagSig -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (sig['GHC.Internal.Types.Many] :: GHC.Stg.EnforceEpt.TagSig.TagSig) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 inlinePragInfo1 occInfo1 dmdSigInfo1 cprSigInfo1 demandInfo1 bx1 lfInfo1 ds ->
+                   GHC.Types.Var.Id
+                     ds1
+                     bx
+                     ds2
+                     ds3
+                     ds4
+                     ds5
+                     (GHC.Types.Id.Info.IdInfo
+                        ruleInfo1
+                        realUnfoldingInfo1
+                        inlinePragInfo1
+                        occInfo1
+                        dmdSigInfo1
+                        cprSigInfo1
+                        demandInfo1
+                        bx1
+                        lfInfo1
+                        (GHC.Internal.Maybe.Just
+                           @GHC.Stg.EnforceEpt.TagSig.TagSig
+                           sig)) } }]
+25017a73b39b6e6d3ae83a8e14695332
+  setIdType ::
+    GHC.Types.Var.Id -> GHC.Core.TyCo.Rep.Type -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><SL>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (ty['GHC.Internal.Types.Many] :: GHC.Core.TyCo.Rep.Type) ->
+              case GHC.Core.Type.seqType ty of wild { () ->
+              GHC.Types.Var.setVarType id ty }]
+c90c26489b7df2c236020ef2526c53ed
+  setIdUnfolding ::
+    GHC.Types.Var.Id -> GHC.Core.Unfolding -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (unfolding['GHC.Internal.Types.Many] :: GHC.Core.Unfolding) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 ds inlinePragInfo1 occInfo1 dmdSigInfo1 cprSigInfo1 demandInfo1 bx1 lfInfo1 tagSig1 ->
+                   GHC.Types.Var.Id
+                     ds1
+                     bx
+                     ds2
+                     ds3
+                     ds4
+                     ds5
+                     (GHC.Types.Id.Info.IdInfo
+                        ruleInfo1
+                        unfolding
+                        inlinePragInfo1
+                        occInfo1
+                        dmdSigInfo1
+                        cprSigInfo1
+                        demandInfo1
+                        bx1
+                        lfInfo1
+                        tagSig1) } }]
+286aca5630fa23ef8aab90f2ceb7ca29
+  setIdUnique ::
+    GHC.Types.Var.Id -> GHC.Types.Unique.Unique -> GHC.Types.Var.Id
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1L><1!P(L)>,
+   Unfolding: Core: <vanilla> GHC.Types.Var.setVarUnique]
+5a3943d60ed7321205fa9816808a6266
+  setInlineActivation ::
+    GHC.Types.Var.Id -> GHC.Types.Basic.Activation -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (act['GHC.Internal.Types.Many] :: GHC.Types.Basic.Activation) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   case ds9 of wild2 { GHC.Types.Basic.InlinePragma inl_src1 inl_inline1 inl_sat1 ds inl_rule1 ->
+                   GHC.Types.Var.Id
+                     ds1
+                     bx
+                     ds2
+                     ds3
+                     ds4
+                     ds5
+                     (GHC.Types.Id.Info.IdInfo
+                        ds7
+                        ds8
+                        (GHC.Types.Basic.InlinePragma
+                           inl_src1
+                           inl_inline1
+                           inl_sat1
+                           act
+                           inl_rule1)
+                        ds10
+                        ds11
+                        ds12
+                        ds13
+                        bx1
+                        ds14
+                        ds15) } } }]
+aa93300218a3322a2f93b816eca31c89
+  setInlinePragma ::
+    GHC.Types.Var.Id
+    -> GHC.Types.Basic.InlinePragma -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (prag['GHC.Internal.Types.Many] :: GHC.Types.Basic.InlinePragma) ->
+              case prag of pr1 { GHC.Types.Basic.InlinePragma ipv ipv1 ipv2 ipv3 ipv4 ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 ds occInfo1 dmdSigInfo1 cprSigInfo1 demandInfo1 bx1 lfInfo1 tagSig1 ->
+                   GHC.Types.Var.Id
+                     ds1
+                     bx
+                     ds2
+                     ds3
+                     ds4
+                     ds5
+                     (GHC.Types.Id.Info.IdInfo
+                        ruleInfo1
+                        realUnfoldingInfo1
+                        pr1
+                        occInfo1
+                        dmdSigInfo1
+                        cprSigInfo1
+                        demandInfo1
+                        bx1
+                        lfInfo1
+                        tagSig1) } } }]
+c44bb62e6144ba24540f819cafd7af15
+  setOneShotLambda :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 inlinePragInfo1 occInfo1 dmdSigInfo1 cprSigInfo1 demandInfo1 bx1 lfInfo1 tagSig1 ->
+                   GHC.Types.Var.Id
+                     ds1
+                     bx
+                     ds2
+                     ds3
+                     ds4
+                     ds5
+                     (GHC.Types.Id.Info.IdInfo
+                        ruleInfo1
+                        realUnfoldingInfo1
+                        inlinePragInfo1
+                        occInfo1
+                        dmdSigInfo1
+                        cprSigInfo1
+                        demandInfo1
+                        (GHC.Internal.Prim.or64# bx1 1#Word64)
+                        lfInfo1
+                        tagSig1) } }]
+30722ebcb9129c1704a29b1eacbecc4e
+  transferPolyIdInfo ::
+    GHC.Types.Var.Id
+    -> [GHC.Types.Var.Var] -> GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3, Strictness: <1L><SL><1L>]
+e28797697762b43c672e5df6c729fb46
+  updOneShotInfo ::
+    GHC.Types.Var.Id -> GHC.Types.Basic.OneShotInfo -> GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id)
+                (one_shot['GHC.Internal.Types.Many] :: GHC.Types.Basic.OneShotInfo) ->
+              case one_shot of wild {
+                GHC.Types.Basic.NoOneShotInfo -> id
+                GHC.Types.Basic.OneShotLam
+                -> case id of wild1 {
+                     DEFAULT
+                     -> case GHC.Types.Var.idInfo2 wild1 ret_ty GHC.Types.Var.Id of {}
+                     GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                     -> case ds6 of wild2 { GHC.Types.Id.Info.IdInfo ds ds7 ds8 ds9 ds10 ds11 ds12 bx1 ds13 ds14 ->
+                        case GHC.Internal.Prim.and64# bx1 1#Word64 of wild3 {
+                          DEFAULT -> wild1
+                          0#Word64
+                          -> GHC.Types.Var.Id
+                               ds1
+                               bx
+                               ds2
+                               ds3
+                               ds4
+                               ds5
+                               (GHC.Types.Id.Info.IdInfo
+                                  ds
+                                  ds7
+                                  ds8
+                                  ds9
+                                  ds10
+                                  ds11
+                                  ds12
+                                  (GHC.Internal.Prim.or64# bx1 1#Word64)
+                                  ds13
+                                  ds14) } } } }]
+74b1e7c0116fab939e7a4fa2aef892cc
+  whenActiveUnfoldingFun ::
+    (GHC.Types.Basic.Activation -> GHC.Internal.Types.Bool)
+    -> GHC.Core.IdUnfoldingFun
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1C(1,L)><L>,
+   Unfolding: Core: <vanilla>
+              \ (is_active['GHC.Internal.Types.Many] :: GHC.Types.Basic.Activation
+                                                        -> GHC.Internal.Types.Bool)
+                (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case is_active (idInlineActivation id) of wild {
+                GHC.Internal.Types.False -> GHC.Core.NoUnfolding
+                GHC.Internal.Types.True -> idUnfolding id }]
+0d61c22abee0339ea09d6be7a6523e54
+  zapFragileIdInfo :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case GHC.Types.Id.Info.$wzapFragileInfo
+                          ds6 of wild1 { GHC.Internal.Types.MkSolo# ww ->
+                   GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ww } }]
+c19880757dcb8dbf98a1bdc4a2a38448
+  zapIdDmdSig :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 inlinePragInfo1 occInfo1 ds cprSigInfo1 demandInfo1 bx1 lfInfo1 tagSig1 ->
+                   GHC.Types.Var.Id
+                     ds1
+                     bx
+                     ds2
+                     ds3
+                     ds4
+                     ds5
+                     (GHC.Types.Id.Info.IdInfo
+                        ruleInfo1
+                        realUnfoldingInfo1
+                        inlinePragInfo1
+                        occInfo1
+                        GHC.Types.Demand.nopDmdType `cast` (Sym GHC.Types.Demand.N:DmdSig)
+                        cprSigInfo1
+                        demandInfo1
+                        bx1
+                        lfInfo1
+                        tagSig1) } }]
+ffdcdfb0caa9b8774e92f18cedc7e5ce
+  zapIdOccInfo :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (b['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case b of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 inlinePragInfo1 ds dmdSigInfo1 cprSigInfo1 demandInfo1 bx1 lfInfo1 tagSig1 ->
+                   GHC.Types.Var.Id
+                     ds1
+                     bx
+                     ds2
+                     ds3
+                     ds4
+                     ds5
+                     (GHC.Types.Id.Info.IdInfo
+                        ruleInfo1
+                        realUnfoldingInfo1
+                        inlinePragInfo1
+                        GHC.Types.Basic.noOccInfo
+                        dmdSigInfo1
+                        cprSigInfo1
+                        demandInfo1
+                        bx1
+                        lfInfo1
+                        tagSig1) } }]
+30548b05181151b043417ebfce37e813
+  zapIdTailCallInfo :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case GHC.Types.Id.Info.zapTailCallInfo ds6 of wild1 {
+                     GHC.Internal.Maybe.Nothing -> wild
+                     GHC.Internal.Maybe.Just new_info
+                     -> GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 new_info } }]
+0456af6561db3f0f5a265a922eb8369f
+  zapIdUnfolding :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (v1['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case v1 of wild {
+                DEFAULT -> wild
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case idUnfolding wild of wild1 {
+                     DEFAULT
+                     -> case ds6 of wild2 { GHC.Types.Id.Info.IdInfo ruleInfo1 ds inlinePragInfo1 occInfo1 dmdSigInfo1 cprSigInfo1 demandInfo1 bx1 lfInfo1 tagSig1 ->
+                        GHC.Types.Var.Id
+                          ds1
+                          bx
+                          ds2
+                          ds3
+                          ds4
+                          ds5
+                          (GHC.Types.Id.Info.IdInfo
+                             ruleInfo1
+                             GHC.Core.NoUnfolding
+                             inlinePragInfo1
+                             occInfo1
+                             dmdSigInfo1
+                             cprSigInfo1
+                             demandInfo1
+                             bx1
+                             lfInfo1
+                             tagSig1) }
+                     GHC.Core.NoUnfolding -> wild
+                     GHC.Core.BootUnfolding -> wild } }]
+8e987a50a4a1e9eb3e73d65d8c4605ad
+  zapIdUsageEnvInfo :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds ds7 ds8 ds9 ds10 ds11 ds12 bx1 ds13 ds14 ->
+                   case ds10
+                          `cast`
+                        GHC.Types.Demand.N:DmdSig of wild2 { GHC.Types.Demand.DmdType env ds15 ->
+                   case env of wild3 { GHC.Types.Demand.DE ds16 ds17 ->
+                   case ds16
+                          `cast`
+                        (GHC.Types.Unique.FM.N:UniqFM
+                             <*>_N <GHC.Types.Var.Var>_P <GHC.Types.Demand.Demand>_N) of wild4 {
+                     DEFAULT
+                     -> GHC.Types.Var.Id
+                          ds1
+                          bx
+                          ds2
+                          ds3
+                          ds4
+                          ds5
+                          (GHC.Types.Id.Info.IdInfo
+                             ds
+                             ds7
+                             ds8
+                             ds9
+                             (GHC.Types.Demand.DmdType
+                                (GHC.Types.Demand.DE
+                                   (GHC.Data.Word64Map.Internal.Nil @GHC.Types.Demand.Demand)
+                                     `cast`
+                                   (Sym (GHC.Types.Unique.FM.N:UniqFM
+                                             <*>_N
+                                             <GHC.Types.Var.Var>_P) <GHC.Types.Demand.Demand>_N)
+                                   ds17)
+                                ds15)
+                               `cast`
+                             (Sym GHC.Types.Demand.N:DmdSig)
+                             ds11
+                             ds12
+                             bx1
+                             ds13
+                             ds14)
+                     GHC.Data.Word64Map.Internal.Nil -> wild } } } } }]
+67c2d1ce22413dfd83eeafe4e1b97a2b
+  zapIdUsageInfo :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.lazySetIdInfo1 ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id varName1 bx varType1 varMult2 idScope2 id_details2 ds
+                -> GHC.Types.Var.Id
+                     varName1
+                     bx
+                     varType1
+                     varMult2
+                     idScope2
+                     id_details2
+                     (case ds of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 inlinePragInfo1 occInfo1 dmdSigInfo1 cprSigInfo1 ds1 bx1 lfInfo1 tagSig1 ->
+                      GHC.Types.Id.Info.IdInfo
+                        ruleInfo1
+                        realUnfoldingInfo1
+                        inlinePragInfo1
+                        occInfo1
+                        dmdSigInfo1
+                        cprSigInfo1
+                        (GHC.Types.Demand.kill_usage GHC.Types.Demand.zapUsageDemand1 ds1)
+                        bx1
+                        lfInfo1
+                        tagSig1 }) }]
+7ca44f746423a2d68ed05c9d519b3857
+  zapIdUsedOnceInfo :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.lazySetIdInfo1 ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id varName1 bx varType1 varMult2 idScope2 id_details2 ds
+                -> GHC.Types.Var.Id
+                     varName1
+                     bx
+                     varType1
+                     varMult2
+                     idScope2
+                     id_details2
+                     (case ds of wild1 { GHC.Types.Id.Info.IdInfo ruleInfo1 realUnfoldingInfo1 inlinePragInfo1 occInfo1 ds1 cprSigInfo1 ds2 bx1 lfInfo1 tagSig1 ->
+                      GHC.Types.Id.Info.IdInfo
+                        ruleInfo1
+                        realUnfoldingInfo1
+                        inlinePragInfo1
+                        occInfo1
+                        (case ds1
+                                `cast`
+                              GHC.Types.Demand.N:DmdSig of wild2 { GHC.Types.Demand.DmdType env ds3 ->
+                         (GHC.Types.Demand.DmdType
+                            env
+                            (GHC.Internal.Base.map
+                               @GHC.Types.Demand.Demand
+                               @GHC.Types.Demand.Demand
+                               GHC.Types.Demand.zapUsedOnceDemand
+                               ds3))
+                           `cast`
+                         (Sym GHC.Types.Demand.N:DmdSig) })
+                        cprSigInfo1
+                        (GHC.Types.Demand.kill_usage
+                           GHC.Types.Demand.zapUsedOnceDemand1
+                           ds2)
+                        bx1
+                        lfInfo1
+                        tagSig1 }) }]
+3e928e6904cb5422335ca43dedc1af10
+  zapJoinId :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (jid['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case jid of wild {
+                DEFAULT -> wild
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds5 of wild1 {
+                     DEFAULT -> wild
+                     GHC.Types.Id.Info.JoinId ds ds7
+                     -> case ds7 of wild2 {
+                          GHC.Internal.Maybe.Nothing
+                          -> case GHC.Types.Id.Info.zapTailCallInfo ds6 of wild3 {
+                               GHC.Internal.Maybe.Nothing
+                               -> GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 zapJoinId1 ds6
+                               GHC.Internal.Maybe.Just new_info
+                               -> GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 zapJoinId1 new_info }
+                          GHC.Internal.Maybe.Just marks
+                          -> case GHC.Types.Id.Info.zapTailCallInfo ds6 of wild3 {
+                               GHC.Internal.Maybe.Nothing
+                               -> GHC.Types.Var.Id
+                                    ds1
+                                    bx
+                                    ds2
+                                    ds3
+                                    ds4
+                                    (GHC.Types.Id.Info.WorkerLikeId marks)
+                                    ds6
+                               GHC.Internal.Maybe.Just new_info
+                               -> GHC.Types.Var.Id
+                                    ds1
+                                    bx
+                                    ds2
+                                    ds3
+                                    ds4
+                                    (GHC.Types.Id.Info.WorkerLikeId marks)
+                                    new_info } } } }]
+8e3e4cc3492800e045bdf4aa2e3406d4
+  zapJoinId1 :: GHC.Types.Id.Info.IdDetails
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.Id.Info.WorkerLikeId],
+   Unfolding: Core: <vanilla>
+              GHC.Types.Id.Info.WorkerLikeId
+                (GHC.Internal.Types.[] @GHC.Types.Basic.CbvMark)]
+298deadd0443a928e26ec929f228d1b1
+  zapLamIdInfo :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case GHC.Types.Id.Info.zapLamInfo ds6 of wild1 {
+                     GHC.Internal.Maybe.Nothing -> wild
+                     GHC.Internal.Maybe.Just new_info
+                     -> GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 new_info } }]
+bec92a5a1d12f9a531b4cbd3101528c6
+  zapStableUnfolding :: GHC.Types.Var.Id -> GHC.Types.Var.Id
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (id['GHC.Internal.Types.Many] :: GHC.Types.Var.Id) ->
+              case id of wild {
+                DEFAULT
+                -> case GHC.Types.Var.idInfo2 wild ret_ty GHC.Types.Var.Id of {}
+                GHC.Types.Var.Id ds1 bx ds2 ds3 ds4 ds5 ds6
+                -> case ds6 of wild1 { GHC.Types.Id.Info.IdInfo ds7 ds8 ds9 ds10 ds11 ds12 ds13 bx1 ds14 ds15 ->
+                   let {
+                     $j :: GHC.Types.Var.Id JoinPoint(0) []
+                     = GHC.Types.Var.Id
+                         ds1
+                         bx
+                         ds2
+                         ds3
+                         ds4
+                         ds5
+                         (GHC.Types.Id.Info.IdInfo
+                            ds7
+                            GHC.Core.NoUnfolding
+                            ds9
+                            ds10
+                            ds11
+                            ds12
+                            ds13
+                            bx1
+                            ds14
+                            ds15)
+                   } in
+                   case ds8 of wild2 {
+                     DEFAULT -> wild
+                     GHC.Core.DFunUnfolding ds16 ds17 ds18 -> $j
+                     GHC.Core.CoreUnfolding ds16 ds17 ds18 ds19 ds20
+                     -> case ds17 of wild3 {
+                          GHC.Types.Basic.VanillaSrc -> wild
+                          GHC.Types.Basic.StableUserSrc -> $j
+                          GHC.Types.Basic.StableSystemSrc -> $j
+                          GHC.Types.Basic.CompulsorySrc -> $j } } } }]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+
