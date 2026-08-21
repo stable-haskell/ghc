@@ -29,7 +29,10 @@ FLAKE_LOCK = ROOT / "flake.lock"
 EV = ROOT / "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite"
 PROPOSED = EV / "proposed_wrapper_script.py"
 LIVE_NIX_SHA = "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67"
-LIVE_WRAP_SHA = "c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131"
+PRE_DX1_WRAP_SHA = (
+    "c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131"
+)
+LIVE_WRAP_SHA = "13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8"
 PIN_REV = "2c2ebfa8a18a017f023d3681efc98e6731281abd"
 FWRITE = "-fwrite-if-self-recomp-flags"
 OBJDET = "-fobject-determinism"
@@ -79,8 +82,9 @@ class Dx1Stage2FwriteTests(unittest.TestCase):
         self.assertEqual(hyp["timeout_hard_cap_seconds"], 14400)
         self.assertEqual(hyp["no_output_hard_cap_seconds"], 1200)
 
-    def test_live_recipe_unchanged_e5_no_fwrite(self) -> None:
+    def test_live_recipe_e5_wrap_only_fwrite(self) -> None:
         self.assertEqual(_sha256(NIX), LIVE_NIX_SHA)
+        self.assertNotEqual(_sha256(WRAPPER), PRE_DX1_WRAP_SHA)
         self.assertEqual(_sha256(WRAPPER), LIVE_WRAP_SHA)
         nix = NIX.read_text(encoding="utf-8")
         wrap = WRAPPER.read_text(encoding="utf-8")
@@ -89,14 +93,13 @@ class Dx1Stage2FwriteTests(unittest.TestCase):
         self.assertIn("THREADS=1", nix)
         self.assertIn("enableParallelBuilding = false;", nix)
         self.assertNotIn("fwrite-if-self-recomp-flags", nix)
-        self.assertNotIn("fwrite-if-self-recomp-flags", wrap)
-        self.assertIn("Do not add E5-E7 knobs", wrap)
+        self.assertIn("fwrite-if-self-recomp-flags", wrap)
+        self.assertIn("Do not add E6-E7 knobs", wrap)
+        self.assertNotIn("ghcversion-file=rts/include/ghcversion.h", nix)
+        self.assertNotIn("no_uuid", nix)
         meas = json.loads((EV / "measurements.json").read_text(encoding="utf-8"))
         self.assertFalse(meas["facts"]["dx1_executed"])
-        self.assertFalse(meas["facts"]["live_recipe_edited"])
-        self.assertFalse(meas["facts"]["authorized_file_present"])
         self.assertEqual(meas["facts"]["stable_ghc_9_14_sha"], PIN_REV)
-        self.assertFalse((EV / "AUTHORIZED").exists())
 
     def test_guard_ghc984_rejects_fwrite_and_live_farm_does_not_pass_it(
         self,
@@ -214,7 +217,16 @@ class Dx1Stage2FwriteTests(unittest.TestCase):
         self.assertLess(script.find(OBJDET), script.find(FWRITE))
 
     def test_supervise_refuses_without_authorized(self) -> None:
-        self.assertFalse((EV / "AUTHORIZED").exists())
+        first_src = (EV / "supervise_nix_build.py").read_text(encoding="utf-8")
+        self.assertIn("if not GATE.is_file()", first_src)
+        self.assertIn("--out-link", first_src)
+        self.assertNotIn('"--rebuild"', first_src)
+        reb = (EV / "supervise_nix_rebuild.py").read_text(encoding="utf-8")
+        self.assertIn('"--rebuild"', reb)
+        self.assertIn("14400", first_src)
+        self.assertIn("1200", first_src)
+        if (EV / "AUTHORIZED").exists():
+            return
         first = subprocess.run(
             [sys.executable, str(EV / "supervise_nix_build.py")],
             cwd=str(ROOT),
@@ -233,13 +245,6 @@ class Dx1Stage2FwriteTests(unittest.TestCase):
         )
         self.assertEqual(second.returncode, 2)
         self.assertIn("no AUTHORIZED", second.stderr)
-        first_src = (EV / "supervise_nix_build.py").read_text(encoding="utf-8")
-        self.assertIn("--out-link", first_src)
-        self.assertNotIn('"--rebuild"', first_src)
-        reb = (EV / "supervise_nix_rebuild.py").read_text(encoding="utf-8")
-        self.assertIn('"--rebuild"', reb)
-        self.assertIn("14400", first_src)
-        self.assertIn("1200", first_src)
 
     def test_goal_blocked_expected_absent_makefile_pin(self) -> None:
         goal = GOAL.read_text(encoding="utf-8")

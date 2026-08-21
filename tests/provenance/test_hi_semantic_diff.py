@@ -47,7 +47,7 @@ class HiSemanticDiffTests(unittest.TestCase):
         )
         self.assertEqual(
             _sha256(WRAPPER),
-            "c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131",
+            "13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8",
         )
         text = NIX.read_text(encoding="utf-8")
         self.assertIn("Do not add E6-E7", text)

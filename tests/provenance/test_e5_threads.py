@@ -71,6 +71,7 @@ E4_GHC14 = (
 )
 PRE_E5_NIX_SHA = "45801ec55f78bce5fcf0d56498e87fe8294ff34f5b8b6d3e101a6f80ce21ba38"
 PRE_E5_WRAP_SHA = "c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131"
+DX1_WRAP_SHA = "13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8"
 E1_WRAPPER_SHA = "e303a4a850c8cf504143f989d60a4e4cf46359757424281ce14db1f142816cb1"
 
 
@@ -118,8 +119,12 @@ class E5ThreadsTests(unittest.TestCase):
         self.assertNotIn("debug-prefix-map", nix)
         self.assertNotIn("debug-prefix-map", wrap)
         self.assertEqual(
+            hashlib.sha256(WRAPPER.read_bytes()).hexdigest(), DX1_WRAP_SHA
+        )
+        self.assertNotEqual(
             hashlib.sha256(WRAPPER.read_bytes()).hexdigest(), PRE_E5_WRAP_SHA
         )
+        self.assertIn("-fwrite-if-self-recomp-flags", WRAPPER.read_text(encoding="utf-8"))
 
     def test_does_not_remove_cabal_project_common_j(self) -> None:
         common = COMMON_J.read_text(encoding="utf-8")

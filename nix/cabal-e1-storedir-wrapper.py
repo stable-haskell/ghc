@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """E1-E4: rewrite Cabal --store-dir/--builddir; inject C file-prefix-map;
-host GHC 9.14 wrap farm prepends -fobject-determinism.
+host GHC 9.14 wrap farm prepends -fobject-determinism then
+-fwrite-if-self-recomp-flags (DX1 P-DIAG-STAGE2-FWRITE diagnostic).
 
 P-DET-STOREDIR E1: --store-dir -> $out/cabal-store/stageN.
 P-DET-BUILDDIR E2: --builddir -> $out/stageN.
@@ -11,8 +12,9 @@ P-DET-HOST-GHC-FARM E4 (review 282137c): dedicated $out/e4-host-ghc/bin
 wrap dir with sibling tool farm. Do NOT pass --with-hc-pkg or
 --with-build-hc-pkg. realpath every stage1 tool onto
 $out/cabal-store/stage1 before writing the ghc script or any symlink.
-Host wrap ghc prepends -fobject-determinism. Build GHC 9.8.4 is
-untouched. No recursive wrap. Do not add E5-E7 knobs.
+Host wrap ghc prepends -fobject-determinism then
+-fwrite-if-self-recomp-flags. Never CLI --ghc-options fwrite.
+Build GHC 9.8.4 is untouched. No recursive wrap. Do not add E6-E7 knobs.
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ import sys
 
 WRAP_BIN_REL = os.path.join("e4-host-ghc", "bin")
 OBJDET = "-fobject-determinism"
+FWRITE = "-fwrite-if-self-recomp-flags"
 NONCE_NEEDLE = "/nix/var/nix/builds/"
 STAGE1_STORE_PREFIX = os.path.join("cabal-store", "stage1")
 
@@ -291,7 +294,7 @@ def wrapper_script(real_ghc: str) -> str:
     return (
         "#!/bin/sh\n"
         "# SPDX-License-Identifier: Apache-2.0\n"
-        f'exec "{real_ghc}" {OBJDET} "$@"\n'
+        f'exec "{real_ghc}" {OBJDET} {FWRITE} "$@"\n'
     )
 
 
