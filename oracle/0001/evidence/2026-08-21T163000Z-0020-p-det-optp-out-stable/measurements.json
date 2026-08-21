@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "experiment": "P-DET-OPTP-OUT-STABLE",
+  "facts": {
+    "live_recipe_edited": false,
+    "native_ghc_rebuilt": false,
+    "authorized": false,
+    "e6_started": false,
+    "e7_started": false,
+    "native_ghc_nix_sha256": "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
+    "wrapper_sha256": "13d3d587826d0442964b547ea76d5d36bba05f37e34c33bd3def61bd562a8ee8",
+    "pin_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "fwrite_still_on_live_wrap": true,
+    "proposed_wrap_has_fwrite": false
+  }
+}

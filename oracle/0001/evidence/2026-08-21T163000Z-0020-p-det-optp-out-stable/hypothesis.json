@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "kind": "hypothesis",
+  "not_an_oracle": true,
+  "experiment": "P-DET-OPTP-OUT-STABLE",
+  "not_e6": true,
+  "not_e7": true,
+  "diagnosis_not_ac6_fix": true,
+  "native_ghc_build": false,
+  "live_recipe_edit": false,
+  "executed": false,
+  "authorized": false,
+  "statement": "After MAY, wrap-only rewrite of -optP absolute regular files under $out to deterministic relative shadow copies under cwd, with GHC 2c2ebfa8 recursive @rsp expand/unescape and fail-closed errors, makes Dummy cpp-options.signature match across two realizations of the new drv while CPP still reads the same bytes. DX1 fwrite is removed from that wrap. 9.8.4 is never wrapped. Non-$out -optP values stay byte-identical.",
+  "falsifier": "Live wrap edited before MAY; fwrite left in the remediation wrap; 9.8.4 receives the helper; shadow path does not exist for CPP; traversal/symlink accepted; non-$out -optP changed; @rsp passed through on read error; E6/E7 started.",
+  "protected_paths": [
+    "oracle/expected/",
+    "nix/native-ghc.nix until MAY",
+    "nix/cabal-e1-storedir-wrapper.py until MAY",
+    "no E6 ghcversion-file",
+    "no E7 no_uuid",
+    "stable-ghc-9.14 @ 2c2ebfa8a18a017f023d3681efc98e6731281abd"
+  ],
+  "timeout_hard_cap_seconds": 14400,
+  "no_output_hard_cap_seconds": 1200,
+  "network": "disabled"
+}
