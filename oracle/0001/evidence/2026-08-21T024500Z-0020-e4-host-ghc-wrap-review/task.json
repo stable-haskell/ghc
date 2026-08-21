@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-e4-host-ghc-wrap-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "9852f9b758e1564e4e8a2bba8c108c3e7b901537",
+  "branch": "agent/grok/0020-e4-host-ghc-wrap-review",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a0222e-698b-7a83-a023-65629c8411fa",
+  "objective": "Read-only adversarial review of P-DET-HOST-GHC-WRAP at 9852f9b. Do not complete Goal 0020, start E5, or implement the proposal.",
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-21T024500Z-0020-e4-host-ghc-wrap-review/report.json",
+  "network_policy": "disabled"
+}

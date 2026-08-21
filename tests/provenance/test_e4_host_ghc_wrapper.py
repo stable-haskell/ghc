@@ -28,6 +28,11 @@ EVIDENCE = (
 PROPOSAL = EVIDENCE / "proposal.md"
 PROPOSED = EVIDENCE / "cabal-e4-host-ghc-wrapper.py"
 MEAS = EVIDENCE / "measurements.json"
+REVIEW = (
+    ROOT
+    / "oracle/0001/evidence/2026-08-21T024500Z-0020-e4-host-ghc-wrap-review"
+    / "README.md"
+)
 E4_ALLBUILD = (
     ROOT
     / "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build"
@@ -230,6 +235,25 @@ class E4HostGhcWrapProposalTests(unittest.TestCase):
         makefile = MAKEFILE.read_text(encoding="utf-8")
         self.assertIn("tests.provenance.test_e4_object_determinism", makefile)
         self.assertIn("tests.provenance.test_e4_host_ghc_wrapper", makefile)
+
+    def test_isolated_review_must_not_implement(self) -> None:
+        review = REVIEW.read_text(encoding="utf-8")
+        self.assertIn("MUST NOT implement P-DET-HOST-GHC-WRAP", review)
+        self.assertIn("wbjzpip6", review)
+        self.assertIn("7kfih24k", review)
+        self.assertIn("buildHcPkg", review)
+        self.assertIn("MUST NOT** proceed after this review", review)
+        report = json.loads((REVIEW.parent / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            report["verdict"],
+            "MUST NOT implement P-DET-HOST-GHC-WRAP after this review",
+        )
+        self.assertFalse(report["p_det_host_ghc_wrap_may_proceed_after_this_review"])
+        self.assertFalse(report["e5_may_proceed"])
+        self.assertTrue(report["live_recipe_unchanged"])
+        self.assertEqual(report["ac6_of_wbjzpip6"], "not-run")
+        self.assertIn("treat stage2 failure as AC6", report["must_not"])
+        self.assertIn("VersionMismatchGHC", " ".join(report["known_defects"]))
 
     def test_proposed_source_forbids_later_knobs(self) -> None:
         text = PROPOSED.read_text(encoding="utf-8")

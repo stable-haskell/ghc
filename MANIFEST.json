@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 560,
+  "file_count": 564,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11924,
-      "sha256": "dc91b18698d777a54fcc2bca239366294a46d3aba8f07407db67cba1c2cacdb8"
+      "bytes": 11908,
+      "sha256": "3ef06dc45af2b5ab0f5f2210e423bb8d51c181a0b831702a3cdd03c2a87f7d49"
     },
     {
       "path": "goals/INDEX.md",
@@ -2330,6 +2330,26 @@
       "sha256": "3f59b85eb53a9810a874d289d4c0173d05a891aee59520a6b4809b4001108af6"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-21T024500Z-0020-e4-host-ghc-wrap-review/README.md",
+      "bytes": 1119,
+      "sha256": "143cf6547c8888c26da4ac00dd1eab408a01036baf86996d065da4a8f48a8fb9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T024500Z-0020-e4-host-ghc-wrap-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "5db2199023005d9e599c7876240046726c27bc3cdf61819b6be24c1ed5cbca5f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T024500Z-0020-e4-host-ghc-wrap-review/report.json",
+      "bytes": 9631,
+      "sha256": "41858fcd58a3031345120c7f37211625584503849bc3c4d1cf0e969edba36519"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T024500Z-0020-e4-host-ghc-wrap-review/task.json",
+      "bytes": 654,
+      "sha256": "41dad90dc25eb3ad85445dcc0aed91f52c1c119ff2e7af58d38020fdcbdd378a"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -2746,8 +2766,8 @@
     },
     {
       "path": "tests/provenance/test_e4_host_ghc_wrapper.py",
-      "bytes": 10223,
-      "sha256": "4e5821ca8d3dd61007a2a60d38900b1d87a6de3094e0f99ac6aff93f98358e5a"
+      "bytes": 11363,
+      "sha256": "569fcc8ed206b4903d90ac473e72d56d2fba08c94efc2776aae060e1d6dfa1d4"
     },
     {
       "path": "tests/provenance/test_e4_object_determinism.py",

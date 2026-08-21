@@ -1,0 +1,177 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-e4-host-ghc-wrap-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "9852f9b758e1564e4e8a2bba8c108c3e7b901537",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "VERDICT: MUST NOT implement P-DET-HOST-GHC-WRAP after this review. Goal 0020 stays active. Completing it now would waive AC6/I-063. The live recipe is still the failed --ghc-options mapping (nix/cabal-e1-storedir-wrapper.py SHA-256 5f5e83a2…, nix/native-ghc.nix 196dc54e…). Cabal 3.17 has no host-only ghc-options channel (Q1). Case B vs E shows a host wrap can withhold a flag from build: units while CLI --ghc-options cannot, but the synthetic run used ghc-9.8.4 for both toolchains, not GHC stage2’s 9.14 host + 9.8.4 build pair (Q2). The exact mapping is unsafe: (1) appending --with-hc-pkg without --with-build-hc-pkg aliases build ghc-pkg to host ghc-pkg via configureToolchains (buildHcPkg = hostHcPkg fallback) while STAGE2_CABAL_BUILD never passes either hc-pkg flag; (2) the wrap script and sibling symlink targets take GHC1 as given, and Makefile GHC1 is _build/stage1/store which is a NIX_BUILD_TOP symlink, so $out/e4-host-ghc would embed the sandbox nonce in the NAR; (3) case D without siblings is not GHC stage2’s toolset (hsc2hs PATH fallback, canonicalizePath). Failed drvs 7kfih24k and wbjzpip6 stay facts. AC6 of wbjzpip6 is not-run. E5 MUST NOT. A later different mapping needs a new isolated review.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation holds at 9852f9b. Goal 0020 active, Goal 0001 blocked, AC6 empty, oracle/expected/0001 absent.",
+      "evidence": [
+        "state/goal-state.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "oracle/expected/"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Live recipe unchanged. nix/native-ghc.nix SHA-256 196dc54e6be2a3154d7816c1f24766e643035906e20a0632a31be4ac004c68f1. nix/cabal-e1-storedir-wrapper.py SHA-256 5f5e83a2c17acecdb3bbe568efafb47b362fe72fc2f9b3e21e5435f0e7d412d2. Live wrapper still injects --ghc-options -fobject-determinism.",
+      "evidence": [
+        "SHA256SUMS",
+        "nix/cabal-e1-storedir-wrapper.py",
+        "nix/native-ghc.nix"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Failed drv 7kfih24k (stage1 GHC 9.8.4 reject) and wbjzpip6 (stage2 build: Cabal-syntax and genprimopcode still received -fobject-determinism) remain recorded. AC6 of wbjzpip6 not-run. Manifest still zj7chm3v / 7152296f.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build/measurements.json",
+        "oracle/0001/evidence/2026-08-21T013900Z-0020-e4-ghc14-compiler-build/measurements.json",
+        "artifacts/native-ghc/manifest.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1: Cabal 3.17 has no host-only ghc-options channel. CLI --ghc-options, program-options, package *, and per-package options do not filter elabStage. --with-compiler/--with-build-compiler select binaries only.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/sources/ProjectPlanning.elabProgramArgs.hs",
+        "oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/sources/ProjectConfig.Legacy.splitConfig.hs",
+        "oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/sources/Toolchain.configToolchains.hs"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 experiment: case E CLI -fobject-determinism reached host:setuplib and build:setuplib. Case B host wrap injected -Wunused-matches on host only. Both toolchains in the toy were ghc-9.8.4, not the wbjzpip6 9.14+9.8.4 pair.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/experiment/two-package-measurements.json",
+        "oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/experiment/caseB-host.log",
+        "oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/experiment/caseB-build.log"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3: configureToolchains sets buildHcPkg = projectConfigBuildHcPkg <|> projectConfigHcPkg. Appending --with-hc-pkg without --with-build-hc-pkg aliases build ghc-pkg to host ghc-pkg. STAGE2_CABAL_BUILD never passes either flag. Cabal-7620 if wrap dir has no ghc-pkg. --with-hc-pkg overrides sibling lookup (WithGhcPkg; case D).",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/sources/ProjectPlanning.configureToolchains.hs",
+        "oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/sources/WithGhcPkg.cabal.test.hs",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/Makefile.cabal-build-argv"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Wrap script exec and sibling symlink targets use GHC1 as given. GHC1 is _build/stage1/store, a NIX_BUILD_TOP symlink onto $out/cabal-store/stage1. Embedding that path in $out/e4-host-ghc puts the sandbox nonce in the NAR.",
+      "evidence": [
+        "nix/native-ghc.nix",
+        "oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/cabal-e4-host-ghc-wrapper.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4: GHC 9.14 accepts -fobject-determinism on --numeric-version and -c (exit 0). GHC 9.8.4 rejects it on compile. Matches 7kfih24k/wbjzpip6.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/measurements.json"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "Q6: Completing Goal 0020 now would waive AC6/I-063 (INV-TEST-003). AC6 unchecked. wbjzpip6 has no second realization. Manifest still 7152296f.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "docs/architecture/INVARIANTS.md",
+        "artifacts/native-ghc/manifest.json"
+      ]
+    },
+    {
+      "kind": "decision-needed",
+      "text": "MUST NOT implement P-DET-HOST-GHC-WRAP after this review. Blocking holes: --with-hc-pkg without --with-build-hc-pkg (buildHcPkg fallback / VersionMismatchGHC); wrap script/sibling targets embedding GHC1 NIX_BUILD_TOP; case B/D/E not the 9.14+9.8.4 stage2 toolset. A later different mapping needs a new isolated review. e5_may_proceed is false.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/proposal.md",
+        "oracle/0001/evidence/2026-08-21T023200Z-0020-e4-host-ghc-wrapper/sources/ProjectPlanning.configureToolchains.hs"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "Completing Goal 0020 at 9852f9b would satisfy AC6/I-063.",
+      "falsifier": "AC6 checkbox empty; wbjzpip6 has no second matching realization.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "Cabal 3.17 CLI --ghc-options can be restricted to host elabStage.",
+      "falsifier": "elabProgramArgs has no stage filter; case E leaked to build:setuplib.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "P-DET-HOST-GHC-WRAP as specified is a safe next live recipe.",
+      "falsifier": "buildHcPkg fallback + GHC1 NIX_BUILD_TOP nonce in wrap script; toy used 9.8.4/9.8.4.",
+      "outcome": "falsified as an executable mapping; do not wire"
+    }
+  ],
+  "files_changed": [],
+  "commands": [],
+  "tests": [
+    {
+      "id": "tests.provenance.test_e4_host_ghc_wrapper",
+      "status": "not-run"
+    },
+    {
+      "id": "AC6-wbjzpip6",
+      "status": "not-run"
+    }
+  ],
+  "artifacts": [],
+  "resources": {
+    "wall_seconds": 416.5,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": null,
+    "max_processes": null,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only adversarial review. No file writes by the reviewer. No nix build. oracle/expected/0001 absent."
+  },
+  "known_defects": [
+    "critical: P-DET-HOST-GHC-WRAP appends --with-hc-pkg and forbids --with-build-hc-pkg; Cabal 3.17 configureToolchains then sets buildHcPkg from host hc-pkg. Predicted VersionMismatchGHC on GHC stage2.",
+    "critical: wrap script exec and sibling symlink targets use GHC1 as given; GHC1 is _build/stage1/store (NIX_BUILD_TOP symlink). Embedding that path in $out/e4-host-ghc changes the NAR with the sandbox nonce.",
+    "high: experiment cases A-E are not GHC stage2 (host=build=ghc-9.8.4; no hsc2hs).",
+    "high: live E4 mapping (wbjzpip6) still injects --ghc-options -fobject-determinism into both stages."
+  ],
+  "uncertainty": [
+    "Whether stage1 cabal-store bindir contains hsc2hs/unlit/hpc next to ghc on this recipe.",
+    "Whether GHC 9.14 re-execs the wrap script or a versioned sibling."
+  ],
+  "review_points": [
+    "Do not implement P-DET-HOST-GHC-WRAP as specified.",
+    "Do not complete Goal 0020.",
+    "Do not unblock Goal 0001.",
+    "Do not write oracle/expected/0001.",
+    "Do not post-process.",
+    "Do not batch E5-E7.",
+    "Do not treat wbjzpip6 stage2 failure as AC6.",
+    "Do not use a withhold-on--with-build-compiler gate."
+  ],
+  "children_active": false,
+  "verdict": "MUST NOT implement P-DET-HOST-GHC-WRAP after this review",
+  "p_det_host_ghc_wrap_may_proceed_after_this_review": false,
+  "e5_may_proceed": false,
+  "live_recipe_unchanged": true,
+  "ac6_of_wbjzpip6": "not-run",
+  "must_not": [
+    "complete 0020",
+    "unblock 0001",
+    "write expected/0001",
+    "post-process",
+    "batch E5-E7",
+    "treat stage2 failure as AC6"
+  ]
+}
