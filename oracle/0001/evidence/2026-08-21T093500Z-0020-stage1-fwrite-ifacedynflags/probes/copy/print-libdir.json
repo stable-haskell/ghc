@@ -1,0 +1,16 @@
+{
+  "argv": [
+    "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+    "--print-libdir"
+  ],
+  "cwd": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/work",
+  "argv_sha256": "c5b2930db8b15a9d01756d9912d73d62a8b5fc2e0edd20e7bbcb22c2aaa98608",
+  "env_sha256": "c72c0e5d075898818a84fbfea837ec0accf951a00d0cb721f44433016aebd8cc",
+  "rc": 0,
+  "stdout": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/lib\n",
+  "stderr": "",
+  "timeout": false,
+  "exception": null,
+  "stdout_sha256": "93fd9b2eefa53a1d51d86634e9cac535179c950d751f7eb414d8bef65151d664",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}

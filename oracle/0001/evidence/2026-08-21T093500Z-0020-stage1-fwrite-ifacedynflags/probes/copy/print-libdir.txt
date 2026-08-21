@@ -1,0 +1,1 @@
+/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/lib

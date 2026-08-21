@@ -1,0 +1,23 @@
+{
+  "n_keys": 95,
+  "keysets_equal": true,
+  "n_value_diffs": 3,
+  "diffs": [
+    {
+      "key": "unlit command",
+      "orig": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/lib/../bin/unlit",
+      "copy": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/lib/../bin/unlit"
+    },
+    {
+      "key": "LibDir",
+      "orig": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/lib",
+      "copy": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/lib"
+    },
+    {
+      "key": "Global Package DB",
+      "orig": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/lib/package.conf.d",
+      "copy": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/lib/package.conf.d"
+    }
+  ],
+  "note": "unlit/libdir path expansion is $topdir; not an IfaceDynFlags member. Haskell CPP flags and C compiler flags are equal and are pgm/opt_c not opt_P."
+}

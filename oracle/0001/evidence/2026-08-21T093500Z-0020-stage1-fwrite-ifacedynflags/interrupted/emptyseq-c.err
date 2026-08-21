@@ -1,0 +1,7 @@
+/tmp/s1-flags.E9Cn/src/Empty.hs:1:1: error: [GHC-51294]
+    Failed to load interface for ‘GHC.Internal.Types’.
+    no unit id matching ‘ghc-internal’ was found
+  |
+1 | {-# LANGUAGE NoImplicitPrelude #-}
+  | ^
+

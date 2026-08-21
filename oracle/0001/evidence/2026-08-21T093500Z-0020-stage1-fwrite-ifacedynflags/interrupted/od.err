@@ -1,0 +1,7 @@
+/tmp/s1-flags.IcKX/src/Dummy.hs:4:1: error: [GHC-87110]
+    Could not find module ‘GHC.Internal.Bignum.Integer’.
+    Use -v to see a list of the files searched for.
+  |
+4 | import GHC.Internal.Bignum.Integer ()
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+

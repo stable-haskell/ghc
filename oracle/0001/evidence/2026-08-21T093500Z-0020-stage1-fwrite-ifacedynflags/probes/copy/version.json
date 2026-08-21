@@ -1,0 +1,16 @@
+{
+  "argv": [
+    "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+    "--version"
+  ],
+  "cwd": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/work",
+  "argv_sha256": "6c8b229b649e664b5091d4a4c2fd535c5191e6cbac9e00dd14b85e0fa3bff1da",
+  "env_sha256": "c72c0e5d075898818a84fbfea837ec0accf951a00d0cb721f44433016aebd8cc",
+  "rc": 0,
+  "stdout": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)\n",
+  "stderr": "",
+  "timeout": false,
+  "exception": null,
+  "stdout_sha256": "f5bb07b3f03a5151c490621d455202fd6895b118a07e4587e87b97cf2b191a27",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}

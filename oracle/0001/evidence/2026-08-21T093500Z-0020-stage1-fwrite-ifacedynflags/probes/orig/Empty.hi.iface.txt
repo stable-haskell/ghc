@@ -1,0 +1,89 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Empty [self-recomp] 9140
+  ABI hash: 8a5474eac98bd4f5f2974df822038d49
+  interface hash: 2909771606dd78e8200eb01cf163753c
+  export avails hash: 93b885adfe0da089cdf634904fd59f71
+  orphan-like hash: 8cd14c27f8c630e9d035cb723f81381d
+Self-Recomp
+  src hash: 680095d8aa998afdb554e845682cd354
+  flags: fingerprint: 25e3214229b542e9edb28f95b38334a8
+         main-is: Nothing
+         safe-mode: none
+         lang: Nothing
+         exts: [MonomorphismRestriction, RelaxedPolyRec,
+                ForeignFunctionInterface, ScopedTypeVariables, BangPatterns,
+                NamedFieldPuns, GADTSyntax, DoAndIfThenElse, ConstraintKinds,
+                PolyKinds, InstanceSigs, StandaloneDeriving, DeriveDataTypeable,
+                DeriveFunctor, DeriveTraversable, DeriveFoldable, DeriveGeneric,
+                DeriveLift, TypeSynonymInstances, FlexibleContexts,
+                FlexibleInstances, ConstrainedClassMethods, MultiParamTypeClasses,
+                ExistentialQuantification, EmptyDataDecls, KindSignatures,
+                GeneralizedNewtypeDeriving, PostfixOperators, TupleSections,
+                PatternGuards, RankNTypes, TypeOperators, ExplicitForAll,
+                TraditionalRecordSyntax, BinaryLiterals, HexFloatLiterals,
+                EmptyCase, NamedWildCards, TypeApplications, EmptyDataDeriving,
+                NumericUnderscores, StarIsType, ImportQualifiedPost,
+                StandaloneKindSignatures, FieldSelectors, ListTuplePuns,
+                ImplicitStagePersistence]
+         cpp-options:
+           includes:
+             /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/work/shared-out/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/work/shared-out
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (00000000000000000000000000000000) []
+         js-options:
+           includes:
+             /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/work/shared-out/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/work/shared-out
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (00000000000000000000000000000000) []
+         cmm-options:
+           includes:
+             /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/work/shared-out/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-21T093500Z-0020-stage1-fwrite-ifacedynflags/work/shared-out
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (00000000000000000000000000000000) []
+         paths: hc
+         prof: Nothing
+         ticky:
+         codegen:
+           Opt_OmitYields
+           Opt_ObjectDeterminism
+         fat-iface: False
+         debug-level: 0
+         caller-cc-filters: []
+  opt hash: 3b47163d50aa7c7ab50dabe1ce1cd755
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: []
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+defaults:
+direct module dependencies:
+boot module dependencies:
+direct package dependencies:
+plugin package dependencies:
+orphans:
+family instance modules:
+e7192cbcc9a152c0dd1d3d560018a1cb
+  $trModule :: GHC.Internal.Types.Module
+  []
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

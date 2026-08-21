@@ -1,0 +1,88 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Dummy [self-recomp] 9140
+  ABI hash: 51a0b9578e8c175bbd4494b16391b9c6
+  interface hash: 8e0c82f5e33a3887e247c4588e5c7fea
+  export avails hash: 93b885adfe0da089cdf634904fd59f71
+  orphan-like hash: 8cd14c27f8c630e9d035cb723f81381d
+Self-Recomp
+  src hash: a0ab9e4268aa5e2cdb9ebff5488d04c5
+  flags: fingerprint: 9be01ddabb6da51f138a4ec6920acfb8
+         main-is: Nothing
+         safe-mode: none
+         lang: Nothing
+         exts: [MonomorphismRestriction, RelaxedPolyRec,
+                ForeignFunctionInterface, ScopedTypeVariables, BangPatterns,
+                NamedFieldPuns, GADTSyntax, DoAndIfThenElse, ConstraintKinds,
+                PolyKinds, InstanceSigs, StandaloneDeriving, DeriveDataTypeable,
+                DeriveFunctor, DeriveTraversable, DeriveFoldable, DeriveGeneric,
+                DeriveLift, TypeSynonymInstances, FlexibleContexts,
+                FlexibleInstances, ConstrainedClassMethods, MultiParamTypeClasses,
+                ExistentialQuantification, EmptyDataDecls, KindSignatures,
+                GeneralizedNewtypeDeriving, PostfixOperators, TupleSections,
+                PatternGuards, RankNTypes, TypeOperators, ExplicitForAll,
+                TraditionalRecordSyntax, BinaryLiterals, HexFloatLiterals,
+                EmptyCase, NamedWildCards, TypeApplications, EmptyDataDeriving,
+                NumericUnderscores, StarIsType, ImportQualifiedPost,
+                StandaloneKindSignatures, FieldSelectors, ListTuplePuns,
+                ImplicitStagePersistence]
+         cpp-options:
+           includes:
+             /tmp/s1-flags.E9Cn/shared
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (00000000000000000000000000000000) []
+         js-options:
+           includes:
+             /tmp/s1-flags.E9Cn/shared
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (00000000000000000000000000000000) []
+         cmm-options:
+           includes:
+             /tmp/s1-flags.E9Cn/shared
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (00000000000000000000000000000000) []
+         paths: hc
+         prof: Nothing
+         ticky:
+         codegen:
+           Opt_OmitYields
+         fat-iface: False
+         debug-level: 0
+         caller-cc-filters: []
+  opt hash: 3b47163d50aa7c7ab50dabe1ce1cd755
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import  -/  GHC.Internal.Bignum.Integer e8337cf910ef1bc7371cf4ef5af1b27a]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+defaults:
+direct module dependencies:
+boot module dependencies:
+direct package dependencies: (normal, ghc-internal-9.1400.0)
+plugin package dependencies:
+orphans:
+family instance modules:
+c908a030a34a86dfd3f2d7bcd37b419f
+  $trModule :: GHC.Internal.Types.Module
+  []
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

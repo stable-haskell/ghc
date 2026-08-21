@@ -1,0 +1,7 @@
+/tmp/s1-flags.IcKX/src/Probe.hs:1:8: error: [GHC-87110]
+    Could not find module ‘Prelude’.
+    Use -v to see a list of the files searched for.
+  |
+1 | module Probe where
+  |        ^^^^^
+

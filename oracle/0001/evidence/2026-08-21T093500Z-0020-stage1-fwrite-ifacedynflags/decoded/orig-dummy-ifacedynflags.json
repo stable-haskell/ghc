@@ -1,0 +1,8 @@
+{
+  "flags_fingerprint": "25e3214229b542e9edb28f95b38334a8",
+  "src": "a0ab9e4268aa5e2cdb9ebff5488d04c5",
+  "abi": "4886eb9749e5819d0fed5bd55eb27478",
+  "opt_P_signature": "(00000000000000000000000000000000) []",
+  "codegen": "Opt_OmitYields\n           Opt_ObjectDeterminism",
+  "has_detailed": true
+}

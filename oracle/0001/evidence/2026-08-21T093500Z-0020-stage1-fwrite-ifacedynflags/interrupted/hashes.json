@@ -1,0 +1,75 @@
+{
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "not_a_pair": true,
+  "files": [
+    {
+      "path": "/tmp/s1-flags-orig.iface.txt",
+      "exists": true,
+      "sha256": "ed3fcfaed286f178b7ce8f859c1b565f8d7a9e7131cdb10899211fe72b2f6c76",
+      "bytes": 3117,
+      "copied_as": "s1-flags-orig.iface.txt"
+    },
+    {
+      "path": "/tmp/s1-flags-shared/Dummy.hi",
+      "exists": true,
+      "sha256": "da82f8822e8859275e6219a79fb6c4a7b7340b645670bfc3cd4c425aa6cce7b3",
+      "bytes": 719
+    },
+    {
+      "path": "/tmp/s1-empty-shared2/Empty.hi",
+      "exists": true,
+      "sha256": "c5a76e914c0d3eea63feb5daba0fd5844bd9c41df9da39a7f22cee3ea03c590c",
+      "bytes": 643
+    },
+    {
+      "path": "/tmp/s1-flags.E9Cn/Dummy-o.iface.txt",
+      "exists": true,
+      "sha256": "994991f91124ac3f68ad1e7490e49bdbc34ab38f342c3e79620e7eb2e309d20f",
+      "bytes": 3132,
+      "copied_as": "Dummy-o.iface.txt"
+    },
+    {
+      "path": "/tmp/s1-flags.E9Cn/dummy-c.err",
+      "exists": true,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "copied_as": "dummy-c.err"
+    },
+    {
+      "path": "/tmp/s1-flags.E9Cn/dummy-o.err",
+      "exists": true,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0,
+      "copied_as": "dummy-o.err"
+    },
+    {
+      "path": "/tmp/s1-flags.E9Cn/emptyseq-c.err",
+      "exists": true,
+      "sha256": "8edbd8fd523795bbf6accd8e31dbaaf67eec6f8e1bd9185c4f95c80f73ddea58",
+      "bytes": 218,
+      "copied_as": "emptyseq-c.err"
+    },
+    {
+      "path": "/tmp/s1-flags.IcKX/c.err",
+      "exists": true,
+      "sha256": "b0d663ab2ad21eb6e3e96b3c8ccbd1f5497405fd6d20c9900fd83e20a96f8394",
+      "bytes": 194,
+      "copied_as": "c.err"
+    },
+    {
+      "path": "/tmp/s1-flags.IcKX/od.err",
+      "exists": true,
+      "sha256": "1cde47ef4891e3cc97c2a6553d99f747301e0085c45d4380c701fd541793897e",
+      "bytes": 258,
+      "copied_as": "od.err"
+    },
+    {
+      "path": ".cache/quarantine/2026-08-21T084600Z-0020-ci-stage-topology/hypothesis/Dummy-orig-stage1.iface.txt",
+      "exists": true,
+      "sha256": "ed3fcfaed286f178b7ce8f859c1b565f8d7a9e7131cdb10899211fe72b2f6c76",
+      "bytes": 3117,
+      "note": "interrupted 084600 orig-only fwrite dump; not a pair"
+    }
+  ]
+}
