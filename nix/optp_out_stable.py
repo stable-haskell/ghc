@@ -2,9 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-OUT-STABLE proposed transform. Not wired into the live wrap.
 
-Revision 3 (6702f19): keep the stable relative -include string, copy the
-verified shadow under every primary source directory (plus cwd only when
-include lookup uses cwd). No -I. / -iquote . .
+Revision 4 (gp8dpa9f): Revision 3 shadows plus a narrow query-mode skip.
+Keep the stable relative -include string, copy the verified shadow under
+every primary source directory (plus cwd). No -I. / -iquote . .
+
+For an explicit allowlist of GHC 2c2ebfa8 modes that exit before any
+compile or preprocess (--numeric-version PreStartup ShowNumVersion;
+--print-libdir PreLoad PrintWithDynFlags LibDir), forward the original
+user argv including -optP and @rsp byte-for-byte and create no shadows.
+Mixed query+compile, --info, -E/-M, other --print-*, unknown modes, or
+any source-like leftover still take the normal transform or fail closed.
 
 GHC 2c2ebfa8 response-file semantics (GHC.Internal.ResponseFile unescape/
 escape, GHC.Driver.CmdLine recursive @ expansion). Source identification
@@ -210,6 +217,74 @@ MODE_NOARG_FLAGS = frozenset(
     }
 )
 
+# Explicit skip allowlist. CLI tokens as Cabal/GHC pass them.
+# FACT 2c2ebfa8 Main.hs: ShowNumVersion prints cProjectVersion with no
+# session. printSetting "LibDir" prints compilerInfo after runGhc and
+# does not call main'. Do not add --info, -E, -M, --version, --help,
+# or other --print-* without a new source-backed review.
+QUERY_PASSTHROUGH_TOKENS = frozenset(
+    {
+        "--numeric-version",
+        "--print-libdir",
+    }
+)
+
+# Mode.hs printSetting keys (2c2ebfa8). LibDir is the only allowlisted
+# --print-* token; the rest block skip.
+PRINT_SETTING_KEYS = (
+    "Project version",
+    "Project Git commit id",
+    "Booter version",
+    "Stage",
+    "Build platform",
+    "Host platform",
+    "Target platform",
+    "Have interpreter",
+    "Object splitting supported",
+    "Have native code generator",
+    "Support SMP",
+    "Unregisterised",
+    "Tables next to code",
+    "RTS ways",
+    "Leading underscore",
+    "Debug on",
+    "LibDir",
+    "Global Package DB",
+    "C compiler flags",
+    "C compiler link flags",
+)
+
+# Mode.hs mode_flags CLI tokens that are not the skip allowlist.
+OTHER_MODE_TOKENS = frozenset(
+    {
+        "-?",
+        "--help",
+        "-V",
+        "--version",
+        "--info",
+        "--show-options",
+        "--print-prim-module",
+        "--print-prim-wrappers-module",
+        "--supported-languages",
+        "--supported-extensions",
+        "--show-packages",
+        "--show-iface",
+        "-c",
+        "-M",
+        "-E",
+        "-C",
+        "-S",
+        "--run",
+        "--make",
+        "-unit",
+        "--backpack",
+        "--interactive",
+        "--abi-hash",
+        "-e",
+        "--frontend",
+    }
+)
+
 KIND_HAS = "has"
 KIND_SEP = "sep"
 KIND_PREFIX = "prefix"
@@ -244,11 +319,13 @@ class TransformResult:
         created: list[str] | None = None,
         source_dirs: list[str] | None = None,
         cwd_lookup: bool = False,
+        passthrough: bool = False,
     ) -> None:
         self.argv = argv
         self.created = created if created is not None else []
         self.source_dirs = source_dirs if source_dirs is not None else []
         self.cwd_lookup = cwd_lookup
+        self.passthrough = passthrough
 
 
 def posix(p: str) -> str:
@@ -866,8 +943,87 @@ def collect_out_optp_files(argv: list[str], out: str) -> list[str]:
     return files
 
 
+def print_setting_cli_token(key: str) -> str:
+    """Mode.hs printSetting: '-' + '-print-' + lowercased key with spaces as '-'."""
+    kprime = "-print-" + "".join("-" if c == " " else c.lower() for c in key)
+    return "-" + kprime
+
+
+def is_other_print_token(arg: str) -> bool:
+    if arg in QUERY_PASSTHROUGH_TOKENS:
+        return False
+    return arg.startswith("--print-") or arg.startswith("-print-")
+
+
+def is_pure_query_passthrough(expanded: list[str]) -> bool:
+    """True iff argv is only allowlisted pre-compile queries plus flags.
+
+    FACT (2c2ebfa8 Main.hs): ShowNumVersion and PrintWithDynFlags LibDir
+    exit before main'/parseTargetFiles. Leftover sources are ignored by
+    GHC but still block skip (operator: source-like leftover must take
+    the normal transform or fail closed). --info, -E, -M, other
+    --print-*, mixed modes: not skip.
+    """
+    seen_query = False
+    i = 0
+    n = len(expanded)
+    while i < n:
+        arg = expanded[i]
+        if arg == "--":
+            rest = expanded[i + 1 :]
+            for tok in rest:
+                if tok in QUERY_PASSTHROUGH_TOKENS:
+                    seen_query = True
+                    continue
+                if tok in OTHER_MODE_TOKENS or is_other_print_token(tok):
+                    return False
+                if tok == "-" or not tok.startswith("-"):
+                    return False
+            break
+        if arg == "-" or not arg.startswith("-"):
+            return False
+        if arg in QUERY_PASSTHROUGH_TOKENS:
+            seen_query = True
+            i += 1
+            continue
+        if arg in OTHER_MODE_TOKENS or is_other_print_token(arg):
+            return False
+        if arg == "-x" or (arg.startswith("-x") and len(arg) > 2):
+            return False
+        body = arg[1:]
+        matched = match_flag(body)
+        if matched is None:
+            i += 1
+            continue
+        _name, rest, kind = matched
+        rest_no_eq = drop_eq(rest)
+        if kind == KIND_NOARG:
+            i += 1
+            continue
+        if kind in (KIND_PREFIX, KIND_ANY, KIND_OPTPREFIX) or (
+            kind == KIND_HAS and rest_no_eq != ""
+        ):
+            i += 1
+            continue
+        if kind in (KIND_HAS, KIND_SEP):
+            if i + 1 >= n:
+                raise OptPOutStableError("flag missing argument")
+            i += 2
+            continue
+        i += 1
+    return seen_query
+
+
 def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
     expanded = expand_response(argv)
+    if is_pure_query_passthrough(expanded):
+        return TransformResult(
+            argv=list(argv),
+            created=[],
+            source_dirs=[],
+            cwd_lookup=False,
+            passthrough=True,
+        )
     created: list[str] = []
     source_dirs: list[str] = []
     cwd_lookup = False
@@ -888,6 +1044,7 @@ def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
         created=created,
         source_dirs=source_dirs,
         cwd_lookup=cwd_lookup,
+        passthrough=False,
     )
 
 
@@ -950,6 +1107,8 @@ def ghc_argv_after_transform(
     result = transform(user_argv, out, cwd)
     if created is not None:
         created.extend(result.created)
+    if result.passthrough:
+        return [OBJDET, *user_argv]
     if had_response_file:
         rsp = unique_rsp_path(cwd)
         rsp.write_text(escape_args(result.argv), encoding="utf-8")
@@ -1041,7 +1200,8 @@ def main(argv: list[str] | None = None) -> int:
         ghc_args = ghc_argv_after_transform(
             user, out, cwd, had_response_file=had, created=created
         )
-        if any(
+        allow_orig_rsp = is_pure_query_passthrough(expand_response(user))
+        if not allow_orig_rsp and any(
             a.startswith("@")
             and not a.startswith("@" + SHADOW_DIRNAME)
             for a in ghc_args

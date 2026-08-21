@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""P-DET-OPTP-OUT-STABLE argv/@rsp tests. Live wrap wired (review e318414 MAY).
+"""P-DET-OPTP-OUT-STABLE argv/@rsp tests. Query-skip wired (review 68c238f MAY).
 
 Failing-first unit, negative, and boundary coverage of GHC 2c2ebfa8
-response-file unescape/expand and $out -optP shadow copies.
+response-file unescape/expand, $out -optP shadow copies, and pure
+query-mode passthrough.
 """
 from __future__ import annotations
 
@@ -71,9 +72,9 @@ class LiveRecipeWiredTests(unittest.TestCase):
     def test_live_wrap_execs_helper_no_fwrite(self) -> None:
         self.assertNotEqual(_sha256(NIX), PRE_PDET_NIX_SHA)
         self.assertNotEqual(_sha256(WRAPPER), DX1_WRAP_SHA)
-        self.assertEqual(_sha256(HELPER), WIRED_HELPER_SHA)
-        self.assertEqual(_sha256(HELPER), _sha256(WIRED_PROPOSED))
-        self.assertNotEqual(_sha256(HELPER), _sha256(PROPOSED))
+        self.assertEqual(_sha256(HELPER), _sha256(PROPOSED))
+        self.assertNotEqual(_sha256(HELPER), WIRED_HELPER_SHA)
+        self.assertEqual(_sha256(WIRED_PROPOSED), WIRED_HELPER_SHA)
         nix = NIX.read_text(encoding="utf-8")
         wrap = WRAPPER.read_text(encoding="utf-8")
         self.assertIn("Do not add E6-E7", nix)
@@ -129,6 +130,18 @@ class LiveRecipeWiredTests(unittest.TestCase):
         self.assertIn("--rebuild", rebuild)
         self.assertIn("P-DET-OPTP-OUT-STABLE: supervise refused", first)
         self.assertFalse((wire / "AUTHORIZED").exists())
+        qwire = ROOT / (
+            "oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire"
+        )
+        qfirst = (qwire / "supervise_nix_build.py").read_text(encoding="utf-8")
+        qrebuild = (qwire / "supervise_nix_rebuild.py").read_text(encoding="utf-8")
+        self.assertIn("if not GATE.is_file()", qfirst)
+        self.assertIn("if not GATE.is_file()", qrebuild)
+        self.assertIn("14400", qfirst)
+        self.assertIn("--rebuild", qrebuild)
+        self.assertIn("P-DET-OPTP-QUERY-SKIP: supervise refused", qfirst)
+        self.assertNotIn("--rebuild", qfirst)
+        self.assertFalse((qwire / "AUTHORIZED").exists())
 
 
 class GhcResponseFileTests(unittest.TestCase):
@@ -614,8 +627,8 @@ class NestedSourceAndBoundaryTests(unittest.TestCase):
             td.cleanup()
 
     def test_live_helper_query_optp_fail_closed_gp8dpa9f(self) -> None:
-        """gp8dpa9f: live wrap still fail-closes query + $out -optP."""
-        m = load_wired()
+        """gp8dpa9f: 23213fe helper still fail-closes query + $out -optP."""
+        m = _load(WIRED_PROPOSED)
         td = tempfile.TemporaryDirectory()
         try:
             root = Path(td.name)

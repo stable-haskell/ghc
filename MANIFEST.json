@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1277,
+  "file_count": 1281,
   "files": [
     {
       "path": ".envrc",
@@ -491,8 +491,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 31689,
-      "sha256": "eb0209ee9ddbcc2eed7d28fdb63bfd88f7fd285702d487fac3e62d4b1baae224"
+      "bytes": 36704,
+      "sha256": "7d180cb77232b860daf8d19fdf8bf0dcf620d90e1a69a716d3e3c673eb7f4260"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -5855,6 +5855,26 @@
       "sha256": "f19d1a60b2c0020dd9f2d6ed8adce5e2208f6f70a54abac54a24161143bb2cc4"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire/README.md",
+      "bytes": 684,
+      "sha256": "58085a0161e825b8745dbcf3d33ac4c80eb346e77adfdbf809a8f5e12612fcac"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire/SHA256SUMS",
+      "bytes": 256,
+      "sha256": "dc29670308d08640cece69b59518dd7816f254e4b4e7164fab1579b99c9149f0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire/supervise_nix_build.py",
+      "bytes": 4657,
+      "sha256": "a5da475507064d130afb917f28d62a4bf454c7bb1616284ec79dc52a23378d6e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T200000Z-0020-p-det-optp-query-skip-wire/supervise_nix_rebuild.py",
+      "bytes": 4632,
+      "sha256": "52d8fb0a2a39200e13003eec3d8cecda60d06e752208e03f01d1311868a49182"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -6361,8 +6381,8 @@
     },
     {
       "path": "tests/provenance/test_optp_out_stable.py",
-      "bytes": 42284,
-      "sha256": "805838c32499557da580f94dfbcedef4a925cf9e736f5f4fdcd01ea4dde5fd1b"
+      "bytes": 42989,
+      "sha256": "f8919a729eef611a2668126cb820bfc600766e008c674711929dff7fe2a776d1"
     },
     {
       "path": "tests/provenance/test_patch_cabal_projects.py",
