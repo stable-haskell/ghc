@@ -1,0 +1,195 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-e3-c-filemap-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "e86367f92babab48117d7a508339a24cb60ca605",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "VERDICT: MUST NOT complete Goal 0020. HEAD e86367f on master is the E3 evidence commit (parent 1259b74). Goal 0020 remains active; Goal 0001 remains blocked; oracle/expected/0001/ is absent. E3 plan falsifier NOT HIT: published $out/bin/ghc has zero nix-PID-NONCE in AutoApply.cmm.h / other C suffixes. Unstripped debug libHSrts still has /build/source/rts; that DWARF remap is not AC6. AC6 of drv rr05gxqd fails (xikqjf9z ebf89374 vs check v6z9j82r 714d4ef0). Completing now would waive AC6/I-063 (INV-TEST-003). Sequential E4 P-DET-OBJECT-DETERMINISM MAY proceed after this review on a new drv with two matching realizations of THAT drv. MUST NOT batch E4 with E5\u2013E7, MUST NOT post-process, MUST NOT add C--/CPP filemap (published bin/ghc build_source=0).",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Q1 HEAD/isolation: .git/HEAD is ref: refs/heads/master; .git/refs/heads/master and reflog tip are e86367f92babab48117d7a508339a24cb60ca605. COMMIT_EDITMSG/reflog subject: Record E3 c-filemap results: C nonce gone, AC6 still fails. Parent 1259b7422ee3bc902c9e5f18d5a460a98dcac8fc (Pass GHC -optc-ffile-prefix-map from NIX_BUILD_TOP). state/goal-state.json active_goal=0020, goal 0001 status=blocked, goal 0020 status=active completion_commit=null. goals/0001-architecture-falsification-spikes.md Status: blocked. oracle/expected/ contains only smoke.json; expected/0001 absent.",
+      "evidence": [
+        ".git/HEAD",
+        ".git/refs/heads/master",
+        ".git/logs/HEAD",
+        ".git/COMMIT_EDITMSG",
+        "state/goal-state.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "goals/0001-architecture-falsification-spikes.md",
+        "oracle/expected/"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 prior reviews MUST NOT complete: reflog 34b21a1981e980f0c7695929ff401fc7e2c1af39 Record the isolated E1 store-dir review: MUST NOT complete; 9ea6f83d407e2f84de06ed73389c16beaf7cfd21 Record the isolated E2 builddir review: MUST NOT complete. E1 review README and E2 review README repeat MUST NOT complete.",
+      "evidence": [
+        ".git/logs/HEAD",
+        "oracle/0001/evidence/2026-08-20T214500Z-0020-e1-storedir-review/README.md",
+        "oracle/0001/evidence/2026-08-20T232300Z-0020-e2-builddir-review/README.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 recipe at live nix (HEAD evidence commit; recipe parent 1259b74) is E1+E2+E3 only. nix/native-ghc.nix: P-DET-STOREDIR $out/cabal-store/stageN; P-DET-BUILDDIR $out/stageN; P-DET-C-FILEMAP -optc-ffile-prefix-map; comment Do not add E4-E7; enableParallelBuilding = true; THREADS=$NIX_BUILD_CORES (not THREADS=1); no fobject-determinism, no_uuid, SOURCE_DATE_EPOCH, debug-prefix-map, or relative ghcversion-file=rts/include/ghcversion.h. Wrapper injects only -optc-ffile-prefix-map=${NIX_BUILD_TOP}=/build on cabal build; no -optP-ffile-prefix-map, no -optcmm, no E4\u2013E7 knobs. Committed catalog digest nix/native-ghc.nix=4eacfa111816dd821e8b2fd314abad4b027d6d2e452985a8eb6284cbb5ffd585; live wrapper=2e3a6f70c368719f30ccbfdc2a6e8d34abdd3145914040d1da91087b048d55ff. Those match E3 first-realization measurements recipe_sha256_* and MANIFEST.json. No catalog mismatch.",
+      "evidence": [
+        "nix/native-ghc.nix",
+        "nix/cabal-e1-storedir-wrapper.py",
+        "SHA256SUMS",
+        "MANIFEST.json",
+        "oracle/0001/evidence/2026-08-20T233800Z-0020-e3-c-filemap-build/measurements.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 frozen E1 wrapper fixture remains e303a4a850c8cf504143f989d60a4e4cf46359757424281ce14db1f142816cb1 in SHA256SUMS, MANIFEST.json, test_e1_storedir.E1_WRAPPER_SHA, test_e3_c_filemap.E1_WRAPPER_SHA, and fixtures/e1-storedir/README.md. File content is store-dir only: Do not rewrite --builddir. Do not add E2-E7 knobs. No ffile-prefix-map / inject_c_filemap. Live wrapper digest 2e3a6f70\u2026 is the E3-edited file; fixture is not that file.",
+      "evidence": [
+        "tests/provenance/fixtures/e1-storedir/cabal-e1-storedir-wrapper.py",
+        "tests/provenance/fixtures/e1-storedir/README.md",
+        "SHA256SUMS",
+        "MANIFEST.json",
+        "tests/provenance/test_e1_storedir.py",
+        "tests/provenance/test_e3_c_filemap.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Hash verification method (no hasher in this read-only tool set): root SHA256SUMS equals per-dir SHA256SUMS for every cited evidence file. E3 first README 3cede46573803e48f5e11d649da21c35844b9d0475158a586f9ef625c514f6fc, measurements 6677059087c351535cb6d5ae26ea7a01df601dac248348dd699bd96e46a2a15f, object-scan c610179ab62a9717737acccf711c2397a74e47f8885e098fa128144b82845432. E3 rebuild README ec1d2ce03ee38754192dea3017e5041e1e14470d468f1ff94f6a32deb6ad73f1, measurements 0ba3d29e1a9d3f533611bf641ab0a4fe368d7c9e38739c1733e237fc7f73aa6f, comparison c4660be6f6ac82c20628ab9132b6a590bb40e34d50199bee7ac1498eb7ee6dc4. E1 measurements 16da3ee1503d6869e805dbac867a6f09c8eca8dbe52f2bd750d3946d33a92895. E2 comparison 212452122eb474ed3f34e2aab95e4820eb1a52a941ac067969bd0e097683b652. measurements.json facts.log_sha256 equals SHA256SUMS of the matching nix-build.log (first dfc9672f\u2026, rebuild a7f277ef\u2026). No mismatch among JSON log_sha256, per-dir SHA256SUMS, and root SHA256SUMS.",
+      "evidence": [
+        "SHA256SUMS",
+        "oracle/0001/evidence/2026-08-20T233800Z-0020-e3-c-filemap-build/SHA256SUMS",
+        "oracle/0001/evidence/2026-08-21T002200Z-0020-e3-c-filemap-rebuild/SHA256SUMS",
+        "oracle/0001/evidence/2026-08-20T202510Z-0020-e1-storedir-build/SHA256SUMS",
+        "oracle/0001/evidence/2026-08-20T223800Z-0020-e2-builddir-rebuild/SHA256SUMS"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 E3 plan falsifier NOT HIT. Proposal falsifier: AutoApply.cmm.h or other C suffixes still contain nix-PID-NONCE. First realization measurements: e3_plan_falsifier_hit=false, e3_bin_ghc_nonce_count=0, e3_autoapply_cmm_h_contains_nonce=false, e3_other_c_suffixes_in_bin_ghc_contain_nonce=false, e3_bin_ghc_build_source_count=0, AutoApply.cmm.h suffix count 83 under prefix /nix/store/xikqjf9z\u2026/stage2/store/.../AutoApply.cmm.h. Rebuild comparison: e3_plan_falsifier_hit=false, both bin_ghc_nonce_count=0, both bin_ghc_build_source_count=0, both paths_cabal_hi_nonce_count=0. Independent Paths dumps: seven xikqjf9z stage2 store/build strings on BOTH realizations; no /nix/var/nix/builds; no v6z9j82r; no sandbox nonce strings.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/proposal.md",
+        "oracle/0001/evidence/2026-08-20T233800Z-0020-e3-c-filemap-build/measurements.json",
+        "oracle/0001/evidence/2026-08-20T233800Z-0020-e3-c-filemap-build/show-iface-Paths_Cabal.txt",
+        "oracle/0001/evidence/2026-08-21T002200Z-0020-e3-c-filemap-rebuild/comparison.json",
+        "oracle/0001/evidence/2026-08-21T002200Z-0020-e3-c-filemap-rebuild/show-iface-Paths_Cabal.txt"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 object-scan: published $out/bin/ghc nonce=0 nix_var_builds=0 build_source=0 AutoApply.cmm.h=83. Unstripped cabal-store ghc build_source=9 unique /build/source/rts/\u2026 Debug libHSrts threaded-debug build_source=125 unique [/build/source/rts]; nonthreaded-debug 123; nodebug 0. Scan note: Nix strip -S applies to $out/bin and $out/lib only. Plan falsifier is nonce in AutoApply.cmm.h or other C suffixes in published bin/ghc, not DWARF remapping. Do not call DWARF /build/ remap AC6.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T233800Z-0020-e3-c-filemap-build/object-scan.json",
+        "oracle/0001/evidence/2026-08-20T233800Z-0020-e3-c-filemap-build/README.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 E1 still FALSIFIED: 202510Z measurements drv /nix/store/392yiy2v8ji83a41i41wk7np6v9nkc6h-ghc-jvm-native-oracle-9.14.drv, e1_primary_falsifier_hit=true, e1_paths_cabal_hi_nonce_count=6. E1 review README: FALSIFIED; AC6 of 392yiy2v fails. E2 AC6 still fails: 223800Z comparison drv wl2yh41paiwz1whx568jcyan7dzyv24q, ac6_second_build_reproduces=false, original binary 27d9537c4250f72d7c6fee4bee1e8bb9d4860160d0e56ad208ad0945088aed00 vs rebuild 9f2d2be82894e825b4b861dad0e8ac2d99db77eee8ab9271bee9731c61cce93a; e2_plan_falsifier_hit=false.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T202510Z-0020-e1-storedir-build/measurements.json",
+        "oracle/0001/evidence/2026-08-20T214500Z-0020-e1-storedir-review/README.md",
+        "oracle/0001/evidence/2026-08-20T223800Z-0020-e2-builddir-rebuild/comparison.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 AC6 of /nix/store/rr05gxqd1cwmpyv6yrkvw5v85nyj9zf3-ghc-jvm-native-oracle-9.14.drv fails. comparison.json: original output xikqjf9zw2swy9schmfsspgc5fnzqxm7 binary ebf89374171e68f2ed50585fd95280a6b6b419f39b15b910a281a25481a1e071 (170713776 bytes) vs rebuild v6z9j82riwfalnjxz9ld216d7bpnlxwz binary 714d4ef07b167e027874aec7abcd5cb6c3229d96740aa5daa5ca4fc7ff13355f (170715728 bytes). Arithmetic 170715728-170713776=1952 matches binary_size_delta. same_derivation=true, ac6_second_build_reproduces=false. Nix error independently present as last line of rebuild nix-build.log: derivation '/nix/store/rr05gxqd1cwmpyv6yrkvw5v85nyj9zf3-ghc-jvm-native-oracle-9.14.drv' may not be deterministic: output \"/nix/store/xikqjf9zw2swy9schmfsspgc5fnzqxm7-ghc-jvm-native-oracle-9.14\" differs. Wrapper rebuild exit=1 wall=2042.5s network=offline.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T002200Z-0020-e3-c-filemap-rebuild/comparison.json",
+        "oracle/0001/evidence/2026-08-21T002200Z-0020-e3-c-filemap-rebuild/nix-build.log",
+        "oracle/0001/evidence/2026-08-21T002200Z-0020-e3-c-filemap-rebuild/wrapper.log",
+        "oracle/0001/evidence/2026-08-21T002200Z-0020-e3-c-filemap-rebuild/measurements.json",
+        "oracle/0001/evidence/2026-08-21T002200Z-0020-e3-c-filemap-rebuild/README.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 Paths/Dummy as recorded and partly independently dumped: paths_hi_first_diff_offset=13, paths_hi_size_delta=2 (10404 vs 10406). Original Paths ABI/iface/src/flags dfc1fc7bd3ea94e6f0f3e1a56883739f / 0360bae02d3efd80d2a0af0a36800669 / 68db1e0b8434021150016a3ba943ebae / 671de30ede9aad07546502029bf920d8 match first show-iface dump. Rebuild 92b494036d0a357948ad40babdd70b7e / e52c3834c7dc7a34cc20256ec5ea92cb / d42fa97b7b425f3985d28081be0f443b / 70af50d8b150798515aac6dd72da6b50 match rebuild dump. Both dumps: opt/hpc/plugin hashes equal (8f956f4c\u2026 / 93b885ad\u2026 / ad164012\u2026). Dummy recorded: bytes 824 both, dummy_hi_first_diff_offset=31, dummy_hi_size_delta=0, dummy_abi_src_equal=true (ABI d2b641185edec55bf9e5db6bee9551d3, src 0d3ca1a441a7aed9ba761273f5408e3f), dummy_iface_flags_differ=true (iface 8e7cb96a\u2026 vs 09a3878b\u2026; flags 74ab3a3c\u2026 vs e0b56743\u2026). No Dummy.hi dump file is in the rebuild evidence directory; Dummy byte offset is comparison.json only. both_embed_registered_out_xikqjf9z=true, neither_embeds_check_out_v6z9j82r=true, neither_embeds_sandbox_nonce=true \u2014 Paths pretty-print independently confirms xikqjf9z on both sides and absence of v6z9j82r /nix/var/nix/builds.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T002200Z-0020-e3-c-filemap-rebuild/comparison.json",
+        "oracle/0001/evidence/2026-08-20T233800Z-0020-e3-c-filemap-build/show-iface-Paths_Cabal.txt",
+        "oracle/0001/evidence/2026-08-21T002200Z-0020-e3-c-filemap-rebuild/show-iface-Paths_Cabal.txt"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 Completing Goal 0020 now would waive AC6 and I-063 after observed mismatch (INV-TEST-003). AC6 checkbox still empty: '- [ ] A second clean build (or Nix substitution from the same derivation identity) reproduces the binary SHA-256 or the Nix output hash.' I-063: Release artifacts are reproducible and content-addressed. Required proof: Detached rebuild and hash comparison. artifacts/native-ghc/manifest.json still pre-E1 zj7chm3v062qinhl3k6zm4arvff4a6l5 / binary 7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af / output fwm0rr1nqbyaykayyba3pmv3cfqpl3c4; not rr05gxqd / xikqjf9z / ebf89374. Goal 0001 still blocked. INV-TEST-001/002/003 remain in Agents.md.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "docs/architecture/INVARIANTS.md",
+        "Agents.md",
+        "artifacts/native-ghc/manifest.json",
+        "state/goal-state.json"
+      ]
+    },
+    {
+      "kind": "decision-needed",
+      "text": "Q5 After this review, sequential E4 P-DET-OBJECT-DETERMINISM MAY proceed. Constraints: new drv; AC6 then requires two matching realizations of THAT drv (not a silent match to 7152296f or ebf89374); MUST NOT batch E4 with E5\u2013E7; MUST NOT post-build UUID/strip/normalizer; MUST NOT treat string-removal or /build/ remap as AC6. C--/CPP filemap equivalents only if residual NIX_BUILD_TOP C __FILE__ remains in published bin/ghc: it does not (published build_source=0 on both realizations). Residual /build/source/rts is unstripped debug RTS / cabal-store ghc only.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/proposal.md",
+        "oracle/0001/evidence/2026-08-20T233800Z-0020-e3-c-filemap-build/object-scan.json",
+        "oracle/0001/evidence/2026-08-21T002200Z-0020-e3-c-filemap-rebuild/comparison.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "E3 P-DET-C-FILEMAP falsifier: AutoApply.cmm.h or other C suffixes still contain nix-PID-NONCE in published bin/ghc of drv rr05gxqd.",
+      "falsifier": "AutoApply.cmm.h or other C suffixes still contain nix-PID-NONCE",
+      "outcome": "NOT HIT"
+    },
+    {
+      "statement": "AC6 of drv rr05gxqd: a second clean build reproduces binary SHA-256 or Nix output hash.",
+      "falsifier": "Nix --rebuild of the same drv yields a different output/binary hash",
+      "outcome": "FALSIFIED"
+    },
+    {
+      "statement": "E1 P-DET-STOREDIR: Paths_Cabal.hi no longer contains nix-PID-NONCE on drv 392yiy2v.",
+      "falsifier": "two offline realizations still contain distinct nix-PID-NONCE in Paths_Cabal.hi, or Dummy.hi flags fingerprint still differs",
+      "outcome": "FALSIFIED"
+    },
+    {
+      "statement": "E2 AC6 of drv wl2yh41p: second realization matches 27d9537c\u2026",
+      "falsifier": "rebuild binary differs (9f2d2be8\u2026)",
+      "outcome": "FALSIFIED"
+    },
+    {
+      "statement": "Published $out/bin/ghc still embeds residual NIX_BUILD_TOP C __FILE__ (/build/source) after E3, so C--/CPP filemap equivalents are required with or before E4.",
+      "falsifier": "published bin/ghc build_source count is 0 on both realizations",
+      "outcome": "FALSIFIED"
+    }
+  ],
+  "files_changed": [],
+  "commands": [],
+  "tests": [
+    {
+      "id": "tests.provenance.test_e1_storedir",
+      "status": "not-run",
+      "evidence": "Read-only review; tests not executed. Source still pins frozen fixture e303a4a\u2026 and E1 nonce_count=6 on 392yiy2v."
+    },
+    {
+      "id": "tests.provenance.test_e2_builddir",
+      "status": "not-run",
+      "evidence": "Read-only review; tests not executed. 223800Z comparison still records AC6 fail 27d9537c vs 9f2d2be8."
+    },
+    {
+      "id": "tests.provenance.test_e3_c_filemap",
+      "status": "not-run",
+      "evidence": "Read-only review; tests not executed. Module encodes E3 plan-falsifier-not-hit and rr05gxqd AC6-fail assertions; not used as a substitute for this review."
+    }
+  ],
+  "verdict": "MUST NOT complete Goal 0020",
+  "e3_plan_falsifier_hit": false,
+  "ac6_of_rr05gxqd": "fails",
+  "e4_may_proceed": true,
+  "must_not": [
+    "complete 0020",
+    "unblock 0001",
+    "write expected/0001",
+    "post-process",
+    "batch E4-E7"
+  ]
+}

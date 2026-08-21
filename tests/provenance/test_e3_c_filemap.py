@@ -36,6 +36,10 @@ E2_REVIEW = (
     ROOT
     / "oracle/0001/evidence/2026-08-20T232300Z-0020-e2-builddir-review/README.md"
 )
+E3_REVIEW = (
+    ROOT
+    / "oracle/0001/evidence/2026-08-21T010600Z-0020-e3-c-filemap-review/README.md"
+)
 E1_EVIDENCE = ROOT / "oracle/0001/evidence/2026-08-20T202510Z-0020-e1-storedir-build"
 E2_EVIDENCE = ROOT / "oracle/0001/evidence/2026-08-20T220200Z-0020-e2-builddir-build"
 E1_WRAPPER_SHA = "e303a4a850c8cf504143f989d60a4e4cf46359757424281ce14db1f142816cb1"
@@ -267,6 +271,28 @@ class E3CFilemapTests(unittest.TestCase):
             "rr05gxqd1cwmpyv6yrkvw5v85nyj9zf3-ghc-jvm-native-oracle-9.14.drv",
             log,
         )
+
+    def test_e3_isolated_review_must_not_complete(self) -> None:
+        import json
+
+        review = E3_REVIEW.read_text(encoding="utf-8")
+        self.assertIn("MUST NOT complete Goal 0020", review)
+        self.assertIn("NOT HIT", review)
+        self.assertIn("ebf89374", review)
+        self.assertIn("714d4ef0", review)
+        self.assertIn("E4 **MAY** proceed", review)
+        self.assertIn("MUST NOT batch E4 with E5–E7", review)
+        self.assertIn("MUST NOT post-build normalizer", review)
+        report = json.loads(
+            (E3_REVIEW.parent / "report.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(report["verdict"], "MUST NOT complete Goal 0020")
+        self.assertFalse(report["e3_plan_falsifier_hit"])
+        self.assertEqual(report["ac6_of_rr05gxqd"], "fails")
+        self.assertTrue(report["e4_may_proceed"])
+        self.assertIn("complete 0020", report["must_not"])
+        self.assertIn("unblock 0001", report["must_not"])
+        self.assertIn("write expected/0001", report["must_not"])
 
 
 if __name__ == "__main__":

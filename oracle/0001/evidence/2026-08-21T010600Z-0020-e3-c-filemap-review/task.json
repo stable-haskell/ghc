@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-e3-c-filemap-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "e86367f92babab48117d7a508339a24cb60ca605",
+  "branch": "agent/grok/0020-e3-c-filemap-review",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a021d6-416a-76d1-a0c1-8c3f0c65af7c",
+  "objective": "Read-only adversarial review of E3 c-filemap AC6 mismatch at e86367f. Do not complete Goal 0020 or start E4.",
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-21T010600Z-0020-e3-c-filemap-review/report.json",
+  "network_policy": "disabled"
+}
