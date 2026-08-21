@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-hi-flags-root-cause-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "d4675bc0e05e943599a8fba15d9a3489ac83b294",
+  "branch": "agent/grok/0020-hi-flags-root-cause-review",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a0235a-4e24-79e3-81e4-7939c524870d",
+  "objective": "Fresh isolated read-only adversarial review of Goal 0020 E5 .hi flags-hash root-cause research at d4675bc. Independently check probes/*.iface.txt, prefix-norm dumps, setup-config, tests, and live-recipe hashes. Do not complete Goal 0020, unblock Goal 0001, edit the live recipe, run native-ghc, execute check-ghc, write oracle/expected/0001, or propose E6/E7 if they cannot change every .hi flags mismatch.",
+  "required_reading": [
+    "schemas/subagent-report.schema.json",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "state/goal-state.json",
+    "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/README.md",
+    "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/proposal.md",
+    "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/conclusion.json",
+    "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause/probes/results.json",
+    "oracle/0001/evidence/2026-08-21T072400Z-0020-e5-threads-forensics-review/report.json",
+    "tests/provenance/test_hi_flags_root_cause.py",
+    "nix/native-ghc.nix",
+    "nix/cabal-e1-storedir-wrapper.py"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-21T080400Z-0020-hi-flags-root-cause-review/"
+  ],
+  "deny_paths": [
+    "nix/native-ghc.nix",
+    "nix/cabal-e1-storedir-wrapper.py",
+    "oracle/expected/0001",
+    "artifacts/native-ghc/manifest.json",
+    "state/goal-state.json"
+  ],
+  "immutable_interfaces": [
+    "nix/native-ghc.nix SHA-256 0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
+    "nix/cabal-e1-storedir-wrapper.py SHA-256 c56eb455a930f394f0abc8075c9535bddf2cb1c16560110ecc36ea57cb0c0131",
+    "Goal 0020 AC6 checkbox empty",
+    "Goal 0001 blocked",
+    "INV-TEST-001/002/003"
+  ],
+  "non_goals": [
+    "Do not patch.",
+    "Do not complete Goal 0020.",
+    "Do not unblock Goal 0001.",
+    "Do not edit nix/native-ghc.nix or nix/cabal-e1-storedir-wrapper.py.",
+    "Do not run nix build / native-ghc / --rebuild.",
+    "Do not execute the check/forensic compiler.",
+    "Do not write oracle/expected/0001.",
+    "Do not push.",
+    "Do not post-process artifacts.",
+    "Do not spawn children."
+  ],
+  "acceptance_criteria": [
+    "report.json conforms to schemas/subagent-report.schema.json with additionalProperties false",
+    "Q1-Q5 labeled FACT/INFERENCE/DECISION",
+    "e6_may_proceed and e7_may_proceed encoded without extra top-level keys if schema forbids them",
+    "Independent iface-dump cross-check of shared-outputdir probes",
+    "Prefix-norm Dummy/Id/Prelude flags still differ",
+    "Expected commits 0"
+  ],
+  "required_tests": [
+    "tests.provenance.test_hi_flags_root_cause (source review; not executed this isolation)",
+    "AC6-0qpldayc remains failed"
+  ],
+  "resource_budget": {
+    "wall_seconds": 3600,
+    "no_output_seconds": 300,
+    "max_processes": 1,
+    "max_log_bytes": 1048576,
+    "max_worktree_bytes": 10485760,
+    "max_model_tokens": 400000,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "HEAD is not d4675bc0e05e943599a8fba15d9a3489ac83b294",
+    "Live recipe bytes differ from pinned SHA-256",
+    "Attempt to execute check-ghc or nix-build",
+    "Resource hard-cap"
+  ],
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-21T080400Z-0020-hi-flags-root-cause-review/report.json"
+}

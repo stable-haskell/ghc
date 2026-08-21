@@ -18,6 +18,10 @@ WRAPPER = ROOT / "nix/cabal-e1-storedir-wrapper.py"
 MAKEFILE = ROOT / "Makefile"
 GOAL = ROOT / "goals/0020-native-ghc-reproducible-oracle-provenance.md"
 EV = ROOT / "oracle/0001/evidence/2026-08-21T075200Z-0020-hi-flags-root-cause"
+REVIEW = (
+    ROOT
+    / "oracle/0001/evidence/2026-08-21T080400Z-0020-hi-flags-root-cause-review"
+)
 SRC = EV / "sources"
 EXPECTED = ROOT / "oracle/expected"
 
@@ -230,6 +234,38 @@ class HiFlagsRootCauseTests(unittest.TestCase):
         coll = (EV / "collect.py").read_text(encoding="utf-8")
         self.assertIn("Never executes the check compiler", coll)
         self.assertIn("COPY / rel", coll)
+
+    def test_isolated_review_must_not_complete_or_start_e6_e7(self) -> None:
+        readme = (REVIEW / "README.md").read_text(encoding="utf-8")
+        self.assertIn("MUST NOT complete Goal 0020", readme)
+        self.assertIn("`e6_may_proceed` false", readme)
+        self.assertIn("`e7_may_proceed` false", readme)
+        report = json.loads((REVIEW / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["run_id"], "0020-hi-flags-root-cause-review")
+        self.assertEqual(
+            report["base_commit"],
+            "d4675bc0e05e943599a8fba15d9a3489ac83b294",
+        )
+        self.assertIsNone(report["final_commit"])
+        self.assertIn("e6_may_proceed=false", report["summary"])
+        self.assertIn("e7_may_proceed=false", report["summary"])
+        self.assertIn("MUST NOT complete Goal 0020", report["summary"])
+        defects = " ".join(report["known_defects"])
+        self.assertIn("e6_may_proceed=false", defects)
+        self.assertIn("e7_may_proceed=false", defects)
+        verify = json.loads(
+            (REVIEW / "coordinator-verify.json").read_text(encoding="utf-8")
+        )
+        self.assertFalse(verify["e6_may_proceed"])
+        self.assertFalse(verify["e7_may_proceed"])
+        self.assertFalse(verify["goal_0020_may_complete"])
+        self.assertFalse(verify["live_recipe_edited"])
+        self.assertTrue(verify["probe_e6_equals_baseline"])
+        self.assertTrue(verify["probe_e7_equals_baseline"])
+        self.assertEqual(
+            verify["nix_native_ghc_sha256"],
+            "0d162fa1fb2b506fdd0804feb24b4b5ab311f4c197813fad86851a7f9246bf67",
+        )
 
 
 if __name__ == "__main__":

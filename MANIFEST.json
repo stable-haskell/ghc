@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 756,
+  "file_count": 761,
   "files": [
     {
       "path": ".envrc",
@@ -3290,6 +3290,31 @@
       "sha256": "2f452e52c25bd732bebb1b6053a485b292a71667261b055a7291c29a05bfc7f6"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-21T080400Z-0020-hi-flags-root-cause-review/README.md",
+      "bytes": 1284,
+      "sha256": "c32c552a238630aafc168a86c3acabe0801037b31d4ced34de133ef5e4082673"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T080400Z-0020-hi-flags-root-cause-review/SHA256SUMS",
+      "bytes": 328,
+      "sha256": "41372159132d386ba59a794f39f87e169254761017d94ea3e289d7b425ae87e5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T080400Z-0020-hi-flags-root-cause-review/coordinator-verify.json",
+      "bytes": 1213,
+      "sha256": "a118457557becdc789bfb7a6d887bdc547d82e0f1572581b79b9228509fda6b0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T080400Z-0020-hi-flags-root-cause-review/report.json",
+      "bytes": 28173,
+      "sha256": "de500deb9f2b9936c664c20e52ec51a37a5087467ef4c4c57642d89952823f99"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T080400Z-0020-hi-flags-root-cause-review/task.json",
+      "bytes": 3724,
+      "sha256": "4bda47c4f047fa411f10446fe0d3e0d5318347517dcc3d7b0f5c8abdd8bd44d2"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -3736,8 +3761,8 @@
     },
     {
       "path": "tests/provenance/test_hi_flags_root_cause.py",
-      "bytes": 10801,
-      "sha256": "33b66c08c9b049c6871a7aa13c49a2e034529a7ed47e01e2a7fe36411c1b22bd"
+      "bytes": 12536,
+      "sha256": "8f7917120887eba37088e1b4e64eff7b844f756209814b92e45055b2aca772fd"
     },
     {
       "path": "tests/provenance/test_hpc_0702_stage1_inject.py",
