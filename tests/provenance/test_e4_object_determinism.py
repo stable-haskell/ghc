@@ -188,6 +188,27 @@ class E4ObjectDeterminismTests(unittest.TestCase):
         )
         self.assertFalse(cmp_["ac6_second_build_reproduces"])
 
+    def test_e4_first_realization_bootstrap_ghc984_rejects_flag(self) -> None:
+        ev = (
+            ROOT
+            / "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build"
+        )
+        meas = json.loads((ev / "measurements.json").read_text(encoding="utf-8"))
+        self.assertEqual(meas["facts"]["drv"].split("/")[-1][:8], "7kfih24k")
+        self.assertEqual(meas["command"]["exit_status"], 1)
+        self.assertFalse(meas["facts"]["e4_first_realization_succeeded"])
+        self.assertTrue(meas["facts"]["e4_bootstrap_ghc984_rejects_flag"])
+        self.assertEqual(meas["facts"]["e4_failed_stage"], "stage1")
+        self.assertFalse(meas["facts"]["e4_plan_object_falsifier_evaluated"])
+        self.assertIsNone(meas["facts"]["ac6_second_build_reproduces"])
+        log = (ev / "nix-build.log").read_text(encoding="utf-8", errors="replace")
+        self.assertIn("ghc-9.8.4: unrecognised flag: -fobject-determinism", log)
+        self.assertIn(
+            "7kfih24kagrz9bkyhqb20s1qzllcd914-ghc-jvm-native-oracle-9.14.drv",
+            log,
+        )
+        self.assertIn("make: *** [Makefile:601: stage1] Error 1", log)
+
     def test_ac6_still_unchecked_and_expected_0001_absent(self) -> None:
         goal = GOAL.read_text(encoding="utf-8")
         self.assertIn("- [ ] A second clean build", goal)

@@ -1,0 +1,3 @@
+2026-08-21T01:19:17Z started pid=33624 pgid=33624 wall=14400s no_output=1200s network=offline argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc
+2026-08-21T01:20:17Z heartbeat wall=60s silent=0s log_bytes=29316 rss=304791552 nproc=1 peak_rss=304791552
+2026-08-21T01:20:19Z done exit=1 stop=None wall=62.2s peak_rss=304791552

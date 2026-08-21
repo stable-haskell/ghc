@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 518,
+  "file_count": 524,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11996,
-      "sha256": "a7826432b041ae9fd85c3c3313d806d489d42a62cb4b4acc9a1a296ccd8f1e75"
+      "bytes": 11911,
+      "sha256": "da00133efb4b64e1c42d5291c7a34a45f91a42d8e2181f7f058dadd05c309e03"
     },
     {
       "path": "goals/INDEX.md",
@@ -2125,6 +2125,36 @@
       "sha256": "f6339597fce146edf582633ee9585a631cc97d6c70b6ef2b2378eaf294115a2a"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build/README.md",
+      "bytes": 997,
+      "sha256": "d11f7c8cb3139428c3e008f513e37f1a990941ae4c489a3b1e019b2e39d95022"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build/SHA256SUMS",
+      "bytes": 407,
+      "sha256": "90b2bb6dc7bef0785261ad6f3b1534527c11da88e41a74fc0f85cc60b1d94b7b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build/measurements.json",
+      "bytes": 2081,
+      "sha256": "2d0c1c55f329ba09c8c0ab0955d71bc007cf0881391a9761034b6175b159a786"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build/nix-build.log",
+      "bytes": 36481,
+      "sha256": "0e310ffbdbab9aeabac140a804507635956aea7efa005ed0101ee01f47eaccdb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build/supervise_nix_build.py",
+      "bytes": 4316,
+      "sha256": "5bfdb3fb948378b565527490fc21cdeba7bf391073b93c8a345eaeffc4ea87c3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build/wrapper.log",
+      "bytes": 406,
+      "sha256": "1fe896bca4bea37d7d47d2021b87b1c03ca785b5287de2deafda0731f32dbfc9"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -2541,8 +2571,8 @@
     },
     {
       "path": "tests/provenance/test_e4_object_determinism.py",
-      "bytes": 9365,
-      "sha256": "8bd8a4e8d54b6429d11bd18af588d5825683842d205bc081dbcd8c7ae34dad93"
+      "bytes": 10528,
+      "sha256": "5ef1ff65db05317e9f35571108e125661db62be05f387022d7a310724da19968"
     },
     {
       "path": "tests/provenance/test_ghc_boot_git_setup.py",
