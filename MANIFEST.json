@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 612,
+  "file_count": 623,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 11994,
-      "sha256": "eb4367ec4c226edd865a958e9ae24d6bff407f0ec6cc8a1cf39796e4dc6a0b5c"
+      "bytes": 12127,
+      "sha256": "076c8a67f788e844b83b1ca436ba6822795e91eb3f79030762feb004bf68707d"
     },
     {
       "path": "goals/INDEX.md",
@@ -2580,6 +2580,61 @@
       "sha256": "32b4d11f58a5c47f89a162452f21c5e1e764ecc791bd3a9a63de92254d8e426c"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/README.md",
+      "bytes": 2178,
+      "sha256": "fa1cc2a1a6d83d076da499f7a23df46ba2e6ec103e7173c7e572465937dbd815"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/SHA256SUMS",
+      "bytes": 871,
+      "sha256": "1da1d200dff1ad22128990702a910a921c63a47688820801fe11f3af07f756a7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/comparison.json",
+      "bytes": 5315,
+      "sha256": "a774048592d43f66e38a1b1ea42048882b8e98d73a405a747973aadd589906b7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/measurements.json",
+      "bytes": 2156,
+      "sha256": "bbb91f806c55ffc968a4bfa522cf26a5d856b74f4a8101871c4677f4396d4e60"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/nix-build.log",
+      "bytes": 278565,
+      "sha256": "f071457a1a759784922fe6d13cc2944a3693281ba7d1aa4d47e31563b30a67e8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/show-iface-Dummy-check.txt",
+      "bytes": 2228,
+      "sha256": "13aa0d4a4e4c70f06874b99a243c4c2e14b3895d73b1e2209abe1db7308a77c0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/show-iface-Dummy-orig.txt",
+      "bytes": 2228,
+      "sha256": "477502ba622d43e4b66f64d3cd1a67f8d09a8250cc775fffd08f6e21d8789120"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/show-iface-Paths_Cabal-check.txt",
+      "bytes": 39639,
+      "sha256": "3cca8c3b54535a9f8a1c7872765f5701cb5488967fee2a0cd5b29960e88c6f2a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/show-iface-Paths_Cabal-orig.txt",
+      "bytes": 39639,
+      "sha256": "fa055b66d7ad73e130296cf8f8f95d2cf37def1f918b4851567f412fda79ce24"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/supervise_nix_build.py",
+      "bytes": 4296,
+      "sha256": "ad2b208c4d7aa2d214e41be611573846deb10e3b3f5c2e71807b495b2ecf0af7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/wrapper.log",
+      "bytes": 2848,
+      "sha256": "017ebd353328aebaeaf3a68ef2f81e2a30dfec4e79dc682806ac4e1363bfc31b"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -3011,8 +3066,8 @@
     },
     {
       "path": "tests/provenance/test_e5_threads.py",
-      "bytes": 6441,
-      "sha256": "d72159939d20c8124be6c91fc714847dfb713f5f48d5913b169fce5d1a63aed9"
+      "bytes": 8233,
+      "sha256": "41e68254fd6144db54d6061b69c194d05cc649e25a32d9b43bfb9111cc66b3c2"
     },
     {
       "path": "tests/provenance/test_ghc_boot_git_setup.py",

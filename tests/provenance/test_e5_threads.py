@@ -44,6 +44,16 @@ FARM_BUILD = (
     / "oracle/0001/evidence/2026-08-21T032700Z-0020-e4-host-ghc-farm-build"
     / "measurements.json"
 )
+E5_BUILD = (
+    ROOT
+    / "oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build"
+    / "measurements.json"
+)
+E5_AC6 = (
+    ROOT
+    / "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild"
+    / "comparison.json"
+)
 E4_ALLBUILD = (
     ROOT
     / "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build"
@@ -143,6 +153,32 @@ class E5ThreadsTests(unittest.TestCase):
         makefile = MAKEFILE.read_text(encoding="utf-8")
         self.assertIn("tests.provenance.test_e5_threads", makefile)
         self.assertIn("tests.provenance.test_e4_host_ghc_farm", makefile)
+
+    def test_e5_first_succeeds_and_ac6_fails_exact_hashes(self) -> None:
+        first = json.loads(E5_BUILD.read_text(encoding="utf-8"))
+        self.assertEqual(first["facts"]["drv"].split("/")[-1][:8], "0qpldayc")
+        self.assertTrue(first["facts"]["e5_first_realization_succeeded"])
+        self.assertTrue(first["facts"]["e5_threads_1_in_make_recipe"])
+        self.assertTrue(first["facts"]["e5_enable_parallel_building_false"])
+        self.assertIsNone(first["facts"]["ac6_second_build_reproduces"])
+        cmp_ = json.loads(E5_AC6.read_text(encoding="utf-8"))
+        self.assertEqual(cmp_["nix_derivation"].split("/")[-1][:8], "0qpldayc")
+        self.assertTrue(cmp_["same_derivation"])
+        self.assertFalse(cmp_["ac6_second_build_reproduces"])
+        self.assertFalse(cmp_["binaries_equal"])
+        self.assertFalse(cmp_["paths_hi_equal"])
+        self.assertFalse(cmp_["dummy_hi_equal"])
+        self.assertTrue(cmp_["wrap_scripts_equal"])
+        self.assertEqual(cmp_["paths_hi_first_diff_offset"], 13)
+        self.assertEqual(cmp_["dummy_hi_first_diff_offset"], 13)
+        self.assertEqual(cmp_["binary_first_diff_offset"], 1864)
+        self.assertTrue(cmp_["neither_embeds_sandbox_nonce"])
+        self.assertFalse(cmp_["e6_started"])
+        self.assertFalse(cmp_["e7_started"])
+        self.assertIn("may not be deterministic", cmp_["nix_error"])
+        goal = GOAL.read_text(encoding="utf-8")
+        self.assertIn("- [ ] A second clean build", goal)
+        self.assertFalse((ROOT / "oracle/expected/0001").exists())
 
 
 if __name__ == "__main__":

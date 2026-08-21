@@ -1,0 +1,26 @@
+2026-08-21T06:22:10Z started pid=33485 pgid=33485 wall=14400s no_output=1200s network=offline argv=nix build .#native-ghc --rebuild -L --max-jobs 1 --cores 4 --offline
+2026-08-21T06:23:10Z heartbeat wall=60s silent=0s log_bytes=30333 rss=304955392 nproc=1 peak_rss=304955392
+2026-08-21T06:24:10Z heartbeat wall=120s silent=0s log_bytes=54166 rss=304955392 nproc=1 peak_rss=304955392
+2026-08-21T06:25:32Z heartbeat wall=202s silent=0s log_bytes=59203 rss=304955392 nproc=1 peak_rss=304955392
+2026-08-21T06:26:35Z heartbeat wall=265s silent=0s log_bytes=82210 rss=304955392 nproc=1 peak_rss=304955392
+2026-08-21T06:27:35Z heartbeat wall=325s silent=0s log_bytes=83253 rss=304955392 nproc=1 peak_rss=304955392
+2026-08-21T06:35:44Z heartbeat wall=814s silent=0s log_bytes=84268 rss=23756800 nproc=1 peak_rss=304955392
+2026-08-21T06:36:44Z heartbeat wall=874s silent=0s log_bytes=109526 rss=24576000 nproc=1 peak_rss=304955392
+2026-08-21T06:37:45Z heartbeat wall=934s silent=0s log_bytes=126746 rss=24690688 nproc=1 peak_rss=304955392
+2026-08-21T06:38:45Z heartbeat wall=994s silent=0s log_bytes=134378 rss=24723456 nproc=1 peak_rss=304955392
+2026-08-21T06:39:47Z heartbeat wall=1056s silent=0s log_bytes=158571 rss=24723456 nproc=1 peak_rss=304955392
+2026-08-21T06:40:47Z heartbeat wall=1116s silent=0s log_bytes=171081 rss=24723456 nproc=1 peak_rss=304955392
+2026-08-21T06:41:47Z heartbeat wall=1177s silent=0s log_bytes=175060 rss=24723456 nproc=1 peak_rss=304955392
+2026-08-21T06:42:49Z heartbeat wall=1238s silent=0s log_bytes=177733 rss=24723456 nproc=1 peak_rss=304955392
+2026-08-21T06:43:49Z heartbeat wall=1298s silent=0s log_bytes=188508 rss=24723456 nproc=1 peak_rss=304955392
+2026-08-21T06:44:50Z heartbeat wall=1359s silent=0s log_bytes=193619 rss=24723456 nproc=1 peak_rss=304955392
+2026-08-21T06:47:07Z heartbeat wall=1497s silent=0s log_bytes=196167 rss=24723456 nproc=1 peak_rss=304955392
+2026-08-21T06:48:07Z heartbeat wall=1557s silent=0s log_bytes=204046 rss=24723456 nproc=1 peak_rss=304955392
+2026-08-21T06:49:08Z heartbeat wall=1617s silent=0s log_bytes=215793 rss=24723456 nproc=1 peak_rss=304955392
+2026-08-21T06:50:35Z heartbeat wall=1704s silent=0s log_bytes=219277 rss=24723456 nproc=1 peak_rss=304955392
+2026-08-21T06:51:35Z heartbeat wall=1765s silent=0s log_bytes=231149 rss=24723456 nproc=1 peak_rss=304955392
+2026-08-21T06:52:39Z heartbeat wall=1828s silent=0s log_bytes=231914 rss=24723456 nproc=1 peak_rss=304955392
+2026-08-21T06:59:57Z heartbeat wall=2267s silent=0s log_bytes=232157 rss=23461888 nproc=1 peak_rss=304955392
+2026-08-21T07:01:12Z heartbeat wall=2341s silent=0s log_bytes=234771 rss=23724032 nproc=1 peak_rss=304955392
+2026-08-21T07:02:25Z heartbeat wall=2415s silent=0s log_bytes=277155 rss=24412160 nproc=1 peak_rss=304955392
+2026-08-21T07:03:05Z done exit=1 stop=None wall=2455.1s peak_rss=304955392
