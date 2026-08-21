@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-21T02:32:00Z",
+  "head_at_investigation": "0d90ba2d7b9f310c753285be615607f0c4b8ef14",
+  "experiment": "E4 host-only Cabal option-channel investigation",
+  "not_executed_proposal": "P-DET-HOST-GHC-WRAP",
+  "live_recipe_unchanged": true,
+  "recipe_sha256_native_ghc_nix": "196dc54e6be2a3154d7816c1f24766e643035906e20a0632a31be4ac004c68f1",
+  "recipe_sha256_cabal_wrapper": "5f5e83a2c17acecdb3bbe568efafb47b362fe72fc2f9b3e21e5435f0e7d412d2",
+  "cabal_src": {
+    "rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+    "store": "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source",
+    "narHash": "sha256-7Xz2Cfwn/VPacFSK/blFela2lbfo+QN7luR51l6RLL0="
+  },
+  "tools": {
+    "cabal_install": "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1/bin/cabal",
+    "cabal_numeric_version": "3.17.0.1",
+    "ghc984": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc",
+    "ghc14_oracle": "/nix/store/fwm0rr1nqbyaykayyba3pmv3cfqpl3c4-ghc-jvm-native-oracle-9.14/bin/ghc"
+  },
+  "facts": {
+    "cabal_has_no_host_only_ghc_options_channel": true,
+    "cli_ghc_options_go_to_local_packages_both_stages": true,
+    "per_package_ghc_options_apply_to_same_name_at_both_stages": true,
+    "setup_hs_compile_does_not_get_cli_ghc_options": true,
+    "build_stage_local_package_does_get_cli_ghc_options": true,
+    "host_binary_wrapper_does_not_inject_into_build_compiler": true,
+    "wrap_dir_without_ghc_pkg_fails_cabal_7620": true,
+    "with_hc_pkg_overrides_sibling_lookup": true,
+    "ghc14_accepts_fobject_determinism_on_probes_and_compile": true,
+    "ghc984_rejects_fobject_determinism_on_compile": true,
+    "ghc984_accepts_fobject_determinism_on_numeric_version": true,
+    "wbjzpip6_preserved": "7kfih24kagrz9bkyhqb20s1qzllcd914",
+    "failed_ghc14_remap_drv": "wbjzpip6hgalky8lcviv2hfx20mmb5fn",
+    "second_compiler_build": false,
+    "e5_started": false,
+    "oracle_expected_0001": "absent"
+  },
+  "probes": {
+    "ghc14_numeric_version_with_flag_exit": 0,
+    "ghc14_compile_with_flag_exit": 0,
+    "ghc984_compile_with_flag_exit": 1,
+    "ghc984_compile_stderr": "ghc-9.8.4: unrecognised flag: -fobject-determinism"
+  },
+  "synthetic": {
+    "experiment1_setup_only": {
+      "root": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-hostwrap-y69u3r2q",
+      "cli_tracer_on_host": true,
+      "cli_tracer_on_build_setup_hs": false
+    },
+    "experiment3_local_setuplib": {
+      "root": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-hostwrap3-ry71dczn",
+      "plan": [
+        "build setuplib-0.1.0.0 (lib)",
+        "host setuplib-0.1.0.0 (lib)",
+        "host toy-0.1.0.0 (lib:toy)"
+      ],
+      "caseA_cli_tracer_host_and_build": true,
+      "caseA_exit": 0,
+      "caseB_host_inject_only": true,
+      "caseB_build_inject": false,
+      "caseB_exit": 0,
+      "caseC_exit": 1,
+      "caseC_error": "Error: [Cabal-7620] The program 'ghc-pkg' is required but it could not be found.",
+      "caseD_with_hc_pkg_exit": 0,
+      "caseE_cli_objdet_host_and_build": true,
+      "caseE_unrecognised": true,
+      "caseE_failed_units": [
+        "build:setuplib-0.1.0.0",
+        "host:setuplib-0.1.0.0"
+      ]
+    }
+  }
+}

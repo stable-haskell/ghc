@@ -1,0 +1,44 @@
+{
+  "root": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-hostwrap3-ry71dczn",
+  "cases": {
+    "caseA": {
+      "exit": 0,
+      "host_tracer": true,
+      "build_tracer": true,
+      "host_toy": true,
+      "build_setuplib": true,
+      "host_setuplib": true,
+      "build_n": 17,
+      "host_n": 17,
+      "stdout_tail": "caseA/cabal-home/config\nToolchains:\n- build compiler ghc-9.8.4\n- host compiler ghc-9.8.4\n**initSecureRepo** cabalPath = Path \"/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-hostwrap3-ry71dczn/caseA/cabal-home/packages/hackage.haskell.org\"\nResolving dependencies...\n**initSecureRepo** cabalPath = Path \"/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-hostwrap3-ry71dczn/caseA/cabal-home/packages/hackage.haskell.org\"\nPackage setuplib-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun\nPackage setuplib-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun\nPackage toy-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun\nBuild profile: -w ghc-9.8.4 -W ghc-9.8.4 -O1\nIn order, the following will be built (use -v for more details):\n - build setuplib-0.1.0.0 (lib) (first run)\n - host setuplib-0.1.0.0 (lib) (first run)\n - host toy-0.1.0.0 (lib:toy) (first run)\nStarting     setuplib-0.1.0.0 (lib)\nStarting     setuplib-0.1.0.0 (lib)\nBuilding     setuplib-0.1.0.0 (lib)\nBuilding     setuplib-0.1.0.0 (lib)\nInstalling   setuplib-0.1.0.0 (lib)\nInstalling   setuplib-0.1.0.0 (lib)\nCompleted    setuplib-0.1.0.0 (lib)\nStarting     toy-0.1.0.0 (all, legacy fallback: build-type is Custom)\nCompleted    setuplib-0.1.0.0 (lib)\nBuilding     toy-0.1.0.0 (all, legacy fallback: build-type is Custom)\nInstalling   toy-0.1.0.0 (all, legacy fallback: build-type is Custom)\nCompleted    toy-0.1.0.0 (all, legacy fallback: build-type is Custom)\n",
+      "stderr_tail": "Warning: The package list for 'hackage.haskell.org' does not exist. Run 'cabal\nupdate' to download it.\n"
+    },
+    "caseB": {
+      "exit": 0,
+      "host_inject": true,
+      "build_inject": false,
+      "host_toy": true,
+      "build_setuplib": true,
+      "stdout_tail": "caseB/cabal-home/config\nToolchains:\n- build compiler ghc-9.8.4\n- host compiler ghc-9.8.4\n**initSecureRepo** cabalPath = Path \"/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-hostwrap3-ry71dczn/caseB/cabal-home/packages/hackage.haskell.org\"\nResolving dependencies...\n**initSecureRepo** cabalPath = Path \"/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-hostwrap3-ry71dczn/caseB/cabal-home/packages/hackage.haskell.org\"\nPackage setuplib-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun\nPackage setuplib-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun\nPackage toy-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun\nBuild profile: -w ghc-9.8.4 -W ghc-9.8.4 -O1\nIn order, the following will be built (use -v for more details):\n - build setuplib-0.1.0.0 (lib) (first run)\n - host setuplib-0.1.0.0 (lib) (first run)\n - host toy-0.1.0.0 (lib:toy) (first run)\nStarting     setuplib-0.1.0.0 (lib)\nStarting     setuplib-0.1.0.0 (lib)\nBuilding     setuplib-0.1.0.0 (lib)\nBuilding     setuplib-0.1.0.0 (lib)\nInstalling   setuplib-0.1.0.0 (lib)\nInstalling   setuplib-0.1.0.0 (lib)\nCompleted    setuplib-0.1.0.0 (lib)\nStarting     toy-0.1.0.0 (all, legacy fallback: build-type is Custom)\nCompleted    setuplib-0.1.0.0 (lib)\nBuilding     toy-0.1.0.0 (all, legacy fallback: build-type is Custom)\nInstalling   toy-0.1.0.0 (all, legacy fallback: build-type is Custom)\nCompleted    toy-0.1.0.0 (all, legacy fallback: build-type is Custom)\n",
+      "stderr_tail": "Warning: The package list for 'hackage.haskell.org' does not exist. Run 'cabal\nupdate' to download it.\n"
+    },
+    "caseC": {
+      "exit": 1,
+      "stdout_tail": "Config file path source is default config file.\nConfig file not found:\n/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-hostwrap3-ry71dczn/caseC/cabal-home/config\nWriting default configuration to\n/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-hostwrap3-ry71dczn/caseC/cabal-home/config\n",
+      "stderr_tail": "Error: [Cabal-7620]\nThe program 'ghc-pkg' is required but it could not be found.\n\n",
+      "mentions_ghc_pkg": true
+    },
+    "caseD": {
+      "exit": 0,
+      "stdout_tail": "Config file path source is default config file.\nConfig file not found:\n/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-hostwrap3-ry71dczn/caseD/cabal-home/config\nWriting default configuration to\n/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-hostwrap3-ry71dczn/caseD/cabal-home/config\nToolchains:\n- build compiler ghc-9.8.4\n- host compiler ghc-9.8.4\n**initSecureRepo** cabalPath = Path \"/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-hostwrap3-ry71dczn/caseD/cabal-home/packages/hackage.haskell.org\"\nResolving dependencies...\n**initSecureRepo** cabalPath = Path \"/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-hostwrap3-ry71dczn/caseD/cabal-home/packages/hackage.haskell.org\"\nPackage setuplib-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun\nPackage setuplib-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun\nPackage toy-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun\nBuild profile: -w ghc-9.8.4 -W ghc-9.8.4 -O1\nIn order, the following will be built (use -v for more details):\n - build setuplib-0.1.0.0 (lib) (first run)\n - host setuplib-0.1.0.0 (lib) (first run)\n - host toy-0.1.0.0 (lib:toy) (first run)\nStarting     setuplib-0.1.0.0 (lib)\nStarting     setuplib-0.1.0.0 (lib)\nBuilding     setuplib-0.1.0.0 (lib)\nBuilding     setuplib-0.1.0.0 (lib)\nInstalling   setuplib-0.1.0.0 (lib)\nInstalling   setuplib-0.1.0.0 (lib)\nCompleted    setuplib-0.1.0.0 (lib)\nCompleted    setuplib-0.1.0.0 (lib)\nStarting     toy-0.1.0.0 (all, legacy fallback: build-type is Custom)\nBuilding     toy-0.1.0.0 (all, legacy fallback: build-type is Custom)\nInstalling   toy-0.1.0.0 (all, legacy fallback: build-type is Custom)\nCompleted    toy-0.1.0.0 (all, legacy fallback: build-type is Custom)\n",
+      "stderr_tail": "Warning: The package list for 'hackage.haskell.org' does not exist. Run 'cabal\nupdate' to download it.\n"
+    },
+    "caseE": {
+      "exit": 1,
+      "host_objdet": true,
+      "build_objdet": true,
+      "unrecognised": true,
+      "stdout_tail": "olders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-hostwrap3-ry71dczn/caseE/cabal-home/packages/hackage.haskell.org\"\nResolving dependencies...\n**initSecureRepo** cabalPath = Path \"/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-hostwrap3-ry71dczn/caseE/cabal-home/packages/hackage.haskell.org\"\nPackage setuplib-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun\nPackage setuplib-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun\nPackage toy-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun\nBuild profile: -w ghc-9.8.4 -W ghc-9.8.4 -O1\nIn order, the following will be built (use -v for more details):\n - build setuplib-0.1.0.0 (lib) (first run)\n - host setuplib-0.1.0.0 (lib) (first run)\n - host toy-0.1.0.0 (lib:toy) (first run)\nStarting     setuplib-0.1.0.0 (lib)\nStarting     setuplib-0.1.0.0 (lib)\nBuilding     setuplib-0.1.0.0 (lib)\nBuilding     setuplib-0.1.0.0 (lib)\n\nFailed to build build:setuplib-0.1.0.0.\nBuild log (\n/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-hostwrap3-ry71dczn/caseE/builddir/logs/build/aarch64-apple-darwin/setuplib-0.1.0.0\n):\nConfiguring library for setuplib-0.1.0.0...\nghc-9.8.4: unrecognised flag: -fobject-determinism\n\nUsage: For basic information, try the `--help' option.\nPreprocessing library for setuplib-0.1.0.0...\nBuilding library for setuplib-0.1.0.0...\n\nFailed to build host:setuplib-0.1.0.0.\nBuild log (\n/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/e4-hostwrap3-ry71dczn/caseE/builddir/logs/host/aarch64-apple-darwin/setuplib-0.1.0.0\n):\nConfiguring library for setuplib-0.1.0.0...\nghc-9.8.4: unrecognised flag: -fobject-determinism\n\nUsage: For basic information, try the `--help' option.\nPreprocessing library for setuplib-0.1.0.0...\nBuilding library for setuplib-0.1.0.0...\n"
+    }
+  }
+}
