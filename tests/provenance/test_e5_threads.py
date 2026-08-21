@@ -54,6 +54,11 @@ E5_AC6 = (
     / "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild"
     / "comparison.json"
 )
+E5_AC6_REVIEW = (
+    ROOT
+    / "oracle/0001/evidence/2026-08-21T071000Z-0020-e5-threads-ac6-review"
+    / "README.md"
+)
 E4_ALLBUILD = (
     ROOT
     / "oracle/0001/evidence/2026-08-21T011900Z-0020-e4-object-determinism-build"
@@ -176,6 +181,41 @@ class E5ThreadsTests(unittest.TestCase):
         self.assertFalse(cmp_["e6_started"])
         self.assertFalse(cmp_["e7_started"])
         self.assertIn("may not be deterministic", cmp_["nix_error"])
+        goal = GOAL.read_text(encoding="utf-8")
+        self.assertIn("- [ ] A second clean build", goal)
+        self.assertFalse((ROOT / "oracle/expected/0001").exists())
+
+    def test_isolated_e5_ac6_review_must_not_complete_or_start_e6(self) -> None:
+        review = E5_AC6_REVIEW.read_text(encoding="utf-8")
+        self.assertIn("MUST NOT complete Goal 0020", review)
+        self.assertIn("MUST NOT proceed after this review", review)
+        self.assertIn("0qpldayc", review)
+        report = json.loads(
+            (E5_AC6_REVIEW.parent / "report.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(report["p_det_threads_ac6_of_0qpldayc"], "failed")
+        self.assertFalse(report["goal_0020_may_complete"])
+        self.assertFalse(report["goal_0001_may_unblock"])
+        self.assertFalse(report["e6_may_proceed"])
+        self.assertFalse(report["e7_may_proceed"])
+        self.assertEqual(
+            report["base_commit"],
+            "6e187c8a174c177b2baeebe9f9227bc3766a1a6c",
+        )
+        verify = json.loads(
+            (E5_AC6_REVIEW.parent / "coordinator-verify.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertTrue(verify["matches_committed_comparison"])
+        self.assertEqual(
+            verify["orig_bin_ghc_sha256"],
+            "775adac590ba117b89332cc3e97514e954c74a46ac53138bea67be1ac540d046",
+        )
+        self.assertEqual(
+            verify["forensic_check_bin_ghc_sha256"],
+            "6ec02fac2f7fcb54ec88570659d254426aa285c56e84fdae69bc3e841a96bf75",
+        )
         goal = GOAL.read_text(encoding="utf-8")
         self.assertIn("- [ ] A second clean build", goal)
         self.assertFalse((ROOT / "oracle/expected/0001").exists())

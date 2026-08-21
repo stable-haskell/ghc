@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "coordinator-verification",
+  "not_an_oracle": true,
+  "review_worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a02325-f310-70d3-9a32-1a37a8500a6f",
+  "review_base_commit": "6e187c8a174c177b2baeebe9f9227bc3766a1a6c",
+  "note": "Isolated worktree had no .cache/forensics. Coordinator rehashed the parent-tree forensic copy and the valid first output.",
+  "orig_bin_ghc": "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "orig_bin_ghc_sha256": "775adac590ba117b89332cc3e97514e954c74a46ac53138bea67be1ac540d046",
+  "forensic_check_bin_ghc": ".cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "forensic_check_bin_ghc_sha256": "6ec02fac2f7fcb54ec88570659d254426aa285c56e84fdae69bc3e841a96bf75",
+  "matches_committed_comparison": true,
+  "ac6_second_build_reproduces": false
+}

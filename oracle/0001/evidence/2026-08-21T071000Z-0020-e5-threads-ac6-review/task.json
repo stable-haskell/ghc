@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-e5-threads-ac6-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "6e187c8a174c177b2baeebe9f9227bc3766a1a6c",
+  "branch": "master",
+  "worktree": "/Users/angerman/.grok/worktrees/zw3rk-jvm-ghc/subagent-01a02325-f310-70d3-9a32-1a37a8500a6f",
+  "objective": "Read-only adversarial review of E5 P-DET-THREADS AC6 of drv 0qpldayc at 6e187c8a. Do not complete Goal 0020, unblock Goal 0001, implement E6 or E7, or post-process.",
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-21T071000Z-0020-e5-threads-ac6-review/report.json",
+  "network_policy": "disabled"
+}

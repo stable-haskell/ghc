@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 623,
+  "file_count": 628,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12127,
-      "sha256": "076c8a67f788e844b83b1ca436ba6822795e91eb3f79030762feb004bf68707d"
+      "bytes": 12211,
+      "sha256": "da046a506e8c1302604bfd5920c636312dc01a53ae44a3cec61e9e4dd3f8971a"
     },
     {
       "path": "goals/INDEX.md",
@@ -2635,6 +2635,31 @@
       "sha256": "017ebd353328aebaeaf3a68ef2f81e2a30dfec4e79dc682806ac4e1363bfc31b"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-21T071000Z-0020-e5-threads-ac6-review/README.md",
+      "bytes": 1169,
+      "sha256": "ceda244efb0b9149dc4135d5c1d39c182212b3287249437c3ede3900408e01fe"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T071000Z-0020-e5-threads-ac6-review/SHA256SUMS",
+      "bytes": 320,
+      "sha256": "a80c22592fb97d807d2f97f5d0d7891071521fbc1b9607124a6fa632041e3763"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T071000Z-0020-e5-threads-ac6-review/coordinator-verify.json",
+      "bytes": 900,
+      "sha256": "6e7ea21d329c735f3555fd21d32ce330d1f196e6ecbf1b9861169d571602bc49"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T071000Z-0020-e5-threads-ac6-review/report.json",
+      "bytes": 23986,
+      "sha256": "713a8d1b2bef54d85a7dacccee1f84fe1a7b9b07e5897e5c66fecfe87e2c30a6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-21T071000Z-0020-e5-threads-ac6-review/task.json",
+      "bytes": 654,
+      "sha256": "5c25da5339d31a5207a41fcdff8969e3f2809ae7121458ac15abaf9638e774f3"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -3066,8 +3091,8 @@
     },
     {
       "path": "tests/provenance/test_e5_threads.py",
-      "bytes": 8233,
-      "sha256": "41e68254fd6144db54d6061b69c194d05cc649e25a32d9b43bfb9111cc66b3c2"
+      "bytes": 9932,
+      "sha256": "f7bf32328bdf79e64799f790feeb2357d59a5c4d1bd83eb42efa7a426291f35b"
     },
     {
       "path": "tests/provenance/test_ghc_boot_git_setup.py",

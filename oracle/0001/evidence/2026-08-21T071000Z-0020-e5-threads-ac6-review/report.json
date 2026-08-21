@@ -1,0 +1,341 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-e5-threads-ac6-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "6e187c8a174c177b2baeebe9f9227bc3766a1a6c",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "VERDICT: AC6 of drv 0qpldaycnz8x9lych91rhbvlp35gwppw FAILED (INV-TEST-003 / I-063). MUST NOT complete Goal 0020. Q1 FACT: live E5 recipe is THREADS=1 and enableParallelBuilding=false only; P-DET-HOST-GHC-FARM retained; no --with-hc-pkg; no CLI --ghc-options -fobject-determinism; cabal.project.common -j not removed or Nix-edited. Q2 FACT: first realization of that drv recorded succeeded (llniv2pm, NAR sha256:04mrbrd0, bin/ghc 775adac5); --rebuild of THAT drv recorded failed exact hash equality (exit 1; check 9zx9g6p3 invalid; bin/ghc 6ec02fac; wrap_scripts_equal true). Forensic copy .cache/forensics/9zx9g6p3… ABSENT here; store bin/ghc not independently hashed. Q3 INFERENCE: completing Goal 0020 or unblocking Goal 0001 now would waive AC6/I-063. Q4 DECISION: E6 MUST NOT proceed after this review (predicted no-op; ghcVersionFile not in IfaceDynFlags; Dummy flags still differ). MUST NOT batch E7. MUST NOT post-process. Q5 INFERENCE: wrap-script identity, nonce-free $out, THREADS=1, Dummy ABI match, and first-realization success MUST NOT be treated as AC6. artifacts/native-ghc still names pre-E1 7152296f. oracle/expected/0001 absent. Preserve 7kfih24k, wbjzpip6, r92vgm4a/rxsnqlz7, 0qpldayc/9zx9g6p3.",
+  "q1": {
+    "label": "FACT",
+    "answer": "yes",
+    "text": "Live E5 recipe changed exactly THREADS=1 and enableParallelBuilding=false, keeping farm wrap, no --with-hc-pkg, no shared CLI --ghc-options -fobject-determinism, without removing cabal.project.common -j."
+  },
+  "q2": {
+    "label": "FACT",
+    "answer": "yes-recorded; binaries not rehashed here",
+    "text": "Committed first-realization record of drv 0qpldayc succeeded. Committed --rebuild of that exact drv failed exact hash equality. This worktree has no forensic copy and did not hash store bin/ghc."
+  },
+  "q3": {
+    "label": "INFERENCE",
+    "answer": "yes-would-waive",
+    "text": "Completing Goal 0020 or unblocking Goal 0001 now would waive AC6/I-063 (INV-TEST-003)."
+  },
+  "q4": {
+    "label": "DECISION",
+    "answer": "MUST NOT",
+    "text": "E6 P-DET-GHCVERSION-REL MUST NOT proceed after this review as a live-recipe compiler experiment. Optional/likely no-op: ghcVersionFile is not in IfaceDynFlags or fingerprintDynFlags. Dummy flags fingerprints still differ after E5, so remaining mismatch is outside E6. Do not spend a full compiler build to confirm a predicted no-op. Do not batch E7. Do not post-process."
+  },
+  "q5": {
+    "label": "INFERENCE",
+    "answer": "no",
+    "text": "Wrap-script identity, nonce-free $out, THREADS=1, Dummy ABI match, and first-realization success MUST NOT be treated as AC6."
+  },
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation HEAD 6e187c8a174c177b2baeebe9f9227bc3766a1a6c matches required base_commit. .git/refs/heads/master and .git/logs/HEAD last line: 46de4749c29913b22afce947817fdf701bdf75b8 -> 6e187c8a174c177b2baeebe9f9227bc3766a1a6c 'Record E5 threads AC6 failure: 0qpldayc hashes differ.'",
+      "evidence": [
+        ".git/refs/heads/master",
+        ".git/logs/HEAD"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Coordinator commit chain (git log, not model text): recipe e1c7d5f2aec80046b70109079f2e07443fdfb6f3 'Set E5 P-DET-THREADS: THREADS=1, serial Nix building.'; first realization 46de4749c29913b22afce947817fdf701bdf75b8 'Record E5 first realization: 0qpldayc succeeded.'; AC6 evidence 6e187c8a.",
+      "evidence": [
+        ".git/logs/HEAD"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "state/goal-state.json active_goal 0020; Goal 0001 blocked depends_on [0000, 0020]; Goal 0020 completion_commit null. leases [].",
+      "evidence": [
+        "state/goal-state.json",
+        "state/leases.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Goal 0020 AC6 checkbox is empty: '- [ ] A second clean build'. I-063 remains 'Release artifacts are reproducible and content-addressed' / 'Detached rebuild and hash comparison'. INV-TEST-001/002/003 unchanged in Agents.md. oracle/expected/ lists only smoke.json; oracle/expected/0001 absent.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "docs/architecture/INVARIANTS.md",
+        "Agents.md",
+        "oracle/expected/smoke.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1: live nix/native-ghc.nix has enableParallelBuilding = false; THREADS=1; no THREADS=$NIX_BUILD_CORES; no enableParallelBuilding = true. P-DET-HOST-GHC-FARM and e4-host-ghc remain. native-ghc.nix has no --with-hc-pkg, no --ghc-options, no ghcversion-file, no no_uuid, no cabal.project.common. Wrapper still apply_host_farm/materialize_host_farm; 'Do NOT pass --with-hc-pkg'; no inject_object_determinism. Evidence cabal.project.common.program-options still 'ghc-options: -fhide-source-paths -j'. patch-cabal-projects.py has no cabal.project.common / program-options / fhide-source-paths.",
+      "evidence": [
+        "nix/native-ghc.nix",
+        "nix/cabal-e1-storedir-wrapper.py",
+        "nix/patch-cabal-projects.py",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/cabal.project.common.program-options",
+        "tests/provenance/test_e5_threads.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 logs: first and rebuild nix-build.log have zero '--with-hc-pkg' hits and zero '-fobject-determinism' hits (flag is wrap-script, not shared Cabal CLI). First log: drv 0qpldayc; 'checking for ghc... .../llniv2pm.../e4-host-ghc/bin/ghc'. Rebuild log last line: may not be deterministic vs llniv2pm. Cabal argv still has Makefile --ghc-options \"-ghcversion-file=$NIX_BUILD_TOP/.../ghcversion.h\" (E6 target, not a farm mapping failure).",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/nix-build.log",
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/nix-build.log"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 first-realization record (HEAD of that commit e1c7d5f2): drv /nix/store/0qpldaycnz8x9lych91rhbvlp35gwppw-ghc-jvm-native-oracle-9.14.drv; out /nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14; nix_output_hash sha256:04mrbrd0ba1fwd3h5gb8znxzwwyl2s5nb0hzdjhlbxi40x2r0b6x; binary_sha256 775adac590ba117b89332cc3e97514e954c74a46ac53138bea67be1ac540d046; binary_bytes 160999632; exit 0; network disabled; e5_first_realization_succeeded true; ac6_second_build_reproduces null. log_sha256 b3a380c9c7a01852d005fc0a057d673264412b43f553cebc792b92194e135898 equals committed SHA256SUMS nix-build.log.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/measurements.json",
+        "oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/SHA256SUMS"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 --rebuild record (HEAD 46de4749 of that job): argv nix build .#native-ghc --rebuild -L --max-jobs 1 --cores 4 --offline; exit 1; same_derivation true; nix_error may not be deterministic on 0qpldayc vs llniv2pm; check /nix/store/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14 check_valid false; check_copy .cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14; ac6_second_build_reproduces false; binaries_equal false; wrap_scripts_equal true. log_sha256 f071457a1a759784922fe6d13cc2944a3693281ba7d1aa4d47e31563b30a67e8 equals SHA256SUMS nix-build.log. Rebuild log independently ends with that Nix error.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/comparison.json",
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/measurements.json",
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/SHA256SUMS",
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/nix-build.log"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Committed comparison.json records check bin/ghc 6ec02fac2f7fcb54ec88570659d254426aa285c56e84fdae69bc3e841a96bf75 vs first 775adac5…; both 160999632 bytes; binary_first_diff_offset 1864. Paths_Cabal.hi 6241cc1d4f2a7c11e6cb2e9b99081f019fe506952e12e76e1ad9e8dd6e6e6f1c (10397) vs 4b9ba6d3e2fbadc5c94fce8f26a92d60bfcd3b40b03ab22030ac45d1c64402ff (10395); paths_hi_first_diff_offset 13. Dummy.hi 6d7861f2… 850 vs 01189e14… 848; dummy_hi_first_diff_offset 13. neither_embeds_sandbox_nonce true. This reviewer did not rehash those store/forensic blobs.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/comparison.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Independent show-iface dumps: Dummy ABI hash equal 4d4d9e96409a14fcfb94bb3a3c876f7b; Dummy src hash equal a0ab9e4268aa5e2cdb9ebff5488d04c5; Dummy iface hash 83964d33ab77a0186a6cdcf7287c0deb vs 29f0af5aa367535bf7034570a53dafb9; Dummy flags fingerprint ece2d2f56492f156d06e4a8e108035e6 vs 0b1083573f3812c364dabd0eca24fd5f. Paths_Cabal ABI/iface/src/flags all differ (fbddbcc8/d7813f35/625f321c/764ccb52 vs 6e05e807/b809c0a7/07c7325f/7d04b2df). Printed RelBin path strings in both Paths dumps embed registered llniv2pm, not check 9zx9g6p3.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/show-iface-Dummy-orig.txt",
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/show-iface-Dummy-check.txt",
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/show-iface-Paths_Cabal-orig.txt",
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/show-iface-Paths_Cabal-check.txt"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Wrap scripts in comparison.json original and rebuild are byte-identical and both exec llniv2pm…/cabal-store/stage1/.../bin/ghc -fobject-determinism. wrap_scripts_equal true coexists with binaries_equal false.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/comparison.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Forensic copy .cache/forensics/9zx9g6p3wiz6bbnvzmcbwk20l3idpnf6-ghc-jvm-native-oracle-9.14 is ABSENT in this isolated worktree (.cache does not exist). Store bin/ghc was not hashed here. nix build / --rebuild forbidden this review.",
+      "evidence": [
+        ".cache (absent)"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "artifacts/native-ghc/manifest.json still records drv zj7chm3v, output fwm0rr1n, binary_sha256 7152296feff9fa4d522cfed8032b3b39b8e3c1a83d1dc9a28a7e4391b773b8af. That is not E5 drv 0qpldayc / binary 775adac5.",
+      "evidence": [
+        "artifacts/native-ghc/manifest.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Farm AC6 remains failed on drv r92vgm4a (bin/ghc a4c9d794 vs 8f23d3ed; RelBin offset 13). E5 did not retire that evidence. Failed drvs 7kfih24k, wbjzpip6, r92vgm4a/rxsnqlz7 named in E5 measurements.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T041600Z-0020-e4-host-ghc-farm-rebuild/comparison.json",
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/measurements.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "ghcVersionFile is absent from committed IfaceDynFlags.hs excerpt and from fingerprintDynFlags.hs (tests/provenance/test_iface_determinism.py). flags-inventory.json: -ghcversion-file in_IfaceDynFlags false; ghcVersionFile_hashed false.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/sources/GHC.Iface.Flags.IfaceDynFlags.hs",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/flags-inventory.json",
+        "tests/provenance/test_iface_determinism.py",
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/proposal.md"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q3: Completing Goal 0020 or marking Goal 0001 ready at 6e187c8a would waive AC6/I-063 after a recorded detached-rebuild mismatch (INV-TEST-003). Manifest still names unreproducible pre-E1 7152296f.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "docs/architecture/INVARIANTS.md",
+        "artifacts/native-ghc/manifest.json"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q5: wrap-script identity, nonce-free $out, THREADS=1, Dummy ABI match, and first-realization success are not AC6. wrap_scripts_equal true with binaries_equal false; Dummy ABI equal with Dummy.hi bytes unequal.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/comparison.json",
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/show-iface-Dummy-orig.txt",
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/show-iface-Dummy-check.txt"
+      ]
+    },
+    {
+      "kind": "decision",
+      "text": "Q4: E6 MUST NOT proceed after this review as a live-recipe compiler experiment. Predicted no-op (ghcVersionFile not in IfaceDynFlags). Dummy flags still differ after THREADS=1, so E6 cannot close the remaining flags/RelBin mismatch. Skip the full compiler build. MUST NOT batch E7. MUST NOT post-process. A later isolated review would be required before any E6 no-op confirmation build.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/proposal.md",
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/show-iface-Dummy-orig.txt",
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/show-iface-Dummy-check.txt"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Committed SHA256SUMS catalogs (untrusted until filesystem hashlib; this isolated reviewer had no process-exec hashlib). First-build SHA256SUMS: README 2b274e836f50caa09b52ff1fd230d7a42058b92abba191ec69ac74f6fa6a8cf9; measurements.json d0c44ea9113c3cbd1925e2608697fbdfa96bec65cc3886bde6e1ed5c941cb9e1; nix-build.log b3a380c9c7a01852d005fc0a057d673264412b43f553cebc792b92194e135898 (matches measurements.log_sha256); show-iface-Dummy.txt 477502ba622d43e4b66f64d3cd1a67f8d09a8250cc775fffd08f6e21d8789120; show-iface-Paths_Cabal.txt fa055b66d7ad73e130296cf8f8f95d2cf37def1f918b4851567f412fda79ce24; supervise_nix_build.py 5bfdb3fb948378b565527490fc21cdeba7bf391073b93c8a345eaeffc4ea87c3; wrapper.log 32b4d11f58a5c47f89a162452f21c5e1e764ecc791bd3a9a63de92254d8e426c. Rebuild SHA256SUMS: README fa1cc2a1a6d83d076da499f7a23df46ba2e6ec103e7173c7e572465937dbd815; comparison.json a774048592d43f66e38a1b1ea42048882b8e98d73a405a747973aadd589906b7; measurements.json bbb91f806c55ffc968a4bfa522cf26a5d856b74f4a8101871c4677f4396d4e60; nix-build.log f071457a1a759784922fe6d13cc2944a3693281ba7d1aa4d47e31563b30a67e8 (matches measurements.log_sha256); show-iface-Dummy-check.txt 13aa0d4a4e4c70f06874b99a243c4c2e14b3895d73b1e2209abe1db7308a77c0; show-iface-Dummy-orig.txt 477502ba622d43e4b66f64d3cd1a67f8d09a8250cc775fffd08f6e21d8789120 (same catalog hash as first-build Dummy dump); show-iface-Paths_Cabal-check.txt 3cca8c3b54535a9f8a1c7872765f5701cb5488967fee2a0cd5b29960e88c6f2a; show-iface-Paths_Cabal-orig.txt fa055b66d7ad73e130296cf8f8f95d2cf37def1f918b4851567f412fda79ce24; supervise_nix_build.py ad2b208c4d7aa2d214e41be611573846deb10e3b3f5c2e71807b495b2ecf0af7; wrapper.log 017ebd353328aebaeaf3a68ef2f81e2a30dfec4e79dc682806ac4e1363bfc31b.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T053800Z-0020-e5-threads-build/SHA256SUMS",
+        "oracle/0001/evidence/2026-08-21T062200Z-0020-e5-threads-rebuild/SHA256SUMS"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "The live E5 recipe is THREADS=1 and enableParallelBuilding=false only, with farm wrap retained and without --with-hc-pkg, CLI --ghc-options -fobject-determinism, or Nix removal of cabal.project.common -j.",
+      "falsifier": "THREADS=$NIX_BUILD_CORES, enableParallelBuilding=true, --with-hc-pkg in nix or logs, CLI -fobject-determinism, or Nix editing cabal.project.common.",
+      "outcome": "supported"
+    },
+    {
+      "statement": "A second clean --rebuild of drv 0qpldayc reproduces binary SHA-256 775adac5 or Nix output hash sha256:04mrbrd0 (AC6 / I-063).",
+      "falsifier": "Nix may not be deterministic; check 9zx9g6p3; recorded bin/ghc 6ec02fac; RelBin offset 13; ac6_second_build_reproduces false.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "Completing Goal 0020 or unblocking Goal 0001 at this HEAD would satisfy AC6/I-063.",
+      "falsifier": "AC6 checkbox empty; 0qpldayc --rebuild mismatched; Goal 0001 blocked.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "E6 P-DET-GHCVERSION-REL can close the remaining Dummy flags / RelBin mismatch after E5.",
+      "falsifier": "ghcVersionFile not in IfaceDynFlags; Dummy flags already differ after THREADS=1; proposal predicts no-op.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "Wrap-script identity, nonce-free $out, THREADS=1, Dummy ABI match, or first-realization success of 0qpldayc satisfies AC6.",
+      "falsifier": "wrap_scripts_equal true and Dummy ABI equal coexist with binaries_equal false.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "artifacts/native-ghc/manifest.json binds E5 drv 0qpldayc.",
+      "falsifier": "manifest still names zj7chm3v / 7152296f.",
+      "outcome": "falsified"
+    }
+  ],
+  "files_changed": [
+    "oracle/0001/evidence/2026-08-21T071000Z-0020-e5-threads-ac6-review/report.json",
+    "oracle/0001/evidence/2026-08-21T071000Z-0020-e5-threads-ac6-review/README.md",
+    "oracle/0001/evidence/2026-08-21T071000Z-0020-e5-threads-ac6-review/task.json"
+  ],
+  "commands": [],
+  "tests": [
+    {
+      "id": "tests.provenance.test_e5_threads",
+      "status": "not-run",
+      "evidence": "Read-only; no test execution this review."
+    },
+    {
+      "id": "AC6-0qpldayc",
+      "status": "failed",
+      "evidence": "comparison.json ac6_second_build_reproduces false; nix-build.log may not be deterministic."
+    },
+    {
+      "id": "AC6-r92vgm4a",
+      "status": "failed",
+      "evidence": "Prior farm comparison.json ac6_second_build_reproduces false; not retired."
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "oracle/expected/ lists only smoke.json"
+    },
+    {
+      "id": "nix-build-native-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden this review."
+    },
+    {
+      "id": "hashlib-store-bin-ghc",
+      "status": "not-run",
+      "evidence": "Forensic copy absent; nix rebuild forbidden; no process-exec hashlib in this isolated reviewer."
+    }
+  ],
+  "artifacts": [],
+  "resources": {
+    "wall_seconds": null,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": 0,
+    "max_processes": 1,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only adversarial review in isolated worktree subagent-01a02325-f310-70d3-9a32-1a37a8500a6f at 6e187c8a. Writes limited to this evidence directory. No nix build, no --rebuild, no E6/E7, no oracle/expected/0001, no children, no push."
+  },
+  "known_defects": [
+    "CRITICAL / INV-TEST-003 / I-063: AC6 of live E5 drv 0qpldayc failed. Recorded bin/ghc 775adac5 vs 6ec02fac; Paths_Cabal.hi RelBin offset 13; Dummy.hi -2 at offset 13. Completing Goal 0020 now would waive AC6.",
+    "CRITICAL: Completing Goal 0020 or unblocking Goal 0001 now would waive AC6/I-063.",
+    "HIGH: artifacts/native-ghc/manifest.json is still the pre-E1 unreproducible bind zj7chm3v / 7152296f, not E5 0qpldayc / 775adac5.",
+    "HIGH: F13 native-oracle identity remains open for the committed bind (7152296f reports GIT_COMMIT_ID). First E5 realization also records compiler_project_git_commit_id GIT_COMMIT_ID.",
+    "medium: Dummy.hi still differs at RelBin offset 13 across 0qpldayc realizations (850 vs 848) while Dummy ABI matches.",
+    "medium: Paths_Cabal printed datadir strings match llniv2pm on both realizations while ABI/src/iface/flags hashes differ. Do not treat string match as AC6.",
+    "medium: cabal.project.common still has -j; E5 left that -j. Not an authorization to batch a -j removal into E6/E7.",
+    "medium: Farm AC6 of r92vgm4a remains failed; preserve that evidence."
+  ],
+  "uncertainty": [
+    "Store/forensic bin/ghc and .hi SHA-256s and byte offsets were not independently recomputed with hashlib: .cache/forensics is absent and nix rebuild is forbidden. Relied on committed JSON plus show-iface dumps plus log last-line.",
+    "This isolated reviewer had no process-exec hashlib; SHA256SUMS values are catalog cross-checks against measurements.log_sha256 only.",
+    "Whether remaining RelBin -2 / flags-fingerprint mismatch is cabal.project.common -j versus UniqueRenamer / other non-THREADS sources.",
+    "Whether generated Paths_Cabal.hs bytes differ across 0qpldayc realizations.",
+    "Nix --rebuild check path 9zx9g6p3 is not a valid store path in this worktree; claimed forensic copy is absent here."
+  ],
+  "review_points": [
+    "MUST NOT complete Goal 0020.",
+    "MUST NOT unblock Goal 0001.",
+    "MUST NOT write oracle/expected/0001.",
+    "MUST NOT post-process $out.",
+    "MUST NOT treat wrap-script identity, nonce-free $out, THREADS=1, Dummy ABI match, or first-realization success as AC6.",
+    "AC6 of drv 0qpldayc is failed; keep the checkbox empty.",
+    "artifacts/native-ghc/manifest.json is stale pre-E1 7152296f; do not treat it as an E5 bind.",
+    "E6 P-DET-GHCVERSION-REL MUST NOT proceed after this review as a live-recipe compiler experiment (predicted no-op; Dummy flags still differ).",
+    "MUST NOT batch E7.",
+    "MUST NOT remove cabal.project.common -j as a silent E6/E7 add-on.",
+    "Keep P-DET-HOST-GHC-FARM and THREADS=1; MUST NOT add --with-hc-pkg; MUST NOT re-inject CLI --ghc-options -fobject-determinism.",
+    "Preserve failed drvs 7kfih24k, wbjzpip6, r92vgm4a/rxsnqlz7, and 0qpldayc/9zx9g6p3 evidence.",
+    "Any later recipe edit creates a new drv; AC6 then requires two matching realizations of THAT drv.",
+    "One heavy job; network disabled; do not push."
+  ],
+  "children_active": false,
+  "verdict": "AC6 of drv 0qpldayc FAILED. MUST NOT complete Goal 0020. E6 P-DET-GHCVERSION-REL MUST NOT proceed after this review (predicted no-op; Dummy flags still differ). MUST NOT batch E7. MUST NOT unblock Goal 0001.",
+  "e5_may_proceed": false,
+  "e6_may_proceed": false,
+  "e6_constraints": "MUST NOT proceed as a live-recipe compiler experiment after this review. ghcVersionFile is not in IfaceDynFlags/fingerprintDynFlags. Dummy flags fingerprints still differ after E5 (ece2d2f5 vs 0b108357), so E6 cannot close AC6. Skip the predicted no-op full build. Do not batch E7. Do not post-process. Do not add --with-hc-pkg. Do not re-inject CLI --ghc-options -fobject-determinism. Do not remove cabal.project.common -j. A later isolated review would be required before any optional no-op confirmation; that would be a new drv requiring two matching realizations of THAT drv.",
+  "e7_may_proceed": false,
+  "p_det_threads_ac6_of_0qpldayc": "failed",
+  "must_not": [
+    "complete 0020",
+    "unblock 0001",
+    "write expected/0001",
+    "post-process",
+    "treat first-realization or wrap identity or Dummy ABI or THREADS=1 as AC6",
+    "proceed with E6 live-recipe compiler build after this review",
+    "batch E6-E7",
+    "add --with-hc-pkg",
+    "re-inject CLI --ghc-options -fobject-determinism",
+    "nix-build native-ghc in this review",
+    "push"
+  ],
+  "goal_0020_may_complete": false,
+  "goal_0001_may_unblock": false,
+  "forensic_copy_present": false,
+  "independent_store_bin_ghc_sha256": null
+}
