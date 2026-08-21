@@ -1,0 +1,9 @@
+2026-08-21T18:35:54Z started pid=36875 pgid=36875 wall=14400s no_output=1200s network=offline argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-p-det-optp-argv-shape
+2026-08-21T18:36:54Z heartbeat wall=60s silent=0s log_bytes=29760 rss=115572736 nproc=1 peak_rss=115572736
+2026-08-21T18:37:54Z heartbeat wall=120s silent=0s log_bytes=53885 rss=115572736 nproc=1 peak_rss=115572736
+2026-08-21T18:39:22Z heartbeat wall=208s silent=0s log_bytes=59302 rss=115572736 nproc=1 peak_rss=115572736
+2026-08-21T18:40:28Z heartbeat wall=274s silent=0s log_bytes=82609 rss=115572736 nproc=1 peak_rss=115572736
+2026-08-21T18:41:32Z heartbeat wall=338s silent=0s log_bytes=83447 rss=115310592 nproc=1 peak_rss=115572736
+2026-08-21T18:48:55Z heartbeat wall=781s silent=0s log_bytes=84367 rss=23576576 nproc=1 peak_rss=115572736
+2026-08-21T18:49:55Z heartbeat wall=841s silent=0s log_bytes=111149 rss=24297472 nproc=1 peak_rss=115572736
+2026-08-21T18:50:06Z done exit=1 stop=None wall=852.7s peak_rss=115572736

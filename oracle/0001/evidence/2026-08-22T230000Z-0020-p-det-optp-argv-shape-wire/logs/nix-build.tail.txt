@@ -1,0 +1,90 @@
+ghc-jvm-native-oracle> checking whether compiler supports pointer authentication... no
+ghc-jvm-native-oracle> checking for _ prefix in compiled symbols... yes
+ghc-jvm-native-oracle> checking whether the C compiler accepts -fno-lto... yes
+ghc-jvm-native-oracle> checking whether .eh_frame section should be read-only... yes
+ghc-jvm-native-oracle> checking for __attribute__((visibility("hidden")))... yes
+ghc-jvm-native-oracle> configure: versioning on shared library symbols is no
+ghc-jvm-native-oracle> configure: creating ./config.status
+ghc-jvm-native-oracle> config.status: creating include/ffi.h
+ghc-jvm-native-oracle> config.status: creating libffi-clib.buildinfo
+ghc-jvm-native-oracle> config.status: creating fficonfig.h
+ghc-jvm-native-oracle> config.status: executing buildir commands
+ghc-jvm-native-oracle> config.status: skipping top_srcdir/Makefile - not created
+ghc-jvm-native-oracle> config.status: executing depfiles commands
+ghc-jvm-native-oracle> config.status: executing libtool commands
+ghc-jvm-native-oracle> Building     libffi-clib-3.5.2 (lib)
+ghc-jvm-native-oracle> Installing   libffi-clib-3.5.2 (lib)
+ghc-jvm-native-oracle> Error: [Cabal-7125]
+ghc-jvm-native-oracle> Failed to build host:libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d (which is required by lib:threaded-nodebug from host:rts-1.0.3-threaded-nodebug, lib:threaded-debug from host:rts-1.0.3-threaded-debug and others). The failure occurred during the final install step. The exception was:
+ghc-jvm-native-oracle>   /nix/store/yx4xhv14dzmwcn0aimhk7ppwm9ln8d4h-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d: withFile: user error (Error: cabal:
+ghc-jvm-native-oracle> '/nix/store/yx4xhv14dzmwcn0aimhk7ppwm9ln8d4h-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc'
+ghc-jvm-native-oracle> exited with an error:
+ghc-jvm-native-oracle> OptPOutStableError
+ghc-jvm-native-oracle> OptPArgvShape v1 modes=--abi-hash leftover=0 rsp=0 n=40 err=no-primary-source
+ghc-jvm-native-oracle> : -package-env<path> --abi-hash -fbuilding-cabal-package -O -outputdir <path>
+ghc-jvm-native-oracle> -odir <path> -hidir <path> -hiedir <path> -stubdir <path> -i<path> -i<path>
+ghc-jvm-native-oracle> -i<path> -i<path> -i<path> -I<path> -I<path> -I<path> -I<path> -I<path>
+ghc-jvm-native-oracle> -I<path> -I<path> -optP-include -optP<macros> -this-unit-id <id>
+ghc-jvm-native-oracle> -hide-all-packages -Wmissing-home-modules -no-user-package-db -package-db
+ghc-jvm-native-oracle> <path> -package-db <path> -XHaskell2010 -no-rts -optc<str>
+ghc-jvm-native-oracle> )
+ghc-jvm-native-oracle> Failed to build host:rts-fs-1.0.0.0 (which is required by lib:threaded-nodebug from host:rts-1.0.3-threaded-nodebug, lib:threaded-debug from host:rts-1.0.3-threaded-debug and others). The failure occurred during the final install step. The exception was:
+ghc-jvm-native-oracle>   /nix/store/yx4xhv14dzmwcn0aimhk7ppwm9ln8d4h-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/rts-fs-1.0.0.0: withFile: user error (Error: cabal:
+ghc-jvm-native-oracle> '/nix/store/yx4xhv14dzmwcn0aimhk7ppwm9ln8d4h-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc'
+ghc-jvm-native-oracle> exited with an error:
+ghc-jvm-native-oracle> OptPOutStableError
+ghc-jvm-native-oracle> OptPArgvShape v1 modes=--abi-hash leftover=0 rsp=0 n=40 err=no-primary-source
+ghc-jvm-native-oracle> : -package-env<path> --abi-hash -fbuilding-cabal-package -O -outputdir <path>
+ghc-jvm-native-oracle> -odir <path> -hidir <path> -hiedir <path> -stubdir <path> -i<path> -i<path>
+ghc-jvm-native-oracle> -i<path> -i<path> -i<path> -I<path> -I<path> -I<path> -I<path> -I<path>
+ghc-jvm-native-oracle> -optP<cpp> -optP-DCOMPILING_RTS -optP-include -optP<macros> -this-unit-id <id>
+ghc-jvm-native-oracle> -hide-all-packages -Wmissing-home-modules -no-user-package-db -package-db
+ghc-jvm-native-oracle> <path> -package-db <path> -XHaskell2010 -fhide-source-paths -j <truncated>
+ghc-jvm-native-oracle> )
+ghc-jvm-native-oracle> Failed to build host:rts-headers-1.0.3 (which is required by lib:threaded-nodebug from host:rts-1.0.3-threaded-nodebug, lib:threaded-debug from host:rts-1.0.3-threaded-debug and others). The failure occurred during the final install step. The exception was:
+ghc-jvm-native-oracle>   /nix/store/yx4xhv14dzmwcn0aimhk7ppwm9ln8d4h-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/rts-headers-1.0.3: withFile: user error (Error: cabal:
+ghc-jvm-native-oracle> '/nix/store/yx4xhv14dzmwcn0aimhk7ppwm9ln8d4h-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc'
+ghc-jvm-native-oracle> exited with an error:
+ghc-jvm-native-oracle> OptPOutStableError
+ghc-jvm-native-oracle> OptPArgvShape v1 modes=--abi-hash leftover=0 rsp=0 n=40 err=no-primary-source
+ghc-jvm-native-oracle> : -package-env<path> --abi-hash -fbuilding-cabal-package -O -outputdir <path>
+ghc-jvm-native-oracle> -odir <path> -hidir <path> -hiedir <path> -stubdir <path> -i<path> -i<path>
+ghc-jvm-native-oracle> -i<path> -i<path> -i<path> -I<path> -I<path> -I<path> -I<path> -I<path>
+ghc-jvm-native-oracle> -optP-include -optP<macros> -this-unit-id <id> -hide-all-packages
+ghc-jvm-native-oracle> -Wmissing-home-modules -no-user-package-db -package-db <path> -package-db
+ghc-jvm-native-oracle> <path> -XHaskell98 -fhide-source-paths -j -optc<path> -ghcversion-file<path>
+ghc-jvm-native-oracle> <truncated>
+ghc-jvm-native-oracle> )
+ghc-jvm-native-oracle> make: *** [Makefile:724: stage2] Error 1
+error: Cannot build '/nix/store/jrm84gk0vbykmfkm91d37i3hm5q4v1b3-ghc-jvm-native-oracle-9.14.drv'.
+       Reason: builder failed with exit code 2.
+       Output paths:
+         /nix/store/yx4xhv14dzmwcn0aimhk7ppwm9ln8d4h-ghc-jvm-native-oracle-9.14
+       Last 25 log lines:
+       > exited with an error:
+       > OptPOutStableError
+       > OptPArgvShape v1 modes=--abi-hash leftover=0 rsp=0 n=40 err=no-primary-source
+       > : -package-env<path> --abi-hash -fbuilding-cabal-package -O -outputdir <path>
+       > -odir <path> -hidir <path> -hiedir <path> -stubdir <path> -i<path> -i<path>
+       > -i<path> -i<path> -i<path> -I<path> -I<path> -I<path> -I<path> -I<path>
+       > -optP<cpp> -optP-DCOMPILING_RTS -optP-include -optP<macros> -this-unit-id <id>
+       > -hide-all-packages -Wmissing-home-modules -no-user-package-db -package-db
+       > <path> -package-db <path> -XHaskell2010 -fhide-source-paths -j <truncated>
+       > )
+       > Failed to build host:rts-headers-1.0.3 (which is required by lib:threaded-nodebug from host:rts-1.0.3-threaded-nodebug, lib:threaded-debug from host:rts-1.0.3-threaded-debug and others). The failure occurred during the final install step. The exception was:
+       >   /nix/store/yx4xhv14dzmwcn0aimhk7ppwm9ln8d4h-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/rts-headers-1.0.3: withFile: user error (Error: cabal:
+       > '/nix/store/yx4xhv14dzmwcn0aimhk7ppwm9ln8d4h-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc'
+       > exited with an error:
+       > OptPOutStableError
+       > OptPArgvShape v1 modes=--abi-hash leftover=0 rsp=0 n=40 err=no-primary-source
+       > : -package-env<path> --abi-hash -fbuilding-cabal-package -O -outputdir <path>
+       > -odir <path> -hidir <path> -hiedir <path> -stubdir <path> -i<path> -i<path>
+       > -i<path> -i<path> -i<path> -I<path> -I<path> -I<path> -I<path> -I<path>
+       > -optP-include -optP<macros> -this-unit-id <id> -hide-all-packages
+       > -Wmissing-home-modules -no-user-package-db -package-db <path> -package-db
+       > <path> -XHaskell98 -fhide-source-paths -j -optc<path> -ghcversion-file<path>
+       > <truncated>
+       > )
+       > make: *** [Makefile:724: stage2] Error 1
+       For full logs, run:
+         nix log /nix/store/jrm84gk0vbykmfkm91d37i3hm5q4v1b3-ghc-jvm-native-oracle-9.14.drv

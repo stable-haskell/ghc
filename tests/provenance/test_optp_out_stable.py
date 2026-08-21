@@ -35,6 +35,9 @@ EV_SHAPE = ROOT / (
     "oracle/0001/evidence/2026-08-22T210000Z-0020-p-det-optp-argv-shape"
 )
 PROPOSED = EV_SHAPE / "proposed_optp_out_stable.py"
+EV_SHAPE_WIRE = ROOT / (
+    "oracle/0001/evidence/2026-08-22T230000Z-0020-p-det-optp-argv-shape-wire"
+)
 WIRE_EV = ROOT / (
     "oracle/0001/evidence/2026-08-22T130000Z-0020-p-det-optp-out-stable-wire"
 )
@@ -1400,3 +1403,15 @@ class ArgvShapeDiagnosticTests(unittest.TestCase):
             self.assertNotIn("OptPArgvShape", buf2.getvalue())
         finally:
             td.cleanup()
+
+    def test_captured_jrm84gk0_shape_is_abi_hash_not_info(self) -> None:
+        text = (EV_SHAPE_WIRE / "captured/stderr-shape-excerpt.txt").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("modes=--abi-hash", text)
+        self.assertNotIn("modes=--info", text)
+        self.assertIn("leftover=0", text)
+        self.assertIn("rsp=0", text)
+        self.assertIn("err=no-primary-source", text)
+        self.assertIn("-optP<macros>", text)
+        self.assertNotIn("/nix/store/", text)

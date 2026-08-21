@@ -12,3 +12,8 @@ with the redacted `OptPArgvShape` line.
 
 Supervise scripts refuse unless `AUTHORIZED` exists (untracked). Wall
 14400 s, no-output 1200 s, `nix build .#native-ghc --offline`.
+
+First realization of drv `jrm84gk0` **failed** (non-AC6) and **captured**
+`OptPArgvShape v1 modes=--abi-hash leftover=0`. Not `--info`. See
+`diagnosis.md` and `captured/stderr-shape-excerpt.txt`. No `--rebuild`.
+Allowlist not changed.

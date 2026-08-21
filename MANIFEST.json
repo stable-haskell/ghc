@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1304,
+  "file_count": 1313,
   "files": [
     {
       "path": ".envrc",
@@ -5971,13 +5971,48 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T230000Z-0020-p-det-optp-argv-shape-wire/README.md",
-      "bytes": 653,
-      "sha256": "7436b640320dce20ee1b1d7ae9c624c61df5920b13cba577dd218e0465dfaea1"
+      "bytes": 889,
+      "sha256": "dda5170bdf808f3b3fcf21bad3ceacde9160f70895133ffaeb41e0aa1e87e04d"
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T230000Z-0020-p-det-optp-argv-shape-wire/SHA256SUMS",
-      "bytes": 256,
-      "sha256": "35e92343fa891c6d231fb6d88b912872387e475892fb2bb5841187a5bf4af2bb"
+      "bytes": 1013,
+      "sha256": "3cfe775ac4e73a3d8d8ffb9f986b14efc3a80144f05b37547d079f2de5d04691"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T230000Z-0020-p-det-optp-argv-shape-wire/captured/stderr-shape-excerpt.txt",
+      "bytes": 3298,
+      "sha256": "6e85a69b22c32f8420b96ee41c271c064fc0c8a041103a9601ef3678cad8fe7f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T230000Z-0020-p-det-optp-argv-shape-wire/diagnosis.md",
+      "bytes": 1667,
+      "sha256": "e839d55cf04f0db48b7946e4de0c205baedca06b1ef3539535a4fd4e7d19ed0d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T230000Z-0020-p-det-optp-argv-shape-wire/logs/nix-build.log",
+      "bytes": 123040,
+      "sha256": "183fc5fae7ce6c71d320252609c9605fd1abb714840604efa1f290621b6bf663"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T230000Z-0020-p-det-optp-argv-shape-wire/logs/nix-build.tail.txt",
+      "bytes": 7850,
+      "sha256": "951ed13321854e4526a1bb1035043d601868c2fd6f807a69c8b2118ec1c1df0b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T230000Z-0020-p-det-optp-argv-shape-wire/logs/wrapper.log",
+      "bytes": 1076,
+      "sha256": "6182316803f6c62e14d0023b7b1a45d1a3a2061f94eee22294376416448c696b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T230000Z-0020-p-det-optp-argv-shape-wire/measurements.json",
+      "bytes": 1108,
+      "sha256": "98a552be81465a256e13b8c030df424a2787ac9fc7b48dd712899664a61fe0c4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T230000Z-0020-p-det-optp-argv-shape-wire/nix-build.log",
+      "bytes": 123040,
+      "sha256": "183fc5fae7ce6c71d320252609c9605fd1abb714840604efa1f290621b6bf663"
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T230000Z-0020-p-det-optp-argv-shape-wire/supervise_nix_build.py",
@@ -5988,6 +6023,16 @@
       "path": "oracle/0001/evidence/2026-08-22T230000Z-0020-p-det-optp-argv-shape-wire/supervise_nix_rebuild.py",
       "bytes": 4642,
       "sha256": "c5727ca683d4eab195ff31957f2bfc41c5a45de14ed676bbaa2509e1b4e44367"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T230000Z-0020-p-det-optp-argv-shape-wire/wrap/ghc.sh",
+      "bytes": 461,
+      "sha256": "83ab9f13552968071347336379d631f09cdfa19489c779ceeac04f1b8b5e14a2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T230000Z-0020-p-det-optp-argv-shape-wire/wrapper.log",
+      "bytes": 1076,
+      "sha256": "6182316803f6c62e14d0023b7b1a45d1a3a2061f94eee22294376416448c696b"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -6496,8 +6541,8 @@
     },
     {
       "path": "tests/provenance/test_optp_out_stable.py",
-      "bytes": 53746,
-      "sha256": "6392041a27777f5d8239ab31a3bbaf15146dd4220f4af737f9e82a3184d73ed7"
+      "bytes": 54362,
+      "sha256": "cc7a70c9e364fc07bb784f7445fb593acf863038b2e52ae19eed300ad0a70403"
     },
     {
       "path": "tests/provenance/test_patch_cabal_projects.py",
