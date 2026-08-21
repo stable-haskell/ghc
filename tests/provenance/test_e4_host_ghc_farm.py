@@ -57,6 +57,11 @@ FARM_REBUILD = (
     / "oracle/0001/evidence/2026-08-21T041600Z-0020-e4-host-ghc-farm-rebuild"
     / "comparison.json"
 )
+FARM_AC6_REVIEW = (
+    ROOT
+    / "oracle/0001/evidence/2026-08-21T050000Z-0020-e4-host-ghc-farm-ac6-review"
+    / "README.md"
+)
 PRE_FARM_NIX_SHA = "196dc54e6be2a3154d7816c1f24766e643035906e20a0632a31be4ac004c68f1"
 PRE_FARM_WRAP_SHA = "5f5e83a2c17acecdb3bbe568efafb47b362fe72fc2f9b3e21e5435f0e7d412d2"
 
@@ -435,3 +440,18 @@ class E4HostGhcFarmProposalTests(unittest.TestCase):
         goal = GOAL.read_text(encoding="utf-8")
         self.assertIn("- [ ] A second clean build", goal)
         self.assertFalse((ROOT / "oracle/expected/0001").exists())
+
+    def test_isolated_ac6_review_must_not_complete_e5_may(self) -> None:
+        review = FARM_AC6_REVIEW.read_text(encoding="utf-8")
+        self.assertIn("AC6 of drv `r92vgm4a` FAILED", review)
+        self.assertIn("E5 `P-DET-THREADS` MAY proceed after this review", review)
+        self.assertIn("THREADS=1", review)
+        self.assertIn("enableParallelBuilding = false", review)
+        self.assertIn("MUST NOT complete 0020", review)
+        report = json.loads((FARM_AC6_REVIEW.parent / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["p_det_host_ghc_farm_ac6_of_r92vgm4a"], "failed")
+        self.assertTrue(report["e5_may_proceed"])
+        self.assertIn("complete 0020", report["must_not"])
+        self.assertIn("treat first-realization or wrap identity as AC6", report["must_not"])
+        self.assertIn("batch E5-E7", report["must_not"])
+        self.assertEqual(report["base_commit"], "c8dcff7f9705e0a3eb1e0e6e310e0a25a929bd99")

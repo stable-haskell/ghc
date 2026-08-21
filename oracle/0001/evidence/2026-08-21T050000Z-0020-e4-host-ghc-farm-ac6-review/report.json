@@ -1,0 +1,155 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-e4-host-ghc-farm-ac6-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "c8dcff7f9705e0a3eb1e0e6e310e0a25a929bd99",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "VERDICT: AC6 of drv r92vgm4azsixwwzp09hhxgsv4828m5hx FAILED (INV-TEST-003 / I-063). Q1 farm mapping held: wrap scripts byte-identical and nonce-free, no --with-hc-pkg, stage2 host 9.14 / build 9.8.4, parent 9.8.4 flag leak absent. Q2 exact-hash fail: bin/ghc a4c9d794 vs 8f23d3ed; Paths_Cabal.hi 113a959e vs 691eaecc first diff RelBin offset 13. Q3 completing Goal 0020 now would waive AC6/I-063. Q4 E5 MAY proceed after THIS review as THREADS=1 and enableParallelBuilding=false only (new drv; two matching realizations of THAT drv; do not batch E6-E7 or cabal.project.common -j). Q5 wrap-script identity / nonce-free $out / first-realization success MUST NOT be treated as AC6. Goal 0020 stays active. Goal 0001 stays blocked. oracle/expected/0001 absent. Failed drvs 7kfih24k and wbjzpip6 preserved. Do not post-process.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation at c8dcff7. Goal 0020 active, Goal 0001 blocked, AC6 checkbox empty, oracle/expected/0001 absent.",
+      "evidence": [
+        "state/goal-state.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1: farm mapping held. Wrap scripts byte-identical and nonce-free. No --with-hc-pkg. Stage2 host ghc-9.14 / build ghc-9.8.4. Parent 9.8.4 unrecognised-flag leak absent. Cabal-syntax and genprimopcode completed.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T032700Z-0020-e4-host-ghc-farm-build/measurements.json",
+        "oracle/0001/evidence/2026-08-21T041600Z-0020-e4-host-ghc-farm-rebuild/comparison.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2: first realization of /nix/store/r92vgm4azsixwwzp09hhxgsv4828m5hx-ghc-jvm-native-oracle-9.14.drv succeeded (0khy52gh, bin/ghc SHA-256 a4c9d794c90c0570438dae3bed3c5d25bad0345b7fd877d041bd4bde8a13775c). --rebuild of THAT drv failed: Nix may not be deterministic; check rxsnqlz7; bin/ghc 8f23d3ed9cf7a10ed92ec8e83b9be03d450d0f57fd42743ed43625f7225a9f4a; Paths_Cabal.hi 113a959e vs 691eaecc; first diff offset 13; ac6_second_build_reproduces false.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-21T041600Z-0020-e4-host-ghc-farm-rebuild/comparison.json"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q3: Completing Goal 0020 now would waive AC6/I-063 after a recorded detached-rebuild mismatch (INV-TEST-003). Manifest still names pre-E1 7152296f.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "artifacts/native-ghc/manifest.json"
+      ]
+    },
+    {
+      "kind": "decision-needed",
+      "text": "Q4: E5 P-DET-THREADS MAY proceed after this review as THREADS=1 and enableParallelBuilding=false only. Keep farm mapping. Do not add --with-hc-pkg. Do not re-inject CLI --ghc-options -fobject-determinism. Do not remove cabal.project.common -j. Do not batch E6-E7. New drv; two matching realizations of THAT drv. Preserve 7kfih24k, wbjzpip6, r92vgm4a/rxsnqlz7.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-20T194000Z-0020-iface-determinism/proposal.md"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q5: wrap-script identity, nonce-free $out, and first-realization success MUST NOT be treated as AC6.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "oracle/0001/evidence/2026-08-21T041600Z-0020-e4-host-ghc-farm-rebuild/comparison.json"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "The live P-DET-HOST-GHC-FARM mapping held on drv r92vgm4a.",
+      "falsifier": "wrap_scripts_equal false, wrap_nonce_hits non-empty, --with-hc-pkg, or 9.8.4 unrecognised flag.",
+      "outcome": "supported"
+    },
+    {
+      "statement": "A second clean --rebuild of drv r92vgm4a reproduces binary SHA-256 a4c9d794 or Nix output hash sha256:03gw8r0a (AC6 / I-063).",
+      "falsifier": "Nix may not be deterministic; bin/ghc 8f23d3ed; Paths_Cabal.hi RelBin offset 13.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "Completing Goal 0020 at this HEAD would satisfy AC6/I-063.",
+      "falsifier": "AC6 checkbox empty; r92vgm4a --rebuild mismatched.",
+      "outcome": "falsified"
+    },
+    {
+      "statement": "Wrap-script identity, nonce-free $out, or first-realization success of r92vgm4a satisfies AC6.",
+      "falsifier": "wrap_scripts_equal true coexists with binaries_equal false.",
+      "outcome": "falsified"
+    }
+  ],
+  "files_changed": [],
+  "commands": [],
+  "tests": [
+    {
+      "id": "tests.provenance.test_e4_host_ghc_farm",
+      "status": "not-run"
+    },
+    {
+      "id": "AC6-r92vgm4a",
+      "status": "failed"
+    },
+    {
+      "id": "AC6-7kfih24k",
+      "status": "not-run"
+    },
+    {
+      "id": "AC6-wbjzpip6",
+      "status": "not-run"
+    }
+  ],
+  "artifacts": [],
+  "resources": {
+    "wall_seconds": 376.3,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": null,
+    "max_processes": null,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only adversarial review. No file writes by the reviewer. No nix build. No E5 start. oracle/expected/0001 absent."
+  },
+  "known_defects": [
+    "CRITICAL / INV-TEST-003: AC6 of drv r92vgm4a failed. bin/ghc a4c9d794 vs 8f23d3ed. Paths_Cabal.hi RelBin offset 13.",
+    "CRITICAL: Completing Goal 0020 now would waive AC6/I-063. Manifest still 7152296f.",
+    "high: Dummy.hi still +2 at RelBin offset 13 (E5 independent target, not AC6).",
+    "medium: Paths_Cabal src hash differs while printed datadir strings match 0khy52gh. Do not batch a path knob into E5.",
+    "medium: cabal.project.common still has -j; E5 as specified leaves -j."
+  ],
+  "uncertainty": [
+    "Whether remaining flags-fingerprint / RelBin +2 is make THREADS races versus cabal.project.common -j.",
+    "Whether generated Paths_Cabal.hs bytes differ across r92vgm4a realizations.",
+    "Nix --rebuild check path rxsnqlz7 is not a valid store path; forensic copy is .cache/forensics/rxsnqlz7."
+  ],
+  "review_points": [
+    "MUST NOT complete Goal 0020.",
+    "MUST NOT unblock Goal 0001.",
+    "MUST NOT write oracle/expected/0001.",
+    "MUST NOT post-process $out.",
+    "MUST NOT treat wrap-script identity, nonce-free $out, or first-realization success as AC6.",
+    "AC6 of drv r92vgm4a is failed; keep the checkbox empty.",
+    "E5 P-DET-THREADS MAY proceed after this review as THREADS=1 and enableParallelBuilding=false only.",
+    "MUST NOT batch E5-E7.",
+    "MUST NOT remove cabal.project.common -j in the E5 recipe edit; record that it remains.",
+    "E5 creates a new drv; AC6 then requires two matching realizations of THAT drv.",
+    "Keep P-DET-HOST-GHC-FARM; MUST NOT add --with-hc-pkg; MUST NOT re-inject CLI --ghc-options -fobject-determinism.",
+    "Preserve failed drvs 7kfih24k, wbjzpip6, and r92vgm4a/rxsnqlz7 evidence.",
+    "One heavy job; network disabled; do not push."
+  ],
+  "children_active": false,
+  "verdict": "AC6 of drv r92vgm4a FAILED. MUST NOT complete Goal 0020. E5 P-DET-THREADS MAY proceed after this review as THREADS=1 and enableParallelBuilding=false only.",
+  "e5_may_proceed": true,
+  "p_det_host_ghc_farm_ac6_of_r92vgm4a": "failed",
+  "must_not": [
+    "complete 0020",
+    "unblock 0001",
+    "write expected/0001",
+    "post-process",
+    "treat first-realization or wrap identity as AC6",
+    "batch E5-E7"
+  ]
+}
