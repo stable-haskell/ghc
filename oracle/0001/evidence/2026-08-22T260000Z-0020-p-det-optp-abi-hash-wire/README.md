@@ -13,3 +13,9 @@ absent. No push. No `--rebuild` until the first realization of the
 
 Supervise scripts refuse unless `AUTHORIZED` exists (untracked). Wall
 14400 s, no-output 1200 s, `nix build .#native-ghc --offline`.
+
+First realization of drv `0rmxc88s` **failed** (non-AC6) at stage2
+`rts-1.0.3` flavour configure: wrap GHC 9.14 panics
+`processArgs: no arg yet`. The `--abi-hash` skip **closed** (zero
+`OptPOutStableError`; C-library install completed). See
+`diagnosis.md`. No `--rebuild`. Helper not broadened.

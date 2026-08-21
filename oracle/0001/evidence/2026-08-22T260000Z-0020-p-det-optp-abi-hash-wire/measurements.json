@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "experiment": "P-DET-OPTP-ABI-HASH",
+  "revision": 6,
+  "live_recipe_edit": true,
+  "native_ghc_first_realization": true,
+  "native_ghc_rebuild": false,
+  "e6_started": false,
+  "e7_started": false,
+  "goal_0020_may_complete": false,
+  "drv": "/nix/store/0rmxc88sfg8wi67cc15vki1dbpz2zyzm-ghc-jvm-native-oracle-9.14.drv",
+  "incomplete_out": "/nix/store/fin8mr4ir4ynd0fq1f3qx8gqchmv735i-ghc-jvm-native-oracle-9.14",
+  "live_helper_sha256": "6740cc618f201df561c3562610b689f92e1545599d556384c6b85481a0f5e57a",
+  "wrap_sha256": "28800b1e835849bf50017bc0ab7bdd98bb97a0b773e8121c550373d02ec2fe39",
+  "native_ghc_nix_sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae",
+  "pin_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "supervise_exit": 1,
+  "supervise_stop": null,
+  "wall_seconds": 896.5,
+  "peak_rss_bytes": 139755520,
+  "log_bytes": 245003,
+  "facts": {
+    "optp_out_stable_error_count": 0,
+    "optp_argv_shape_count": 0,
+    "abi_hash_token_count": 0,
+    "c_library_install_completed": true,
+    "stage2_rts_flavour_processArgs_panic": true,
+    "threaded_nodebug_installed": true,
+    "rebuild": false
+  }
+}

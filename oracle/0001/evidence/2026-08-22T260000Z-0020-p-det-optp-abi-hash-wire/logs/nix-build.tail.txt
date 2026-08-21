@@ -1,0 +1,80 @@
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG'
+ghc-jvm-native-oracle> Warning: [misplaced-c-opt] Instead of 'ghc-options: -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DDEBUG -DNOSMP -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG'
+ghc-jvm-native-oracle> use 'jspp-options: -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG -DNOSMP
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG'
+ghc-jvm-native-oracle> Warning: [misplaced-c-opt] Instead of 'ghc-options: -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DDYNAMIC -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS'
+ghc-jvm-native-oracle> use 'jspp-options: -DCOMPILING_RTS -DTHREADED_RTS -DDYNAMIC -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS'
+ghc-jvm-native-oracle> Warning: [misplaced-c-opt] Instead of 'ghc-options: -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DNOSMP -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS'
+ghc-jvm-native-oracle> use 'jspp-options: -DCOMPILING_RTS -DTHREADED_RTS -DNOSMP -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS'
+ghc-jvm-native-oracle> ghc: panic! (the 'impossible' happened)
+ghc-jvm-native-oracle>   GHC version 9.14:
+ghc-jvm-native-oracle>  processArgs: no arg yet
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> Please report this as a GHC bug:  https://github.com/stable-haskell/ghc/issues
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> Preprocessing library 'threaded-debug' for rts-1.0.3...
+ghc-jvm-native-oracle> Building library 'threaded-debug' for rts-1.0.3...
+ghc-jvm-native-oracle> Error: [Cabal-7125]
+ghc-jvm-native-oracle> Failed to build lib:nonthreaded-debug from host:rts-1.0.3-nonthreaded-debug. See the build log above for details.
+ghc-jvm-native-oracle> Failed to build lib:nonthreaded-nodebug from host:rts-1.0.3-nonthreaded-nodebug. See the build log above for details.
+ghc-jvm-native-oracle> Failed to build lib:threaded-debug from host:rts-1.0.3-threaded-debug. See the build log above for details.
+ghc-jvm-native-oracle> make: *** [Makefile:724: stage2] Error 1
+error: Cannot build '/nix/store/0rmxc88sfg8wi67cc15vki1dbpz2zyzm-ghc-jvm-native-oracle-9.14.drv'.
+       Reason: builder failed with exit code 2.
+       Output paths:
+         /nix/store/fin8mr4ir4ynd0fq1f3qx8gqchmv735i-ghc-jvm-native-oracle-9.14
+       Last 25 log lines:
+       > -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS
+       > -DCOMPILING_RTS -DTHREADED_RTS'
+       > Warning: [misplaced-c-opt] Instead of 'ghc-options: -DCOMPILING_RTS
+       > -DTHREADED_RTS -DNOSMP -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS
+       > -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS
+       > -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS
+       > -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS'
+       > use 'jspp-options: -DCOMPILING_RTS -DTHREADED_RTS -DNOSMP -DCOMPILING_RTS
+       > -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS
+       > -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS
+       > -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS
+       > -DCOMPILING_RTS -DTHREADED_RTS'
+       > ghc: panic! (the 'impossible' happened)
+       >   GHC version 9.14:
+       >      processArgs: no arg yet
+       >
+       > Please report this as a GHC bug:  https://github.com/stable-haskell/ghc/issues
+       >
+       > Preprocessing library 'threaded-debug' for rts-1.0.3...
+       > Building library 'threaded-debug' for rts-1.0.3...
+       > Error: [Cabal-7125]
+       > Failed to build lib:nonthreaded-debug from host:rts-1.0.3-nonthreaded-debug. See the build log above for details.
+       > Failed to build lib:nonthreaded-nodebug from host:rts-1.0.3-nonthreaded-nodebug. See the build log above for details.
+       > Failed to build lib:threaded-debug from host:rts-1.0.3-threaded-debug. See the build log above for details.
+       > make: *** [Makefile:724: stage2] Error 1
+       For full logs, run:
+         nix log /nix/store/0rmxc88sfg8wi67cc15vki1dbpz2zyzm-ghc-jvm-native-oracle-9.14.drv
