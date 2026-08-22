@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""P-DET-OPTP-STAGE2-CAPTURE-ENABLEMENT: sandbox env injection.
+"""P-DET-OPTP-STAGE2-CAPTURE-ENABLEMENT: temporary sandbox env injection.
 
-Wired at 440000Z (430000Z MAY): optpCaptureBuild ? false on live nix;
-.#native-ghc-capture sets optpCaptureBuild=true. Helper/wrapper unchanged.
+Enablement wired for one capture build then removed. Live native-ghc.nix and
+flake have no capture propagation again. Helper 9446361e remains env-gated.
 """
 from __future__ import annotations
 
@@ -23,34 +23,18 @@ WIRE = ROOT / (
 )
 PROPOSED_NIX = EV / "proposed_native_ghc.nix"
 PREV_NIX = WIRE / "prev_native_ghc.nix"
+WIRED_NIX = WIRE / "wired_native_ghc.nix"
 FLAKE_FRAGMENT = EV / "proposed_flake_packages.fragment"
+HP2PS_LOG = WIRE / "captured/stage2-cabal-logs/hp2ps-0.1-hp2ps.log"
 PREV_NIX_SHA = "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae"
-LIVE_NIX_SHA = (
+WIRED_NIX_SHA = (
     "e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958"
 )
-PROPOSED_NIX_SHA = LIVE_NIX_SHA
+PROPOSED_NIX_SHA = WIRED_NIX_SHA
 
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _build_phase(text: str) -> str:
-    match = re.search(r"buildPhase = ''\n(.*?)  '';\n\n  installPhase", text, re.S)
-    if not match:
-        raise AssertionError("buildPhase block missing")
-    return match.group(1)
-
-
-def _cabal_heredoc(build_phase: str) -> str:
-    match = re.search(
-        r"cat > _build/cabal/bin/cabal <<EOF\n(.*?)    EOF",
-        build_phase,
-        re.S,
-    )
-    if not match:
-        raise AssertionError("cabal heredoc missing")
-    return match.group(1)
 
 
 def native_ghc_call_block(flake: str) -> str:
@@ -64,57 +48,39 @@ def native_ghc_call_block(flake: str) -> str:
     return match.group(0)
 
 
-def native_ghc_capture_block(flake: str) -> str:
-    match = re.search(
-        r"native-ghc-capture = pkgs\.callPackage \./nix/native-ghc\.nix \{.*?\n          \};",
-        flake,
-        re.S,
-    )
-    if not match:
-        raise AssertionError("native-ghc-capture callPackage block not found")
-    return match.group(0)
-
-
-class CaptureEnablementWiredPinTests(unittest.TestCase):
-    def test_live_matches_proposed_and_prev_preserved(self) -> None:
-        self.assertTrue(PREV_NIX.is_file())
-        self.assertEqual(_sha256(LIVE_NIX), LIVE_NIX_SHA)
-        self.assertEqual(_sha256(PROPOSED_NIX), PROPOSED_NIX_SHA)
-        self.assertEqual(_sha256(PREV_NIX), PREV_NIX_SHA)
-
-    def test_live_has_optp_capture_param_default_off(self) -> None:
+class CaptureEnablementLiveTests(unittest.TestCase):
+    def test_live_restored_without_capture(self) -> None:
+        self.assertEqual(_sha256(LIVE_NIX), PREV_NIX_SHA)
         text = LIVE_NIX.read_text(encoding="utf-8")
-        self.assertIn("optpCaptureBuild ? false", text)
-        bp = _build_phase(text)
-        self.assertIn("lib.optionalString optpCaptureBuild", bp)
-        cabal = _cabal_heredoc(bp)
-        self.assertIn("export GHC_JVM_OPTP_CAPTURE=${optpCaptureEnv}", cabal)
-
-    def test_live_flake_has_capture_output_only_on_capture_block(self) -> None:
-        flake = FLAKE.read_text(encoding="utf-8")
-        self.assertIn("native-ghc-capture", flake)
-        block = native_ghc_call_block(flake)
-        cap = native_ghc_capture_block(flake)
-        self.assertNotIn("optpCaptureBuild", block)
-        self.assertIn("optpCaptureBuild = true", cap)
-
-    def test_prev_had_no_capture(self) -> None:
-        text = PREV_NIX.read_text(encoding="utf-8")
         self.assertNotIn("optpCaptureBuild", text)
         self.assertNotIn("GHC_JVM_OPTP_CAPTURE", text)
 
+    def test_live_flake_has_no_native_ghc_capture(self) -> None:
+        flake = FLAKE.read_text(encoding="utf-8")
+        self.assertNotIn("native-ghc-capture", flake)
+        block = native_ghc_call_block(flake)
+        self.assertNotIn("optpCaptureBuild", block)
 
-class CaptureEnablementProposalTests(unittest.TestCase):
-    def test_proposed_flake_fragment_scoped(self) -> None:
+
+class CaptureEnablementEvidenceTests(unittest.TestCase):
+    def test_wired_snapshot_matches_proposed(self) -> None:
+        self.assertTrue(WIRED_NIX.is_file())
+        self.assertEqual(_sha256(WIRED_NIX), WIRED_NIX_SHA)
+        self.assertEqual(_sha256(PROPOSED_NIX), PROPOSED_NIX_SHA)
+
+    def test_capture_logs_contain_optp_argv_capture(self) -> None:
+        self.assertTrue(HP2PS_LOG.is_file())
+        text = HP2PS_LOG.read_text(encoding="utf-8")
+        self.assertIn("OptPArgvCapture v1", text)
+        self.assertIn("modes=--make", text)
+        self.assertIn("rsp=1", text)
+        self.assertIn("err=no-primary-source", text)
+        self.assertNotIn("modes=none leftover=0 n=2", text)
+
+    def test_proposal_flake_fragment_scoped(self) -> None:
         frag = FLAKE_FRAGMENT.read_text(encoding="utf-8")
         self.assertIn("native-ghc-capture", frag)
         self.assertIn("optpCaptureBuild = true", frag)
-        self.assertNotIn("native-ghc =", frag)
-
-    def test_proposal_documents_removal_before_ac6(self) -> None:
-        proposal = (EV / "proposal.md").read_text(encoding="utf-8")
-        self.assertIn("Remove enablement", proposal)
-        self.assertIn("native-ghc-capture", proposal)
 
 
 if __name__ == "__main__":
