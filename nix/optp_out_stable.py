@@ -2,6 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-OUT-STABLE proposed transform. Not wired into the live wrap.
 
+Revision 9: P-DET-OPTP-STAGE2-CONFIGURE. Bounded cwd-only shadow for
+configure-class optP-only argv (modes=none leftover=0, $out -optP macros,
+no source). Not wired. Not QUERY passthrough; hashed -optP relative strings
+preserved. No -I.; cleanup_shadow still not in finally. ARGV_SHAPE_ON_ERROR
+False.
+
 Revision 8: P-DET-OPTP-STAGE2-DIAG capture complete; still fail-closed; no query
 broaden; no -I.; lifecycle cleanup_shadow still not in finally. Shape returned
 False after wrap-probe err=no-primary-source.
@@ -1072,6 +1078,32 @@ def is_other_print_token(arg: str) -> bool:
     return arg.startswith("--print-") or arg.startswith("-print-")
 
 
+def is_configure_optp_only_probe(expanded: list[str], out: str) -> bool:
+    """True for Cabal configure-class argv: only -optP tokens, $out macros.
+
+    FACT (340000Z wrap-probe): hp2ps/unlit configure passes
+    ``-optP-include -optP$OUT/.../cabal_macros.h`` with modes=none
+    leftover=0 and no source tokens. Mixed --info+optP and -c+source still
+    fail-closed via identify_source_dirs or mode checks elsewhere.
+    """
+    if not collect_out_optp_files(expanded, out):
+        return False
+    i = 0
+    n = len(expanded)
+    while i < n:
+        arg = expanded[i]
+        if arg == OPT_P:
+            if i + 1 >= n:
+                return False
+            i += 2
+            continue
+        if arg.startswith(OPT_P) and len(arg) > len(OPT_P):
+            i += 1
+            continue
+        return False
+    return True
+
+
 def is_pure_query_passthrough(expanded: list[str]) -> bool:
     """True iff argv is only allowlisted pre-compile queries plus flags.
 
@@ -1147,8 +1179,13 @@ def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
     cwd_lookup = False
     out_files = collect_out_optp_files(expanded, out)
     if out_files:
-        source_dirs, cwd_lookup = identify_source_dirs(expanded, cwd, out)
         roots = writable_roots(cwd, out)
+        if is_configure_optp_only_probe(expanded, out):
+            cwd_real = os.path.realpath(cwd)
+            source_dirs = [cwd_real]
+            cwd_lookup = True
+        else:
+            source_dirs, cwd_lookup = identify_source_dirs(expanded, cwd, out)
         rewritten = rewrite_optp_argv(
             expanded, out, source_dirs, roots, created
         )

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-SHADOW-LIFECYCLE: concurrent cleanup vs in-flight @rsp.
 
-Live helper is past STAGE2-DIAG capture (shape False again): main()
+Live helper includes wired STAGE2-CONFIGURE rev 9 (857208aa…): main()
 finally does not call cleanup_shadow. cleanup_shadow remains as an API
 that can still unlink sibling in-flight @rsp if invoked explicitly.
 Lifecycle evidence proposed stays at rev 7 SHA a7af8e40….
@@ -30,7 +30,7 @@ MISSING = EV / "captured" / "missing-rsp-processArgs.txt"
 ORACLE_GHC = Path(
     "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/bin/ghc"
 )
-LIVE_SHA = "3d09332cd7f36a873fc149d7ce7adf834bb8e18e06f10b7e83596df4ebdf249d"
+LIVE_SHA = "857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd"
 PROPOSED_SHA = "a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c"
 SHADOW = ".p-det-optp-out-stable"
 OBJDET = "-fobject-determinism"

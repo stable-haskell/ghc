@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-STAGE2-CONFIGURE: cwd-only shadow for configure-class optP-only.
 
-Live helper still fail-closes hp2ps-like argv with no-primary-source.
-Proposed helper transforms with hashed shadow under .p-det-optp-out-stable.
-Not wired.
+Live helper wired rev 9 (review 370000Z MAY): configure-class optP-only argv
+transforms with hashed shadow under .p-det-optp-out-stable.
 """
 from __future__ import annotations
 
@@ -22,7 +21,12 @@ EV = ROOT / (
     "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure"
 )
 PROPOSED = EV / "proposed_optp_out_stable.py"
-LIVE_SHA = "3d09332cd7f36a873fc149d7ce7adf834bb8e18e06f10b7e83596df4ebdf249d"
+WIRE = ROOT / (
+    "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire"
+)
+PREV = WIRE / "prev_optp_out_stable.py"
+LIVE_SHA = "857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd"
+PREV_SHA = "3d09332cd7f36a873fc149d7ce7adf834bb8e18e06f10b7e83596df4ebdf249d"
 SHADOW = ".p-det-optp-out-stable"
 HP2PS_SUFFIX = (
     "stage2/build/host/aarch64-apple-darwin/"
@@ -89,14 +93,13 @@ def _macros_tree(suffix: str) -> tuple[tempfile.TemporaryDirectory[str], Path, P
 
 
 class Stage2ConfigurePinTests(unittest.TestCase):
-    def test_live_sha_and_proposed_diff(self) -> None:
+    def test_live_sha_and_proposed_match(self) -> None:
         self.assertTrue(PROPOSED.is_file())
+        self.assertTrue(PREV.is_file())
         self.assertEqual(_sha256(LIVE), LIVE_SHA)
-        self.assertNotEqual(_sha256(LIVE), _sha256(PROPOSED))
-        self.assertIn("is_configure_optp_only_probe", PROPOSED.read_text(encoding="utf-8"))
-        self.assertNotIn(
-            "is_configure_optp_only_probe", LIVE.read_text(encoding="utf-8")
-        )
+        self.assertEqual(_sha256(PROPOSED), LIVE_SHA)
+        self.assertEqual(_sha256(PREV), PREV_SHA)
+        self.assertIn("is_configure_optp_only_probe", LIVE.read_text(encoding="utf-8"))
 
     def test_argv_shape_false_on_both(self) -> None:
         live = _load(LIVE)
@@ -120,22 +123,22 @@ class Stage2ConfigureFailFirstTests(unittest.TestCase):
     def _configure_argv(self, macros: Path) -> list[str]:
         return ["-optP-include", "-optP" + str(macros)]
 
-    def test_live_fail_closed_hp2ps_like(self) -> None:
-        live = _load(LIVE)
+    def test_prev_fail_closed_hp2ps_like(self) -> None:
+        prev = _load(PREV)
         td, out, cwd, macros = _macros_tree(HP2PS_SUFFIX)
         try:
-            with self.assertRaises(live.OptPOutStableError) as ctx:
-                live.transform(self._configure_argv(macros), str(out), str(cwd))
+            with self.assertRaises(prev.OptPOutStableError) as ctx:
+                prev.transform(self._configure_argv(macros), str(out), str(cwd))
             self.assertEqual(str(ctx.exception), "no primary source directory")
         finally:
             td.cleanup()
 
-    def test_live_fail_closed_unlit_like(self) -> None:
-        live = _load(LIVE)
+    def test_prev_fail_closed_unlit_like(self) -> None:
+        prev = _load(PREV)
         td, out, cwd, macros = _macros_tree(UNLIT_SUFFIX)
         try:
-            with self.assertRaises(live.OptPOutStableError):
-                live.transform(self._configure_argv(macros), str(out), str(cwd))
+            with self.assertRaises(prev.OptPOutStableError):
+                prev.transform(self._configure_argv(macros), str(out), str(cwd))
         finally:
             td.cleanup()
 
@@ -164,19 +167,19 @@ class Stage2ConfigureTransformTests(unittest.TestCase):
         self.assertNotIn("-I.", result.argv)
         self.assertTrue(m.is_configure_optp_only_probe(argv, str(out)))
 
-    def test_proposed_hp2ps_macros_shadow(self) -> None:
-        prop = _load(PROPOSED)
+    def test_live_hp2ps_macros_shadow(self) -> None:
+        live = _load(LIVE)
         td, out, cwd, macros = _macros_tree(HP2PS_SUFFIX)
         try:
-            self._assert_shadow_rewrite(prop, out, cwd, macros, HP2PS_SUFFIX)
+            self._assert_shadow_rewrite(live, out, cwd, macros, HP2PS_SUFFIX)
         finally:
             td.cleanup()
 
-    def test_proposed_unlit_macros_shadow(self) -> None:
-        prop = _load(PROPOSED)
+    def test_live_unlit_macros_shadow(self) -> None:
+        live = _load(LIVE)
         td, out, cwd, macros = _macros_tree(UNLIT_SUFFIX)
         try:
-            self._assert_shadow_rewrite(prop, out, cwd, macros, UNLIT_SUFFIX)
+            self._assert_shadow_rewrite(live, out, cwd, macros, UNLIT_SUFFIX)
         finally:
             td.cleanup()
 

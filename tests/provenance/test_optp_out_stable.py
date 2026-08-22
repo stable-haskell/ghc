@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""P-DET-OPTP-OUT-STABLE argv/@rsp tests. P-DET-OPTP-STAGE2-DIAG
-capture complete; live ARGV_SHAPE_ON_ERROR is False again. Proposed
-STAGE2-DIAG evidence helper remains True (historical artifact).
+"""P-DET-OPTP-OUT-STABLE argv/@rsp tests. P-DET-OPTP-STAGE2-CONFIGURE wired
+(rev 9, 857208aa…); live ARGV_SHAPE_ON_ERROR is False. Proposed STAGE2-DIAG
+evidence helper remains True (historical artifact).
 """
 from __future__ import annotations
 
@@ -50,7 +50,11 @@ LIFE_PROPOSED = EV_LIFE / "proposed_optp_out_stable.py"
 EV_STAGE2 = ROOT / (
     "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag"
 )
+EV_CONFIGURE = ROOT / (
+    "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure"
+)
 PROPOSED = EV_STAGE2 / "proposed_optp_out_stable.py"
+CONFIGURE_PROPOSED = EV_CONFIGURE / "proposed_optp_out_stable.py"
 WIRE_EV = ROOT / (
     "oracle/0001/evidence/2026-08-22T130000Z-0020-p-det-optp-out-stable-wire"
 )
@@ -79,9 +83,13 @@ PREV_LIFE_HELPER_SHA = (
 STAGE2_DIAG_HELPER_SHA = (
     "ed99618fc0b4649b2523b4f6392a72f595ce03f0c335f29fe078ad204b7a1aa8"
 )
-ABI_HELPER_SHA = (
+PREV_STAGE2_CONFIGURE_HELPER_SHA = (
     "3d09332cd7f36a873fc149d7ce7adf834bb8e18e06f10b7e83596df4ebdf249d"
 )
+CONFIGURE_HELPER_SHA = (
+    "857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd"
+)
+ABI_HELPER_SHA = CONFIGURE_HELPER_SHA
 EMPTY_ABI_HASH = "45381b12b3012c9090f28ee151e441de\n"
 
 
@@ -114,7 +122,9 @@ class LiveRecipeWiredTests(unittest.TestCase):
     def test_live_wrap_execs_helper_no_fwrite(self) -> None:
         self.assertNotEqual(_sha256(NIX), PRE_PDET_NIX_SHA)
         self.assertNotEqual(_sha256(WRAPPER), DX1_WRAP_SHA)
-        self.assertEqual(_sha256(HELPER), ABI_HELPER_SHA)
+        self.assertEqual(_sha256(HELPER), CONFIGURE_HELPER_SHA)
+        self.assertEqual(_sha256(HELPER), _sha256(CONFIGURE_PROPOSED))
+        self.assertNotEqual(_sha256(HELPER), PREV_STAGE2_CONFIGURE_HELPER_SHA)
         self.assertNotEqual(_sha256(HELPER), _sha256(PROPOSED))
         self.assertNotEqual(_sha256(HELPER), PREV_LIFE_HELPER_SHA)
         self.assertEqual(_sha256(LIFE_PROPOSED), PREV_LIFE_HELPER_SHA)
@@ -132,7 +142,8 @@ class LiveRecipeWiredTests(unittest.TestCase):
         prop = PROPOSED.read_text(encoding="utf-8")
         self.assertIn("ARGV_SHAPE_ON_ERROR = False", live)
         self.assertIn("ARGV_SHAPE_ON_ERROR = True", prop)
-        self.assertIn("P-DET-OPTP-STAGE2-DIAG", live)
+        self.assertIn("P-DET-OPTP-STAGE2-CONFIGURE", live)
+        self.assertIn("is_configure_optp_only_probe", live)
         self.assertIn("capture complete", live)
         self.assertNotIn("cleanup_shadow(os.getcwd())", live)
         self.assertIn("is_unique_rsp_path", live)
@@ -238,6 +249,17 @@ class LiveRecipeWiredTests(unittest.TestCase):
         self.assertIn("P-DET-OPTP-SHADOW-LIFECYCLE: supervise refused", lfirst)
         self.assertNotIn("--rebuild", lfirst)
         self.assertFalse((lwire / "AUTHORIZED").exists())
+        cwire = ROOT / (
+            "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire"
+        )
+        cfirst = (cwire / "supervise_nix_build.py").read_text(encoding="utf-8")
+        crebuild = (cwire / "supervise_nix_rebuild.py").read_text(encoding="utf-8")
+        self.assertIn("if not GATE.is_file()", cfirst)
+        self.assertIn("14400", cfirst)
+        self.assertIn("--rebuild", crebuild)
+        self.assertIn("P-DET-OPTP-STAGE2-CONFIGURE: supervise refused", cfirst)
+        self.assertNotIn("--rebuild", cfirst)
+        self.assertFalse((cwire / "AUTHORIZED").exists())
 
 
 class GhcResponseFileTests(unittest.TestCase):
