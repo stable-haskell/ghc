@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "statement": "420000Z sandbox capture enablement on helper 8c4fb4f1 yields OptPArgvCapture for base-4.22.0.0 install-step failure (pgcg3a3n class).",
+  "falsifier": "Capture build reaches base install failure without OptPArgvCapture in base-4.22.0.0 package log.",
+  "capture_basis": {
+    "incomplete_out": "pgcg3a3nq9m014f8zzy1cia5xln75ipl-ghc-jvm-native-oracle-9.14",
+    "failure_site": "install step",
+    "base_modules_compiled": 241,
+    "prior_configure_capture": "fn83yaj missing-source (distinct site)"
+  },
+  "rejected": [
+    "Reuse fn83yaj configure capture for install semantic fix",
+    "Unconditional helper capture on .#native-ghc",
+    "Host env without derivation export"
+  ]
+}
