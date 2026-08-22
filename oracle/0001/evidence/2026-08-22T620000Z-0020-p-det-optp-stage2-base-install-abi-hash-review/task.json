@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-base-install-abi-hash-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "289fc4e",
+  "final_commit": "289fc4e",
+  "branch": "agent/cursor/0020-p-det-optp-stage2-base-install-abi-hash-review",
+  "worktree": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0020-p-det-optp-stage2-base-install-abi-hash-review",
+  "objective": "Fresh isolated read-only MAY vs MUST NOT review of P-DET-OPTP-STAGE2-BASE-INSTALL-ABI-HASH semantic proposal (610000Z): is_cabal_library_abi_hash_install_optp_probe from 600000Z missing-source capture on live helper 8c4fb4f1. Focus: GHC query semantics, over-broad matching, determinism, ordinary compiler behavior preservation.",
+  "required_reading": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "oracle/0001/evidence/2026-08-22T610000Z-0020-p-det-optp-stage2-base-install-abi-hash-semantic/",
+    "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/captured/",
+    "oracle/0001/evidence/2026-08-22T510000Z-0020-p-det-optp-stage2-base-semantic/",
+    "tests/provenance/test_optp_stage2_base_install_abi_hash_semantic.py",
+    "nix/optp_out_stable.py"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-22T620000Z-0020-p-det-optp-stage2-base-install-abi-hash-review/"
+  ],
+  "deny_paths": [
+    "nix/",
+    "flake.nix",
+    "goals/",
+    "oracle/expected/",
+    "state/goal-state.json"
+  ],
+  "non_goals": [
+    "Do not wire proposed helper or run nix build.",
+    "Do not edit is_cabal_make_optp_probe, is_cabal_library_make_optp_probe, or broaden pure --abi-hash passthrough.",
+    "Do not --rebuild incomplete outs.",
+    "Do not start E6/E7, complete Goal 0020, fill AC6, or edit oracle/expected/0001.",
+    "Do not push or spawn children."
+  ],
+  "acceptance_criteria": [
+    "report.json with verdict.may_wire, may_wire_scope, must_not[], first_realization_build_command",
+    "observations labeled fact|inference|unknown",
+    "children_active false"
+  ],
+  "expected_commits": 0,
+  "network_policy": "disabled",
+  "report_path": "oracle/0001/evidence/2026-08-22T620000Z-0020-p-det-optp-stage2-base-install-abi-hash-review/report.json"
+}

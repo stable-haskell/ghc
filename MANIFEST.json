@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1702,
+  "file_count": 1705,
   "files": [
     {
       "path": ".envrc",
@@ -7928,6 +7928,21 @@
       "path": "oracle/0001/evidence/2026-08-22T610000Z-0020-p-det-optp-stage2-base-install-abi-hash-semantic/root-cause-trace.md",
       "bytes": 2749,
       "sha256": "d9a2f1e20a2c23883663d88fc2bbe558f17b10817392b68a8f36b43cc825b0fa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T620000Z-0020-p-det-optp-stage2-base-install-abi-hash-review/README.md",
+      "bytes": 230,
+      "sha256": "51470700b0d995861e5d2f04665fbf37dabf010850d4e9f78ddd65113b9a1a54"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T620000Z-0020-p-det-optp-stage2-base-install-abi-hash-review/report.json",
+      "bytes": 6526,
+      "sha256": "aa977743aae225fe5a5d9ed12752112a56a85d71a4bcec7b0aa88c2ff0e15dee"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T620000Z-0020-p-det-optp-stage2-base-install-abi-hash-review/task.json",
+      "bytes": 2251,
+      "sha256": "a2a995620e96bb2465f1e4498accdb07f515c27700ec15f26ee33033939bb888"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

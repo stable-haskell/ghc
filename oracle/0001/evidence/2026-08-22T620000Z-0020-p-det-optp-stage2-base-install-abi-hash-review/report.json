@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-base-install-abi-hash-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "289fc4e",
+  "final_commit": "289fc4e",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "may_wire_scope": "copy oracle/0001/evidence/2026-08-22T610000Z-0020-p-det-optp-stage2-base-install-abi-hash-semantic/proposed_optp_out_stable.py (SHA-256 de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14) over nix/optp_out_stable.py only. Do not edit nix/native-ghc.nix, flake.nix, wrap scripts, is_cabal_make_optp_probe, or is_cabal_library_make_optp_probe bodies.",
+    "must_not": [
+      "edit is_cabal_make_optp_probe or is_cabal_library_make_optp_probe",
+      "broaden pure --abi-hash leftover=0 passthrough or unconditional --abi-hash skip with module leftovers",
+      "leave capture enablement or GHC_JVM_OPTP_CAPTURE=1 for AC6",
+      "set ARGV_SHAPE_ON_ERROR True",
+      "--rebuild m2rny7q1 / pgcg3a3n / fn83yaj / 0c76rq9 / vbnyvfq6 / hr4ymp0 / m75zq7di",
+      "start E6 / E7",
+      "complete Goal 0020 / fill AC6 / write oracle/expected/0001",
+      "push"
+    ],
+    "first_realization_permitted_after_wire": true,
+    "semantic_wire_command": "cp oracle/0001/evidence/2026-08-22T610000Z-0020-p-det-optp-stage2-base-install-abi-hash-semantic/proposed_optp_out_stable.py nix/optp_out_stable.py",
+    "first_realization_build_command": "nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline",
+    "capture_env_off": true,
+    "enablement_must_remain_removed": true,
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false
+  },
+  "summary": "VERDICT: MAY wire base install --abi-hash semantic fix — copy proposed_optp_out_stable.py (de900dd4) over nix/optp_out_stable.py only. Unified diff vs live (8c4fb4f1) is 65 lines: new is_cabal_library_abi_hash_install_optp_probe() plus transform elif cwd-only branch. Predicate requires --abi-hash, -fbuilding-cabal-package, -XNoImplicitPrelude, verified $out -optP; explicitly excludes --make and -no-hs-main; rejects mixed QUERY tokens except sole --abi-hash. Root-cause trace matches 600000Z capture err=missing-source via identify_source_dirs on module leftovers when not pure-query passthrough. Pure --abi-hash leftover=0 passthrough unchanged. tests/provenance/test_optp_stage2_base_install_abi_hash_semantic.py 14/14; combined with base/make/configure regression 55/55 OK. After wire: one supervised NEW-drv nix build .#native-ghc --offline (not --rebuild m2rny7q1); capture env off. Falsifier: base-4.22.0.0 still fails OptPOutStableError at install site.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation: read-only review at 289fc4e; writes limited to 620000Z review dir; no nix/flake edit or nix-build.",
+      "evidence": ["task.json"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK1: 600000Z capture pinned — install OptPArgvCapture modes=--abi-hash leftover=236 rsp=0 err=missing-source; distinct from fn83yaj configure --make. SHA-256 3d417655 in tests.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/captured/base-install-optp-argv-capture.txt",
+        "tests/provenance/test_optp_stage2_base_install_abi_hash_semantic.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2: Bounded diff — live 8c4fb4f1 vs proposed de900dd4 is 65 unified diff lines. is_cabal_make_optp_probe and is_cabal_library_make_optp_probe bodies unchanged.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T610000Z-0020-p-det-optp-stage2-base-install-abi-hash-semantic/proposed_optp_out_stable.py",
+        "diff -u live proposed"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK3: GHC query semantics — is_pure_query_passthrough runs before out_files branch; install argv with module leftovers is not pure query. Proposed probe does not short-circuit DoAbiHash; cwd-only shadow rewrites -optP only. Pure --abi-hash tests pass on proposed.",
+      "evidence": [
+        "proposed_optp_out_stable.py transform()",
+        "tests/provenance/test_optp_stage2_base_install_abi_hash_semantic.py::test_proposed_pure_abi_hash_passthrough_unchanged"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK4: Live fail-first — install capture argv raises missing-source; live lacks is_cabal_library_abi_hash_install_optp_probe. Proposed positive cwd-only shadow; negatives for --make overlap, -no-hs-main, missing -XNoImplicitPrelude, missing -fbuilding-cabal-package, -c mixed mode, --numeric-version mixed query.",
+      "evidence": ["tests/provenance/test_optp_stage2_base_install_abi_hash_semantic.py"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK5: Regression — test_optp_stage2_base_semantic 15/15, make 13/13, configure 13/13 unchanged; proposed preserves exe MAKE and library --make probe behavior.",
+      "evidence": ["unittest run 2026-08-22"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK6: Capture enablement removed (native-ghc 33b3e1f4); ARGV_SHAPE_ON_ERROR False on proposed; no cleanup_shadow in finally.",
+      "evidence": ["nix/native-ghc.nix", "proposed_optp_out_stable.py"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK7 INFERENCE (not MAY-blocking): -XNoImplicitPrelude discriminator is base-specific per nix-build.log truncated tail; other library install --abi-hash without that extension stay fail-closed — acceptable bounded residual until further capture.",
+      "evidence": ["600000Z nix-build.log", "negative tests"]
+    },
+    {
+      "kind": "unknown",
+      "text": "CHECK8 UNKNOWN: Full verbatim expanded install argv (shape truncated at MAX_SHAPE_TOKENS); cannot prove every token beyond redacted head without another capture.",
+      "evidence": ["600000Z capture line", "root-cause-trace.md"]
+    }
+  ],
+  "commands_run": [
+    {
+      "cmd": "diff -u nix/optp_out_stable.py oracle/0001/evidence/2026-08-22T610000Z-0020-p-det-optp-stage2-base-install-abi-hash-semantic/proposed_optp_out_stable.py",
+      "exit_code": 1,
+      "note": "65-line bounded diff as expected"
+    },
+    {
+      "cmd": "python3 -m unittest tests.provenance.test_optp_stage2_base_install_abi_hash_semantic tests.provenance.test_optp_stage2_base_semantic tests.provenance.test_optp_stage2_make_semantic tests.provenance.test_optp_stage2_configure -v",
+      "exit_code": 0,
+      "note": "55/55 OK"
+    }
+  ]
+}
