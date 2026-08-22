@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "slice": "P-DET-OPTP-STAGE2-CAPTURE-ENABLEMENT-wire",
+  "review_evidence": "oracle/0001/evidence/2026-08-22T430000Z-0020-p-det-optp-stage2-capture-enablement-review/",
+  "prev_native_ghc_sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae",
+  "wired_native_ghc_sha256": "e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958",
+  "helper_sha256": "9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99",
+  "wrap_sha256": "28800b1e835849bf50017bc0ab7bdd98bb97a0b773e8121c550373d02ec2fe39",
+  "capture_build_command": "nix build .#native-ghc-capture --offline"
+}

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1604,
+  "file_count": 1609,
   "files": [
     {
       "path": ".envrc",
@@ -196,8 +196,8 @@
     },
     {
       "path": "flake.nix",
-      "bytes": 3312,
-      "sha256": "da4f6fc3a797ef47bb9794912830adf201d9d2dbbca3ebc6b1193ddb74d077b2"
+      "bytes": 3626,
+      "sha256": "f4913c0ca4253a853b47184ef32f6e76b71902fc510c54bafc7c14f574441538"
     },
     {
       "path": "goal-prompts/0000-repository-foundation-and-pins.goal",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12293,
-      "sha256": "bccb4804224f6f11a645383c2b26956f89da5f22d0d11bfa109db22fd3f56d1d"
+      "bytes": 12145,
+      "sha256": "bd581ac9c657ff0f4c7e14e7e3618fdfd2fa96f937e1db8380f151655cc7da10"
     },
     {
       "path": "goals/INDEX.md",
@@ -486,8 +486,8 @@
     },
     {
       "path": "nix/native-ghc.nix",
-      "bytes": 5854,
-      "sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae"
+      "bytes": 6310,
+      "sha256": "e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958"
     },
     {
       "path": "nix/optp_out_stable.py",
@@ -7465,6 +7465,31 @@
       "sha256": "927d74f1a7c31a5a4f701f71808653da8a2e61ce86edf6b7c74d91dbc5e39e5d"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/AUTHORIZED",
+      "bytes": 54,
+      "sha256": "64a1d89f1720ceaf8f9b8270a8d75ea4aab84e96f97cf189265bc67bdcd3baa4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/README.md",
+      "bytes": 438,
+      "sha256": "72e8a66be8e67910cd589b7d40b7c2033ced2695e99bae5a2a1516db00fff252"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/measurements.json",
+      "bytes": 632,
+      "sha256": "e142152bb007466f3156cb7ac175b18e14615ffcf6b5b256a83c2083d74ab6c0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/prev_native_ghc.nix",
+      "bytes": 5854,
+      "sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/supervise_nix_build.py",
+      "bytes": 4659,
+      "sha256": "1b8c66a9c969e279db960e92af358c63be45dd91ef236ae79bf1e44ff2db7403"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -7986,8 +8011,8 @@
     },
     {
       "path": "tests/provenance/test_optp_stage2_capture_enablement.py",
-      "bytes": 4516,
-      "sha256": "60ec97e17f29da8064f25e3c7621a52b467908f6915286b5b9e598c903465ca9"
+      "bytes": 4214,
+      "sha256": "5493c371fc42c2bf4608476a5c137e1e14e16e015aa315ff5fe7b344b604eb0b"
     },
     {
       "path": "tests/provenance/test_optp_stage2_configure.py",
