@@ -13,6 +13,9 @@
   "exit_code": 1,
   "hp2ps_unlit": "completed",
   "terminal_failure": "host:base-4.22.0.0 Cabal-7125 exit 2",
-  "optp_error": false,
+  "hp2ps_log_sha256": "c314f4c16f5f3d1332e74eca1b8cd6358d6d454ce0281c4620ea33aca730f54d",
+  "unlit_log_sha256": "4f2389cca794fda297a62b02974d54cf853acad0b419f1a19f3783e632b43f61",
+  "base_log_sha256": "6500007a74f17237d166ea02388ee38eca4f1aa1ba7d5f6dcc561a21b752079f",
+  "base_terminal": "OptPOutStableError during Configuring (bare; capture off)",
   "peak_rss_bytes": 264060928
 }

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1637,
+  "file_count": 1646,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 5024,
-      "sha256": "356db7f7b30cc234486bf5f4b72dfcdd63356ff839afa9b9341a3b67584c6a4c"
+      "bytes": 5080,
+      "sha256": "9192b5f79fa92ad0950588be68cbd9d18baf4f17ba0dd107b0d9b6e33087f218"
     },
     {
       "path": "README.md",
@@ -7595,14 +7595,29 @@
       "sha256": "fcd2dd8b33545d14031863e7b04ec4aeaae474a2a4bffc7655160598467a69d6"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/captured/0c76rq9/stage2-cabal-logs/base-4.22.0.0.log",
+      "bytes": 141,
+      "sha256": "6500007a74f17237d166ea02388ee38eca4f1aa1ba7d5f6dcc561a21b752079f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/captured/0c76rq9/stage2-cabal-logs/hp2ps-0.1-hp2ps.log",
+      "bytes": 459,
+      "sha256": "c314f4c16f5f3d1332e74eca1b8cd6358d6d454ce0281c4620ea33aca730f54d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/captured/0c76rq9/stage2-cabal-logs/unlit-0.1-unlit.log",
+      "bytes": 459,
+      "sha256": "4f2389cca794fda297a62b02974d54cf853acad0b419f1a19f3783e632b43f61"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/diagnosis.md",
-      "bytes": 1134,
-      "sha256": "fdbf456982f243ca6dcdf442f8cce5c2faf92a7ab954c645f23030b84ac52e26"
+      "bytes": 1374,
+      "sha256": "44e2661f6825eb7e07b5cbca3d30ab5cb4c2a7d590cd907714a9a078cb058871"
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/measurements.json",
-      "bytes": 757,
-      "sha256": "d0fb62e299e61fcd85d5f8ceef7d33ac3af3408b9c2ee45efe65d0c9e705d578"
+      "bytes": 1083,
+      "sha256": "af452f2fbdd8cc748b36658bed26b6ddb79d2e46f5b31264b6ee450be9481194"
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/nix-build.log",
@@ -7623,6 +7638,31 @@
       "path": "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/wrapper.log",
       "bytes": 1845,
       "sha256": "973834473dff4df29c560f38e7d08a822fa0cd7d21ff9620d0212877d23c1773"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T480000Z-0020-p-det-optp-stage2-base-capture-proposal/README.md",
+      "bytes": 384,
+      "sha256": "6781b4f700d5bfe3ec939ee16ec23b67a881b65dae9568945e5676614ca98259"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T480000Z-0020-p-det-optp-stage2-base-capture-proposal/hypothesis.json",
+      "bytes": 645,
+      "sha256": "510c498a1e46759e2f76102aed0c056a78f31f441d8cc25cfa0fe5900da2b70d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T480000Z-0020-p-det-optp-stage2-base-capture-proposal/measurements.json",
+      "bytes": 726,
+      "sha256": "5f9aa5ad845203f9409784e8ca4ce122a6ca6daef156b9d68347c5a515ac1259"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T480000Z-0020-p-det-optp-stage2-base-capture-proposal/proposal.md",
+      "bytes": 2488,
+      "sha256": "d8632b156acc8f7f0ede9d2bbb3b11a3d3d2918cc27a91f37d9df0ccfe905d9a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T480000Z-0020-p-det-optp-stage2-base-capture-proposal/root-cause-trace.md",
+      "bytes": 1900,
+      "sha256": "8a897ef6db3cfcdb18a6ebba61759b01814bd0543cc90387e2edffbd3c24c849"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -8143,6 +8183,11 @@
       "path": "tests/provenance/test_optp_stage2_actual_capture.py",
       "bytes": 4977,
       "sha256": "893d820ad6c1d623f8d9aef7cb968aecb110643de71955afdcfe7b33c1ff45b6"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_base_capture_proposal.py",
+      "bytes": 5247,
+      "sha256": "84968a1ec4cf339cde7050beb55fd3ead340bff09743088fb853da16103a8e48"
     },
     {
       "path": "tests/provenance/test_optp_stage2_capture_enablement.py",

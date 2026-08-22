@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "prior_realization": {
+    "drv": "vbnyvfq6wrkiv18913jyccvlgyp5vakp-ghc-jvm-native-oracle-9.14.drv",
+    "incomplete_out": "0c76rq9sh3xm9qbmgwyyby8m4xdrgbwa-ghc-jvm-native-oracle-9.14",
+    "wall_s": 1303.5,
+    "helper_sha256": "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3"
+  },
+  "hp2ps_log_sha256": "c314f4c16f5f3d1332e74eca1b8cd6358d6d454ce0281c4620ea33aca730f54d",
+  "unlit_log_sha256": "4f2389cca794fda297a62b02974d54cf853acad0b419f1a19f3783e632b43f61",
+  "base_log_sha256": "6500007a74f17237d166ea02388ee38eca4f1aa1ba7d5f6dcc561a21b752079f",
+  "proposed_enablement_nix_sha256": "e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958",
+  "capture_env": "off"
+}

@@ -20,8 +20,11 @@
 
 **RESULT:** stage2 **hp2ps-0.1** and **unlit-0.1** both **Completed** (no
 `OptPOutStableError`). Semantic fix **not falsified** for the captured `--make`
-class. Terminal failure: **Cabal-7125** on `host:base-4.22.0.0` (exit 2), after
-hp2ps/unlit configured. No `OptPArgvCapture` lines (capture off).
+class. Terminal failure: **Cabal-7125** on `host:base-4.22.0.0` (exit 2).
+**base** package log (`captured/0c76rq9/stage2-cabal-logs/base-4.22.0.0.log`):
+Configuring → bare **`OptPOutStableError`** (capture off; no shape line).
+hp2ps/unlit logs show full configure/build/install success.
 
 No `--rebuild`. Preserve incomplete out `0c76rq9…` plus `m75zq7di`, `hr4ymp0`,
-`izarymsg`, DX1.
+`izarymsg`, DX1. Next: bounded **base** argv capture proposal (`480000Z`) +
+fresh MAY before re-enabling capture.

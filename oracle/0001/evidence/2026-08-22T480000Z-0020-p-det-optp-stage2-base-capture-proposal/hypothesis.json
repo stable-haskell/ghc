@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "slice": "P-DET-OPTP-STAGE2-BASE-CAPTURE",
+  "statement": "Re-enable bounded optpCaptureBuild for one NEW-drv build on live helper 40d54cf3 to recover OptPArgvCapture for base-4.22.0.0 configure failure only.",
+  "falsifier": "Supervised capture build completes base configure failure without OptPArgvCapture v1 in base package log.",
+  "rejected_basis": [
+    "Generalize is_cabal_make_optp_probe to base/library argv",
+    "Reuse hp2ps/unlit 440000Z capture shapes for base semantic fix",
+    "Host/supervisor env without derivation export"
+  ],
+  "prior_capture_consumed": "440000Z enablement removed at 1e701c0"
+}
