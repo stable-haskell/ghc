@@ -1,0 +1,22 @@
+2026-08-22T17:57:25Z started pid=86691 pgid=86691 wall=14400s no_output=1200s network=offline argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-pdet-optp-cabal-syntax-make-wire
+2026-08-22T17:58:25Z heartbeat wall=60s silent=0s log_bytes=29712 rss=306855936 nproc=1 peak_rss=306855936
+2026-08-22T17:59:26Z heartbeat wall=120s silent=0s log_bytes=53720 rss=306855936 nproc=1 peak_rss=306855936
+2026-08-22T18:00:54Z heartbeat wall=209s silent=0s log_bytes=59354 rss=306855936 nproc=1 peak_rss=306855936
+2026-08-22T18:01:54Z heartbeat wall=269s silent=0s log_bytes=81764 rss=122503168 nproc=1 peak_rss=306855936
+2026-08-22T18:03:14Z heartbeat wall=349s silent=0s log_bytes=83139 rss=122454016 nproc=1 peak_rss=306855936
+2026-08-22T18:11:33Z heartbeat wall=850s silent=0s log_bytes=84420 rss=22003712 nproc=1 peak_rss=306855936
+2026-08-22T18:12:35Z heartbeat wall=911s silent=0s log_bytes=99488 rss=22609920 nproc=1 peak_rss=306855936
+2026-08-22T18:13:35Z heartbeat wall=972s silent=0s log_bytes=124710 rss=22904832 nproc=1 peak_rss=306855936
+2026-08-22T18:15:36Z heartbeat wall=1092s silent=0s log_bytes=132910 rss=19857408 nproc=1 peak_rss=306855936
+2026-08-22T18:16:36Z heartbeat wall=1153s silent=0s log_bytes=157179 rss=20316160 nproc=1 peak_rss=306855936
+2026-08-22T18:17:36Z heartbeat wall=1213s silent=0s log_bytes=168708 rss=20316160 nproc=1 peak_rss=306855936
+2026-08-22T18:18:37Z heartbeat wall=1273s silent=0s log_bytes=175245 rss=20316160 nproc=1 peak_rss=306855936
+2026-08-22T18:19:40Z heartbeat wall=1337s silent=0s log_bytes=177840 rss=20316160 nproc=1 peak_rss=306855936
+2026-08-22T18:20:40Z heartbeat wall=1397s silent=0s log_bytes=191158 rss=20332544 nproc=1 peak_rss=306855936
+2026-08-22T18:21:41Z heartbeat wall=1457s silent=0s log_bytes=194354 rss=20217856 nproc=1 peak_rss=306855936
+2026-08-22T18:23:47Z heartbeat wall=1584s silent=0s log_bytes=196274 rss=19873792 nproc=1 peak_rss=306855936
+2026-08-22T18:24:53Z heartbeat wall=1649s silent=0s log_bytes=204153 rss=19988480 nproc=1 peak_rss=306855936
+2026-08-22T18:25:53Z heartbeat wall=1709s silent=0s log_bytes=214185 rss=20103168 nproc=1 peak_rss=306855936
+2026-08-22T18:26:58Z heartbeat wall=1774s silent=0s log_bytes=219264 rss=20135936 nproc=1 peak_rss=306855936
+2026-08-22T18:28:04Z heartbeat wall=1840s silent=0s log_bytes=223998 rss=20185088 nproc=1 peak_rss=306855936
+2026-08-22T18:28:30Z done exit=1 stop=None wall=1867.5s peak_rss=306855936

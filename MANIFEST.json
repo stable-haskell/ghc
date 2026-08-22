@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1777,
+  "file_count": 1787,
   "files": [
     {
       "path": ".envrc",
@@ -8280,6 +8280,51 @@
       "sha256": "c27043936692b4e1e5f6bb7df5e0fdd7b1d322a1b8d36e0bd91750b5ae32e5ea"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T710000Z-0020-p-det-optp-stage2-cabal-syntax-make-semantic/README.md",
+      "bytes": 616,
+      "sha256": "65b74b766b5a8c1e16e9b070b6f0b7e5a692dfc0d15f2031eba47470cda0d968"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T710000Z-0020-p-det-optp-stage2-cabal-syntax-make-semantic/SHA256SUMS",
+      "bytes": 416,
+      "sha256": "6a8536f3a6e4e2e40d2d3f9656f29b781757ad7d8a8c08307c2bcc634d691d14"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T710000Z-0020-p-det-optp-stage2-cabal-syntax-make-semantic/hypothesis.json",
+      "bytes": 869,
+      "sha256": "77f84d1bc5facd7bdf24fd7a5745684a81b018a982094bfdc7b18b791139fe09"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T710000Z-0020-p-det-optp-stage2-cabal-syntax-make-semantic/proposal.md",
+      "bytes": 4181,
+      "sha256": "da5c929b35c7cade5e1946b256d986fd193c5d9d00f007e37d698d879b1c695f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T710000Z-0020-p-det-optp-stage2-cabal-syntax-make-semantic/proposed_optp_out_stable.py",
+      "bytes": 57633,
+      "sha256": "9fab9f39a144e368af5ef27b2865007abf6a1c709a73fca2139020ae1341823a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T710000Z-0020-p-det-optp-stage2-cabal-syntax-make-semantic/root-cause-trace.md",
+      "bytes": 2638,
+      "sha256": "4f62e82bd5a6695cfaa1477d8f2a230a9be2883b112a613e5dde637ef805611f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T720000Z-0020-p-det-optp-stage2-cabal-syntax-make-review/README.md",
+      "bytes": 559,
+      "sha256": "64cd9cc4d4d4d6472e5b095bb1a204f2450a6a281a86e191409b4da7b5dff4b7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T720000Z-0020-p-det-optp-stage2-cabal-syntax-make-review/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "fbcec33202921f71a97e1f5a46e24173b60983eb80859ec0f7d3978087c22d26"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T720000Z-0020-p-det-optp-stage2-cabal-syntax-make-review/report.json",
+      "bytes": 4609,
+      "sha256": "ad68291961bf0f666e3420074d669e3f311f668c68b694257078aacda999cfc0"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -8843,6 +8888,11 @@
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_forensic.py",
       "bytes": 2792,
       "sha256": "7a6843664f60fd5390f5adb7c0c0e4fb1ce8c26e9cc5f550a730fbad258791ee"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_cabal_syntax_make_semantic.py",
+      "bytes": 16336,
+      "sha256": "361f42f79f53ac0fc3c6cd26861cbbed5b30632cdec4c1cbc8a9582d82d25f2c"
     },
     {
       "path": "tests/provenance/test_optp_stage2_capture_enablement.py",
