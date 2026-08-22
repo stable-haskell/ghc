@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-base-capture-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "6578e44",
+  "final_commit": "6578e44",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "may_wire_scope": "copy oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/proposed_native_ghc.nix (SHA-256 e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958) over nix/native-ghc.nix only; insert proposed_flake_packages.fragment for .#native-ghc-capture only. Do not edit nix/optp_out_stable.py (live 40d54cf3).",
+    "must_not": [
+      "generalize is_cabal_make_optp_probe or apply hp2ps/unlit --make shape to base semantic fix",
+      "wire base semantic fix without post-capture proposal and separate MAY",
+      "leave capture enablement or .#native-ghc-capture for AC6/routine builds",
+      "rely on host/supervisor env without derivation export",
+      "--rebuild vbnyvfq6 / 0c76rq9 / hr4ymp0 / m75zq7di",
+      "start E6 / E7",
+      "complete Goal 0020 / fill AC6 / write oracle/expected/0001",
+      "push"
+    ],
+    "first_capture_build_permitted_after_wire": true,
+    "capture_build_command": "nix build .#native-ghc-capture --offline",
+    "capture_target": "OptPArgvCapture v1 in base-4.22.0.0 package log",
+    "enablement_must_be_removed_before_base_semantic": true,
+    "prior_hp2ps_capture_authority_consumed": true,
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false
+  },
+  "summary": "VERDICT: MAY re-enable bounded capture enablement for one NEW-drv base argv extraction — same 420000Z nix+flake diff as 430000Z (e9e2ad48), on live helper 40d54cf3 after MAKE partial success. 470000Z preserved logs: hp2ps/unlit complete; base bare OptPOutStableError (capture off). Proposal explicitly forbids MAKE probe generalization; requires fresh authority because 440000Z enablement was consumed and removed. tests/provenance/test_optp_stage2_base_capture_proposal.py 8/8 OK. After wire: one supervised .#native-ghc-capture --offline NEW drv (not --rebuild vbnyvfq6); extract base OptPArgvCapture; remove enablement before base semantic MAY. Falsifier: base configure failure without OptPArgvCapture in log.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation: read-only review at 6578e44; writes limited to 490000Z review dir; no nix/flake edit or nix-build.",
+      "evidence": ["task.json"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK1: 0c76rq9 preserved logs — hp2ps/unlit configure→install without OptPOutStableError; base Configuring→OptPOutStableError bare (no OptPArgvCapture). SHA-256 pinned in measurements.json and tests.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/captured/0c76rq9/stage2-cabal-logs/",
+        "tests/provenance/test_optp_stage2_base_capture_proposal.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2: Live native-ghc.nix 33b3e1f4 lacks optpCaptureBuild/GHC_JVM_OPTP_CAPTURE; flake lacks native-ghc-capture. Live helper 40d54cf3 includes is_cabal_make_optp_probe (MAKE fix wired).",
+      "evidence": ["nix/native-ghc.nix", "flake.nix", "nix/optp_out_stable.py"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK3: 480000Z proposal reuses 420000Z enablement artifact (e9e2ad48) unchanged; MAP scoped to base OptPArgvCapture extraction; MUST NOT lists MAKE generalization and --rebuild failed drvs.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T480000Z-0020-p-det-optp-stage2-base-capture-proposal/proposal.md",
+        "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/proposed_native_ghc.nix"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK4: Prior 430000Z MAY authorized hp2ps/unlit capture; enablement removed at 1e701c0. hypothesis.json records prior_capture_consumed. Fresh MAY required before re-enable — satisfied by this review.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T430000Z-0020-p-det-optp-stage2-capture-enablement-review/report.json",
+        "git log --grep=remove temporary enablement"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK5: tests/provenance/test_optp_stage2_base_capture_proposal.py — 8/8 unittest OK.",
+      "evidence": ["tests/provenance/test_optp_stage2_base_capture_proposal.py"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK6 INFERENCE (not MAY-blocking): capture build may again reach hp2ps/unlit before base; proposal targets base log extraction only and does not authorize semantic broadening from any non-base capture lines.",
+      "evidence": ["480000Z proposal.md MAP step 4"]
+    }
+  ],
+  "commands_run": [
+    {
+      "cmd": "python3 -m unittest tests.provenance.test_optp_stage2_base_capture_proposal -v",
+      "exit_code": 0,
+      "id": "tests.provenance.test_optp_stage2_base_capture_proposal",
+      "note": "8/8 OK"
+    }
+  ]
+}

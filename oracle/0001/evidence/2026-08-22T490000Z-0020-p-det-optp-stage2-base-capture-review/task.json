@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-base-capture-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "6578e44",
+  "final_commit": "6578e44",
+  "branch": "agent/cursor/0020-p-det-optp-stage2-base-capture-review",
+  "worktree": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0020-p-det-optp-stage2-base-capture-review",
+  "objective": "Fresh isolated read-only MAY vs MUST NOT review of P-DET-OPTP-STAGE2-BASE capture enablement proposal (480000Z): re-use 420000Z proposed_native_ghc.nix e9e2ad48 + flake fragment for one base OptPArgvCapture build on live helper 40d54cf3. Prior 430000Z capture authority consumed and removed.",
+  "required_reading": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "oracle/0001/evidence/2026-08-22T480000Z-0020-p-det-optp-stage2-base-capture-proposal/",
+    "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/captured/0c76rq9/",
+    "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/",
+    "oracle/0001/evidence/2026-08-22T430000Z-0020-p-det-optp-stage2-capture-enablement-review/report.json",
+    "tests/provenance/test_optp_stage2_base_capture_proposal.py",
+    "nix/native-ghc.nix",
+    "nix/optp_out_stable.py"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-22T490000Z-0020-p-det-optp-stage2-base-capture-review/"
+  ],
+  "deny_paths": [
+    "nix/",
+    "flake.nix",
+    "goals/",
+    "oracle/expected/",
+    "state/goal-state.json"
+  ],
+  "non_goals": [
+    "Do not wire capture enablement or run nix build.",
+    "Do not edit nix/optp_out_stable.py or generalize is_cabal_make_optp_probe.",
+    "Do not --rebuild vbnyvfq6/0c76rq9/hr4ymp0/m75zq7di.",
+    "Do not start E6/E7, complete Goal 0020, fill AC6, or edit oracle/expected/0001.",
+    "Do not push or spawn children."
+  ],
+  "acceptance_criteria": [
+    "report.json with verdict.may_wire, may_wire_scope, must_not[], capture_build_command, enablement_must_be_removed_before_base_semantic",
+    "observations labeled fact|inference|result",
+    "children_active false"
+  ],
+  "expected_commits": 0,
+  "network_policy": "disabled",
+  "report_path": "oracle/0001/evidence/2026-08-22T490000Z-0020-p-det-optp-stage2-base-capture-review/report.json"
+}
