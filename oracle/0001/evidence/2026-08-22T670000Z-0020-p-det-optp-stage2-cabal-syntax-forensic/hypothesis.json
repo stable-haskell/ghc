@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "statement": "660000Z Cabal-syntax host --make argv with 140 module leftovers and -XNoImplicitPrelude can be fully reconstructed from bql5hykw artifacts without v2 capture.",
+  "falsifier": "Any of: rsp contents unrecoverable; exact exception message unknown; expanded argv tail unverified; offline replay leftover count != 140 with verified paths.",
+  "outcome": "falsified",
+  "next_step": "680000Z v2 capture proposal"
+}

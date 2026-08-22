@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "parent_forensic": "670000Z",
+  "live_helper_sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14",
+  "proposed_helper_sha256": "50fc152fa1133a71c562d2f41f78613325fac9aaa82cbc552358c8012e44039c",
+  "wired": false
+}

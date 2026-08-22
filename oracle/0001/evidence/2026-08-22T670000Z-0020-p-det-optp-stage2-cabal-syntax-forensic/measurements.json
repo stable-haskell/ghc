@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "parent_wire": "0885b38f72167c3921ad64af2c135b2eb8b38bd0",
+  "incomplete_out": "bql5hykw1cr93clpsc7gxjv5a6q8ksa1-ghc-jvm-native-oracle-9.14",
+  "live_helper_sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14",
+  "module_list_sha256": "782b415258989b6f2671310ef089ba074c66b70de3e16cd7a3f4b282e0c1e348",
+  "module_count": 140,
+  "capture_leftover_count": 140,
+  "capture_rsp": 1,
+  "capture_err_code": "other",
+  "reconstruction_complete": false,
+  "offline_replay_with_xnip_err_msg": "source dir is not writable",
+  "offline_replay_without_xnip_err_code": "missing-source",
+  "package_log_sha256": "e25e366099f32094c5c4dfa027989d6a839b70cd6ab530012af0d408a92da44d",
+  "replay_results_sha256": "8a92bde4f52c1852fe98315e99caef356a7929fdec32450b76f05998b8716b7a"
+}

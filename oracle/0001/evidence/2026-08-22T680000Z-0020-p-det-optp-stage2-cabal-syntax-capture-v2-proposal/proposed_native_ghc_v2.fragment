@@ -1,0 +1,2 @@
+      export GHC_JVM_OPTP_CAPTURE=1
+      export GHC_JVM_OPTP_CAPTURE_V2=1

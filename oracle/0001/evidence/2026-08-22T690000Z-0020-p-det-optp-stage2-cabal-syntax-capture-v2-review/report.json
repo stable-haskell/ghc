@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-cabal-syntax-capture-v2-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "0885b38f72167c3921ad64af2c135b2eb8b38bd0",
+  "final_commit": "0885b38f72167c3921ad64af2c135b2eb8b38bd0",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "may_wire_scope": "copy oracle/0001/evidence/2026-08-22T680000Z-0020-p-det-optp-stage2-cabal-syntax-capture-v2-proposal/proposed_optp_out_stable.py (SHA-256 50fc152fa1133a71c562d2f41f78613325fac9aaa82cbc552358c8012e44039c) over nix/optp_out_stable.py only; insert proposed_native_ghc_v2.fragment into existing 640000Z-class capture enablement block (adds GHC_JVM_OPTP_CAPTURE_V2=1 beside GHC_JVM_OPTP_CAPTURE=1) per 640000Z flake_enablement_removal.md. Do not propose Cabal-syntax semantic rule in same slice.",
+    "must_not": [
+      "wire before operator authorizes this 690000Z MAY slice",
+      "Cabal-syntax semantic probe/edit without verified v2 capture extraction",
+      "leave GHC_JVM_OPTP_CAPTURE_V2=1 or v2 helper live for AC6/routine .#native-ghc",
+      "treat 670000Z offline read-only replay as in-build exception proof",
+      "infer full argv from v1 660000Z truncated capture",
+      "--rebuild bql5hykw / m9cw7y7s / idk3w4z / m2rny7q1 / pgcg3a3n / fn83yaj / 0c76rq9",
+      "start E6 / E7",
+      "complete Goal 0020 / fill AC6 / write oracle/expected/0001",
+      "push"
+    ],
+    "first_capture_build_permitted_after_wire": true,
+    "capture_build_command": "nix build .#native-ghc-capture -L --max-jobs 1 --cores 4 --offline",
+    "capture_target": "OptPCaptureExc v1 + OptPArgvCapture v2 + OptPRspCapture v1 at Cabal-syntax host failure when v2 env on",
+    "enablement_must_be_removed_before_cabal_syntax_semantic": true,
+    "supervision_required": "supervised NEW-drv with wall/no-output/resource limits and full tee logs (660000Z class)",
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false
+  },
+  "summary": "VERDICT: MAY wire bounded v2 capture for one supervised NEW-drv Cabal-syntax argv/exception/rsp extraction — after 670000Z forensic found reconstruction incomplete (v1 truncated; rsp lost; in-build exc unknown). Proposed helper 50fc152f adds OptPCaptureExc, OptPArgvCapture v2 (4096B/256 tok), OptPRspCapture gated on GHC_JVM_OPTP_CAPTURE_V2=1; v1 unchanged when v2 off. Nix fragment adds v2 env only inside optpCaptureBuild. tests fail-first on live. After wire: one supervised .#native-ghc-capture NEW drv; extract v2 lines from host Cabal-syntax package log; remove enablement + revert helper before semantic MAY. Falsifier: zero v2 lines at failure.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "670000Z: 140 modules verified; v1 capture leftover=140; rsp=1; err=other; reconstruction_complete=false.",
+      "evidence": ["670000Z/forensic-report.md", "670000Z/measurements.json"]
+    },
+    {
+      "kind": "fact",
+      "text": "Offline replay: -XNoImplicitPrelude → library make probe true + err=other on read-only store (source dir is not writable); without XNoImplicitPrelude → missing-source.",
+      "evidence": ["670000Z/replay/offline_transform_results.json"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2: Live helper de900dd4 lacks v2 capture; proposed 50fc152f diff is capture-only (~70 lines).",
+      "evidence": ["680000Z/proposed_optp_out_stable.py", "nix/optp_out_stable.py"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK3: v2 gated on both GHC_JVM_OPTP_CAPTURE and GHC_JVM_OPTP_CAPTURE_V2; does not enable v2 for routine builds.",
+      "evidence": ["680000Z/proposed_optp_out_stable.py capture_v2_enabled"]
+    },
+    {
+      "kind": "unknown",
+      "text": "In-build OptPOutStableError message for bql5hykw remains unknown until v2 capture wire.",
+      "evidence": ["660000Z/captured/cabal-syntax-optp-argv-capture.txt"]
+    },
+    {
+      "kind": "inference",
+      "text": "670000Z read-only replay err=other is forensic artifact; must not be wired as semantic fix without v2 exc text.",
+      "evidence": ["670000Z/forensic-report.md"]
+    }
+  ]
+}

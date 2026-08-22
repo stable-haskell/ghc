@@ -1606,6 +1606,19 @@ d086c8049101febc366aa800766b5b2d941780b34d5d389dedc78d2620bdc8b1  oracle/0001/ev
 73a8718c3289c52ccf1259506e39a6ee923cec774eacf846b539cc155c9d93a1  oracle/0001/evidence/2026-08-22T650000Z-0020-p-det-optp-stage2-cabal-syntax-capture-review/README.md
 81f16c6facede36a57ec73f58fe4c64216aff0b771c2b8e791b2675555fa0d97  oracle/0001/evidence/2026-08-22T650000Z-0020-p-det-optp-stage2-cabal-syntax-capture-review/report.json
 2fa78f5330bc11c5a683ab4c938a40092dd3ef1ec7add2416ace4389a377a071  oracle/0001/evidence/2026-08-22T650000Z-0020-p-det-optp-stage2-cabal-syntax-capture-review/task.json
+0048077b12d22049b1db5ae83271411abdd1a68a57a88c26127c716b6c0e8149  oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/AUTHORIZED
+cee54832bb7325e0bd2b8f21423586448e5a695fb09009d8f36795c92fc865f6  oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/README.md
+15e484bf51543927cc905e3accda0d7281d373c5cf30980970eebce2e75a26e2  oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/SHA256SUMS
+e25e366099f32094c5c4dfa027989d6a839b70cd6ab530012af0d408a92da44d  oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/captured/bql5hykw/stage2-logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
+39a2fa7c560e8602187de6d92c4cdda403d3b29cf9eba4a67df0e7bd007bb0f2  oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/captured/bql5hykw/stage2-logs/host/aarch64-apple-darwin/base-4.22.0.0
+aead648743988e9c59f7d3934b407957db1fe895268a76c9674855aafbd76ca4  oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/captured/cabal-syntax-optp-argv-capture.txt
+1ee2ce633993b765fb26352aa895f0ac0e29ed0292e549717281f02b6a15ab22  oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/diagnosis.md
+6bef45eb87a8b815ef6b7075446ff5bbd8dd104a82100ebe886f479231eac2af  oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/measurements.json
+6b05bc5da697f642d915a088f0591e7430d88ad7c604991d7d56fe799eb92cef  oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/nix-build.log
+33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae  oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/prev_native_ghc.nix
+e2703aa7f241a9399c457cbf8581c41b131c758a798c05b722edd9a99b7725ff  oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/supervise_nix_build.py
+daf263540471b431a09c8d16ff801e29d5c8cf42c3371b9363b7f1c0ee3e303f  oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/wired_native_ghc.nix
+390fb4b026acff140907c1ec784a64fcc0b5397ad6b1fc2220ff3a38aeb24552  oracle/0001/evidence/2026-08-22T660000Z-0020-p-det-optp-stage2-cabal-syntax-capture-wire/wrapper.log
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
@@ -1715,6 +1728,7 @@ f2df3eabad22df726ee037ab953b4aa145b43250f38e461c71886511e402d0d0  tests/provenan
 be721ff2a03b45046871061b50cc0ba2c0718c47bd730c962b3e11288dbc4514  tests/provenance/test_optp_stage2_base_install_capture_proposal.py
 b94ae9e28f9b8cf3df38fb49dd7e29c34286a23e4e7310f05a34ab85f162f0ce  tests/provenance/test_optp_stage2_base_semantic.py
 9887e33483167c9c74e2bc6300b693c24be7ed69a28b5f3c2a191ba72aeed49a  tests/provenance/test_optp_stage2_cabal_syntax_capture_proposal.py
+8e08570293c5b59564500dd79237437dcde68be266c5757d27c6ee3d13091f7b  tests/provenance/test_optp_stage2_cabal_syntax_capture_wire.py
 9f3929dc2d5640d4ee277f28d76e553640fe6c21fe7d0ed1066db28114ac47de  tests/provenance/test_optp_stage2_capture_enablement.py
 7243105d673382ffb425208b20ed3d23a7215d1986baa80527e1091031fd55df  tests/provenance/test_optp_stage2_configure.py
 a300e5f30469cbb8e236ce8bdabf05e2bbed3728264916dfe3bbc32070e96dfb  tests/provenance/test_optp_stage2_diag.py
