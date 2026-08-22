@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1646,
+  "file_count": 1649,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12136,
-      "sha256": "abe3b3f69826e10a792a319809ea4975849f23f2d6cbaef065a2df40bf4848dd"
+      "bytes": 12211,
+      "sha256": "94053c5372a7143d0a69afb51423821bfd8839f8512c6f2a81702aefc662d4fb"
     },
     {
       "path": "goals/INDEX.md",
@@ -7663,6 +7663,21 @@
       "path": "oracle/0001/evidence/2026-08-22T480000Z-0020-p-det-optp-stage2-base-capture-proposal/root-cause-trace.md",
       "bytes": 1900,
       "sha256": "8a897ef6db3cfcdb18a6ebba61759b01814bd0543cc90387e2edffbd3c24c849"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T490000Z-0020-p-det-optp-stage2-base-capture-review/README.md",
+      "bytes": 206,
+      "sha256": "fcd0fe3ec2a466140561aa34e4196d49dfdc952f5f4fb24691a7ff7e970801e8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T490000Z-0020-p-det-optp-stage2-base-capture-review/report.json",
+      "bytes": 5059,
+      "sha256": "9efe5e9dbb2cf37d1361fa19502c6d31dfaacc7539d33b8115b3a4ba6bab6ac9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T490000Z-0020-p-det-optp-stage2-base-capture-review/task.json",
+      "bytes": 2313,
+      "sha256": "bf90402bec620a120b6ba5f626ef5226b28845279d36b449745a82540ea63ef0"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
