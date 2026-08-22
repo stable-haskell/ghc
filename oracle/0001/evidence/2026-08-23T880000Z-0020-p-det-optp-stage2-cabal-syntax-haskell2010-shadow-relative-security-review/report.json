@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-security-review",
+  "goal_id": "0020",
+  "role": "adversarial-security-reviewer",
+  "base_commit": "8bb2671c60a50bc73da18a36d6c711feaa80ae0d",
+  "final_commit": "8bb2671c60a50bc73da18a36d6c711feaa80ae0d",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "security_sensitive": true,
+    "may_wire_scope": "semantic helper only: copy oracle/0001/evidence/2026-08-23T870000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-semantic/proposed_optp_out_stable.py (SHA-256 47d1474043b33617e7b4ea03dd82594799db632d7950790fcad89b7a5c2b0aa5) over nix/optp_out_stable.py. One supervised NEW-drv .#native-ghc --offline (no capture env). Falsifier: host Cabal-syntax compiles modules without OptPOutStableError; rewritten -optP resolves under approved shadow subtree within writable roots.",
+    "must_not": [
+      "wire before operator authorizes this 880000Z MAY semantic slice",
+      "enable GHC_JVM_OPTP_CAPTURE or probe-trace env on semantic wire",
+      "mutate live helper/build recipe in the same slice as wire",
+      "weaken approved_shadow_relative_optp five-gate confinement",
+      "permit arbitrary .. traversal outside approved shadow subtree",
+      "--rebuild q1ggqd1 / 346c8c7 / 12kacb1j / d3402mv6 / d4x8nwk / other incomplete outs",
+      "start E6 / E7",
+      "complete Goal 0020 / fill AC6 / write oracle/expected/0001",
+      "push"
+    ],
+    "first_realization_permitted_after_wire": true,
+    "realization_command": "nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline",
+    "supervision_required": "760000Z class wall/no-output/resource limits; inspect host Cabal-syntax package log for module compile lines and rewritten -optP under shadow",
+    "capture_wire_may_proceed": false,
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false
+  },
+  "summary": "VERDICT: MAY wire H2010 shadow-relative semantic (870000Z) only. 860000Z FACT: h2010_probe=1, writable shadow selected, exact failure shadow relative path escapes cwd on sibling stage2/src vs stage2/build topology. Proposal adds approved_shadow_relative_optp five-gate rule permitting .. only when dest is under approved shadow subtree, within writable roots, store-hash-free rel string, and realpath(join(cwd,rel))==dest. No medium+ security blockers on confinement proof. MUST NOT wire here.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "CHECK1 860000Z: h2010_probe=1 branch=h2010_library_make shadow=writable topo_h=8be8800b85359909; post-match OptPCaptureExc shadow relative path escapes cwd.",
+      "evidence": ["860000Z/diagnosis.md", "860000Z/measurements.json"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2 BASE: rewrite_optp_argv rejects any rel.startswith('..') unconditionally; sibling cwd/shadow topology always fails after successful shadow selection.",
+      "evidence": ["860000Z/wired_optp_out_stable.py", "870000Z/proposed_optp_out_stable.py"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK3 CONFINEMENT: five-gate approved_shadow_relative_optp (shadow subtree, writable roots, relative string, no store-hash components, realpath join bind) confines .. to materialized dest under source_dirs/.p-det-optp-out-stable/.",
+      "evidence": ["870000Z/proposed_optp_out_stable.py", "test_arbitrary_traversal_rejected", "test_escape_outside_roots_rejected"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK4 CANONICALIZATION: realpath(dest) and realpath(cwd) before relpath; realpath(join(cwd,rel))==dest_norm at approval time.",
+      "evidence": ["approved_shadow_relative_optp"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK5 SYMLINK INPUT: verify_regular_file_under_out rejects symlink -optP at collect; atomic_copy rejects symlink shadow dest.",
+      "evidence": ["test_symlink_optp_input_rejected_at_collect"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK6 PRESERVATION: child-build no-.. unchanged; query passthrough and NIP probe separation unchanged; live helper unpinned.",
+      "evidence": ["test_child_build_no_dotdot_still_works", "test_query_passthrough_unchanged", "test_nip_probe_still_separate"]
+    },
+    {
+      "kind": "unknown",
+      "text": "CHECK7: ghc_argv_after_transform with rsp=1 on read-only sibling cwd not fully exercised; likely fail-closed on mkdir; wire should confirm.",
+      "evidence": ["860000Z capture rsp=1"]
+    }
+  ],
+  "findings": {
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 0,
+    "coverage_gaps": [
+      "realpath(join(str(src),rel))==dest_norm explicit regression",
+      "symlink on intermediate .. segment at approval time",
+      "ghc_argv_after_transform + rsp on read-only sibling cwd full wrapper path"
+    ]
+  }
+}

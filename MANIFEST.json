@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1899,
+  "file_count": 1918,
   "files": [
     {
       "path": ".envrc",
@@ -8845,6 +8845,96 @@
       "sha256": "5a91388e9200a1fa4640b6a2020ef64a817128450a86405d1ca7833b99e3ffe9"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/AUTHORIZED",
+      "bytes": 61,
+      "sha256": "85a9baa2dd72eaea64d196f17df68baa8e4ea7b3758c5bc6bbf20b6262ddb79f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/README.md",
+      "bytes": 1015,
+      "sha256": "acd6a0beb452ba63415eb1e22f3d66a8f7dcb0758bcd428f6094cf0449ec9ed3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/SHA256SUMS",
+      "bytes": 1657,
+      "sha256": "95e855c786e6031159bd036e78ef69da64ad033676662c6c15447ad6b5df40d6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/captured/cabal-syntax-optp-h2010-probe-trace-capture.txt",
+      "bytes": 4580,
+      "sha256": "b0a9ceb5fbb3ed138530094d1459eab16ba15dbb41c73422682c8ebf3cbcc0b9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/captured/q1ggqd1l8xz3pq7bwx16k08xzydbrg8j/stage2-logs/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0",
+      "bytes": 7989,
+      "sha256": "080357e13db35edcec6ad7adbac624ae0600b40a19aa54c6a6c6692bc45d9a2e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/captured/q1ggqd1l8xz3pq7bwx16k08xzydbrg8j/stage2-logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0",
+      "bytes": 4726,
+      "sha256": "991f96db84f61ff34733963fd561bf9411315657f5907f394b3486c8ce2c6894"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/diagnosis.md",
+      "bytes": 2491,
+      "sha256": "2b25ce732e656155faa695b7db2166972b9563424c06da96119b73d2d0454a96"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/measurements.json",
+      "bytes": 2335,
+      "sha256": "72242c446cf362f201beb6b50816ae07d4bbe4f1788834a5fb07236454f934bc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/nix-build.log",
+      "bytes": 231828,
+      "sha256": "0156feb6fe8a50e45952ddb01eebd44c6fa48d0b40961cecac0501de72e66435"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/prev_flake.nix",
+      "bytes": 3312,
+      "sha256": "da4f6fc3a797ef47bb9794912830adf201d9d2dbbca3ebc6b1193ddb74d077b2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/prev_native_ghc.nix",
+      "bytes": 5854,
+      "sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/prev_optp_out_stable.py",
+      "bytes": 54674,
+      "sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/supervise.stdout",
+      "bytes": 231886,
+      "sha256": "7dc81834c10734e143560b8d3bc9a8de28eadfe0ae2437997bb6fd6ebf8ccc10"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/supervise_nix_build.py",
+      "bytes": 4641,
+      "sha256": "0ab5d006bc05bb9cee0c31c36a656de32438c26d99851afaaf2790cb22cbee9c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/wired_flake.nix",
+      "bytes": 3626,
+      "sha256": "f4913c0ca4253a853b47184ef32f6e76b71902fc510c54bafc7c14f574441538"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/wired_native_ghc.nix",
+      "bytes": 6462,
+      "sha256": "c9c26ea7393a23d35ef2792fda09fdd6d931d5d1424517cefe81a36639a41576"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/wired_optp_out_stable.py",
+      "bytes": 79645,
+      "sha256": "5a7469c96fcd777d31da3b5767a442bc615c7c14f844670866303343fb2cea88"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T860000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-wire/wrapper.log",
+      "bytes": 2310,
+      "sha256": "dd2126aa43816e70d0683d48416cc929d3ee0c82952ee7e91308538f8aa9c85a"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -9418,6 +9508,11 @@
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_haskell2010_probe_trace_proposal.py",
       "bytes": 17751,
       "sha256": "dc297fe39fc0e081138786dfca19cf0562b27216805cd8dcd3525c80ff873d19"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_cabal_syntax_haskell2010_probe_trace_wire.py",
+      "bytes": 5924,
+      "sha256": "ab42e1dd6c71a9b341310b9ea6492be66e7a1acd49ceca029a3a41e361dba4dc"
     },
     {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_haskell2010_semantic.py",

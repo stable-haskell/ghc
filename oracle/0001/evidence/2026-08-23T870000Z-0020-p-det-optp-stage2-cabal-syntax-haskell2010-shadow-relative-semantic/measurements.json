@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "proposal_parent_commit": "8bb2671c60a50bc73da18a36d6c711feaa80ae0d",
+  "capture_evidence": "860000Z",
+  "proposed_helper_sha256": "47d1474043b33617e7b4ea03dd82594799db632d7950790fcad89b7a5c2b0aa5",
+  "capture_parent_helper_sha256": "5a7469c96fcd777d31da3b5767a442bc615c7c14f844670866303343fb2cea88",
+  "live_helper_sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14",
+  "860000Z_failure": "shadow relative path escapes cwd",
+  "860000Z_shadow_topo_h": "8be8800b85359909",
+  "860000Z_h2010_probe": 1,
+  "860000Z_predicate_mismatch": false,
+  "860000Z_post_match_failure": true,
+  "wired": false
+}

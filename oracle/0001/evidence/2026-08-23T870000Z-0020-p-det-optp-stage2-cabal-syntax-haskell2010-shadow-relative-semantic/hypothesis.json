@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "statement": "When is_cabal_library_make_haskell2010_optp_probe matches the 860000Z-verified 215-token rsp class, library_make_shadow_root selects writable -outputdir/-odir under $out while process cwd is read-only under stage2/src/, materialize_one copies cabal_macros.h into shadow_root/.p-det-optp-out-stable/, and approved_shadow_relative_optp emits a store-hash-independent cwd-relative -optP token (possibly containing ..) whose realpath resolves to the materialized dest under approved roots.",
+  "falsifier": "Supervised first realization after semantic wire: host Cabal-syntax-3.17.0.0 still logs OptPOutStableError, or configure proceeds but zero modules compile, or rewritten -optP realpath escapes approved shadow subtree / writable roots.",
+  "root_cause_check": "860000Z OptPH2010ProbeTrace h2010_probe=1 branch=h2010_library_make shadow=writable topo_h=8be8800b85359909; OptPCaptureExc msg=shadow relative path escapes cwd — post-match rewrite rejects relpath(cwd,dest) with .. when cwd (stage2/src/.../Distribution) and shadow_root (stage2/build/.../build) are sibling subtrees under $out",
+  "capture_exc": "OptPCaptureExc v1 err=other msg=shadow relative path escapes cwd"
+}
