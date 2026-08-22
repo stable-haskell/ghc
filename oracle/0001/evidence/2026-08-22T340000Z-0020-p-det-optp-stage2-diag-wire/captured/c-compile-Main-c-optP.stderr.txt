@@ -1,0 +1,10 @@
+Main.c:1:10: error:
+     fatal error: 'Main.h' file not found
+        1 | #include "Main.h"
+          |          ^~~~~~~~
+  |
+1 | #include "Main.h"
+  |          ^
+
+1 error generated.
+`clang' failed in phase `C Compiler'. (Exit code: 1)

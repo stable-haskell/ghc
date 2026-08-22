@@ -1,0 +1,2 @@
+OptPOutStableError
+OptPArgvShape v1 modes=--info leftover=0 rsp=0 n=3 err=no-primary-source : -optP-include -optP<macros> --info

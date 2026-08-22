@@ -1,0 +1,10 @@
+unlit.c:43:10: error:
+     fatal error: 'fs.h' file not found
+       43 | #include "fs.h"
+          |          ^~~~~~
+   |
+43 | #include "fs.h"
+   |          ^
+
+1 error generated.
+`clang' failed in phase `C Compiler'. (Exit code: 1)

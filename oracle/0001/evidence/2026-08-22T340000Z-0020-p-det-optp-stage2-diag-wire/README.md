@@ -22,3 +22,11 @@ using the live helper with `--real-ghc` / `--out` (do not mutate OUT).
 After trusted `err=` capture, set `ARGV_SHAPE_ON_ERROR=False` in a
 dedicated commit **before** any AC6 run. Any semantic fix requires a
 separate MAY.
+
+## Wrap probes (post-wire)
+
+See `diagnosis.md` and `captured/`. Live helper + REAL stage1 host GHC
+under incomplete out `izarymsg` (OUT not mutated). FACT recovered
+`err=no-primary-source` for no-source `-optP-include -optP$OUT/.../cabal_macros.h`
+(hp2ps and unlit macros). Also `err=other` for missing `$OUT/cabal_macros.h`.
+Query passthrough OK. No `nix build .#native-ghc`. No `--rebuild`.

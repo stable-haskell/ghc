@@ -1,0 +1,25 @@
+FACT helper=/Users/angerman/Projects/zw3rk/jvm-ghc/nix/optp_out_stable.py
+FACT real_ghc=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc
+FACT out=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14
+FACT ARGV_SHAPE_ON_ERROR=True (live)
+FACT recovered_err_codes=['no-primary-source', 'other']
+FACT recovered_any=True
+FACT no_native_ghc_build=true
+FACT no_rebuild=true
+FACT out_not_mutated=true
+FACT probe optP-hp2ps-macros-no-source: rc=2 banner=True shape=True err=['no-primary-source']
+FACT shape optP-hp2ps-macros-no-source: OptPArgvShape v1 modes=none leftover=0 rsp=0 n=2 err=no-primary-source : -optP-include -optP<macros>
+FACT probe optP-unlit-macros-no-source: rc=2 banner=True shape=True err=['no-primary-source']
+FACT shape optP-unlit-macros-no-source: OptPArgvShape v1 modes=none leftover=0 rsp=0 n=2 err=no-primary-source : -optP-include -optP<macros>
+FACT probe optP-out-root-macros-no-source: rc=2 banner=True shape=True err=['other']
+FACT shape optP-out-root-macros-no-source: OptPArgvShape v1 modes=none leftover=0 rsp=0 n=2 err=other : -optP-include -optP<macros>
+FACT probe c-compile-optP-hp2ps-macros: rc=0 banner=False shape=False err=[]
+FACT probe c-compile-unlit-c-optP: rc=1 banner=False shape=False err=[]
+FACT probe c-compile-Main-c-optP: rc=1 banner=False shape=False err=[]
+FACT probe numeric-version: rc=0 banner=False shape=False err=[]
+FACT probe print-libdir: rc=0 banner=False shape=False err=[]
+FACT probe abi-hash: rc=0 banner=False shape=False err=[]
+FACT probe mixed-numeric-optP: rc=0 banner=False shape=False err=[]
+FACT probe mixed-abi-hash-optP: rc=0 banner=False shape=False err=[]
+FACT probe mixed-info-optP: rc=2 banner=True shape=True err=['no-primary-source']
+FACT shape mixed-info-optP: OptPArgvShape v1 modes=--info leftover=0 rsp=0 n=3 err=no-primary-source : -optP-include -optP<macros> --info
