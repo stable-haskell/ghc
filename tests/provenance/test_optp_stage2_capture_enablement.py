@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-STAGE2-CAPTURE-ENABLEMENT: temporary sandbox env injection.
 
-Base capture wire (500000Z): live has optpCaptureBuild via native-ghc-capture.
-After capture build, enablement removed again. Helper 40d54cf3 remains env-gated.
+Base capture wire (500000Z): enablement removed after capture record. Helper
+40d54cf3 remains env-gated only when optpCaptureBuild is wired.
 """
 from __future__ import annotations
 
@@ -48,18 +48,18 @@ def native_ghc_call_block(flake: str) -> str:
 
 
 class CaptureEnablementLiveTests(unittest.TestCase):
-    def test_live_wired_for_base_capture(self) -> None:
-        self.assertEqual(_sha256(LIVE_NIX), WIRED_NIX_SHA)
+    def test_live_no_capture_enablement_after_base_capture(self) -> None:
+        self.assertEqual(_sha256(LIVE_NIX), PREV_NIX_SHA)
         text = LIVE_NIX.read_text(encoding="utf-8")
-        self.assertIn("optpCaptureBuild ? false", text)
-        self.assertIn("GHC_JVM_OPTP_CAPTURE=1", text)
+        self.assertNotIn("optpCaptureBuild", text)
+        self.assertNotIn("GHC_JVM_OPTP_CAPTURE", text)
 
-    def test_live_flake_has_native_ghc_capture(self) -> None:
+    def test_live_flake_has_no_native_ghc_capture(self) -> None:
         flake = FLAKE.read_text(encoding="utf-8")
-        self.assertIn("native-ghc-capture", flake)
+        self.assertNotIn("native-ghc-capture", flake)
         block = native_ghc_call_block(flake)
         self.assertNotIn("optpCaptureBuild", block)
-        self.assertIn("optpCaptureBuild = true", flake)
+        self.assertNotIn("optpCaptureBuild = true", flake)
 
 
 class CaptureEnablementEvidenceTests(unittest.TestCase):

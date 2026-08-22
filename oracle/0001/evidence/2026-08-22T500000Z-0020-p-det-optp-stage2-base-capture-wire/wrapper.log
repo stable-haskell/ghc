@@ -5,3 +5,4 @@
 2026-08-22T09:06:23Z heartbeat wall=253s silent=0s log_bytes=59302 rss=76873728 nproc=1 peak_rss=76873728
 2026-08-22T09:07:23Z heartbeat wall=313s silent=0s log_bytes=82309 rss=76873728 nproc=1 peak_rss=76873728
 2026-08-22T09:08:31Z heartbeat wall=380s silent=0s log_bytes=83086 rss=76873728 nproc=1 peak_rss=76873728
+supervise: exit=1 stop=None wall=1324.5s log_bytes=198937

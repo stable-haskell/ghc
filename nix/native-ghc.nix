@@ -27,9 +27,6 @@
 # host or build hc-pkg. Build GHC 9.8.4 is untouched.
 # P-DET-THREADS E5: THREADS=1 and enableParallelBuilding = false.
 # Upstream package-wide -j remains. Do not add E6-E7.
-# P-DET-OPTP-CAPTURE-ENABLEMENT: optpCaptureBuild=true exports
-# GHC_JVM_OPTP_CAPTURE=1 inside the sandbox only (helper 9446361e).
-# Temporary for one NEW-drv capture build; remove before semantic/AC6.
 {
   lib,
   stdenv,
@@ -50,7 +47,6 @@
   gmp,
   ncurses,
   zlib,
-  optpCaptureBuild ? false,
 }:
 
 assert builtins.match "[0-9a-f]{40}" ghcSrcRev != null;
@@ -69,7 +65,6 @@ let
       )}
     '';
   };
-  optpCaptureEnv = if optpCaptureBuild then "1" else "";
 in
 stdenv.mkDerivation {
   pname = "ghc-jvm-native-oracle";
@@ -111,9 +106,6 @@ stdenv.mkDerivation {
     export HOME="$TMPDIR"
     export CABAL_DIR="$TMPDIR/cabal-home"
     export GIT_COMMIT_ID=${ghcSrcRev}
-    ${lib.optionalString optpCaptureBuild ''
-      export GHC_JVM_OPTP_CAPTURE=1
-    ''}
     mkdir -p "$CABAL_DIR" _build/cabal/bin _build/packages/hackage.haskell.org
     # P-DET-STOREDIR E1: nonce-free Cabal store under $out. Symlink the
     # Makefile STORE_DIR so GHC1/STAGE1_PATH still resolve.
@@ -131,7 +123,6 @@ stdenv.mkDerivation {
     #!/bin/sh
     export GHC_JVM_CABAL=${cabalInstall317}/bin/cabal
     export GHC_JVM_OPTP_HELPER=${./optp_out_stable.py}
-    export GHC_JVM_OPTP_CAPTURE=${optpCaptureEnv}
     exec python3 ${./cabal-e1-storedir-wrapper.py} --offline "\$@"
     EOF
     chmod +x _build/cabal/bin/cabal
@@ -174,7 +165,6 @@ stdenv.mkDerivation {
   passthru = {
     cabalInstall317 = cabalInstall317;
     hackageTarballs = tarballDir;
-    inherit optpCaptureBuild;
   };
 
   meta = {

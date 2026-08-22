@@ -68,8 +68,7 @@ def native_ghc_call_block(flake: str) -> str:
 class BaseCaptureProposalPinTests(unittest.TestCase):
     def test_pins(self) -> None:
         self.assertEqual(_sha256(LIVE_HELPER), LIVE_HELPER_SHA)
-        self.assertEqual(_sha256(LIVE_NIX), PROPOSED_NIX_SHA)
-        self.assertNotEqual(_sha256(LIVE_NIX), LIVE_NIX_SHA)
+        self.assertEqual(_sha256(LIVE_NIX), LIVE_NIX_SHA)
         self.assertEqual(_sha256(PROPOSED_NIX), PROPOSED_NIX_SHA)
         self.assertEqual(_sha256(HP2PS_LOG), HP2PS_LOG_SHA)
         self.assertEqual(_sha256(UNLIT_LOG), UNLIT_LOG_SHA)
@@ -78,18 +77,14 @@ class BaseCaptureProposalPinTests(unittest.TestCase):
 
 
 class BaseCaptureFailFirstLiveTests(unittest.TestCase):
-    def test_wired_live_has_capture_enablement(self) -> None:
-        self.assertEqual(_sha256(LIVE_NIX), PROPOSED_NIX_SHA)
+    def test_live_no_capture_enablement_after_capture(self) -> None:
+        self.assertEqual(_sha256(LIVE_NIX), LIVE_NIX_SHA)
         text = LIVE_NIX.read_text(encoding="utf-8")
-        self.assertIn("optpCaptureBuild ? false", text)
-        self.assertIn("GHC_JVM_OPTP_CAPTURE=1", text)
+        self.assertNotIn("optpCaptureBuild", text)
+        self.assertNotIn("GHC_JVM_OPTP_CAPTURE", text)
         flake = FLAKE.read_text(encoding="utf-8")
-        self.assertIn("native-ghc-capture", flake)
-        block = native_ghc_call_block(flake)
-        self.assertNotIn("optpCaptureBuild", block)
-        wired = BASE_WIRE / "wired_native_ghc.nix"
-        self.assertTrue(wired.is_file())
-        self.assertEqual(_sha256(wired), PROPOSED_NIX_SHA)
+        self.assertNotIn("native-ghc-capture", flake)
+        self.assertNotIn("optpCaptureBuild", native_ghc_call_block(flake))
 
 
 class BaseCapturePreservedLogTests(unittest.TestCase):
@@ -115,6 +110,21 @@ class BaseCapturePreservedLogTests(unittest.TestCase):
         m = json.loads((BASE_EV / "measurements.json").read_text(encoding="utf-8"))
         self.assertEqual(m["hp2ps_log_sha256"], HP2PS_LOG_SHA)
         self.assertEqual(m["base_log_sha256"], BASE_LOG_SHA)
+
+
+class BaseCaptureExtractedTests(unittest.TestCase):
+    def test_base_capture_line_recovered(self) -> None:
+        cap = BASE_WIRE / "captured/base-optp-argv-capture.txt"
+        base_log = BASE_WIRE / "captured/fn83yaj/stage2-cabal-logs/base-4.22.0.0.log"
+        self.assertTrue(cap.is_file())
+        self.assertTrue(base_log.is_file())
+        text = cap.read_text(encoding="utf-8")
+        self.assertIn("OptPArgvCapture v1", text)
+        self.assertIn("modes=--make leftover=241", text)
+        self.assertIn("rsp=1", text)
+        self.assertIn("err=missing-source", text)
+        self.assertNotIn("err=no-primary-source", text)
+        self.assertIn(text.strip(), base_log.read_text(encoding="utf-8"))
 
 
 class BaseCaptureProposedEnablementTests(unittest.TestCase):
