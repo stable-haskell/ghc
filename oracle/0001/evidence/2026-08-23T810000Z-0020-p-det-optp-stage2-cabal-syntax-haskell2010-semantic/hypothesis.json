@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "statement": "When is_cabal_library_make_haskell2010_optp_probe matches the 790000Z-verified Cabal-syntax host library --make rsp argv (-fbuilding-cabal-package -XHaskell2010 -hide-all-packages -optP-include, 140 module leftovers, -outputdir/-odir) and process cwd is read-only, library_make_shadow_root selects writable -outputdir/-odir under roots, materializes cabal_macros.h shadow there, and rewrites -optP relative to cwd without calling identify_source_dirs on read-only primary source dirs.",
+  "falsifier": "Supervised first realization after semantic wire still fails stage2 host Cabal-syntax-3.17.0.0 with OptPOutStableError, or host package log shows zero compiled modules after configure proceeds past OptP.",
+  "root_cause_check": "790000Z OptPPathTrace branch=dest_root_not_writable role=materialize_one on identify_source_dirs primary source dir topo …/syntax/src/Distribution; probe class mismatch because is_cabal_library_make_optp_probe requires -XNoImplicitPrelude while captured argv uses -XHaskell2010 only",
+  "capture_exc": "OptPCaptureExc v1 err=other msg=source dir is not writable"
+}

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "source": "790000Z v2 OptPArgvCapture",
+  "expanded_token_count": 215,
+  "leftover_module_count": 140,
+  "rsp": 1,
+  "language_extension": "-XHaskell2010",
+  "excludes": ["-XNoImplicitPrelude"]
+}

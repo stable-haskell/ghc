@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-cabal-syntax-haskell2010-semantic-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "558612ef2f93fa03fff67ef5311c564fd0117727",
+  "final_commit": "558612ef2f93fa03fff67ef5311c564fd0117727",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "may_wire_scope": "semantic helper only: copy oracle/0001/evidence/2026-08-23T810000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-semantic/proposed_optp_out_stable.py (SHA-256 a95fd399e69322fd4f0e85d2f937343697c645e515b6c27ffdb7b01e48209ee6) over nix/optp_out_stable.py. One supervised NEW-drv .#native-ghc --offline (no capture env). Falsifier: host Cabal-syntax compiles modules without OptPOutStableError.",
+    "must_not": [
+      "wire before operator authorizes this 820000Z MAY semantic slice",
+      "enable GHC_JVM_OPTP_CAPTURE or path-trace env on semantic wire",
+      "weaken is_cabal_library_make_optp_probe (-XNoImplicitPrelude class)",
+      "merge Haskell2010 and NoImplicitPrelude into one probe",
+      "--rebuild 12kacb1j / d4x8nwk / d3402mv6 / 5qbzcn4a / other incomplete outs",
+      "start E6 / E7",
+      "complete Goal 0020 / fill AC6 / write oracle/expected/0001",
+      "push"
+    ],
+    "first_realization_permitted_after_wire": true,
+    "realization_command": "nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline",
+    "supervision_required": "760000Z class wall/no-output/resource limits; inspect host Cabal-syntax package log for module compile lines",
+    "capture_wire_may_proceed": false,
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false
+  },
+  "summary": "VERDICT: MAY wire Haskell2010 semantic probe (810000Z) only. 790000Z FACT: dest_root_not_writable on identify_source_dirs path with -XHaskell2010-only argv; library_make_shadow_root not taken. Proposal adds bounded is_cabal_library_make_haskell2010_optp_probe with mutual exclusion from NIP probe. Tests cover 215-token rsp replay, negatives, cleanup, concurrency. MUST NOT wire here.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "CHECK1 TRACE: 790000Z rejection branch=dest_root_not_writable role=materialize_one topo …/syntax/src/Distribution; v2 argv -XHaskell2010 only.",
+      "evidence": ["790000Z/diagnosis.md", "790000Z/captured/cabal-syntax-optp-path-trace-capture.txt"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2 PROBE GAP: is_cabal_library_make_optp_probe requires -XNoImplicitPrelude; captured Cabal-syntax uses -XHaskell2010.",
+      "evidence": ["810000Z/proposal.md", "test_optp_stage2_cabal_syntax_haskell2010_semantic.py"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK3 SUFFICIENCY: new probe + library_make_shadow_root should bypass read-only source dir materialize for verified argv class.",
+      "evidence": ["810000Z/proposed_optp_out_stable.py", "test_readonly_cwd_outputdir_shadow"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK4 SEPARATION: both extensions present → NIP probe only; Haskell2010-only → new probe; neither → identify_source_dirs.",
+      "evidence": ["test_no_implicit_prelude_probe_unchanged"]
+    },
+    {
+      "kind": "unknown",
+      "text": "CHECK5 HI DETERMINISM: wire must confirm .hi/.o outputs unchanged vs native GHC oracle baseline.",
+      "evidence": ["hypothesis.json falsifier"]
+    }
+  ]
+}

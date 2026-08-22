@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "proposal_parent_commit": "558612ef2f93fa03fff67ef5311c564fd0117727",
+  "trace_evidence": "790000Z",
+  "proposed_helper_sha256": "a95fd399e69322fd4f0e85d2f937343697c645e515b6c27ffdb7b01e48209ee6",
+  "base_helper_sha256": "8436b95e8db9e61966c7d66a796474a3eeacedfd502dbbdc0166760ab1b436c7",
+  "live_helper_sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14",
+  "rejection_branch_790000Z": "dest_root_not_writable",
+  "rejection_topo_h_790000Z": "83e4d9838257af90",
+  "wired": false
+}
