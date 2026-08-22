@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-diag-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "f9a33f4e50dfa0adb5a4c3677374b567cc039b41",
+  "branch": "agent/cursor/0020-p-det-optp-stage2-diag-review",
+  "worktree": "/Users/angerman/.cursor/worktrees/zw3rk-jvm-ghc/stage2-diag-may",
+  "objective": "Fresh isolated read-only MAY vs MUST NOT review of proposed P-DET-OPTP-STAGE2-DIAG helper (ARGV_SHAPE_ON_ERROR=True only) over nix/optp_out_stable.py. Answer diff-only, redaction, wrap-probe vs first-realization, AC6 flag flip, non-semantic, E6/E7/AC6 status.",
+  "required_reading": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "docs/operations/REVIEW-CHECKLIST.md",
+    "docs/operations/SECURITY-AND-SUPPLY-CHAIN.md",
+    "docs/operations/RESOURCE-BUDGETS.md",
+    "docs/architecture/INVARIANTS.md",
+    "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/",
+    "oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/diagnosis.md",
+    "oracle/0001/evidence/2026-08-22T220000Z-0020-p-det-optp-argv-shape-review/report.json",
+    "nix/optp_out_stable.py",
+    "tests/provenance/test_optp_stage2_diag.py"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-22T330000Z-0020-p-det-optp-stage2-diag-review/"
+  ],
+  "deny_paths": [
+    "nix/",
+    "goals/",
+    "oracle/expected/",
+    "state/goal-state.json"
+  ],
+  "non_goals": [
+    "Do not edit live nix/ or goals criteria or oracle/expected/0001.",
+    "Do not nix build .#native-ghc / --rebuild.",
+    "Do not waive highs.",
+    "Do not spawn children.",
+    "Do not discard incomplete out or DX1 untracked evidence.",
+    "Do not push or git commit."
+  ],
+  "acceptance_criteria": [
+    "report.json with verdict.may_wire bool and must_not[]",
+    "observations labeled fact|inference",
+    "children_active false",
+    "Short README with MAY/MUST NOT"
+  ],
+  "expected_commits": 0,
+  "network_policy": "disabled",
+  "report_path": "oracle/0001/evidence/2026-08-22T330000Z-0020-p-det-optp-stage2-diag-review/report.json"
+}

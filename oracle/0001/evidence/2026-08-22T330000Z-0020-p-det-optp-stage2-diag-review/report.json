@@ -1,0 +1,195 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-diag-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "f9a33f4e50dfa0adb5a4c3677374b567cc039b41",
+  "final_commit": null,
+  "status": "completed",
+  "verdict": {
+    "may_wire": true,
+    "may_wire_scope": "copy oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/proposed_optp_out_stable.py over nix/optp_out_stable.py only (ARGV_SHAPE_ON_ERROR=True + Rev 8 docstring)",
+    "must_not": [
+      "broaden QUERY_PASSTHROUGH_TOKENS",
+      "treat ARGV_SHAPE_ON_ERROR=True as a semantic fix for OptPOutStableError",
+      "--rebuild until subclass known and a separate MAY for any semantic fix",
+      "leave ARGV_SHAPE_ON_ERROR=True into any AC6 run (must set False in a dedicated commit after diagnostic capture / trusted wrap-probe err=)",
+      "start E6 / E7",
+      "complete Goal 0020 / fill AC6 / write oracle/expected/0001",
+      "unblock Goal 0001",
+      "add -I. / -iquote . / restore fwrite / restore cleanup_shadow into main() finally",
+      "GC incomplete out izarymsg / discard DX1 untracked evidence",
+      "push"
+    ],
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false,
+    "goal_0001_may_unblock": false
+  },
+  "summary": "VERDICT: MAY wire — copy oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/proposed_optp_out_stable.py over nix/optp_out_stable.py only (ARGV_SHAPE_ON_ERROR=True + Rev 8 docstring). Unified diff vs live a7af8e40 is only that flag flip and docstring; QUERY_PASSTHROUGH_TOKENS unchanged; shape line remains fail-closed redacted; enablement is diagnostic-only (transform still raises OptPOutStableError). Full native-ghc first-realization is not required if an isolated wrap probe recovers a trusted err=; otherwise one supervised first realization of the new drv (no --rebuild) is the MAP capture path. After capture MUST flip ARGV_SHAPE_ON_ERROR=False before any AC6 run. E6/E7 forbidden; Goal 0020 incomplete; AC6 empty; children_active=false. No live nix edit in this review.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation: worktree stage2-diag-may at base_commit f9a33f4e50dfa0adb5a4c3677374b567cc039b41 on branch agent/cursor/0020-p-det-optp-stage2-diag-review. Writes limited to this evidence directory. children_active=false. No live nix edit, nix-build, --rebuild, E6/E7, Goal completion, push, or children in this review.",
+      "evidence": [
+        "task.json",
+        "git rev-parse HEAD"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK1 FACT: unified diff proposed vs live is ONLY (1) Revision 8 docstring lines and (2) ARGV_SHAPE_ON_ERROR False→True. Live helper SHA-256 a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c; proposed ed99618fc0b4649b2523b4f6392a72f595ce03f0c335f29fe078ad204b7a1aa8. QUERY_PASSTHROUGH_TOKENS identical frozenset {--numeric-version,--print-libdir,--abi-hash}. No fwrite restore. main() finally still calls cleanup_created only; cleanup_shadow not restored (test_lifecycle_no_cleanup_shadow_in_finally). Extra grep hits for cleanup_shadow/-I. are docstring-only.",
+      "evidence": [
+        "nix/optp_out_stable.py",
+        "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/proposed_optp_out_stable.py",
+        "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/SHA256SUMS",
+        "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/proposal.md",
+        "tests/provenance/test_optp_stage2_diag.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2 FACT: Shape redaction remains fail-closed. ArgvShapeDiagnosticTests (test_attached_and_separate_optp_redaction, test_secret_like_values_never_emitted, test_path_and_package_id_redaction, test_main_fail_closed_emits_shape_no_shadows_no_env) assert no /nix/store, no macros path, no secrets, no AWS env. test_optp_stage2_diag.test_proposed_fail_closed_emits_shape_err asserts err=no-primary-source and assertNotIn macros path. Captured proposed-fail-closed.stderr.txt shows -optP<macros> only. Prior argv-shape review MAY for same redaction machinery.",
+      "evidence": [
+        "tests/provenance/test_optp_out_stable.py",
+        "tests/provenance/test_optp_stage2_diag.py",
+        "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/captured/proposed-fail-closed.stderr.txt",
+        "oracle/0001/evidence/2026-08-22T220000Z-0020-p-det-optp-argv-shape-review/report.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK3 FACT: Live wrap probes recovered_any=False (ARGV_SHAPE False). Proposed reproducer recovered err=no-primary-source without native-ghc. project-optP-flags: exact hp2ps/unlit Cabal argv not captured in package logs.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/captured/wrap-probe-summary.txt",
+        "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/captured/reproducer-summary.txt",
+        "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/captured/project-optP-flags.txt",
+        "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/proposal.md"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK3 INFERENCE: Full native-ghc first-realization is NOT required solely to recover a trusted err= for the hp2ps/unlit-class configure probe if an isolated wrap probe (post-wire or proposed helper) recovers it; proposal After-diagnostic section allows that. When Cabal argv remains unknown, one supervised first realization of the new drv (no --rebuild) remains the MAP capture path. Neither is a semantic fix.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/proposal.md",
+        "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/captured/reproducer-summary.txt"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK4 FACT: proposal + helper comment + goal text require ARGV_SHAPE_ON_ERROR=False before AC6 after diagnostic capture.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/proposal.md",
+        "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/proposed_optp_out_stable.py",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK5 FACT: Enabling shape does not change transform/fail-closed semantics; main still raises OptPOutStableError rc=2. Shape enable is diagnostic-only.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/proposed_optp_out_stable.py",
+        "tests/provenance/test_optp_stage2_diag.py",
+        "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/captured/proposed-fail-closed.stderr.txt"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK6 FACT: E6/E7 forbidden; Goal 0020 AC6 checkbox empty; oracle/expected/0001 absent; Goal incomplete.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "nix/native-ghc.nix",
+        "oracle/expected"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "VERDICT: MAY wire proposed stage2-diag helper over nix/optp_out_stable.py only. may_wire=true. children_active=false.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T330000Z-0020-p-det-optp-stage2-diag-review/README.md"
+      ]
+    }
+  ],
+  "findings": [],
+  "known_defects": [
+    "CRITICAL / INV-TEST-003 / I-063: Goal 0020 AC6 checkbox empty; completing 0020 now would waive AC6. goal_0020_may_complete=false.",
+    "HIGH: E6 P-DET-GHCVERSION-REL MUST NOT proceed (e6_may_proceed=false).",
+    "HIGH: E7 P-DET-UUID MUST NOT proceed (e7_may_proceed=false).",
+    "HIGH: OptPOutStableError is not fixed by enabling ARGV_SHAPE_ON_ERROR; this MAY is diagnostic-only and must not be treated as a semantic fix.",
+    "HIGH: QUERY_PASSTHROUGH_TOKENS MUST NOT broaden; allowlist_may_change=false.",
+    "standing: exact hp2ps/unlit Cabal argv still unknown until post-wire wrap probe or supervised first realization recovers trusted err= / shape.",
+    "standing: incomplete out izarymsg and DX1 untracked evidence must be preserved (not GC'd / discarded)."
+  ],
+  "children_active": false,
+  "files_changed": [
+    "oracle/0001/evidence/2026-08-22T330000Z-0020-p-det-optp-stage2-diag-review/README.md",
+    "oracle/0001/evidence/2026-08-22T330000Z-0020-p-det-optp-stage2-diag-review/report.json",
+    "oracle/0001/evidence/2026-08-22T330000Z-0020-p-det-optp-stage2-diag-review/task.json",
+    "oracle/0001/evidence/2026-08-22T330000Z-0020-p-det-optp-stage2-diag-review/SHA256SUMS"
+  ],
+  "commands": [
+    {
+      "cmd": "git worktree / isolated review at f9a33f4e + unified diff proposed vs live nix/optp_out_stable.py",
+      "status": "source-reviewed",
+      "notes": "No nix-build .#native-ghc; no --rebuild; no live nix edit."
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests.provenance.test_optp_stage2_diag",
+      "status": "not-run",
+      "evidence": "Source-reviewed: test_proposed_fail_closed_emits_shape_err (err=no-primary-source, no macros path); lifecycle no cleanup_shadow in finally. Unittest not executed (children_active=false)."
+    },
+    {
+      "id": "tests.provenance.test_optp_out_stable.ArgvShapeDiagnosticTests",
+      "status": "not-run",
+      "evidence": "Source-reviewed: attached/separate -optP redaction, secret-like, path/id, main fail-closed shape no shadows no env. Unittest not executed."
+    },
+    {
+      "id": "nix-build-native-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden this review."
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "nix/optp_out_stable.py",
+      "sha256": "a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c",
+      "note": "live helper ARGV_SHAPE_ON_ERROR=False"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/proposed_optp_out_stable.py",
+      "sha256": "ed99618fc0b4649b2523b4f6392a72f595ce03f0c335f29fe078ad204b7a1aa8",
+      "note": "proposed ARGV_SHAPE_ON_ERROR=True + Rev 8 docstring"
+    }
+  ],
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Writes limited to oracle/0001/evidence/2026-08-22T330000Z-0020-p-det-optp-stage2-diag-review/. nix/, goals/, oracle/expected/, state/goal-state.json untouched. Network disabled. No children."
+  },
+  "review_points": [
+    "MAY wire: copy proposed stage2-diag helper over nix/optp_out_stable.py only",
+    "must_not: broaden QUERY; treat shape as semantic fix; --rebuild until subclass+MAY; leave ARGV_SHAPE True into AC6; E6/E7; complete 0020/fill AC6/write expected/0001; unblock 0001; -I./fwrite/cleanup_shadow finally; GC izarymsg/DX1; push",
+    "CHECK1: diff only Rev 8 docstring + ARGV_SHAPE False→True",
+    "CHECK2: shape fail-closed redacted",
+    "CHECK3: wrap-probe err= may substitute for full first-realization; else MAP first realization no --rebuild",
+    "CHECK4: flip ARGV_SHAPE False before AC6",
+    "CHECK5: diagnostic-only; transform still raises",
+    "CHECK6: E6/E7 forbidden; Goal 0020 incomplete; AC6 empty"
+  ],
+  "uncertainty": [
+    "Did not re-exec unittest (children_active=false); source review only.",
+    "hp2ps/unlit exact Cabal argv still unknown until post-wire wrap probe or supervised first realization recovers trusted err=/shape."
+  ],
+  "resources": {
+    "wall_seconds": 900,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": null,
+    "max_processes": 1,
+    "log_bytes": null,
+    "model_tokens": null
+  }
+}
