@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-cabal-syntax-make-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "e35d9686937a3017c2b4568b8404b1f35b026486",
+  "final_commit": "e35d9686937a3017c2b4568b8404b1f35b026486",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "may_wire_scope": "copy oracle/0001/evidence/2026-08-22T710000Z-0020-p-det-optp-stage2-cabal-syntax-make-semantic/proposed_optp_out_stable.py (SHA-256 9fab9f39a144e368af5ef27b2865007abf6a1c709a73fca2139020ae1341823a) over nix/optp_out_stable.py only. One supervised NEW-drv first realization after wire. No capture enablement, no native-ghc.nix/flake edits.",
+    "must_not": [
+      "wire before operator authorizes this 720000Z MAY semantic slice",
+      "broaden is_cabal_library_make_optp_probe (drop -XNoImplicitPrelude, unconditional --make, or package-specific predicates)",
+      "edit is_cabal_make_optp_probe, install --abi-hash probe, or pure-query passthrough",
+      "leave GHC_JVM_OPTP_CAPTURE or GHC_JVM_OPTP_CAPTURE_V2 enabled",
+      "treat unit readonly-cwd replay as stage2 build proof without supervised NEW-drv",
+      "--rebuild 5qbzcn4a / bql5hykw / m9cw7y7s / idk3w4z / m2rny7q1 / pgcg3a3n / fn83yaj / 0c76rq9",
+      "start E6 / E7",
+      "complete Goal 0020 / fill AC6 / write oracle/expected/0001",
+      "push"
+    ],
+    "first_realization_permitted_after_wire": true,
+    "realization_command": "nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline",
+    "supervision_required": "660000Z/700000Z class wall/no-output/resource limits and full tee logs",
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false
+  },
+  "summary": "VERDICT: MAY wire bounded library-make writable-outputdir shadow (710000Z) after 700000Z v2 proved materialize_one os.access(cwd,W_OK) failure with probe match and full 215-token rsp. Proposed 9fab9f39 adds library_make_shadow_root + cwd-relative -optP relpath; predicate unchanged. tests fail-first on live readonly cwd; proposed passes 140-module+rsp replay. Falsifier: NEW-drv still OptPOutStableError at Cabal-syntax configure. Stop at wire MAY; no build in this slice.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "CHECK1: 700000Z v2 pins OptPCaptureExc msg=source dir is not writable; v2 leftover=140 rsp=1 n=215; module list 782b4152.",
+      "evidence": ["700000Z/measurements.json", "670000Z/verified/module-list-140.txt"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2: Failing site is materialize_one dest_root W_OK check, not identify_source_dirs (err=other implies library-make probe true).",
+      "evidence": ["710000Z/root-cause-trace.md", "nix/optp_out_stable.py materialize_one"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK3: Proposed readonly-cwd unit replay succeeds with -optPbuild/.p-det-optp-out-stable/…; live fails closed.",
+      "evidence": ["tests/provenance/test_optp_stage2_cabal_syntax_make_semantic.py"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK4: is_cabal_library_make_optp_probe body unchanged between live and proposed; no exe/configure probe edits.",
+      "evidence": ["710000Z/proposed_optp_out_stable.py", "nix/optp_out_stable.py"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK5 OVER-BROAD: Fallback applies to all library-make probe matches with readonly cwd, not Cabal-syntax-only; acceptable because predicate already bounds token set; base writable-cwd regression tested.",
+      "evidence": ["710000Z/proposal.md", "test_optp_stage2_cabal_syntax_make_semantic.py"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK6 SHADOW LIFECYCLE: Shared headers under build/.p-det-optp-out-stable remain; cleanup_created still rsp-only; concurrent readonly-cwd test idempotent.",
+      "evidence": ["proposed_optp_out_stable.py cleanup_created", "semantic tests"]
+    },
+    {
+      "kind": "unknown",
+      "text": "CHECK7: Exact in-build cwd path redacted; stable-ghc layout inference only.",
+      "evidence": ["700000Z/diagnosis.md"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK8 QUERY: Pure --numeric-version / install abi-hash probes unchanged on proposed helper.",
+      "evidence": ["test_optp_stage2_cabal_syntax_make_semantic.py negative tests"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK9 STABLE-HASKELL: Diff confined to optp helper; no GHC pin or wrap script change; compatible with stable-ghc-9.14 stage2 Cabal driver.",
+      "evidence": ["710000Z/proposal.md MUST NOT"]
+    }
+  ]
+}

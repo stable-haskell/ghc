@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "statement": "When is_cabal_library_make_optp_probe matches Cabal-syntax 700000Z v2 argv (140 modules, rsp=1, -XHaskell2010 -XNoImplicitPrelude) but process cwd is read-only, library_make_shadow_root selects writable -outputdir/-odir under roots, materializes cabal_macros.h shadow there, and rewrites -optP relative to cwd so transform succeeds without identify_source_dirs.",
+  "falsifier": "Supervised first realization after semantic wire still fails stage2 host Cabal-syntax-3.17.0.0 configure with OptPOutStableError at the same site, or proposed readonly-cwd unit replay regresses to source dir is not writable.",
+  "root_cause_check": "materialize_one line 971-972 os.access(dest_root, W_OK) on cwd_real when library-make probe selects cwd-only shadow",
+  "capture_exc": "OptPCaptureExc v1 err=other msg=source dir is not writable"
+}
