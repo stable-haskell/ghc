@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-review-146",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "7edd669b3e54cab9b090d8acf1668d258ff31e6a",
+  "branch": "agent/cursor/0020-review-146",
+  "worktree": "/Users/angerman/.cursor/worktrees/zw3rk-jvm-ghc/review-146",
+  "objective": "Mandatory 50-commit architecture/correctness/security/resource/evidence review of the complete tree and Goal 0020 history at HEAD 7edd669 (45 commits since annotated review-96 on 9b7a486). Do not patch, edit the live wrap helper, compile native GHC, write expected/0001, unblock Goal 0001, implement E6/E7, or push.",
+  "required_reading": [
+    "AGENTS.md",
+    "docs/operations/REVIEW-CHECKLIST.md",
+    "docs/operations/RESOURCE-BUDGETS.md",
+    "docs/operations/SECURITY-AND-SUPPLY-CHAIN.md",
+    "docs/architecture/INVARIANTS.md",
+    "docs/testing/ORACLE-POLICY.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "goals/0001-architecture-falsification-spikes.md",
+    "state/goal-state.json",
+    "sources/manifest.json",
+    "flake.lock",
+    "nix/native-ghc.nix",
+    "nix/cabal-e1-storedir-wrapper.py",
+    "nix/optp_out_stable.py",
+    "scripts/review_status.py",
+    "goal-prompts/roles/ADVERSARIAL_REVIEWER.goal",
+    "oracle/0001/evidence/2026-08-21T051400Z-0020-review-96/README.md",
+    "oracle/0001/evidence/2026-08-22T260000Z-0020-p-det-optp-abi-hash-wire/diagnosis.md",
+    "oracle/0001/evidence/2026-08-22T270000Z-0020-review-146-reserved/README.md"
+  ],
+  "allow_paths": [
+    ".agent-runs/0020-review-146/"
+  ],
+  "deny_paths": [
+    "goals/",
+    "oracle/expected/",
+    "flake.nix",
+    "flake.lock",
+    "nix/",
+    "state/goal-state.json",
+    "AGENTS.md",
+    "artifacts/native-ghc/"
+  ],
+  "immutable_interfaces": [
+    "goals/0001-architecture-falsification-spikes.md acceptance criteria",
+    "oracle/expected/",
+    "sources/manifest.json ghc-src rev and narHash"
+  ],
+  "non_goals": [
+    "Do not patch.",
+    "Do not edit nix/optp_out_stable.py, nix/cabal-e1-storedir-wrapper.py, or nix/native-ghc.nix.",
+    "Do not start native GHC / nix build .#native-ghc.",
+    "Do not write oracle/expected/0001/.",
+    "Do not spawn agents.",
+    "Do not mark Goal 0020 complete.",
+    "Do not unblock Goal 0001.",
+    "Do not waive high findings.",
+    "Do not propose or implement E6/E7.",
+    "Do not discard untracked oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/."
+  ],
+  "acceptance_criteria": [
+    "Structured report covering commit-count bookkeeping, pins/licenses, Nix isolation, oracle protections, process/resource evidence, live recipe vs preserved failures, P-DET-OPTP helper/wire state, concurrent processArgs panic evidence, and cumulative Goal 0020 provenance since review-96.",
+    "Fact vs inference labeled.",
+    "Critical/high findings not waived.",
+    "Verdict on placing annotated review-146 on 7edd669.",
+    "Verdict on next permitted work after the tag (lifecycle reproducer vs helper edit vs E6).",
+    "children_active false."
+  ],
+  "required_tests": [
+    "Do not run nix build .#native-ghc.",
+    "Confirm HEAD is 7edd669b3e54cab9b090d8acf1668d258ff31e6a, 45 commits since review-96, review-96 peels to 9b7a4862eb066e28046fc2869ee3db1144d64d2f."
+  ],
+  "resource_budget": {
+    "wall_seconds": 3600,
+    "no_output_seconds": 600,
+    "max_processes": 8,
+    "max_log_bytes": 10485760,
+    "max_worktree_bytes": 1073741824,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "Any edit of deny_paths",
+    "Recursive agent spawn",
+    "Any Nix/GHC compile",
+    "Live helper/recipe edit",
+    "E6/E7 proposal as authorized work"
+  ],
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-22T280000Z-0020-review-146/report.json"
+}

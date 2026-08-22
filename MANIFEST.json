@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1407,
+  "file_count": 1411,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12958,
-      "sha256": "a9f7f14af2d0683b4a6f73617d983b819ca434cf412449447b7106827e65ca87"
+      "bytes": 12733,
+      "sha256": "10c766acd18594586f46ee0b6bf30e9d5773b0d599c9925b867947029831dfb2"
     },
     {
       "path": "goals/INDEX.md",
@@ -6505,6 +6505,26 @@
       "sha256": "93f2dba1479874a965142f7c4f5114961cdc7131f7bd2016bf8af64279f734b4"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T280000Z-0020-review-146/README.md",
+      "bytes": 3600,
+      "sha256": "b7069cc4b51663b4b13d14e94baebe23dd02c2af93056dd722bd8f811c0d27a4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T280000Z-0020-review-146/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "55399d80b9e8e4bbd8107ec97afe6831353656a861bda680d664edb9b4550646"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T280000Z-0020-review-146/report.json",
+      "bytes": 24782,
+      "sha256": "b8dc3be9ea0e5693be2baca729602f79175e04c17ebef04d9b7f22924dd690ea"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T280000Z-0020-review-146/task.json",
+      "bytes": 3782,
+      "sha256": "aa0f9b6822c50d03746bd0a0cb800246ac29550a90b3a4f65a6646d882d2bfc9"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -6661,8 +6681,8 @@
     },
     {
       "path": "scripts/review_status.py",
-      "bytes": 1250,
-      "sha256": "fb832ce6d10c821c252ae223f8db0d8b664df38af3813c3a58258b3816e2dbd5"
+      "bytes": 1172,
+      "sha256": "cabe7022d346bb93053c8fdec061746559ff6190b3e5a7087cdebac8d1b44630"
     },
     {
       "path": "scripts/run_agent.py",
@@ -6751,8 +6771,8 @@
     },
     {
       "path": "tests/foundation/test_goal_graph.py",
-      "bytes": 2141,
-      "sha256": "637c495429baa8667f62302f2aea35fc053d8338152a1d6d113b6a8489baf34e"
+      "bytes": 2595,
+      "sha256": "98dc712331d5bc210e885fccb47cd36747451c577258ce7fe6aec196aba8b2a9"
     },
     {
       "path": "tests/foundation/test_leases.py",

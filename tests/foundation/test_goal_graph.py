@@ -34,15 +34,22 @@ class GoalGraphTests(unittest.TestCase):
         self.assertIn("Do not waive a failed criterion merely to continue the roadmap.", text)
         self.assertNotIn("timing_dependent_programs", text)
 
-    def test_0020_review_146_reserved_at_45(self) -> None:
+    def test_0020_review_146_recorded(self) -> None:
         goal = (ROOT / "goals/0020-native-ghc-reproducible-oracle-provenance.md").read_text(
             encoding="utf-8"
         )
         self.assertIn("review-146", goal)
-        self.assertIn("50-commit gate (reserved at 45)", goal)
-        self.assertIn("Feature wiring of the live wrap helper", goal)
+        self.assertIn("annotated `review-146` on `7edd669`", goal)
+        self.assertIn("P-DET-OPTP-SHADOW-LIFECYCLE", goal)
+        self.assertNotIn("50-commit gate (reserved at 45)", goal)
         status = (ROOT / "scripts/review_status.py").read_text(encoding="utf-8")
-        self.assertIn("reserved: review-146", status)
+        self.assertNotIn("reserved: review-146", status)
+        evidence = ROOT / "oracle/0001/evidence/2026-08-22T280000Z-0020-review-146/report.json"
+        self.assertTrue(evidence.is_file())
+        report = json.loads(evidence.read_text(encoding="utf-8"))
+        self.assertEqual(report["run_id"], "0020-review-146")
+        self.assertTrue(report["verdict"]["may_place_review_146_tag"])
+        self.assertFalse(report["goal_0020_may_complete"])
 
 
 if __name__ == "__main__":

@@ -29,6 +29,5 @@ if n >= 50:
     raise SystemExit("REVIEW REQUIRED: stop feature work")
 if n >= 45:
     print("review planning required before additional feature commits")
-    print("reserved: review-146 (Goal 0020; 50-commit gate after review-96)")
 else:
     print("review gate not yet due")
