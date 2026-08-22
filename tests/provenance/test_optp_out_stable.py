@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""P-DET-OPTP-OUT-STABLE argv/@rsp tests. P-DET-OPTP-SHADOW-LIFECYCLE
-wired (review 51ca9ceb MAY). ARGV_SHAPE_ON_ERROR is False.
+"""P-DET-OPTP-OUT-STABLE argv/@rsp tests. P-DET-OPTP-STAGE2-DIAG
+wired (review MAY wire). ARGV_SHAPE_ON_ERROR is True (diagnostic).
 """
 from __future__ import annotations
 
@@ -45,7 +45,11 @@ ABI_PROPOSED = EV_ABI / "proposed_optp_out_stable.py"
 EV_LIFE = ROOT / (
     "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle"
 )
-PROPOSED = EV_LIFE / "proposed_optp_out_stable.py"
+LIFE_PROPOSED = EV_LIFE / "proposed_optp_out_stable.py"
+EV_STAGE2 = ROOT / (
+    "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag"
+)
+PROPOSED = EV_STAGE2 / "proposed_optp_out_stable.py"
 WIRE_EV = ROOT / (
     "oracle/0001/evidence/2026-08-22T130000Z-0020-p-det-optp-out-stable-wire"
 )
@@ -68,8 +72,11 @@ SHAPE_HELPER_SHA = (
 PREV_ABI_HELPER_SHA = (
     "6740cc618f201df561c3562610b689f92e1545599d556384c6b85481a0f5e57a"
 )
-ABI_HELPER_SHA = (
+PREV_LIFE_HELPER_SHA = (
     "a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c"
+)
+ABI_HELPER_SHA = (
+    "ed99618fc0b4649b2523b4f6392a72f595ce03f0c335f29fe078ad204b7a1aa8"
 )
 EMPTY_ABI_HASH = "45381b12b3012c9090f28ee151e441de\n"
 
@@ -105,6 +112,8 @@ class LiveRecipeWiredTests(unittest.TestCase):
         self.assertNotEqual(_sha256(WRAPPER), DX1_WRAP_SHA)
         self.assertEqual(_sha256(HELPER), ABI_HELPER_SHA)
         self.assertEqual(_sha256(HELPER), _sha256(PROPOSED))
+        self.assertNotEqual(_sha256(HELPER), PREV_LIFE_HELPER_SHA)
+        self.assertEqual(_sha256(LIFE_PROPOSED), PREV_LIFE_HELPER_SHA)
         self.assertNotEqual(_sha256(HELPER), PREV_ABI_HELPER_SHA)
         self.assertEqual(_sha256(ABI_PROPOSED), PREV_ABI_HELPER_SHA)
         self.assertNotEqual(_sha256(HELPER), SHAPE_HELPER_SHA)
@@ -116,8 +125,9 @@ class LiveRecipeWiredTests(unittest.TestCase):
         self.assertEqual(_sha256(WIRED_PROPOSED), WIRED_HELPER_SHA)
         live = HELPER.read_text(encoding="utf-8")
         prop = PROPOSED.read_text(encoding="utf-8")
-        self.assertIn("ARGV_SHAPE_ON_ERROR = False", live)
-        self.assertIn("ARGV_SHAPE_ON_ERROR = False", prop)
+        self.assertIn("ARGV_SHAPE_ON_ERROR = True", live)
+        self.assertIn("ARGV_SHAPE_ON_ERROR = True", prop)
+        self.assertIn("P-DET-OPTP-STAGE2-DIAG", live)
         self.assertNotIn("cleanup_shadow(os.getcwd())", live)
         self.assertIn("is_unique_rsp_path", live)
         self.assertIn('"--abi-hash"', prop)
@@ -996,7 +1006,7 @@ class QueryModePassthroughTests(unittest.TestCase):
         self.assertIn("--numeric-version", m.QUERY_PASSTHROUGH_TOKENS)
         self.assertIn("--abi-hash", m.QUERY_PASSTHROUGH_TOKENS)
         self.assertEqual(len(m.QUERY_PASSTHROUGH_TOKENS), 3)
-        self.assertFalse(m.ARGV_SHAPE_ON_ERROR)
+        self.assertTrue(m.ARGV_SHAPE_ON_ERROR)
         self.assertNotIn("--info", m.QUERY_PASSTHROUGH_TOKENS)
         self.assertIn("--info", m.OTHER_MODE_TOKENS)
         self.assertIn("-E", m.OTHER_MODE_TOKENS)
@@ -1752,7 +1762,7 @@ class AbiHashPassthroughTests(unittest.TestCase):
             )
             macros.parent.mkdir(parents=True)
             macros.write_text("#define VERSION_ghc_bignum \"1.4\"\n", encoding="utf-8")
-            self.assertFalse(m.ARGV_SHAPE_ON_ERROR)
+            self.assertTrue(m.ARGV_SHAPE_ON_ERROR)
             self.assertIn("--abi-hash", m.QUERY_PASSTHROUGH_TOKENS)
             argv = ["-optP-include", "-optP" + str(macros), "--abi-hash"]
             new = m.transform_user_argv(argv, str(out), str(cwd))
@@ -1764,6 +1774,9 @@ class AbiHashPassthroughTests(unittest.TestCase):
     def test_proposed_fail_closed_info_emits_no_shape(self) -> None:
         m, td, out, cwd, macros = self._tree()
         try:
+            # Shape emission is gated; --info fail-closed stays banner-only
+            # when the flag is False (diagnostic wire leaves True on disk).
+            m.ARGV_SHAPE_ON_ERROR = False
             fake = cwd / "fake-ghc"
             fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             fake.chmod(0o755)
@@ -1786,6 +1799,7 @@ class AbiHashPassthroughTests(unittest.TestCase):
                     )
             finally:
                 os.chdir(old)
+                m.ARGV_SHAPE_ON_ERROR = True
             self.assertEqual(rc, 2)
             err = buf.getvalue()
             self.assertIn("OptPOutStableError", err)

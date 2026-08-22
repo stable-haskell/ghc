@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-SHADOW-LIFECYCLE: concurrent cleanup vs in-flight @rsp.
 
-Live helper is wired to proposed rev 7 (review 51ca9ceb MAY): main()
-finally does not call cleanup_shadow. cleanup_shadow remains as an API
-that can still unlink sibling in-flight @rsp if invoked explicitly.
+Live helper is wired past rev 7 (STAGE2-DIAG MAY): main() finally does
+not call cleanup_shadow. cleanup_shadow remains as an API that can still
+unlink sibling in-flight @rsp if invoked explicitly. Lifecycle evidence
+proposed stays at rev 7 SHA a7af8e40….
 """
 from __future__ import annotations
 
@@ -29,7 +30,8 @@ MISSING = EV / "captured" / "missing-rsp-processArgs.txt"
 ORACLE_GHC = Path(
     "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/bin/ghc"
 )
-LIVE_SHA = "a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c"
+LIVE_SHA = "ed99618fc0b4649b2523b4f6392a72f595ce03f0c335f29fe078ad204b7a1aa8"
+PROPOSED_SHA = "a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c"
 SHADOW = ".p-det-optp-out-stable"
 OBJDET = "-fobject-determinism"
 
@@ -65,7 +67,8 @@ class ShadowLifecycleSourceTests(unittest.TestCase):
         self.assertTrue(PROPOSED.is_file())
         self.assertTrue(CMDLINE.is_file())
         self.assertTrue(MISSING.is_file())
-        self.assertEqual(_sha256(PROPOSED), LIVE_SHA)
+        self.assertEqual(_sha256(PROPOSED), PROPOSED_SHA)
+        self.assertNotEqual(_sha256(PROPOSED), LIVE_SHA)
         text = MISSING.read_text(encoding="utf-8")
         self.assertIn("processArgs: no arg yet", text)
         self.assertIn("EXIT:1", text)

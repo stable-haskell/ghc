@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""P-DET-OPTP-STAGE2-DIAG: proposed ARGV_SHAPE_ON_ERROR=True only.
+"""P-DET-OPTP-STAGE2-DIAG: live ARGV_SHAPE_ON_ERROR=True (MAY wire).
 
-Live helper stays False. No QUERY broaden. cleanup_shadow still absent
-from main() finally. Fail-closed main emits OptPArgvShape with err=.
+No QUERY broaden. cleanup_shadow still absent from main() finally.
+Fail-closed main emits OptPArgvShape with err=.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ EV = ROOT / (
     "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag"
 )
 PROPOSED = EV / "proposed_optp_out_stable.py"
-LIVE_SHA = "a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c"
+LIVE_SHA = "ed99618fc0b4649b2523b4f6392a72f595ce03f0c335f29fe078ad204b7a1aa8"
 
 
 def _sha256(path: Path) -> str:
@@ -69,16 +69,17 @@ def _main_calls_cleanup_shadow_in_finally(path: Path) -> bool:
 
 
 class Stage2DiagFlagTests(unittest.TestCase):
-    def test_proposed_true_live_false(self) -> None:
+    def test_live_matches_proposed_shape_true(self) -> None:
         self.assertTrue(PROPOSED.is_file())
         self.assertEqual(_sha256(LIVE), LIVE_SHA)
+        self.assertEqual(_sha256(LIVE), _sha256(PROPOSED))
         live = _load(LIVE)
         prop = _load(PROPOSED)
-        self.assertFalse(live.ARGV_SHAPE_ON_ERROR)
+        self.assertTrue(live.ARGV_SHAPE_ON_ERROR)
         self.assertTrue(prop.ARGV_SHAPE_ON_ERROR)
-        self.assertIn("ARGV_SHAPE_ON_ERROR = False", LIVE.read_text(encoding="utf-8"))
+        self.assertIn("ARGV_SHAPE_ON_ERROR = True", LIVE.read_text(encoding="utf-8"))
         self.assertIn("ARGV_SHAPE_ON_ERROR = True", PROPOSED.read_text(encoding="utf-8"))
-        self.assertIn("P-DET-OPTP-STAGE2-DIAG", PROPOSED.read_text(encoding="utf-8"))
+        self.assertIn("P-DET-OPTP-STAGE2-DIAG", LIVE.read_text(encoding="utf-8"))
 
     def test_no_query_broaden(self) -> None:
         self.assertEqual(_query_tokens(LIVE), _query_tokens(PROPOSED))
@@ -142,7 +143,7 @@ class Stage2DiagMainTests(unittest.TestCase):
         finally:
             td.cleanup()
 
-    def test_live_fail_closed_bare_banner_only(self) -> None:
+    def test_live_fail_closed_emits_shape_err(self) -> None:
         m, td, out, cwd, macros, fake = self._tree(LIVE)
         try:
             old = os.getcwd()
@@ -166,8 +167,9 @@ class Stage2DiagMainTests(unittest.TestCase):
             self.assertEqual(rc, 2)
             err = buf.getvalue()
             self.assertIn("OptPOutStableError", err)
-            self.assertNotIn("OptPArgvShape", err)
-            self.assertNotIn("err=", err)
+            self.assertIn("OptPArgvShape v1", err)
+            self.assertIn("err=no-primary-source", err)
+            self.assertNotIn(str(macros), err)
         finally:
             td.cleanup()
 

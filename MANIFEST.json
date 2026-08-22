@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1501,
+  "file_count": 1500,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12889,
-      "sha256": "ebb23d37d75701bb77b0b4c4393b2e89ded647cc5b83cee17b3ea5abc6e4def9"
+      "bytes": 12756,
+      "sha256": "55cc8275c594a0c9a3453f89b14934cc0902f66acd9554540c9842db899baa27"
     },
     {
       "path": "goals/INDEX.md",
@@ -491,8 +491,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 48403,
-      "sha256": "a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c"
+      "bytes": 48547,
+      "sha256": "ed99618fc0b4649b2523b4f6392a72f595ce03f0c335f29fe078ad204b7a1aa8"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -6595,11 +6595,6 @@
       "sha256": "d8de82e4e0d38d8aeb71d5dc8a78f0d7c82dac3b19e4bdcc617ab21304cba1b5"
     },
     {
-      "path": "oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/AUTHORIZED",
-      "bytes": 0,
-      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    },
-    {
       "path": "oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/README.md",
       "bytes": 954,
       "sha256": "82c7c56e9a028f5b1cf30cb304c6b3abc8f2c6bd3453ec0d7baa70b4b9ac3f6d"
@@ -6795,11 +6790,6 @@
       "sha256": "5e3dcc2844454f5f50f33f2aea3ff1a40ac595fa6844c5514df7f4a4683273fd"
     },
     {
-      "path": "oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/reattach_monitor.pid",
-      "bytes": 6,
-      "sha256": "35d878c33e1729a247967a8a7402f11be0c5659e24a6f94e1da7398d76e5eb53"
-    },
-    {
       "path": "oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/reattach_monitor.py",
       "bytes": 11032,
       "sha256": "91f9df9ede92c2743700733d73759a0c09e40e19c22462358a727d4a91e23c4f"
@@ -6808,11 +6798,6 @@
       "path": "oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/reattach_monitor.stdout",
       "bytes": 0,
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    },
-    {
-      "path": "oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/supervise.pid",
-      "bytes": 6,
-      "sha256": "95eec0feb0ad5f5f3bea6793619e7dcf7cc2df438d0e054ccc7fd9ac22a18ade"
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/supervise.stdout",
@@ -6963,6 +6948,16 @@
       "path": "oracle/0001/evidence/2026-08-22T330000Z-0020-p-det-optp-stage2-diag-review/task.json",
       "bytes": 2116,
       "sha256": "2de14414e35d75f80574caaae32675d53dfa313846872998e5d7487f8489970c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T340000Z-0020-p-det-optp-stage2-diag-wire/README.md",
+      "bytes": 1149,
+      "sha256": "84140e92edf4ee38ea76196a5bce19ca74c13793b28d5cafa2c9bb6ca0f75bc3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T340000Z-0020-p-det-optp-stage2-diag-wire/SHA256SUMS",
+      "bytes": 76,
+      "sha256": "7165ea22431643c6a22f89699fef03583d7517503197fd1f8ad8f7f1a7d0f137"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -7471,18 +7466,18 @@
     },
     {
       "path": "tests/provenance/test_optp_out_stable.py",
-      "bytes": 74820,
-      "sha256": "f4a8d053023c65f5fe5717d11016267290c217512085c95bbbdf0c408b3bf5b0"
+      "bytes": 75503,
+      "sha256": "bfaa56d026d6c27bbb564412ea78f2e6bb8b8aa02b83720734b5fa4b417a1d29"
     },
     {
       "path": "tests/provenance/test_optp_shadow_lifecycle.py",
-      "bytes": 9569,
-      "sha256": "a8987b1d7a58098ce3389671a1a8a8051bcf64ca4236aa26264d80a7f6ef8361"
+      "bytes": 9761,
+      "sha256": "8edd22ec2155268f1464d1da2f62a3ea623834195d5342e280c37931c1e116c6"
     },
     {
       "path": "tests/provenance/test_optp_stage2_diag.py",
-      "bytes": 6286,
-      "sha256": "b74622e8061114c0ed3eaee7930a71b1c4e0d45bd540fe8a7508089ad0ace66b"
+      "bytes": 6384,
+      "sha256": "6c918608c685bc840d1548ed83fd4353351b66627ea9d818d750c305f9f6ac38"
     },
     {
       "path": "tests/provenance/test_patch_cabal_projects.py",
