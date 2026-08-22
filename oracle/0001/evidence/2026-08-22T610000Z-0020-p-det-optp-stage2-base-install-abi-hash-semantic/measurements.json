@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "parent_commit": "289fc4edb2fd8d8bcc9195ae47cfe45c11c1a928",
+  "live_helper_sha256": "8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84",
+  "proposed_helper_sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14",
+  "capture_evidence": "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire",
+  "capture_line_sha256": "3d4176551b9ff6055e18cf5fece3dce2423ce578acf742f8ebd7577ff0a598b8",
+  "incomplete_out": "m2rny7q1kxc45b3pxx800m5dsgs8lwpj-ghc-jvm-native-oracle-9.14",
+  "failure_site": "host:base-4.22.0.0 install (Installing library)",
+  "install_optp_capture": "OptPArgvCapture v1 modes=--abi-hash leftover=236 rsp=0 n=40 err=missing-source",
+  "distinct_from_configure_make": true,
+  "wired": false
+}

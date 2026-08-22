@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1695,
+  "file_count": 1702,
   "files": [
     {
       "path": ".envrc",
@@ -7900,6 +7900,36 @@
       "sha256": "d628c07766c08e7788ca5ed8ea7fd09cfcb983996549429f1ae1a30321291bcc"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T610000Z-0020-p-det-optp-stage2-base-install-abi-hash-semantic/README.md",
+      "bytes": 391,
+      "sha256": "e7ad37a74ff222f724a2a24a9736400e6ba1b47a041c0a465330caf39e3611a3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T610000Z-0020-p-det-optp-stage2-base-install-abi-hash-semantic/hypothesis.json",
+      "bytes": 957,
+      "sha256": "9de1c31e08cf2da3406e19e1e880ae79f222b6a6ab8cc4fe08cb49d110c5c1e1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T610000Z-0020-p-det-optp-stage2-base-install-abi-hash-semantic/measurements.json",
+      "bytes": 802,
+      "sha256": "13fab73eaf92be2cda0ac6bb1cf7cec8dd5f6c94b6544a4bfdf7e22e70fd53c5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T610000Z-0020-p-det-optp-stage2-base-install-abi-hash-semantic/proposal.md",
+      "bytes": 2538,
+      "sha256": "d0d035594231d118d297b2e9526b74ea257d9e02cff888eea33ac28791c2120e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T610000Z-0020-p-det-optp-stage2-base-install-abi-hash-semantic/proposed_optp_out_stable.py",
+      "bytes": 54674,
+      "sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T610000Z-0020-p-det-optp-stage2-base-install-abi-hash-semantic/root-cause-trace.md",
+      "bytes": 2749,
+      "sha256": "d9a2f1e20a2c23883663d88fc2bbe558f17b10817392b68a8f36b43cc825b0fa"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -8423,6 +8453,11 @@
       "path": "tests/provenance/test_optp_stage2_base_capture_proposal.py",
       "bytes": 6151,
       "sha256": "b257375b5bfb22e8f01d305c40c464ef4b3f6c04b7fef83b9d038d4c75ea99f2"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_base_install_abi_hash_semantic.py",
+      "bytes": 13625,
+      "sha256": "ac5b301cb197f0da52d005d4ac4683b2b6cc8f8cc5cbaaf1281fff3fa7db049a"
     },
     {
       "path": "tests/provenance/test_optp_stage2_base_install_capture_proposal.py",

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "statement": "is_cabal_library_abi_hash_install_optp_probe enables cwd-only shadow for captured base library install --abi-hash $out optP argv (600000Z missing-source class).",
+  "falsifier": "Post-wire supervised first realization still fails base-4.22.0.0 install with OptPOutStableError at same site.",
+  "capture_basis": {
+    "evidence": "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/captured/base-install-optp-argv-capture.txt",
+    "modes": "--abi-hash",
+    "leftover": 236,
+    "rsp": 0,
+    "err": "missing-source",
+    "discriminators": [
+      "-fbuilding-cabal-package",
+      "-XNoImplicitPrelude",
+      "no --make",
+      "no -no-hs-main"
+    ]
+  },
+  "rejected": [
+    "Reuse is_cabal_library_make_optp_probe for install (--make absent)",
+    "Unconditional --abi-hash passthrough with module leftovers",
+    "Broaden is_cabal_make_optp_probe (drop -no-hs-main)"
+  ]
+}
