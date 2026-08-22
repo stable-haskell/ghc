@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fragment for native-ghc-capture buildPhase (NOT wired; proposal only).
+export GHC_JVM_OPTP_CAPTURE=1
+export GHC_JVM_OPTP_CAPTURE_V2=1
+export GHC_JVM_OPTP_CAPTURE_H2010_PROBE_TRACE=1
+# Optional correlation with path trace:
+# export GHC_JVM_OPTP_CAPTURE_PATH_TRACE=1

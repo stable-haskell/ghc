@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "wired": false,
+  "base_semantic_helper_sha256": "a95fd399e69322fd4f0e85d2f937343697c645e515b6c27ffdb7b01e48209ee6",
+  "proposed_helper_sha256": "5a7469c96fcd777d31da3b5767a442bc615c7c14f844670866303343fb2cea88",
+  "live_helper_sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14",
+  "capture_flags": [
+    "GHC_JVM_OPTP_CAPTURE=1",
+    "GHC_JVM_OPTP_CAPTURE_V2=1",
+    "GHC_JVM_OPTP_CAPTURE_H2010_PROBE_TRACE=1"
+  ],
+  "optional_path_trace": "GHC_JVM_OPTP_CAPTURE_PATH_TRACE=1",
+  "max_h2010_probe_trace_lines": 64
+}

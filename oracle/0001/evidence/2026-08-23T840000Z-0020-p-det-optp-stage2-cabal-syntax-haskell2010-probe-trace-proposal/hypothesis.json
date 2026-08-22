@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "slice": "840000Z-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-proposal",
+  "parent_falsified_wire": "830000Z",
+  "base_semantic_helper_sha256": "a95fd399e69322fd4f0e85d2f937343697c645e515b6c27ffdb7b01e48209ee6",
+  "proposed_helper_sha256": "5a7469c96fcd777d31da3b5767a442bc615c7c14f844670866303343fb2cea88",
+  "capture_env": "GHC_JVM_OPTP_CAPTURE_H2010_PROBE_TRACE=1",
+  "trace_prefix": "OptPH2010ProbeTrace v1",
+  "max_trace_lines": 64,
+  "host_invocation_scope": "stage2 host Cabal-syntax ord=1",
+  "distinguishes": [
+    "predicate_mismatch_fail_clause",
+    "post_match_h2010_shadow_reject",
+    "post_match_identify_materialize_reject"
+  ],
+  "build_path_neutral": "740000Z stage2 build not OptP-wrapped",
+  "falsifier": "Capture ord=1 shows h2010_probe boolean + branch + shadow/materialize branch conclusively",
+  "proposal_kind": "diagnostic_h2010_probe_trace_only"
+}

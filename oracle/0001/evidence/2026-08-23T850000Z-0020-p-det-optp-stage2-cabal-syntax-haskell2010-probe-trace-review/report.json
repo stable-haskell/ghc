@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "aaebd22012f417de0daf2fd3dd4241265c97bcac",
+  "final_commit": "aaebd22012f417de0daf2fd3dd4241265c97bcac",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "may_wire_scope": "diagnostic h2010 probe-trace capture only: copy oracle/0001/evidence/2026-08-23T840000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-probe-trace-proposal/proposed_optp_out_stable.py (SHA-256 5a7469c96fcd777d31da3b5767a442bc615c7c14f844670866303343fb2cea88) over nix/optp_out_stable.py and add GHC_JVM_OPTP_CAPTURE_H2010_PROBE_TRACE=1 to native-ghc-capture drv (requires GHC_JVM_OPTP_CAPTURE=1 and GHC_JVM_OPTP_CAPTURE_V2=1). One supervised NEW-drv .#native-ghc-capture --offline per capture-plan.md. Revert helper to de900dd4 and remove all capture enablement post-run.",
+    "must_not": [
+      "wire before operator authorizes this 850000Z MAY diagnostic slice",
+      "semantic rule change beyond a95fd399 embedded in 5a7469c9 proposal",
+      "leave GHC_JVM_OPTP_CAPTURE_H2010_PROBE_TRACE on routine .#native-ghc",
+      "treat stage2 build 140/140 as probe evidence (740000Z FACT)",
+      "claim probe trace alone satisfies AC6 or Goal 0020 completion",
+      "--rebuild 346c8c7 / 12kacb1j / d3402mv6 / d4x8nwk / other incomplete outs",
+      "start E6 / E7",
+      "write oracle/expected/0001",
+      "push"
+    ],
+    "first_realization_permitted_after_wire": true,
+    "realization_command": "nix build .#native-ghc-capture -L --max-jobs 1 --cores 4 --offline",
+    "supervision_required": "760000Z class wall/no-output/resource limits; extract OptPH2010ProbeTrace v1 from host Cabal-syntax ord=1 package log",
+    "semantic_wire_may_proceed": false,
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false,
+    "supports_later_semantic_decision": "conditional — only if capture shows predicate match/mismatch conclusively; does not authorize semantic change by itself"
+  },
+  "summary": "VERDICT: MAY wire H2010 probe-trace diagnostic (840000Z) only. 830000Z FACT: host OptPOutStableError falsifier met; build path neutral per 740000Z. Proposal adds OptPH2010ProbeTrace v1 under quadruple-env gate with per-clause booleans, branch order, shadow/materialize correlation. Semantic round-trip off-by-default tests pass. MUST NOT wire here.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "CHECK1 830000Z: wired a95fd399 reverted; host log 9bf3ccec… unchanged; build 140/140 not probe evidence.",
+      "evidence": ["830000Z/diagnosis.md", "830000Z/measurements.json"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2 740000Z: stage2 build Cabal-syntax does not use e4-host-ghc OptP wrap.",
+      "evidence": ["740000Z/hypothesis.json"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK3 DIAGNOSTIC SUFFICIENCY: predicate line + fail_clause + branch order distinguishes mismatch (h2010_probe=0, identify) from post-match shadow reject (h2010_probe=1, h2010_library_make).",
+      "evidence": ["840000Z/proposed_optp_out_stable.py", "test_optp_stage2_cabal_syntax_haskell2010_probe_trace_proposal.py"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK4 NON-INTERFERENCE: h2010_probe_trace_enabled requires v1+v2+H2010_PROBE_TRACE; semantic round-trip identical to a95fd399 when off.",
+      "evidence": ["test_semantic_round_trip_unchanged_when_trace_off"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK5 REDACTION: topo/topo_h only; no raw /nix/store/ or password substrings in trace lines.",
+      "evidence": ["test_predicate_line_format_redaction_and_cap"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK6 ORDERING: branch order 3=nip, 4=h2010, 6=identify mirrors transform elif chain.",
+      "evidence": ["test_branch_order_h2010_before_identify"]
+    },
+    {
+      "kind": "unknown",
+      "text": "CHECK7: Whether live host ord=1 rsp still matches 215-token expanded shape on capture drv; mitigated by exact rsp replay tests.",
+      "evidence": ["810000Z/verified/expanded-shape.json"]
+    }
+  ]
+}
