@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "statement": "approved_shadow_relative_at_token validates the exact ghc.*.rsp created this invocation under source_dirs shadow subtree using the same five-gate confinement as -optP; assert_no_foreign_rsp_forward replaces the @.p-det-optp-out-stable prefix check in main() so sibling @../../…/build/.p-det-optp-out-stable/ghc.*.rsp is accepted only when canonically bound to created.",
+  "falsifier": "Combined semantic wire: host Cabal-syntax compiles modules; rewritten -optP and @ rsp under approved shadow; main gate passes on kv818 sibling topology.",
+  "910000Z_gap": "main prefix rejects sibling @../../…/ghc.*.rsp"
+}

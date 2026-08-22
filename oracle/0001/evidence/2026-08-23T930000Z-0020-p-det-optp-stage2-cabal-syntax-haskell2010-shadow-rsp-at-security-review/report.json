@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-rsp-at-security-review",
+  "goal_id": "0020",
+  "role": "adversarial-security-reviewer",
+  "base_commit": "4f640344a9318750b974ab2ce3684ee3a8fe73d8",
+  "final_commit": "4f640344a9318750b974ab2ce3684ee3a8fe73d8",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "security_sensitive": true,
+    "prior_910000Z_may_insufficient": true,
+    "may_wire_scope": "combined semantic helper only: copy oracle/0001/evidence/2026-08-23T920000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-rsp-at-semantic/proposed_optp_out_stable.py (SHA-256 d1cc1226efec139290ed60f189bde10869bbc18f0e2a75fb0339e79b73c8c2f4) over nix/optp_out_stable.py. Includes 47d14740 shadow-relative -optP, 838c2902 writable_rsp_root placement, and d1cc1226 approved_shadow_relative_at_token main gate. One supervised NEW-drv .#native-ghc --offline. Falsifier: host Cabal-syntax compiles modules; -optP and @ under approved shadow.",
+    "must_not": [
+      "wire 838c2902 without d1cc1226 @ acceptance",
+      "wire before operator authorizes this 930000Z MAY combined slice",
+      "rely on prior 910000Z MAY alone",
+      "enable capture on semantic wire",
+      "--rebuild kv818iqs / incomplete outs",
+      "start E6 / E7",
+      "complete Goal 0020",
+      "push"
+    ],
+    "first_realization_permitted_after_wire": true,
+    "realization_command": "nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline",
+    "capture_wire_may_proceed": false,
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false
+  },
+  "summary": "VERDICT: MAY wire combined H2010 semantic (d1cc1226) only. Fresh re-review of shadow-relative + shadow-rsp + assert_no_foreign_rsp_forward closes 910000Z correctness gap without weakening confinement. Prior 910000Z MAY insufficient. No medium+ blockers.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "CHECK1 GAP: 900000Z main prefix rejected sibling @../../…/ghc.*.rsp; fail-first test_900000Z_prefix_rejects_sibling_at.",
+      "evidence": ["920000Z/proposal.md"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK2 FIX: approved_shadow_relative_at_token binds exact created path; assert_no_foreign_rsp_forward enforces 1:1 @/rsp in main.",
+      "evidence": ["test_sibling_topology_main_gate_passes"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK3 COMBINED: -optP and @ share approved_shadow_relative_optp five-gate rule; no new write surface beyond shadow_root.",
+      "evidence": ["approved_shadow_relative_at_token", "writable_rsp_root"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK4 REJECT: foreign/stale/symlink rsp and traversal covered by adversarial tests.",
+      "evidence": ["test_foreign_at_rejected", "test_symlink_rsp_dest_rejected"]
+    }
+  ],
+  "findings": {
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 0
+  }
+}

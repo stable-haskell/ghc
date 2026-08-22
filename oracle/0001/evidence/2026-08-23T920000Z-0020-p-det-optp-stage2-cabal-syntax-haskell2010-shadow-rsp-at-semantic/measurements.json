@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "proposal_parent_commit": "4f640344a9318750b974ab2ce3684ee3a8fe73d8",
+  "parent_helper_sha256": "838c29027150b32a3fa200769fc26041b20de4533990eef3b8c9332db2216b86",
+  "proposed_helper_sha256": "d1cc1226efec139290ed60f189bde10869bbc18f0e2a75fb0339e79b73c8c2f4",
+  "live_helper_sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14",
+  "910000Z_gap": "main prefix rejects sibling @../../…/ghc.*.rsp",
+  "wired": false
+}
