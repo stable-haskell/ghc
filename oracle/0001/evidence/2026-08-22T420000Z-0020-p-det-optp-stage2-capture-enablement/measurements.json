@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "slice": "P-DET-OPTP-STAGE2-CAPTURE-ENABLEMENT",
-  "base_commit": "309891b",
+  "base_commit": "efee423",
   "live_native_ghc_sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae",
   "proposed_native_ghc_sha256": "e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958",
   "helper_sha256": "9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99",

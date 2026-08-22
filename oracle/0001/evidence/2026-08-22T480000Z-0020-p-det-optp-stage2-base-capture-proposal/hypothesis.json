@@ -8,5 +8,5 @@
     "Reuse hp2ps/unlit 440000Z capture shapes for base semantic fix",
     "Host/supervisor env without derivation export"
   ],
-  "prior_capture_consumed": "440000Z enablement removed at 1e701c0"
+  "prior_capture_consumed": "440000Z enablement removed at 0f30f33"
 }

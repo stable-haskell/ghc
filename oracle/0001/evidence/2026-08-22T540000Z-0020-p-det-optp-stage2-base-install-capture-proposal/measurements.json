@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "parent_commit": "ddc5e79",
+  "parent_commit": "dd263f1",
   "live_helper_sha256": "8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84",
   "live_nix_sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae",
   "proposed_nix_sha256": "e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958",

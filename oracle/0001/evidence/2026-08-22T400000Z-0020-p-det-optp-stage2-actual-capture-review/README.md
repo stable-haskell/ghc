@@ -6,7 +6,7 @@ Read-only isolated review of proposed capture helper
 over live rev 9 `nix/optp_out_stable.py`
 (`857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd`).
 
-Base commit `35487c9` (forensic bundle committed). Capture **not wired**.
+Base commit `3025507` (forensic bundle committed). Capture **not wired**.
 
 ## VERDICT
 

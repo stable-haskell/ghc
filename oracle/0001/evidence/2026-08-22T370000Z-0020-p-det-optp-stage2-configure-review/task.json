@@ -3,7 +3,7 @@
   "run_id": "0020-p-det-optp-stage2-configure-review",
   "goal_id": "0020",
   "role": "adversarial-reviewer",
-  "base_commit": "3d8356dd869b3ce517772948c9dfaead4835e76e",
+  "base_commit": "f2298e57a3f86e6c1ee37e011dd077a6b930a774",
   "branch": "agent/cursor/0020-p-det-optp-stage2-configure-review",
   "worktree": "/Users/angerman/.cursor/worktrees/zw3rk-jvm-ghc/stage2-configure-review",
   "objective": "Fresh isolated read-only MAY vs MUST NOT review of proposed P-DET-OPTP-STAGE2-CONFIGURE helper (rev 9, SHA-256 857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd) over nix/optp_out_stable.py only. Answer is_configure_optp_only_probe strictness, cwd-only CPP semantics, hp2ps/unlit fix without E6/E7/QUERY broaden, lifecycle rev7, post-MAY first-realization gate, izarymsg/DX1 preservation.",

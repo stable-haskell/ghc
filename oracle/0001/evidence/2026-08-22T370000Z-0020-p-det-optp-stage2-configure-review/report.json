@@ -3,7 +3,7 @@
   "run_id": "0020-p-det-optp-stage2-configure-review",
   "goal_id": "0020",
   "role": "adversarial-reviewer",
-  "base_commit": "3d8356dd869b3ce517772948c9dfaead4835e76e",
+  "base_commit": "f2298e57a3f86e6c1ee37e011dd077a6b930a774",
   "final_commit": null,
   "status": "completed",
   "verdict": {
@@ -38,7 +38,7 @@
   "observations": [
     {
       "kind": "fact",
-      "text": "Isolation: read-only review at base_commit 3d8356dd869b3ce517772948c9dfaead4835e76e on branch agent/cursor/0020-p-det-optp-stage2-configure-review. Writes limited to oracle/0001/evidence/2026-08-22T370000Z-0020-p-det-optp-stage2-configure-review/. children_active=false. No live nix edit, nix-build, --rebuild, E6/E7, Goal completion, push, or children.",
+      "text": "Isolation: read-only review at base_commit f2298e57a3f86e6c1ee37e011dd077a6b930a774 on branch agent/cursor/0020-p-det-optp-stage2-configure-review. Writes limited to oracle/0001/evidence/2026-08-22T370000Z-0020-p-det-optp-stage2-configure-review/. children_active=false. No live nix edit, nix-build, --rebuild, E6/E7, Goal completion, push, or children.",
       "evidence": [
         "task.json"
       ]

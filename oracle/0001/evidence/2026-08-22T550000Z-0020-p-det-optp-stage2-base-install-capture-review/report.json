@@ -3,8 +3,8 @@
   "run_id": "0020-p-det-optp-stage2-base-install-capture-review",
   "goal_id": "0020",
   "role": "adversarial-reviewer",
-  "base_commit": "79f6d9157ce1f864839afd0c90f03ef312f90845",
-  "final_commit": "79f6d9157ce1f864839afd0c90f03ef312f90845",
+  "base_commit": "289867ffd698538052a9350c76cd31b518f84828",
+  "final_commit": "289867ffd698538052a9350c76cd31b518f84828",
   "status": "completed",
   "children_active": false,
   "verdict": {
@@ -15,7 +15,7 @@
       "wire capture enablement before annotated review-196 tag",
       "semantic guess or broaden library/exe MAKE probes without install capture extraction",
       "leave capture enablement or .#native-ghc-capture for AC6/routine builds",
-      "remove enablement with blind sed that leaves stray }; (25bda8a regression)",
+      "remove enablement with blind sed that leaves stray }; (08baff5 regression)",
       "--rebuild i9337bf / pgcg3a3n / fn83yaj / 0c76rq9",
       "start E6 / E7",
       "complete Goal 0020 / fill AC6 / write oracle/expected/0001",
@@ -33,7 +33,7 @@
   "observations": [
     {
       "kind": "fact",
-      "text": "Isolation: read-only review at 79f6d91; writes limited to 550000Z review dir.",
+      "text": "Isolation: read-only review at 289867f; writes limited to 550000Z review dir.",
       "evidence": ["task.json"]
     },
     {
@@ -51,7 +51,7 @@
     },
     {
       "kind": "fact",
-      "text": "CHECK3: Flake fragment insert/remove round-trips to golden da4f6fc3; nix flake metadata offline succeeds on round-trip result; 25bda8a stray-brace regression documented.",
+      "text": "CHECK3: Flake fragment insert/remove round-trips to golden da4f6fc3; nix flake metadata offline succeeds on round-trip result; 08baff5 stray-brace regression documented.",
       "evidence": ["flake_enablement_removal.md", "FlakeEnablementRemovalGuardTests"]
     },
     {

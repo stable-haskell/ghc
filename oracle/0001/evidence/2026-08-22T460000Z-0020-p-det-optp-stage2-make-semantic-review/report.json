@@ -3,8 +3,8 @@
   "run_id": "0020-p-det-optp-stage2-make-semantic-review",
   "goal_id": "0020",
   "role": "adversarial-reviewer",
-  "base_commit": "249eea8",
-  "final_commit": "249eea8",
+  "base_commit": "6dda3e0",
+  "final_commit": "6dda3e0",
   "status": "completed",
   "children_active": false,
   "verdict": {
@@ -36,7 +36,7 @@
   "observations": [
     {
       "kind": "fact",
-      "text": "Isolation: read-only review at base_commit 249eea8 on branch agent/cursor/0020-p-det-optp-stage2-make-semantic-review. Writes limited to oracle/0001/evidence/2026-08-22T460000Z-0020-p-det-optp-stage2-make-semantic-review/. children_active=false. No live nix/flake edit, nix-build, --rebuild, E6/E7, Goal completion, push, or children.",
+      "text": "Isolation: read-only review at base_commit 6dda3e0 on branch agent/cursor/0020-p-det-optp-stage2-make-semantic-review. Writes limited to oracle/0001/evidence/2026-08-22T460000Z-0020-p-det-optp-stage2-make-semantic-review/. children_active=false. No live nix/flake edit, nix-build, --rebuild, E6/E7, Goal completion, push, or children.",
       "evidence": ["task.json"]
     },
     {
@@ -83,7 +83,7 @@
     },
     {
       "kind": "fact",
-      "text": "CHECK6 FACT (MAP): proposal.md MAP — copy proposed helper over nix/optp_out_stable.py only; one supervised NEW-drv first realization; capture env off; no semantic broaden beyond --make/-no-hs-main/$out optP class. enablement removed at 1e701c0; live native-ghc lacks optpCaptureBuild.",
+      "text": "CHECK6 FACT (MAP): proposal.md MAP — copy proposed helper over nix/optp_out_stable.py only; one supervised NEW-drv first realization; capture env off; no semantic broaden beyond --make/-no-hs-main/$out optP class. enablement removed at 0f30f33; live native-ghc lacks optpCaptureBuild.",
       "evidence": [
         "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/proposal.md",
         "nix/native-ghc.nix",

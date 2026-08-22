@@ -25,6 +25,33 @@ class ManifestContractTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    def test_canonical_history_since_review_146_has_no_forbidden_attribution(
+        self,
+    ) -> None:
+        trailer = "Co-authored-by: Cursor <cursoragent@cursor.com>"
+        base = subprocess.check_output(
+            ["git", "rev-parse", "review-146^{commit}"],
+            cwd=ROOT,
+            text=True,
+        ).strip()
+        commits = subprocess.check_output(
+            ["git", "rev-list", f"{base}..HEAD"],
+            cwd=ROOT,
+            text=True,
+        ).splitlines()
+        self.assertGreater(len(commits), 0)
+        for commit in commits:
+            body = subprocess.check_output(
+                ["git", "log", "-1", "--format=%B", commit],
+                cwd=ROOT,
+                text=True,
+            )
+            self.assertNotIn(
+                trailer,
+                [line.strip() for line in body.splitlines()],
+                msg=f"forbidden trailer in {commit}",
+            )
+
     def test_flake_nix_hash_matches_handoff_manifest(self) -> None:
         import hashlib
 

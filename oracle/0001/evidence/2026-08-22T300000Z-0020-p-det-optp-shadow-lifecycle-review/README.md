@@ -8,7 +8,7 @@ over `nix/optp_out_stable.py` only.
 
 Isolation: worktree
 `/Users/angerman/.cursor/worktrees/zw3rk-jvm-ghc/lifecycle-may` at
-`f8dd811daf3aeb7c36384e2f6a568cf33f790d42`. Read-only except this
+`086af5e2d4c9dda0e6ebb639b9d6add52fb2bf99`. Read-only except this
 evidence directory. No nix-build, no live-recipe edit, no E6/E7, no
 children, no push. Writer summaries not trusted. Untracked DX1 evidence
 preserved.

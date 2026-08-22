@@ -10,7 +10,7 @@ on unpushed tip `77b7511`. Exit 143 (SIGTERM). No out-link created.
 | Field | Value |
 |-------|-------|
 | Aborted commit (bad tip) | `77b7511e507b51b28444b1b8d9e91199ac7d3339` |
-| Corrected tip | `10baaaaae432986dfb7bf8e69669c06a68d3cb79` (same tree, trailer removed) |
+| Corrected tip | `1b7cc4d91546814db1953b32f4c3632970c7b975` (same tree, trailer removed) |
 | drv (aborted attempt) | `d609zj7n3glzwjs8lr9436j93mcnmhk8-ghc-jvm-native-oracle-9.14` |
 | Supervisor PID | 77260 (terminated) |
 | nix build PID | 77261 (terminated) |
@@ -30,4 +30,4 @@ base capture realization. Prior incomplete outs (`0c76rq9`, `m75zq7di`, `hr4ymp0
 - `nix-build.aborted-preflight.log` — stage1 through ghc-9.14 build start
 - `wrapper.log` — heartbeats only (no done line)
 
-Restart supervised capture only from corrected tip `10baaaa`.
+Restart supervised capture only from corrected tip `1b7cc4d`.

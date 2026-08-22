@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Flake capture enablement removal (bounded MAP step 3)
 
-**FACT:** `25bda8a` fixed a stray `};` left when capture fragment was removed with
+**FACT:** `08baff5` fixed a stray `};` left when capture fragment was removed with
 blind `sed`, breaking `nix` evaluation.
 
 ## Insert (wire only)

@@ -9,5 +9,5 @@
 | Host `GHC_JVM_OPTP_CAPTURE=1 nix build --impure .#native-ghc` | **NO** (arbitrary host env not in builder) |
 | Supervisor subprocess env on `nix build` | **NO** (same sandbox isolation) |
 
-Helper wired at `309891b` reads `os.environ.get("GHC_JVM_OPTP_CAPTURE") == "1"`.
+Helper wired at `efee423` reads `os.environ.get("GHC_JVM_OPTP_CAPTURE") == "1"`.
 Without derivation-internal export, capture hook stays off during configure.

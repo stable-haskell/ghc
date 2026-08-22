@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "slice": "P-DET-OPTP-STAGE2-CAPTURE-first-realization",
-  "wire_commit": "67b3e3a",
+  "wire_commit": "a811bdc",
   "drv": "/nix/store/dr14aggpsnsfb9kjbc0g246x83qiyxgp-ghc-jvm-native-oracle-9.14.drv",
   "drv_hash": "sha256:1d0wpkj9f3hx7vj4hram6c5gkzi3a12qx01a51vhpbqwgd1i70ad",
   "incomplete_out": "/nix/store/hr4ymp0qa767z3ijpbaf185v1lnsg0yw-ghc-jvm-native-oracle-9.14",

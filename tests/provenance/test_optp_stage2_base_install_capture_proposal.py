@@ -188,7 +188,7 @@ class FlakeEnablementRemovalGuardTests(unittest.TestCase):
 
     def test_stray_brace_regression_documented(self) -> None:
         doc = (EV / "flake_enablement_removal.md").read_text(encoding="utf-8")
-        self.assertIn("25bda8a", doc)
+        self.assertIn("08baff5", doc)
         self.assertIn("stray", doc.lower())
 
 

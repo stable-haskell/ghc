@@ -3,7 +3,7 @@
   "run_id": "0020-p-det-optp-shadow-lifecycle-review",
   "goal_id": "0020",
   "role": "adversarial-reviewer",
-  "base_commit": "f8dd811daf3aeb7c36384e2f6a568cf33f790d42",
+  "base_commit": "086af5e2d4c9dda0e6ebb639b9d6add52fb2bf99",
   "branch": "agent/cursor/0020-p-det-optp-shadow-lifecycle-review",
   "worktree": "/Users/angerman/.cursor/worktrees/zw3rk-jvm-ghc/lifecycle-may",
   "objective": "Fresh isolated read-only adversarial/concurrency/security review of P-DET-OPTP-SHADOW-LIFECYCLE. Verdict MAY or MUST NOT for wiring proposed_optp_out_stable.py → nix/optp_out_stable.py only. Do not patch, wire, native-ghc, E6/E7, complete Goal 0020, unblock Goal 0001, or push.",
@@ -74,7 +74,7 @@
   },
   "network_policy": "disabled",
   "stop_conditions": [
-    "HEAD is not f8dd811daf3aeb7c36384e2f6a568cf33f790d42",
+    "HEAD is not 086af5e2d4c9dda0e6ebb639b9d6add52fb2bf99",
     "nix-build attempted",
     "native-ghc attempted",
     "E6/E7 started",

@@ -3,8 +3,8 @@
   "run_id": "0020-p-det-optp-stage2-base-capture-review",
   "goal_id": "0020",
   "role": "adversarial-reviewer",
-  "base_commit": "6578e44",
-  "final_commit": "6578e44",
+  "base_commit": "644bdb6",
+  "final_commit": "644bdb6",
   "status": "completed",
   "children_active": false,
   "verdict": {
@@ -33,7 +33,7 @@
   "observations": [
     {
       "kind": "fact",
-      "text": "Isolation: read-only review at 6578e44; writes limited to 490000Z review dir; no nix/flake edit or nix-build.",
+      "text": "Isolation: read-only review at 644bdb6; writes limited to 490000Z review dir; no nix/flake edit or nix-build.",
       "evidence": ["task.json"]
     },
     {
@@ -59,7 +59,7 @@
     },
     {
       "kind": "fact",
-      "text": "CHECK4: Prior 430000Z MAY authorized hp2ps/unlit capture; enablement removed at 1e701c0. hypothesis.json records prior_capture_consumed. Fresh MAY required before re-enable — satisfied by this review.",
+      "text": "CHECK4: Prior 430000Z MAY authorized hp2ps/unlit capture; enablement removed at 0f30f33. hypothesis.json records prior_capture_consumed. Fresh MAY required before re-enable — satisfied by this review.",
       "evidence": [
         "oracle/0001/evidence/2026-08-22T430000Z-0020-p-det-optp-stage2-capture-enablement-review/report.json",
         "git log --grep=remove temporary enablement"

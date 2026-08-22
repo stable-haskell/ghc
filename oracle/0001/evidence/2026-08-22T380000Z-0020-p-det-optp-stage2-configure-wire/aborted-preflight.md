@@ -10,7 +10,7 @@ on unpushed tip `ac7d28c`. Exit 143 (SIGTERM). No out-link created.
 | Field | Value |
 |-------|-------|
 | Aborted commit (bad tip) | `ac7d28cb9bca3b991857b670d961cb472c11bd9a` |
-| Corrected tip | `6f81484b4514c4b06a8353eecfdaa52433ea0352` (same tree, trailer removed) |
+| Corrected tip | `18b4ba88fa5e2bd72dfdd44d32e1431dcd613e1b` (same tree, trailer removed) |
 | drv (aborted attempt) | `zw70mjmvb66g87qq11jyp8xkilvz0ywb-ghc-jvm-native-oracle-9.14` |
 | Supervisor PID | 28206 (terminated) |
 | nix build PID | 28209 (terminated) |
@@ -30,4 +30,4 @@ DX1 untracked evidence preserved.
 - `nix-build.log` — truncated stage1 start
 - `wrapper.log` — start line only (no done line)
 
-Restart supervised first realization only from corrected tip `6f81484`.
+Restart supervised first realization only from corrected tip `18b4ba8`.

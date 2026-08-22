@@ -6,9 +6,9 @@ Read-only isolated review of sandbox capture enablement proposal
 
 - Live `nix/native-ghc.nix`: SHA-256 `33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae`
 - Proposed `proposed_native_ghc.nix`: SHA-256 `e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958`
-- Helper already wired: `nix/optp_out_stable.py` SHA-256 `9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99` (`309891b`)
+- Helper already wired: `nix/optp_out_stable.py` SHA-256 `9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99` (`efee423`)
 
-Base commit `995853d` (enablement proposal committed). Capture build **not started**.
+Base commit `b093e0c` (enablement proposal committed). Capture build **not started**.
 
 ## VERDICT
 

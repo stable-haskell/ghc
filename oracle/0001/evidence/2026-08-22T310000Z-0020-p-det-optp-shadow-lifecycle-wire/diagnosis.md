@@ -12,7 +12,7 @@ absent.
 
 | Item | Value |
 |------|--------|
-| HEAD | `011af7fe261b2c8ea11a8b4e43fdbc0292b40690` |
+| HEAD | `c905cd65ff4829f5b0ee9465c5ef2bdc71420d18` |
 | `make review-status` | `review-146`; 4 commits since; review gate not yet due |
 | drv | `/nix/store/2i7nbiyxsbslqyrlfy6vvvvb05j463vq-ghc-jvm-native-oracle-9.14.drv` |
 | intended / incomplete out | `/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14` |

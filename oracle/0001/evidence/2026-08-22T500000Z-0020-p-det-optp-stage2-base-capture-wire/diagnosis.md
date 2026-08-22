@@ -4,7 +4,7 @@
 ## Verified outcome
 
 Supervised `.#native-ghc-capture --offline` NEW-drv from corrected tip
-`f33a36e` (drv `d609zj7n…`) failed at stage2 `host:base-4.22.0.0` (builder
+`4c79fd6` (drv `d609zj7n…`) failed at stage2 `host:base-4.22.0.0` (builder
 exit 2; nix exit 1). **Capture target achieved:** incomplete out
 `fn83yaj…` contains `OptPArgvCapture v1` for base.
 

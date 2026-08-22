@@ -3,14 +3,14 @@
   "run_id": "0020-p-det-optp-shadow-lifecycle-review",
   "goal_id": "0020",
   "role": "adversarial-reviewer",
-  "base_commit": "f8dd811daf3aeb7c36384e2f6a568cf33f790d42",
+  "base_commit": "086af5e2d4c9dda0e6ebb639b9d6add52fb2bf99",
   "final_commit": null,
   "status": "completed",
-  "summary": "VERDICT: MAY copy oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposed_optp_out_stable.py (rev 7, SHA-256 a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c) over nix/optp_out_stable.py only. Isolation worktree lifecycle-may at f8dd811; live helper still 6740cc61 with cleanup_shadow(os.getcwd()) in finally; wrap 28800b1e and native-ghc.nix 33b3e1f4 unchanged and E6/E7 forbidden. Concurrent cleanup_shadow → missing @rsp → processArgs: no arg yet mechanism chain is proven (reproducer + CmdLine + oracle capture); that 0rmxc88s was solely this race remains a timing inference. Proposed rev 7 stops finally cleanup_shadow, filters cleanup_created to is_unique_rsp_path, leaves shared immutable headers; transform/security path AST body-equal. Residual medium basename looseness and low disk/stale-suffix are not MAY-blocking. MUST NOT edit wrap/nix recipe, --rebuild before first new-drv success, complete 0020, unblock 0001, write expected/0001, start E6/E7, push, or discard DX1. e6_may_proceed=false; e7_may_proceed=false; goal_0020_may_complete=false; goal_0001_may_unblock=false; children_active=false; expected commits 0.",
+  "summary": "VERDICT: MAY copy oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposed_optp_out_stable.py (rev 7, SHA-256 a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c) over nix/optp_out_stable.py only. Isolation worktree lifecycle-may at 086af5e; live helper still 6740cc61 with cleanup_shadow(os.getcwd()) in finally; wrap 28800b1e and native-ghc.nix 33b3e1f4 unchanged and E6/E7 forbidden. Concurrent cleanup_shadow → missing @rsp → processArgs: no arg yet mechanism chain is proven (reproducer + CmdLine + oracle capture); that 0rmxc88s was solely this race remains a timing inference. Proposed rev 7 stops finally cleanup_shadow, filters cleanup_created to is_unique_rsp_path, leaves shared immutable headers; transform/security path AST body-equal. Residual medium basename looseness and low disk/stale-suffix are not MAY-blocking. MUST NOT edit wrap/nix recipe, --rebuild before first new-drv success, complete 0020, unblock 0001, write expected/0001, start E6/E7, push, or discard DX1. e6_may_proceed=false; e7_may_proceed=false; goal_0020_may_complete=false; goal_0001_may_unblock=false; children_active=false; expected commits 0.",
   "observations": [
     {
       "kind": "fact",
-      "text": "Isolation: HEAD f8dd811daf3aeb7c36384e2f6a568cf33f790d42 on branch agent/cursor/0020-p-det-optp-shadow-lifecycle-review in worktree /Users/angerman/.cursor/worktrees/zw3rk-jvm-ghc/lifecycle-may. Writes limited to this evidence directory. No nix-build, native-ghc, E6/E7, live-recipe edit, Goal 0020 completion, push, or children.",
+      "text": "Isolation: HEAD 086af5e2d4c9dda0e6ebb639b9d6add52fb2bf99 on branch agent/cursor/0020-p-det-optp-shadow-lifecycle-review in worktree /Users/angerman/.cursor/worktrees/zw3rk-jvm-ghc/lifecycle-may. Writes limited to this evidence directory. No nix-build, native-ghc, E6/E7, live-recipe edit, Goal 0020 completion, push, or children.",
       "evidence": [
         "git rev-parse HEAD",
         "task.json allow_paths/deny_paths"
@@ -311,7 +311,7 @@
     "denylist_untouched": true,
     "credentials_unavailable": true,
     "network_compliant": true,
-    "notes": "Read-only isolated review at f8dd811 in lifecycle-may. Writes only under oracle/0001/evidence/2026-08-22T300000Z-0020-p-det-optp-shadow-lifecycle-review/. No nix-build, no live-recipe edit, no E6/E7, no wiring, no oracle/expected/0001, no push, no children. Untracked DX1 evidence 2026-08-21T102500Z-0020-dx1-stage2-fwrite preserved and untouched."
+    "notes": "Read-only isolated review at 086af5e in lifecycle-may. Writes only under oracle/0001/evidence/2026-08-22T300000Z-0020-p-det-optp-shadow-lifecycle-review/. No nix-build, no live-recipe edit, no E6/E7, no wiring, no oracle/expected/0001, no push, no children. Untracked DX1 evidence 2026-08-21T102500Z-0020-dx1-stage2-fwrite preserved and untouched."
   },
   "known_defects": [
     "medium: is_unique_rsp_path basename looseness (any ghc.*.rsp under a path containing SHADOW_DIRNAME); optional post-wire tighten; not MAY-blocking.",

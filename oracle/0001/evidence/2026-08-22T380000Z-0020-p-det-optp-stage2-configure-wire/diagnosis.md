@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # First realization FAILED (P-DET-OPTP-STAGE2-CONFIGURE)
 
-Supervised first realization from corrected tip `0d72221` / wire `6f81484`.
+Supervised first realization from corrected tip `74a45b5` / wire `18b4ba8`.
 Helper rev 9 (`857208aa…`) confirmed in incomplete out `m75zq7di`.
 
 ## RESULT

@@ -1,4 +1,4 @@
-HEAD: 011af7fe261b2c8ea11a8b4e43fdbc0292b40690
+HEAD: c905cd65ff4829f5b0ee9465c5ef2bdc71420d18
 
 SHASUMS:
   839fa47eba3360790a71afa5a041ea25518de1ed  nix/native-ghc.nix

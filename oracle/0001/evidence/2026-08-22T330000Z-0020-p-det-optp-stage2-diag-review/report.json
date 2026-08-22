@@ -3,7 +3,7 @@
   "run_id": "0020-p-det-optp-stage2-diag-review",
   "goal_id": "0020",
   "role": "adversarial-reviewer",
-  "base_commit": "f9a33f4e50dfa0adb5a4c3677374b567cc039b41",
+  "base_commit": "b07416da1df9a6e06bc2c4098c0afc9fb94259f6",
   "final_commit": null,
   "status": "completed",
   "verdict": {
@@ -30,7 +30,7 @@
   "observations": [
     {
       "kind": "fact",
-      "text": "Isolation: worktree stage2-diag-may at base_commit f9a33f4e50dfa0adb5a4c3677374b567cc039b41 on branch agent/cursor/0020-p-det-optp-stage2-diag-review. Writes limited to this evidence directory. children_active=false. No live nix edit, nix-build, --rebuild, E6/E7, Goal completion, push, or children in this review.",
+      "text": "Isolation: worktree stage2-diag-may at base_commit b07416da1df9a6e06bc2c4098c0afc9fb94259f6 on branch agent/cursor/0020-p-det-optp-stage2-diag-review. Writes limited to this evidence directory. children_active=false. No live nix edit, nix-build, --rebuild, E6/E7, Goal completion, push, or children in this review.",
       "evidence": [
         "task.json",
         "git rev-parse HEAD"

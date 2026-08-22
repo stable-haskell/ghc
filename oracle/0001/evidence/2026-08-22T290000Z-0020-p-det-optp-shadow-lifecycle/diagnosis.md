@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # P-DET-OPTP-SHADOW-LIFECYCLE — diagnosis (after review-146)
 
-Parent: `c5c7df2` (evidence after annotated `review-146` on `7edd669`).
+Parent: `6bd704d` (evidence after annotated `review-146` on `7edd669`).
 Live helper SHA-256 still
 `6740cc618f201df561c3562610b689f92e1545599d556384c6b85481a0f5e57a`.
 No live helper edit in this evidence. No `--rebuild`. Not E6/E7.

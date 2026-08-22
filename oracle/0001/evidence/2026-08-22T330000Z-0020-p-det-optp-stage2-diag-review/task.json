@@ -3,7 +3,7 @@
   "run_id": "0020-p-det-optp-stage2-diag-review",
   "goal_id": "0020",
   "role": "adversarial-reviewer",
-  "base_commit": "f9a33f4e50dfa0adb5a4c3677374b567cc039b41",
+  "base_commit": "b07416da1df9a6e06bc2c4098c0afc9fb94259f6",
   "branch": "agent/cursor/0020-p-det-optp-stage2-diag-review",
   "worktree": "/Users/angerman/.cursor/worktrees/zw3rk-jvm-ghc/stage2-diag-may",
   "objective": "Fresh isolated read-only MAY vs MUST NOT review of proposed P-DET-OPTP-STAGE2-DIAG helper (ARGV_SHAPE_ON_ERROR=True only) over nix/optp_out_stable.py. Answer diff-only, redaction, wrap-probe vs first-realization, AC6 flag flip, non-semantic, E6/E7/AC6 status.",

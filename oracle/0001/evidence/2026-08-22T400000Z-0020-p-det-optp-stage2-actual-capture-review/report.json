@@ -3,7 +3,7 @@
   "run_id": "0020-p-det-optp-stage2-actual-capture-review",
   "goal_id": "0020",
   "role": "adversarial-reviewer",
-  "base_commit": "35487c9",
+  "base_commit": "3025507",
   "final_commit": null,
   "status": "completed",
   "verdict": {
@@ -38,7 +38,7 @@
   "observations": [
     {
       "kind": "fact",
-      "text": "Isolation: read-only review at base_commit 35487c9 on branch agent/cursor/0020-p-det-optp-stage2-actual-capture-review. Writes limited to oracle/0001/evidence/2026-08-22T400000Z-0020-p-det-optp-stage2-actual-capture-review/. children_active=false. No live nix edit, nix-build, --rebuild, E6/E7, Goal completion, push, or children.",
+      "text": "Isolation: read-only review at base_commit 3025507 on branch agent/cursor/0020-p-det-optp-stage2-actual-capture-review. Writes limited to oracle/0001/evidence/2026-08-22T400000Z-0020-p-det-optp-stage2-actual-capture-review/. children_active=false. No live nix edit, nix-build, --rebuild, E6/E7, Goal completion, push, or children.",
       "evidence": [
         "task.json"
       ]

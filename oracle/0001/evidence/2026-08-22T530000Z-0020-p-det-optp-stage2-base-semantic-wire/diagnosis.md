@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Base semantic wire first realization (530000Z)
 
-Supervised NEW-drv `.#native-ghc --offline` after wire (`78761e6` helper
-`8c4fb4f1…`; flake fix `25bda8a`).
+Supervised NEW-drv `.#native-ghc --offline` after wire (`6335613` helper
+`8c4fb4f1…`; flake fix `08baff5`).
 
 ## FACT
 

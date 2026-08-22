@@ -4,7 +4,7 @@
   "drv": "zw70mjmvb66g87qq11jyp8xkilvz0ywb-ghc-jvm-native-oracle-9.14",
   "drv_hash": "sha256:03ff5ai6mb811kfrjqkqarw4gfmh922r8h97bgjc32qcmpnxs5id",
   "incomplete_out": "/nix/store/m75zq7di4p56mpp1dbcn3r0sphp0qqck-ghc-jvm-native-oracle-9.14",
-  "wire_commit": "6f81484b4514c4b06a8353eecfdaa52433ea0352",
+  "wire_commit": "18b4ba88fa5e2bd72dfdd44d32e1431dcd613e1b",
   "helper_sha256": "857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd",
   "wall_s": 2386.5,
   "exit": 1,

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # P-DET-OPTP-STAGE2-CAPTURE first realization
 
-Supervised `.#native-ghc-capture --offline` after enablement wire (`67b3e3a`).
+Supervised `.#native-ghc-capture --offline` after enablement wire (`a811bdc`).
 
 ## FACT
 

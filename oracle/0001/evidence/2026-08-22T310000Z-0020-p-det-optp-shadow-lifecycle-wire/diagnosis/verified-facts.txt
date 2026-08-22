@@ -1,5 +1,5 @@
 === HEAD ===
-011af7fe261b2c8ea11a8b4e43fdbc0292b40690
+c905cd65ff4829f5b0ee9465c5ef2bdc71420d18
 === SHA1 ===
 839fa47eba3360790a71afa5a041ea25518de1ed  nix/native-ghc.nix
 0bbe025122544b738ce18299b779392e330037ce  nix/optp_out_stable.py
@@ -101,7 +101,7 @@ make: *** [Makefile:728: stage2] Error 1
 === MEASUREMENTS ORIG ===
 {
   "evidence_id": "2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire",
-  "git_head": "011af7fe261b2c8ea11a8b4e43fdbc0292b40690",
+  "git_head": "c905cd65ff4829f5b0ee9465c5ef2bdc71420d18",
   "review_status": {
     "last_review_tag": "review-146",
     "commits_since_review": 4,
