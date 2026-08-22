@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-SHADOW-LIFECYCLE: concurrent cleanup vs in-flight @rsp.
 
-Live helper still has the defective cleanup_shadow-in-finally behavior.
-Proposed helper (evidence 2026-08-22T290000Z) removes that race. Do not
-wire until isolated MAY.
+Live helper is wired to proposed rev 7 (review 51ca9ceb MAY): main()
+finally does not call cleanup_shadow. cleanup_shadow remains as an API
+that can still unlink sibling in-flight @rsp if invoked explicitly.
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ MISSING = EV / "captured" / "missing-rsp-processArgs.txt"
 ORACLE_GHC = Path(
     "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/bin/ghc"
 )
-LIVE_SHA = "6740cc618f201df561c3562610b689f92e1545599d556384c6b85481a0f5e57a"
+LIVE_SHA = "a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c"
 SHADOW = ".p-det-optp-out-stable"
 OBJDET = "-fobject-determinism"
 
@@ -65,7 +65,7 @@ class ShadowLifecycleSourceTests(unittest.TestCase):
         self.assertTrue(PROPOSED.is_file())
         self.assertTrue(CMDLINE.is_file())
         self.assertTrue(MISSING.is_file())
-        self.assertNotEqual(_sha256(PROPOSED), LIVE_SHA)
+        self.assertEqual(_sha256(PROPOSED), LIVE_SHA)
         text = MISSING.read_text(encoding="utf-8")
         self.assertIn("processArgs: no arg yet", text)
         self.assertIn("EXIT:1", text)
@@ -83,16 +83,18 @@ class ShadowLifecycleSourceTests(unittest.TestCase):
         self.assertIn("handleRespFile", branch)
         self.assertNotIn("setArg", branch)
 
-    def test_live_main_still_calls_cleanup_shadow(self) -> None:
+    def test_live_main_does_not_call_cleanup_shadow(self) -> None:
         src = LIVE.read_text(encoding="utf-8")
-        self.assertIn("cleanup_shadow(os.getcwd())", src)
+        self.assertNotIn("cleanup_shadow(os.getcwd())", src)
+        self.assertIn("is_unique_rsp_path", src)
         proposed = PROPOSED.read_text(encoding="utf-8")
         self.assertNotIn("cleanup_shadow(os.getcwd())", proposed)
         self.assertIn("is_unique_rsp_path", proposed)
 
 
 class LiveRaceCharacterizationTests(unittest.TestCase):
-    def test_live_cleanup_shadow_unlinks_sibling_inflight_rsp(self) -> None:
+    def test_cleanup_shadow_api_unlinks_sibling_inflight_rsp(self) -> None:
+        """cleanup_shadow remains dangerous if called; main must not call it."""
         m = _load(LIVE)
         with tempfile.TemporaryDirectory() as td:
             out, cwd, macros = _cabal_like_tree(Path(td))
@@ -210,7 +212,7 @@ class ProposedLifecycleTests(unittest.TestCase):
             m.cleanup_created(created_b, str(cwd), str(out))
             self.assertTrue(rsp_a.is_file(), "sibling A rsp must survive B cleanup")
             self.assertFalse(rsp_b.exists())
-            # Live cleanup_shadow would have killed rsp_a:
+            # Explicit cleanup_shadow API still kills sibling rsp_a:
             live = _load(LIVE)
             live.cleanup_shadow(str(cwd))
             self.assertFalse(rsp_a.exists())

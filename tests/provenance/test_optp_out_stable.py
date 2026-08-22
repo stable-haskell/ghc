@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""P-DET-OPTP-OUT-STABLE argv/@rsp tests. P-DET-OPTP-ABI-HASH wired
-(review 170b702 MAY). ARGV_SHAPE_ON_ERROR is False.
+"""P-DET-OPTP-OUT-STABLE argv/@rsp tests. P-DET-OPTP-SHADOW-LIFECYCLE
+wired (review 51ca9ceb MAY). ARGV_SHAPE_ON_ERROR is False.
 """
 from __future__ import annotations
 
@@ -41,7 +41,11 @@ EV_SHAPE_WIRE = ROOT / (
 EV_ABI = ROOT / (
     "oracle/0001/evidence/2026-08-22T240000Z-0020-p-det-optp-abi-hash"
 )
-PROPOSED = EV_ABI / "proposed_optp_out_stable.py"
+ABI_PROPOSED = EV_ABI / "proposed_optp_out_stable.py"
+EV_LIFE = ROOT / (
+    "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle"
+)
+PROPOSED = EV_LIFE / "proposed_optp_out_stable.py"
 WIRE_EV = ROOT / (
     "oracle/0001/evidence/2026-08-22T130000Z-0020-p-det-optp-out-stable-wire"
 )
@@ -61,8 +65,11 @@ QUERY_HELPER_SHA = (
 SHAPE_HELPER_SHA = (
     "a754952491dce1bc9c948e74fc88bba952a3c955f2cecd845f8f43f8d296e903"
 )
-ABI_HELPER_SHA = (
+PREV_ABI_HELPER_SHA = (
     "6740cc618f201df561c3562610b689f92e1545599d556384c6b85481a0f5e57a"
+)
+ABI_HELPER_SHA = (
+    "a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c"
 )
 EMPTY_ABI_HASH = "45381b12b3012c9090f28ee151e441de\n"
 
@@ -98,6 +105,8 @@ class LiveRecipeWiredTests(unittest.TestCase):
         self.assertNotEqual(_sha256(WRAPPER), DX1_WRAP_SHA)
         self.assertEqual(_sha256(HELPER), ABI_HELPER_SHA)
         self.assertEqual(_sha256(HELPER), _sha256(PROPOSED))
+        self.assertNotEqual(_sha256(HELPER), PREV_ABI_HELPER_SHA)
+        self.assertEqual(_sha256(ABI_PROPOSED), PREV_ABI_HELPER_SHA)
         self.assertNotEqual(_sha256(HELPER), SHAPE_HELPER_SHA)
         self.assertEqual(_sha256(SHAPE_PROPOSED), SHAPE_HELPER_SHA)
         self.assertEqual(_sha256(PROPOSED), ABI_HELPER_SHA)
@@ -109,6 +118,8 @@ class LiveRecipeWiredTests(unittest.TestCase):
         prop = PROPOSED.read_text(encoding="utf-8")
         self.assertIn("ARGV_SHAPE_ON_ERROR = False", live)
         self.assertIn("ARGV_SHAPE_ON_ERROR = False", prop)
+        self.assertNotIn("cleanup_shadow(os.getcwd())", live)
+        self.assertIn("is_unique_rsp_path", live)
         self.assertIn('"--abi-hash"', prop)
         self.assertIn('"--abi-hash"', live.split("QUERY_PASSTHROUGH_TOKENS")[1].split(")")[0])
         nix = NIX.read_text(encoding="utf-8")
@@ -200,6 +211,17 @@ class LiveRecipeWiredTests(unittest.TestCase):
         self.assertIn("P-DET-OPTP-ABI-HASH: supervise refused", afirst)
         self.assertNotIn("--rebuild", afirst)
         self.assertFalse((awire / "AUTHORIZED").exists())
+        lwire = ROOT / (
+            "oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire"
+        )
+        lfirst = (lwire / "supervise_nix_build.py").read_text(encoding="utf-8")
+        lrebuild = (lwire / "supervise_nix_rebuild.py").read_text(encoding="utf-8")
+        self.assertIn("if not GATE.is_file()", lfirst)
+        self.assertIn("14400", lfirst)
+        self.assertIn("--rebuild", lrebuild)
+        self.assertIn("P-DET-OPTP-SHADOW-LIFECYCLE: supervise refused", lfirst)
+        self.assertNotIn("--rebuild", lfirst)
+        self.assertFalse((lwire / "AUTHORIZED").exists())
 
 
 class GhcResponseFileTests(unittest.TestCase):
@@ -545,7 +567,11 @@ class OptPShadowTests(unittest.TestCase):
             self.assertTrue(recorded[1].startswith("@"))
             self.assertNotIn(str(orig_rsp), recorded[1])
             self.assertNotIn(FWRITE, recorded)
-            self.assertFalse((cwd / SHADOW).exists())
+            # Lifecycle: main leaves shared immutable headers; unique rsp gone.
+            shadow = cwd / SHADOW
+            self.assertTrue(shadow.is_dir())
+            self.assertTrue(list(shadow.rglob("cabal_macros.h")))
+            self.assertEqual(list(shadow.rglob("ghc.*.rsp")), [])
             self.assertEqual(m.main(["--out", str(out)]), 2)
 
 

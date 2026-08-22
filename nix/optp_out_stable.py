@@ -2,6 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-OUT-STABLE proposed transform. Not wired into the live wrap.
 
+Revision 7 (0rmxc88s): P-DET-OPTP-SHADOW-LIFECYCLE. Stop calling
+cleanup_shadow after every wrap-ghc invocation. That rmtree of shared
+.p-det-optp-out-stable unlinks sibling in-flight unique @rsp files and
+surfaces as GHC 2c2ebfa8 processArgs: no arg yet (addErr without setArg
+when parseResponseFile misses). cleanup_created now unlinks only this
+invocation's unique ghc.*.rsp files; shared immutable shadow headers
+remain for the build phase / sandbox discard. Preserve stable hashed
+-optP relative strings and CPP semantics. No -I. / -iquote . .
+
 Revision 6 (jrm84gk0): add --abi-hash to the pure-query skip allowlist
 after 2c2ebfa8 DoAbiHash source+probe proof. Set ARGV_SHAPE_ON_ERROR
 False for the eventual AC6 helper. Mixed leftover still fail-closed.
@@ -1251,9 +1260,27 @@ def parse_helper_argv(argv: list[str]) -> tuple[str, str, list[str]]:
     return real_ghc, out, user
 
 
+def is_unique_rsp_path(path: str) -> bool:
+    """True for this helper's mkstemp ghc.*.rsp under the shadow dir."""
+    base = os.path.basename(path)
+    return (
+        base.startswith("ghc.")
+        and base.endswith(".rsp")
+        and SHADOW_DIRNAME in path.replace("\\", "/").split("/")
+    )
+
+
 def cleanup_created(created: list[str], cwd: str, out: str) -> None:
+    """Unlink only this invocation's unique response files.
+
+    Shared immutable shadow headers under SHADOW_DIRNAME must remain so
+    concurrent wrap-ghc siblings can still -include them. Full-tree
+    cleanup_shadow is not safe during concurrent Cabal configures.
+    """
     roots = writable_roots(cwd, out)
     for path in created:
+        if not is_unique_rsp_path(path):
+            continue
         try:
             real = os.path.realpath(path)
         except OSError:
@@ -1276,6 +1303,12 @@ def cleanup_created(created: list[str], cwd: str, out: str) -> None:
 
 
 def cleanup_shadow(cwd: str) -> None:
+    """Remove the entire shadow tree under cwd.
+
+    Unsafe while concurrent wrap-ghc invocations share cwd. Kept for
+    explicit non-concurrent / post-build cleanup only; main() must not
+    call this after each GHC.
+    """
     d = Path(cwd) / SHADOW_DIRNAME
     if not d.is_dir():
         return
@@ -1555,10 +1588,8 @@ def main(argv: list[str] | None = None) -> int:
             cleanup_created(created, cwd, out or cwd)
         except OptPOutStableError:
             pass
-        try:
-            cleanup_shadow(os.getcwd())
-        except OptPOutStableError:
-            pass
+        # Do not cleanup_shadow here: shared .p-det-optp-out-stable holds
+        # sibling in-flight unique @rsp files and immutable headers.
     return rc
 
 
