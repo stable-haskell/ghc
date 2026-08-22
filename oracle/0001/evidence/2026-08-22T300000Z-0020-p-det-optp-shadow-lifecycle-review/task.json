@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-shadow-lifecycle-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "f8dd811daf3aeb7c36384e2f6a568cf33f790d42",
+  "branch": "agent/cursor/0020-p-det-optp-shadow-lifecycle-review",
+  "worktree": "/Users/angerman/.cursor/worktrees/zw3rk-jvm-ghc/lifecycle-may",
+  "objective": "Fresh isolated read-only adversarial/concurrency/security review of P-DET-OPTP-SHADOW-LIFECYCLE. Verdict MAY or MUST NOT for wiring proposed_optp_out_stable.py → nix/optp_out_stable.py only. Do not patch, wire, native-ghc, E6/E7, complete Goal 0020, unblock Goal 0001, or push.",
+  "required_reading": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "docs/operations/REVIEW-CHECKLIST.md",
+    "docs/operations/SECURITY-AND-SUPPLY-CHAIN.md",
+    "docs/operations/RESOURCE-BUDGETS.md",
+    "docs/architecture/INVARIANTS.md",
+    "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/",
+    "nix/optp_out_stable.py",
+    "nix/cabal-e1-storedir-wrapper.py",
+    "nix/native-ghc.nix",
+    "tests/provenance/test_optp_shadow_lifecycle.py",
+    "oracle/0001/evidence/2026-08-22T280000Z-0020-review-146/report.json"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-22T300000Z-0020-p-det-optp-shadow-lifecycle-review/"
+  ],
+  "deny_paths": [
+    "nix/",
+    "goals/",
+    "oracle/expected/",
+    "state/goal-state.json",
+    "flake.nix",
+    "flake.lock"
+  ],
+  "immutable_interfaces": [
+    "live helper SHA-256 6740cc618f201df561c3562610b689f92e1545599d556384c6b85481a0f5e57a until MAY copy",
+    "wrap SHA-256 28800b1e835849bf50017bc0ab7bdd98bb97a0b773e8121c550373d02ec2fe39",
+    "native-ghc.nix SHA-256 33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae",
+    "Goal 0020 AC6 empty",
+    "E6/E7 forbidden",
+    "hashed -optP relative path shape .p-det-optp-out-stable/<$out-suffix>",
+    "no -I. / -iquote ."
+  ],
+  "non_goals": [
+    "Do not patch the proposal.",
+    "Do not git commit.",
+    "Do not push.",
+    "Do not edit live nix/, goals/, flake, oracle/expected/, state/.",
+    "Do not native-ghc, nix build, E6/E7, --rebuild, Goal 0020 completion, Goal 0001 unblock.",
+    "No children. Network disabled.",
+    "Do not discard untracked DX1 evidence."
+  ],
+  "acceptance_criteria": [
+    "explicit MAY or MUST NOT for live wiring of proposed rev 7 helper only",
+    "report.json with observations, hypotheses, findings, verdict.may_wire, must_not, unresolved_critical_high, children_active false",
+    "e6_may_proceed false",
+    "e7_may_proceed false",
+    "goal_0020_may_complete false",
+    "goal_0001_may_unblock false",
+    "Expected commits 0"
+  ],
+  "required_tests": [
+    "tests.provenance.test_optp_shadow_lifecycle (source review)",
+    "reproducer_concurrent_cleanup.py (source + captured proof review)"
+  ],
+  "resource_budget": {
+    "wall_seconds": 3600,
+    "no_output_seconds": 300,
+    "max_processes": 1,
+    "max_log_bytes": 1048576,
+    "max_worktree_bytes": 10485760,
+    "max_model_tokens": 400000,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "HEAD is not f8dd811daf3aeb7c36384e2f6a568cf33f790d42",
+    "nix-build attempted",
+    "native-ghc attempted",
+    "E6/E7 started",
+    "live recipe edited",
+    "Goal 0020 marked complete"
+  ],
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-22T300000Z-0020-p-det-optp-shadow-lifecycle-review/report.json"
+}

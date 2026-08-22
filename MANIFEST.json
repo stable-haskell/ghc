@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1422,
+  "file_count": 1426,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12973,
-      "sha256": "a51bed83136e5105cea105e8e2786e532847c069ab41da2aa83e0372262cc42d"
+      "bytes": 13101,
+      "sha256": "c9a1ad8eb6be530dd6d56a392078e00ae8672731d682fa961dceb39595c085e8"
     },
     {
       "path": "goals/INDEX.md",
@@ -6573,6 +6573,26 @@
       "path": "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/reproducer_concurrent_cleanup.py",
       "bytes": 3348,
       "sha256": "d742e563894deb98390b8051b192d7120e766b8da0f8c1aafe2f214723a664d8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T300000Z-0020-p-det-optp-shadow-lifecycle-review/README.md",
+      "bytes": 1943,
+      "sha256": "64c34099526900288891d3adf3459e827b84c34c93a2c58211d56a3f8a0cedeb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T300000Z-0020-p-det-optp-shadow-lifecycle-review/SHA256SUMS",
+      "bytes": 230,
+      "sha256": "71906557be932a7462930b3cb21e5c8322c9c4fd9a26c826d00943105d7d753b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T300000Z-0020-p-det-optp-shadow-lifecycle-review/report.json",
+      "bytes": 23234,
+      "sha256": "4cf147df36e4a855815886c8a7c00b2981235b394b27303d74533c6fd836d338"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T300000Z-0020-p-det-optp-shadow-lifecycle-review/task.json",
+      "bytes": 3486,
+      "sha256": "d8de82e4e0d38d8aeb71d5dc8a78f0d7c82dac3b19e4bdcc617ab21304cba1b5"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

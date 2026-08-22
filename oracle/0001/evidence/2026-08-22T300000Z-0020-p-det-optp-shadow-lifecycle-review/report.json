@@ -1,0 +1,349 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-shadow-lifecycle-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "f8dd811daf3aeb7c36384e2f6a568cf33f790d42",
+  "final_commit": null,
+  "status": "completed",
+  "summary": "VERDICT: MAY copy oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposed_optp_out_stable.py (rev 7, SHA-256 a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c) over nix/optp_out_stable.py only. Isolation worktree lifecycle-may at f8dd811; live helper still 6740cc61 with cleanup_shadow(os.getcwd()) in finally; wrap 28800b1e and native-ghc.nix 33b3e1f4 unchanged and E6/E7 forbidden. Concurrent cleanup_shadow → missing @rsp → processArgs: no arg yet mechanism chain is proven (reproducer + CmdLine + oracle capture); that 0rmxc88s was solely this race remains a timing inference. Proposed rev 7 stops finally cleanup_shadow, filters cleanup_created to is_unique_rsp_path, leaves shared immutable headers; transform/security path AST body-equal. Residual medium basename looseness and low disk/stale-suffix are not MAY-blocking. MUST NOT edit wrap/nix recipe, --rebuild before first new-drv success, complete 0020, unblock 0001, write expected/0001, start E6/E7, push, or discard DX1. e6_may_proceed=false; e7_may_proceed=false; goal_0020_may_complete=false; goal_0001_may_unblock=false; children_active=false; expected commits 0.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation: HEAD f8dd811daf3aeb7c36384e2f6a568cf33f790d42 on branch agent/cursor/0020-p-det-optp-shadow-lifecycle-review in worktree /Users/angerman/.cursor/worktrees/zw3rk-jvm-ghc/lifecycle-may. Writes limited to this evidence directory. No nix-build, native-ghc, E6/E7, live-recipe edit, Goal 0020 completion, push, or children.",
+      "evidence": [
+        "git rev-parse HEAD",
+        "task.json allow_paths/deny_paths"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT (hashes): live nix/optp_out_stable.py SHA-256 6740cc618f201df561c3562610b689f92e1545599d556384c6b85481a0f5e57a; wrap nix/cabal-e1-storedir-wrapper.py 28800b1e835849bf50017bc0ab7bdd98bb97a0b773e8121c550373d02ec2fe39; nix/native-ghc.nix 33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae; proposed_optp_out_stable.py a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c (evidence SHA256SUMS). Live helper still has cleanup_shadow(os.getcwd()) in main() finally; proposed does not.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/SHA256SUMS",
+        "tests/provenance/test_optp_shadow_lifecycle.py LIVE_SHA",
+        "nix/optp_out_stable.py:1559",
+        "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposed_optp_out_stable.py:1586-1593"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q1 FACT (mechanism chain proven): Live cleanup_shadow rmtree of shared .p-det-optp-out-stable can unlink a sibling in-flight unique @ghc.*.rsp (reproducer_concurrent_cleanup.py). Pinned GHC 2c2ebfa8 CmdLine: runEwM seeds panic \"processArgs: no arg yet\"; '@' branch calls handleRespFile without setArg; parseResponseFile open fail → addErr forces seed → panic. Oracle GHC llniv2pm missing-rsp capture reproduces EXIT:1 processArgs: no arg yet.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/reproducer_concurrent_cleanup.py",
+        "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/captured/CmdLine.processArgs-full-excerpt.hs",
+        "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/captured/missing-rsp-processArgs.txt",
+        "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/diagnosis.md"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q1 INFERENCE: That 0rmxc88s (three of four concurrent rts-1.0.3 flavour configures panicking processArgs: no arg yet; threaded-nodebug succeeded; 0 OptPOutStableError) was solely this cleanup_shadow race remains a timing inference, but the proven chain is capable of the recorded symptom.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T260000Z-0020-p-det-optp-abi-hash-wire/diagnosis.md",
+        "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/diagnosis.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q2 FACT (proposed rev 7): Adds is_unique_rsp_path (basename ghc.*.rsp with SHADOW_DIRNAME in path components). cleanup_created skips non-rsp created paths and unlinks only unique rsp under writable_roots + shadow. main() finally calls cleanup_created only — does not call cleanup_shadow. cleanup_shadow retained for explicit non-concurrent/post-build use; docs mark unsafe during concurrent configures. Unified diff vs live ~64 lines: docstring Revision 7 + is_unique_rsp_path + cleanup_created filter + cleanup_shadow docs + remove finally cleanup_shadow.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposed_optp_out_stable.py:1263-1324",
+        "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposed_optp_out_stable.py:1586-1593",
+        "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposal.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q3 FACT (hashed -optP / CPP / no -I.): hashed_rel, rewrite_optp_argv, materialize, atomic_copy, unique_rsp_path AST body-equal vs live (transform path unchanged). Shared immutable shadow headers remain for siblings to -include. No -I. / -iquote . added. ARGV_SHAPE_ON_ERROR False; QUERY_PASSTHROUGH_TOKENS still includes --abi-hash; --info not in QUERY.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposed_optp_out_stable.py",
+        "nix/optp_out_stable.py",
+        "tests/provenance/test_optp_shadow_lifecycle.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q4 SECURITY FACT: writable_roots / is_under_any / symlink realpath checks / OptPOutStableError refuse outside roots / SECRET_SUBSTR redaction / looks_secret paths remain on the proposed helper; cleanup_created still gates unlink with realpath + writable_roots + SHADOW_DIRNAME in real path. No secret/raw-argv logging added. Wrap remains exec python helper --real-ghc --out -- \"$@\".",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposed_optp_out_stable.py",
+        "nix/cabal-e1-storedir-wrapper.py",
+        "docs/operations/SECURITY-AND-SUPPLY-CHAIN.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q5 CONCURRENCY FACT: Removing finally cleanup_shadow eliminates the proven shared-tree rmtree race against sibling in-flight @rsp. Remaining cleanup_created only unlinks this invocation's unique rsp; parent rmdir stops on non-empty (OSError break) so sibling headers/rsp keep parents. Header copies are immutable content-addressed under hashed $out-suffix paths; no mid-read rewrite of stable relative strings. mkstemp unique_rsp_path collisions remain O_EXCL-safe as before.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposed_optp_out_stable.py:1273-1302",
+        "tests/provenance/test_optp_shadow_lifecycle.py"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Q5 residual (not MAY-blocking): is_unique_rsp_path matches any basename ghc.*.rsp whose path contains SHADOW_DIRNAME as a component, not only direct children of SHADOW_DIRNAME. An exotic -optP $out/.../ghc.x.rsp under a nested shadow-named segment could be unlinked while a sibling still -includes it. Not the Cabal macros path.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposed_optp_out_stable.py:1263-1270"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q6 FACT (residual disk/stale-suffix): Leaving shared headers until Nix sandbox discard implies bounded disk growth inside the build tree only. $out-relative suffix collision across dirty shared cwd rebuilds: atomic_copy/fail-closed on different bytes (safe) or reuses identical bytes. Not a MAY blocker; not AC6.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposal.md",
+        "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposed_optp_out_stable.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Q7/Q8 FACT (gate context): Goal 0020 AC6 checkbox still empty; E5 0qpldayc vs 9zx9g6p3 standing mismatch; native-ghc.nix documents Do not add E6-E7 and THREADS=1; oracle/expected/0001 absent. Untracked DX1 evidence 2026-08-21T102500Z-0020-dx1-stage2-fwrite present and untouched by this review. Writer summaries not trusted.",
+      "evidence": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "nix/native-ghc.nix",
+        "oracle/0001/evidence/2026-08-22T280000Z-0020-review-146/report.json",
+        "oracle/0001/evidence/2026-08-21T102500Z-0020-dx1-stage2-fwrite/"
+      ]
+    },
+    {
+      "kind": "decision-needed",
+      "text": "Q7/Q8 DECISION: MAY wire by copying proposed rev 7 over nix/optp_out_stable.py only. MUST NOT edit wrap or native-ghc.nix. First realization of the new drv permitted after wire. No --rebuild/AC6 until that first realization succeeds. AC6 empty until two matching realizations of that drv. E6/E7 forbidden. MUST NOT complete 0020, unblock 0001, write oracle/expected/0001, waive AC6/I-063, push, or discard DX1. This review does not perform the copy.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposal.md",
+        "AGENTS.md",
+        "docs/operations/REVIEW-CHECKLIST.md"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "VERDICT: MAY copy proposed rev 7 helper over nix/optp_out_stable.py only. may_wire=true. children_active=false.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T300000Z-0020-p-det-optp-shadow-lifecycle-review/README.md"
+      ]
+    }
+  ],
+  "hypotheses": [
+    {
+      "statement": "Live helper finally cleanup_shadow of shared .p-det-optp-out-stable can unlink a sibling in-flight @ghc.*.rsp, and pinned GHC 2c2ebfa8 then panics processArgs: no arg yet on the missing @ path.",
+      "falsifier": "Reproducer leaves sibling rsp intact; CmdLine @ branch setArg before handleRespFile; missing-rsp capture is not processArgs panic.",
+      "outcome": "supported — reproducer + CmdLine excerpt + missing-rsp capture close the mechanism chain"
+    },
+    {
+      "statement": "0rmxc88s three-of-four rts flavour processArgs panics were caused solely by this cleanup_shadow race.",
+      "falsifier": "Show the same panic with exclusive cwd / serialized configures / no shared shadow; or show a different CmdLine/@rsp edge.",
+      "outcome": "unproven timing inference; chain proven capable; not required to block MAY"
+    },
+    {
+      "statement": "Proposed rev 7 removes finally cleanup_shadow, limits cleanup_created to is_unique_rsp_path, and leaves hashed_rel/rewrite/security path unchanged vs live 6740cc61.",
+      "falsifier": "finally still calls cleanup_shadow; cleanup_created unlinks headers; transform/security AST differs; -I./-iquote added; ARGV_SHAPE_ON_ERROR True; --abi-hash dropped from QUERY.",
+      "outcome": "supported by proposed source + lifecycle tests source review"
+    },
+    {
+      "statement": "Security surfaces (writable_roots, symlink/traversal refuse, secret redaction) are weakened by rev 7.",
+      "falsifier": "Show removed checks on the proposed unlink/transform path.",
+      "outcome": "falsified — checks retained; cleanup_created still gated"
+    },
+    {
+      "statement": "MAY wire also authorizes wrap/native-ghc.nix edits, E6/E7, Goal 0020 completion, Goal 0001 unblock, or --rebuild before first new-drv success.",
+      "falsifier": "AC6 empty; E6/E7 forbidden in recipe; proposal maps helper-only copy; review-146 unresolved highs.",
+      "outcome": "falsified — may_wire_scope is helper copy only; e6/e7/goal flags false"
+    }
+  ],
+  "findings": [
+    {
+      "severity": "medium",
+      "path": "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposed_optp_out_stable.py",
+      "requirement": "cleanup_created must unlink only this helper's unique mkstemp ghc.*.rsp under SHADOW_DIRNAME",
+      "scenario": "is_unique_rsp_path matches any basename ghc.*.rsp whose path contains SHADOW_DIRNAME as a component, not only direct children of SHADOW_DIRNAME. An exotic -optP $out/.../ghc.x.rsp nested under a shadow-named segment could be unlinked while a sibling still -includes it.",
+      "evidence": "is_unique_rsp_path uses basename startswith ghc. / endswith .rsp and SHADOW_DIRNAME in path.split('/'); not parent basename == SHADOW_DIRNAME. Not the Cabal macros path.",
+      "remediation": "Optional post-wire tighten: require parent basename == SHADOW_DIRNAME (or path is direct child of shadow). Not MAY-blocking.",
+      "blocks": null,
+      "blocks_may_wire": false
+    },
+    {
+      "severity": "low",
+      "path": "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposed_optp_out_stable.py",
+      "requirement": "Bounded resource / fail-closed reuse of hashed shadow headers",
+      "scenario": "Leaving headers until sandbox discard → bounded disk growth inside the build tree. $out-relative suffix collision across dirty shared cwd rebuilds fail-closes on different bytes (safe) or reuses identical bytes.",
+      "evidence": "proposal.md keeps shared immutable headers; Nix sandbox discard covers build tree; atomic_copy semantics unchanged.",
+      "remediation": "Accept for MAY; monitor first new-drv realization disk; no recipe change required.",
+      "blocks": null,
+      "blocks_may_wire": false
+    },
+    {
+      "severity": "high",
+      "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+      "requirement": "I-063 / INV-TEST-003 / Goal 0020 AC6 (second clean build hash equality)",
+      "scenario": "Completing Goal 0020 while AC6 remains empty after recorded E5 mismatch would waive reproducibility. Carry-forward from review-146; not MAY-blocking for helper lifecycle wire.",
+      "evidence": "E5 drv 0qpldayc first bin/ghc 775adac5 vs --rebuild check 9zx9g6p3 bin/ghc 6ec02fac; AC6 checkbox still empty; later OPTP drvs including 0rmxc88s never reached AC6.",
+      "remediation": "Keep AC6 empty. After MAY wire: first realization of NEW drv only; AC6 only after that succeeds with two matching realizations of THAT drv.",
+      "blocks": "goal_0020_completion",
+      "blocks_may_wire": false
+    },
+    {
+      "severity": "high",
+      "path": "artifacts/native-ghc/manifest.json",
+      "requirement": "Goal 0020 committed artifact manifest must name the exact reproducible compiler bind",
+      "scenario": "Stale pre-E1 zj7chm3v / 7152296f bind. Carry-forward from review-146; not MAY-blocking.",
+      "evidence": "oracle/0001/evidence/2026-08-22T280000Z-0020-review-146/report.json findings",
+      "remediation": "Update only after a successful AC6 pair for the live drv, under coordinator ownership.",
+      "blocks": "goal_0020_completion",
+      "blocks_may_wire": false
+    },
+    {
+      "severity": "high",
+      "path": "artifacts/native-ghc/manifest.json",
+      "requirement": "Goal 0020 / F13: GIT_COMMIT_ID must never be the only native-oracle identity",
+      "scenario": "Committed bind still reports project_git_commit_id GIT_COMMIT_ID. Carry-forward from review-146; not MAY-blocking.",
+      "evidence": "oracle/0001/evidence/2026-08-22T280000Z-0020-review-146/report.json findings",
+      "remediation": "Keep F13 open until a content-addressed reproducible bind replaces placeholder-only corroboration.",
+      "blocks": "goal_0020_completion",
+      "blocks_may_wire": false
+    }
+  ],
+  "verdict": {
+    "may_wire": true,
+    "may_wire_scope": "copy proposed rev 7 over nix/optp_out_stable.py only",
+    "must_not": [
+      "edit nix/cabal-e1-storedir-wrapper.py",
+      "edit nix/native-ghc.nix",
+      "add -I. / -iquote .",
+      "restore fwrite",
+      "broaden QUERY allowlist / add --info",
+      "--rebuild or AC6 before first realization of the new drv succeeds",
+      "start or batch E6/E7",
+      "complete Goal 0020",
+      "unblock Goal 0001",
+      "write oracle/expected/0001",
+      "waive AC6 / I-063 / INV-TEST-003",
+      "treat first-realization or wrap identity as AC6",
+      "nix-build / native-ghc in this review",
+      "push",
+      "discard untracked DX1 evidence 2026-08-21T102500Z-0020-dx1-stage2-fwrite",
+      "patch the proposal in this review"
+    ],
+    "unresolved_critical_high": [
+      "HIGH AC6 empty: E5 drv 0qpldayc vs 9zx9g6p3 (goal-completion blocking; not MAY-blocking)",
+      "HIGH stale artifacts/native-ghc manifest zj7chm3v / 7152296f (goal-completion blocking; not MAY-blocking)",
+      "HIGH F13 residual GIT_COMMIT_ID on committed bind (goal-completion blocking; not MAY-blocking)"
+    ],
+    "first_realization_of_new_drv_permitted_after_wire": true,
+    "ac6_only_after_first_success": true,
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false,
+    "goal_0001_may_unblock": false
+  },
+  "children_active": false,
+  "files_changed": [],
+  "commands": [],
+  "tests": [
+    {
+      "id": "tests.provenance.test_optp_shadow_lifecycle",
+      "status": "source-reviewed",
+      "evidence": "Source review: LIVE_SHA 6740cc61; live main still cleanup_shadow(os.getcwd()); proposed lacks that call and adds is_unique_rsp_path; CmdLine @ branch handleRespFile without setArg; missing-rsp capture processArgs panic; LiveRaceCharacterizationTests + ProposedLifecycleTests cover sibling unlink and proposed no finally cleanup_shadow / headers remain / rsp cleaned. Unittest not executed (no children)."
+    },
+    {
+      "id": "reproducer_concurrent_cleanup.py",
+      "status": "source-reviewed",
+      "evidence": "Source + captured proof review: materialize Cabal-like @rsp, cleanup_shadow as sibling finish, observe rsp gone, feed @missing to oracle GHC → processArgs: no arg yet. Captured missing-rsp-processArgs.txt and CmdLine excerpt corroborate. Reproducer not re-executed this review (no children / network disabled)."
+    },
+    {
+      "id": "AC6-0qpldayc",
+      "status": "failed",
+      "evidence": "Goal 0020 AC6 checkbox empty; standing E5 mismatch. This MAY is not AC6."
+    },
+    {
+      "id": "E6-E7-forbidden",
+      "status": "passed",
+      "evidence": "native-ghc.nix Do not add E6-E7; THREADS=1; e6_may_proceed=false; e7_may_proceed=false."
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "oracle/expected/ lists only smoke.json; expected/0001 absent."
+    },
+    {
+      "id": "nix-build-native-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden this review."
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "nix/optp_out_stable.py",
+      "sha256": "6740cc618f201df561c3562610b689f92e1545599d556384c6b85481a0f5e57a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposed_optp_out_stable.py",
+      "sha256": "a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c"
+    },
+    {
+      "path": "nix/cabal-e1-storedir-wrapper.py",
+      "sha256": "28800b1e835849bf50017bc0ab7bdd98bb97a0b773e8121c550373d02ec2fe39"
+    },
+    {
+      "path": "nix/native-ghc.nix",
+      "sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T300000Z-0020-p-det-optp-shadow-lifecycle-review/report.json",
+      "role": "adversarial-review-report"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T300000Z-0020-p-det-optp-shadow-lifecycle-review/README.md",
+      "role": "review-summary"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T300000Z-0020-p-det-optp-shadow-lifecycle-review/task.json",
+      "role": "task-manifest"
+    }
+  ],
+  "resources": {
+    "wall_seconds": null,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": null,
+    "max_processes": 1,
+    "log_bytes": null,
+    "model_tokens": null
+  },
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Read-only isolated review at f8dd811 in lifecycle-may. Writes only under oracle/0001/evidence/2026-08-22T300000Z-0020-p-det-optp-shadow-lifecycle-review/. No nix-build, no live-recipe edit, no E6/E7, no wiring, no oracle/expected/0001, no push, no children. Untracked DX1 evidence 2026-08-21T102500Z-0020-dx1-stage2-fwrite preserved and untouched."
+  },
+  "known_defects": [
+    "medium: is_unique_rsp_path basename looseness (any ghc.*.rsp under a path containing SHADOW_DIRNAME); optional post-wire tighten; not MAY-blocking.",
+    "low: leaving headers until sandbox discard — bounded disk growth; $out-suffix collision fail-closes or reuses identical bytes.",
+    "HIGH / INV-TEST-003 / I-063: AC6 of E5 drv 0qpldayc failed (9zx9g6p3). Blocks Goal 0020 completion; does not refuse this MAY.",
+    "HIGH: artifacts/native-ghc/manifest.json still pre-E1 zj7chm3v / 7152296f (goal-completion).",
+    "HIGH: F13 residual GIT_COMMIT_ID on committed bind (goal-completion)."
+  ],
+  "uncertainty": [
+    "Whether 0rmxc88s processArgs panics were solely cleanup_shadow races versus another concurrent CmdLine/@rsp edge (timing inference).",
+    "Whether residual E5 RelBin / flags-fingerprint mismatch persists after lifecycle wire on a new drv.",
+    "Whether optional is_unique_rsp_path parent-basename tighten is needed after first new-drv realization.",
+    "Unittest and reproducer not re-executed in this review (no children); relied on source + captured proof."
+  ],
+  "review_points": [
+    "VERDICT: MAY copy proposed rev 7 (a7af8e40) over nix/optp_out_stable.py only.",
+    "may_wire=true; may_wire_scope=helper copy only.",
+    "e6_may_proceed=false",
+    "e7_may_proceed=false",
+    "goal_0020_may_complete=false",
+    "goal_0001_may_unblock=false",
+    "children_active=false",
+    "Q1: mechanism chain proven; 0rmxc88s sole-cause remains inference.",
+    "Q2: rev 7 stops finally cleanup_shadow; cleanup_created filters to is_unique_rsp_path.",
+    "Q3: hashed -optP / CPP preserved; no -I./-iquote; transform AST body-equal.",
+    "Q4: writable_roots/symlink/secret redaction retained.",
+    "Q5: shared rmtree race removed; residual medium basename looseness not MAY-blocking.",
+    "Q6: low disk/stale-suffix residual accepted.",
+    "Q7: MAY wire helper only.",
+    "Q8: first new-drv realization permitted after wire; AC6 only after first success; E6/E7 forbidden.",
+    "MUST NOT complete Goal 0020 / unblock 0001 / write expected/0001 / push / discard DX1.",
+    "Preserve 0qpldayc/9zx9g6p3, 0rmxc88s/fin8mr4i, jrm84gk0/yx4xhv14, review-146 evidence.",
+    "Expected commits 0; this review does not perform the copy."
+  ]
+}
