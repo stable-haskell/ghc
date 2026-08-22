@@ -25,6 +25,9 @@ EV = ROOT / (
 WIRE = ROOT / (
     "oracle/0001/evidence/2026-08-22T530000Z-0020-p-det-optp-stage2-base-semantic-wire"
 )
+INSTALL_WIRE = ROOT / (
+    "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire"
+)
 CONFIGURE_CAPTURE = ROOT / (
     "oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire"
 )
@@ -190,6 +193,24 @@ class FlakeEnablementRemovalGuardTests(unittest.TestCase):
         doc = (EV / "flake_enablement_removal.md").read_text(encoding="utf-8")
         self.assertIn("08baff5", doc)
         self.assertIn("stray", doc.lower())
+
+
+class BaseInstallCaptureWireEvidenceTests(unittest.TestCase):
+    def test_install_capture_abi_hash_distinct_from_configure(self) -> None:
+        cap = (
+            INSTALL_WIRE / "captured/base-install-optp-argv-capture.txt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("modes=--abi-hash", cap)
+        self.assertIn("leftover=236", cap)
+        self.assertIn("err=missing-source", cap)
+        configure = (
+            CONFIGURE_CAPTURE / "captured/base-optp-argv-capture.txt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("modes=--make", configure)
+        self.assertIn("leftover=241", configure)
+        m = json.loads((INSTALL_WIRE / "measurements.json").read_text(encoding="utf-8"))
+        self.assertEqual(m["base_modules_compiled"], 241)
+        self.assertFalse(m["semantic_fix_known"])
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1682,
+  "file_count": 1695,
   "files": [
     {
       "path": ".envrc",
@@ -7835,6 +7835,71 @@
       "sha256": "687d9e65445d5c2dc44cf79b804f46f621b53e672d1bc500ce30fde147e69b91"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/AUTHORIZED",
+      "bytes": 53,
+      "sha256": "fb91811d2500b51d48801e5fbdcb16581c9ea9b1166aa3b8c1530e458345432a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/README.md",
+      "bytes": 583,
+      "sha256": "21290846364d786cc3bf8e615e530291a9b5bf357f749cff9c4be8200e31199a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/SHA256SUMS",
+      "bytes": 1112,
+      "sha256": "60ae05658beb0a490bdee3dae5bec8cc0649b0b1ab0d4ef48237400a823f02a7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/captured/base-install-optp-argv-capture.txt",
+      "bytes": 157,
+      "sha256": "3d4176551b9ff6055e18cf5fece3dce2423ce578acf742f8ebd7577ff0a598b8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/captured/m2rny7q1/stage2-cabal-logs/base-4.22.0.0",
+      "bytes": 9659,
+      "sha256": "449baec9f460f5eba2cfe677d29d2e27297e68f6751cec3b1e3dd750bc4120fd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/captured/m2rny7q1/stage2-cabal-logs/hp2ps-0.1-hp2ps",
+      "bytes": 459,
+      "sha256": "0a38a617bce79c73add9d7b2df6e55a7a35d964033de61e5e28ffb9b8a6ae6d2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/captured/m2rny7q1/stage2-cabal-logs/unlit-0.1-unlit",
+      "bytes": 459,
+      "sha256": "0570ac522fb942f64efc3e6066b4ffe8b77e89f32b9c04d9f1aab97a654207f5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/diagnosis.md",
+      "bytes": 1739,
+      "sha256": "8bf0e7badaf2832390922ada2887208b3a2850cbac0572e7cb98a5cd142a3db9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/measurements.json",
+      "bytes": 1751,
+      "sha256": "0dab17acd24cc2564c43430209115f53b4f8e3816f6e642c284c529e6c9daa21"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/nix-build.log",
+      "bytes": 200323,
+      "sha256": "9c093b38ba0ae4d0f2306f23911f1830d36d779f5f4c46c4832acc7b75648eae"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/supervise_nix_build.py",
+      "bytes": 4578,
+      "sha256": "75f4a0a6f269b89bcdc87ba1f44c1a290770264d61ce4faba9e628d68b6498e5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/wired_native_ghc.nix",
+      "bytes": 6310,
+      "sha256": "e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire/wrapper.log",
+      "bytes": 2168,
+      "sha256": "d628c07766c08e7788ca5ed8ea7fd09cfcb983996549429f1ae1a30321291bcc"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -8361,8 +8426,8 @@
     },
     {
       "path": "tests/provenance/test_optp_stage2_base_install_capture_proposal.py",
-      "bytes": 7572,
-      "sha256": "c23a5fc6274dbaa261c73546a7826c56c9cb8e1936688fe80da21a32b1a1d4f4"
+      "bytes": 8525,
+      "sha256": "a8518936c9a3534535ca1aaa1fe4987abe5f4f499494a798066f3f935ac36fdb"
     },
     {
       "path": "tests/provenance/test_optp_stage2_base_semantic.py",

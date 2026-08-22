@@ -1,0 +1,2 @@
+OptPArgvCapture v1 modes=--abi-hash leftover=236 rsp=0 n=40 err=missing-source
+: -package-env<path> --abi-hash -fbuilding-cabal-package -O -outputdir <path>
