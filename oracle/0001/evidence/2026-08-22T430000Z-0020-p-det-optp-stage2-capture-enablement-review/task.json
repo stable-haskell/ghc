@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-capture-enablement-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "995853d",
+  "final_commit": "995853d",
+  "branch": "agent/cursor/0020-p-det-optp-stage2-capture-enablement-review",
+  "worktree": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0020-p-det-optp-stage2-capture-enablement-review",
+  "objective": "Fresh isolated read-only MAY vs MUST NOT review of P-DET-OPTP-STAGE2-CAPTURE-ENABLEMENT proposal (420000Z): proposed_native_ghc.nix e9e2ad48… + proposed_flake_packages.fragment only. Helper 9446361e already wired at 309891b. Answer diff boundedness, sandbox env reachability to e4-host-ghc helper, default-off, security, MAP alignment, MUST NOT preservation, falsifier documentation.",
+  "required_reading": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "docs/operations/SECURITY-AND-SUPPLY-CHAIN.md",
+    "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/",
+    "oracle/0001/evidence/2026-08-22T410000Z-0020-p-det-optp-stage2-actual-capture-wire/",
+    "oracle/0001/evidence/2026-08-22T400000Z-0020-p-det-optp-stage2-actual-capture-review/report.json",
+    "tests/provenance/test_optp_stage2_capture_enablement.py",
+    "nix/native-ghc.nix",
+    "nix/cabal-e1-storedir-wrapper.py",
+    "nix/optp_out_stable.py"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-22T430000Z-0020-p-det-optp-stage2-capture-enablement-review/"
+  ],
+  "deny_paths": [
+    "nix/",
+    "flake.nix",
+    "goals/",
+    "oracle/expected/",
+    "state/goal-state.json"
+  ],
+  "non_goals": [
+    "Do not wire proposed_native_ghc.nix or flake fragment.",
+    "Do not edit nix/optp_out_stable.py, nix/cabal-e1-storedir-wrapper.py, or goals criteria.",
+    "Do not nix build .#native-ghc-capture or --rebuild zw70mjmv.",
+    "Do not rely on supervisor/host --impure env for capture.",
+    "Do not start E6/E7, complete Goal 0020, fill AC6, or edit oracle/expected/0001.",
+    "Do not GC incomplete out m75zq7di, izarymsg, or discard DX1 evidence.",
+    "Do not spawn children.",
+    "Do not push or git commit."
+  ],
+  "acceptance_criteria": [
+    "report.json with verdict.may_wire, may_wire_scope, must_not[], first_capture_build_permitted_after_wire, capture_build_command, enablement_must_be_removed_before_ac6, semantic_fix_may_proceed, e6/e7/goal flags",
+    "observations labeled fact|inference|result",
+    "children_active false",
+    "Short README with MAY/MUST NOT"
+  ],
+  "expected_commits": 0,
+  "network_policy": "disabled",
+  "report_path": "oracle/0001/evidence/2026-08-22T430000Z-0020-p-det-optp-stage2-capture-enablement-review/report.json"
+}

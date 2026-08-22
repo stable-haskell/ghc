@@ -1,0 +1,281 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-capture-enablement-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "995853d",
+  "final_commit": "995853d",
+  "status": "completed",
+  "verdict": {
+    "may_wire": true,
+    "may_wire_scope": "copy oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/proposed_native_ghc.nix (SHA-256 e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958) over nix/native-ghc.nix only; insert proposed_flake_packages.fragment after existing native-ghc flake output (adds .#native-ghc-capture only). Do not edit nix/optp_out_stable.py or nix/cabal-e1-storedir-wrapper.py in this slice.",
+    "must_not": [
+      "rely on supervisor/host GHC_JVM_OPTP_CAPTURE=1 nix build --impure or ephemeral builder env without derivation-internal export",
+      "edit nix/optp_out_stable.py or nix/cabal-e1-storedir-wrapper.py in enablement slice",
+      "unconditional helper capture on all native-ghc builds",
+      "leave .#native-ghc-capture wired or default-on capture for AC6 or routine builds",
+      "proceed to semantic fix without fresh proposal+MAY from captured OptPArgvCapture shape",
+      "remove enablement only after semantic MAY or AC6 (must remove before)",
+      "--rebuild zw70mjmv before capture succeeds and semantic MAY",
+      "start capture build before enablement wire is integrated",
+      "start E6 / E7",
+      "complete Goal 0020 / fill AC6 / write oracle/expected/0001",
+      "unblock Goal 0001",
+      "waive AC6 / I-063 / INV-TEST-003",
+      "GC incomplete out m75zq7di / izarymsg / discard DX1 untracked evidence",
+      "push"
+    ],
+    "first_capture_build_permitted_after_wire": true,
+    "capture_build_command": "nix build .#native-ghc-capture --offline",
+    "enablement_must_be_removed_before_ac6": true,
+    "semantic_fix_may_proceed": false,
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false
+  },
+  "summary": "VERDICT: MAY wire enablement — copy proposed_native_ghc.nix (e9e2ad48) over nix/native-ghc.nix and insert flake fragment for .#native-ghc-capture only. Unified diff vs live (33b3e1f4) is 24 lines: optpCaptureBuild ? false param, optpCaptureEnv let, buildPhase lib.optionalString export GHC_JVM_OPTP_CAPTURE=1, Cabal shim heredoc export GHC_JVM_OPTP_CAPTURE=${optpCaptureEnv}, passthru.inherit optpCaptureBuild. No edits to cabal-e1-storedir-wrapper.py or optp_out_stable.py (helper 9446361e already wired at 309891b). env-propagation-fact.md FACT: no live path propagates capture env; host --impure and supervisor env insufficient. Proposed path exports env in buildPhase and generated Cabal wrapper so e4-host-ghc/bin/ghc → optp_out_stable.py inherits GHC_JVM_OPTP_CAPTURE=1 via subprocess env when optpCaptureBuild=true. Default-off: flake native-ghc callPackage block unchanged; param defaults false; empty export when false (pre-wire .#native-ghc drv hash will change on nix edit but capture hook stays off). Security: nix sets env flag only; capture remains helper-gated redacted OptPArgvCapture on OptPOutStableError. tests/provenance/test_optp_stage2_capture_enablement.py 9/9 pass. After wire: one supervised NEW-drv nix build .#native-ghc-capture --offline; revert enablement before semantic MAY/AC6; no --rebuild zw70mjmv. Falsifier: hp2ps/unlit configure failure without OptPArgvCapture v1. E6/E7 forbidden; Goal 0020 incomplete; AC6 empty.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation: read-only review at base_commit 995853d on branch agent/cursor/0020-p-det-optp-stage2-capture-enablement-review. Writes limited to oracle/0001/evidence/2026-08-22T430000Z-0020-p-det-optp-stage2-capture-enablement-review/. children_active=false. No live nix/flake edit, nix-build, --rebuild, E6/E7, Goal completion, push, or children.",
+      "evidence": [
+        "task.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK1 FACT (diff bounded): live nix/native-ghc.nix SHA-256 33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae. Proposed proposed_native_ghc.nix SHA-256 e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958. Unified diff is 24 lines only: P-DET-OPTP-CAPTURE-ENABLEMENT comment block; optpCaptureBuild ? false param; optpCaptureEnv let; buildPhase optionalString export GHC_JVM_OPTP_CAPTURE=1; Cabal shim heredoc export GHC_JVM_OPTP_CAPTURE=${optpCaptureEnv}; passthru.inherit optpCaptureBuild. Live lacks optpCaptureBuild and GHC_JVM_OPTP_CAPTURE. proposed_flake_packages.fragment adds native-ghc-capture with optpCaptureBuild=true only; does not contain native-ghc =. Live flake.nix has no native-ghc-capture. No proposed edits to cabal-e1-storedir-wrapper.py or optp_out_stable.py.",
+      "evidence": [
+        "nix/native-ghc.nix",
+        "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/proposed_native_ghc.nix",
+        "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/proposed_flake_packages.fragment",
+        "flake.nix",
+        "tests/provenance/test_optp_stage2_capture_enablement.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2 FACT (sandbox reachability): env-propagation-fact.md documents live buildPhase, Cabal shim, cabal-e1-storedir-wrapper.py, host --impure, and supervisor subprocess do NOT propagate GHC_JVM_OPTP_CAPTURE. Proposed enables two in-sandbox export sites when optpCaptureBuild=true: buildPhase export GHC_JVM_OPTP_CAPTURE=1 and Cabal shim export GHC_JVM_OPTP_CAPTURE=${optpCaptureEnv} (evaluates to 1). Cabal shim execs cabal-e1-storedir-wrapper.py with inherited env; wrapper materializes e4-host-ghc/bin/ghc as shell script exec python optp_out_stable.py (wrapper_script at cabal-e1-storedir-wrapper.py:311-325). Helper capture_on_error_enabled() reads os.environ.get('GHC_JVM_OPTP_CAPTURE')=='1' (optp_out_stable.py:1549-1550). Subprocess inheritance from Cabal/buildPhase to e4-host-ghc ghc invocation is the designed propagation path; wrapper does not strip or override GHC_JVM_OPTP_CAPTURE.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/env-propagation-fact.md",
+        "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/proposed_native_ghc.nix:109-136",
+        "nix/cabal-e1-storedir-wrapper.py:311-325,342-362",
+        "nix/optp_out_stable.py:1549-1550,1626-1640"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK3 FACT (default-off): proposed optpCaptureBuild ? false default. Flake native-ghc callPackage block (flake.nix:56-60) unchanged by fragment; does not pass optpCaptureBuild. When false, optpCaptureEnv=''; buildPhase optionalString empty; Cabal shim exports GHC_JVM_OPTP_CAPTURE= (empty). .#native-ghc-capture is separate output with optpCaptureBuild=true only. Live fail-first tests assert live nix/flake lack capture symbols.",
+      "evidence": [
+        "flake.nix",
+        "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/proposed_flake_packages.fragment",
+        "tests/provenance/test_optp_stage2_capture_enablement.py:62-76,83-90"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK3 INFERENCE (residual low, not MAY-blocking): wiring proposed_native_ghc.nix changes generated Cabal shim content even when optpCaptureBuild=false (adds empty export line), so pre-wire .#native-ghc store-path identity will not be bit-identical to live 33b3e1f4 drv; capture hook remains off and env empty. Acceptable for bounded enablement slice; AC6 requires fresh post-fix realizations anyway.",
+      "evidence": [
+        "diff nix/native-ghc.nix vs proposed_native_ghc.nix",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK4 FACT (security): proposed nix adds no argv logging, no raw path emission, no unconditional capture. Capture remains on wired helper 9446361e only when GHC_JVM_OPTP_CAPTURE=1 and OptPOutStableError with parsed=True; output uses existing argv_shape_line redaction (OptPArgvCapture v1). Rejected alternative documented: unconditional helper capture on all builds.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/proposal.md:36-41",
+        "nix/optp_out_stable.py",
+        "oracle/0001/evidence/2026-08-22T400000Z-0020-p-det-optp-stage2-actual-capture-review/report.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK5 FACT (MAP): proposal.md MAP steps 1-2 wire nix+flake only; step 3 one supervised nix build .#native-ghc-capture --offline NEW drv; step 4 extract OptPArgvCapture; step 5 remove enablement before semantic fix MAY or AC6. enablement_must_be_removed_before_ac6=true. first_capture_build_permitted_after_wire=true only post-wire; capture build not started in this review.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/proposal.md",
+        "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/README.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK6 FACT (tests): tests/provenance/test_optp_stage2_capture_enablement.py — 9/9 unittest OK. Pins live nix 33b3e1f4 and proposed e9e2ad48. Live fail-first: no optpCaptureBuild/GHC_JVM_OPTP_CAPTURE/native-ghc-capture. Proposed: default-off param, capture-on exports in buildPhase and cabal heredoc when true, no wrapper/helper edit in nix file, flake fragment scoped, proposal documents removal before AC6.",
+      "evidence": [
+        "tests/provenance/test_optp_stage2_capture_enablement.py",
+        "unittest run 2026-08-22"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK7 FACT (MUST NOT preserved): enablement not wired (live nix/flake unchanged). Helper wired at 309891b (9446361e). E6/E7 not authorized. Goal 0020 AC6 empty. oracle/expected/0001 absent. m75zq7di/izarymsg/DX1 referenced in goal and prior reviews, not touched. No push.",
+      "evidence": [
+        "nix/native-ghc.nix",
+        "flake.nix",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic/README.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK8 FACT (falsifier): hypothesis.json falsifier — supervised native-ghc-capture build fails hp2ps configure without OptPArgvCapture v1 in package log implicates propagation path. proposal.md and prior capture review also falsify on absent capture or synthetic modes=none n=2-only shape.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/hypothesis.json",
+        "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/proposal.md",
+        "oracle/0001/evidence/2026-08-22T400000Z-0020-p-det-optp-stage2-actual-capture-review/README.md"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK2 INFERENCE (residual low, not MAY-blocking): env reachability to helper is by Unix subprocess inheritance through Cabal → e4-host-ghc/ghc → optp_out_stable.py; not explicitly tested by nix-build in this review. Post-wire supervised capture build is the proof obligation; absent OptPArgvCapture falsifies hypothesis without blocking wire MAY.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/hypothesis.json",
+        "nix/cabal-e1-storedir-wrapper.py:311-325"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "VERDICT: MAY wire enablement — proposed_native_ghc.nix + flake fragment only. may_wire=true. children_active=false.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T430000Z-0020-p-det-optp-stage2-capture-enablement-review/README.md"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "severity": "medium",
+      "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+      "requirement": "I-063 / INV-TEST-003 / Goal 0020 AC6 (second clean build hash equality)",
+      "scenario": "Leaving enablement wired or capture env on for AC6 would violate reproducibility and MAP step 5.",
+      "evidence": "proposal.md step 5 remove enablement before semantic/AC6; enablement_must_be_removed_before_ac6=true.",
+      "remediation": "goal_0020_may_complete=false; revert flake fragment + optpCaptureBuild param before AC6; helper hook may remain default-off.",
+      "blocks": "goal_0020_completion",
+      "blocks_may_wire": false
+    },
+    {
+      "severity": "high",
+      "path": "nix/native-ghc.nix",
+      "requirement": "E6 P-DET-GHCVERSION-REL and E7 P-DET-UUID MUST NOT proceed",
+      "scenario": "Enablement wire does not authorize E6/E7 recipe flags or semantic configure broaden.",
+      "evidence": "proposal.md MUST NOT E6/E7; proposed diff adds capture param only.",
+      "remediation": "e6_may_proceed=false; e7_may_proceed=false; semantic_fix_may_proceed=false until separate MAY from captured shape.",
+      "blocks": "e6_e7_semantic_fix",
+      "blocks_may_wire": false
+    },
+    {
+      "severity": "low",
+      "path": "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/env-propagation-fact.md",
+      "requirement": "Capture env must reach wrap-ghc during supervised .#native-ghc-capture build",
+      "scenario": "If subprocess inheritance fails despite nix exports, OptPArgvCapture may be absent — falsifies hypothesis without blocking wire.",
+      "evidence": "env-propagation-fact.md documents prior paths insufficient; proposed adds derivation-internal export only.",
+      "remediation": "Supervisor verifies OptPArgvCapture in hp2ps/unlit package logs on one supervised capture build; do not --rebuild zw70mjmv until capture + semantic MAY.",
+      "blocks": "capture_success",
+      "blocks_may_wire": false
+    },
+    {
+      "severity": "low",
+      "path": "nix/native-ghc.nix",
+      "requirement": "Default .#native-ghc behavior unchanged when optpCaptureBuild not passed",
+      "scenario": "Wiring adds empty GHC_JVM_OPTP_CAPTURE export to Cabal shim even when false, changing drv hash vs pre-wire live.",
+      "evidence": "diff adds export GHC_JVM_OPTP_CAPTURE=${optpCaptureEnv} with optpCaptureEnv='' when false.",
+      "remediation": "Accept for enablement slice; document that AC6 uses post-semantic-fix realizations; capture hook stays off.",
+      "blocks": "pre_wire_drv_identity",
+      "blocks_may_wire": false
+    }
+  ],
+  "known_defects": [
+    "HIGH / INV-TEST-003 / I-063: Goal 0020 AC6 empty; goal_0020_may_complete=false.",
+    "HIGH: E6/E7 forbidden; e6_may_proceed=false; e7_may_proceed=false.",
+    "standing: rev 9 configure probe falsified on actual hp2ps/unlit invoke (m75zq7di); semantic fix blocked until capture + separate MAY.",
+    "standing: incomplete outs m75zq7di and izarymsg and DX1 evidence must be preserved.",
+    "standing: enablement not wired; capture build outcome unproven until post-wire supervised .#native-ghc-capture build.",
+    "standing: no live sandbox propagation of GHC_JVM_OPTP_CAPTURE; host --impure insufficient per env-propagation-fact.md."
+  ],
+  "children_active": false,
+  "files_changed": [],
+  "commands": [
+    {
+      "cmd": "python3 -m unittest tests.provenance.test_optp_stage2_capture_enablement -v",
+      "exit_code": 0,
+      "note": "9/9 pass"
+    },
+    {
+      "cmd": "diff -u nix/native-ghc.nix oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/proposed_native_ghc.nix",
+      "exit_code": 1,
+      "note": "24-line unified diff (expected)"
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests.provenance.test_optp_stage2_capture_enablement",
+      "status": "passed",
+      "evidence": "9/9 unittest OK: live fail-first no capture symbols; proposed hashes; default-off; capture-on exports; no wrapper/helper nix edit; flake fragment scoped; removal before AC6 documented."
+    },
+    {
+      "id": "nix-build-native-ghc-capture",
+      "status": "not-run",
+      "evidence": "Forbidden this review; permitted only post-enablement wire as one supervised NEW-drv: nix build .#native-ghc-capture --offline."
+    },
+    {
+      "id": "E6-E7-forbidden",
+      "status": "passed",
+      "evidence": "may_wire_scope enablement only; e6_may_proceed=false; e7_may_proceed=false; semantic_fix_may_proceed=false."
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "Goal 0020 non-goals; oracle/expected/0001 absent."
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "nix/native-ghc.nix",
+      "sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae",
+      "note": "live (no capture enablement; not wired)"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/proposed_native_ghc.nix",
+      "sha256": "e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958",
+      "note": "proposed enablement (optpCaptureBuild ? false + sandbox exports)"
+    },
+    {
+      "path": "nix/optp_out_stable.py",
+      "sha256": "9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99",
+      "note": "wired capture helper at 309891b (unchanged by enablement slice)"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/proposed_flake_packages.fragment",
+      "sha256": null,
+      "note": "adds .#native-ghc-capture only"
+    }
+  ],
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Writes only under oracle/0001/evidence/2026-08-22T430000Z-0020-p-det-optp-stage2-capture-enablement-review/. nix/, flake.nix, goals/, tests/, oracle/expected/, state/goal-state.json untouched. No nix-build, no live edit, no children, no push."
+  },
+  "review_points": [
+    "CHECK1: diff bounded — optpCaptureBuild param + exports + passthru; flake fragment native-ghc-capture only; no wrap/helper edit",
+    "CHECK2: buildPhase + Cabal shim export; subprocess inheritance to e4-host-ghc optp_out_stable.py",
+    "CHECK3: default-off; flake native-ghc block unchanged; empty export when false",
+    "CHECK4: nix env flag only; helper-gated redacted OptPArgvCapture",
+    "CHECK5: one supervised .#native-ghc-capture --offline; remove enablement before semantic/AC6",
+    "CHECK6: E6/E7/AC6/completion/oracle forbidden; preserve m75zq7di/izarymsg/DX1",
+    "CHECK7: falsifier — absent OptPArgvCapture in hp2ps/unlit logs",
+    "may_wire=true; enablement nix+flake fragment only; first_capture_build_permitted_after_wire=true"
+  ],
+  "uncertainty": [
+    "Post-wire supervised .#native-ghc-capture build not executed (children_active=false); unit + source review only.",
+    "Subprocess env inheritance from Cabal shim to e4-host-ghc helper not proven by nix-build until capture build.",
+    "Exact hp2ps/unlit configure argv token list remains unknown until live capture build."
+  ],
+  "resources": {
+    "wall_seconds": null,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": null,
+    "max_processes": 1,
+    "log_bytes": null,
+    "model_tokens": null
+  }
+}
