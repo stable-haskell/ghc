@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-configure-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "3d8356dd869b3ce517772948c9dfaead4835e76e",
+  "branch": "agent/cursor/0020-p-det-optp-stage2-configure-review",
+  "worktree": "/Users/angerman/.cursor/worktrees/zw3rk-jvm-ghc/stage2-configure-review",
+  "objective": "Fresh isolated read-only MAY vs MUST NOT review of proposed P-DET-OPTP-STAGE2-CONFIGURE helper (rev 9, SHA-256 857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd) over nix/optp_out_stable.py only. Answer is_configure_optp_only_probe strictness, cwd-only CPP semantics, hp2ps/unlit fix without E6/E7/QUERY broaden, lifecycle rev7, post-MAY first-realization gate, izarymsg/DX1 preservation.",
+  "required_reading": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "docs/operations/REVIEW-CHECKLIST.md",
+    "docs/operations/SECURITY-AND-SUPPLY-CHAIN.md",
+    "docs/architecture/INVARIANTS.md",
+    "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/",
+    "oracle/0001/evidence/2026-08-22T340000Z-0020-p-det-optp-stage2-diag-wire/diagnosis.md",
+    "oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/diagnosis.md",
+    "tests/provenance/test_optp_stage2_configure.py",
+    "nix/optp_out_stable.py"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-22T370000Z-0020-p-det-optp-stage2-configure-review/"
+  ],
+  "deny_paths": [
+    "nix/",
+    "goals/",
+    "oracle/expected/",
+    "state/goal-state.json"
+  ],
+  "non_goals": [
+    "Do not edit live nix/ or goals criteria or oracle/expected/0001.",
+    "Do not nix build .#native-ghc / --rebuild.",
+    "Do not waive highs.",
+    "Do not spawn children.",
+    "Do not discard incomplete out izarymsg or DX1 untracked evidence.",
+    "Do not push or git commit."
+  ],
+  "acceptance_criteria": [
+    "report.json with verdict.may_wire bool and must_not[]",
+    "observations labeled fact|inference",
+    "children_active false",
+    "Short README with MAY/MUST NOT"
+  ],
+  "expected_commits": 0,
+  "network_policy": "disabled",
+  "report_path": "oracle/0001/evidence/2026-08-22T370000Z-0020-p-det-optp-stage2-configure-review/report.json"
+}

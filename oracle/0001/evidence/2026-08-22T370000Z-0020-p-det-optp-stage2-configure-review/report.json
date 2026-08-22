@@ -1,0 +1,239 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-configure-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "3d8356dd869b3ce517772948c9dfaead4835e76e",
+  "final_commit": null,
+  "status": "completed",
+  "verdict": {
+    "may_wire": true,
+    "may_wire_scope": "copy oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/proposed_optp_out_stable.py (rev 9, SHA-256 857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd) over nix/optp_out_stable.py only",
+    "must_not": [
+      "broaden QUERY_PASSTHROUGH_TOKENS",
+      "QUERY-style byte-for-byte passthrough for configure-class argv",
+      "leave $out absolute paths in rewritten -optP strings",
+      "add -I. / -iquote .",
+      "restore fwrite",
+      "restore cleanup_shadow into main() finally",
+      "edit nix/cabal-e1-storedir-wrapper.py",
+      "edit nix/native-ghc.nix",
+      "--rebuild or AC6 before first realization of the new drv succeeds",
+      "start E6 / E7",
+      "complete Goal 0020 / fill AC6 / write oracle/expected/0001",
+      "unblock Goal 0001",
+      "waive AC6 / I-063 / INV-TEST-003",
+      "GC incomplete out izarymsg / discard DX1 untracked evidence",
+      "set ARGV_SHAPE_ON_ERROR True",
+      "push"
+    ],
+    "first_realization_of_new_drv_permitted_after_wire": true,
+    "ac6_only_after_first_success": true,
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false,
+    "goal_0001_may_unblock": false
+  },
+  "summary": "VERDICT: MAY wire — copy proposed rev 9 (857208aa) over nix/optp_out_stable.py only. Unified diff vs live 3d09332c is bounded: Revision 9 docstring, is_configure_optp_only_probe, and a cwd-only shadow branch in transform() that bypasses identify_source_dirs only when expanded argv is exclusively -optP tokens and collect_out_optp_files is non-empty. Trusted wrap-probe shape modes=none leftover=0 (-optP-include -optP<macros>) is covered; separate --info blocked; -c+macros blocked; QUERY allowlist unchanged; ARGV_SHAPE_ON_ERROR False; lifecycle rev 7 (no finally cleanup_shadow) body-equal outside the new probe/branch. hp2ps/unlit configure should proceed via hashed .p-det-optp-out-stable relative strings without E6/E7 or QUERY broaden. Residual medium: probe is any optP-only+$out shape (not cabal_macros.h basename-only) and would forward smuggled non-$out -optP values unchanged — not observed in Cabal configure captures. After MAY: one supervised first realization of NEW drv permitted; no --rebuild until success. E6/E7 forbidden; Goal 0020 incomplete; AC6 empty; children_active=false.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation: read-only review at base_commit 3d8356dd869b3ce517772948c9dfaead4835e76e on branch agent/cursor/0020-p-det-optp-stage2-configure-review. Writes limited to oracle/0001/evidence/2026-08-22T370000Z-0020-p-det-optp-stage2-configure-review/. children_active=false. No live nix edit, nix-build, --rebuild, E6/E7, Goal completion, push, or children.",
+      "evidence": [
+        "task.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK1 FACT (diff + hashes): live nix/optp_out_stable.py SHA-256 3d09332cd7f36a873fc149d7ce7adf834bb8e18e06f10b7e83596df4ebdf249d (rev 8, ARGV_SHAPE_ON_ERROR=False). Proposed rev 9 SHA-256 857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd. Only semantic additions: is_configure_optp_only_probe (requires collect_out_optp_files non-empty then every expanded token is -optP or -optPVALUE glued) and transform() branch setting source_dirs=[cwd_real] without identify_source_dirs. QUERY_PASSTHROUGH_TOKENS identical frozenset {--numeric-version,--print-libdir,--abi-hash}. cleanup_created/is_unique_rsp_path/main() finally/cleanup_shadow placement unchanged vs live.",
+      "evidence": [
+        "nix/optp_out_stable.py",
+        "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/proposed_optp_out_stable.py",
+        "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/SHA256SUMS",
+        "tests/provenance/test_optp_stage2_configure.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK1 FACT (--info / mode smuggling): is_configure_optp_only_probe returns False on any non-optP token. Mixed --info + optP macros (separate GHC mode token) fails probe and still raises no-primary-source via identify_source_dirs — test_mixed_info_optp_still_fail_closed. -c + configure macros fails probe — test_c_without_source_not_configure_probe. @rsp expansion runs before probe in transform(); hidden --info/-c inside rsp would appear in expanded and fail probe. --info as separate token cannot slip through if glued to optP only as -optP--info (preprocessor flag, not GHC --info mode); trusted failure mode used separate --info.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/proposed_optp_out_stable.py:1081-1104",
+        "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/captured/wrap-probe-shape.txt",
+        "tests/provenance/test_optp_stage2_configure.py:206-215,248-256"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK1 INFERENCE (residual medium, not MAY-blocking): optP-only argv with one $out file plus additional non-$out -optP path values would pass the probe and forward non-$out -optP unchanged (live fail-closed). Cabal configure wrap-probe shape is exactly two optP tokens (-optP-include -optP<macros>) with no extra paths. Optional post-wire tighten: require all iter_optp_values to be under $out or known preprocessor tokens.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/proposed_optp_out_stable.py:1081-1104",
+        "oracle/0001/evidence/2026-08-22T340000Z-0020-p-det-optp-stage2-diag-wire/diagnosis.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2 FACT (cwd-only CPP / no -I.): configure branch sets source_dirs=[cwd_real], cwd_lookup=True; rewrite_optp_argv materialize_one copies only under cwd/.p-det-optp-out-stable/$out-suffix. Documented FACT: -include REL resolves from process cwd; configure has no source dirs so cwd-only copy matches clang/cpp -include semantics. rewrite_optp_argv refuse guards for -I./-iquote unchanged; tests assertNotIn -I. on proposed hp2ps/unlit transforms.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/proposed_optp_out_stable.py:863-866,997-1039,1180-1191",
+        "tests/provenance/test_optp_stage2_configure.py:147-165"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK3 FACT (hp2ps/unlit fix; no E6/E7/QUERY): proposed transforms hp2ps/unlit-like argv to hashed relative .p-det-optp-out-stable/... strings with byte-identical shadow under cwd; live still raises no-primary-source (fail-first tests). Not QUERY passthrough — transform rewrites $out paths. QUERY allowlist unchanged vs live; query+configure macros still passthrough when allowlisted token present (is_pure_query_passthrough runs first). proposal.md and hypothesis.json forbid E6/E7 and native-ghc recipe edits; wrap/native-ghc.nix untouched in scope.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/proposal.md",
+        "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/hypothesis.json",
+        "tests/provenance/test_optp_stage2_configure.py:119-199",
+        "oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/diagnosis.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK4 FACT (lifecycle rev 7): proposed retains Revision 7 behavior — main() finally calls cleanup_created only; cleanup_shadow not in finally; is_unique_rsp_path filters unlink to ghc.*.rsp under SHADOW_DIRNAME; shared immutable headers remain for concurrent siblings. No regression vs live 3d09332c outside configure branch.",
+      "evidence": [
+        "nix/optp_out_stable.py",
+        "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/proposed_optp_out_stable.py:1304-1344,1627-1633",
+        "tests/provenance/test_optp_stage2_configure.py:114-116",
+        "oracle/0001/evidence/2026-08-22T300000Z-0020-p-det-optp-shadow-lifecycle-review/report.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK5 FACT (post-MAY gate): proposal MAP permits one supervised first realization of NEW drv after helper copy; no --rebuild until success; ARGV_SHAPE_ON_ERROR=False on proposed and required to stay False; AC6 empty until two matching realizations of post-fix drv.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/proposal.md",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK6 FACT (preservation): incomplete out izarymsg documented in proposal/README/diagnosis bundles; DX1 untracked partial README merged into 360000Z bundle per proposal; this review does not GC or discard. E6/E7 forbidden; oracle/expected/0001 absent; Goal 0020 AC6 checkbox empty.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/proposal.md",
+        "oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/diagnosis.md",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "SECURITY FACT: materialize_one/verify_regular_file_under_out/writable_roots/symlink refuse/SECRET_SUBSTR redaction/traversal checks unchanged on transform path. Configure branch still uses existing rewrite_optp_argv and atomic_copy fail-closed semantics. No secret or raw argv logging added.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/proposed_optp_out_stable.py",
+        "docs/operations/SECURITY-AND-SUPPLY-CHAIN.md"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "VERDICT: MAY copy proposed rev 9 helper over nix/optp_out_stable.py only. may_wire=true. children_active=false.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T370000Z-0020-p-det-optp-stage2-configure-review/README.md"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "severity": "medium",
+      "path": "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/proposed_optp_out_stable.py",
+      "requirement": "is_configure_optp_only_probe must not admit determinism bypass beyond trusted Cabal configure shape",
+      "scenario": "Any expanded argv that is exclusively -optP tokens with at least one $out file matches, including shapes with extra non-$out -optP path values that live would fail-closed on. Probe does not require cabal_macros.h basename.",
+      "evidence": "is_configure_optp_only_probe only token-scans; collect_out_optp_files requires >=1 $out file but does not require all optP values under $out. wrap-probe trusted shape is two tokens only.",
+      "remediation": "Optional post-wire tighten: require all iter_optp_values to be under $out or known preprocessor tokens (-include etc.). Monitor first new-drv realization. Not MAY-blocking.",
+      "blocks": null,
+      "blocks_may_wire": false
+    },
+    {
+      "severity": "high",
+      "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+      "requirement": "I-063 / INV-TEST-003 / Goal 0020 AC6 (second clean build hash equality)",
+      "scenario": "Completing Goal 0020 while AC6 remains empty would waive reproducibility. Carry-forward from review-146; not MAY-blocking for configure helper wire.",
+      "evidence": "AC6 checkbox empty; standing E5 mismatch documented in goal completion record.",
+      "remediation": "Keep AC6 empty until two matching realizations of post-MAY drv succeed.",
+      "blocks": "goal_0020_completion",
+      "blocks_may_wire": false
+    },
+    {
+      "severity": "high",
+      "path": "nix/native-ghc.nix",
+      "requirement": "E6 P-DET-GHCVERSION-REL and E7 P-DET-UUID MUST NOT proceed",
+      "scenario": "Configure helper wire does not authorize E6/E7 recipe flags.",
+      "evidence": "proposal.md MUST NOT E6/E7; native-ghc.nix unchanged in may_wire_scope.",
+      "remediation": "e6_may_proceed=false; e7_may_proceed=false.",
+      "blocks": "e6_e7",
+      "blocks_may_wire": false
+    }
+  ],
+  "known_defects": [
+    "medium: configure probe broader than cabal_macros.h-only; extra non-$out -optP in optP-only argv would forward unchanged (not observed Cabal shape); not MAY-blocking.",
+    "HIGH / INV-TEST-003 / I-063: Goal 0020 AC6 empty; goal_0020_may_complete=false.",
+    "HIGH: E6/E7 forbidden; e6_may_proceed=false; e7_may_proceed=false.",
+    "standing: incomplete out izarymsg and DX1 untracked evidence must be preserved.",
+    "standing: first new-drv realization outcome unproven until post-MAY supervised build."
+  ],
+  "children_active": false,
+  "files_changed": [],
+  "commands": [],
+  "tests": [
+    {
+      "id": "tests.provenance.test_optp_stage2_configure",
+      "status": "source-reviewed",
+      "evidence": "Source review: live fail-first hp2ps/unlit no-primary-source; proposed shadow rewrite; mixed --info fail-closed; -c fail-closed; QUERY unchanged; ARGV_SHAPE false; no cleanup_shadow in finally. Unittest not executed (children_active=false)."
+    },
+    {
+      "id": "nix-build-native-ghc",
+      "status": "not-run",
+      "evidence": "Forbidden this review."
+    },
+    {
+      "id": "E6-E7-forbidden",
+      "status": "passed",
+      "evidence": "may_wire_scope helper only; e6_may_proceed=false; e7_may_proceed=false."
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "Goal 0020 non-goals; oracle/expected/0001 absent."
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "nix/optp_out_stable.py",
+      "sha256": "3d09332cd7f36a873fc149d7ce7adf834bb8e18e06f10b7e83596df4ebdf249d",
+      "note": "live rev 8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/proposed_optp_out_stable.py",
+      "sha256": "857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd",
+      "note": "proposed rev 9"
+    }
+  ],
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Writes only under oracle/0001/evidence/2026-08-22T370000Z-0020-p-det-optp-stage2-configure-review/. nix/, goals/, oracle/expected/, state/goal-state.json untouched. No nix-build, no live edit, no children, no push."
+  },
+  "review_points": [
+    "CHECK1: probe strict for trusted shape; --info/-c/rsp blocked; residual medium non-$out optP smuggle",
+    "CHECK2: cwd-only -include semantics; no -I. leak",
+    "CHECK3: hp2ps/unlit transform; no QUERY/E6/E7 broaden",
+    "CHECK4: lifecycle rev 7 preserved",
+    "CHECK5: first new-drv realization after MAY; no --rebuild until success; shape False",
+    "CHECK6: izarymsg/DX1 preserved",
+    "may_wire=true; helper copy only"
+  ],
+  "uncertainty": [
+    "Unittest and post-MAY native-ghc first realization not executed (children_active=false); source + captured wrap-probe review only.",
+    "Whether Cabal configure beyond hp2ps/unlit uses identical optP-only shape.",
+    "Whether optional probe tighten for all-$out optP values is needed after first realization."
+  ],
+  "resources": {
+    "wall_seconds": null,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": null,
+    "max_processes": 1,
+    "log_bytes": null,
+    "model_tokens": null
+  }
+}
