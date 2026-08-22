@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "slice": "P-DET-OPTP-STAGE2-CAPTURE-ENABLEMENT",
+  "statement": "optpCaptureBuild=true on native-ghc.nix exports GHC_JVM_OPTP_CAPTURE=1 inside sandbox for .#native-ghc-capture only.",
+  "falsifier": "Supervised native-ghc-capture build fails hp2ps configure without OptPArgvCapture v1 in package log.",
+  "rejected": "unconditional helper capture on all native-ghc builds"
+}
