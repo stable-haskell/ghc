@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,6 +19,7 @@ SKIP_DIR_NAMES = {
     "__pycache__",
     "agent-scratch",
 }
+SUFFIXES = (".zip", ".hi", ".o")
 
 
 def sha256(path: Path) -> str:
@@ -27,16 +29,39 @@ def sha256(path: Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
+
+def iter_handoff_paths() -> list[str]:
+    proc = subprocess.run(
+        ["git", "ls-files"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        rels = []
+        for path in sorted(ROOT.rglob("*")):
+            if not path.is_file():
+                continue
+            rel_parts = path.relative_to(ROOT).parts
+            if any(part in SKIP_DIR_NAMES for part in rel_parts):
+                continue
+            rel = path.relative_to(ROOT).as_posix()
+            if rel in EXCLUDE or rel.endswith(SUFFIXES):
+                continue
+            rels.append(rel)
+        return rels
+    rels = []
+    for rel in sorted(proc.stdout.splitlines()):
+        if not rel or rel in EXCLUDE or rel.endswith(SUFFIXES):
+            continue
+        if (ROOT / rel).is_file():
+            rels.append(rel)
+    return rels
+
+
 files = []
-for path in sorted(ROOT.rglob("*")):
-    if not path.is_file():
-        continue
-    rel_parts = path.relative_to(ROOT).parts
-    if any(part in SKIP_DIR_NAMES for part in rel_parts):
-        continue
-    rel = path.relative_to(ROOT).as_posix()
-    if rel in EXCLUDE or rel.endswith((".zip", ".hi", ".o")):
-        continue
+for rel in iter_handoff_paths():
+    path = ROOT / rel
     files.append({"path": rel, "bytes": path.stat().st_size, "sha256": sha256(path)})
 
 manifest = {

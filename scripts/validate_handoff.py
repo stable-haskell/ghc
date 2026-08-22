@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -138,6 +139,33 @@ for path in iter_repo_files():
         if not resolved.exists():
             errors.append(f"broken local link in {path.relative_to(ROOT)}: {raw}")
 
+def iter_handoff_paths():
+    """Paths in MANIFEST.json: git-tracked files when in a repository."""
+    exclude = {"MANIFEST.json", "SHA256SUMS"}
+    suffixes = (".zip", ".hi", ".o")
+    proc = subprocess.run(
+        ["git", "ls-files"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        rels = []
+        for path in sorted(iter_repo_files()):
+            rel = path.relative_to(ROOT).as_posix()
+            if rel in exclude or rel.endswith(suffixes):
+                continue
+            rels.append(rel)
+        return rels
+    rels = []
+    for rel in sorted(proc.stdout.splitlines()):
+        if not rel or rel in exclude or rel.endswith(suffixes):
+            continue
+        if (ROOT / rel).is_file():
+            rels.append(rel)
+    return rels
+
+
 # Manifest/hash validation.
 def sha256(path):
     h = hashlib.sha256()
@@ -150,12 +178,9 @@ manifest_path = ROOT / "MANIFEST.json"
 if manifest_path.exists():
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     entries = {x["path"]: x for x in manifest.get("files", [])}
-    actual_paths = []
-    for path in sorted(iter_repo_files()):
-        rel = path.relative_to(ROOT).as_posix()
-        if rel in {"MANIFEST.json", "SHA256SUMS"} or rel.endswith((".zip", ".hi", ".o")):
-            continue
-        actual_paths.append(rel)
+    actual_paths = iter_handoff_paths()
+    for rel in actual_paths:
+        path = ROOT / rel
         e = entries.get(rel)
         if e is None:
             errors.append(f"manifest missing file {rel}")

@@ -12,9 +12,31 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 VERIFY = ROOT / "scripts/verify_sources.py"
+VALIDATE = ROOT / "scripts/validate_handoff.py"
 
 
 class ManifestContractTests(unittest.TestCase):
+    def test_handoff_validate_passes(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, str(VALIDATE)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_flake_nix_hash_matches_handoff_manifest(self) -> None:
+        import hashlib
+
+        manifest = json.loads((ROOT / "MANIFEST.json").read_text(encoding="utf-8"))
+        entries = {x["path"]: x for x in manifest["files"]}
+        flake = ROOT / "flake.nix"
+        rel = "flake.nix"
+        self.assertIn(rel, entries)
+        digest = hashlib.sha256(flake.read_bytes()).hexdigest()
+        self.assertEqual(entries[rel]["sha256"], digest)
+        self.assertEqual(entries[rel]["bytes"], flake.stat().st_size)
+
     def test_committed_manifest_passes_without_hash_requirement(self) -> None:
         proc = subprocess.run(
             [sys.executable, str(VERIFY)],
