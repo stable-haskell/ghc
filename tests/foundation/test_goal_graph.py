@@ -51,6 +51,21 @@ class GoalGraphTests(unittest.TestCase):
         self.assertTrue(report["verdict"]["may_place_review_146_tag"])
         self.assertFalse(report["goal_0020_may_complete"])
 
+    def test_0020_review_196_reserved_at_45(self) -> None:
+        goal = (ROOT / "goals/0020-native-ghc-reproducible-oracle-provenance.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("review-196", goal)
+        self.assertIn("Reserved `review-196` at 45 commits since `review-146`", goal)
+        reserved = ROOT / "oracle/0001/evidence/2026-08-22T560000Z-0020-review-196-reserved/README.md"
+        self.assertTrue(reserved.is_file())
+        review = ROOT / (
+            "oracle/0001/evidence/2026-08-22T550000Z-0020-p-det-optp-stage2-base-install-capture-review/report.json"
+        )
+        self.assertTrue(review.is_file())
+        report = json.loads(review.read_text(encoding="utf-8"))
+        self.assertTrue(report["verdict"]["wire_blocked_until_review_196"])
+
 
 if __name__ == "__main__":
     unittest.main()
