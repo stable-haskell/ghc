@@ -1,0 +1,17 @@
+2026-08-22T09:58:09Z started pid=32427 pgid=32427 wall=14400s no_output=1200s network=offline argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-p-det-optp-stage2-base-semantic
+2026-08-22T09:59:09Z heartbeat wall=60s silent=0s log_bytes=37751 rss=150159360 nproc=1 peak_rss=150159360
+2026-08-22T10:00:09Z heartbeat wall=120s silent=0s log_bytes=55459 rss=150159360 nproc=1 peak_rss=150159360
+2026-08-22T10:01:12Z heartbeat wall=182s silent=0s log_bytes=59301 rss=150159360 nproc=1 peak_rss=150159360
+2026-08-22T10:02:15Z heartbeat wall=246s silent=0s log_bytes=82609 rss=150159360 nproc=1 peak_rss=150159360
+2026-08-22T10:03:16Z heartbeat wall=307s silent=0s log_bytes=83815 rss=150159360 nproc=1 peak_rss=150159360
+2026-08-22T10:10:08Z heartbeat wall=718s silent=0s log_bytes=84367 rss=23527424 nproc=1 peak_rss=150159360
+2026-08-22T10:11:08Z heartbeat wall=779s silent=0s log_bytes=117142 rss=24412160 nproc=1 peak_rss=150159360
+2026-08-22T10:12:08Z heartbeat wall=839s silent=0s log_bytes=128936 rss=24461312 nproc=1 peak_rss=150159360
+2026-08-22T10:13:20Z heartbeat wall=911s silent=0s log_bytes=132885 rss=24461312 nproc=1 peak_rss=150159360
+2026-08-22T10:14:20Z heartbeat wall=971s silent=0s log_bytes=158139 rss=24461312 nproc=1 peak_rss=150159360
+2026-08-22T10:15:20Z heartbeat wall=1031s silent=0s log_bytes=172039 rss=24461312 nproc=1 peak_rss=150159360
+2026-08-22T10:16:21Z heartbeat wall=1091s silent=0s log_bytes=177086 rss=24461312 nproc=1 peak_rss=150159360
+2026-08-22T10:17:21Z heartbeat wall=1151s silent=0s log_bytes=187961 rss=24461312 nproc=1 peak_rss=150159360
+2026-08-22T10:18:22Z heartbeat wall=1212s silent=0s log_bytes=193840 rss=24461312 nproc=1 peak_rss=150159360
+2026-08-22T10:20:31Z heartbeat wall=1342s silent=0s log_bytes=196267 rss=23478272 nproc=1 peak_rss=150159360
+2026-08-22T10:20:54Z done exit=1 stop=None wall=1364.9s peak_rss=150159360

@@ -1,0 +1,245 @@
+Configuring library for base-4.22.0.0...
+[  1 of 241] Compiling Control.Arrow
+[  2 of 241] Compiling Control.Category
+[  3 of 241] Compiling Control.Concurrent.MVar
+[  4 of 241] Compiling Control.Exception
+[  5 of 241] Compiling Control.Exception.Annotation
+[  6 of 241] Compiling Control.Exception.Backtrace
+[  7 of 241] Compiling Control.Exception.Base
+[  8 of 241] Compiling Control.Exception.Context
+[  9 of 241] Compiling Control.Monad
+[ 10 of 241] Compiling Control.Monad.Fail
+[ 11 of 241] Compiling Control.Monad.Fix
+[ 12 of 241] Compiling Control.Monad.IO.Class
+[ 13 of 241] Compiling Control.Monad.Instances
+[ 14 of 241] Compiling Control.Monad.ST
+[ 15 of 241] Compiling Control.Monad.ST.Lazy
+[ 16 of 241] Compiling Control.Monad.ST.Lazy.Safe
+[ 17 of 241] Compiling Control.Monad.ST.Lazy.Unsafe
+[ 18 of 241] Compiling Control.Monad.ST.Safe
+[ 19 of 241] Compiling Control.Monad.ST.Strict
+[ 20 of 241] Compiling Control.Monad.ST.Unsafe
+[ 21 of 241] Compiling Control.Monad.Zip
+[ 22 of 241] Compiling Data.Bits
+[ 23 of 241] Compiling Data.Bool
+[ 24 of 241] Compiling Data.Char
+[ 25 of 241] Compiling Data.Coerce
+[ 26 of 241] Compiling Data.Dynamic
+[ 27 of 241] Compiling Data.Either
+[ 28 of 241] Compiling Data.Enum
+[ 29 of 241] Compiling Data.Eq
+[ 30 of 241] Compiling Data.Foldable
+[ 31 of 241] Compiling Data.Function
+[ 32 of 241] Compiling Data.Functor
+[ 33 of 241] Compiling Data.Functor.Const
+[ 34 of 241] Compiling Data.Functor.Identity
+[ 35 of 241] Compiling Data.IORef
+[ 36 of 241] Compiling Data.Int
+[ 37 of 241] Compiling Data.Ix
+[ 38 of 241] Compiling Data.Kind
+[ 39 of 241] Compiling Data.Maybe
+[ 40 of 241] Compiling Data.Monoid
+[ 41 of 241] Compiling Data.Ord
+[ 42 of 241] Compiling Data.Proxy
+[ 43 of 241] Compiling Data.STRef
+[ 44 of 241] Compiling Data.STRef.Strict
+[ 45 of 241] Compiling Data.String
+[ 46 of 241] Compiling Data.Traversable
+[ 47 of 241] Compiling Data.Tuple
+[ 48 of 241] Compiling Data.Type.Bool
+[ 49 of 241] Compiling Data.Type.Coercion
+[ 50 of 241] Compiling Data.Type.Equality
+[ 51 of 241] Compiling Data.Type.Ord
+[ 52 of 241] Compiling Data.Typeable
+[ 53 of 241] Compiling Data.Data
+[ 54 of 241] Compiling Data.Unique
+[ 55 of 241] Compiling Data.Version
+[ 56 of 241] Compiling Data.Void
+[ 57 of 241] Compiling Data.Word
+[ 58 of 241] Compiling Debug.Trace
+[ 59 of 241] Compiling Foreign.C.ConstPtr
+[ 60 of 241] Compiling Foreign.C.Error
+[ 61 of 241] Compiling Foreign.C.String
+[ 62 of 241] Compiling Foreign.C.Types
+[ 63 of 241] Compiling Foreign.C
+[ 64 of 241] Compiling Foreign.Concurrent
+[ 65 of 241] Compiling Foreign.ForeignPtr
+[ 66 of 241] Compiling Foreign.ForeignPtr.Safe
+[ 67 of 241] Compiling Foreign.ForeignPtr.Unsafe
+[ 68 of 241] Compiling Foreign.Marshal.Alloc
+[ 69 of 241] Compiling Foreign.Marshal.Array
+[ 70 of 241] Compiling Foreign.Marshal.Error
+[ 71 of 241] Compiling Foreign.Marshal.Pool
+[ 72 of 241] Compiling Foreign.Marshal.Unsafe
+[ 73 of 241] Compiling Foreign.Marshal.Utils
+[ 74 of 241] Compiling Foreign.Marshal.Safe
+[ 75 of 241] Compiling Foreign.Marshal
+[ 76 of 241] Compiling Foreign.Ptr
+[ 77 of 241] Compiling Foreign.StablePtr
+[ 78 of 241] Compiling Foreign.Storable
+[ 79 of 241] Compiling Foreign.Safe
+[ 80 of 241] Compiling Foreign
+[ 81 of 241] Compiling GHC.Arr
+[ 82 of 241] Compiling GHC.ArrayArray
+[ 83 of 241] Compiling GHC.Base
+[ 84 of 241] Compiling GHC.Bits
+[ 85 of 241] Compiling GHC.ByteOrder
+[ 86 of 241] Compiling GHC.Char
+[ 87 of 241] Compiling GHC.Clock
+[ 88 of 241] Compiling GHC.Conc
+[ 89 of 241] Compiling GHC.Conc.IO
+[ 90 of 241] Compiling GHC.Conc.Signal
+[ 91 of 241] Compiling GHC.Conc.Sync
+[ 92 of 241] Compiling GHC.Constants
+[ 93 of 241] Compiling GHC.Desugar
+[ 94 of 241] Compiling GHC.Encoding.UTF8
+[ 95 of 241] Compiling GHC.Enum
+[ 96 of 241] Compiling Data.Bounded
+[ 97 of 241] Compiling GHC.Environment
+[ 98 of 241] Compiling GHC.Err
+[ 99 of 241] Compiling GHC.Event
+[100 of 241] Compiling GHC.Event.TimeOut
+[101 of 241] Compiling GHC.Exception
+[102 of 241] Compiling GHC.Exception.Type
+[103 of 241] Compiling GHC.ExecutionStack
+[104 of 241] Compiling GHC.Exts
+[105 of 241] Compiling GHC.Fingerprint
+[106 of 241] Compiling GHC.Fingerprint.Type
+[107 of 241] Compiling GHC.Float
+[108 of 241] Compiling GHC.Float.ConversionUtils
+[109 of 241] Compiling GHC.Float.RealFracMethods
+[110 of 241] Compiling GHC.Foreign
+[111 of 241] Compiling GHC.ForeignPtr
+[112 of 241] Compiling GHC.GHCi
+[113 of 241] Compiling GHC.GHCi.Helpers
+[114 of 241] Compiling GHC.Generics
+[115 of 241] Compiling Control.Applicative
+[116 of 241] Compiling GHC.IO
+[117 of 241] Compiling GHC.IO.Buffer
+[118 of 241] Compiling GHC.IO.BufferedIO
+[119 of 241] Compiling GHC.IO.Device
+[120 of 241] Compiling GHC.IO.Encoding
+[121 of 241] Compiling GHC.IO.Encoding.Failure
+[122 of 241] Compiling GHC.IO.Encoding.Iconv
+[123 of 241] Compiling GHC.IO.Encoding.Latin1
+[124 of 241] Compiling GHC.IO.Encoding.Types
+[125 of 241] Compiling GHC.IO.Encoding.UTF16
+[126 of 241] Compiling GHC.IO.Encoding.UTF32
+[127 of 241] Compiling GHC.IO.Encoding.UTF8
+[128 of 241] Compiling GHC.IO.Exception
+[129 of 241] Compiling GHC.IO.FD
+[130 of 241] Compiling GHC.IO.Handle
+[131 of 241] Compiling GHC.IO.Handle.FD
+[132 of 241] Compiling GHC.IO.Handle.Internals
+[133 of 241] Compiling GHC.IO.Handle.Lock
+[134 of 241] Compiling GHC.IO.Handle.Text
+[135 of 241] Compiling GHC.IO.Handle.Types
+[136 of 241] Compiling GHC.IO.IOMode
+[137 of 241] Compiling GHC.IO.StdHandles
+[138 of 241] Compiling GHC.IO.SubSystem
+[139 of 241] Compiling GHC.IO.Unsafe
+[140 of 241] Compiling GHC.IOArray
+[141 of 241] Compiling GHC.IORef
+[142 of 241] Compiling GHC.InfoProv
+[143 of 241] Compiling GHC.Int
+[144 of 241] Compiling GHC.Integer
+[145 of 241] Compiling GHC.Integer.Logarithms
+[146 of 241] Compiling GHC.IsList
+[147 of 241] Compiling GHC.Ix
+[148 of 241] Compiling GHC.List
+[149 of 241] Compiling Data.List
+[150 of 241] Compiling GHC.MVar
+[151 of 241] Compiling GHC.Maybe
+[152 of 241] Compiling GHC.Natural
+[153 of 241] Compiling GHC.Num.BigNat
+[154 of 241] Compiling GHC.Num.Integer
+[155 of 241] Compiling GHC.Num.Natural
+[156 of 241] Compiling GHC.Num
+[157 of 241] Compiling GHC.OldList
+[158 of 241] Compiling GHC.OverloadedLabels
+[159 of 241] Compiling GHC.Profiling
+[160 of 241] Compiling GHC.Ptr
+[161 of 241] Compiling GHC.Read
+[162 of 241] Compiling GHC.Real
+[163 of 241] Compiling GHC.Records
+[164 of 241] Compiling GHC.ResponseFile
+[165 of 241] Compiling GHC.ST
+[166 of 241] Compiling GHC.STRef
+[167 of 241] Compiling GHC.Show
+[168 of 241] Compiling GHC.Stable
+[169 of 241] Compiling GHC.StableName
+[170 of 241] Compiling GHC.Stack
+[171 of 241] Compiling GHC.Stack.CCS
+[172 of 241] Compiling GHC.Stack.CloneStack
+[173 of 241] Compiling GHC.Stack.Types
+[174 of 241] Compiling GHC.StaticPtr
+[175 of 241] Compiling GHC.Storable
+[176 of 241] Compiling GHC.TopHandler
+[177 of 241] Compiling GHC.TypeError
+[178 of 241] Compiling GHC.TypeLits
+[179 of 241] Compiling GHC.TypeNats
+[180 of 241] Compiling GHC.Unicode
+[181 of 241] Compiling GHC.Weak
+[182 of 241] Compiling GHC.Weak.Finalize
+[183 of 241] Compiling GHC.Word
+[184 of 241] Compiling Numeric
+[185 of 241] Compiling Numeric.Natural
+[186 of 241] Compiling Prelude
+[187 of 241] Compiling GHC.Stats
+[188 of 241] Compiling GHC.RTS.Flags
+[189 of 241] Compiling GHC.IO.Encoding.CodePage
+[190 of 241] Compiling GHC.ConsoleHandler
+[191 of 241] Compiling Data.STRef.Lazy
+[192 of 241] Compiling Data.Ratio
+[193 of 241] Compiling Data.List.NonEmpty
+[194 of 241] Compiling Data.Fixed
+[195 of 241] Compiling Data.Complex
+[196 of 241] Compiling Data.Functor.Classes
+[197 of 241] Compiling Data.Functor.Sum
+[198 of 241] Compiling Data.Functor.Product
+[199 of 241] Compiling Data.Functor.Compose
+[200 of 241] Compiling Data.Functor.Contravariant
+[201 of 241] Compiling Data.Bifunctor
+[202 of 241] Compiling Data.Bifoldable
+[203 of 241] Compiling Data.Bitraversable
+[204 of 241] Compiling Data.Semigroup
+[205 of 241] Compiling Data.Foldable1
+[206 of 241] Compiling Data.Bifoldable1
+[207 of 241] Compiling Data.Array.Byte
+[208 of 241] Compiling Control.Concurrent.QSem
+[209 of 241] Compiling System.CPUTime.Posix.ClockGetTime
+[210 of 241] Compiling System.CPUTime.Unsupported
+[211 of 241] Compiling System.CPUTime.Utils
+[212 of 241] Compiling System.CPUTime.Posix.Times
+[213 of 241] Compiling System.CPUTime.Posix.RUsage
+[214 of 241] Compiling System.Console.GetOpt
+[215 of 241] Compiling System.Environment
+[216 of 241] Compiling System.Environment.Blank
+[217 of 241] Compiling System.Exit
+[218 of 241] Compiling System.IO
+[219 of 241] Compiling System.IO.Error
+[220 of 241] Compiling System.IO.Unsafe
+[221 of 241] Compiling System.CPUTime
+[222 of 241] Compiling Control.Concurrent.QSemN
+[223 of 241] Compiling Control.Concurrent.Chan
+[224 of 241] Compiling Control.Concurrent
+[225 of 241] Compiling System.Info
+[226 of 241] Compiling System.Mem
+[227 of 241] Compiling System.Mem.StableName
+[228 of 241] Compiling System.Mem.Weak
+[229 of 241] Compiling System.Posix.Internals
+[230 of 241] Compiling System.Posix.Types
+[231 of 241] Compiling System.Timeout
+[232 of 241] Compiling Text.ParserCombinators.ReadP
+[233 of 241] Compiling Text.ParserCombinators.ReadPrec
+[234 of 241] Compiling Text.Printf
+[235 of 241] Compiling Text.Read
+[236 of 241] Compiling Text.Read.Lex
+[237 of 241] Compiling Text.Show
+[238 of 241] Compiling Text.Show.Functions
+[239 of 241] Compiling Type.Reflection
+[240 of 241] Compiling Type.Reflection.Unsafe
+[241 of 241] Compiling Unsafe.Coerce
+Preprocessing library for base-4.22.0.0...
+Building library for base-4.22.0.0...
+Installing library in /nix/store/pgcg3a3nq9m014f8zzy1cia5xln75ipl-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/base-4.22.0.0

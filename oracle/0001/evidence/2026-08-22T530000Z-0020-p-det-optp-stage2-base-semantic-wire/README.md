@@ -12,4 +12,9 @@ Out-link `.cache/native-ghc-p-det-optp-stage2-base-semantic`.
 
 Pre-wire helper: `prev_optp_out_stable.py` (`40d54cf3…`).
 
-Preserve incomplete outs: `fn83yaj`, `0c76rq9`, `m75zq7di`, `hr4ymp0`, `izarymsg`.
+## First realization (PARTIAL / FAILED)
+
+Supervised NEW-drv ~1365s, exit 1. hp2ps/unlit **Completed**. base **241/241
+modules compiled**; failed at **install step** with bare `OptPOutStableError`
+(capture off). Incomplete out `pgcg3a3n…`. See `diagnosis.md`, logs under
+`captured/pgcg3a3n/`.

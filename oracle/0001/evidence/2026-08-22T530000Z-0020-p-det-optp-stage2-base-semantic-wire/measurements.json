@@ -1,10 +1,24 @@
 {
   "schema_version": 1,
   "wire_commit": "78761e624db366540a6d467d345847bf59d69b0c",
-  "review_commit": "69d4367",
+  "measurements_commit": "d09eac5",
+  "flake_fix_commit": "25bda8a1b4558b7b9da1446df9958d55dc1871d2",
+  "review_commit": "69d4367baaac718254242a2b05ff6d7bb86b16af",
   "prev_helper_sha256": "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3",
   "wired_helper_sha256": "8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84",
-  "proposed_helper_sha256": "8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84",
-  "unified_diff_lines": 66,
-  "capture_realization": false
+  "first_realization": true,
+  "first_realization_drv": "i9337bf41a24gphh3vm02vwxgx468i24-ghc-jvm-native-oracle-9.14.drv",
+  "incomplete_out": "pgcg3a3nq9m014f8zzy1cia5xln75ipl-ghc-jvm-native-oracle-9.14",
+  "wall_s": 1364.9,
+  "nix_exit": 1,
+  "builder_exit": 2,
+  "failure_site": "host:base-4.22.0.0 install step",
+  "hp2ps_completed": true,
+  "unlit_completed": true,
+  "base_modules_compiled": 241,
+  "base_configure_optp_error": false,
+  "base_log_sha256": "e4cf3c22b2aebe97738f36671ef04094ba3ad81f46596557e4dbda77709756b8",
+  "hp2ps_log_sha256": "82e932ddbbb0ee4eda7552014a6b14593a10681baac2cf890f94a8c73c1227d8",
+  "unlit_log_sha256": "927518ffcb4cd712b2214d417e464e780d3d1e42c80e687b99a809ff3f317762",
+  "nix_build_log_sha256": "c676ed95ec8f38d3e30ac574556d5574eb6ef75083041db75b903359cf9d1f37"
 }
