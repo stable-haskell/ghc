@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-base-install-capture-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "79f6d91",
+  "final_commit": "79f6d91",
+  "branch": "agent/cursor/0020-p-det-optp-stage2-base-install-capture-review",
+  "worktree": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0020-p-det-optp-stage2-base-install-capture-review",
+  "objective": "Fresh isolated read-only MAY vs MUST NOT for 540000Z base install-step capture enablement proposal on helper 8c4fb4f1 after pgcg3a3n partial wire. Wire blocked until annotated review-196.",
+  "required_reading": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "oracle/0001/evidence/2026-08-22T540000Z-0020-p-det-optp-stage2-base-install-capture-proposal/",
+    "oracle/0001/evidence/2026-08-22T530000Z-0020-p-det-optp-stage2-base-semantic-wire/",
+    "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement/",
+    "tests/provenance/test_optp_stage2_base_install_capture_proposal.py"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-22T550000Z-0020-p-det-optp-stage2-base-install-capture-review/"
+  ],
+  "deny_paths": [
+    "nix/",
+    "flake.nix",
+    "goals/",
+    "oracle/expected/",
+    "state/goal-state.json"
+  ],
+  "non_goals": [
+    "Do not wire capture enablement or run nix build.",
+    "Do not edit nix/optp_out_stable.py or semantic probes.",
+    "Do not wire before annotated review-196.",
+    "Do not --rebuild i9337bf/pgcg3a3n/fn83yaj.",
+    "Do not start E6/E7, complete Goal 0020, fill AC6, or edit oracle/expected/0001.",
+    "Do not push or spawn children."
+  ],
+  "acceptance_criteria": [
+    "report.json with verdict.may_wire, may_wire_scope, must_not[], capture_build_command",
+    "observations labeled fact|inference",
+    "children_active false",
+    "wire_blocked_until_review_196 true"
+  ],
+  "expected_commits": 0,
+  "network_policy": "disabled",
+  "report_path": "oracle/0001/evidence/2026-08-22T550000Z-0020-p-det-optp-stage2-base-install-capture-review/report.json"
+}

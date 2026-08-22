@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-base-install-capture-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "79f6d9157ce1f864839afd0c90f03ef312f90845",
+  "final_commit": "79f6d9157ce1f864839afd0c90f03ef312f90845",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "wire_blocked_until_review_196": true,
+    "may_wire_scope": "After annotated review-196 only: copy oracle/0001/evidence/2026-08-22T540000Z-0020-p-det-optp-stage2-base-install-capture-proposal/proposed_native_ghc.nix (SHA-256 e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958) over nix/native-ghc.nix only; insert proposed_flake_packages.fragment for .#native-ghc-capture only per flake_enablement_removal.md. Do not edit nix/optp_out_stable.py (live 8c4fb4f1).",
+    "must_not": [
+      "wire capture enablement before annotated review-196 tag",
+      "semantic guess or broaden library/exe MAKE probes without install capture extraction",
+      "leave capture enablement or .#native-ghc-capture for AC6/routine builds",
+      "remove enablement with blind sed that leaves stray }; (25bda8a regression)",
+      "--rebuild i9337bf / pgcg3a3n / fn83yaj / 0c76rq9",
+      "start E6 / E7",
+      "complete Goal 0020 / fill AC6 / write oracle/expected/0001",
+      "push"
+    ],
+    "first_capture_build_permitted_after_wire_and_review_196": true,
+    "capture_build_command": "nix build .#native-ghc-capture --offline",
+    "capture_target": "OptPArgvCapture v1 in base-4.22.0.0 package log at install-step failure",
+    "enablement_must_be_removed_before_install_semantic": true,
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false
+  },
+  "summary": "VERDICT: MAY propose-wire capture enablement for one NEW-drv base install argv extraction — 420000Z-class nix+flake on live helper 8c4fb4f1 after pgcg3a3n partial success (241 modules; install OptPOutStableError). Distinct from fn83yaj configure missing-source capture. Flake round-trip guard + nix flake metadata offline pass. Wire explicitly blocked until annotated review-196 (45-commit reservation). tests 11/11 OK. After review-196 tag: supervised .#native-ghc-capture NEW drv; extract base install OptPArgvCapture; remove enablement per MAP before install semantic MAY.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation: read-only review at 79f6d91; writes limited to 550000Z review dir.",
+      "evidence": ["task.json"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK1: pgcg3a3n base log — 241 modules compiled, Installing library, no OptPArgvCapture in package log; measurements pin base_configure_optp_error false.",
+      "evidence": [
+        "530000Z/captured/pgcg3a3n/",
+        "tests/provenance/test_optp_stage2_base_install_capture_proposal.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2: Live lacks optpCaptureBuild/native-ghc-capture; proposed nix e9e2ad48 unchanged from 420000Z; helper live 8c4fb4f1.",
+      "evidence": ["540000Z/proposed_native_ghc.nix", "nix/native-ghc.nix"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK3: Flake fragment insert/remove round-trips to golden da4f6fc3; nix flake metadata offline succeeds on round-trip result; 25bda8a stray-brace regression documented.",
+      "evidence": ["flake_enablement_removal.md", "FlakeEnablementRemovalGuardTests"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK4: fn83yaj configure capture (missing-source) pinned distinct from install site; proposal forbids reuse for install semantic fix.",
+      "evidence": ["500000Z/captured/base-optp-argv-capture.txt", "540000Z/proposal.md"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK5: tests/provenance/test_optp_stage2_base_install_capture_proposal.py — 11/11 unittest OK.",
+      "evidence": ["unittest run 2026-08-22"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK6 INFERENCE (not MAY-blocking): capture build may take ~1300s+; may pass hp2ps/unlit before base install failure — extract base log only.",
+      "evidence": ["530000Z/measurements.json wall_s"]
+    }
+  ],
+  "commands_run": [
+    {
+      "cmd": "python3 -m unittest tests.provenance.test_optp_stage2_base_install_capture_proposal -v",
+      "exit_code": 0,
+      "note": "11/11 OK"
+    }
+  ]
+}
