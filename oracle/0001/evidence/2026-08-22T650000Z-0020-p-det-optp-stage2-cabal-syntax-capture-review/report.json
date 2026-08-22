@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-cabal-syntax-capture-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "1bc406a",
+  "final_commit": "1bc406a",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "may_wire_scope": "copy oracle/0001/evidence/2026-08-22T640000Z-0020-p-det-optp-stage2-cabal-syntax-capture-proposal/proposed_native_ghc.nix (SHA-256 daf263540471b431a09c8d16ff801e29d5c8cf42c3371b9363b7f1c0ee3e303f) over nix/native-ghc.nix only; insert proposed_flake_packages.fragment for .#native-ghc-capture only per flake_enablement_removal.md. Do not edit nix/optp_out_stable.py (live de900dd4).",
+    "must_not": [
+      "wire before operator authorizes this 650000Z MAY slice",
+      "edit nix/optp_out_stable.py or propose Cabal-syntax semantic rule without capture extraction",
+      "leave capture enablement or .#native-ghc-capture for AC6/routine .#native-ghc builds",
+      "remove enablement with blind sed that leaves stray }; (08baff5 regression)",
+      "infer Cabal-syntax argv from 630000Z log without OptPArgvCapture",
+      "--rebuild m9cw7y7s / idk3w4z / m2rny7q1 / pgcg3a3n / fn83yaj / 0c76rq9",
+      "start E6 / E7",
+      "complete Goal 0020 / fill AC6 / write oracle/expected/0001",
+      "push"
+    ],
+    "first_capture_build_permitted_after_wire": true,
+    "capture_build_command": "nix build .#native-ghc-capture -L --max-jobs 1 --cores 4 --offline",
+    "capture_target": "OptPArgvCapture v1 at Cabal-syntax-3.17.0.0 stage2 host-rebuild failure if wrapper participates; else record falsifier (no capture line)",
+    "enablement_must_be_removed_before_cabal_syntax_semantic": true,
+    "supervision_required": "supervised NEW-drv with wall/no-output/resource limits and full tee logs (540000Z/630000Z class)",
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false
+  },
+  "summary": "VERDICT: MAY wire temporary capture enablement for one supervised NEW-drv Cabal-syntax argv extraction — 420000Z-class nix+flake on live helper de900dd4 after 630000Z partial success (base Completed; Cabal-syntax Cabal-7125 exit 2). No OptPArgvCapture or OptPOutStableError in retained parent log; argv unknown per FACT. Bounded diff: live nix 33b3e1f4 vs proposed daf26354 adds only optpCaptureBuild/GHC_JVM_OPTP_CAPTURE export; flake fragment adds native-ghc-capture output only. Flake round-trip + metadata offline pass. tests 15/15. After wire: supervised .#native-ghc-capture NEW drv; extract capture at Cabal-syntax failure if present; remove enablement before any semantic MAY. Falsifier: zero OptPArgvCapture at failure site.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation: read-only review at 1bc406a; writes limited to 650000Z review dir; no nix/flake edit or nix-build.",
+      "evidence": ["task.json"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK1: 630000Z log pinned — base Completed; Cabal-syntax Starting/Building then Cabal-7125; no OptPArgvCapture/OptPOutStableError. SHA-256 0ec35d5b.",
+      "evidence": [
+        "630000Z/nix-build.log",
+        "tests/provenance/test_optp_stage2_cabal_syntax_capture_proposal.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2: Live lacks optpCaptureBuild/native-ghc-capture; proposed nix daf26354 is live 33b3e1f4 plus capture hunks only; helper live de900dd4 unchanged.",
+      "evidence": ["640000Z/proposed_native_ghc.nix", "nix/native-ghc.nix"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK3: Query behavior — capture only on OptPOutStableError when GHC_JVM_OPTP_CAPTURE=1 (helper de900dd4); does not broaden QUERY_PASSTHROUGH or routine .#native-ghc.",
+      "evidence": ["nix/optp_out_stable.py capture_on_error_enabled", "argv_shape_line"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK4: Cleanup — flake_enablement_removal.md + golden flake da4f6fc3; tests round-trip insert/remove; 08baff5 stray-brace regression documented.",
+      "evidence": ["tests/provenance/test_optp_stage2_cabal_syntax_capture_proposal.py"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK5: Determinism — capture shape redaction unchanged; proposed exports capture only inside sandbox when optpCaptureBuild=true; passthru inherits flag for flake output isolation.",
+      "evidence": ["640000Z/proposed_native_ghc.nix"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK6: Resource supervision — proposal MAP requires supervised NEW-drv with wall/no-output limits (630000Z supervise_nix_build.py class); not embedded in nix recipe.",
+      "evidence": ["640000Z/proposal.md", "630000Z/supervise_nix_build.py"]
+    },
+    {
+      "kind": "unknown",
+      "text": "CHECK7 UNKNOWN: Whether Cabal-syntax failure is OptP-mediated; capture may yield falsifier (no OptPArgvCapture). Must not infer argv pre-capture.",
+      "evidence": ["630000Z/nix-build.log", "root-cause-trace.md"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK8 INFERENCE (not MAY-blocking): host-rebuild Cabal-syntax may share optP patterns with prior stage2 packages; capture is still bounded next step.",
+      "evidence": ["630000Z failure site", "540000Z precedent"]
+    }
+  ],
+  "commands_run": [
+    {
+      "cmd": "diff -u nix/native-ghc.nix oracle/0001/evidence/2026-08-22T640000Z-0020-p-det-optp-stage2-cabal-syntax-capture-proposal/proposed_native_ghc.nix",
+      "exit_code": 1,
+      "note": "capture hunks only as expected"
+    },
+    {
+      "cmd": "python3 -m unittest tests.provenance.test_optp_stage2_cabal_syntax_capture_proposal -v",
+      "exit_code": 0,
+      "note": "15/15 OK"
+    }
+  ]
+}

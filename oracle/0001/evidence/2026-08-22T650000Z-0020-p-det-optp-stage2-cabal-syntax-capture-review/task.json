@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-cabal-syntax-capture-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "1bc406a",
+  "final_commit": "1bc406a",
+  "branch": "agent/cursor/0020-p-det-optp-stage2-cabal-syntax-capture-review",
+  "worktree": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0020-p-det-optp-stage2-cabal-syntax-capture-review",
+  "objective": "Fresh isolated read-only MAY vs MUST NOT review of P-DET-OPTP-STAGE2-CABAL-SYNTAX capture enablement proposal (640000Z): temporary GHC_JVM_OPTP_CAPTURE=1 for Cabal-syntax-3.17.0.0 stage2 host failure (630000Z Cabal-7125). Focus: capture scope, cleanup/removal, query behavior, determinism, resource supervision.",
+  "required_reading": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "oracle/0001/evidence/2026-08-22T640000Z-0020-p-det-optp-stage2-cabal-syntax-capture-proposal/",
+    "oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/nix-build.log",
+    "oracle/0001/evidence/2026-08-22T540000Z-0020-p-det-optp-stage2-base-install-capture-proposal/",
+    "oracle/0001/evidence/2026-08-22T550000Z-0020-p-det-optp-stage2-base-install-capture-review/report.json",
+    "tests/provenance/test_optp_stage2_cabal_syntax_capture_proposal.py",
+    "nix/native-ghc.nix",
+    "nix/optp_out_stable.py"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-22T650000Z-0020-p-det-optp-stage2-cabal-syntax-capture-review/"
+  ],
+  "deny_paths": [
+    "nix/",
+    "flake.nix",
+    "goals/",
+    "oracle/expected/",
+    "state/goal-state.json"
+  ],
+  "non_goals": [
+    "Do not wire capture enablement or run nix build.",
+    "Do not edit nix/optp_out_stable.py or propose Cabal-syntax semantic fix.",
+    "Do not --rebuild incomplete outs.",
+    "Do not start E6/E7, complete Goal 0020, fill AC6, or edit oracle/expected/0001.",
+    "Do not push or spawn children."
+  ],
+  "acceptance_criteria": [
+    "report.json with verdict.may_wire, may_wire_scope, must_not[], capture_build_command",
+    "observations labeled fact|inference|unknown",
+    "children_active false"
+  ],
+  "expected_commits": 0,
+  "network_policy": "disabled",
+  "report_path": "oracle/0001/evidence/2026-08-22T650000Z-0020-p-det-optp-stage2-cabal-syntax-capture-review/report.json"
+}

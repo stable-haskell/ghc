@@ -1594,6 +1594,18 @@ f8b8f6876bb8e26e04bc6616614c07b6c2b9235faf0a45352b85a2a7bf585cf7  oracle/0001/ev
 8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84  oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/prev_optp_out_stable.py
 45d6af8f74abda53be0b039049aaf93b6634718c22f35b928cc78b9ba03fbeb7  oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/supervise_nix_build.py
 c3e80ddb1fa324af568af9aa6d120d2cff7c96be7a111d98ad42054335075832  oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/wrapper.log
+1d01f66eb82fb6b48601cc68ce103d60b7a86b1fb7f3995346732c047ff8c3ae  oracle/0001/evidence/2026-08-22T640000Z-0020-p-det-optp-stage2-cabal-syntax-capture-proposal/README.md
+da4f6fc3a797ef47bb9794912830adf201d9d2dbbca3ebc6b1193ddb74d077b2  oracle/0001/evidence/2026-08-22T640000Z-0020-p-det-optp-stage2-cabal-syntax-capture-proposal/flake_after_enablement_removal.nix
+d1be9ccc8b1a83542d925ca431a33a63b76982f7d22f291b449685d40dca5dfd  oracle/0001/evidence/2026-08-22T640000Z-0020-p-det-optp-stage2-cabal-syntax-capture-proposal/flake_enablement_removal.md
+92b495aa03268d72fec3f955165967e417d464d958ff5cecdfc82d4625919c62  oracle/0001/evidence/2026-08-22T640000Z-0020-p-det-optp-stage2-cabal-syntax-capture-proposal/hypothesis.json
+b4e4da1783461d3eab5eca8e3ae2395c894523afdc880fd7327dfe28127033dc  oracle/0001/evidence/2026-08-22T640000Z-0020-p-det-optp-stage2-cabal-syntax-capture-proposal/measurements.json
+65c3aaad6284b98b789079b6c4ac60de7eec415e7c6f695a86f0fcb856e0d919  oracle/0001/evidence/2026-08-22T640000Z-0020-p-det-optp-stage2-cabal-syntax-capture-proposal/proposal.md
+44c6f372cc2d0d52e344e8679f1e630c977ba2172f0d8df041458dc5cce18ed3  oracle/0001/evidence/2026-08-22T640000Z-0020-p-det-optp-stage2-cabal-syntax-capture-proposal/proposed_flake_packages.fragment
+daf263540471b431a09c8d16ff801e29d5c8cf42c3371b9363b7f1c0ee3e303f  oracle/0001/evidence/2026-08-22T640000Z-0020-p-det-optp-stage2-cabal-syntax-capture-proposal/proposed_native_ghc.nix
+d086c8049101febc366aa800766b5b2d941780b34d5d389dedc78d2620bdc8b1  oracle/0001/evidence/2026-08-22T640000Z-0020-p-det-optp-stage2-cabal-syntax-capture-proposal/root-cause-trace.md
+73a8718c3289c52ccf1259506e39a6ee923cec774eacf846b539cc155c9d93a1  oracle/0001/evidence/2026-08-22T650000Z-0020-p-det-optp-stage2-cabal-syntax-capture-review/README.md
+81f16c6facede36a57ec73f58fe4c64216aff0b771c2b8e791b2675555fa0d97  oracle/0001/evidence/2026-08-22T650000Z-0020-p-det-optp-stage2-cabal-syntax-capture-review/report.json
+2fa78f5330bc11c5a683ab4c938a40092dd3ef1ec7add2416ace4389a377a071  oracle/0001/evidence/2026-08-22T650000Z-0020-p-det-optp-stage2-cabal-syntax-capture-review/task.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
@@ -1702,6 +1714,7 @@ f2df3eabad22df726ee037ab953b4aa145b43250f38e461c71886511e402d0d0  tests/provenan
 84a2821a548c406108c117de68e8e7ab77bfe67d8766596411342d08fe92675b  tests/provenance/test_optp_stage2_base_install_abi_hash_semantic.py
 be721ff2a03b45046871061b50cc0ba2c0718c47bd730c962b3e11288dbc4514  tests/provenance/test_optp_stage2_base_install_capture_proposal.py
 b94ae9e28f9b8cf3df38fb49dd7e29c34286a23e4e7310f05a34ab85f162f0ce  tests/provenance/test_optp_stage2_base_semantic.py
+3e44aaba109f330f2a240ca9b02b69b31735a1fe45ce4c8c278038fb60387763  tests/provenance/test_optp_stage2_cabal_syntax_capture_proposal.py
 9f3929dc2d5640d4ee277f28d76e553640fe6c21fe7d0ed1066db28114ac47de  tests/provenance/test_optp_stage2_capture_enablement.py
 7243105d673382ffb425208b20ed3d23a7215d1986baa80527e1091031fd55df  tests/provenance/test_optp_stage2_configure.py
 a300e5f30469cbb8e236ce8bdabf05e2bbed3728264916dfe3bbc32070e96dfb  tests/provenance/test_optp_stage2_diag.py
