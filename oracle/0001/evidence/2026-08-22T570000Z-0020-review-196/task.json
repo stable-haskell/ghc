@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-review-196",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "94f49e9af87a07efbf3036f96a7eb5de0a137a15",
+  "branch": "agent/cursor/0020-review-196",
+  "worktree": "/Users/angerman/.cursor/worktrees/zw3rk-jvm-ghc/review-196",
+  "objective": "Mandatory 45-commit architecture/correctness/security/resource/evidence review since annotated review-146 on 7edd669. Independently assess 10 forbidden Co-authored-by: Cursor trailers in canonical history. Do not patch, wire, build native-ghc, write expected/0001, complete Goal 0020, rewrite history, or push.",
+  "required_reading": [
+    "AGENTS.md",
+    "docs/operations/REVIEW-CHECKLIST.md",
+    "docs/operations/RESOURCE-BUDGETS.md",
+    "docs/operations/SECURITY-AND-SUPPLY-CHAIN.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "oracle/0001/evidence/2026-08-22T280000Z-0020-review-146/report.json",
+    "oracle/0001/evidence/2026-08-22T560000Z-0020-review-196-reserved/README.md",
+    "oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/attribution-scan.md",
+    "nix/optp_out_stable.py",
+    "nix/native-ghc.nix",
+    "flake.nix",
+    "sources/manifest.json",
+    "flake.lock",
+    "state/goal-state.json"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-22T570000Z-0020-review-196/"
+  ],
+  "deny_paths": [
+    "goals/",
+    "oracle/expected/",
+    "nix/",
+    "flake.nix",
+    "flake.lock",
+    "state/goal-state.json",
+    "AGENTS.md",
+    "artifacts/native-ghc/"
+  ],
+  "immutable_interfaces": [
+    "goals/0001-architecture-falsification-spikes.md acceptance criteria",
+    "oracle/expected/",
+    "sources/manifest.json ghc-src rev and narHash"
+  ],
+  "non_goals": [
+    "Do not patch.",
+    "Do not wire capture enablement or edit live helper/recipe.",
+    "Do not start native GHC / nix build .#native-ghc.",
+    "Do not write oracle/expected/0001/.",
+    "Do not mark Goal 0020 complete.",
+    "Do not unblock Goal 0001.",
+    "Do not rewrite shared history.",
+    "Do not place annotated review-196 unless justified.",
+    "Do not waive tag-blocking findings."
+  ],
+  "acceptance_criteria": [
+    "Structured report covering full review-146..HEAD diff, pins/oracles/secrets, process/resource evidence, OPTP slice discipline, attribution trailer assessment, and scaffold check regression.",
+    "Fact vs inference labeled.",
+    "Verdict on placing annotated review-196 on 94f49e9.",
+    "Exact remediation and authority for tag-blocking findings.",
+    "children_active false."
+  ],
+  "required_tests": [
+    "Do not run nix build .#native-ghc.",
+    "make doctor, make review-status, make resources, make source-verify, make foundation-tests.",
+    "Report make validate / make check status."
+  ],
+  "resource_budget": {
+    "wall_seconds": 3600,
+    "no_output_seconds": 600,
+    "max_processes": 8,
+    "max_log_bytes": 10485760,
+    "max_worktree_bytes": 1073741824,
+    "retry_count": 1
+  },
+  "network_policy": "disabled",
+  "stop_conditions": [
+    "Any edit of deny_paths",
+    "Recursive agent spawn",
+    "Any Nix/GHC compile",
+    "Live helper/recipe edit",
+    "History rewrite",
+    "Annotated tag placement without justified verdict"
+  ],
+  "expected_commits": 0,
+  "report_path": "oracle/0001/evidence/2026-08-22T570000Z-0020-review-196/report.json"
+}
