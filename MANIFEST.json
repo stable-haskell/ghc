@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1560,
+  "file_count": 1569,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12052,
-      "sha256": "bcfbce45431f02cde0197bcf71a698ea783070224ce49fe61bf95aff81dca0a4"
+      "bytes": 12248,
+      "sha256": "683ea2aee1b6df4d17cc2485ca9d507fdd0deb4a12efe132aa8c9b1945055a9c"
     },
     {
       "path": "goals/INDEX.md",
@@ -7207,12 +7207,12 @@
     {
       "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/AUTHORIZED",
       "bytes": 50,
-      "sha256": "fb2541b3f8596de9ed2f1fa4a4a692fcc6b087225964450a83d9654a90259f14"
+      "sha256": "96fe761edb5f24f9abc213205c89d6100ed5682c436d2d9bb2044a51e95a3779"
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/README.md",
-      "bytes": 1147,
-      "sha256": "85d2e7644b5384c9fb46b09e4b3d27a596479dce48ce583aba581f42c266557a"
+      "bytes": 1597,
+      "sha256": "a9b12415d5716a7be99a548fb203be2e116213570d035c69e4856a416cb027bd"
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/aborted-preflight.md",
@@ -7220,9 +7220,54 @@
       "sha256": "2b4061032f21c4447ed5e74234a86e6a20dfff2fca8962bb634804c8d4c48329"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/captured/SHA256SUMS",
+      "bytes": 600,
+      "sha256": "075a129351c692ab7676ca5c06b594f21b87b2fb18c39b2990aff8b9c8477873"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/captured/cabal-7125-hp2ps-unlit.txt",
+      "bytes": 521,
+      "sha256": "1166786bb132e50bbbe24feb025e8d108b461f0904984c2a1f92d9743798a998"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/captured/cabal-7125-terminal-tail.txt",
+      "bytes": 514,
+      "sha256": "c47c8c3e6016c93019e220774d695de196468937d7327bf10aa4ebfcdecc2302"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/captured/incomplete-out-logs/hp2ps-0.1-hp2ps",
+      "bytes": 162,
+      "sha256": "ad2641502c5ce66fdebe9cff09d200629966d2ad2c21d65267445321d9ad7ab8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/captured/incomplete-out-logs/unlit-0.1-unlit",
+      "bytes": 162,
+      "sha256": "40bf39916ec967ccd262f9460a3e4f65e8c255ab109640a3907744c8142ca9c9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps.log",
+      "bytes": 162,
+      "sha256": "ad2641502c5ce66fdebe9cff09d200629966d2ad2c21d65267445321d9ad7ab8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/captured/stage2-cabal-logs/unlit-0.1-unlit.log",
+      "bytes": 162,
+      "sha256": "40bf39916ec967ccd262f9460a3e4f65e8c255ab109640a3907744c8142ca9c9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/diagnosis/verified-facts.txt",
+      "bytes": 1750,
+      "sha256": "b37ea06af31204a1583742eebaac5e559ac412804c476f3e52f8590b4ec08d4c"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/diagnosis.md",
-      "bytes": 1392,
-      "sha256": "acb7b8faa5c453991ad9d24506fa3c39e2665d7a94929e3e9e7655716b1324dd"
+      "bytes": 3264,
+      "sha256": "9536eadb0094ac9c9bd425ba562069fa092bf8ae92a34d2fd95698da8d5bb422"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/measurements.json",
+      "bytes": 1545,
+      "sha256": "04399c9f2067eb5beea27b6b3fc5484a58199307026889cbffd025898dc7a121"
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/nix-build.aborted-preflight.log",
@@ -7251,8 +7296,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/wrapper.log",
-      "bytes": 2714,
-      "sha256": "f10ce9cdd84892f549a571822cefe431832ac55adbb477a73af0afb0795a1918"
+      "bytes": 418,
+      "sha256": "fb07fbf91df0e79e9f5fbf22e4a171661efa6a7069a5aaf0041a2b8db77ecd92"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

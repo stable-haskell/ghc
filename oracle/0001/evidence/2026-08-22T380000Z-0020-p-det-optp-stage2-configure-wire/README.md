@@ -20,3 +20,12 @@ no-output 1200 s, `nix build .#native-ghc --offline`, out-link
 
 Incomplete out preserved:
 `/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14`
+`/nix/store/m75zq7di4p56mpp1dbcn3r0sphp0qqck-ghc-jvm-native-oracle-9.14`
+
+## First realization (FAILED)
+
+drv `zw70mjmv…` failed ~2387s; no out-link. Terminal Cabal-7125 hp2ps+unlit.
+Package logs copied from `m75zq7di` show bare `OptPOutStableError` during
+Configuring (aggregated log 0). See `diagnosis.md`, `measurements.json`,
+`captured/stage2-cabal-logs/`. rev 9 did not match actual invocation; synthetic
+probe basis falsified. No `--rebuild`.

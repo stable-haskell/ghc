@@ -1,0 +1,38 @@
+FILE=oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps.log
+---
+Configuring executable 'hp2ps' for hp2ps-0.1...
+OptPOutStableError
+Preprocessing executable 'hp2ps' for hp2ps-0.1...
+Building executable 'hp2ps' for hp2ps-0.1...
+
+FILE=oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/captured/stage2-cabal-logs/unlit-0.1-unlit.log
+---
+Configuring executable 'unlit' for unlit-0.1...
+OptPOutStableError
+Preprocessing executable 'unlit' for unlit-0.1...
+Building executable 'unlit' for unlit-0.1...
+
+FILE=oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/captured/incomplete-out-logs/hp2ps-0.1-hp2ps
+---
+(same bytes as stage2-cabal-logs/hp2ps-0.1-hp2ps.log; copied from m75zq7di)
+
+FILE=oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/captured/incomplete-out-logs/unlit-0.1-unlit
+---
+(same bytes as stage2-cabal-logs/unlit-0.1-unlit.log; copied from m75zq7di)
+
+FACT incomplete_out=/nix/store/m75zq7di4p56mpp1dbcn3r0sphp0qqck-ghc-jvm-native-oracle-9.14
+FACT helper_in_out SHA-256=857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd
+
+AGGREGATED nix-build.log counts:
+processArgs=0 panic=0 OptPOutStableError=0 OptPArgvShape=0 Cabal-7125=2
+
+PACKAGE LOG counts (hp2ps+unlit):
+OptPOutStableError=2 (bare banner during Configuring; no err= line)
+
+INFERENCE: rev 9 did not match actual configure invocation; synthetic wrap-probe
+(modes=none err=no-primary-source) is not sufficient basis for next fix.
+
+MUST NOT: --rebuild; broaden from synthetic probe; E6/E7; Goal 0020 completion.
+
+NEXT: bounded P-DET-OPTP-STAGE2-ACTUAL-INVOCATION capture/forensic slice with
+fresh proposal + isolated MAY.

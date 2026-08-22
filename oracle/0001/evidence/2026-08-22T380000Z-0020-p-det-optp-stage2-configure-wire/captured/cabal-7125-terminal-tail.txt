@@ -1,0 +1,8 @@
+       > Installing   ghc-internal-9.1400.0 (lib)
+       > Completed    ghc-internal-9.1400.0 (lib)
+       > Error: [Cabal-7125]
+       > Failed to build exe:hp2ps from host:hp2ps-0.1-hp2ps. The build process terminated with exit code 2
+       > Failed to build exe:unlit from host:unlit-0.1-unlit. The build process terminated with exit code 2
+       > make: *** [Makefile:728: stage2] Error 1
+       For full logs, run:
+         nix log /nix/store/zw70mjmvb66g87qq11jyp8xkilvz0ywb-ghc-jvm-native-oracle-9.14.drv
