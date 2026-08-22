@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1634,
+  "file_count": 1637,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12331,
-      "sha256": "452c771f9349a30a621b295e77ca09b17f17aa984275cd9bf45234d9a28ea4d5"
+      "bytes": 12136,
+      "sha256": "abe3b3f69826e10a792a319809ea4975849f23f2d6cbaef065a2df40bf4848dd"
     },
     {
       "path": "goals/INDEX.md",
@@ -7585,19 +7585,29 @@
       "sha256": "65c9851f1ab4018a92c9ed932ea3e94d70988df4b942ed9062f08db47e0a8641"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/AUTHORIZED",
+      "bytes": 36,
+      "sha256": "6b706f4543925ce9c6bc5cc2500e1012b28d6725b43d91010b1adce24ac9d950"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/README.md",
-      "bytes": 1423,
-      "sha256": "2d22d8775693efa9837798f3b7fdb9ee63416f2c6ceb25d6dadfa43d7c861c49"
+      "bytes": 1599,
+      "sha256": "fcd2dd8b33545d14031863e7b04ec4aeaae474a2a4bffc7655160598467a69d6"
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/diagnosis.md",
-      "bytes": 567,
-      "sha256": "c967c0ffa4da7290b9d55a42c4e2d2a35cef6c349c84c0e37d7400734634073b"
+      "bytes": 1134,
+      "sha256": "fdbf456982f243ca6dcdf442f8cce5c2faf92a7ab954c645f23030b84ac52e26"
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/measurements.json",
-      "bytes": 338,
-      "sha256": "ab6c52b2ddb3c1001154b792f66d676322d2246e8faf657950c349e840de1219"
+      "bytes": 757,
+      "sha256": "d0fb62e299e61fcd85d5f8ceef7d33ac3af3408b9c2ee45efe65d0c9e705d578"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/nix-build.log",
+      "bytes": 198870,
+      "sha256": "cc1b402f1a169173065ce5f4738b47d999d00fd883a0813c768271f16fbfc0e4"
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/prev_optp_out_stable.py",
@@ -7608,6 +7618,11 @@
       "path": "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/supervise_nix_build.py",
       "bytes": 4669,
       "sha256": "f1f7bc4760030b7e28db97bdf3a3c151782a8e89550773b1ffc5ae4d41581a2d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/wrapper.log",
+      "bytes": 1845,
+      "sha256": "973834473dff4df29c560f38e7d08a822fa0cd7d21ff9620d0212877d23c1773"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

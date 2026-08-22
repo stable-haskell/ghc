@@ -5,5 +5,14 @@
   "wired_helper_sha256": "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3",
   "may_review": "460000Z",
   "capture_env": "off",
-  "first_realization": "pending"
+  "first_realization": "failed",
+  "drv": "vbnyvfq6wrkiv18913jyccvlgyp5vakp-ghc-jvm-native-oracle-9.14.drv",
+  "drv_hash": "sha256:1ni8n6sv2bvckiihhh6a0q5bn7vxlzqal57zd1v7srsbk4a9n163",
+  "incomplete_out": "0c76rq9sh3xm9qbmgwyyby8m4xdrgbwa-ghc-jvm-native-oracle-9.14",
+  "wall_s": 1303.5,
+  "exit_code": 1,
+  "hp2ps_unlit": "completed",
+  "terminal_failure": "host:base-4.22.0.0 Cabal-7125 exit 2",
+  "optp_error": false,
+  "peak_rss_bytes": 264060928
 }

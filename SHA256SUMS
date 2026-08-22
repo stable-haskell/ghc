@@ -84,7 +84,7 @@ d088243c3b82927c8b09de95e65142de522b9bf964aed4e3fcc9a70049156630  goals/0013-pri
 63b2b7b20a596ba1370eacb77be83daea45bc06e20b406519565292bc4e7845e  goals/0017-conformance-qualification-and-tooling.md
 b6e067d5d09c69d19dd9f13e6ebfc8e141e00f727ffc467174a922adc8e0a696  goals/0018-performance-and-jit-optimization.md
 d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec  goals/0019-release-upstreaming-and-version-adapters.md
-452c771f9349a30a621b295e77ca09b17f17aa984275cd9bf45234d9a28ea4d5  goals/0020-native-ghc-reproducible-oracle-provenance.md
+abe3b3f69826e10a792a319809ea4975849f23f2d6cbaef065a2df40bf4848dd  goals/0020-native-ghc-reproducible-oracle-provenance.md
 78a084d35a7e5490640caf20abf680efcef69b27894d927209eaa49d7a4c5b9e  goals/INDEX.md
 579a2d776b9b87f80a8fda94def83208d9fbd73728dc35b60859d8d0903a0854  goals/TEMPLATE.md
 c467a40b5a83c82ff5eb24315b3e770c49a7a07ae0d225e5fdd7559ee1deacf9  inputs/01-source-cross-review.md
@@ -1514,11 +1514,14 @@ b87ab5e18187174c8b16303f4e38ee668ac81be9da34408f069c75d6a14734c4  oracle/0001/ev
 e0da5377c3e9d184160d9afd5f03de65f546bc9bc59dff2b6809859470e098a1  oracle/0001/evidence/2026-08-22T460000Z-0020-p-det-optp-stage2-make-semantic-review/README.md
 24ec3565cdee2d81aac777a556309a085e611f8649e8ce0ff1e6ac6d2c137c6b  oracle/0001/evidence/2026-08-22T460000Z-0020-p-det-optp-stage2-make-semantic-review/report.json
 65c9851f1ab4018a92c9ed932ea3e94d70988df4b942ed9062f08db47e0a8641  oracle/0001/evidence/2026-08-22T460000Z-0020-p-det-optp-stage2-make-semantic-review/task.json
-2d22d8775693efa9837798f3b7fdb9ee63416f2c6ceb25d6dadfa43d7c861c49  oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/README.md
-c967c0ffa4da7290b9d55a42c4e2d2a35cef6c349c84c0e37d7400734634073b  oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/diagnosis.md
-ab6c52b2ddb3c1001154b792f66d676322d2246e8faf657950c349e840de1219  oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/measurements.json
+6b706f4543925ce9c6bc5cc2500e1012b28d6725b43d91010b1adce24ac9d950  oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/AUTHORIZED
+fcd2dd8b33545d14031863e7b04ec4aeaae474a2a4bffc7655160598467a69d6  oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/README.md
+fdbf456982f243ca6dcdf442f8cce5c2faf92a7ab954c645f23030b84ac52e26  oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/diagnosis.md
+d0fb62e299e61fcd85d5f8ceef7d33ac3af3408b9c2ee45efe65d0c9e705d578  oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/measurements.json
+cc1b402f1a169173065ce5f4738b47d999d00fd883a0813c768271f16fbfc0e4  oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/nix-build.log
 9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99  oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/prev_optp_out_stable.py
 f1f7bc4760030b7e28db97bdf3a3c151782a8e89550773b1ffc5ae4d41581a2d  oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/supervise_nix_build.py
+973834473dff4df29c560f38e7d08a822fa0cd7d21ff9620d0212877d23c1773  oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire/wrapper.log
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs

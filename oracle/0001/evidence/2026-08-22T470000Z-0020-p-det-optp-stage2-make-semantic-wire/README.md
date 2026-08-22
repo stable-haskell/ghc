@@ -24,7 +24,9 @@ Incomplete outs preserved:
 
 Pre-wire helper: `prev_optp_out_stable.py` (`9446361e…`).
 
-## First realization
+## First realization (FAILED)
 
-Pending supervised NEW-drv build. See `nix-build.log`, `wrapper.log`,
-`measurements.json`, `diagnosis.md` after run.
+Supervised NEW-drv build ~1304s, exit 1 (builder 2). **hp2ps/unlit Completed**
+— semantic fix holds for captured `--make` class. Failed later at
+`host:base-4.22.0.0` (Cabal-7125). Incomplete out `0c76rq9…`. See
+`diagnosis.md`, `nix-build.log`, `wrapper.log`, `measurements.json`.

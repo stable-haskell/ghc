@@ -7,10 +7,21 @@
 - Pre-wire `prev_optp_out_stable.py` = `9446361e…`.
 - `nix/native-ghc.nix` unchanged; capture enablement removed; `GHC_JVM_OPTP_CAPTURE` off.
 
-## First realization
+## First realization (FAILED — new failure site)
 
-Pending supervised NEW-drv `nix build .#native-ghc --offline`.
+| Field | Value |
+|-------|-------|
+| drv | `vbnyvfq6wrkiv18913jyccvlgyp5vakp-ghc-jvm-native-oracle-9.14.drv` |
+| drv hash | `sha256:1ni8n6sv2bvckiihhh6a0q5bn7vxlzqal57zd1v7srsbk4a9n163` |
+| incomplete out | `/nix/store/0c76rq9sh3xm9qbmgwyyby8m4xdrgbwa-ghc-jvm-native-oracle-9.14` |
+| wall | ~1304s |
+| exit | nix 1 / builder 2 |
+| no out-link | yes |
 
-Falsifier (hypothesis): hp2ps/unlit still fail with `OptPOutStableError` after wire.
+**RESULT:** stage2 **hp2ps-0.1** and **unlit-0.1** both **Completed** (no
+`OptPOutStableError`). Semantic fix **not falsified** for the captured `--make`
+class. Terminal failure: **Cabal-7125** on `host:base-4.22.0.0` (exit 2), after
+hp2ps/unlit configured. No `OptPArgvCapture` lines (capture off).
 
-Preserve incomplete outs `m75zq7di`, `hr4ymp0`, `izarymsg`, DX1.
+No `--rebuild`. Preserve incomplete out `0c76rq9…` plus `m75zq7di`, `hr4ymp0`,
+`izarymsg`, DX1.
