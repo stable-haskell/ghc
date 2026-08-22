@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-cabal-syntax-path-trace-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "a5fae00f7e2d33dcec01c271208942f1ad8dea8e",
+  "final_commit": "a5fae00f7e2d33dcec01c271208942f1ad8dea8e",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "may_wire_scope": "diagnostic path-trace capture only: copy oracle/0001/evidence/2026-08-23T770000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-proposal/proposed_optp_out_stable.py (SHA-256 8436b95e8db9e61966c7d66a796474a3eeacedfd502dbbdc0166760ab1b436c7) over nix/optp_out_stable.py and add GHC_JVM_OPTP_CAPTURE_PATH_TRACE=1 to native-ghc-capture drv (requires GHC_JVM_OPTP_CAPTURE=1 and GHC_JVM_OPTP_CAPTURE_V2=1). One supervised NEW-drv .#native-ghc-capture --offline per capture-plan.md. Revert helper to de900dd4 and remove all capture enablement post-run.",
+    "must_not": [
+      "wire before operator authorizes this 780000Z MAY diagnostic slice",
+      "semantic rule change beyond d55edb4a combined helper embedded in 8436b95e proposal",
+      "leave GHC_JVM_OPTP_CAPTURE_PATH_TRACE or v2 capture env on routine .#native-ghc",
+      "claim path trace alone satisfies AC6 or Goal 0020 completion",
+      "--rebuild d4x8nwk / d3402mv6 / 5qbzcn4a / bql5hykw / m9cw7y7s / idk3w4z / m2rny7q1 / pgcg3a3n / fn83yaj / 0c76rq9",
+      "start E6 / E7",
+      "write oracle/expected/0001",
+      "push"
+    ],
+    "first_realization_permitted_after_wire": true,
+    "realization_command": "nix build .#native-ghc-capture -L --max-jobs 1 --cores 4 --offline",
+    "supervision_required": "760000Z class wall/no-output/resource limits; extract OptPPathTrace v1 from host Cabal-syntax package log",
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false,
+    "semantic_wire_may_proceed": false
+  },
+  "summary": "VERDICT: MAY wire path-trace diagnostic capture (770000Z) only. 760000Z FACT: single host Cabal-syntax invocation with source dir is not writable; v2 argv shows dir flags but rejection site UNKNOWN. Proposal adds OptPPathTrace v1 under triple-env gate with sanitized topo/topo_h, candidate stats, shadow-root selection, materialize_one dest_root, and rejection branch. Proposed helper 8436b95e. Redaction and round-trip tests fail-first on live de900dd4. MUST NOT wire here.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "CHECK1 REPEATED-FAILURE: 760000Z reconfirmed source dir is not writable on single host Cabal-syntax ord=1; package log identical to 700000Z v2 capture content.",
+      "evidence": ["760000Z/measurements.json", "760000Z/captured/cabal-syntax-optp-combined-capture.txt"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2 REJECTION SITE UNKNOWN: v2 capture records message but not which candidate path failed W_OK or library_make_shadow vs materialize_one branch.",
+      "evidence": ["760000Z/diagnosis.md", "770000Z/proposal.md"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK3 LIVE UNCHANGED: de900dd4 helper; no optpCaptureBuild; no path-trace env in live nix/flake.",
+      "evidence": ["test_optp_stage2_cabal_syntax_path_trace_proposal.py::test_live_unchanged_no_path_trace"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK4 TRACE SUFFICIENCY: OptPPathTrace branch= distinguishes library_make_shadow_root aggregate reject from materialize_one dest_root_not_writable; sufficient to locate rejection class if capture reaches same failure.",
+      "evidence": ["770000Z/proposed_optp_out_stable.py", "test_optp_stage2_cabal_syntax_path_trace_proposal.py"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK5 NON-INTERFERENCE: path_trace_enabled requires v1+v2+PATH_TRACE; default-off tests pass; no semantic delta when flags absent.",
+      "evidence": ["test_optp_stage2_cabal_syntax_path_trace_proposal.py"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK6 REDACTION: topo anonymizes store hashes; SECRET_SUBSTR paths redacted; tests assert no /nix/store/ or password in trace lines.",
+      "evidence": ["test_optp_stage2_cabal_syntax_path_trace_proposal.py::test_trace_line_format_and_redaction"]
+    },
+    {
+      "kind": "unknown",
+      "text": "CHECK7: Whether in-build trace emits before Cabal log truncation on long builds; mitigated by 64-line cap and single-invocation scope.",
+      "evidence": ["770000Z/capture-plan.md"]
+    }
+  ]
+}

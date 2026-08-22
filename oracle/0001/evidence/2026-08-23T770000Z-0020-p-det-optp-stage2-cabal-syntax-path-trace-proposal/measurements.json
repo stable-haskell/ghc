@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "proposal_parent_commit": "a5fae00f7e2d33dcec01c271208942f1ad8dea8e",
+  "capture_evidence": "760000Z",
+  "base_helper_sha256": "d55edb4abd469eda1ebeb9ba43f3ef65b4f7d184abf7e7d2cea3e22295be6e17",
+  "proposed_helper_sha256": "8436b95e8db9e61966c7d66a796474a3eeacedfd502dbbdc0166760ab1b436c7",
+  "live_helper_sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14",
+  "proved_invocation_count": 1,
+  "proved_failure_message": "source dir is not writable",
+  "path_trace_env": "GHC_JVM_OPTP_CAPTURE_PATH_TRACE=1",
+  "wired": false
+}

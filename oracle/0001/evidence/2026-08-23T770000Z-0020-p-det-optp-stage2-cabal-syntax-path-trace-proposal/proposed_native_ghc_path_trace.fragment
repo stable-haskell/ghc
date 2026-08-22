@@ -1,0 +1,8 @@
+# P-DET-OPTP-PATH-TRACE capture enablement fragment (770000Z proposal only).
+# Apply inside native-ghc-capture buildPhase when optpCaptureBuild = true.
+# Requires existing GHC_JVM_OPTP_CAPTURE=1 and GHC_JVM_OPTP_CAPTURE_V2=1.
+    ${lib.optionalString optpCaptureBuild ''
+      export GHC_JVM_OPTP_CAPTURE=1
+      export GHC_JVM_OPTP_CAPTURE_V2=1
+      export GHC_JVM_OPTP_CAPTURE_PATH_TRACE=1
+    ''}
