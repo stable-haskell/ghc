@@ -5,6 +5,7 @@
   "aborted_preflight": true,
   "capture_realization": false,
   "aborted_drv": "d609zj7n3glzwjs8lr9436j93mcnmhk8-ghc-jvm-native-oracle-9.14",
+  "capture_drv_recomputed_from_ba9612e": "d609zj7n3glzwjs8lr9436j93mcnmhk8-ghc-jvm-native-oracle-9.14",
   "supervisor_pid": 77260,
   "nix_pid": 77261,
   "wall_s_aborted": 533,
