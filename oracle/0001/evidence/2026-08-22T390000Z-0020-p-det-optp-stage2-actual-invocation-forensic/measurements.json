@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-actual-invocation-forensic",
+  "goal_id": "0020",
+  "incomplete_out": "/nix/store/m75zq7di4p56mpp1dbcn3r0sphp0qqck-ghc-jvm-native-oracle-9.14",
+  "helper_sha256": "857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd",
+  "proposed_capture_sha256": "9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99",
+  "exact_argv_recovered": false,
+  "synthetic_probe_falsified": true,
+  "replay_artifact": "replay/offline_transform_results.json"
+}

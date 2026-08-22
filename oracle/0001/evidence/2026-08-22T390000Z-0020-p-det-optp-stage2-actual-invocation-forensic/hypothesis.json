@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "id": "P-DET-OPTP-STAGE2-ACTUAL-CAPTURE",
+  "statement": "Env GHC_JVM_OPTP_CAPTURE=1 on proposed helper emits OptPArgvCapture v1 for hp2ps/unlit configure OptPOutStableError during one supervised build.",
+  "falsifiers": [
+    "no OptPArgvCapture in package logs with capture env set",
+    "capture shows modes=none n=2 only (synthetic probe shape)",
+    "capture leaks raw $out paths or secrets"
+  ],
+  "not_falsified_yet": [
+    "exact configure argv token list",
+    "semantic fix for captured shape"
+  ]
+}

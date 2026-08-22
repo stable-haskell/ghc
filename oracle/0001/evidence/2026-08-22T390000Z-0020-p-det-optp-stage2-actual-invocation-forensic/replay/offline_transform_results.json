@@ -1,0 +1,62 @@
+[
+  {
+    "case": "store_optP_only",
+    "result": "OptPOutStableError",
+    "err": "source dir is not writable",
+    "err_code": "other",
+    "probe": true,
+    "n": 2
+  },
+  {
+    "case": "writable_optP_only",
+    "result": "transform_ok",
+    "probe": true,
+    "n": 2
+  },
+  {
+    "case": "writable_package_db",
+    "result": "OptPOutStableError",
+    "err": "no primary source directory",
+    "err_code": "no-primary-source",
+    "probe": false,
+    "n": 5
+  },
+  {
+    "case": "writable_ghcversion",
+    "result": "OptPOutStableError",
+    "err": "no primary source directory",
+    "err_code": "no-primary-source",
+    "probe": false,
+    "n": 3
+  },
+  {
+    "case": "writable_outputdir",
+    "result": "OptPOutStableError",
+    "err": "no primary source directory",
+    "err_code": "no-primary-source",
+    "probe": false,
+    "n": 4
+  },
+  {
+    "case": "writable_this_unit",
+    "result": "OptPOutStableError",
+    "err": "no primary source directory",
+    "err_code": "no-primary-source",
+    "probe": false,
+    "n": 4
+  },
+  {
+    "case": "writable_stub",
+    "result": "OptPOutStableError",
+    "err": "no primary source directory",
+    "err_code": "no-primary-source",
+    "probe": false,
+    "n": 3
+  },
+  {
+    "case": "writable_optP_path_only",
+    "result": "transform_ok",
+    "probe": true,
+    "n": 3
+  }
+]
