@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-actual-capture-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "35487c9",
+  "branch": "agent/cursor/0020-p-det-optp-stage2-actual-capture-review",
+  "worktree": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0020-p-det-optp-stage2-actual-capture-review",
+  "objective": "Fresh isolated read-only MAY vs MUST NOT review of proposed P-DET-OPTP-STAGE2-ACTUAL-CAPTURE helper (SHA-256 9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99) over live rev 9 nix/optp_out_stable.py (857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd) only. Answer diff boundedness, security/redaction, fail-first tests, MAP alignment, MUST NOT preservation, falsifier documentation.",
+  "required_reading": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "docs/operations/SECURITY-AND-SUPPLY-CHAIN.md",
+    "oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic/",
+    "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/",
+    "oracle/0001/evidence/2026-08-22T370000Z-0020-p-det-optp-stage2-configure-review/report.json",
+    "tests/provenance/test_optp_stage2_actual_capture.py",
+    "nix/optp_out_stable.py"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-22T400000Z-0020-p-det-optp-stage2-actual-capture-review/"
+  ],
+  "deny_paths": [
+    "nix/",
+    "goals/",
+    "oracle/expected/",
+    "state/goal-state.json"
+  ],
+  "non_goals": [
+    "Do not edit live nix/, goals criteria, tests, or oracle/expected/0001.",
+    "Do not wire the capture helper.",
+    "Do not nix build .#native-ghc or --rebuild zw70mjmv.",
+    "Do not waive highs.",
+    "Do not spawn children.",
+    "Do not discard incomplete out m75zq7di, izarymsg, or DX1 evidence.",
+    "Do not push or git commit."
+  ],
+  "acceptance_criteria": [
+    "report.json with verdict.may_wire bool, must_not[], first_capture_build_permitted_after_wire, semantic_fix_may_proceed, e6/e7/goal flags, may_set_builder_env_GHC_JVM_OPTP_CAPTURE",
+    "observations labeled fact|inference",
+    "children_active false",
+    "Short README with MAY/MUST NOT"
+  ],
+  "expected_commits": 0,
+  "network_policy": "disabled",
+  "report_path": "oracle/0001/evidence/2026-08-22T400000Z-0020-p-det-optp-stage2-actual-capture-review/report.json"
+}

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1586,
+  "file_count": 1589,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12371,
-      "sha256": "acee9a3dbad7c5b277a74caad9819b89703f210aba8fa0bfed1f08dd3791684a"
+      "bytes": 12178,
+      "sha256": "d5a0e54dba2f2397a60a85f509cee34032079e4cc94d06bde0b3e7db403253b3"
     },
     {
       "path": "goals/INDEX.md",
@@ -7378,6 +7378,21 @@
       "path": "oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic/replay/offline_transform_results.json",
       "bytes": 1328,
       "sha256": "a64842aa45f854cecacf09b8f43a67d731893702337d99d29dd903e29f3653a4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T400000Z-0020-p-det-optp-stage2-actual-capture-review/README.md",
+      "bytes": 3016,
+      "sha256": "7347d62da44436160b4af8f171d864ae02ba794a29c634b17400b9eb85302960"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T400000Z-0020-p-det-optp-stage2-actual-capture-review/report.json",
+      "bytes": 16240,
+      "sha256": "108b7b53022d634b69eb366496cf8536214ae05500a7482c37b2e9e716e487e7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T400000Z-0020-p-det-optp-stage2-actual-capture-review/task.json",
+      "bytes": 2398,
+      "sha256": "c3ab5cbf7f94a943adb78049c0ebc7ed084e3549495abacd3cb5f4647747c9b5"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

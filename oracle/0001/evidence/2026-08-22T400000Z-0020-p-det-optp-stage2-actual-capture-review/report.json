@@ -1,0 +1,244 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-actual-capture-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "35487c9",
+  "final_commit": null,
+  "status": "completed",
+  "verdict": {
+    "may_wire": true,
+    "may_wire_scope": "copy oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic/proposed_optp_out_stable.py (capture rev, SHA-256 9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99) over nix/optp_out_stable.py only",
+    "must_not": [
+      "broaden QUERY_PASSTHROUGH_TOKENS",
+      "broaden is_configure_optp_only_probe from synthetic wrap-probe alone",
+      "treat capture hook as semantic fix for hp2ps/unlit configure",
+      "proceed to semantic fix without fresh proposal+MAY from captured OptPArgvCapture shape",
+      "leave GHC_JVM_OPTP_CAPTURE=1 for AC6 or routine builds",
+      "set ARGV_SHAPE_ON_ERROR True",
+      "edit nix/cabal-e1-storedir-wrapper.py",
+      "edit nix/native-ghc.nix for persistent capture env unless separately authorized",
+      "--rebuild zw70mjmv before capture succeeds and semantic MAY",
+      "start E6 / E7",
+      "complete Goal 0020 / fill AC6 / write oracle/expected/0001",
+      "unblock Goal 0001",
+      "waive AC6 / I-063 / INV-TEST-003",
+      "GC incomplete out m75zq7di / izarymsg / discard DX1 untracked evidence",
+      "push"
+    ],
+    "first_capture_build_permitted_after_wire": true,
+    "semantic_fix_may_proceed": false,
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false,
+    "may_set_builder_env_GHC_JVM_OPTP_CAPTURE": true,
+    "may_set_builder_env_GHC_JVM_OPTP_CAPTURE_scope": "Permitted only for one supervised first realization of a NEW drv after helper wire; must be unset before any AC6 run. Ephemeral builder/supervisor env is in scope; persistent injection via native-ghc.nix or wrap edit requires separate MAY."
+  },
+  "summary": "VERDICT: MAY wire — copy proposed capture helper (9446361e) over nix/optp_out_stable.py only. Unified diff vs live rev 9 (857208aa) is 25 lines: CAPTURE_PREFIX, capture_on_error_enabled(), argv_shape_line prefix kwarg, and env-gated OptPArgvCapture v1 print on OptPOutStableError only when parsed=True. QUERY allowlist, is_configure_optp_only_probe, transform semantics, ARGV_SHAPE_ON_ERROR=False, and lifecycle rev 7 (no cleanup_shadow in finally) are byte-identical to rev 9 outside the capture hook. Security reuses existing redacted argv_shape_line (SECRET_SUBSTR, path/macro placeholders); default off; no success-path logging. tests/provenance/test_optp_stage2_actual_capture.py 6/6 pass (live fail-first; proposed capture on cabal-like argv with -outputdir when env=1). After MAY: one supervised NEW-drv build with GHC_JVM_OPTP_CAPTURE=1 permitted; no --rebuild zw70mjmv; semantic fix forbidden until separate MAY from captured shape. Falsifier: absent capture or synthetic modes=none n=2-only shape. E6/E7 forbidden; Goal 0020 incomplete; AC6 empty; children_active=false.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation: read-only review at base_commit 35487c9 on branch agent/cursor/0020-p-det-optp-stage2-actual-capture-review. Writes limited to oracle/0001/evidence/2026-08-22T400000Z-0020-p-det-optp-stage2-actual-capture-review/. children_active=false. No live nix edit, nix-build, --rebuild, E6/E7, Goal completion, push, or children.",
+      "evidence": [
+        "task.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK1 FACT (diff bounded): live nix/optp_out_stable.py SHA-256 857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd (rev 9). Proposed capture SHA-256 9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99. diff vs live is 25 lines only: CAPTURE_PREFIX constant; capture_on_error_enabled(); argv_shape_line(..., prefix=SHAPE_PREFIX default); OptPOutStableError handler prints OptPArgvCapture when GHC_JVM_OPTP_CAPTURE=1 and parsed. diff vs rev 9 configure proposed (857208aa) is empty (0 lines). QUERY_PASSTHROUGH_TOKENS unchanged {--numeric-version,--print-libdir,--abi-hash}. is_configure_optp_only_probe and transform() configure branch unchanged. ARGV_SHAPE_ON_ERROR=False on both. main() finally still cleanup_created only; cleanup_shadow not in finally.",
+      "evidence": [
+        "nix/optp_out_stable.py",
+        "oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic/proposed_optp_out_stable.py",
+        "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/proposed_optp_out_stable.py",
+        "tests/provenance/test_optp_stage2_actual_capture.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2 FACT (security): capture reuses argv_shape_line redaction — looks_secret/SECRET_SUBSTR, placeholder_for_value (<path>/<macros>/<redacted>), MAX_SHAPE_BYTES/MAX_SHAPE_TOKENS, no raw $out or secret substrings in output. Capture fires only in except OptPOutStableError when capture_on_error_enabled() (env == '1') and parsed=True; not on success path or parse failures. ARGV_SHAPE_ON_ERROR branch unchanged and False. Proposed cabal-like capture line shows -outputdir <path> not raw paths (verified offline).",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic/proposed_optp_out_stable.py:1369-1597,1626-1640",
+        "docs/operations/SECURITY-AND-SUPPLY-CHAIN.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK3 FACT (tests): tests/provenance/test_optp_stage2_actual_capture.py — 6 tests executed OK. Pins live 857208aa and proposed 9446361e. Live lacks GHC_JVM_OPTP_CAPTURE/OptPArgvCapture; proposed has hook and ARGV_SHAPE_ON_ERROR False. Live with env=1 on cabal-like argv (-outputdir, -optP-include, -optP<macros>): rc=2, OptPOutStableError, no capture line. Proposed with env=1: rc=2, OptPArgvCapture v1, err=no-primary-source, -outputdir present. Proposed with env unset: no capture line.",
+      "evidence": [
+        "tests/provenance/test_optp_stage2_actual_capture.py",
+        "unittest run 2026-08-22"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK4 FACT (MAP): proposal.md MAP step 1 helper copy only; step 2 one supervised build GHC_JVM_OPTP_CAPTURE=1 builder env; step 4 no semantic fix until fresh proposal+MAY from captured shape; step 5 no --rebuild of failed drv until post-capture semantic MAY. Forensic FACT rev 9 falsified on actual invoke (m75zq7di); offline replay shows non-optP tokens (-outputdir, -package-db, etc.) break probe. first_capture_build_permitted_after_wire=true for NEW drv; semantic_fix_may_proceed=false.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic/proposal.md",
+        "oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic/forensic-report.md",
+        "oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic/replay/offline_transform_results.json",
+        "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK5 FACT (MUST NOT preserved): live nix/optp_out_stable.py still rev 9 857208aa (not wired). E6/E7 not authorized. Goal 0020 AC6 empty per goals/0020 completion record. oracle/expected/0001 absent. m75zq7di forensic bundle at 390000Z preserved; izarymsg and DX1 referenced in goal and prior reviews, not touched. No push in review scope.",
+      "evidence": [
+        "nix/optp_out_stable.py",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic/README.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK6 FACT (falsifier): hypothesis.json falsifiers — no OptPArgvCapture with capture env; capture shows modes=none n=2 only (synthetic probe shape); capture leaks raw paths/secrets. proposal.md falsifier — capture absent on hp2ps configure failure or capture shows synthetic 2-token shape. Unit test asserts proposed capture includes -outputdir (n>2 effective shape), distinguishing from synthetic wrap-probe.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic/hypothesis.json",
+        "oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic/proposal.md",
+        "tests/provenance/test_optp_stage2_actual_capture.py:117-123"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK4 INFERENCE (residual low): live native-ghc build may not propagate ad-hoc shell env to Cabal child ghc invocations without supervisor documenting injection point; ephemeral builder env for one capture build is permitted but coordinator must verify OptPArgvCapture appears in hp2ps/unlit package logs. Persistent native-ghc.nix env edit is out of may_wire_scope without separate MAY.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic/proposal.md:34",
+        "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK2 INFERENCE (residual low, not MAY-blocking): capture inherits any pre-existing argv_shape_line redaction gaps (e.g. uncommon secret patterns outside SECRET_SUBSTR); no new raw-logging surface beyond existing shape machinery.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic/proposed_optp_out_stable.py:1553-1597"
+      ]
+    },
+    {
+      "kind": "result",
+      "text": "VERDICT: MAY copy proposed capture helper (9446361e) over nix/optp_out_stable.py only. may_wire=true. children_active=false.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T400000Z-0020-p-det-optp-stage2-actual-capture-review/README.md"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "severity": "medium",
+      "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+      "requirement": "I-063 / INV-TEST-003 / Goal 0020 AC6 (second clean build hash equality)",
+      "scenario": "Completing Goal 0020 or filling AC6 before capture-informed semantic fix and two matching post-fix realizations would waive reproducibility.",
+      "evidence": "AC6 checkbox empty; rev 9 first realization zw70mjmv FAILED; exact configure argv unknown.",
+      "remediation": "goal_0020_may_complete=false; keep AC6 empty; unset GHC_JVM_OPTP_CAPTURE before any AC6 attempt.",
+      "blocks": "goal_0020_completion",
+      "blocks_may_wire": false
+    },
+    {
+      "severity": "high",
+      "path": "nix/native-ghc.nix",
+      "requirement": "E6 P-DET-GHCVERSION-REL and E7 P-DET-UUID MUST NOT proceed",
+      "scenario": "Capture wire does not authorize E6/E7 recipe flags or semantic configure broaden.",
+      "evidence": "proposal.md MUST NOT E6/E7; capture diff does not touch native-ghc.nix.",
+      "remediation": "e6_may_proceed=false; e7_may_proceed=false; semantic_fix_may_proceed=false until separate MAY.",
+      "blocks": "e6_e7_semantic_fix",
+      "blocks_may_wire": false
+    },
+    {
+      "severity": "low",
+      "path": "oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic/proposal.md",
+      "requirement": "Capture env must reach wrap-ghc during supervised build",
+      "scenario": "If builder env is not propagated to Cabal ghc child, OptPArgvCapture may be absent despite wired helper — falsifying hypothesis without blocking wire.",
+      "evidence": "proposal step 2 requires GHC_JVM_OPTP_CAPTURE=1 in builder env; no nix edit in may_wire_scope.",
+      "remediation": "Supervisor documents env injection for one capture build; verify package logs; native-ghc.nix persistent env needs separate MAY if ephemeral env insufficient.",
+      "blocks": "capture_success",
+      "blocks_may_wire": false
+    }
+  ],
+  "known_defects": [
+    "HIGH / INV-TEST-003 / I-063: Goal 0020 AC6 empty; goal_0020_may_complete=false.",
+    "HIGH: E6/E7 forbidden; e6_may_proceed=false; e7_may_proceed=false.",
+    "standing: rev 9 configure probe falsified on actual hp2ps/unlit invoke (m75zq7di); semantic fix blocked until capture + separate MAY.",
+    "standing: incomplete outs m75zq7di and izarymsg and DX1 evidence must be preserved.",
+    "standing: capture build outcome unproven until post-MAY supervised NEW-drv realization."
+  ],
+  "children_active": false,
+  "files_changed": [],
+  "commands": [
+    {
+      "cmd": "python3 -m unittest tests.provenance.test_optp_stage2_actual_capture -v",
+      "exit_code": 0,
+      "note": "6/6 pass"
+    },
+    {
+      "cmd": "diff nix/optp_out_stable.py oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic/proposed_optp_out_stable.py",
+      "exit_code": 1,
+      "note": "25-line unified diff (expected)"
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests.provenance.test_optp_stage2_actual_capture",
+      "status": "passed",
+      "evidence": "6/6 unittest OK: hash pins; live no hook; proposed hook; live fail-first no capture; proposed capture on cabal-like with env=1; proposed off by default."
+    },
+    {
+      "id": "nix-build-native-ghc-capture",
+      "status": "not-run",
+      "evidence": "Forbidden this review; permitted only post-MAY as one supervised NEW-drv build with GHC_JVM_OPTP_CAPTURE=1."
+    },
+    {
+      "id": "E6-E7-forbidden",
+      "status": "passed",
+      "evidence": "may_wire_scope helper only; e6_may_proceed=false; e7_may_proceed=false; semantic_fix_may_proceed=false."
+    },
+    {
+      "id": "oracle/expected/0001 absent",
+      "status": "passed",
+      "evidence": "Goal 0020 non-goals; oracle/expected/0001 absent."
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "nix/optp_out_stable.py",
+      "sha256": "857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd",
+      "note": "live rev 9 (wired configure helper; no capture hook)"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic/proposed_optp_out_stable.py",
+      "sha256": "9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99",
+      "note": "proposed capture rev (rev 9 + env-gated OptPArgvCapture)"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T360000Z-0020-p-det-optp-stage2-configure/proposed_optp_out_stable.py",
+      "sha256": "857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd",
+      "note": "rev 9 configure proposed (diff-empty vs live)"
+    }
+  ],
+  "scope_check": {
+    "within_allowlist": true,
+    "denylist_untouched": true,
+    "credentials_unavailable": true,
+    "network_compliant": true,
+    "notes": "Writes only under oracle/0001/evidence/2026-08-22T400000Z-0020-p-det-optp-stage2-actual-capture-review/. nix/, goals/, tests/, oracle/expected/, state/goal-state.json untouched. No nix-build, no live edit, no children, no push."
+  },
+  "review_points": [
+    "CHECK1: diff bounded — capture hook only; rev 9 body identical otherwise; ARGV_SHAPE_ON_ERROR False; lifecycle rev 7",
+    "CHECK2: redacted argv_shape_line; SECRET_SUBSTR; error+env gate; default off",
+    "CHECK3: 6 fail-first tests pass",
+    "CHECK4: NEW-drv capture build after wire; no --rebuild zw70mjmv; semantic fix blocked",
+    "CHECK5: E6/E7/AC6/completion/oracle forbidden; preserve m75zq7di/izarymsg/DX1",
+    "CHECK6: falsifier documented — absent capture or synthetic n=2 shape",
+    "may_wire=true; helper copy only; may_set_builder_env_GHC_JVM_OPTP_CAPTURE=true for one capture build"
+  ],
+  "uncertainty": [
+    "Post-MAY supervised capture build not executed (children_active=false); unit + source review only.",
+    "Whether ephemeral builder env reaches Cabal child ghc without native-ghc.nix edit.",
+    "Exact hp2ps/unlit configure argv token list remains unknown until live capture build."
+  ],
+  "resources": {
+    "wall_seconds": null,
+    "peak_rss_bytes": null,
+    "disk_delta_bytes": null,
+    "max_processes": 1,
+    "log_bytes": null,
+    "model_tokens": null
+  }
+}
