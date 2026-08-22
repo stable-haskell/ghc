@@ -1,0 +1,8 @@
+2026-08-22T23:41:03Z started pid=40225 pgid=40225 wall=14400s no_output=1200s network=offline argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-pdet-optp-cabal-syntax-haskell2010-shadow-rsp-at-wire
+2026-08-22T23:42:03Z heartbeat wall=60s silent=0s log_bytes=38949 rss=307085312 nproc=1 peak_rss=307085312
+2026-08-22T23:43:04Z heartbeat wall=120s silent=0s log_bytes=55184 rss=307085312 nproc=1 peak_rss=307085312
+2026-08-22T23:44:14Z heartbeat wall=190s silent=0s log_bytes=59356 rss=307085312 nproc=1 peak_rss=307085312
+2026-08-22T23:45:17Z heartbeat wall=253s silent=0s log_bytes=82664 rss=307085312 nproc=1 peak_rss=307085312
+2026-08-22T23:46:18Z heartbeat wall=314s silent=0s log_bytes=83141 rss=23511040 nproc=1 peak_rss=307085312
+2026-08-22T23:53:37Z heartbeat wall=753s silent=0s log_bytes=84422 rss=23543808 nproc=1 peak_rss=307085312
+2026-08-22T23:54:33Z done exit=1 stop=None wall=809.2s peak_rss=307085312

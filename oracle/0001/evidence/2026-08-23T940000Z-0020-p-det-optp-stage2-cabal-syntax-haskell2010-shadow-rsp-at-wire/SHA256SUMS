@@ -1,0 +1,13 @@
+70ebff146788631923067f9ff676b0e12ba2d9af7a95a0667552470636837c4e  ./README.md
+f01f02ca29f89bb27e4534dfa8d7eb38e09d8abdcec660f0407a65dd470fd31f  ./diagnosis.md
+40438994b8cc7c26153d54b823c2f8a4c77cf01acf58206b2128fe54ba70f22c  ./measurements.json
+b9f72a706593814ee721533b10e01397d7cdeb12a86e9cd61596c70b2da2ea10  ./supervise_nix_build.py
+2abeaa40c0f6f0d7e26bfec7a8e27c02b5220c35572ba482862106f4a09e94d0  ./AUTHORIZED
+d1cc1226efec139290ed60f189bde10869bbc18f0e2a75fb0339e79b73c8c2f4  ./wired_optp_out_stable.py
+de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14  ./prev_optp_out_stable.py
+30bec3d97c82acf9abc89dab83537ffdbd36803671cbb6d9be8505208eb8720a  ./nix-build.log
+be866a0fac37c732dce11fef47baf9ea02ebb15353091824f24437257393d2ec  ./wrapper.log
+3f0401491a20aeeb0779bdbdf8b59b38dbd7aa07a0d3c2bd7553e3543ebde0e9  ./supervise.stdout
+9f9f1e375b9d927ec2bb6efe748c637cbf791e1bd60410a76dc83f33e7ab117d  ./captured/xcgj3blfvrmkwcqg4ra07ls7l45ihh1c-ghc-jvm-native-oracle-9.14/stage1/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
+3069cfae47f8effff00c8a760e22b3596f6130d008fdd87d4a53d2c3e4347c87  ./captured/xcgj3blfvrmkwcqg4ra07ls7l45ihh1c-ghc-jvm-native-oracle-9.14/stage1/logs/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
+dc57ef771163caf3c45cec14ec03f7fc739be088ef12577e38b9722110215c56  ./captured/xcgj3blfvrmkwcqg4ra07ls7l45ihh1c-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d
