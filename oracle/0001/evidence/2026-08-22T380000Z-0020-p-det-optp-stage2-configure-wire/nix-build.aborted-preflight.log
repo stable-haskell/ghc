@@ -1,0 +1,84 @@
+this derivation will be built:
+  /nix/store/zw70mjmvb66g87qq11jyp8xkilvz0ywb-ghc-jvm-native-oracle-9.14.drv
+building '/nix/store/zw70mjmvb66g87qq11jyp8xkilvz0ywb-ghc-jvm-native-oracle-9.14.drv'...
+ghc-jvm-native-oracle> Running phase: unpackPhase
+ghc-jvm-native-oracle> unpacking source archive /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source
+ghc-jvm-native-oracle> source root is source
+ghc-jvm-native-oracle> Running phase: patchPhase
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-28329-1720773436/source/cabal.project.stage0
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-28329-1720773436/source/cabal.project.stage1
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-28329-1720773436/source/cabal.project.stage2.common
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-28329-1720773436/source/cabal.project.stage2.dynamic
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-28329-1720773436/source/cabal.project.stage2.static
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-28329-1720773436/source/cabal.project.stage3
+ghc-jvm-native-oracle> Running phase: updateAutotoolsGnuConfigScriptsPhase
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./rts/config.sub
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./libraries/ghc-internal/config.sub
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./config.sub
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./rts/config.guess
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./libraries/ghc-internal/config.guess
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./config.guess
+ghc-jvm-native-oracle> Running phase: buildPhase
+ghc-jvm-native-oracle> >>> Running autoreconf .
+ghc-jvm-native-oracle> autoreconf .
+ghc-jvm-native-oracle> ::endgroup::
+ghc-jvm-native-oracle> >>> Running autoreconf rts
+ghc-jvm-native-oracle> autoreconf rts
+ghc-jvm-native-oracle> configure.ac:214: warning: The macro 'AC_TRY_RUN' is obsolete.
+ghc-jvm-native-oracle> configure.ac:214: You should run autoupdate.
+ghc-jvm-native-oracle> ./lib/autoconf/general.m4:3053: AC_TRY_RUN is expanded from...
+ghc-jvm-native-oracle> lib/m4sugar/m4sh.m4:689: _AS_IF_ELSE is expanded from...
+ghc-jvm-native-oracle> lib/m4sugar/m4sh.m4:696: AS_IF is expanded from...
+ghc-jvm-native-oracle> ./lib/autoconf/general.m4:2305: AC_CACHE_VAL is expanded from...
+ghc-jvm-native-oracle> ./lib/autoconf/general.m4:2326: AC_CACHE_CHECK is expanded from...
+ghc-jvm-native-oracle> ../m4/fp_check_timer_create.m4:5: FP_CHECK_TIMER_CREATE is expanded from...
+ghc-jvm-native-oracle> configure.ac:214: the top level
+ghc-jvm-native-oracle> ::endgroup::
+ghc-jvm-native-oracle> >>> Running autoreconf libraries/ghc-internal
+ghc-jvm-native-oracle> autoreconf libraries/ghc-internal
+ghc-jvm-native-oracle> ::endgroup::
+ghc-jvm-native-oracle> >>> Running ./configure
+ghc-jvm-native-oracle> ./configure --no-create
+ghc-jvm-native-oracle> checking for python3... python3
+ghc-jvm-native-oracle> configure: creating ./config.status
+ghc-jvm-native-oracle> ::endgroup::
+ghc-jvm-native-oracle> ./config.status ghc/ghc-bin.cabal
+ghc-jvm-native-oracle> config.status: creating ghc/ghc-bin.cabal
+ghc-jvm-native-oracle> ./config.status compiler/GHC/CmmToLlvm/Version/Bounds.hs
+ghc-jvm-native-oracle> config.status: creating compiler/GHC/CmmToLlvm/Version/Bounds.hs
+ghc-jvm-native-oracle> ./config.status compiler/ghc.cabal
+ghc-jvm-native-oracle> config.status: creating compiler/ghc.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghc-boot/ghc-boot.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghc-boot/ghc-boot.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghc-boot-th/ghc-boot-th.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghc-boot-th/ghc-boot-th.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghc-heap/ghc-heap.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghc-heap/ghc-heap.cabal
+ghc-jvm-native-oracle> ./config.status libraries/template-haskell/template-haskell.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/template-haskell/template-haskell.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghci/ghci.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghci/ghci.cabal
+ghc-jvm-native-oracle> ./config.status utils/ghc-pkg/ghc-pkg.cabal
+ghc-jvm-native-oracle> config.status: creating utils/ghc-pkg/ghc-pkg.cabal
+ghc-jvm-native-oracle> ./config.status utils/ghc-iserv/ghc-iserv.cabal
+ghc-jvm-native-oracle> config.status: creating utils/ghc-iserv/ghc-iserv.cabal
+ghc-jvm-native-oracle> ./config.status utils/runghc/runghc.cabal
+ghc-jvm-native-oracle> config.status: creating utils/runghc/runghc.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghc-internal/ghc-internal.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghc-internal/ghc-internal.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghc-experimental/ghc-experimental.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghc-experimental/ghc-experimental.cabal
+ghc-jvm-native-oracle> ./config.status libraries/base/base.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/base/base.cabal
+ghc-jvm-native-oracle> ./config.status rts/include/ghcversion.h
+ghc-jvm-native-oracle> config.status: creating rts/include/ghcversion.h
+ghc-jvm-native-oracle> 'libraries/ghc-boot-th/changelog.md' -> 'libraries/ghc-boot-th-next/changelog.md'
+ghc-jvm-native-oracle> 'libraries/ghc-boot-th/LICENSE' -> 'libraries/ghc-boot-th-next/LICENSE'
+ghc-jvm-native-oracle> ::group::Synthesizing ghc-boot-th-next (copy & sed from ghc-boot-th)...
+ghc-jvm-native-oracle> ::endgroup::
+ghc-jvm-native-oracle> _build/cabal/bin/cabal --remote-repo-cache /nix/var/nix/builds/nix-28329-1720773436/source/_build/packages --store-dir /nix/var/nix/builds/nix-28329-1720773436/source/_build/stage1/store --logs-dir /nix/var/nix/builds/nix-28329-1720773436/source/_build/stage1/logs build --project-file cabal.project.stage1 --builddir /nix/var/nix/builds/nix-28329-1720773436/source/_build/stage1  --with-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --with-build-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --ghc-options "-ghcversion-file=/nix/var/nix/builds/nix-28329-1720773436/source/rts/include/ghcversion.h" exe:deriveConstants exe:genapply exe:genprimopcode exe:ghc exe:ghc-pkg exe:ghc-toolchain-bin exe:hsc2hs exe:unlit
+ghc-jvm-native-oracle> Config file path source is default config file.
+ghc-jvm-native-oracle> Config file not found:
+ghc-jvm-native-oracle> /nix/var/nix/builds/nix-28329-1720773436/cabal-home/config
+ghc-jvm-native-oracle> Writing default configuration to
+ghc-jvm-native-oracle> /nix/var/nix/builds/nix-28329-1720773436/cabal-home/config

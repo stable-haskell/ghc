@@ -1,0 +1,2 @@
+2026-08-22T05:48:52Z started pid=28209 pgid=28209 wall=14400s no_output=1200s network=offline argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-p-det-optp-stage2-configure
+2026-08-22T05:49:25Z aborted preflight operator_kill supervisor=28206 nix=28209 wall~33s exit=143 reason=forbidden_co_authored_trailer_on_ac7d28c not_a_realization

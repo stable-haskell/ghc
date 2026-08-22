@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1554,
+  "file_count": 1558,
   "files": [
     {
       "path": ".envrc",
@@ -7205,9 +7205,24 @@
       "sha256": "8bed48d8121e17a96344bfb466aadfcb124ce4bb888f7b39a02fd5a405b4bcdb"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/AUTHORIZED",
+      "bytes": 50,
+      "sha256": "96fe761edb5f24f9abc213205c89d6100ed5682c436d2d9bb2044a51e95a3779"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/README.md",
       "bytes": 1147,
       "sha256": "85d2e7644b5384c9fb46b09e4b3d27a596479dce48ce583aba581f42c266557a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/aborted-preflight.md",
+      "bytes": 1303,
+      "sha256": "2b4061032f21c4447ed5e74234a86e6a20dfff2fca8962bb634804c8d4c48329"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/nix-build.aborted-preflight.log",
+      "bytes": 6972,
+      "sha256": "f4af9e761cbc8ae3b55ce016fb2765efd17ef778b4072534415df6f6ab34882b"
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/prev_optp_out_stable.py",
@@ -7223,6 +7238,11 @@
       "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/supervise_nix_rebuild.py",
       "bytes": 4636,
       "sha256": "a8d8e2d19e512066cee1b88d28b46f2bf8aca6e6b1fb720fe7bb45a461b6e2f2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/wrapper.log",
+      "bytes": 418,
+      "sha256": "fb07fbf91df0e79e9f5fbf22e4a171661efa6a7069a5aaf0041a2b8db77ecd92"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

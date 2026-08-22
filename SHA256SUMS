@@ -1438,10 +1438,14 @@ c84f8ab77c3e323552994b817bd42bc94844f6f59493bb7a9f1df526577bee12  oracle/0001/ev
 d9ef82e90b47067ce10a7c0cc1ec1c79659d16ba8a3ed19b44891b8b213b9235  oracle/0001/evidence/2026-08-22T370000Z-0020-p-det-optp-stage2-configure-review/SHA256SUMS
 15b978b9259fcfead32b5ccd522451bcae005746a7d08889fcfdce25b3bc2c52  oracle/0001/evidence/2026-08-22T370000Z-0020-p-det-optp-stage2-configure-review/report.json
 8bed48d8121e17a96344bfb466aadfcb124ce4bb888f7b39a02fd5a405b4bcdb  oracle/0001/evidence/2026-08-22T370000Z-0020-p-det-optp-stage2-configure-review/task.json
+96fe761edb5f24f9abc213205c89d6100ed5682c436d2d9bb2044a51e95a3779  oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/AUTHORIZED
 85d2e7644b5384c9fb46b09e4b3d27a596479dce48ce583aba581f42c266557a  oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/README.md
+2b4061032f21c4447ed5e74234a86e6a20dfff2fca8962bb634804c8d4c48329  oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/aborted-preflight.md
+f4af9e761cbc8ae3b55ce016fb2765efd17ef778b4072534415df6f6ab34882b  oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/nix-build.aborted-preflight.log
 3d09332cd7f36a873fc149d7ce7adf834bb8e18e06f10b7e83596df4ebdf249d  oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/prev_optp_out_stable.py
 c7be43bd672ae352e4f598d8e6a4ce5bfff2891cc4a981e62fe96560aed4f21a  oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/supervise_nix_build.py
 a8d8e2d19e512066cee1b88d28b46f2bf8aca6e6b1fb720fe7bb45a461b6e2f2  oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/supervise_nix_rebuild.py
+fb07fbf91df0e79e9f5fbf22e4a171661efa6a7069a5aaf0041a2b8db77ecd92  oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/wrapper.log
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
