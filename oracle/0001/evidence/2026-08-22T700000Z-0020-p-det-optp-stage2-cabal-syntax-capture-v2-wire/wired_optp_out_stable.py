@@ -1,0 +1,1822 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""P-DET-OPTP-OUT-STABLE proposed transform. Not wired into the live wrap.
+
+Revision 12: P-DET-OPTP-STAGE2-BASE-INSTALL-ABI-HASH. Bounded library install
+--abi-hash cwd-only shadow for captured base install argv class (--abi-hash
+-fbuilding-cabal-package -XNoImplicitPrelude, no --make, no -no-hs-main, $out
+-optP). Not wired. Pure --abi-hash leftover=0 passthrough unchanged.
+
+Revision 13 (680000Z proposal only): OptPArgvCapture v2 when
+GHC_JVM_OPTP_CAPTURE_V2=1 — logs OptPCaptureExc, expanded argv (4096B/256 tok),
+and OptPRspCapture. Live helper unchanged until separate MAY.
+
+Revision 11: P-DET-OPTP-STAGE2-BASE. Bounded library --make cwd-only shadow for
+captured base argv class (--make -fbuilding-cabal-package -XNoImplicitPrelude,
+no -no-hs-main, $out -optP). Not wired. Not broadening exe
+is_cabal_make_optp_probe (-no-hs-main / no-primary-source class).
+
+Revision 8: P-DET-OPTP-STAGE2-DIAG capture complete; still fail-closed; no query
+broaden; no -I.; lifecycle cleanup_shadow still not in finally. Shape returned
+False after wrap-probe err=no-primary-source.
+
+Revision 7 (0rmxc88s): P-DET-OPTP-SHADOW-LIFECYCLE. Stop calling
+cleanup_shadow after every wrap-ghc invocation. That rmtree of shared
+.p-det-optp-out-stable unlinks sibling in-flight unique @rsp files and
+surfaces as GHC 2c2ebfa8 processArgs: no arg yet (addErr without setArg
+when parseResponseFile misses). cleanup_created now unlinks only this
+invocation's unique ghc.*.rsp files; shared immutable shadow headers
+remain for the build phase / sandbox discard. Preserve stable hashed
+-optP relative strings and CPP semantics. No -I. / -iquote . .
+
+Revision 6 (jrm84gk0): add --abi-hash to the pure-query skip allowlist
+after 2c2ebfa8 DoAbiHash source+probe proof. Set ARGV_SHAPE_ON_ERROR
+False for the eventual AC6 helper. Mixed leftover still fail-closed.
+
+Revision 5 (a1k70jpn): Revision 4 query-skip plus a fail-closed redacted
+argv-shape diagnostic on OptPOutStableError.
+
+Revision 4 (gp8dpa9f): Revision 3 shadows plus a narrow query-mode skip.
+Keep the stable relative -include string, copy the verified shadow under
+every primary source directory (plus cwd). No -I. / -iquote . .
+
+For an explicit allowlist of GHC 2c2ebfa8 modes that exit before any
+compile or preprocess (--numeric-version PreStartup ShowNumVersion;
+--print-libdir PreLoad PrintWithDynFlags LibDir; --abi-hash PostLoad
+DoAbiHash with empty leftover), forward the original user argv
+including -optP and @rsp byte-for-byte and create no shadows. Mixed
+query+compile, --info, -E/-M, other --print-*, unknown modes, or any
+source-like leftover still take the normal transform or fail closed.
+
+GHC 2c2ebfa8 response-file semantics (GHC.Internal.ResponseFile unescape/
+escape, GHC.Driver.CmdLine recursive @ expansion). Source identification
+follows parseModeFlags + parseDynamicFlags leftovers, partition_args,
+guessTargetId, and Finder source_exts. Fail closed when ambiguous.
+"""
+from __future__ import annotations
+
+import os
+import stat
+import sys
+import tempfile
+from pathlib import Path
+
+SHADOW_DIRNAME = ".p-det-optp-out-stable"
+MAX_RSP_DEPTH = 32
+MAX_RSP_BYTES = 8 * 1024 * 1024
+OPT_P = "-optP"
+OBJDET = "-fobject-determinism"
+FWRITE = "-fwrite-if-self-recomp-flags"
+
+# Phases.hs isSourceSuffix (drop 1 $ takeExtension).
+SOURCE_SUFFIXES = frozenset(
+    {
+        "hs",
+        "lhs",
+        "hs-boot",
+        "lhs-boot",
+        "hsig",
+        "lhsig",
+        "hspp",
+        "hscpp",
+        "hc",
+        "cmm",
+        "cmmcpp",
+        "c",
+        "cpp",
+        "C",
+        "cc",
+        "cxx",
+        "s",
+        "S",
+        "ll",
+        "bc",
+        "lm_s",
+        "m",
+        "M",
+        "mm",
+        "js",
+        "bkp",
+    }
+)
+HASKELL_SRC_SUFFIXES = frozenset(
+    {
+        "hs",
+        "lhs",
+        "hs-boot",
+        "lhs-boot",
+        "hsig",
+        "lhsig",
+        "hspp",
+        "hscpp",
+    }
+)
+FINDER_SOURCE_EXTS = ("hs", "lhs", "hsig", "lhsig")
+OBJECT_SUFFIXES = frozenset({"o", "O", "obj", "OBJ", "hi", "dyn_o", "p_o", "a"})
+
+# 2c2ebfa8 Session.hs HasArg / hasArg (longest match). Frozen.
+HAS_ARG_FLAGS = frozenset(
+    {
+        "H",
+        "base-unit-id",
+        "ddump-file-prefix",
+        "dep-makefile",
+        "dep-suffix",
+        "distrust",
+        "dumpdir",
+        "dylib-install-name",
+        "dynhisuf",
+        "dynload",
+        "dynohi",
+        "dynosuf",
+        "exclude-module",
+        "fblock-layout-weights",
+        "ffrontend-opt",
+        "fplugin",
+        "fplugin-library",
+        "fplugin-opt",
+        "fprof-callers",
+        "framework",
+        "framework-path",
+        "ghcversion-file",
+        "haddock-opts",
+        "hcsuf",
+        "hidden-module",
+        "hide-package",
+        "hidir",
+        "hiedir",
+        "hiesuf",
+        "hisuf",
+        "ignore-package",
+        "jsem",
+        "l",
+        "odir",
+        "ohi",
+        "optCmmP",
+        "optF",
+        "optJSP",
+        "optL",
+        "optP",
+        "opta",
+        "optc",
+        "optcxx",
+        "opti",
+        "optl",
+        "optlas",
+        "optlc",
+        "optlm",
+        "optlo",
+        "optwindres",
+        "osuf",
+        "outputdir",
+        "package",
+        "package-conf",
+        "package-db",
+        "package-env",
+        "package-id",
+        "package-name",
+        "pgmCmmP",
+        "pgmF",
+        "pgmJSP",
+        "pgmL",
+        "pgmP",
+        "pgma",
+        "pgmar",
+        "pgmc",
+        "pgmcxx",
+        "pgmi",
+        "pgminstall_name_tool",
+        "pgml",
+        "pgmlas",
+        "pgmlc",
+        "pgmlm",
+        "pgmlo",
+        "pgmotool",
+        "pgmranlib",
+        "pgms",
+        "pgmwindres",
+        "plugin-package",
+        "plugin-package-id",
+        "prelink-cache",
+        "reexported-module",
+        "stubdir",
+        "syslib",
+        "this-package-name",
+        "this-unit-id",
+        "tmpdir",
+        "trust",
+        "with-rtsopts",
+        "working-dir",
+        "-show-iface",
+    }
+)
+# Session.hs SepArg / sepArg plus Mode.hs SepArg.
+SEP_ARG_FLAGS = frozenset(
+    {
+        "dinline-check",
+        "drule-check",
+        "dyno",
+        "hpcdir",
+        "instantiated-with",
+        "main-is",
+        "o",
+        "prelink-archives",
+        "this-component-id",
+        "e",
+        "-frontend",
+        "unit",
+    }
+)
+PREFIX_FLAGS = frozenset({"I", "L"})
+OPTPREFIX_FLAGS = frozenset({"i", "exclude-static-external"})
+ANYSUFFIX_FLAGS = frozenset({"D", "U"})
+# Mode.hs PassFlag / NoArg. body after stripping one leading '-'.
+MODE_NOARG_FLAGS = frozenset(
+    {
+        "c",
+        "M",
+        "E",
+        "C",
+        "S",
+        "-make",
+        "-run",
+        "-backpack",
+        "-interactive",
+        "-abi-hash",
+        "-help",
+        "-version",
+        "-numeric-version",
+        "-info",
+        "-supported-extensions",
+        "-show-options",
+    }
+)
+
+# Explicit skip allowlist. CLI tokens as Cabal/GHC pass them.
+# FACT 2c2ebfa8 Main.hs: ShowNumVersion prints cProjectVersion with no
+# session. printSetting "LibDir" prints compilerInfo after runGhc and
+# does not call main'. DoAbiHash enters main' but only fingerprints
+# hiVersion plus existing .hi mi_mod_hash; empty leftover hashes
+# hiVersion only and never preprocesses or emits .hi/.o (proved).
+# Do not add --info, -E, -M, --version, --help, or other --print-*
+# without a new source-backed review.
+QUERY_PASSTHROUGH_TOKENS = frozenset(
+    {
+        "--numeric-version",
+        "--print-libdir",
+        "--abi-hash",
+    }
+)
+
+# Mode.hs printSetting keys (2c2ebfa8). LibDir is the only allowlisted
+# --print-* token; the rest block skip.
+PRINT_SETTING_KEYS = (
+    "Project version",
+    "Project Git commit id",
+    "Booter version",
+    "Stage",
+    "Build platform",
+    "Host platform",
+    "Target platform",
+    "Have interpreter",
+    "Object splitting supported",
+    "Have native code generator",
+    "Support SMP",
+    "Unregisterised",
+    "Tables next to code",
+    "RTS ways",
+    "Leading underscore",
+    "Debug on",
+    "LibDir",
+    "Global Package DB",
+    "C compiler flags",
+    "C compiler link flags",
+)
+
+# Mode.hs mode_flags CLI tokens. --abi-hash is also in QUERY;
+# is_pure_query_passthrough checks QUERY first, so empty leftover
+# --abi-hash still skips. Mixed --abi-hash plus another mode flag
+# still hits this set and does not skip.
+OTHER_MODE_TOKENS = frozenset(
+    {
+        "-?",
+        "--help",
+        "-V",
+        "--version",
+        "--info",
+        "--show-options",
+        "--print-prim-module",
+        "--print-prim-wrappers-module",
+        "--supported-languages",
+        "--supported-extensions",
+        "--show-packages",
+        "--show-iface",
+        "-c",
+        "-M",
+        "-E",
+        "-C",
+        "-S",
+        "--run",
+        "--make",
+        "-unit",
+        "--backpack",
+        "--interactive",
+        "--abi-hash",
+        "-e",
+        "--frontend",
+    }
+)
+
+# Fail-closed stderr diagnostic. Never log raw argv or env.
+# Set False before any AC6 run.
+ARGV_SHAPE_ON_ERROR = False
+MAX_SHAPE_BYTES = 768
+MAX_SHAPE_TOKENS = 40
+SHAPE_PREFIX = "OptPArgvShape v1"
+CAPTURE_PREFIX = "OptPArgvCapture v1"
+CAPTURE_V2_PREFIX = "OptPArgvCapture v2"
+EXC_CAPTURE_PREFIX = "OptPCaptureExc v1"
+RSP_CAPTURE_PREFIX = "OptPRspCapture v1"
+MAX_V2_SHAPE_BYTES = 4096
+MAX_V2_SHAPE_TOKENS = 256
+SECRET_SUBSTR = (
+    "password",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "authorization",
+    "bearer",
+    "private_key",
+    "aws_secret",
+    "-----begin",
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "github_pat",
+    "sk_live",
+    "sk_test",
+    "akia",
+    "xoxb-",
+    "xoxp-",
+)
+ERROR_CODES = {
+    "no primary source directory": "no-primary-source",
+    "original response file would be forwarded": "orig-rsp",
+    "flag missing argument": "missing-arg",
+    "missing source": "missing-source",
+    "not a module name or a source file": "not-source",
+    "empty source token": "empty-source",
+    "source dir escapes writable tree": "source-escape",
+    "optP path traversal": "optp-traversal",
+    "optP path is a symlink": "optp-symlink",
+    "response-file nesting exceeds limit": "rsp-depth",
+    "empty response-file path": "rsp-empty",
+    "response file is a symlink": "rsp-symlink",
+    "response file is not a regular file": "rsp-not-file",
+    "response file too large": "rsp-too-large",
+}
+ID_FLAG_NAMES = frozenset(
+    {
+        "this-unit-id",
+        "this-package-name",
+        "this-component-id",
+        "package-id",
+        "package-name",
+        "package",
+        "plugin-package",
+        "plugin-package-id",
+        "hide-package",
+        "distrust",
+        "ignore-package",
+        "unit",
+        "base-unit-id",
+    }
+)
+PATH_FLAG_NAMES = frozenset(
+    {
+        "odir",
+        "hidir",
+        "hiedir",
+        "dumpdir",
+        "outputdir",
+        "stubdir",
+        "tmpdir",
+        "working-dir",
+        "ghcversion-file",
+        "package-db",
+        "package-conf",
+        "package-env",
+        "dep-makefile",
+        "dyno",
+        "hpcdir",
+        "o",
+        "ohi",
+        "dynohi",
+        "-show-iface",
+        "framework-path",
+        "I",
+        "i",
+        "L",
+    }
+)
+
+KIND_HAS = "has"
+KIND_SEP = "sep"
+KIND_PREFIX = "prefix"
+KIND_OPTPREFIX = "optprefix"
+KIND_ANY = "any"
+KIND_NOARG = "noarg"
+
+FLAG_KIND: dict[str, str] = {}
+for _n in HAS_ARG_FLAGS:
+    FLAG_KIND[_n] = KIND_HAS
+for _n in SEP_ARG_FLAGS:
+    FLAG_KIND[_n] = KIND_SEP
+for _n in PREFIX_FLAGS:
+    FLAG_KIND[_n] = KIND_PREFIX
+for _n in OPTPREFIX_FLAGS:
+    FLAG_KIND[_n] = KIND_OPTPREFIX
+for _n in ANYSUFFIX_FLAGS:
+    FLAG_KIND[_n] = KIND_ANY
+for _n in MODE_NOARG_FLAGS:
+    FLAG_KIND[_n] = KIND_NOARG
+FLAG_NAMES_LONGEST = tuple(sorted(FLAG_KIND, key=len, reverse=True))
+
+
+class OptPOutStableError(Exception):
+    """Fail closed. Messages must not include secrets or env dumps."""
+
+
+class TransformResult:
+    def __init__(
+        self,
+        argv: list[str],
+        created: list[str] | None = None,
+        source_dirs: list[str] | None = None,
+        cwd_lookup: bool = False,
+        passthrough: bool = False,
+    ) -> None:
+        self.argv = argv
+        self.created = created if created is not None else []
+        self.source_dirs = source_dirs if source_dirs is not None else []
+        self.cwd_lookup = cwd_lookup
+        self.passthrough = passthrough
+
+
+def posix(p: str) -> str:
+    return p.replace("\\", "/")
+
+
+def unescape_args(text: str) -> list[str]:
+    """GHC.Internal.ResponseFile.unescapeArgs (gcc-like)."""
+    args: list[str] = []
+    cur: list[str] = []
+    quoting = "none"
+    backslash = False
+    for c in text:
+        if backslash:
+            cur.append(c)
+            backslash = False
+            continue
+        if c == "\\":
+            backslash = True
+            continue
+        if quoting == "sng":
+            if c == "'":
+                quoting = "none"
+            else:
+                cur.append(c)
+            continue
+        if quoting == "dbl":
+            if c == '"':
+                quoting = "none"
+            else:
+                cur.append(c)
+            continue
+        if c.isspace():
+            args.append("".join(cur))
+            cur = []
+            continue
+        if c == "'":
+            quoting = "sng"
+            continue
+        if c == '"':
+            quoting = "dbl"
+            continue
+        cur.append(c)
+    args.append("".join(cur))
+    return [a for a in args if a]
+
+
+def escape_arg(arg: str) -> str:
+    """GHC.Internal.ResponseFile.escapeArg."""
+    out: list[str] = []
+    for c in arg:
+        if c.isspace() or c in "\\'\"":
+            out.append("\\")
+        out.append(c)
+    return "".join(out)
+
+
+def escape_args(args: list[str]) -> str:
+    """GHC.Internal.ResponseFile.escapeArgs (unlines)."""
+    return "".join(escape_arg(a) + "\n" for a in args)
+
+
+def expand_response(argv: list[str], *, depth: int = 0) -> list[str]:
+    """Recursive @ expansion like GHC.Driver.CmdLine.processArgs."""
+    if depth > MAX_RSP_DEPTH:
+        raise OptPOutStableError("response-file nesting exceeds limit")
+    out: list[str] = []
+    for arg in argv:
+        if arg.startswith("@") and not arg.startswith("@@"):
+            path = arg[1:]
+            if path == "":
+                raise OptPOutStableError("empty response-file path")
+            if "\x00" in path:
+                raise OptPOutStableError("NUL in response-file path")
+            p = Path(path)
+            try:
+                st = p.lstat()
+            except OSError as exc:
+                raise OptPOutStableError("cannot stat response file") from exc
+            if stat.S_ISLNK(st.st_mode):
+                raise OptPOutStableError("response file is a symlink")
+            if not stat.S_ISREG(st.st_mode):
+                raise OptPOutStableError("response file is not a regular file")
+            if st.st_size > MAX_RSP_BYTES:
+                raise OptPOutStableError("response file too large")
+            try:
+                text = p.read_text(encoding="utf-8")
+            except (OSError, UnicodeError) as exc:
+                raise OptPOutStableError("cannot read response file") from exc
+            nested = unescape_args(text)
+            out.extend(expand_response(nested, depth=depth + 1))
+        else:
+            if "\x00" in arg:
+                raise OptPOutStableError("NUL in argument")
+            out.append(arg)
+    return out
+
+
+def file_name(path: str) -> str:
+    return posix(path).rsplit("/", 1)[-1]
+
+
+def take_extension_no_dot(path: str) -> str:
+    name = file_name(path)
+    i = name.rfind(".")
+    if i < 0:
+        return ""
+    return name[i + 1 :]
+
+
+def has_extension(path: str) -> bool:
+    name = file_name(path)
+    return "." in name
+
+
+def is_source_filename(path: str) -> bool:
+    return take_extension_no_dot(path) in SOURCE_SUFFIXES
+
+
+def is_haskell_src_filename(path: str) -> bool:
+    return take_extension_no_dot(path) in HASKELL_SRC_SUFFIXES
+
+
+def looks_like_module_name(name: str) -> bool:
+    """GHC.Utils.Misc.looksLikeModuleName."""
+    if not name:
+        return False
+    if not name[0].isupper():
+        return False
+
+    def go(cs: str) -> bool:
+        if cs == "":
+            return True
+        if cs[0] == ".":
+            return looks_like_module_name(cs[1:])
+        c = cs[0]
+        if c.isalnum() or c in "_'":
+            return go(cs[1:])
+        return False
+
+    return go(name[1:])
+
+
+def looks_like_an_input(m: str) -> bool:
+    """GHC.hs looks_like_an_input on parseDynamicFlags leftovers."""
+    return (
+        is_source_filename(m)
+        or looks_like_module_name(m)
+        or m.startswith("-")
+        or not has_extension(m)
+    )
+
+
+def drop_eq(rest: str) -> str:
+    if rest.startswith("="):
+        return rest[1:]
+    return rest
+
+
+def match_flag(body: str) -> tuple[str, str, str] | None:
+    """Longest flagName prefix like GHC.Driver.CmdLine.findArg."""
+    for name in FLAG_NAMES_LONGEST:
+        if body.startswith(name):
+            rest = body[len(name) :]
+            kind = FLAG_KIND[name]
+            if kind == KIND_NOARG and rest != "":
+                continue
+            if kind == KIND_SEP and rest != "":
+                continue
+            if kind == KIND_PREFIX and rest == "":
+                continue
+            return name, rest, kind
+    return None
+
+
+def split_path_list(p: str) -> list[str]:
+    if p == "":
+        return []
+    return [x for x in p.split(":") if x != ""]
+
+
+def consume_dyn_flags(argv: list[str]) -> tuple[list[str], list[str]]:
+    """parseModeFlags + parseDynamicFlags: leftovers and -i import paths.
+
+    Default importPaths is ["."] until bare -i clears (OptPrefix).
+    Unknown dash tokens become leftovers (GHC spare). Fail closed when a
+    known HasArg/SepArg is missing its argument.
+    """
+    leftovers: list[str] = []
+    import_paths: list[str] = ["."]
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--":
+            leftovers.extend(argv[i + 1 :])
+            break
+        if arg == "-" or not arg.startswith("-"):
+            leftovers.append(arg)
+            i += 1
+            continue
+        if arg == "-x" or arg.startswith("-x") and len(arg) > 2:
+            leftovers.append(arg)
+            i += 1
+            continue
+        body = arg[1:]
+        matched = match_flag(body)
+        if matched is None:
+            leftovers.append(arg)
+            i += 1
+            continue
+        _name, rest, kind = matched
+        rest_no_eq = drop_eq(rest)
+        if kind == KIND_NOARG:
+            i += 1
+            continue
+        if kind in (KIND_PREFIX, KIND_ANY, KIND_OPTPREFIX) or (
+            kind == KIND_HAS and rest_no_eq != ""
+        ):
+            if kind == KIND_OPTPREFIX and _name == "i":
+                if rest_no_eq == "":
+                    import_paths = []
+                else:
+                    import_paths.extend(split_path_list(rest_no_eq))
+            i += 1
+            continue
+        if kind in (KIND_HAS, KIND_SEP):
+            if i + 1 >= len(argv):
+                raise OptPOutStableError("flag missing argument")
+            i += 2
+            continue
+        i += 1
+    return leftovers, import_paths
+
+
+def start_phase_is_object(suff: str) -> bool:
+    return take_extension_no_dot("x." + suff) in OBJECT_SUFFIXES or suff in OBJECT_SUFFIXES
+
+
+def partition_args(fileish: list[str]) -> list[str]:
+    """GHC.hs partition_args: return source strings (not objects)."""
+    srcs: list[str] = []
+    i = 0
+    x_suff: str | None = None
+    while i < len(fileish):
+        arg = fileish[i]
+        if arg == "-x":
+            if i + 1 >= len(fileish):
+                raise OptPOutStableError("-x missing suffix")
+            suff = fileish[i + 1]
+            i += 2
+            if suff == "none":
+                x_suff = None
+                continue
+            if start_phase_is_object(suff):
+                while i < len(fileish) and fileish[i] != "-x":
+                    i += 1
+                continue
+            x_suff = suff
+            continue
+        if x_suff is not None:
+            srcs.append(arg)
+            i += 1
+            continue
+        if looks_like_an_input(arg):
+            srcs.append(arg)
+        i += 1
+    return srcs
+
+
+def join_cwd(cwd: str, path: str) -> str:
+    if os.path.isabs(path):
+        return path
+    return os.path.join(cwd, path)
+
+
+def lstat_regular_not_link(path: str) -> os.stat_result:
+    try:
+        st = os.lstat(path)
+    except OSError as exc:
+        raise OptPOutStableError("source path not a readable file") from exc
+    if stat.S_ISLNK(st.st_mode):
+        raise OptPOutStableError("source path is a symlink")
+    if not stat.S_ISREG(st.st_mode):
+        raise OptPOutStableError("source path is not a regular file")
+    return st
+
+
+def module_rel_path(mod: str) -> str:
+    if not looks_like_module_name(mod):
+        raise OptPOutStableError("not a module name")
+    return mod.replace(".", "/")
+
+
+def existing_regular(path: str) -> bool:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode)
+
+
+def resolve_via_finder(mod: str, import_paths: list[str], cwd: str) -> str:
+    """Unique home-package source hit (Finder source_exts). Fail closed if 0 or >1 dirs."""
+    rel = module_rel_path(mod)
+    hits: list[str] = []
+    for ip in import_paths:
+        base = join_cwd(cwd, ip)
+        found_here: list[str] = []
+        for ext in FINDER_SOURCE_EXTS:
+            cand = os.path.join(base, rel + "." + ext)
+            if existing_regular(cand):
+                found_here.append(cand)
+        if len(found_here) > 1:
+            raise OptPOutStableError("ambiguous module source in one import dir")
+        if found_here:
+            hits.append(found_here[0])
+    if len(hits) == 0:
+        raise OptPOutStableError("missing source")
+    if len(hits) > 1:
+        raise OptPOutStableError("ambiguous module source")
+    lstat_regular_not_link(hits[0])
+    return hits[0]
+
+
+def guess_target_file(token: str, import_paths: list[str], cwd: str) -> str:
+    """guessTargetId then Finder for TargetModule. Fail closed on stdin elsewhere."""
+    if token == "" or "\x00" in token:
+        raise OptPOutStableError("empty source token")
+    if token.startswith("*"):
+        token = token[1:]
+    if is_haskell_src_filename(token) or is_source_filename(token):
+        path = join_cwd(cwd, token)
+        if not existing_regular(path):
+            raise OptPOutStableError("missing source")
+        lstat_regular_not_link(path)
+        return path
+    hs = join_cwd(cwd, token + ".hs")
+    lhs = join_cwd(cwd, token + ".lhs")
+    hs_ok = existing_regular(hs)
+    lhs_ok = existing_regular(lhs)
+    if hs_ok and lhs_ok:
+        raise OptPOutStableError("ambiguous source")
+    if hs_ok:
+        lstat_regular_not_link(hs)
+        return hs
+    if lhs_ok:
+        lstat_regular_not_link(lhs)
+        return lhs
+    if looks_like_module_name(token):
+        return resolve_via_finder(token, import_paths, cwd)
+    raise OptPOutStableError("not a module name or a source file")
+
+
+def writable_roots(cwd: str, out: str) -> list[str]:
+    roots = [os.path.realpath(cwd)]
+    if out:
+        roots.append(os.path.realpath(out))
+    return roots
+
+
+def is_under_root(path: str, root: str) -> bool:
+    p = os.path.realpath(path)
+    r = os.path.realpath(root)
+    if p == r:
+        return True
+    return p.startswith(r.rstrip("/") + os.sep)
+
+
+def is_under_any(path: str, roots: list[str]) -> bool:
+    return any(is_under_root(path, r) for r in roots)
+
+
+def source_dir_of(path: str) -> str:
+    d = os.path.dirname(path)
+    if d == "":
+        return "."
+    return d
+
+
+def identify_source_dirs(argv: list[str], cwd: str, out: str) -> tuple[list[str], bool]:
+    """Primary source directories for this GHC invocation. Fail closed."""
+    leftovers, import_paths = consume_dyn_flags(argv)
+    src_tokens = partition_args(leftovers)
+    cwd_real = os.path.realpath(cwd)
+    roots = writable_roots(cwd, out)
+    dirs: list[str] = []
+    cwd_lookup = False
+    seen: set[str] = set()
+    stdin = False
+    had_named = False
+    for tok in src_tokens:
+        if tok.startswith("-") and tok not in ("-",):
+            continue
+        if tok == "-":
+            stdin = True
+            cwd_lookup = True
+            continue
+        had_named = True
+        path = guess_target_file(tok, import_paths, cwd)
+        parent = source_dir_of(path)
+        parent_abs = parent if os.path.isabs(parent) else os.path.join(cwd, parent)
+        parent_real = os.path.realpath(parent_abs)
+        if not is_under_any(parent_real, roots):
+            raise OptPOutStableError("source dir escapes writable tree")
+        if parent_real == cwd_real:
+            cwd_lookup = True
+        if parent_real not in seen:
+            seen.add(parent_real)
+            dirs.append(parent_real)
+    if stdin:
+        cwd_lookup = True
+    # FACT (cheap Darwin clang probe): `-include REL` opens REL relative
+    # to process cwd, not dirname(source). Nested `#include "REL"` and
+    # documented GCC -include still use dirname(source). Copy cwd always
+    # for -include lookup, and every primary source dir for quote-include.
+    cwd_lookup = True
+    if cwd_real not in seen:
+        dirs.append(cwd_real)
+        seen.add(cwd_real)
+    if not dirs:
+        raise OptPOutStableError("no primary source directory")
+    if had_named is False and not stdin:
+        raise OptPOutStableError("no primary source directory")
+    return dirs, cwd_lookup
+
+
+def out_relative_suffix(abs_path: str, out: str) -> str | None:
+    """Return $out-relative posix suffix, or None if not under $out."""
+    p = posix(os.path.normpath(abs_path))
+    o = posix(os.path.normpath(out)).rstrip("/")
+    if not p.startswith("/") or not o.startswith("/"):
+        return None
+    if p == o:
+        return None
+    prefix = o + "/"
+    if not p.startswith(prefix):
+        return None
+    rel = p[len(prefix) :]
+    parts = [x for x in rel.split("/") if x]
+    if not parts or any(x == ".." for x in parts):
+        raise OptPOutStableError("optP path traversal")
+    if rel.startswith("/") or rel.startswith("../"):
+        raise OptPOutStableError("optP path traversal")
+    if SHADOW_DIRNAME in parts:
+        raise OptPOutStableError("malicious optP suffix")
+    return "/".join(parts)
+
+
+def verify_regular_file_under_out(abs_path: str, out: str) -> None:
+    p = Path(abs_path)
+    try:
+        st = p.lstat()
+    except OSError as exc:
+        raise OptPOutStableError("optP path not a readable file") from exc
+    if stat.S_ISLNK(st.st_mode):
+        raise OptPOutStableError("optP path is a symlink")
+    if not stat.S_ISREG(st.st_mode):
+        raise OptPOutStableError("optP path is not a regular file")
+    real_p = os.path.realpath(abs_path)
+    real_o = os.path.realpath(out)
+    if not (
+        real_p == real_o or real_p.startswith(real_o.rstrip("/") + os.sep)
+    ):
+        raise OptPOutStableError("optP realpath escapes $out")
+    if posix(real_p) == posix(real_o):
+        raise OptPOutStableError("optP path is $out itself")
+
+
+def atomic_copy(src: Path, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        if dest.is_symlink():
+            raise OptPOutStableError("shadow dest is a symlink")
+        if dest.read_bytes() == src.read_bytes():
+            return
+        raise OptPOutStableError("shadow dest exists with different bytes")
+    fd, tmp = tempfile.mkstemp(
+        prefix=".tmp.",
+        suffix="." + dest.name,
+        dir=str(dest.parent),
+    )
+    os.close(fd)
+    tmp_path = Path(tmp)
+    try:
+        data = src.read_bytes()
+        tmp_path.write_bytes(data)
+        os.replace(tmp_path, dest)
+    except Exception:
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+        raise
+    if dest.read_bytes() != src.read_bytes():
+        raise OptPOutStableError("shadow copy is not byte-identical")
+
+
+def hashed_rel(suffix: str) -> str:
+    return SHADOW_DIRNAME + "/" + suffix
+
+
+def materialize_one(
+    abs_path: str,
+    out: str,
+    dest_root: str,
+    roots: list[str],
+) -> str:
+    """Copy abs_path to dest_root/SHADOW/suffix. Return dest path."""
+    suffix = out_relative_suffix(abs_path, out)
+    if suffix is None:
+        raise OptPOutStableError("internal: not under $out")
+    verify_regular_file_under_out(abs_path, out)
+    if not os.path.isdir(dest_root):
+        raise OptPOutStableError("source dir is not a directory")
+    if not os.access(dest_root, os.W_OK):
+        raise OptPOutStableError("source dir is not writable")
+    dest = Path(dest_root) / SHADOW_DIRNAME / Path(*suffix.split("/"))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest_parent_real = os.path.realpath(str(dest.parent))
+    if not is_under_any(dest_parent_real, roots):
+        raise OptPOutStableError("shadow dest escapes writable tree")
+    if SHADOW_DIRNAME not in dest_parent_real.split(os.sep):
+        raise OptPOutStableError("shadow dest not under shadow dirname")
+    atomic_copy(Path(abs_path), dest)
+    dest_real = os.path.realpath(str(dest))
+    if not is_under_any(dest_real, roots):
+        raise OptPOutStableError("shadow dest escapes writable tree")
+    if dest.read_bytes() != Path(abs_path).read_bytes():
+        raise OptPOutStableError("shadow copy is not byte-identical")
+    return dest_real
+
+
+def maybe_out_file(value: str, out: str) -> str | None:
+    if not value.startswith("/") or "\x00" in value:
+        return None
+    o = posix(os.path.normpath(out)).rstrip("/")
+    raw = posix(value)
+    if raw == o or raw.startswith(o + "/"):
+        suffix = out_relative_suffix(value, out)
+        if suffix is None:
+            raise OptPOutStableError("optP path traversal")
+        return suffix
+    return None
+
+
+def rewrite_optp_argv(
+    argv: list[str],
+    out: str,
+    source_dirs: list[str],
+    roots: list[str],
+    created: list[str],
+) -> list[str]:
+    """Rewrite -optP $out files. Same relative string. Copy per source dir."""
+
+    def rewrite_value(value: str) -> str:
+        suffix = maybe_out_file(value, out)
+        if suffix is None:
+            return value
+        rel = hashed_rel(suffix)
+        for dest_root in source_dirs:
+            created.append(materialize_one(value, out, dest_root, roots))
+        if rel.startswith("..") or os.path.isabs(rel):
+            raise OptPOutStableError("shadow relative path is not relative")
+        return rel
+
+    new: list[str] = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == OPT_P and i + 1 < len(argv):
+            new.append(OPT_P)
+            new.append(rewrite_value(argv[i + 1]))
+            i += 2
+            continue
+        if arg.startswith(OPT_P) and len(arg) > len(OPT_P):
+            rest = arg[len(OPT_P) :]
+            new.append(OPT_P + rewrite_value(rest))
+            i += 1
+            continue
+        new.append(arg)
+        i += 1
+    if any(a == "-I." or a.startswith("-iquote") for a in new if a not in argv):
+        raise OptPOutStableError("refusing to add include search path")
+    for a in new:
+        if a == "-I." or a == "-iquote" or a.startswith("-iquote."):
+            if a not in argv:
+                raise OptPOutStableError("refusing to add include search path")
+    return new
+
+
+def iter_optp_values(argv: list[str]) -> list[str]:
+    values: list[str] = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == OPT_P and i + 1 < len(argv):
+            values.append(argv[i + 1])
+            i += 2
+            continue
+        if arg.startswith(OPT_P) and len(arg) > len(OPT_P):
+            values.append(arg[len(OPT_P) :])
+        i += 1
+    return values
+
+
+def collect_out_optp_files(argv: list[str], out: str) -> list[str]:
+    """Verify $out -optP files before source identification."""
+    files: list[str] = []
+    for value in iter_optp_values(argv):
+        suffix = maybe_out_file(value, out)
+        if suffix is None:
+            continue
+        verify_regular_file_under_out(value, out)
+        files.append(value)
+    return files
+
+
+def print_setting_cli_token(key: str) -> str:
+    """Mode.hs printSetting: '-' + '-print-' + lowercased key with spaces as '-'."""
+    kprime = "-print-" + "".join("-" if c == " " else c.lower() for c in key)
+    return "-" + kprime
+
+
+def is_other_print_token(arg: str) -> bool:
+    if arg in QUERY_PASSTHROUGH_TOKENS:
+        return False
+    return arg.startswith("--print-") or arg.startswith("-print-")
+
+
+def is_configure_optp_only_probe(expanded: list[str], out: str) -> bool:
+    """True for Cabal configure-class argv: only -optP tokens, $out macros.
+
+    FACT (340000Z wrap-probe): hp2ps/unlit configure passes
+    ``-optP-include -optP$OUT/.../cabal_macros.h`` with modes=none
+    leftover=0 and no source tokens. Mixed --info+optP and -c+source still
+    fail-closed via identify_source_dirs or mode checks elsewhere.
+    """
+    if not collect_out_optp_files(expanded, out):
+        return False
+    i = 0
+    n = len(expanded)
+    while i < n:
+        arg = expanded[i]
+        if arg == OPT_P:
+            if i + 1 >= n:
+                return False
+            i += 2
+            continue
+        if arg.startswith(OPT_P) and len(arg) > len(OPT_P):
+            i += 1
+            continue
+        return False
+    return True
+
+
+def is_cabal_make_optp_probe(expanded: list[str], out: str) -> bool:
+    """True for captured Cabal --make -no-hs-main argv with $out -optP macros.
+
+    FACT (440000Z OptPArgvCapture): hp2ps modes=--make leftover=18 rsp=1
+    n=40 err=no-primary-source; unlit modes=--make leftover=1 rsp=1 n=40.
+    Not optP-only (configure probe false). identify_source_dirs fails because
+    partition_args treats -flags as inputs but identify skips dash tokens
+    (had_named=False when configure-time argv has no bare source files).
+    """
+    if "--make" not in expanded:
+        return False
+    if "-no-hs-main" not in expanded:
+        return False
+    if not collect_out_optp_files(expanded, out):
+        return False
+    for forbidden in ("-c", "-E", "-M", "-S", "-C", "--interactive", "--info"):
+        if forbidden in expanded:
+            return False
+    if any(tok in QUERY_PASSTHROUGH_TOKENS for tok in expanded):
+        return False
+    return True
+
+
+def is_cabal_library_make_optp_probe(expanded: list[str], out: str) -> bool:
+    """True for captured Cabal library --make argv with $out -optP macros.
+
+    FACT (500000Z OptPArgvCapture): base modes=--make leftover=241 rsp=1
+    n=40 err=missing-source; -fbuilding-cabal-package -XNoImplicitPrelude,
+    module leftovers, no -no-hs-main. Exe class (-no-hs-main) stays on
+    is_cabal_make_optp_probe (no-primary-source). identify_source_dirs fails
+    when resolve_via_finder cannot locate module targets for shadow selection;
+    cwd-only shadow suffices for -optP-include macro lookup.
+    """
+    if "--make" not in expanded:
+        return False
+    if "-fbuilding-cabal-package" not in expanded:
+        return False
+    if "-XNoImplicitPrelude" not in expanded:
+        return False
+    if "-no-hs-main" in expanded:
+        return False
+    if not collect_out_optp_files(expanded, out):
+        return False
+    for forbidden in ("-c", "-E", "-M", "-S", "-C", "--interactive", "--info"):
+        if forbidden in expanded:
+            return False
+    if any(tok in QUERY_PASSTHROUGH_TOKENS for tok in expanded):
+        return False
+    return True
+
+
+def is_cabal_library_abi_hash_install_optp_probe(expanded: list[str], out: str) -> bool:
+    """True for captured Cabal library install --abi-hash argv with $out -optP.
+
+    FACT (600000Z OptPArgvCapture): base install modes=--abi-hash leftover=236
+    rsp=0 n=40 err=missing-source; -fbuilding-cabal-package -O -outputdir;
+    nix-build.log tail shows -XNoImplicitPrelude <mod>; no --make, no -no-hs-main.
+    DoAbiHash with module leftovers is not pure-query passthrough; cwd-only
+    shadow suffices for -optP-include macro lookup. Distinct from library
+    --make probe (510000Z) and pure --abi-hash leftover=0 passthrough.
+    """
+    if "--abi-hash" not in expanded:
+        return False
+    if "--make" in expanded:
+        return False
+    if "-fbuilding-cabal-package" not in expanded:
+        return False
+    if "-XNoImplicitPrelude" not in expanded:
+        return False
+    if "-no-hs-main" in expanded:
+        return False
+    if not collect_out_optp_files(expanded, out):
+        return False
+    for forbidden in ("-c", "-E", "-M", "-S", "-C", "--interactive", "--info"):
+        if forbidden in expanded:
+            return False
+    other_query = [
+        tok for tok in expanded if tok in QUERY_PASSTHROUGH_TOKENS and tok != "--abi-hash"
+    ]
+    if other_query:
+        return False
+    return True
+
+
+def is_pure_query_passthrough(expanded: list[str]) -> bool:
+    """True iff argv is only allowlisted pre-compile queries plus flags.
+
+    FACT (2c2ebfa8 Main.hs): ShowNumVersion and PrintWithDynFlags LibDir
+    exit before main'. DoAbiHash enters main' but with empty leftovers
+    hashes hiVersion only; it does not preprocess, compile, or emit
+    .hi/.o, and does not open -optP files (proved). Leftover sources
+    still block skip. --info, -E, -M, other --print-*, mixed modes:
+    not skip.
+    """
+    seen_query = False
+    i = 0
+    n = len(expanded)
+    while i < n:
+        arg = expanded[i]
+        if arg == "--":
+            rest = expanded[i + 1 :]
+            for tok in rest:
+                if tok in QUERY_PASSTHROUGH_TOKENS:
+                    seen_query = True
+                    continue
+                if tok in OTHER_MODE_TOKENS or is_other_print_token(tok):
+                    return False
+                if tok == "-" or not tok.startswith("-"):
+                    return False
+            break
+        if arg == "-" or not arg.startswith("-"):
+            return False
+        if arg in QUERY_PASSTHROUGH_TOKENS:
+            seen_query = True
+            i += 1
+            continue
+        if arg in OTHER_MODE_TOKENS or is_other_print_token(arg):
+            return False
+        if arg == "-x" or (arg.startswith("-x") and len(arg) > 2):
+            return False
+        body = arg[1:]
+        matched = match_flag(body)
+        if matched is None:
+            i += 1
+            continue
+        _name, rest, kind = matched
+        rest_no_eq = drop_eq(rest)
+        if kind == KIND_NOARG:
+            i += 1
+            continue
+        if kind in (KIND_PREFIX, KIND_ANY, KIND_OPTPREFIX) or (
+            kind == KIND_HAS and rest_no_eq != ""
+        ):
+            i += 1
+            continue
+        if kind in (KIND_HAS, KIND_SEP):
+            if i + 1 >= n:
+                raise OptPOutStableError("flag missing argument")
+            i += 2
+            continue
+        i += 1
+    return seen_query
+
+
+def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
+    expanded = expand_response(argv)
+    if is_pure_query_passthrough(expanded):
+        return TransformResult(
+            argv=list(argv),
+            created=[],
+            source_dirs=[],
+            cwd_lookup=False,
+            passthrough=True,
+        )
+    created: list[str] = []
+    source_dirs: list[str] = []
+    cwd_lookup = False
+    out_files = collect_out_optp_files(expanded, out)
+    if out_files:
+        roots = writable_roots(cwd, out)
+        if is_configure_optp_only_probe(expanded, out):
+            cwd_real = os.path.realpath(cwd)
+            source_dirs = [cwd_real]
+            cwd_lookup = True
+        elif is_cabal_make_optp_probe(expanded, out):
+            cwd_real = os.path.realpath(cwd)
+            source_dirs = [cwd_real]
+            cwd_lookup = True
+        elif is_cabal_library_make_optp_probe(expanded, out):
+            cwd_real = os.path.realpath(cwd)
+            source_dirs = [cwd_real]
+            cwd_lookup = True
+        elif is_cabal_library_abi_hash_install_optp_probe(expanded, out):
+            cwd_real = os.path.realpath(cwd)
+            source_dirs = [cwd_real]
+            cwd_lookup = True
+        else:
+            source_dirs, cwd_lookup = identify_source_dirs(expanded, cwd, out)
+        rewritten = rewrite_optp_argv(
+            expanded, out, source_dirs, roots, created
+        )
+    else:
+        rewritten = expanded
+    added = [a for a in rewritten if a not in expanded]
+    if any(a == "-I." or a.startswith("-iquote") for a in added):
+        raise OptPOutStableError("refusing to add include search path")
+    return TransformResult(
+        argv=rewritten,
+        created=created,
+        source_dirs=source_dirs,
+        cwd_lookup=cwd_lookup,
+        passthrough=False,
+    )
+
+
+def transform_user_argv(
+    argv: list[str],
+    out: str,
+    cwd: str,
+    created: list[str] | None = None,
+) -> list[str]:
+    result = transform(argv, out, cwd)
+    if created is not None:
+        created.extend(result.created)
+    return result.argv
+
+
+def proposed_wrapper_script(
+    real_ghc: str, helper: str, out: str, python: str
+) -> str:
+    """Wrap after MAY: absolute python helper, objdet, no fwrite."""
+    for part in (real_ghc, helper, out, python):
+        if FWRITE in part:
+            raise OptPOutStableError("fwrite leaked into wrapper identity")
+        if "\x00" in part or "\n" in part:
+            raise OptPOutStableError("unsafe character in wrapper path")
+    if not python.startswith("/") or not helper.startswith("/") or not real_ghc.startswith("/"):
+        raise OptPOutStableError("wrapper paths must be absolute")
+    if not out.startswith("/"):
+        raise OptPOutStableError("wrapper out must be absolute")
+    return (
+        "#!/bin/sh\n"
+        "# SPDX-License-Identifier: Apache-2.0\n"
+        f'exec "{python}" "{helper}" --real-ghc "{real_ghc}" --out "{out}" -- "$@"\n'
+    )
+
+
+def argv_had_response_file(argv: list[str]) -> bool:
+    return any(a.startswith("@") and not a.startswith("@@") for a in argv)
+
+
+def unique_rsp_path(cwd: str) -> Path:
+    shadow = Path(cwd) / SHADOW_DIRNAME
+    shadow.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(
+        prefix="ghc.",
+        suffix=".rsp",
+        dir=str(shadow),
+    )
+    os.close(fd)
+    return Path(name)
+
+
+def ghc_argv_after_transform(
+    user_argv: list[str],
+    out: str,
+    cwd: str,
+    *,
+    had_response_file: bool,
+    created: list[str] | None = None,
+) -> list[str]:
+    result = transform(user_argv, out, cwd)
+    if created is not None:
+        created.extend(result.created)
+    if result.passthrough:
+        return [OBJDET, *user_argv]
+    if had_response_file:
+        rsp = unique_rsp_path(cwd)
+        rsp.write_text(escape_args(result.argv), encoding="utf-8")
+        if created is not None:
+            created.append(str(rsp))
+        rel = posix(os.path.relpath(str(rsp), cwd))
+        return [OBJDET, "@" + rel]
+    return [OBJDET, *result.argv]
+
+
+def parse_helper_argv(argv: list[str]) -> tuple[str, str, list[str]]:
+    real_ghc: str | None = None
+    out: str | None = None
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--":
+            user = argv[i + 1 :]
+            break
+        if arg == "--real-ghc" and i + 1 < len(argv):
+            real_ghc = argv[i + 1]
+            i += 2
+            continue
+        if arg == "--out" and i + 1 < len(argv):
+            out = argv[i + 1]
+            i += 2
+            continue
+        raise OptPOutStableError("unknown helper flag")
+    else:
+        user = []
+    if not real_ghc or not out:
+        raise OptPOutStableError("missing --real-ghc or --out")
+    if not real_ghc.startswith("/") or not out.startswith("/"):
+        raise OptPOutStableError("real-ghc and out must be absolute")
+    return real_ghc, out, user
+
+
+def is_unique_rsp_path(path: str) -> bool:
+    """True for this helper's mkstemp ghc.*.rsp under the shadow dir."""
+    base = os.path.basename(path)
+    return (
+        base.startswith("ghc.")
+        and base.endswith(".rsp")
+        and SHADOW_DIRNAME in path.replace("\\", "/").split("/")
+    )
+
+
+def cleanup_created(created: list[str], cwd: str, out: str) -> None:
+    """Unlink only this invocation's unique response files.
+
+    Shared immutable shadow headers under SHADOW_DIRNAME must remain so
+    concurrent wrap-ghc siblings can still -include them. Full-tree
+    cleanup_shadow is not safe during concurrent Cabal configures.
+    """
+    roots = writable_roots(cwd, out)
+    for path in created:
+        if not is_unique_rsp_path(path):
+            continue
+        try:
+            real = os.path.realpath(path)
+        except OSError:
+            continue
+        if not is_under_any(real, roots):
+            continue
+        if SHADOW_DIRNAME not in real.split(os.sep):
+            continue
+        try:
+            os.unlink(real)
+        except OSError:
+            pass
+        parent = os.path.dirname(real)
+        while parent and SHADOW_DIRNAME in parent.split(os.sep):
+            try:
+                os.rmdir(parent)
+            except OSError:
+                break
+            parent = os.path.dirname(parent)
+
+
+def cleanup_shadow(cwd: str) -> None:
+    """Remove the entire shadow tree under cwd.
+
+    Unsafe while concurrent wrap-ghc invocations share cwd. Kept for
+    explicit non-concurrent / post-build cleanup only; main() must not
+    call this after each GHC.
+    """
+    d = Path(cwd) / SHADOW_DIRNAME
+    if not d.is_dir():
+        return
+    cwd_real = os.path.realpath(cwd)
+    dest_real = os.path.realpath(str(d))
+    if dest_real == cwd_real or not dest_real.startswith(cwd_real + os.sep):
+        raise OptPOutStableError("refuse to cleanup outside cwd")
+    for root, dirs, files in os.walk(str(d), topdown=False):
+        for name in files:
+            Path(root, name).unlink()
+        for name in dirs:
+            Path(root, name).rmdir()
+    d.rmdir()
+
+
+def looks_secret(s: str) -> bool:
+    low = s.lower()
+    return any(p in low for p in SECRET_SUBSTR)
+
+
+def is_option_name_token(tok: str) -> bool:
+    if tok in OTHER_MODE_TOKENS or tok in QUERY_PASSTHROUGH_TOKENS:
+        return True
+    if not tok.startswith("-") or tok == "-":
+        return False
+    if "=" in tok or "/" in tok or "\\" in tok or "\x00" in tok:
+        return False
+    body = tok.lstrip("-")
+    if body == "?":
+        return True
+    if not body or not body[0].isalpha():
+        return False
+    for c in body:
+        if not (c.isalnum() or c in "_-"):
+            return False
+    return True
+
+
+def looks_path_value(s: str) -> bool:
+    if s.startswith("/") or s.startswith("./") or s.startswith("../"):
+        return True
+    return "/" in s or "\\" in s
+
+
+def is_macros_value(s: str) -> bool:
+    p = posix(s.rstrip("/"))
+    if p.endswith("/cabal_macros.h") or p == "cabal_macros.h":
+        return True
+    return False
+
+
+def placeholder_for_value(flag_name: str, value: str) -> str:
+    if looks_secret(value):
+        return "<redacted>"
+    if flag_name == "optP":
+        if is_macros_value(value):
+            return "<macros>"
+        if looks_path_value(value):
+            return "<path>"
+        if is_option_name_token(value):
+            return value
+        return "<cpp>"
+    if flag_name in ID_FLAG_NAMES:
+        return "<id>"
+    if flag_name in PATH_FLAG_NAMES or looks_path_value(value):
+        return "<path>"
+    return "<str>"
+
+
+def leftover_placeholder(tok: str) -> str:
+    if looks_secret(tok):
+        return "<redacted>"
+    if tok == "-":
+        return "-"
+    if looks_path_value(tok) or is_source_filename(tok) or is_haskell_src_filename(tok):
+        return "<src>"
+    if looks_like_module_name(tok):
+        return "<mod>"
+    return "<file>"
+
+
+def mode_token_set() -> frozenset[str]:
+    s = set(QUERY_PASSTHROUGH_TOKENS)
+    s.update(OTHER_MODE_TOKENS)
+    for k in PRINT_SETTING_KEYS:
+        s.add(print_setting_cli_token(k))
+    return frozenset(s)
+
+
+def redact_expanded_argv(expanded: list[str]) -> tuple[list[str], list[str], int]:
+    """Return (redacted tokens, mode tokens in order, leftover count)."""
+    modes: list[str] = []
+    out_toks: list[str] = []
+    leftover = 0
+    known_modes = mode_token_set()
+    i = 0
+    n = len(expanded)
+    while i < n:
+        arg = expanded[i]
+        if arg == "--":
+            out_toks.append("--")
+            i += 1
+            while i < n:
+                out_toks.append(leftover_placeholder(expanded[i]))
+                leftover += 1
+                i += 1
+            break
+        if arg.startswith("@") and not arg.startswith("@@"):
+            out_toks.append("@<rsp>")
+            i += 1
+            continue
+        if arg == "-" or not arg.startswith("-"):
+            out_toks.append(leftover_placeholder(arg))
+            leftover += 1
+            i += 1
+            continue
+        if arg in known_modes or (
+            arg.startswith("--print-") and is_option_name_token(arg)
+        ):
+            if looks_secret(arg):
+                out_toks.append("<redacted>")
+            else:
+                out_toks.append(arg)
+                if arg not in modes:
+                    modes.append(arg)
+            i += 1
+            continue
+        if arg == "-x" or (arg.startswith("-x") and len(arg) > 2 and not arg.startswith("-x=")):
+            if arg == "-x":
+                out_toks.append("-x")
+                if i + 1 < n:
+                    out_toks.append("<str>")
+                    i += 2
+                    continue
+                i += 1
+                continue
+            out_toks.append("-x<str>")
+            i += 1
+            continue
+        body = arg[1:]
+        matched = match_flag(body)
+        if matched is None:
+            if looks_secret(arg):
+                out_toks.append("<redacted>")
+            elif is_option_name_token(arg):
+                out_toks.append(arg)
+            else:
+                out_toks.append("<flag>")
+            i += 1
+            continue
+        name, rest, kind = matched
+        rest_no_eq = drop_eq(rest)
+        if kind == KIND_NOARG:
+            emit = "-" + body if rest == "" else "<flag>"
+            if looks_secret(arg):
+                out_toks.append("<redacted>")
+            elif is_option_name_token(arg):
+                out_toks.append(arg)
+            else:
+                out_toks.append(emit)
+            i += 1
+            continue
+        if kind in (KIND_PREFIX, KIND_ANY, KIND_OPTPREFIX) or (
+            kind == KIND_HAS and rest_no_eq != ""
+        ):
+            ph = placeholder_for_value(name, rest_no_eq)
+            if kind == KIND_HAS:
+                out_toks.append("-" + name + ph)
+            elif kind == KIND_ANY:
+                out_toks.append("-" + name + "<str>")
+            else:
+                out_toks.append("-" + name + ph)
+            i += 1
+            continue
+        if kind in (KIND_HAS, KIND_SEP):
+            out_toks.append("-" + name)
+            if i + 1 >= n:
+                out_toks.append("<missing>")
+                i += 1
+                continue
+            out_toks.append(placeholder_for_value(name, expanded[i + 1]))
+            i += 2
+            continue
+        out_toks.append("<flag>")
+        i += 1
+    return out_toks, modes, leftover
+
+
+def error_code(exc: BaseException) -> str:
+    msg = str(exc)
+    if msg in ERROR_CODES:
+        return ERROR_CODES[msg]
+    return "other"
+
+
+def capture_on_error_enabled() -> bool:
+    return os.environ.get("GHC_JVM_OPTP_CAPTURE") == "1"
+
+
+def capture_v2_enabled() -> bool:
+    return capture_on_error_enabled() and os.environ.get("GHC_JVM_OPTP_CAPTURE_V2") == "1"
+
+
+def sanitize_exc_message(exc: BaseException) -> str:
+    msg = str(exc).replace("\n", " ").strip()
+    if looks_secret(msg):
+        return "<redacted>"
+    if len(msg) > 160:
+        return msg[:160] + "…"
+    return msg
+
+
+def rsp_capture_line(user: list[str]) -> str | None:
+    for arg in user:
+        if not arg.startswith("@") or arg.startswith("@@"):
+            continue
+        path = arg[1:]
+        try:
+            expanded = expand_response([arg])
+        except OptPOutStableError:
+            return RSP_CAPTURE_PREFIX + " err=expand-failed"
+        tokens, _, leftover = redact_expanded_argv(expanded)
+        body = " ".join(tokens)
+        return (
+            RSP_CAPTURE_PREFIX
+            + " leftover="
+            + str(leftover)
+            + " n="
+            + str(len(tokens))
+            + " : "
+            + body
+        )
+    return None
+
+
+def exc_capture_line(exc: BaseException) -> str:
+    return EXC_CAPTURE_PREFIX + " err=" + error_code(exc) + " msg=" + sanitize_exc_message(exc)
+
+
+def argv_shape_line(
+    user: list[str],
+    exc: BaseException | None = None,
+    *,
+    prefix: str = SHAPE_PREFIX,
+    max_tokens: int = MAX_SHAPE_TOKENS,
+    max_bytes: int = MAX_SHAPE_BYTES,
+) -> str:
+    """Deterministic redacted argv shape. Never contains raw values."""
+    rsp = 1 if argv_had_response_file(user) else 0
+    try:
+        expanded = expand_response(user)
+    except OptPOutStableError:
+        expanded = []
+        for a in user:
+            if a.startswith("@") and not a.startswith("@@"):
+                expanded.append("@<rsp>")
+            elif looks_secret(a):
+                expanded.append("<redacted>")
+            elif is_option_name_token(a) and a in mode_token_set():
+                expanded.append(a)
+            elif a.startswith("-") and is_option_name_token(a):
+                expanded.append(a)
+            else:
+                expanded.append("<file>")
+    tokens, modes, leftover = redact_expanded_argv(expanded)
+    if len(tokens) > max_tokens:
+        tokens = tokens[:max_tokens] + ["<truncated>"]
+    mode_s = ",".join(modes) if modes else "none"
+    err = error_code(exc) if exc is not None else "ok"
+    head = (
+        prefix
+        + " modes="
+        + mode_s
+        + " leftover="
+        + str(leftover)
+        + " rsp="
+        + str(rsp)
+        + " n="
+        + str(min(len(tokens), max_tokens))
+        + " err="
+        + err
+        + " :"
+    )
+    body = " ".join(tokens)
+    line = head + ((" " + body) if body else "")
+    if len(line.encode("ascii", "replace")) > max_bytes:
+        raw = line.encode("ascii", "replace")[: max_bytes - 12] + b" <truncated>"
+        line = raw.decode("ascii", "replace")
+    return line
+
+
+def main(argv: list[str] | None = None) -> int:
+    import subprocess
+
+    created: list[str] = []
+    cwd = os.getcwd()
+    out = ""
+    user: list[str] = []
+    parsed = False
+    try:
+        real_ghc, out, user = parse_helper_argv(
+            list(sys.argv[1:] if argv is None else argv)
+        )
+        parsed = True
+        had = argv_had_response_file(user)
+        ghc_args = ghc_argv_after_transform(
+            user, out, cwd, had_response_file=had, created=created
+        )
+        allow_orig_rsp = is_pure_query_passthrough(expand_response(user))
+        if not allow_orig_rsp and any(
+            a.startswith("@")
+            and not a.startswith("@" + SHADOW_DIRNAME)
+            for a in ghc_args
+        ):
+            raise OptPOutStableError("original response file would be forwarded")
+        proc = subprocess.run([real_ghc, *ghc_args], cwd=cwd)
+        rc = proc.returncode
+    except OptPOutStableError as exc:
+        print("OptPOutStableError", file=sys.stderr)
+        if capture_on_error_enabled() and parsed:
+            try:
+                print(
+                    argv_shape_line(user, exc, prefix=CAPTURE_PREFIX),
+                    file=sys.stderr,
+                )
+                if capture_v2_enabled():
+                    print(exc_capture_line(exc), file=sys.stderr)
+                    print(
+                        argv_shape_line(
+                            user,
+                            exc,
+                            prefix=CAPTURE_V2_PREFIX,
+                            max_tokens=MAX_V2_SHAPE_TOKENS,
+                            max_bytes=MAX_V2_SHAPE_BYTES,
+                        ),
+                        file=sys.stderr,
+                    )
+                    rsp_line = rsp_capture_line(user)
+                    if rsp_line is not None:
+                        print(rsp_line, file=sys.stderr)
+            except Exception:
+                print(CAPTURE_PREFIX + " err=capture-failed", file=sys.stderr)
+        if ARGV_SHAPE_ON_ERROR and parsed:
+            try:
+                print(argv_shape_line(user, exc), file=sys.stderr)
+            except Exception:
+                print(SHAPE_PREFIX + " err=shape-failed", file=sys.stderr)
+        rc = 2
+    finally:
+        try:
+            cleanup_created(created, cwd, out or cwd)
+        except OptPOutStableError:
+            pass
+        # Do not cleanup_shadow here: shared .p-det-optp-out-stable holds
+        # sibling in-flight unique @rsp files and immutable headers.
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
