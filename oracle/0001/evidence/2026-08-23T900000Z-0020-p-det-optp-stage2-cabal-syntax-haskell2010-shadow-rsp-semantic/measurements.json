@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "proposal_parent_commit": "1cc74e48999c18c573ece878125b47ef028dfe2d",
+  "investigation_evidence": "890000Z",
+  "parent_helper_sha256": "47d1474043b33617e7b4ea03dd82594799db632d7950790fcad89b7a5c2b0aa5",
+  "proposed_helper_sha256": "838c29027150b32a3fa200769fc26041b20de4533990eef3b8c9332db2216b86",
+  "live_helper_sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14",
+  "890000Z_incomplete_out": "kv818iqszddsifhygi7xc1zpbdbd225a-ghc-jvm-native-oracle-9.14",
+  "890000Z_host_log_sha256": "9bf3ccec8f8d8cc1590d7f4afa5c3d97778d83815297340115af4064f05e54eb",
+  "offline_next_failure": "PermissionError on cwd/.p-det-optp-out-stable mkdir",
+  "offline_repro_topology": "kv818 sibling stage2/src readonly cwd + stage2/build writable shadow_root",
+  "wired": false
+}

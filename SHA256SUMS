@@ -1793,6 +1793,19 @@ d4d15554ddad529a7296147e07edd947f65a56d4b73f8f692b69edc39c03f109  oracle/0001/ev
 ab943b889116071865e56a28f8f4eaff86b53bba4114479699ea8b07c6680a2f  oracle/0001/evidence/2026-08-23T880000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-security-review/README.md
 e3d3839a005ffa8d1c8499620d5538de725cc2808c9e5e0a21c9f28c63d93116  oracle/0001/evidence/2026-08-23T880000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-security-review/SHA256SUMS
 2351fbd9cc2226f00794c05079c7a1f76e0a27888b090104e280112100da03d3  oracle/0001/evidence/2026-08-23T880000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-security-review/report.json
+199691fcc266874df9100984f85b48439486c563c2f9d8429224b4aa94299e5e  oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/AUTHORIZED
+1df46c6eeab7e7c6007d7e957e0ec04c392e155c8d0b2366797ac7d7855c4974  oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/README.md
+49b0d4d9275a3e263db0580075d1a81c97a0cdb08e82a56bb9f5a11b1ded41b0  oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/SHA256SUMS
+995db01c290ae388f6f6153ef8cb28cb3cc1b6018a3b9e0f151f6efe1e07984a  oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/captured/kv818iqszddsifhygi7xc1zpbdbd225a/stage2/logs/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
+9bf3ccec8f8d8cc1590d7f4afa5c3d97778d83815297340115af4064f05e54eb  oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/captured/kv818iqszddsifhygi7xc1zpbdbd225a/stage2/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
+64f5ddeb0df16473d73f01c686380381319f1d9e13f81a761036a35f33222fab  oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/diagnosis.md
+90c927628d703bc00d9f56f326bd09ad4b986c40555adae2db3d77ff2bca4f06  oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/measurements.json
+9fe4e2321a5d8572705f3f5ed1638dc1e8f4cd8d3011239c6dee2d079089394d  oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/nix-build.log
+de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14  oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/prev_optp_out_stable.py
+8228ef91af948c0692c763b81eac7abfbf7d789042d2cf33255cb570c04e964f  oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/supervise.stdout
+96da580dfc04438250d967cfd086276e330587eaed74a43f527fa37f9fbb41a3  oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/supervise_nix_build.py
+47d1474043b33617e7b4ea03dd82594799db632d7950790fcad89b7a5c2b0aa5  oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/wired_optp_out_stable.py
+7d35534bb5deb35c581ec348e3eba98be11c726017656ecbe6f6c0bd167c9d0f  oracle/0001/evidence/2026-08-23T890000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-relative-wire/wrapper.log
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
@@ -1912,6 +1925,7 @@ ab42e1dd6c71a9b341310b9ea6492be66e7a1acd49ceca029a3a41e361dba4dc  tests/provenan
 381f46eeedf7f4d91767649abc6e0abf969136b21865d0d899ee696a2f827b4a  tests/provenance/test_optp_stage2_cabal_syntax_haskell2010_semantic.py
 5a588ba853edad0800313635109bd709efdc44ae916465bb0eeeab2511964e2e  tests/provenance/test_optp_stage2_cabal_syntax_haskell2010_semantic_wire.py
 97da8b6098966295be7af916ccddc951f1508d67d24533de9868775e0116fb93  tests/provenance/test_optp_stage2_cabal_syntax_haskell2010_shadow_relative_semantic.py
+735a63f90c62992b06e8d72564b9aa4dc2db607de581ba942990702503aff76b  tests/provenance/test_optp_stage2_cabal_syntax_haskell2010_shadow_relative_wire.py
 46ff3e93552a9697c3aa8c9fc62a695ab3b6afc79b489a312cdb961fcdf9804b  tests/provenance/test_optp_stage2_cabal_syntax_make_investigation.py
 361f42f79f53ac0fc3c6cd26861cbbed5b30632cdec4c1cbc8a9582d82d25f2c  tests/provenance/test_optp_stage2_cabal_syntax_make_semantic.py
 708c326141022afa8929b800f165100d58ce717d1c52bf4ed24207ad9cf57587  tests/provenance/test_optp_stage2_cabal_syntax_make_wire.py

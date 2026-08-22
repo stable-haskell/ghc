@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "statement": "After 47d14740 approved_shadow_relative_optp succeeds and materialize_one copies cabal_macros.h into shadow_root/.p-det-optp-out-stable/, ghc_argv_after_transform must place the per-invocation rewritten ghc.*.rsp under writable source_dirs[0] (shadow_root) rather than read-only process cwd, and emit a store-hash-independent cwd-relative @ token via the same five-gate confinement rule.",
+  "falsifier": "Supervised semantic wire: host Cabal-syntax compiles modules without OptPOutStableError; rewritten -optP and @ rsp resolve under approved shadow subtree; ghc.*.rsp present under shadow_root during configure.",
+  "offline_next_failure": "PermissionError on cwd/.p-det-optp-out-stable mkdir in unique_rsp_path(cwd)",
+  "890000Z_shadow_header": true,
+  "890000Z_shadow_rsp": false,
+  "890000Z_host_log_sha256": "9bf3ccec8f8d8cc1590d7f4afa5c3d97778d83815297340115af4064f05e54eb",
+  "860000Z_rsp": 1,
+  "860000Z_shadow_topo_h": "8be8800b85359909",
+  "capture_exc_prior": "shadow relative path escapes cwd"
+}

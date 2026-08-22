@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-rsp-security-review",
+  "goal_id": "0020",
+  "role": "adversarial-security-reviewer",
+  "base_commit": "1cc74e48999c18c573ece878125b47ef028dfe2d",
+  "final_commit": "1cc74e48999c18c573ece878125b47ef028dfe2d",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "security_sensitive": true,
+    "may_wire_scope": "semantic helper only: copy oracle/0001/evidence/2026-08-23T900000Z-0020-p-det-optp-stage2-cabal-syntax-haskell2010-shadow-rsp-semantic/proposed_optp_out_stable.py (SHA-256 838c29027150b32a3fa200769fc26041b20de4533990eef3b8c9332db2216b86) over nix/optp_out_stable.py. One supervised NEW-drv .#native-ghc --offline (no capture env). Falsifier: host Cabal-syntax compiles modules; no OptPOutStableError; -optP and @ rsp under approved shadow subtree.",
+    "must_not": [
+      "wire before operator authorizes this 910000Z MAY semantic slice",
+      "enable capture env on semantic wire",
+      "revert writable_rsp_root to cwd-only unique_rsp_path",
+      "permit @ rsp outside approved shadow subtree or writable roots",
+      "--rebuild kv818iqs / q1ggqd1 / 346c8c7 / other incomplete outs",
+      "start E6 / E7",
+      "complete Goal 0020 / write oracle/expected/0001",
+      "push"
+    ],
+    "first_realization_permitted_after_wire": true,
+    "realization_command": "nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline",
+    "supervision_required": "760000Z class limits; inspect host Cabal-syntax for [1 of 140] and ghc.*.rsp under shadow_root",
+    "capture_wire_may_proceed": false,
+    "diagnostic_rsp_trace_required": false,
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false
+  },
+  "summary": "VERDICT: MAY wire H2010 shadow-rsp semantic (900000Z) only. Offline kv818 repro proves 47d14740 transform succeeds then unique_rsp_path(cwd) PermissionError on read-only cwd; 890000Z shadow header without rsp is consistent. Revision 20 routes rsp via writable_rsp_root + approved_shadow_relative @ token. No medium+ blockers. MUST NOT wire here.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "CHECK1 890000Z: shadow header at build/.p-det-optp-out-stable/…/cabal_macros.h; no ghc.*.rsp; host log 9bf3ccec… scrubbed.",
+      "evidence": ["890000Z/measurements.json", "890000Z/diagnosis.md"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2 OFFLINE: kv818 sibling topology transform OK; base870 ghc_argv_after_transform raises PermissionError on cwd/.p-det-optp-out-stable mkdir.",
+      "evidence": ["900000Z/proposal.md", "test_base870_permission_error_on_readonly_cwd_rsp"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK3 TRACE: post-materialization failure is rsp placement not rewrite_optp_argv when shadow-relative already applied.",
+      "evidence": ["unique_rsp_path", "writable_rsp_root"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK4 CONFINEMENT: @ rsp uses same approved_shadow_relative_optp five-gate rule as -optP; rsp under source_dirs shadow subtree only.",
+      "evidence": ["ghc_argv_after_transform", "test_exact_140_module_rsp_under_shadow_root"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK5 CLEANUP: cleanup_created unlinks unique ghc.*.rsp only; shared headers preserved.",
+      "evidence": ["test_cleanup_on_error_preserves_header"]
+    },
+    {
+      "kind": "unknown",
+      "text": "CHECK6 LIVE EXCEPTION CLASS: host log cannot distinguish PermissionError from transform OptPOutStableError without capture; offline repro is primary proof.",
+      "evidence": ["890000Z host log scrubbing"]
+    }
+  ],
+  "findings": {
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 0
+  }
+}
