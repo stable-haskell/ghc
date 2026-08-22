@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1411,
+  "file_count": 1422,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 4887,
-      "sha256": "cca12b77db7f1a9a871e33b6b9c7b6c310eb3c3746e98f505fb77b33e335fdd3"
+      "bytes": 4931,
+      "sha256": "eb48e4609f454f0d8293b10409667e685bc7a9b54d935afbc2aa5de80913976a"
     },
     {
       "path": "README.md",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12733,
-      "sha256": "10c766acd18594586f46ee0b6bf30e9d5773b0d599c9925b867947029831dfb2"
+      "bytes": 12973,
+      "sha256": "a51bed83136e5105cea105e8e2786e532847c069ab41da2aa83e0372262cc42d"
     },
     {
       "path": "goals/INDEX.md",
@@ -6525,6 +6525,56 @@
       "sha256": "aa0f9b6822c50d03746bd0a0cb800246ac29550a90b3a4f65a6646d882d2bfc9"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/README.md",
+      "bytes": 807,
+      "sha256": "056d26a970321a4af49bda05d282eb98677e76b63d36e2eb041f19c98b099dd8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/SHA256SUMS",
+      "bytes": 854,
+      "sha256": "30f75b086466b40088685ce699a63b089b21ecbcdd76598e1335981675926fc4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/captured/CmdLine.processArgs-full-excerpt.hs",
+      "bytes": 3150,
+      "sha256": "6f08d7fa4081853c2834c7a908cf6c650bf4950af784a972afd7d8eeb69ad3c7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/captured/GHC.Driver.CmdLine.processArgs.hs",
+      "bytes": 3557,
+      "sha256": "1f9557dda14c35c733007a8cd146d5e0afe48b3d144f06dd861f2224c0aca91e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/captured/missing-rsp-processArgs.txt",
+      "bytes": 173,
+      "sha256": "86a9954367323ada44ad68172927e8db4cfa63e6b44e2cc47be5baee99e9558a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/captured/processArgs-panic-excerpt.txt",
+      "bytes": 1101,
+      "sha256": "efd3d6e56450f47a699730b891d414eff82022192c81b69fc16c7018880163c8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/diagnosis.md",
+      "bytes": 2724,
+      "sha256": "598c6285eae1d3b130925455f7c37a542249d2cbd140f6e6efd447f14b9e3b30"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposal.md",
+      "bytes": 1644,
+      "sha256": "fcf08548c2fb23e4a02a4e742fc7a3b0c8546031f908882a63bdac274127ef23"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/proposed_optp_out_stable.py",
+      "bytes": 48403,
+      "sha256": "a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle/reproducer_concurrent_cleanup.py",
+      "bytes": 3348,
+      "sha256": "d742e563894deb98390b8051b192d7120e766b8da0f8c1aafe2f214723a664d8"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -7033,6 +7083,11 @@
       "path": "tests/provenance/test_optp_out_stable.py",
       "bytes": 73461,
       "sha256": "33a6672170d054fe87f88078617c58ca7adab32e4e09f44b27c9055d283f8ff2"
+    },
+    {
+      "path": "tests/provenance/test_optp_shadow_lifecycle.py",
+      "bytes": 9389,
+      "sha256": "cabdd3588d70f8de0060af72650eb5a1772968c173eda063bc105f01ddc0b328"
     },
     {
       "path": "tests/provenance/test_patch_cabal_projects.py",

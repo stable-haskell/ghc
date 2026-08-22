@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""P-DET-OPTP-SHADOW-LIFECYCLE: concurrent cleanup vs in-flight @rsp.
+
+Live helper still has the defective cleanup_shadow-in-finally behavior.
+Proposed helper (evidence 2026-08-22T290000Z) removes that race. Do not
+wire until isolated MAY.
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+LIVE = ROOT / "nix/optp_out_stable.py"
+EV = ROOT / (
+    "oracle/0001/evidence/2026-08-22T290000Z-0020-p-det-optp-shadow-lifecycle"
+)
+PROPOSED = EV / "proposed_optp_out_stable.py"
+REPRO = EV / "reproducer_concurrent_cleanup.py"
+CMDLINE = EV / "captured" / "CmdLine.processArgs-full-excerpt.hs"
+MISSING = EV / "captured" / "missing-rsp-processArgs.txt"
+ORACLE_GHC = Path(
+    "/nix/store/llniv2pmphq6f86wqhg8iw8z48wl791x-ghc-jvm-native-oracle-9.14/bin/ghc"
+)
+LIVE_SHA = "6740cc618f201df561c3562610b689f92e1545599d556384c6b85481a0f5e57a"
+SHADOW = ".p-det-optp-out-stable"
+OBJDET = "-fobject-determinism"
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _load(path: Path):
+    spec = importlib.util.spec_from_file_location("optp_mod", path)
+    if spec is None or spec.loader is None:
+        raise AssertionError(path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _cabal_like_tree(root: Path):
+    out = root / "out"
+    cwd = root / "cwd"
+    out.mkdir()
+    cwd.mkdir()
+    macros = out / "stage2" / "autogen" / "cabal_macros.h"
+    macros.parent.mkdir(parents=True)
+    macros.write_bytes(b"#define X 1\n")
+    (cwd / "Dummy.hs").write_text("module Dummy where\n", encoding="utf-8")
+    return out, cwd, macros
+
+
+class ShadowLifecycleSourceTests(unittest.TestCase):
+    def test_evidence_and_live_sha(self) -> None:
+        self.assertEqual(_sha256(LIVE), LIVE_SHA)
+        self.assertTrue(PROPOSED.is_file())
+        self.assertTrue(CMDLINE.is_file())
+        self.assertTrue(MISSING.is_file())
+        self.assertNotEqual(_sha256(PROPOSED), LIVE_SHA)
+        text = MISSING.read_text(encoding="utf-8")
+        self.assertIn("processArgs: no arg yet", text)
+        self.assertIn("EXIT:1", text)
+
+    def test_cmdline_addErr_without_setArg_on_rsp(self) -> None:
+        src = CMDLINE.read_text(encoding="utf-8")
+        self.assertIn('panic "processArgs: no arg yet"', src)
+        self.assertIn("parseResponseFile", src)
+        self.assertIn('addErr "Could not open response file"', src)
+        # @rsp branch must not setArg before handleRespFile.
+        at_idx = src.index("('@' : resp_file)")
+        setarg_before_handle = src.rfind("setArg", 0, at_idx)
+        # The @ branch itself should call handleRespFile without setArg.
+        branch = src[at_idx : at_idx + 200]
+        self.assertIn("handleRespFile", branch)
+        self.assertNotIn("setArg", branch)
+
+    def test_live_main_still_calls_cleanup_shadow(self) -> None:
+        src = LIVE.read_text(encoding="utf-8")
+        self.assertIn("cleanup_shadow(os.getcwd())", src)
+        proposed = PROPOSED.read_text(encoding="utf-8")
+        self.assertNotIn("cleanup_shadow(os.getcwd())", proposed)
+        self.assertIn("is_unique_rsp_path", proposed)
+
+
+class LiveRaceCharacterizationTests(unittest.TestCase):
+    def test_live_cleanup_shadow_unlinks_sibling_inflight_rsp(self) -> None:
+        m = _load(LIVE)
+        with tempfile.TemporaryDirectory() as td:
+            out, cwd, macros = _cabal_like_tree(Path(td))
+            orig = cwd / "in.rsp"
+            orig.write_text(
+                m.escape_args(
+                    [
+                        "-optP-include",
+                        "-optP" + str(macros),
+                        "-c",
+                        "Dummy.hs",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            created: list[str] = []
+            ghc_argv = m.ghc_argv_after_transform(
+                ["@" + str(orig)],
+                str(out),
+                str(cwd),
+                had_response_file=True,
+                created=created,
+            )
+            rsp = cwd / ghc_argv[1][1:]
+            self.assertTrue(rsp.is_file())
+            m.cleanup_shadow(str(cwd))
+            self.assertFalse(rsp.exists())
+
+    def test_reproducer_script_proves_panic(self) -> None:
+        if not ORACLE_GHC.is_file():
+            self.skipTest("oracle GHC absent")
+        proc = subprocess.run(
+            [sys.executable, str(REPRO)],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("processArgs: no arg yet", proc.stdout)
+
+
+class ProposedLifecycleTests(unittest.TestCase):
+    def test_proposed_cleanup_created_keeps_headers_removes_rsp(self) -> None:
+        m = _load(PROPOSED)
+        with tempfile.TemporaryDirectory() as td:
+            out, cwd, macros = _cabal_like_tree(Path(td))
+            orig = cwd / "in.rsp"
+            orig.write_text(
+                m.escape_args(
+                    [
+                        "-optP-include",
+                        "-optP" + str(macros),
+                        "-c",
+                        "Dummy.hs",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            created: list[str] = []
+            ghc_argv = m.ghc_argv_after_transform(
+                ["@" + str(orig)],
+                str(out),
+                str(cwd),
+                had_response_file=True,
+                created=created,
+            )
+            rsp = cwd / ghc_argv[1][1:]
+            self.assertTrue(rsp.is_file())
+            headers = [
+                p
+                for p in created
+                if SHADOW in p and p.endswith("cabal_macros.h")
+            ]
+            self.assertTrue(headers)
+            for h in headers:
+                self.assertTrue(Path(h).is_file())
+            m.cleanup_created(created, str(cwd), str(out))
+            self.assertFalse(rsp.exists())
+            for h in headers:
+                self.assertTrue(Path(h).is_file(), h)
+
+    def test_proposed_sibling_cleanup_created_preserves_other_rsp(self) -> None:
+        m = _load(PROPOSED)
+        with tempfile.TemporaryDirectory() as td:
+            out, cwd, macros = _cabal_like_tree(Path(td))
+            (cwd / "Other.hs").write_text("module Other where\n", encoding="utf-8")
+
+            def one(name: str) -> tuple[list[str], Path]:
+                orig = cwd / f"{name}.rsp"
+                orig.write_text(
+                    m.escape_args(
+                        [
+                            "-optP-include",
+                            "-optP" + str(macros),
+                            "-c",
+                            f"{name}.hs" if name != "Dummy" else "Dummy.hs",
+                        ]
+                    ),
+                    encoding="utf-8",
+                )
+                created: list[str] = []
+                ghc_argv = m.ghc_argv_after_transform(
+                    ["@" + str(orig)],
+                    str(out),
+                    str(cwd),
+                    had_response_file=True,
+                    created=created,
+                )
+                return created, cwd / ghc_argv[1][1:]
+
+            created_a, rsp_a = one("Dummy")
+            created_b, rsp_b = one("Other")
+            self.assertTrue(rsp_a.is_file())
+            self.assertTrue(rsp_b.is_file())
+            m.cleanup_created(created_b, str(cwd), str(out))
+            self.assertTrue(rsp_a.is_file(), "sibling A rsp must survive B cleanup")
+            self.assertFalse(rsp_b.exists())
+            # Live cleanup_shadow would have killed rsp_a:
+            live = _load(LIVE)
+            live.cleanup_shadow(str(cwd))
+            self.assertFalse(rsp_a.exists())
+
+    def test_proposed_main_leaves_shared_headers(self) -> None:
+        m = _load(PROPOSED)
+        with tempfile.TemporaryDirectory() as td:
+            out, cwd, macros = _cabal_like_tree(Path(td))
+            fake = cwd / "fake-ghc"
+            fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake.chmod(0o755)
+            orig = cwd / "in.rsp"
+            orig.write_text(
+                m.escape_args(
+                    [
+                        "-optP-include",
+                        "-optP" + str(macros),
+                        "-c",
+                        "Dummy.hs",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            old = os.getcwd()
+            os.chdir(str(cwd))
+            try:
+                rc = m.main(
+                    [
+                        "--real-ghc",
+                        str(fake),
+                        "--out",
+                        str(out),
+                        "--",
+                        "@" + str(orig),
+                    ]
+                )
+            finally:
+                os.chdir(old)
+            self.assertEqual(rc, 0)
+            shadow = cwd / SHADOW
+            self.assertTrue(shadow.is_dir())
+            self.assertTrue(list(shadow.rglob("cabal_macros.h")))
+            self.assertEqual(list(shadow.rglob("ghc.*.rsp")), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

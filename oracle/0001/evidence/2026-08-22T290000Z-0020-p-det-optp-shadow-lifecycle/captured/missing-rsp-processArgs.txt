@@ -1,0 +1,7 @@
+ghc: panic! (the 'impossible' happened)
+  GHC version 9.14:
+	processArgs: no arg yet
+
+Please report this as a GHC bug:  https://github.com/stable-haskell/ghc/issues
+
+EXIT:1
