@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-base-semantic-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "4f289b0",
+  "final_commit": "4f289b0",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "may_wire_scope": "copy oracle/0001/evidence/2026-08-22T510000Z-0020-p-det-optp-stage2-base-semantic/proposed_optp_out_stable.py (SHA-256 8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84) over nix/optp_out_stable.py only. Do not edit nix/native-ghc.nix, flake.nix, wrap scripts, or is_cabal_make_optp_probe body.",
+    "must_not": [
+      "edit is_cabal_make_optp_probe or drop -no-hs-main from exe MAKE probe",
+      "unconditional --make passthrough or QUERY broaden",
+      "leave capture enablement or GHC_JVM_OPTP_CAPTURE=1 for AC6",
+      "set ARGV_SHAPE_ON_ERROR True",
+      "--rebuild fn83yaj / 0c76rq9 / vbnyvfq6 / hr4ymp0 / m75zq7di",
+      "start E6 / E7",
+      "complete Goal 0020 / fill AC6 / write oracle/expected/0001",
+      "push"
+    ],
+    "first_realization_permitted_after_wire": true,
+    "semantic_wire_command": "cp oracle/0001/evidence/2026-08-22T510000Z-0020-p-det-optp-stage2-base-semantic/proposed_optp_out_stable.py nix/optp_out_stable.py",
+    "first_realization_build_command": "nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline",
+    "capture_env_off": true,
+    "enablement_must_remain_removed": true,
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false
+  },
+  "summary": "VERDICT: MAY wire base library semantic fix — copy proposed_optp_out_stable.py (8c4fb4f1) over nix/optp_out_stable.py only. Unified diff vs live (40d54cf3) is 66 lines: new is_cabal_library_make_optp_probe() plus transform elif cwd-only branch. Predicate requires --make, -fbuilding-cabal-package, -XNoImplicitPrelude, verified $out -optP, explicitly excludes -no-hs-main (exe class stays on is_cabal_make_optp_probe). Root-cause trace matches 500000Z capture err=missing-source via resolve_via_finder failure on module leftovers. tests/provenance/test_optp_stage2_base_semantic.py 15/15; combined with make+configure regression 41/41 OK. After wire: one supervised NEW-drv nix build .#native-ghc --offline (not --rebuild fn83yaj); capture env off. Falsifier: base-4.22.0.0 still fails OptPOutStableError at same site.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation: read-only review at 4f289b0; writes limited to 520000Z review dir; no nix/flake edit or nix-build.",
+      "evidence": ["task.json"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK1: 500000Z capture pinned — base OptPArgvCapture modes=--make leftover=241 rsp=1 err=missing-source; hp2ps/unlit completed under MAKE wire. SHA-256 603f926c in tests.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/captured/base-optp-argv-capture.txt",
+        "tests/provenance/test_optp_stage2_base_semantic.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2: Bounded diff — live 40d54cf3 vs proposed 8c4fb4f1 is 66 unified diff lines. is_cabal_make_optp_probe unchanged. New library probe adds -XNoImplicitPrelude and rejects -no-hs-main.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T510000Z-0020-p-det-optp-stage2-base-semantic/proposed_optp_out_stable.py",
+        "diff -u prev proposed"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK3: missing-source chain documented — identify_source_dirs → partition_args module leftovers → resolve_via_finder zero hits. Distinct from exe no-primary-source (had_named=False, -no-hs-main class).",
+      "evidence": ["510000Z/root-cause-trace.md"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK4: Live fail-first — base capture argv raises missing-source; live lacks is_cabal_library_make_optp_probe. Proposed positive cwd-only shadow; negatives for -no-hs-main overlap, missing -XNoImplicitPrelude, missing -fbuilding-cabal-package, -c mixed mode, query token.",
+      "evidence": ["tests/provenance/test_optp_stage2_base_semantic.py"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK5: Regression — test_optp_stage2_make_semantic 13/13 and test_optp_stage2_configure 13/13 unchanged; proposed preserves exe MAKE probe behavior.",
+      "evidence": ["unittest run 2026-08-22"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK6: Capture enablement removed (native-ghc 33b3e1f4); ARGV_SHAPE_ON_ERROR False; no cleanup_shadow in finally on proposed.",
+      "evidence": ["nix/native-ghc.nix", "proposed_optp_out_stable.py"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK7 INFERENCE (not MAY-blocking): -XNoImplicitPrelude is base-specific in capture redaction; other library packages using --make without that extension stay fail-closed — acceptable bounded residual until further capture.",
+      "evidence": ["500000Z capture line", "negative tests"]
+    }
+  ],
+  "commands_run": [
+    {
+      "cmd": "diff -u nix/optp_out_stable.py oracle/0001/evidence/2026-08-22T510000Z-0020-p-det-optp-stage2-base-semantic/proposed_optp_out_stable.py",
+      "exit_code": 1,
+      "note": "66-line bounded diff as expected"
+    },
+    {
+      "cmd": "python3 -m unittest tests.provenance.test_optp_stage2_base_semantic tests.provenance.test_optp_stage2_make_semantic tests.provenance.test_optp_stage2_configure -v",
+      "exit_code": 0,
+      "note": "41/41 OK"
+    }
+  ]
+}

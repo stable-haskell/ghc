@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-base-semantic-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "4f289b0",
+  "final_commit": "4f289b0",
+  "branch": "agent/cursor/0020-p-det-optp-stage2-base-semantic-review",
+  "worktree": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0020-p-det-optp-stage2-base-semantic-review",
+  "objective": "Fresh isolated read-only MAY vs MUST NOT review of P-DET-OPTP-STAGE2-BASE semantic proposal (510000Z): is_cabal_library_make_optp_probe from 500000Z missing-source capture on live helper 40d54cf3. Must not broaden is_cabal_make_optp_probe.",
+  "required_reading": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "oracle/0001/evidence/2026-08-22T510000Z-0020-p-det-optp-stage2-base-semantic/",
+    "oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/captured/",
+    "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/",
+    "oracle/0001/evidence/2026-08-22T460000Z-0020-p-det-optp-stage2-make-semantic-review/report.json",
+    "tests/provenance/test_optp_stage2_base_semantic.py",
+    "nix/optp_out_stable.py"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-22T520000Z-0020-p-det-optp-stage2-base-semantic-review/"
+  ],
+  "deny_paths": [
+    "nix/",
+    "flake.nix",
+    "goals/",
+    "oracle/expected/",
+    "state/goal-state.json"
+  ],
+  "non_goals": [
+    "Do not wire proposed helper or run nix build.",
+    "Do not edit is_cabal_make_optp_probe or generalize exe MAKE probe.",
+    "Do not --rebuild fn83yaj/0c76rq9/vbnyvfq6.",
+    "Do not start E6/E7, complete Goal 0020, fill AC6, or edit oracle/expected/0001.",
+    "Do not push or spawn children."
+  ],
+  "acceptance_criteria": [
+    "report.json with verdict.may_wire, may_wire_scope, must_not[], first_realization_build_command",
+    "observations labeled fact|inference|result",
+    "children_active false"
+  ],
+  "expected_commits": 0,
+  "network_policy": "disabled",
+  "report_path": "oracle/0001/evidence/2026-08-22T520000Z-0020-p-det-optp-stage2-base-semantic-review/report.json"
+}
