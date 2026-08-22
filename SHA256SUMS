@@ -1705,6 +1705,16 @@ f4913c0ca4253a853b47184ef32f6e76b71902fc510c54bafc7c14f574441538  oracle/0001/ev
 f494fefcd7b27a887ea462712ef85c6cf07bdd778ce736e6b5a6a0c3faf587ca  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/wired_native_ghc.nix
 d55edb4abd469eda1ebeb9ba43f3ef65b4f7d184abf7e7d2cea3e22295be6e17  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/wired_optp_out_stable.py
 557689a2b0044f62e2f2ba337da6a0c6c64ea29f3ca70d4d9047c68292212322  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/wrapper.log
+27b59cc7d3b16f2bd7f4e9638c0f735d7915cc9d22d6b0a60b78fc35c4d80d36  oracle/0001/evidence/2026-08-23T770000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-proposal/README.md
+a726c705c470c9ee96e62f6f283dd21572df9fe1a6491d6b2b6fa3bf92d6dc55  oracle/0001/evidence/2026-08-23T770000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-proposal/SHA256SUMS
+8f806ab660726615faa520c906d094ad9b3c80ea45ca1e646f867157b72ff327  oracle/0001/evidence/2026-08-23T770000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-proposal/capture-plan.md
+d42f7405e5ea25b39ea0d4e291b1a29ce336d756e0a9f6cdee411070727c4160  oracle/0001/evidence/2026-08-23T770000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-proposal/measurements.json
+fe3001a0f7202353a4c122b3cdfc2be44cd63c2df319d5d8987244d3ced52c38  oracle/0001/evidence/2026-08-23T770000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-proposal/proposal.md
+2d28d1934a1cefb4ba88ef082d3e200d0d20e32560d44440056c2f2b24096654  oracle/0001/evidence/2026-08-23T770000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-proposal/proposed_native_ghc_path_trace.fragment
+8436b95e8db9e61966c7d66a796474a3eeacedfd502dbbdc0166760ab1b436c7  oracle/0001/evidence/2026-08-23T770000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-proposal/proposed_optp_out_stable.py
+e313481cbe4cdb804842a40ebd791425490f1d217bfe71fa89e7ade993d0b5c6  oracle/0001/evidence/2026-08-23T780000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-review/README.md
+e2255d92e5263975e95d8e6fc46ba35caa8c9d69accf39e1d357f4797c6d6112  oracle/0001/evidence/2026-08-23T780000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-review/SHA256SUMS
+6c440f2ec23abe0ff276ef3ea724ff513d4b4076163a242bc15fea2b10e5a1a7  oracle/0001/evidence/2026-08-23T780000Z-0020-p-det-optp-stage2-cabal-syntax-path-trace-review/report.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
@@ -1822,6 +1832,7 @@ a3ad3dfa0415858d04eccefc6d894899997dfe3ee4f120f21eeae2375deaf3c0  tests/provenan
 46ff3e93552a9697c3aa8c9fc62a695ab3b6afc79b489a312cdb961fcdf9804b  tests/provenance/test_optp_stage2_cabal_syntax_make_investigation.py
 361f42f79f53ac0fc3c6cd26861cbbed5b30632cdec4c1cbc8a9582d82d25f2c  tests/provenance/test_optp_stage2_cabal_syntax_make_semantic.py
 708c326141022afa8929b800f165100d58ce717d1c52bf4ed24207ad9cf57587  tests/provenance/test_optp_stage2_cabal_syntax_make_wire.py
+9a187d443c07948bfad78b294029d5f08946432dfa6e3ad654cda492f7a2075a  tests/provenance/test_optp_stage2_cabal_syntax_path_trace_proposal.py
 9f3929dc2d5640d4ee277f28d76e553640fe6c21fe7d0ed1066db28114ac47de  tests/provenance/test_optp_stage2_capture_enablement.py
 7243105d673382ffb425208b20ed3d23a7215d1986baa80527e1091031fd55df  tests/provenance/test_optp_stage2_configure.py
 a300e5f30469cbb8e236ce8bdabf05e2bbed3728264916dfe3bbc32070e96dfb  tests/provenance/test_optp_stage2_diag.py
