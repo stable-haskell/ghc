@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""P-DET-OPTP-STAGE2-BASE-INSTALL-ABI-HASH semantic tests (fail-first on live).
+"""P-DET-OPTP-STAGE2-BASE-INSTALL-ABI-HASH semantic tests (630000Z MAY wired).
 
 Captured shape (600000Z): base install modes=--abi-hash leftover=236 rsp=0 n=40
 err=missing-source; -fbuilding-cabal-package -XNoImplicitPrelude, no --make,
-no -no-hs-main. Live (8c4fb4f1) lacks install probe; proposed (610000Z) cwd-only
-shadow. Not wired.
+no -no-hs-main. Live (de900dd4) cwd-only install --abi-hash shadow; prev
+(8c4fb4f1) fail-first.
 """
 from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import os
 import tempfile
 import unittest
@@ -22,7 +23,12 @@ EV = ROOT / (
     "oracle/0001/evidence/"
     "2026-08-22T610000Z-0020-p-det-optp-stage2-base-install-abi-hash-semantic"
 )
+WIRE = ROOT / (
+    "oracle/0001/evidence/"
+    "2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire"
+)
 PROPOSED = EV / "proposed_optp_out_stable.py"
+PREV = WIRE / "prev_optp_out_stable.py"
 CAPTURE_WIRE = ROOT / (
     "oracle/0001/evidence/"
     "2026-08-22T600000Z-0020-p-det-optp-stage2-base-install-capture-wire"
@@ -32,8 +38,12 @@ CONFIGURE_CAPTURE = ROOT / (
     "2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire"
 )
 LIVE_SHA = (
+    "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14"
+)
+PREV_SHA = (
     "8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84"
 )
+PROPOSED_SHA = LIVE_SHA
 CAPTURE_LINE_SHA = (
     "3d4176551b9ff6055e18cf5fece3dce2423ce578acf742f8ebd7577ff0a598b8"
 )
@@ -130,13 +140,12 @@ def _optp_path_token(argv: list[str]) -> str:
 
 class BaseInstallAbiHashPinTests(unittest.TestCase):
     def test_hashes(self) -> None:
+        self.assertTrue(PREV.is_file())
         self.assertEqual(_sha256(LIVE), LIVE_SHA)
-        self.assertNotEqual(_sha256(LIVE), _sha256(PROPOSED))
+        self.assertEqual(_sha256(PREV), PREV_SHA)
+        self.assertEqual(_sha256(PROPOSED), PROPOSED_SHA)
+        self.assertEqual(_sha256(LIVE), _sha256(PROPOSED))
         self.assertIn(
-            "is_cabal_library_abi_hash_install_optp_probe",
-            PROPOSED.read_text(encoding="utf-8"),
-        )
-        self.assertNotIn(
             "is_cabal_library_abi_hash_install_optp_probe",
             LIVE.read_text(encoding="utf-8"),
         )
@@ -159,25 +168,25 @@ class BaseInstallAbiHashPinTests(unittest.TestCase):
 
 
 class BaseInstallAbiHashFailFirstTests(unittest.TestCase):
-    def test_live_install_capture_argv_missing_source(self) -> None:
-        live = _load(LIVE)
+    def test_prev_install_capture_argv_missing_source(self) -> None:
+        prev = _load(PREV)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
             argv = _base_install_capture_argv(macros, out, cwd)
-            expanded = live.expand_response(argv)
-            self.assertFalse(live.is_cabal_library_make_optp_probe(expanded, str(out)))
+            expanded = prev.expand_response(argv)
+            self.assertFalse(prev.is_cabal_library_make_optp_probe(expanded, str(out)))
             self.assertFalse(
-                hasattr(live, "is_cabal_library_abi_hash_install_optp_probe")
+                hasattr(prev, "is_cabal_library_abi_hash_install_optp_probe")
             )
-            self.assertFalse(live.is_pure_query_passthrough(expanded))
-            with self.assertRaises(live.OptPOutStableError) as ctx:
-                live.transform(argv, str(out), str(cwd))
-            self.assertEqual(live.error_code(ctx.exception), "missing-source")
+            self.assertFalse(prev.is_pure_query_passthrough(expanded))
+            with self.assertRaises(prev.OptPOutStableError) as ctx:
+                prev.transform(argv, str(out), str(cwd))
+            self.assertEqual(prev.error_code(ctx.exception), "missing-source")
         finally:
             td.cleanup()
 
 
-class BaseInstallAbiHashProposedTests(unittest.TestCase):
+class BaseInstallAbiHashLiveTests(unittest.TestCase):
     def _assert_shadow_rewrite(
         self, m, argv: list[str], out: Path, cwd: Path, suffix: str
     ) -> None:
@@ -192,31 +201,31 @@ class BaseInstallAbiHashProposedTests(unittest.TestCase):
         self.assertTrue(shadow_copy.is_file())
         self.assertNotIn("-I.", result.argv)
 
-    def test_proposed_install_capture_transform(self) -> None:
-        prop = _load(PROPOSED)
+    def test_live_install_capture_transform(self) -> None:
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
             argv = _base_install_capture_argv(macros, out, cwd)
-            expanded = prop.expand_response(argv)
+            expanded = live.expand_response(argv)
             self.assertTrue(
-                prop.is_cabal_library_abi_hash_install_optp_probe(expanded, str(out))
+                live.is_cabal_library_abi_hash_install_optp_probe(expanded, str(out))
             )
-            self.assertFalse(prop.is_cabal_library_make_optp_probe(expanded, str(out)))
-            self._assert_shadow_rewrite(prop, argv, out, cwd, BASE_SUFFIX)
+            self.assertFalse(live.is_cabal_library_make_optp_probe(expanded, str(out)))
+            self._assert_shadow_rewrite(live, argv, out, cwd, BASE_SUFFIX)
         finally:
             td.cleanup()
 
-    def test_proposed_pure_abi_hash_passthrough_unchanged(self) -> None:
-        prop = _load(PROPOSED)
+    def test_live_pure_abi_hash_passthrough_unchanged(self) -> None:
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
             argv = ["-optP-include", "-optP" + str(macros), "--abi-hash"]
-            expanded = prop.expand_response(argv)
-            self.assertTrue(prop.is_pure_query_passthrough(expanded))
+            expanded = live.expand_response(argv)
+            self.assertTrue(live.is_pure_query_passthrough(expanded))
             self.assertFalse(
-                prop.is_cabal_library_abi_hash_install_optp_probe(expanded, str(out))
+                live.is_cabal_library_abi_hash_install_optp_probe(expanded, str(out))
             )
-            result = prop.transform(argv, str(out), str(cwd))
+            result = live.transform(argv, str(out), str(cwd))
             self.assertTrue(result.passthrough)
             self.assertEqual(result.argv, argv)
             self.assertFalse((cwd / SHADOW).exists())
@@ -226,40 +235,38 @@ class BaseInstallAbiHashProposedTests(unittest.TestCase):
 
 class BaseInstallAbiHashNegativeTests(unittest.TestCase):
     def test_probe_false_with_make_overlap(self) -> None:
-        prop = _load(PROPOSED)
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
             argv = _base_install_capture_argv(macros, out, cwd)
             argv[1] = "--make"
             argv.insert(2, "--abi-hash")
-            expanded = prop.expand_response(argv)
+            expanded = live.expand_response(argv)
             self.assertFalse(
-                prop.is_cabal_library_abi_hash_install_optp_probe(expanded, str(out))
+                live.is_cabal_library_abi_hash_install_optp_probe(expanded, str(out))
             )
-            self.assertFalse(
-                prop.is_cabal_library_make_optp_probe(expanded, str(out))
-            )
+            self.assertFalse(live.is_cabal_library_make_optp_probe(expanded, str(out)))
         finally:
             td.cleanup()
 
     def test_probe_false_with_no_hs_main(self) -> None:
-        prop = _load(PROPOSED)
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
             argv = _base_install_capture_argv(macros, out, cwd) + ["-no-hs-main"]
-            expanded = prop.expand_response(argv)
+            expanded = live.expand_response(argv)
             self.assertFalse(
-                prop.is_cabal_library_abi_hash_install_optp_probe(expanded, str(out))
+                live.is_cabal_library_abi_hash_install_optp_probe(expanded, str(out))
             )
-            self.assertFalse(prop.is_cabal_make_optp_probe(expanded, str(out)))
-            with self.assertRaises(prop.OptPOutStableError) as ctx:
-                prop.transform(argv, str(out), str(cwd))
-            self.assertEqual(prop.error_code(ctx.exception), "missing-source")
+            self.assertFalse(live.is_cabal_make_optp_probe(expanded, str(out)))
+            with self.assertRaises(live.OptPOutStableError) as ctx:
+                live.transform(argv, str(out), str(cwd))
+            self.assertEqual(live.error_code(ctx.exception), "missing-source")
         finally:
             td.cleanup()
 
     def test_probe_false_without_x_no_implicit_prelude(self) -> None:
-        prop = _load(PROPOSED)
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
             argv = [
@@ -267,18 +274,18 @@ class BaseInstallAbiHashNegativeTests(unittest.TestCase):
                 for a in _base_install_capture_argv(macros, out, cwd)
                 if a != "-XNoImplicitPrelude"
             ]
-            expanded = prop.expand_response(argv)
+            expanded = live.expand_response(argv)
             self.assertFalse(
-                prop.is_cabal_library_abi_hash_install_optp_probe(expanded, str(out))
+                live.is_cabal_library_abi_hash_install_optp_probe(expanded, str(out))
             )
-            with self.assertRaises(prop.OptPOutStableError) as ctx:
-                prop.transform(argv, str(out), str(cwd))
-            self.assertEqual(prop.error_code(ctx.exception), "missing-source")
+            with self.assertRaises(live.OptPOutStableError) as ctx:
+                live.transform(argv, str(out), str(cwd))
+            self.assertEqual(live.error_code(ctx.exception), "missing-source")
         finally:
             td.cleanup()
 
     def test_probe_false_without_fbuilding(self) -> None:
-        prop = _load(PROPOSED)
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
             argv = [
@@ -286,17 +293,17 @@ class BaseInstallAbiHashNegativeTests(unittest.TestCase):
                 for a in _base_install_capture_argv(macros, out, cwd)
                 if a != "-fbuilding-cabal-package"
             ]
-            expanded = prop.expand_response(argv)
+            expanded = live.expand_response(argv)
             self.assertFalse(
-                prop.is_cabal_library_abi_hash_install_optp_probe(expanded, str(out))
+                live.is_cabal_library_abi_hash_install_optp_probe(expanded, str(out))
             )
-            with self.assertRaises(prop.OptPOutStableError):
-                prop.transform(argv, str(out), str(cwd))
+            with self.assertRaises(live.OptPOutStableError):
+                live.transform(argv, str(out), str(cwd))
         finally:
             td.cleanup()
 
     def test_mixed_c_mode_fail_closed(self) -> None:
-        prop = _load(PROPOSED)
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
             argv = [
@@ -308,17 +315,17 @@ class BaseInstallAbiHashNegativeTests(unittest.TestCase):
                 "-optP" + str(macros),
                 "Prelude",
             ]
-            expanded = prop.expand_response(argv)
+            expanded = live.expand_response(argv)
             self.assertFalse(
-                prop.is_cabal_library_abi_hash_install_optp_probe(expanded, str(out))
+                live.is_cabal_library_abi_hash_install_optp_probe(expanded, str(out))
             )
-            with self.assertRaises(prop.OptPOutStableError):
-                prop.transform(argv, str(out), str(cwd))
+            with self.assertRaises(live.OptPOutStableError):
+                live.transform(argv, str(out), str(cwd))
         finally:
             td.cleanup()
 
     def test_mixed_numeric_version_query_not_matched(self) -> None:
-        prop = _load(PROPOSED)
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
             argv = [
@@ -330,36 +337,49 @@ class BaseInstallAbiHashNegativeTests(unittest.TestCase):
                 "-optP" + str(macros),
                 "Prelude",
             ]
-            expanded = prop.expand_response(argv)
+            expanded = live.expand_response(argv)
             self.assertFalse(
-                prop.is_cabal_library_abi_hash_install_optp_probe(expanded, str(out))
+                live.is_cabal_library_abi_hash_install_optp_probe(expanded, str(out))
             )
         finally:
             td.cleanup()
 
 
 class BaseInstallAbiHashBoundaryTests(unittest.TestCase):
-    def test_library_make_probe_body_unchanged_on_proposed(self) -> None:
+    def test_library_make_probe_body_unchanged_on_live(self) -> None:
+        prev = PREV.read_text(encoding="utf-8")
         live = LIVE.read_text(encoding="utf-8")
-        prop = PROPOSED.read_text(encoding="utf-8")
-        idx = live.index("def is_cabal_library_make_optp_probe")
-        end = live.index("\n\n\ndef is_pure_query_passthrough", idx)
-        live_fn = live[idx:end]
-        prop_idx = prop.index("def is_cabal_library_make_optp_probe")
-        prop_end = prop.index(
-            "\n\n\ndef is_cabal_library_abi_hash_install_optp_probe", prop_idx
+        idx = prev.index("def is_cabal_library_make_optp_probe")
+        end = prev.index("\n\n\ndef is_pure_query_passthrough", idx)
+        prev_fn = prev[idx:end]
+        live_idx = live.index("def is_cabal_library_make_optp_probe")
+        live_end = live.index(
+            "\n\n\ndef is_cabal_library_abi_hash_install_optp_probe", live_idx
         )
-        self.assertEqual(live_fn, prop[prop_idx:prop_end])
+        self.assertEqual(prev_fn, live[live_idx:live_end])
 
-    def test_make_exe_probe_body_unchanged_on_proposed(self) -> None:
+    def test_make_exe_probe_body_unchanged_on_live(self) -> None:
+        prev = PREV.read_text(encoding="utf-8")
         live = LIVE.read_text(encoding="utf-8")
-        prop = PROPOSED.read_text(encoding="utf-8")
-        idx = live.index("def is_cabal_make_optp_probe")
-        end = live.index("\n\n\ndef is_cabal_library_make_optp_probe", idx)
-        live_fn = live[idx:end]
-        prop_idx = prop.index("def is_cabal_make_optp_probe")
-        prop_end = prop.index("\n\n\ndef is_cabal_library_make_optp_probe", prop_idx)
-        self.assertEqual(live_fn, prop[prop_idx:prop_end])
+        idx = prev.index("def is_cabal_make_optp_probe")
+        end = prev.index("\n\n\ndef is_cabal_library_make_optp_probe", idx)
+        prev_fn = prev[idx:end]
+        live_idx = live.index("def is_cabal_make_optp_probe")
+        live_end = live.index("\n\n\ndef is_cabal_library_make_optp_probe", live_idx)
+        self.assertEqual(prev_fn, live[live_idx:live_end])
+
+
+class BaseInstallAbiHashWireEvidenceTests(unittest.TestCase):
+    def test_wire_measurements_base_install_completed(self) -> None:
+        m = json.loads((WIRE / "measurements.json").read_text(encoding="utf-8"))
+        self.assertTrue(m["base_install_completed"])
+        self.assertFalse(m["base_optp_error"])
+        self.assertFalse(m["hypothesis_falsifier_met"])
+        self.assertEqual(m["wired_helper_sha256"], LIVE_SHA)
+        log = (WIRE / "nix-build.log").read_text(encoding="utf-8")
+        self.assertIn("Completed    base-4.22.0.0 (lib)", log)
+        self.assertNotIn("OptPOutStableError", log)
+        self.assertNotIn("OptPArgvCapture", log)
 
 
 if __name__ == "__main__":

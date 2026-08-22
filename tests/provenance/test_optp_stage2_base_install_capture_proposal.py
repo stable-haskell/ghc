@@ -35,8 +35,11 @@ PROPOSED_NIX = EV / "proposed_native_ghc.nix"
 FLAKE_FRAGMENT = EV / "proposed_flake_packages.fragment"
 FLAKE_GOLDEN = EV / "flake_after_enablement_removal.nix"
 BASE_LOG = WIRE / "captured/pgcg3a3n/stage2-cabal-logs/base-4.22.0.0.log"
-LIVE_HELPER_SHA = (
+PROPOSAL_PARENT_HELPER_SHA = (
     "8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84"
+)
+CURRENT_LIVE_HELPER_SHA = (
+    "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14"
 )
 LIVE_NIX_SHA = "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae"
 PROPOSED_NIX_SHA = (
@@ -93,7 +96,8 @@ class BaseInstallCapturePinTests(unittest.TestCase):
         cls.flake_golden_sha = _sha256(FLAKE_GOLDEN)
 
     def test_pins(self) -> None:
-        self.assertEqual(_sha256(LIVE_HELPER), LIVE_HELPER_SHA)
+        self.assertEqual(_sha256(LIVE_HELPER), CURRENT_LIVE_HELPER_SHA)
+        self.assertNotEqual(_sha256(LIVE_HELPER), PROPOSAL_PARENT_HELPER_SHA)
         self.assertEqual(_sha256(LIVE_NIX), LIVE_NIX_SHA)
         self.assertEqual(_sha256(PROPOSED_NIX), PROPOSED_NIX_SHA)
         self.assertEqual(_sha256(BASE_LOG), BASE_LOG_SHA)

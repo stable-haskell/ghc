@@ -4,7 +4,7 @@
 
 Captured shapes (440000Z): hp2ps modes=--make leftover=18 rsp=1 n=40;
 unlit modes=--make leftover=1 rsp=1 n=40. Pre-wire prev (9446361e) fail-first;
-live (8c4fb4f1) cwd-only shadow for --make -no-hs-main $out optP class.
+live (de900dd4) cwd-only shadow for --make -no-hs-main $out optP class.
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ CAPTURE = ROOT / (
     "oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire"
 )
 LIVE_SHA = (
-    "8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84"
+    "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14"
 )
 PREV_SHA = "9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99"
 PROPOSED_SHA = "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3"

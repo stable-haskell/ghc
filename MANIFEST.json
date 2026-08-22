@@ -491,8 +491,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 52862,
-      "sha256": "8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84"
+      "bytes": 54674,
+      "sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -8451,38 +8451,38 @@
     },
     {
       "path": "tests/provenance/test_optp_out_stable.py",
-      "bytes": 78328,
-      "sha256": "4d9834f290c73839335ac121d0db7ffceef09424bbb864810f4bfb8f92e8a022"
+      "bytes": 78895,
+      "sha256": "4d4eed15f07118e1ad6c55a156ddaf6187d9fb7c9e79f65637cbce5ba6139a09"
     },
     {
       "path": "tests/provenance/test_optp_shadow_lifecycle.py",
       "bytes": 9780,
-      "sha256": "8d5869bbb2efc2fc340f576540629331c8fc9c1d233cea4ced35163e2bfdeedc"
+      "sha256": "24f3e901f838232fa5b257520773f571ff71aec4487d230d1a885ffcd74ba86d"
     },
     {
       "path": "tests/provenance/test_optp_stage2_actual_capture.py",
       "bytes": 4985,
-      "sha256": "054e511e964d9e0b3b97b57ce455e576e828d38e0faa10f019bd551f59d52766"
+      "sha256": "047e5c5c21a098248be577783d0e92092056fb9cf4e999286fd1430985aba0ee"
     },
     {
       "path": "tests/provenance/test_optp_stage2_base_capture_proposal.py",
-      "bytes": 6151,
-      "sha256": "b257375b5bfb22e8f01d305c40c464ef4b3f6c04b7fef83b9d038d4c75ea99f2"
+      "bytes": 6349,
+      "sha256": "9c68d7d38f375d92dfeefe387284f7d89e68148d57cd4629f40f95e56de448a1"
     },
     {
       "path": "tests/provenance/test_optp_stage2_base_install_abi_hash_semantic.py",
-      "bytes": 13625,
-      "sha256": "ac5b301cb197f0da52d005d4ac4683b2b6cc8f8cc5cbaaf1281fff3fa7db049a"
+      "bytes": 14474,
+      "sha256": "84a2821a548c406108c117de68e8e7ab77bfe67d8766596411342d08fe92675b"
     },
     {
       "path": "tests/provenance/test_optp_stage2_base_install_capture_proposal.py",
-      "bytes": 8525,
-      "sha256": "a8518936c9a3534535ca1aaa1fe4987abe5f4f499494a798066f3f935ac36fdb"
+      "bytes": 8723,
+      "sha256": "be721ff2a03b45046871061b50cc0ba2c0718c47bd730c962b3e11288dbc4514"
     },
     {
       "path": "tests/provenance/test_optp_stage2_base_semantic.py",
-      "bytes": 15107,
-      "sha256": "59543f1113fbd7d72e20f107ead553139d66b259de06fc14715d84896975de2b"
+      "bytes": 15176,
+      "sha256": "b94ae9e28f9b8cf3df38fb49dd7e29c34286a23e4e7310f05a34ab85f162f0ce"
     },
     {
       "path": "tests/provenance/test_optp_stage2_capture_enablement.py",
@@ -8492,7 +8492,7 @@
     {
       "path": "tests/provenance/test_optp_stage2_configure.py",
       "bytes": 10494,
-      "sha256": "8a17d4767eccbde55fb81cda09b8d96ebeab3a5e0cbe60e1c7211417d0221b4c"
+      "sha256": "7243105d673382ffb425208b20ed3d23a7215d1986baa80527e1091031fd55df"
     },
     {
       "path": "tests/provenance/test_optp_stage2_diag.py",
@@ -8502,7 +8502,7 @@
     {
       "path": "tests/provenance/test_optp_stage2_make_semantic.py",
       "bytes": 14773,
-      "sha256": "4367c160854e871efa5dd121cf47311eb2b77e4f9fbc9eb3735ec92eb59b76ba"
+      "sha256": "a80fbe78b71f67778e8622ba29a5333164875c80df43de7d88160d647dc205e7"
     },
     {
       "path": "tests/provenance/test_patch_cabal_projects.py",

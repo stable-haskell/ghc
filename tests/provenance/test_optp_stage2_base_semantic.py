@@ -4,7 +4,7 @@
 
 Captured shape (500000Z): base modes=--make leftover=241 rsp=1 n=40
 err=missing-source; -fbuilding-cabal-package -XNoImplicitPrelude, no -no-hs-main.
-Live (8c4fb4f1) cwd-only library --make shadow; prev (40d54cf3) fail-first.
+Live (de900dd4) cwd-only library --make shadow; prev (40d54cf3) fail-first.
 """
 from __future__ import annotations
 
@@ -32,10 +32,12 @@ MAKE_EV = ROOT / (
     "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic"
 )
 LIVE_SHA = (
-    "8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84"
+    "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14"
 )
 PREV_SHA = "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3"
-PROPOSED_SHA = LIVE_SHA
+PROPOSED_SHA = (
+    "8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84"
+)
 MAKE_PROPOSED_SHA = PREV_SHA
 SHADOW = ".p-det-optp-out-stable"
 BASE_SUFFIX = (
@@ -196,7 +198,7 @@ class BaseSemanticPinTests(unittest.TestCase):
         self.assertEqual(_sha256(LIVE), LIVE_SHA)
         self.assertEqual(_sha256(PREV), PREV_SHA)
         self.assertEqual(_sha256(PROPOSED), PROPOSED_SHA)
-        self.assertEqual(_sha256(LIVE), _sha256(PROPOSED))
+        self.assertNotEqual(_sha256(LIVE), _sha256(PROPOSED))
         self.assertIn("is_cabal_make_optp_probe", LIVE.read_text(encoding="utf-8"))
         self.assertIn(
             "is_cabal_library_make_optp_probe", LIVE.read_text(encoding="utf-8")

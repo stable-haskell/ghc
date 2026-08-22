@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "wire_parent_commit": "122fa057497d2e75291c29ce6b1ba918ff8e8d85",
+  "may_review": "620000Z",
+  "wired_helper_sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14",
+  "prev_helper_sha256": "8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84",
+  "first_realization_drv": "idk3w4z8231qfx54jqmadzl5ql0a7hnj-ghc-jvm-native-oracle-9.14.drv",
+  "incomplete_out": "m9cw7y7sjn623jcw4flkmpq5ql0a7hnj-ghc-jvm-native-oracle-9.14",
+  "wall_s": 2494.0,
+  "peak_rss_bytes": 88293376,
+  "nix_exit": 1,
+  "hp2ps_completed": true,
+  "unlit_completed": true,
+  "base_install_completed": true,
+  "base_optp_error": false,
+  "failure_site": "host:Cabal-syntax-3.17.0.0 (Cabal-7125, exit 2)",
+  "capture_env_off": true,
+  "hypothesis_falsifier_met": false,
+  "distinct_from_m2rny7q1_install_missing_source": true
+}

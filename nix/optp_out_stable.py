@@ -2,6 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-OUT-STABLE proposed transform. Not wired into the live wrap.
 
+Revision 12: P-DET-OPTP-STAGE2-BASE-INSTALL-ABI-HASH. Bounded library install
+--abi-hash cwd-only shadow for captured base install argv class (--abi-hash
+-fbuilding-cabal-package -XNoImplicitPrelude, no --make, no -no-hs-main, $out
+-optP). Not wired. Pure --abi-hash leftover=0 passthrough unchanged.
+
 Revision 11: P-DET-OPTP-STAGE2-BASE. Bounded library --make cwd-only shadow for
 captured base argv class (--make -fbuilding-cabal-package -XNoImplicitPrelude,
 no -no-hs-main, $out -optP). Not wired. Not broadening exe
@@ -1155,6 +1160,39 @@ def is_cabal_library_make_optp_probe(expanded: list[str], out: str) -> bool:
     return True
 
 
+def is_cabal_library_abi_hash_install_optp_probe(expanded: list[str], out: str) -> bool:
+    """True for captured Cabal library install --abi-hash argv with $out -optP.
+
+    FACT (600000Z OptPArgvCapture): base install modes=--abi-hash leftover=236
+    rsp=0 n=40 err=missing-source; -fbuilding-cabal-package -O -outputdir;
+    nix-build.log tail shows -XNoImplicitPrelude <mod>; no --make, no -no-hs-main.
+    DoAbiHash with module leftovers is not pure-query passthrough; cwd-only
+    shadow suffices for -optP-include macro lookup. Distinct from library
+    --make probe (510000Z) and pure --abi-hash leftover=0 passthrough.
+    """
+    if "--abi-hash" not in expanded:
+        return False
+    if "--make" in expanded:
+        return False
+    if "-fbuilding-cabal-package" not in expanded:
+        return False
+    if "-XNoImplicitPrelude" not in expanded:
+        return False
+    if "-no-hs-main" in expanded:
+        return False
+    if not collect_out_optp_files(expanded, out):
+        return False
+    for forbidden in ("-c", "-E", "-M", "-S", "-C", "--interactive", "--info"):
+        if forbidden in expanded:
+            return False
+    other_query = [
+        tok for tok in expanded if tok in QUERY_PASSTHROUGH_TOKENS and tok != "--abi-hash"
+    ]
+    if other_query:
+        return False
+    return True
+
+
 def is_pure_query_passthrough(expanded: list[str]) -> bool:
     """True iff argv is only allowlisted pre-compile queries plus flags.
 
@@ -1240,6 +1278,10 @@ def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
             source_dirs = [cwd_real]
             cwd_lookup = True
         elif is_cabal_library_make_optp_probe(expanded, out):
+            cwd_real = os.path.realpath(cwd)
+            source_dirs = [cwd_real]
+            cwd_lookup = True
+        elif is_cabal_library_abi_hash_install_optp_probe(expanded, out):
             cwd_real = os.path.realpath(cwd)
             source_dirs = [cwd_real]
             cwd_lookup = True

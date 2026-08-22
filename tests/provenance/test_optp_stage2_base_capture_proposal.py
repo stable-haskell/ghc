@@ -34,8 +34,11 @@ FLAKE_FRAGMENT = ENABLE_EV / "proposed_flake_packages.fragment"
 HP2PS_LOG = WIRE / "captured/0c76rq9/stage2-cabal-logs/hp2ps-0.1-hp2ps.log"
 UNLIT_LOG = WIRE / "captured/0c76rq9/stage2-cabal-logs/unlit-0.1-unlit.log"
 BASE_LOG = WIRE / "captured/0c76rq9/stage2-cabal-logs/base-4.22.0.0.log"
-LIVE_HELPER_SHA = (
+PROPOSAL_PARENT_HELPER_SHA = (
     "8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84"
+)
+CURRENT_LIVE_HELPER_SHA = (
+    "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14"
 )
 LIVE_NIX_SHA = "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae"
 PROPOSED_NIX_SHA = (
@@ -69,7 +72,8 @@ def native_ghc_call_block(flake: str) -> str:
 
 class BaseCaptureProposalPinTests(unittest.TestCase):
     def test_pins(self) -> None:
-        self.assertEqual(_sha256(LIVE_HELPER), LIVE_HELPER_SHA)
+        self.assertEqual(_sha256(LIVE_HELPER), CURRENT_LIVE_HELPER_SHA)
+        self.assertNotEqual(_sha256(LIVE_HELPER), PROPOSAL_PARENT_HELPER_SHA)
         self.assertEqual(_sha256(LIVE_NIX), LIVE_NIX_SHA)
         self.assertEqual(_sha256(PROPOSED_NIX), PROPOSED_NIX_SHA)
         self.assertEqual(_sha256(HP2PS_LOG), HP2PS_LOG_SHA)
