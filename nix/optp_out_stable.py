@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-OUT-STABLE proposed transform. Not wired into the live wrap.
 
-Revision 8: P-DET-OPTP-STAGE2-DIAG diagnostic-only; still fail-closed; no query
-broaden; no -I.; lifecycle cleanup_shadow still not in finally.
+Revision 8: P-DET-OPTP-STAGE2-DIAG capture complete; still fail-closed; no query
+broaden; no -I.; lifecycle cleanup_shadow still not in finally. Shape returned
+False after wrap-probe err=no-primary-source.
 
 Revision 7 (0rmxc88s): P-DET-OPTP-SHADOW-LIFECYCLE. Stop calling
 cleanup_shadow after every wrap-ghc invocation. That rmtree of shared
@@ -314,7 +315,7 @@ OTHER_MODE_TOKENS = frozenset(
 
 # Fail-closed stderr diagnostic. Never log raw argv or env.
 # Set False before any AC6 run.
-ARGV_SHAPE_ON_ERROR = True
+ARGV_SHAPE_ON_ERROR = False
 MAX_SHAPE_BYTES = 768
 MAX_SHAPE_TOKENS = 40
 SHAPE_PREFIX = "OptPArgvShape v1"

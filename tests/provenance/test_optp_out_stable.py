@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-OUT-STABLE argv/@rsp tests. P-DET-OPTP-STAGE2-DIAG
-wired (review MAY wire). ARGV_SHAPE_ON_ERROR is True (diagnostic).
+capture complete; live ARGV_SHAPE_ON_ERROR is False again. Proposed
+STAGE2-DIAG evidence helper remains True (historical artifact).
 """
 from __future__ import annotations
 
@@ -75,8 +76,11 @@ PREV_ABI_HELPER_SHA = (
 PREV_LIFE_HELPER_SHA = (
     "a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c"
 )
-ABI_HELPER_SHA = (
+STAGE2_DIAG_HELPER_SHA = (
     "ed99618fc0b4649b2523b4f6392a72f595ce03f0c335f29fe078ad204b7a1aa8"
+)
+ABI_HELPER_SHA = (
+    "3d09332cd7f36a873fc149d7ce7adf834bb8e18e06f10b7e83596df4ebdf249d"
 )
 EMPTY_ABI_HASH = "45381b12b3012c9090f28ee151e441de\n"
 
@@ -111,23 +115,25 @@ class LiveRecipeWiredTests(unittest.TestCase):
         self.assertNotEqual(_sha256(NIX), PRE_PDET_NIX_SHA)
         self.assertNotEqual(_sha256(WRAPPER), DX1_WRAP_SHA)
         self.assertEqual(_sha256(HELPER), ABI_HELPER_SHA)
-        self.assertEqual(_sha256(HELPER), _sha256(PROPOSED))
+        self.assertNotEqual(_sha256(HELPER), _sha256(PROPOSED))
         self.assertNotEqual(_sha256(HELPER), PREV_LIFE_HELPER_SHA)
         self.assertEqual(_sha256(LIFE_PROPOSED), PREV_LIFE_HELPER_SHA)
         self.assertNotEqual(_sha256(HELPER), PREV_ABI_HELPER_SHA)
         self.assertEqual(_sha256(ABI_PROPOSED), PREV_ABI_HELPER_SHA)
         self.assertNotEqual(_sha256(HELPER), SHAPE_HELPER_SHA)
         self.assertEqual(_sha256(SHAPE_PROPOSED), SHAPE_HELPER_SHA)
-        self.assertEqual(_sha256(PROPOSED), ABI_HELPER_SHA)
+        self.assertEqual(_sha256(PROPOSED), STAGE2_DIAG_HELPER_SHA)
+        self.assertNotEqual(_sha256(HELPER), STAGE2_DIAG_HELPER_SHA)
         self.assertNotEqual(_sha256(HELPER), QUERY_HELPER_SHA)
         self.assertEqual(_sha256(QUERY_PROPOSED), QUERY_HELPER_SHA)
         self.assertNotEqual(_sha256(HELPER), WIRED_HELPER_SHA)
         self.assertEqual(_sha256(WIRED_PROPOSED), WIRED_HELPER_SHA)
         live = HELPER.read_text(encoding="utf-8")
         prop = PROPOSED.read_text(encoding="utf-8")
-        self.assertIn("ARGV_SHAPE_ON_ERROR = True", live)
+        self.assertIn("ARGV_SHAPE_ON_ERROR = False", live)
         self.assertIn("ARGV_SHAPE_ON_ERROR = True", prop)
         self.assertIn("P-DET-OPTP-STAGE2-DIAG", live)
+        self.assertIn("capture complete", live)
         self.assertNotIn("cleanup_shadow(os.getcwd())", live)
         self.assertIn("is_unique_rsp_path", live)
         self.assertIn('"--abi-hash"', prop)
@@ -1762,7 +1768,7 @@ class AbiHashPassthroughTests(unittest.TestCase):
             )
             macros.parent.mkdir(parents=True)
             macros.write_text("#define VERSION_ghc_bignum \"1.4\"\n", encoding="utf-8")
-            self.assertTrue(m.ARGV_SHAPE_ON_ERROR)
+            self.assertFalse(m.ARGV_SHAPE_ON_ERROR)
             self.assertIn("--abi-hash", m.QUERY_PASSTHROUGH_TOKENS)
             argv = ["-optP-include", "-optP" + str(macros), "--abi-hash"]
             new = m.transform_user_argv(argv, str(out), str(cwd))

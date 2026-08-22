@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1538,
+  "file_count": 1539,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12660,
-      "sha256": "58bd6058cb7e574698b7ac663efc87d9f3d1eb29babb19c5227b0418ec405718"
+      "bytes": 12260,
+      "sha256": "ff000aac0d9e170e58963cede8174a1086f2432704e26debe986c358895ce097"
     },
     {
       "path": "goals/INDEX.md",
@@ -491,8 +491,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 48547,
-      "sha256": "ed99618fc0b4649b2523b4f6392a72f595ce03f0c335f29fe078ad204b7a1aa8"
+      "bytes": 48610,
+      "sha256": "3d09332cd7f36a873fc149d7ce7adf834bb8e18e06f10b7e83596df4ebdf249d"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -7150,6 +7150,11 @@
       "sha256": "0808476a176a12313eb63bbd315ea088f19f0b8fb15678d2c646c4b373f4630c"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T350000Z-0020-p-det-optp-stage2-diag-shape-off/README.md",
+      "bytes": 1095,
+      "sha256": "fcaf6f0eca5356e8cc5c185657a7c228066fc5ee119bd02b6cdd58825ff7e229"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -7656,18 +7661,18 @@
     },
     {
       "path": "tests/provenance/test_optp_out_stable.py",
-      "bytes": 75503,
-      "sha256": "bfaa56d026d6c27bbb564412ea78f2e6bb8b8aa02b83720734b5fa4b417a1d29"
+      "bytes": 75798,
+      "sha256": "c96c2fa82677fffcc83e38da13d95c9f65fa8ac34f9876d2476503a68aa8fdd8"
     },
     {
       "path": "tests/provenance/test_optp_shadow_lifecycle.py",
-      "bytes": 9761,
-      "sha256": "8edd22ec2155268f1464d1da2f62a3ea623834195d5342e280c37931c1e116c6"
+      "bytes": 9771,
+      "sha256": "fb9239646d85ba947a8cac4f41521cab976620d1874a6c47cfaf3b7e2df36ebd"
     },
     {
       "path": "tests/provenance/test_optp_stage2_diag.py",
-      "bytes": 6384,
-      "sha256": "6c918608c685bc840d1548ed83fd4353351b66627ea9d818d750c305f9f6ac38"
+      "bytes": 6667,
+      "sha256": "a300e5f30469cbb8e236ce8bdabf05e2bbed3728264916dfe3bbc32070e96dfb"
     },
     {
       "path": "tests/provenance/test_patch_cabal_projects.py",

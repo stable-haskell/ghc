@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""P-DET-OPTP-STAGE2-DIAG: live ARGV_SHAPE_ON_ERROR=True (MAY wire).
+"""P-DET-OPTP-STAGE2-DIAG: live ARGV_SHAPE_ON_ERROR=False after capture.
 
+Proposed STAGE2-DIAG evidence helper remains True (historical artifact).
 No QUERY broaden. cleanup_shadow still absent from main() finally.
-Fail-closed main emits OptPArgvShape with err=.
 """
 from __future__ import annotations
 
@@ -23,7 +23,8 @@ EV = ROOT / (
     "oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag"
 )
 PROPOSED = EV / "proposed_optp_out_stable.py"
-LIVE_SHA = "ed99618fc0b4649b2523b4f6392a72f595ce03f0c335f29fe078ad204b7a1aa8"
+LIVE_SHA = "3d09332cd7f36a873fc149d7ce7adf834bb8e18e06f10b7e83596df4ebdf249d"
+PROPOSED_SHA = "ed99618fc0b4649b2523b4f6392a72f595ce03f0c335f29fe078ad204b7a1aa8"
 
 
 def _sha256(path: Path) -> str:
@@ -69,17 +70,20 @@ def _main_calls_cleanup_shadow_in_finally(path: Path) -> bool:
 
 
 class Stage2DiagFlagTests(unittest.TestCase):
-    def test_live_matches_proposed_shape_true(self) -> None:
+    def test_live_shape_false_proposed_true_historical(self) -> None:
         self.assertTrue(PROPOSED.is_file())
         self.assertEqual(_sha256(LIVE), LIVE_SHA)
-        self.assertEqual(_sha256(LIVE), _sha256(PROPOSED))
+        self.assertEqual(_sha256(PROPOSED), PROPOSED_SHA)
+        self.assertNotEqual(_sha256(LIVE), _sha256(PROPOSED))
         live = _load(LIVE)
         prop = _load(PROPOSED)
-        self.assertTrue(live.ARGV_SHAPE_ON_ERROR)
+        self.assertFalse(live.ARGV_SHAPE_ON_ERROR)
         self.assertTrue(prop.ARGV_SHAPE_ON_ERROR)
-        self.assertIn("ARGV_SHAPE_ON_ERROR = True", LIVE.read_text(encoding="utf-8"))
+        self.assertIn("ARGV_SHAPE_ON_ERROR = False", LIVE.read_text(encoding="utf-8"))
         self.assertIn("ARGV_SHAPE_ON_ERROR = True", PROPOSED.read_text(encoding="utf-8"))
         self.assertIn("P-DET-OPTP-STAGE2-DIAG", LIVE.read_text(encoding="utf-8"))
+        self.assertIn("capture complete", LIVE.read_text(encoding="utf-8"))
+        self.assertIn("err=no-primary-source", LIVE.read_text(encoding="utf-8"))
 
     def test_no_query_broaden(self) -> None:
         self.assertEqual(_query_tokens(LIVE), _query_tokens(PROPOSED))
@@ -143,7 +147,7 @@ class Stage2DiagMainTests(unittest.TestCase):
         finally:
             td.cleanup()
 
-    def test_live_fail_closed_emits_shape_err(self) -> None:
+    def test_live_fail_closed_emits_no_shape(self) -> None:
         m, td, out, cwd, macros, fake = self._tree(LIVE)
         try:
             old = os.getcwd()
@@ -167,8 +171,7 @@ class Stage2DiagMainTests(unittest.TestCase):
             self.assertEqual(rc, 2)
             err = buf.getvalue()
             self.assertIn("OptPOutStableError", err)
-            self.assertIn("OptPArgvShape v1", err)
-            self.assertIn("err=no-primary-source", err)
+            self.assertNotIn("OptPArgvShape", err)
             self.assertNotIn(str(macros), err)
         finally:
             td.cleanup()
