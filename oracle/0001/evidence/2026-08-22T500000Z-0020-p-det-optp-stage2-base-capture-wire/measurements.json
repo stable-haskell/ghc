@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "wire_commit_bad": "77b7511e507b51b28444b1b8d9e91199ac7d3339",
+  "wire_commit_corrected": "10baaaaae432986dfb7bf8e69669c06a68d3cb79",
+  "aborted_preflight": true,
+  "capture_realization": false,
+  "aborted_drv": "d609zj7n3glzwjs8lr9436j93mcnmhk8-ghc-jvm-native-oracle-9.14",
+  "supervisor_pid": 77260,
+  "nix_pid": 77261,
+  "wall_s_aborted": 533,
+  "attribution_violations_since_review_146": 11
+}

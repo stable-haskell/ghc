@@ -1,0 +1,1036 @@
+this derivation will be built:
+  /nix/store/d609zj7n3glzwjs8lr9436j93mcnmhk8-ghc-jvm-native-oracle-9.14.drv
+building '/nix/store/d609zj7n3glzwjs8lr9436j93mcnmhk8-ghc-jvm-native-oracle-9.14.drv'...
+ghc-jvm-native-oracle> Running phase: unpackPhase
+ghc-jvm-native-oracle> unpacking source archive /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source
+ghc-jvm-native-oracle> source root is source
+ghc-jvm-native-oracle> Running phase: patchPhase
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-77263-3248063380/source/cabal.project.stage0
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-77263-3248063380/source/cabal.project.stage1
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-77263-3248063380/source/cabal.project.stage2.common
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-77263-3248063380/source/cabal.project.stage2.dynamic
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-77263-3248063380/source/cabal.project.stage2.static
+ghc-jvm-native-oracle> patched /nix/var/nix/builds/nix-77263-3248063380/source/cabal.project.stage3
+ghc-jvm-native-oracle> Running phase: updateAutotoolsGnuConfigScriptsPhase
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./rts/config.sub
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./libraries/ghc-internal/config.sub
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./config.sub
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./rts/config.guess
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./libraries/ghc-internal/config.guess
+ghc-jvm-native-oracle> Updating Autotools / GNU config script to a newer upstream version: ./config.guess
+ghc-jvm-native-oracle> Running phase: buildPhase
+ghc-jvm-native-oracle> >>> Running autoreconf .
+ghc-jvm-native-oracle> autoreconf .
+ghc-jvm-native-oracle> ::endgroup::
+ghc-jvm-native-oracle> >>> Running autoreconf rts
+ghc-jvm-native-oracle> autoreconf rts
+ghc-jvm-native-oracle> configure.ac:214: warning: The macro 'AC_TRY_RUN' is obsolete.
+ghc-jvm-native-oracle> configure.ac:214: You should run autoupdate.
+ghc-jvm-native-oracle> ./lib/autoconf/general.m4:3053: AC_TRY_RUN is expanded from...
+ghc-jvm-native-oracle> lib/m4sugar/m4sh.m4:689: _AS_IF_ELSE is expanded from...
+ghc-jvm-native-oracle> lib/m4sugar/m4sh.m4:696: AS_IF is expanded from...
+ghc-jvm-native-oracle> ./lib/autoconf/general.m4:2305: AC_CACHE_VAL is expanded from...
+ghc-jvm-native-oracle> ./lib/autoconf/general.m4:2326: AC_CACHE_CHECK is expanded from...
+ghc-jvm-native-oracle> ../m4/fp_check_timer_create.m4:5: FP_CHECK_TIMER_CREATE is expanded from...
+ghc-jvm-native-oracle> configure.ac:214: the top level
+ghc-jvm-native-oracle> ::endgroup::
+ghc-jvm-native-oracle> >>> Running autoreconf libraries/ghc-internal
+ghc-jvm-native-oracle> autoreconf libraries/ghc-internal
+ghc-jvm-native-oracle> ::endgroup::
+ghc-jvm-native-oracle> >>> Running ./configure
+ghc-jvm-native-oracle> ./configure --no-create
+ghc-jvm-native-oracle> checking for python3... python3
+ghc-jvm-native-oracle> configure: creating ./config.status
+ghc-jvm-native-oracle> ::endgroup::
+ghc-jvm-native-oracle> ./config.status ghc/ghc-bin.cabal
+ghc-jvm-native-oracle> config.status: creating ghc/ghc-bin.cabal
+ghc-jvm-native-oracle> ./config.status compiler/GHC/CmmToLlvm/Version/Bounds.hs
+ghc-jvm-native-oracle> config.status: creating compiler/GHC/CmmToLlvm/Version/Bounds.hs
+ghc-jvm-native-oracle> ./config.status compiler/ghc.cabal
+ghc-jvm-native-oracle> config.status: creating compiler/ghc.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghc-boot/ghc-boot.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghc-boot/ghc-boot.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghc-boot-th/ghc-boot-th.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghc-boot-th/ghc-boot-th.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghc-heap/ghc-heap.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghc-heap/ghc-heap.cabal
+ghc-jvm-native-oracle> ./config.status libraries/template-haskell/template-haskell.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/template-haskell/template-haskell.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghci/ghci.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghci/ghci.cabal
+ghc-jvm-native-oracle> ./config.status utils/ghc-pkg/ghc-pkg.cabal
+ghc-jvm-native-oracle> config.status: creating utils/ghc-pkg/ghc-pkg.cabal
+ghc-jvm-native-oracle> ./config.status utils/ghc-iserv/ghc-iserv.cabal
+ghc-jvm-native-oracle> config.status: creating utils/ghc-iserv/ghc-iserv.cabal
+ghc-jvm-native-oracle> ./config.status utils/runghc/runghc.cabal
+ghc-jvm-native-oracle> config.status: creating utils/runghc/runghc.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghc-internal/ghc-internal.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghc-internal/ghc-internal.cabal
+ghc-jvm-native-oracle> ./config.status libraries/ghc-experimental/ghc-experimental.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/ghc-experimental/ghc-experimental.cabal
+ghc-jvm-native-oracle> ./config.status libraries/base/base.cabal
+ghc-jvm-native-oracle> config.status: creating libraries/base/base.cabal
+ghc-jvm-native-oracle> ./config.status rts/include/ghcversion.h
+ghc-jvm-native-oracle> config.status: creating rts/include/ghcversion.h
+ghc-jvm-native-oracle> 'libraries/ghc-boot-th/changelog.md' -> 'libraries/ghc-boot-th-next/changelog.md'
+ghc-jvm-native-oracle> 'libraries/ghc-boot-th/LICENSE' -> 'libraries/ghc-boot-th-next/LICENSE'
+ghc-jvm-native-oracle> ::group::Synthesizing ghc-boot-th-next (copy & sed from ghc-boot-th)...
+ghc-jvm-native-oracle> ::endgroup::
+ghc-jvm-native-oracle> _build/cabal/bin/cabal --remote-repo-cache /nix/var/nix/builds/nix-77263-3248063380/source/_build/packages --store-dir /nix/var/nix/builds/nix-77263-3248063380/source/_build/stage1/store --logs-dir /nix/var/nix/builds/nix-77263-3248063380/source/_build/stage1/logs build --project-file cabal.project.stage1 --builddir /nix/var/nix/builds/nix-77263-3248063380/source/_build/stage1  --with-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --with-build-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --ghc-options "-ghcversion-file=/nix/var/nix/builds/nix-77263-3248063380/source/rts/include/ghcversion.h" exe:deriveConstants exe:genapply exe:genprimopcode exe:ghc exe:ghc-pkg exe:ghc-toolchain-bin exe:hsc2hs exe:unlit
+ghc-jvm-native-oracle> Config file path source is default config file.
+ghc-jvm-native-oracle> Config file not found:
+ghc-jvm-native-oracle> /nix/var/nix/builds/nix-77263-3248063380/cabal-home/config
+ghc-jvm-native-oracle> Writing default configuration to
+ghc-jvm-native-oracle> /nix/var/nix/builds/nix-77263-3248063380/cabal-home/config
+ghc-jvm-native-oracle> Toolchains:
+ghc-jvm-native-oracle> - build compiler ghc-9.8.4
+ghc-jvm-native-oracle> - host compiler ghc-9.8.4
+ghc-jvm-native-oracle> **initSecureRepo** cabalPath = Path "/nix/var/nix/builds/nix-77263-3248063380/source/_build/packages/hackage.haskell.org"
+ghc-jvm-native-oracle> Warning: The package list for 'hackage.haskell.org' does not exist. Run 'cabal
+ghc-jvm-native-oracle> update' to download it.
+ghc-jvm-native-oracle> Warning: There is no index-state for 'hackage.haskell.org' exactly at the
+ghc-jvm-native-oracle> requested timestamp (2025-10-26T19:17:08Z). Also, there are no index-states
+ghc-jvm-native-oracle> before the one requested, so the repository 'hackage.haskell.org' will be
+ghc-jvm-native-oracle> empty.
+ghc-jvm-native-oracle> Resolving dependencies...
+ghc-jvm-native-oracle> **initSecureRepo** cabalPath = Path "/nix/var/nix/builds/nix-77263-3248063380/source/_build/packages/hackage.haskell.org"
+ghc-jvm-native-oracle> Package rts-headers-1.0.3 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package rts-fs-1.0.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package unlit-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package ghc-platform-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package genapply-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package ghc-boot-th-next-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package deriveConstants-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package hsc2hs-0.68.10 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package ghc-toolchain-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package ghc-toolchain-bin-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package deriveConstants-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package genprimopcode-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package Cabal-syntax-3.17.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package Cabal-3.17.0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package genprimopcode-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package Cabal-syntax-3.17.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package Cabal-3.17.0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package ghc-boot-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package ghc-pkg-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package ghci-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package ghc-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Package ghc-bin-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+ghc-jvm-native-oracle> Build profile: -w ghc-9.8.4 -W ghc-9.8.4 -O1
+ghc-jvm-native-oracle> In order, the following will be built (use -v for more details):
+ghc-jvm-native-oracle>  - build happy-lib-2.1.7 (lib:grammar) (requires build)
+ghc-jvm-native-oracle>  - build os-string-2.0.8 (lib) (requires build)
+ghc-jvm-native-oracle>  - host genapply-0.1 (exe:genapply) (first run)
+ghc-jvm-native-oracle>  - host ghc-boot-th-next-9.14 (lib) (first run)
+ghc-jvm-native-oracle>  - host ghc-platform-0.1.0.0 (lib) (first run)
+ghc-jvm-native-oracle>  - host libffi-clib-3.5.2 (lib) (requires build)
+ghc-jvm-native-oracle>  - host os-string-2.0.8 (lib) (requires build)
+ghc-jvm-native-oracle>  - host rts-fs-1.0.0.0 (lib) (first run)
+ghc-jvm-native-oracle>  - host rts-headers-1.0.3 (lib) (first run)
+ghc-jvm-native-oracle>  - build happy-lib-2.1.7 (lib:tabular) (requires build)
+ghc-jvm-native-oracle>  - build happy-lib-2.1.7 (lib:frontend) (requires build)
+ghc-jvm-native-oracle>  - build filepath-1.5.4.0 (lib) (requires build)
+ghc-jvm-native-oracle>  - host filepath-1.5.4.0 (lib) (requires build)
+ghc-jvm-native-oracle>  - host unlit-0.1 (exe:unlit) (first run)
+ghc-jvm-native-oracle>  - build happy-lib-2.1.7 (lib:backend-lalr) (requires build)
+ghc-jvm-native-oracle>  - build happy-lib-2.1.7 (lib:backend-glr) (requires build)
+ghc-jvm-native-oracle>  - build unix-2.8.8.0 (lib) (requires build)
+ghc-jvm-native-oracle>  - host unix-2.8.8.0 (lib) (requires build)
+ghc-jvm-native-oracle>  - build happy-lib-2.1.7 (lib) (requires build)
+ghc-jvm-native-oracle>  - build file-io-0.1.5 (lib) (requires build)
+ghc-jvm-native-oracle>  - host semaphore-compat-1.0.0 (lib) (requires build)
+ghc-jvm-native-oracle>  - host file-io-0.1.5 (lib) (requires build)
+ghc-jvm-native-oracle>  - build happy-2.1.7 (exe:happy) (requires build)
+ghc-jvm-native-oracle>  - build directory-1.3.10.0 (lib) (requires build)
+ghc-jvm-native-oracle>  - host directory-1.3.10.0 (lib) (requires build)
+ghc-jvm-native-oracle>  - build process-1.6.29.0 (lib) (requires build)
+ghc-jvm-native-oracle>  - build alex-3.5.4.0 (exe:alex) (requires build)
+ghc-jvm-native-oracle>  - host process-1.6.29.0 (lib) (requires build)
+ghc-jvm-native-oracle>  - host hpc-0.7.0.2 (lib) (requires build)
+ghc-jvm-native-oracle>  - build deriveConstants-0.1 (exe:deriveConstants) (first run)
+ghc-jvm-native-oracle>  - host genprimopcode-0.1 (exe:genprimopcode) (first run)
+ghc-jvm-native-oracle>  - host Cabal-syntax-3.17.0.0 (lib) (first run)
+ghc-jvm-native-oracle>  - build genprimopcode-0.1 (exe:genprimopcode) (first run)
+ghc-jvm-native-oracle>  - build Cabal-syntax-3.17.0.0 (lib) (first run)
+ghc-jvm-native-oracle>  - host hsc2hs-0.68.10 (exe:hsc2hs) (first run)
+ghc-jvm-native-oracle>  - host ghc-toolchain-0.1.0.0 (lib) (first run)
+ghc-jvm-native-oracle>  - host deriveConstants-0.1 (exe:deriveConstants) (first run)
+ghc-jvm-native-oracle>  - host Cabal-3.17.0.1 (lib) (first run)
+ghc-jvm-native-oracle>  - build Cabal-3.17.0.1 (lib) (first run)
+ghc-jvm-native-oracle>  - host ghc-toolchain-bin-0.1.0.0 (exe:ghc-toolchain-bin) (first run)
+ghc-jvm-native-oracle>  - host ghc-boot-9.14 (lib:ghc-boot) (first run)
+ghc-jvm-native-oracle>  - host ghci-9.14 (lib) (first run)
+ghc-jvm-native-oracle>  - host ghc-pkg-9.14 (exe:ghc-pkg) (first run)
+ghc-jvm-native-oracle>  - host ghc-9.14 (lib:ghc) (first run)
+ghc-jvm-native-oracle>  - host ghc-bin-9.14 (exe:ghc) (first run)
+ghc-jvm-native-oracle> Starting     genapply-0.1 (exe:genapply)
+ghc-jvm-native-oracle> Starting     ghc-boot-th-next-9.14 (lib)
+ghc-jvm-native-oracle> Starting     ghc-platform-0.1.0.0 (lib)
+ghc-jvm-native-oracle> Starting     rts-fs-1.0.0.0 (lib)
+ghc-jvm-native-oracle> Starting     rts-headers-1.0.3 (lib)
+ghc-jvm-native-oracle> Starting     happy-lib-2.1.7 (lib:grammar)
+ghc-jvm-native-oracle> Starting     os-string-2.0.8 (lib)
+ghc-jvm-native-oracle> Starting     libffi-clib-3.5.2 (lib)
+ghc-jvm-native-oracle> Starting     os-string-2.0.8 (lib)
+ghc-jvm-native-oracle> Building     rts-fs-1.0.0.0 (lib)
+ghc-jvm-native-oracle> Building     genapply-0.1 (exe:genapply)
+ghc-jvm-native-oracle> Building     happy-lib-2.1.7 (lib:grammar)
+ghc-jvm-native-oracle> Building     rts-headers-1.0.3 (lib)
+ghc-jvm-native-oracle> Building     ghc-boot-th-next-9.14 (lib)
+ghc-jvm-native-oracle> Building     os-string-2.0.8 (lib)
+ghc-jvm-native-oracle> Building     ghc-platform-0.1.0.0 (lib)
+ghc-jvm-native-oracle> Installing   rts-headers-1.0.3 (lib)
+ghc-jvm-native-oracle> Building     os-string-2.0.8 (lib)
+ghc-jvm-native-oracle> [runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/libffi-clib-3.5.2")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:libffi-clib"], setupKeepTempFiles = Last {getLast = Just False}}
+ghc-jvm-native-oracle> [runConfigureScript] configureScriptPath = /nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/libffi-clib-3.5.2/configure
+ghc-jvm-native-oracle> [runConfigureScript] configureFile = /nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/libffi-clib-3.5.2/configure
+ghc-jvm-native-oracle> [runConfigureScript] arg = --prefix=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin --bindir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/bin --libdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4 --libexecdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4/libexec --datadir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4/share --sysconfdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+ghc-jvm-native-oracle> Installing   rts-fs-1.0.0.0 (lib)
+ghc-jvm-native-oracle> Completed    rts-headers-1.0.3 (lib)
+ghc-jvm-native-oracle> checking build system type... Completed    rts-fs-1.0.0.0 (lib)
+ghc-jvm-native-oracle> Starting     unlit-0.1 (exe:unlit)
+ghc-jvm-native-oracle> aarch64-apple-darwin
+ghc-jvm-native-oracle> checking host system type... aarch64-apple-darwin
+ghc-jvm-native-oracle> checking target system type... aarch64-apple-darwin
+ghc-jvm-native-oracle> checking for gsed... sed
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+ghc-jvm-native-oracle> checking whether the C compiler works... yes
+ghc-jvm-native-oracle> checking for C compiler default output file name... a.out
+ghc-jvm-native-oracle> checking for suffix of executables... Installing   happy-lib-2.1.7 (lib:grammar)
+ghc-jvm-native-oracle> Installing   ghc-platform-0.1.0.0 (lib)
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> checking whether we are cross compiling... Completed    happy-lib-2.1.7 (lib:grammar)
+ghc-jvm-native-oracle> Starting     happy-lib-2.1.7 (lib:tabular)
+ghc-jvm-native-oracle> Starting     happy-lib-2.1.7 (lib:frontend)
+ghc-jvm-native-oracle> Completed    ghc-platform-0.1.0.0 (lib)
+ghc-jvm-native-oracle> Building     unlit-0.1 (exe:unlit)
+ghc-jvm-native-oracle> no
+ghc-jvm-native-oracle> checking for suffix of object files... o
+ghc-jvm-native-oracle> checking whether the compiler supports GNU C... yes
+ghc-jvm-native-oracle> checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... yes
+ghc-jvm-native-oracle> checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... none needed
+ghc-jvm-native-oracle> checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc understands -c and -o together... yes
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-g++... no
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-c++... no
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-gpp... no
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-aCC... no
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-CC... no
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-cxx... no
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-cc++... no
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-cl.exe... no
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-FCC... no
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-KCC... no
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-RCC... no
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-xlC_r... no
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-xlC... no
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-clang++... no
+ghc-jvm-native-oracle> checking for g++... no
+ghc-jvm-native-oracle> checking for c++... c++
+ghc-jvm-native-oracle> Building     happy-lib-2.1.7 (lib:frontend)
+ghc-jvm-native-oracle> Installing   unlit-0.1 (exe:unlit)
+ghc-jvm-native-oracle> Completed    unlit-0.1 (exe:unlit)
+ghc-jvm-native-oracle> Building     happy-lib-2.1.7 (lib:tabular)
+ghc-jvm-native-oracle> checking whether the compiler supports GNU C++... yes
+ghc-jvm-native-oracle> checking whether c++ accepts -g... yes
+ghc-jvm-native-oracle> checking for c++ option to enable C++11 features... none needed
+ghc-jvm-native-oracle> checking whether make supports the include directive... yes (GNU style)
+ghc-jvm-native-oracle> checking dependency style of /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc... none
+ghc-jvm-native-oracle> checking for grep that handles long lines and -e... /nix/store/xxh531z8m7qwy06jw7iqcvscxwcba7s5-gnugrep-3.12/bin/grep
+ghc-jvm-native-oracle> checking for egrep... /nix/store/xxh531z8m7qwy06jw7iqcvscxwcba7s5-gnugrep-3.12/bin/grep -E
+ghc-jvm-native-oracle> checking how to print strings... printf
+ghc-jvm-native-oracle> checking for a sed that does not truncate output... /nix/store/s58zylg8c2lj2vckyxic42f86fvcwmzv-gnused-4.10/bin/sed
+ghc-jvm-native-oracle> checking for fgrep... /nix/store/xxh531z8m7qwy06jw7iqcvscxwcba7s5-gnugrep-3.12/bin/grep -F
+ghc-jvm-native-oracle> checking for ld used by /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc... ld
+ghc-jvm-native-oracle> checking if the linker (ld) is GNU ld... no
+ghc-jvm-native-oracle> checking for BSD- or MS-compatible name lister (nm)... nm
+ghc-jvm-native-oracle> checking the name lister (nm) interface... BSD nm
+ghc-jvm-native-oracle> checking whether ln -s works... yes
+ghc-jvm-native-oracle> checking the maximum length of command line arguments... 786432
+ghc-jvm-native-oracle> checking how to convert aarch64-apple-darwin file names to aarch64-apple-darwin format... func_convert_file_noop
+ghc-jvm-native-oracle> checking how to convert aarch64-apple-darwin file names to toolchain format... func_convert_file_noop
+ghc-jvm-native-oracle> checking for ld option to reload object files... -r
+ghc-jvm-native-oracle> checking for file... file
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-objdump... objdump
+ghc-jvm-native-oracle> checking how to recognize dependent libraries... pass_all
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-dlltool... no
+ghc-jvm-native-oracle> checking for dlltool... no
+ghc-jvm-native-oracle> checking how to associate runtime and link libraries... printf %s\n
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-ranlib... ranlib
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-ar... ar
+ghc-jvm-native-oracle> checking for archiver @FILE support... @
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-strip... strip
+ghc-jvm-native-oracle> checking for gawk... gawk
+ghc-jvm-native-oracle> checking command to parse nm output from /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc object... ok
+ghc-jvm-native-oracle> checking for sysroot... no
+ghc-jvm-native-oracle> checking for a working dd... /nix/store/0y55d4qc8fmdhmn3c890m0zbaksprycj-coreutils-9.11/bin/dd
+ghc-jvm-native-oracle> checking how to truncate binary pipes... /nix/store/0y55d4qc8fmdhmn3c890m0zbaksprycj-coreutils-9.11/bin/dd bs=4096 count=1
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-mt... no
+ghc-jvm-native-oracle> checking for mt... no
+ghc-jvm-native-oracle> checking if : is a manifest tool... no
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-dsymutil... no
+ghc-jvm-native-oracle> checking for dsymutil... dsymutil
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-nmedit... no
+ghc-jvm-native-oracle> checking for nmedit... no
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-lipo... no
+ghc-jvm-native-oracle> checking for lipo... Installing   genapply-0.1 (exe:genapply)
+ghc-jvm-native-oracle> lipo
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-otool... no
+ghc-jvm-native-oracle> checking for otool... otool
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-otool64... no
+ghc-jvm-native-oracle> checking for otool64... no
+ghc-jvm-native-oracle> checking for -single_module linker flag... Completed    genapply-0.1 (exe:genapply)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for -no_fixup_chains linker flag... yes
+ghc-jvm-native-oracle> checking for -exported_symbols_list linker flag... Installing   os-string-2.0.8 (lib)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for -force_load linker flag... Completed    os-string-2.0.8 (lib)
+ghc-jvm-native-oracle> Starting     filepath-1.5.4.0 (lib)
+ghc-jvm-native-oracle> Installing   os-string-2.0.8 (lib)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for stdio.h... yes
+ghc-jvm-native-oracle> checking for stdlib.h... Completed    os-string-2.0.8 (lib)
+ghc-jvm-native-oracle> Starting     filepath-1.5.4.0 (lib)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for string.h... yes
+ghc-jvm-native-oracle> checking for inttypes.h... yes
+ghc-jvm-native-oracle> checking for stdint.h... yes
+ghc-jvm-native-oracle> checking for strings.h... yes
+ghc-jvm-native-oracle> checking for sys/stat.h... yes
+ghc-jvm-native-oracle> checking for sys/types.h... Installing   happy-lib-2.1.7 (lib:tabular)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for unistd.h... yes
+ghc-jvm-native-oracle> checking for dlfcn.h... Building     filepath-1.5.4.0 (lib)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for objdir... Completed    happy-lib-2.1.7 (lib:tabular)
+ghc-jvm-native-oracle> Starting     happy-lib-2.1.7 (lib:backend-lalr)
+ghc-jvm-native-oracle> Starting     happy-lib-2.1.7 (lib:backend-glr)
+ghc-jvm-native-oracle> .libs
+ghc-jvm-native-oracle> checking if /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc supports -fno-rtti -fno-exceptions... yes
+ghc-jvm-native-oracle> checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to produce PIC... -fno-common -DPIC
+ghc-jvm-native-oracle> checking if /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc PIC flag -fno-common -DPIC works... Building     filepath-1.5.4.0 (lib)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking if /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc static flag -static works... no
+ghc-jvm-native-oracle> checking if /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc supports -c -o file.o... yes
+ghc-jvm-native-oracle> checking if /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc supports -c -o file.o... (cached) yes
+ghc-jvm-native-oracle> checking whether the /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc linker (ld) supports shared libraries... yes
+ghc-jvm-native-oracle> checking dynamic linker characteristics... darwin dyld
+ghc-jvm-native-oracle> checking how to hardcode library paths into programs... immediate
+ghc-jvm-native-oracle> checking whether stripping libraries is possible... yes
+ghc-jvm-native-oracle> checking if libtool supports shared libraries... yes
+ghc-jvm-native-oracle> checking whether to build shared libraries... yes
+ghc-jvm-native-oracle> checking whether to build static libraries... yes
+ghc-jvm-native-oracle> checking how to run the C++ preprocessor... c++ -E
+ghc-jvm-native-oracle> Building     happy-lib-2.1.7 (lib:backend-lalr)
+ghc-jvm-native-oracle> Building     happy-lib-2.1.7 (lib:backend-glr)
+ghc-jvm-native-oracle> checking for ld used by c++... ld
+ghc-jvm-native-oracle> checking if the linker (ld) is GNU ld... no
+ghc-jvm-native-oracle> checking whether the c++ linker (ld) supports shared libraries... yes
+ghc-jvm-native-oracle> checking for c++ option to produce PIC... -fno-common -DPIC
+ghc-jvm-native-oracle> checking if c++ PIC flag -fno-common -DPIC works... yes
+ghc-jvm-native-oracle> checking if c++ static flag -static works... no
+ghc-jvm-native-oracle> checking if c++ supports -c -o file.o... Installing   happy-lib-2.1.7 (lib:frontend)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking if c++ supports -c -o file.o... (cached) yes
+ghc-jvm-native-oracle> checking whether the c++ linker (ld) supports shared libraries... yes
+ghc-jvm-native-oracle> checking dynamic linker characteristics... darwin dyld
+ghc-jvm-native-oracle> checking how to hardcode library paths into programs... immediate
+ghc-jvm-native-oracle> checking size of size_t... Completed    happy-lib-2.1.7 (lib:frontend)
+ghc-jvm-native-oracle> 8
+ghc-jvm-native-oracle> checking for C compiler vendor... clang
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> ********************************************************
+ghc-jvm-native-oracle> * WARNING: Don't know the best CFLAGS for this system  *
+ghc-jvm-native-oracle> * Use ./configure CFLAGS=... to specify your own flags *
+ghc-jvm-native-oracle> * (otherwise, a default of CFLAGS=-O3 will be used)    *
+ghc-jvm-native-oracle> ********************************************************
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> checking whether the C compiler accepts  -O3... Installing   happy-lib-2.1.7 (lib:backend-glr)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking CFLAGS for most reasonable warnings... -Wall
+ghc-jvm-native-oracle> checking whether to enable maintainer-specific portions of Makefiles... no
+ghc-jvm-native-oracle> checking for sys/memfd.h... no
+ghc-jvm-native-oracle> checking for memfd_create... Completed    happy-lib-2.1.7 (lib:backend-glr)
+ghc-jvm-native-oracle> no
+ghc-jvm-native-oracle> checking for memcpy... yes
+ghc-jvm-native-oracle> checking for alloca.h... yes
+ghc-jvm-native-oracle> checking size of double... Installing   filepath-1.5.4.0 (lib)
+ghc-jvm-native-oracle> 8
+ghc-jvm-native-oracle> checking size of long double... Completed    filepath-1.5.4.0 (lib)
+ghc-jvm-native-oracle> Starting     unix-2.8.8.0 (lib)
+ghc-jvm-native-oracle> 8
+ghc-jvm-native-oracle> checking whether byte ordering is bigendian... Installing   filepath-1.5.4.0 (lib)
+ghc-jvm-native-oracle> Installing   happy-lib-2.1.7 (lib:backend-lalr)
+ghc-jvm-native-oracle> no
+ghc-jvm-native-oracle> checking assembler .cfi pseudo-op support... Completed    filepath-1.5.4.0 (lib)
+ghc-jvm-native-oracle> Starting     unix-2.8.8.0 (lib)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking whether compiler supports pointer authentication... Completed    happy-lib-2.1.7 (lib:backend-lalr)
+ghc-jvm-native-oracle> Starting     happy-lib-2.1.7 (lib)
+ghc-jvm-native-oracle> no
+ghc-jvm-native-oracle> checking for _ prefix in compiled symbols... yes
+ghc-jvm-native-oracle> checking whether the C compiler accepts -fno-lto... yes
+ghc-jvm-native-oracle> checking whether .eh_frame section should be read-only... yes
+ghc-jvm-native-oracle> checking for __attribute__((visibility("hidden")))... yes
+ghc-jvm-native-oracle> [runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/unix-2.8.8.0")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:unix"], setupKeepTempFiles = Last {getLast = Just False}}
+ghc-jvm-native-oracle> [runConfigureScript] configureScriptPath = /nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/unix-2.8.8.0/configure
+ghc-jvm-native-oracle> [runConfigureScript] configureFile = /nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/unix-2.8.8.0/configure
+ghc-jvm-native-oracle> [runConfigureScript] arg = --prefix=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin --bindir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/bin --libdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26 --libexecdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26/libexec --datadir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26/share --sysconfdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+ghc-jvm-native-oracle> configure: versioning on shared library symbols is no
+ghc-jvm-native-oracle> configure: creating ./config.status
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+ghc-jvm-native-oracle> [runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/unix-2.8.8.0")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:unix"], setupKeepTempFiles = Last {getLast = Just False}}
+ghc-jvm-native-oracle> [runConfigureScript] configureScriptPath = /nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/unix-2.8.8.0/configure
+ghc-jvm-native-oracle> [runConfigureScript] configureFile = /nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/unix-2.8.8.0/configure
+ghc-jvm-native-oracle> [runConfigureScript] arg = --prefix=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin --bindir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/bin --libdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26 --libexecdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26/libexec --datadir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26/share --sysconfdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+ghc-jvm-native-oracle> checking whether the C compiler works... checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+ghc-jvm-native-oracle> Building     happy-lib-2.1.7 (lib)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for C compiler default output file name... a.out
+ghc-jvm-native-oracle> checking for suffix of executables... Installing   happy-lib-2.1.7 (lib)
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> checking whether we are cross compiling... checking whether the C compiler works... Completed    happy-lib-2.1.7 (lib)
+ghc-jvm-native-oracle> Starting     happy-2.1.7 (exe:happy)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for C compiler default output file name... a.out
+ghc-jvm-native-oracle> checking for suffix of executables... no
+ghc-jvm-native-oracle> checking for suffix of object files...
+ghc-jvm-native-oracle> checking whether we are cross compiling... o
+ghc-jvm-native-oracle> checking whether the compiler supports GNU C... yes
+ghc-jvm-native-oracle> checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... yes
+ghc-jvm-native-oracle> checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... config.status: creating include/ffi.h
+ghc-jvm-native-oracle> config.status: creating libffi-clib.buildinfo
+ghc-jvm-native-oracle> config.status: creating fficonfig.h
+ghc-jvm-native-oracle> none needed
+ghc-jvm-native-oracle> checking for stdio.h... config.status: executing buildir commands
+ghc-jvm-native-oracle> config.status: skipping top_srcdir/Makefile - not created
+ghc-jvm-native-oracle> config.status: executing depfiles commands
+ghc-jvm-native-oracle> config.status: executing libtool commands
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for stdlib.h... no
+ghc-jvm-native-oracle> checking for suffix of object files... yes
+ghc-jvm-native-oracle> checking for string.h... Building     libffi-clib-3.5.2 (lib)
+ghc-jvm-native-oracle> o
+ghc-jvm-native-oracle> checking whether the compiler supports GNU C... yes
+ghc-jvm-native-oracle> checking for inttypes.h... yes
+ghc-jvm-native-oracle> checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... yes
+ghc-jvm-native-oracle> checking for stdint.h... yes
+ghc-jvm-native-oracle> checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... yes
+ghc-jvm-native-oracle> checking for strings.h... none needed
+ghc-jvm-native-oracle> checking for stdio.h... yes
+ghc-jvm-native-oracle> checking for sys/stat.h... Building     happy-2.1.7 (exe:happy)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for stdlib.h... yes
+ghc-jvm-native-oracle> checking for sys/types.h... yes
+ghc-jvm-native-oracle> checking for string.h... yes
+ghc-jvm-native-oracle> checking for unistd.h... yes
+ghc-jvm-native-oracle> checking for inttypes.h... yes
+ghc-jvm-native-oracle> checking for wchar.h... yes
+ghc-jvm-native-oracle> checking for stdint.h... yes
+ghc-jvm-native-oracle> checking for minix/config.h... yes
+ghc-jvm-native-oracle> checking for strings.h... no
+ghc-jvm-native-oracle> checking whether it is safe to define __EXTENSIONS__... yes
+ghc-jvm-native-oracle> checking for sys/stat.h... yes
+ghc-jvm-native-oracle> checking whether _XOPEN_SOURCE should be defined... yes
+ghc-jvm-native-oracle> checking for sys/types.h... no
+ghc-jvm-native-oracle> checking for an ANSI C-conforming const... yes
+ghc-jvm-native-oracle> checking for unistd.h... yes
+ghc-jvm-native-oracle> checking for  option for large files... yes
+ghc-jvm-native-oracle> checking for wchar.h... yes
+ghc-jvm-native-oracle> checking for minix/config.h... none needed
+ghc-jvm-native-oracle> checking for dirent.h... no
+ghc-jvm-native-oracle> checking whether it is safe to define __EXTENSIONS__... yes
+ghc-jvm-native-oracle> checking for fcntl.h... yes
+ghc-jvm-native-oracle> checking whether _XOPEN_SOURCE should be defined... yes
+ghc-jvm-native-oracle> checking for grp.h... no
+ghc-jvm-native-oracle> checking for an ANSI C-conforming const... yes
+ghc-jvm-native-oracle> checking for limits.h... yes
+ghc-jvm-native-oracle> checking for  option for large files... yes
+ghc-jvm-native-oracle> checking for pwd.h... yes
+ghc-jvm-native-oracle> checking for signal.h... none needed
+ghc-jvm-native-oracle> checking for dirent.h... yes
+ghc-jvm-native-oracle> checking for string.h... (cached) yes
+ghc-jvm-native-oracle> checking for sys/resource.h... yes
+ghc-jvm-native-oracle> checking for fcntl.h... yes
+ghc-jvm-native-oracle> checking for sys/stat.h... (cached) yes
+ghc-jvm-native-oracle> checking for sys/times.h... yes
+ghc-jvm-native-oracle> checking for grp.h... yes
+ghc-jvm-native-oracle> checking for sys/time.h... yes
+ghc-jvm-native-oracle> checking for limits.h... Installing   libffi-clib-3.5.2 (lib)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for sys/utsname.h... yes
+ghc-jvm-native-oracle> checking for pwd.h... yes
+ghc-jvm-native-oracle> checking for sys/wait.h... yes
+ghc-jvm-native-oracle> checking for signal.h... yes
+ghc-jvm-native-oracle> checking for sys/sysmacros.h... Completed    libffi-clib-3.5.2 (lib)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for string.h... (cached) yes
+ghc-jvm-native-oracle> checking for sys/resource.h... no
+ghc-jvm-native-oracle> checking for bsd/libutil.h... Installing   happy-2.1.7 (exe:happy)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for sys/stat.h... (cached) yes
+ghc-jvm-native-oracle> checking for sys/times.h... Completed    happy-2.1.7 (exe:happy)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for sys/time.h... no
+ghc-jvm-native-oracle> checking for libutil.h... yes
+ghc-jvm-native-oracle> checking for sys/utsname.h... no
+ghc-jvm-native-oracle> checking for pty.h... yes
+ghc-jvm-native-oracle> checking for sys/wait.h... no
+ghc-jvm-native-oracle> checking for utmp.h... yes
+ghc-jvm-native-oracle> checking for sys/sysmacros.h... yes
+ghc-jvm-native-oracle> checking for termios.h... no
+ghc-jvm-native-oracle> checking for bsd/libutil.h... yes
+ghc-jvm-native-oracle> checking for time.h... no
+ghc-jvm-native-oracle> checking for libutil.h... yes
+ghc-jvm-native-oracle> checking for unistd.h... (cached) yes
+ghc-jvm-native-oracle> checking for utime.h... no
+ghc-jvm-native-oracle> checking for pty.h... yes
+ghc-jvm-native-oracle> checking for dirent.h that defines DIR... yes
+ghc-jvm-native-oracle> checking for library containing opendir... no
+ghc-jvm-native-oracle> checking for utmp.h... yes
+ghc-jvm-native-oracle> checking for termios.h... yes
+ghc-jvm-native-oracle> checking for time.h... yes
+ghc-jvm-native-oracle> checking for unistd.h... (cached) yes
+ghc-jvm-native-oracle> checking for utime.h... yes
+ghc-jvm-native-oracle> checking for dirent.h that defines DIR... yes
+ghc-jvm-native-oracle> checking for library containing opendir... none required
+ghc-jvm-native-oracle> checking for struct dirent.d_type... yes
+ghc-jvm-native-oracle> checking value of DT_UNKNOWN... none required
+ghc-jvm-native-oracle> checking for struct dirent.d_type... yes
+ghc-jvm-native-oracle> checking value of DT_UNKNOWN... 0
+ghc-jvm-native-oracle> checking value of DT_FIFO... 0
+ghc-jvm-native-oracle> checking value of DT_FIFO... 1
+ghc-jvm-native-oracle> checking value of DT_CHR... 1
+ghc-jvm-native-oracle> checking value of DT_CHR... 2
+ghc-jvm-native-oracle> checking value of DT_DIR... 2
+ghc-jvm-native-oracle> checking value of DT_DIR... 4
+ghc-jvm-native-oracle> checking value of DT_BLK... 4
+ghc-jvm-native-oracle> checking value of DT_BLK... 6
+ghc-jvm-native-oracle> checking value of DT_REG... 6
+ghc-jvm-native-oracle> checking value of DT_REG... 8
+ghc-jvm-native-oracle> checking value of DT_LNK... 8
+ghc-jvm-native-oracle> checking value of DT_LNK... 10
+ghc-jvm-native-oracle> checking value of DT_SOCK... 10
+ghc-jvm-native-oracle> checking value of DT_SOCK... Installing   ghc-boot-th-next-9.14 (lib)
+ghc-jvm-native-oracle> 12
+ghc-jvm-native-oracle> checking value of DT_WHT... Completed    ghc-boot-th-next-9.14 (lib)
+ghc-jvm-native-oracle> 12
+ghc-jvm-native-oracle> checking value of DT_WHT... 14
+ghc-jvm-native-oracle> checking for getgrgid_r... 14
+ghc-jvm-native-oracle> checking for getgrgid_r... yes
+ghc-jvm-native-oracle> checking for getgrnam_r... yes
+ghc-jvm-native-oracle> checking for getgrnam_r... yes
+ghc-jvm-native-oracle> checking for getpwnam_r... yes
+ghc-jvm-native-oracle> checking for getpwnam_r... yes
+ghc-jvm-native-oracle> checking for getpwuid_r... yes
+ghc-jvm-native-oracle> checking for getpwuid_r... yes
+ghc-jvm-native-oracle> checking for getpwnam... yes
+ghc-jvm-native-oracle> checking for getpwnam... yes
+ghc-jvm-native-oracle> checking for getpwuid... yes
+ghc-jvm-native-oracle> checking for getpwuid... yes
+ghc-jvm-native-oracle> checking for getpwent... yes
+ghc-jvm-native-oracle> checking for getpwent... yes
+ghc-jvm-native-oracle> checking for getgrent... yes
+ghc-jvm-native-oracle> checking for getgrent... yes
+ghc-jvm-native-oracle> checking for lchown... yes
+ghc-jvm-native-oracle> checking for lchown... yes
+ghc-jvm-native-oracle> checking for setenv... yes
+ghc-jvm-native-oracle> checking for setenv... yes
+ghc-jvm-native-oracle> checking for sysconf... yes
+ghc-jvm-native-oracle> checking for sysconf... yes
+ghc-jvm-native-oracle> checking for unsetenv... yes
+ghc-jvm-native-oracle> checking for unsetenv... yes
+ghc-jvm-native-oracle> checking for clearenv... no
+ghc-jvm-native-oracle> checking for nanosleep... yes
+ghc-jvm-native-oracle> checking for clearenv... no
+ghc-jvm-native-oracle> checking for nanosleep... yes
+ghc-jvm-native-oracle> checking for ptsname... yes
+ghc-jvm-native-oracle> checking for ptsname... yes
+ghc-jvm-native-oracle> checking for setitimer... yes
+ghc-jvm-native-oracle> checking for setitimer... yes
+ghc-jvm-native-oracle> checking for readdir_r... yes
+ghc-jvm-native-oracle> checking for readdir_r... yes
+ghc-jvm-native-oracle> checking for alarm... yes
+ghc-jvm-native-oracle> checking for alarm... yes
+ghc-jvm-native-oracle> checking for dup... yes
+ghc-jvm-native-oracle> checking for dup... yes
+ghc-jvm-native-oracle> checking for execv... yes
+ghc-jvm-native-oracle> checking for execv... yes
+ghc-jvm-native-oracle> checking for getpid... yes
+ghc-jvm-native-oracle> checking for getpid... yes
+ghc-jvm-native-oracle> checking for mknod... yes
+ghc-jvm-native-oracle> checking for mknod... yes
+ghc-jvm-native-oracle> checking for mkstemp... yes
+ghc-jvm-native-oracle> checking for mkstemp... yes
+ghc-jvm-native-oracle> checking for pipe... yes
+ghc-jvm-native-oracle> checking for pipe... yes
+ghc-jvm-native-oracle> checking for times... yes
+ghc-jvm-native-oracle> checking for times... yes
+ghc-jvm-native-oracle> checking for chown... yes
+ghc-jvm-native-oracle> checking for chown... yes
+ghc-jvm-native-oracle> checking for fchdir... yes
+ghc-jvm-native-oracle> checking for fchdir... yes
+ghc-jvm-native-oracle> checking for fchmod... yes
+ghc-jvm-native-oracle> checking for fchmod... yes
+ghc-jvm-native-oracle> checking for struct rlimit... yes
+ghc-jvm-native-oracle> checking for statx... no
+ghc-jvm-native-oracle> checking for struct statx... yes
+ghc-jvm-native-oracle> checking for struct rlimit... no
+ghc-jvm-native-oracle> checking for statx.stx_mnt_id... no
+ghc-jvm-native-oracle> checking for F_GETLK from fcntl.h... checking how to run the C preprocessor... yes
+ghc-jvm-native-oracle> checking for statx... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc -E
+ghc-jvm-native-oracle> no
+ghc-jvm-native-oracle> checking for struct statx... checking for egrep -e... no
+ghc-jvm-native-oracle> checking for statx.stx_mnt_id... /nix/store/xxh531z8m7qwy06jw7iqcvscxwcba7s5-gnugrep-3.12/bin/grep -E
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for O_DIRECT open flag... no
+ghc-jvm-native-oracle> no
+ghc-jvm-native-oracle> checking for F_NOCACHE from fcntl.h... checking for F_GETLK from fcntl.h... checking how to run the C preprocessor... yes
+ghc-jvm-native-oracle> checking build system type... aarch64-apple-darwin
+ghc-jvm-native-oracle> checking host system type... aarch64-apple-darwin
+ghc-jvm-native-oracle> checking target system type... aarch64-apple-darwin
+ghc-jvm-native-oracle> checking for telldir... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc -E
+ghc-jvm-native-oracle> checking for egrep -e... /nix/store/xxh531z8m7qwy06jw7iqcvscxwcba7s5-gnugrep-3.12/bin/grep -E
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for O_DIRECT open flag... no
+ghc-jvm-native-oracle> checking for F_NOCACHE from fcntl.h... yes
+ghc-jvm-native-oracle> checking build system type... aarch64-apple-darwin
+ghc-jvm-native-oracle> checking host system type... aarch64-apple-darwin
+ghc-jvm-native-oracle> checking target system type... aarch64-apple-darwin
+ghc-jvm-native-oracle> checking for telldir... yes
+ghc-jvm-native-oracle> checking for seekdir... yes
+ghc-jvm-native-oracle> checking for seekdir... yes
+ghc-jvm-native-oracle> checking for _NSGetEnviron... yes
+ghc-jvm-native-oracle> checking for _NSGetEnviron... yes
+ghc-jvm-native-oracle> checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc options needed to detect all undeclared functions... none needed
+ghc-jvm-native-oracle> checking whether execvpe is declared... no
+ghc-jvm-native-oracle> checking for execvpe... yes
+ghc-jvm-native-oracle> checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc options needed to detect all undeclared functions... no
+ghc-jvm-native-oracle> checking whether CLOCKS_PER_SEC is declared... yes
+ghc-jvm-native-oracle> checking for struct stat.st_atim... none needed
+ghc-jvm-native-oracle> checking whether execvpe is declared... no
+ghc-jvm-native-oracle> checking for execvpe... no
+ghc-jvm-native-oracle> checking for struct stat.st_mtim... no
+ghc-jvm-native-oracle> checking whether CLOCKS_PER_SEC is declared... no
+ghc-jvm-native-oracle> checking for struct stat.st_ctim... yes
+ghc-jvm-native-oracle> checking for struct stat.st_atim... no
+ghc-jvm-native-oracle> checking for struct stat.st_atimespec... no
+ghc-jvm-native-oracle> checking for struct stat.st_mtim... yes
+ghc-jvm-native-oracle> checking for struct stat.st_mtimespec... no
+ghc-jvm-native-oracle> checking for struct stat.st_ctim... yes
+ghc-jvm-native-oracle> checking for struct stat.st_ctimespec... no
+ghc-jvm-native-oracle> checking for struct stat.st_atimespec... yes
+ghc-jvm-native-oracle> checking for struct stat.st_atimensec... yes
+ghc-jvm-native-oracle> checking for struct stat.st_mtimespec... no
+ghc-jvm-native-oracle> checking for struct stat.st_mtimensec... yes
+ghc-jvm-native-oracle> checking for struct stat.st_ctimespec... no
+ghc-jvm-native-oracle> checking for struct stat.st_ctimensec... yes
+ghc-jvm-native-oracle> checking for struct stat.st_atimensec... no
+ghc-jvm-native-oracle> checking for struct stat.st_atime_n... no
+ghc-jvm-native-oracle> checking for struct stat.st_mtimensec... no
+ghc-jvm-native-oracle> checking for struct stat.st_mtime_n... no
+ghc-jvm-native-oracle> checking for struct stat.st_ctimensec... no
+ghc-jvm-native-oracle> checking for struct stat.st_ctime_n... no
+ghc-jvm-native-oracle> checking for struct stat.st_atime_n... no
+ghc-jvm-native-oracle> checking for struct stat.st_uatime... no
+ghc-jvm-native-oracle> checking for struct stat.st_mtime_n... no
+ghc-jvm-native-oracle> checking for struct stat.st_umtime... no
+ghc-jvm-native-oracle> checking for struct stat.st_ctime_n... no
+ghc-jvm-native-oracle> checking for struct stat.st_uctime... no
+ghc-jvm-native-oracle> checking for struct stat.st_uatime... no
+ghc-jvm-native-oracle> checking for struct stat.st_blocks... no
+ghc-jvm-native-oracle> checking for struct stat.st_umtime... yes
+ghc-jvm-native-oracle> checking for struct stat.st_blksize... yes
+ghc-jvm-native-oracle> checking for struct passwd.pw_gecos... no
+ghc-jvm-native-oracle> checking for struct stat.st_uctime... yes
+ghc-jvm-native-oracle> checking for utimensat... no
+ghc-jvm-native-oracle> checking for struct stat.st_blocks... yes
+ghc-jvm-native-oracle> checking for struct stat.st_blksize... yes
+ghc-jvm-native-oracle> checking for struct passwd.pw_gecos... yes
+ghc-jvm-native-oracle> checking for utimensat... yes
+ghc-jvm-native-oracle> checking for futimens... yes
+ghc-jvm-native-oracle> checking for futimens... yes
+ghc-jvm-native-oracle> checking for lutimes... yes
+ghc-jvm-native-oracle> checking for lutimes... yes
+ghc-jvm-native-oracle> checking for futimes... yes
+ghc-jvm-native-oracle> checking for futimes... yes
+ghc-jvm-native-oracle> checking for mkstemps... yes
+ghc-jvm-native-oracle> checking for mkstemps... yes
+ghc-jvm-native-oracle> checking for mkdtemp... yes
+ghc-jvm-native-oracle> checking for mkdtemp... yes
+ghc-jvm-native-oracle> checking for fsync... yes
+ghc-jvm-native-oracle> checking for fsync... yes
+ghc-jvm-native-oracle> checking whether fdatasync is declared... no
+ghc-jvm-native-oracle> checking for posix_fadvise... no
+ghc-jvm-native-oracle> checking for posix_fallocate... no
+ghc-jvm-native-oracle> checking whether tcdrain is declared... yes
+ghc-jvm-native-oracle> checking whether fdatasync is declared... yes
+ghc-jvm-native-oracle> checking whether ctermid is declared... no
+ghc-jvm-native-oracle> checking for posix_fadvise... yes
+ghc-jvm-native-oracle> checking for library containing shm_open... no
+ghc-jvm-native-oracle> checking for posix_fallocate... no
+ghc-jvm-native-oracle> checking whether tcdrain is declared... yes
+ghc-jvm-native-oracle> checking whether ctermid is declared... yes
+ghc-jvm-native-oracle> checking for library containing shm_open... none required
+ghc-jvm-native-oracle> checking for shm_open... none required
+ghc-jvm-native-oracle> checking for shm_open... yes
+ghc-jvm-native-oracle> checking for shm_unlink... yes
+ghc-jvm-native-oracle> checking for shm_unlink... yes
+ghc-jvm-native-oracle> checking value of SIGABRT... yes
+ghc-jvm-native-oracle> checking value of SIGABRT... 6
+ghc-jvm-native-oracle> checking value of SIGALRM... 6
+ghc-jvm-native-oracle> checking value of SIGALRM... 14
+ghc-jvm-native-oracle> checking value of SIGBUS... 14
+ghc-jvm-native-oracle> checking value of SIGBUS... 10
+ghc-jvm-native-oracle> checking value of SIGCHLD... 10
+ghc-jvm-native-oracle> checking value of SIGCHLD... 20
+ghc-jvm-native-oracle> checking value of SIGCONT... 20
+ghc-jvm-native-oracle> checking value of SIGCONT... 19
+ghc-jvm-native-oracle> checking value of SIGFPE... 19
+ghc-jvm-native-oracle> checking value of SIGFPE... 8
+ghc-jvm-native-oracle> checking value of SIGHUP... 8
+ghc-jvm-native-oracle> checking value of SIGHUP... 1
+ghc-jvm-native-oracle> checking value of SIGILL... 1
+ghc-jvm-native-oracle> checking value of SIGILL... 4
+ghc-jvm-native-oracle> checking value of SIGINT... 4
+ghc-jvm-native-oracle> checking value of SIGINT... 2
+ghc-jvm-native-oracle> checking value of SIGKILL... 2
+ghc-jvm-native-oracle> checking value of SIGKILL... 9
+ghc-jvm-native-oracle> checking value of SIGPIPE... 9
+ghc-jvm-native-oracle> checking value of SIGPIPE... 13
+ghc-jvm-native-oracle> checking value of SIGQUIT... 13
+ghc-jvm-native-oracle> checking value of SIGQUIT... 3
+ghc-jvm-native-oracle> checking value of SIGSEGV... 3
+ghc-jvm-native-oracle> checking value of SIGSEGV... 11
+ghc-jvm-native-oracle> checking value of SIGSTOP... 11
+ghc-jvm-native-oracle> checking value of SIGSTOP... 17
+ghc-jvm-native-oracle> checking value of SIGTERM... 17
+ghc-jvm-native-oracle> checking value of SIGTERM... 15
+ghc-jvm-native-oracle> checking value of SIGTSTP... 15
+ghc-jvm-native-oracle> checking value of SIGTSTP... 18
+ghc-jvm-native-oracle> checking value of SIGTTIN... 18
+ghc-jvm-native-oracle> checking value of SIGTTIN... 21
+ghc-jvm-native-oracle> checking value of SIGTTOU... 21
+ghc-jvm-native-oracle> checking value of SIGTTOU... 22
+ghc-jvm-native-oracle> checking value of SIGUSR1... 22
+ghc-jvm-native-oracle> checking value of SIGUSR1... 30
+ghc-jvm-native-oracle> checking value of SIGUSR2... 30
+ghc-jvm-native-oracle> checking value of SIGUSR2... 31
+ghc-jvm-native-oracle> checking value of SIGPOLL... -1
+ghc-jvm-native-oracle> checking value of SIGPROF... 31
+ghc-jvm-native-oracle> checking value of SIGPOLL... -1
+ghc-jvm-native-oracle> checking value of SIGPROF... 27
+ghc-jvm-native-oracle> checking value of SIGSYS... 27
+ghc-jvm-native-oracle> checking value of SIGSYS... 12
+ghc-jvm-native-oracle> checking value of SIGTRAP... 12
+ghc-jvm-native-oracle> checking value of SIGTRAP... 5
+ghc-jvm-native-oracle> checking value of SIGURG... 5
+ghc-jvm-native-oracle> checking value of SIGURG... 16
+ghc-jvm-native-oracle> checking value of SIGVTALRM... 16
+ghc-jvm-native-oracle> checking value of SIGVTALRM... 26
+ghc-jvm-native-oracle> checking value of SIGXCPU... 26
+ghc-jvm-native-oracle> checking value of SIGXCPU... 24
+ghc-jvm-native-oracle> checking value of SIGXFSZ... 24
+ghc-jvm-native-oracle> checking value of SIGXFSZ... 25
+ghc-jvm-native-oracle> checking value of SIG_BLOCK... 25
+ghc-jvm-native-oracle> checking value of SIG_BLOCK... 1
+ghc-jvm-native-oracle> checking value of SIG_SETMASK... 1
+ghc-jvm-native-oracle> checking value of SIG_SETMASK... 3
+ghc-jvm-native-oracle> checking value of SIG_UNBLOCK... 3
+ghc-jvm-native-oracle> checking value of SIG_UNBLOCK... 2
+ghc-jvm-native-oracle> checking value of SIGINFO... 2
+ghc-jvm-native-oracle> checking value of SIGINFO... 29
+ghc-jvm-native-oracle> checking value of SIGWINCH... 29
+ghc-jvm-native-oracle> checking value of SIGWINCH... 28
+ghc-jvm-native-oracle> checking for _SC_GETGR_R_SIZE_MAX... yes
+ghc-jvm-native-oracle> checking for _SC_GETPW_R_SIZE_MAX... yes
+ghc-jvm-native-oracle> checking return type of usleep... int
+ghc-jvm-native-oracle> checking return type of unsetenv... int
+ghc-jvm-native-oracle> checking for RTLD_NEXT from dlfcn.h... yes
+ghc-jvm-native-oracle> checking for RTLD_DEFAULT from dlfcn.h... yes
+ghc-jvm-native-oracle> checking for openpty... 28
+ghc-jvm-native-oracle> checking for _SC_GETGR_R_SIZE_MAX... yes
+ghc-jvm-native-oracle> checking for _SC_GETPW_R_SIZE_MAX... yes
+ghc-jvm-native-oracle> checking return type of usleep... int
+ghc-jvm-native-oracle> checking return type of unsetenv... int
+ghc-jvm-native-oracle> checking for RTLD_NEXT from dlfcn.h... yes
+ghc-jvm-native-oracle> checking for RTLD_DEFAULT from dlfcn.h... yes
+ghc-jvm-native-oracle> checking for openpty... yes
+ghc-jvm-native-oracle> checking for /dev/ptmx... yes
+ghc-jvm-native-oracle> checking for /dev/ptc... no
+ghc-jvm-native-oracle> checking for library containing dlopen... yes
+ghc-jvm-native-oracle> checking for /dev/ptmx... yes
+ghc-jvm-native-oracle> checking for /dev/ptc... no
+ghc-jvm-native-oracle> checking for library containing dlopen... none required
+ghc-jvm-native-oracle> checking for library containing sem_close... none required
+ghc-jvm-native-oracle> checking for library containing sem_close... none required
+ghc-jvm-native-oracle> checking whether sem_getvalue is declared... yes
+ghc-jvm-native-oracle> configure: creating ./config.status
+ghc-jvm-native-oracle> config.status: creating unix.buildinfo
+ghc-jvm-native-oracle> config.status: creating include/HsUnixConfig.h
+ghc-jvm-native-oracle> none required
+ghc-jvm-native-oracle> checking whether sem_getvalue is declared... Building     unix-2.8.8.0 (lib)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> configure: creating ./config.status
+ghc-jvm-native-oracle> config.status: creating unix.buildinfo
+ghc-jvm-native-oracle> config.status: creating include/HsUnixConfig.h
+ghc-jvm-native-oracle> Building     unix-2.8.8.0 (lib)
+ghc-jvm-native-oracle> Installing   unix-2.8.8.0 (lib)
+ghc-jvm-native-oracle> Installing   unix-2.8.8.0 (lib)
+ghc-jvm-native-oracle> Completed    unix-2.8.8.0 (lib)
+ghc-jvm-native-oracle> Starting     file-io-0.1.5 (lib)
+ghc-jvm-native-oracle> Completed    unix-2.8.8.0 (lib)
+ghc-jvm-native-oracle> Starting     semaphore-compat-1.0.0 (lib)
+ghc-jvm-native-oracle> Starting     file-io-0.1.5 (lib)
+ghc-jvm-native-oracle> Building     file-io-0.1.5 (lib)
+ghc-jvm-native-oracle> Building     file-io-0.1.5 (lib)
+ghc-jvm-native-oracle> Building     semaphore-compat-1.0.0 (lib)
+ghc-jvm-native-oracle> Installing   semaphore-compat-1.0.0 (lib)
+ghc-jvm-native-oracle> Completed    semaphore-compat-1.0.0 (lib)
+ghc-jvm-native-oracle> Installing   file-io-0.1.5 (lib)
+ghc-jvm-native-oracle> Installing   file-io-0.1.5 (lib)
+ghc-jvm-native-oracle> Completed    file-io-0.1.5 (lib)
+ghc-jvm-native-oracle> Starting     directory-1.3.10.0 (lib)
+ghc-jvm-native-oracle> Completed    file-io-0.1.5 (lib)
+ghc-jvm-native-oracle> Starting     directory-1.3.10.0 (lib)
+ghc-jvm-native-oracle> [runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/directory-1.3.10.0")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:directory"], setupKeepTempFiles = Last {getLast = Just False}}
+ghc-jvm-native-oracle> [runConfigureScript] configureScriptPath = /nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/directory-1.3.10.0/configure
+ghc-jvm-native-oracle> [runConfigureScript] configureFile = /nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/directory-1.3.10.0/configure
+ghc-jvm-native-oracle> [runConfigureScript] arg = --prefix=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin --bindir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/bin --libdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016 --libexecdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016/libexec --datadir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016/share --sysconfdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+ghc-jvm-native-oracle> [runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/directory-1.3.10.0")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:directory"], setupKeepTempFiles = Last {getLast = Just False}}
+ghc-jvm-native-oracle> [runConfigureScript] configureScriptPath = /nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/directory-1.3.10.0/configure
+ghc-jvm-native-oracle> [runConfigureScript] configureFile = /nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/directory-1.3.10.0/configure
+ghc-jvm-native-oracle> [runConfigureScript] arg = --prefix=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin --bindir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/bin --libdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016 --libexecdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016/libexec --datadir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016/share --sysconfdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+ghc-jvm-native-oracle> checking whether the C compiler works... yes
+ghc-jvm-native-oracle> checking for C compiler default output file name... a.out
+ghc-jvm-native-oracle> checking for suffix of executables... checking whether the C compiler works...
+ghc-jvm-native-oracle> checking whether we are cross compiling... yes
+ghc-jvm-native-oracle> checking for C compiler default output file name... a.out
+ghc-jvm-native-oracle> checking for suffix of executables...
+ghc-jvm-native-oracle> checking whether we are cross compiling... no
+ghc-jvm-native-oracle> checking for suffix of object files... o
+ghc-jvm-native-oracle> checking whether the compiler supports GNU C... yes
+ghc-jvm-native-oracle> checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... yes
+ghc-jvm-native-oracle> checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... none needed
+ghc-jvm-native-oracle> checking for stdio.h... no
+ghc-jvm-native-oracle> checking for suffix of object files... yes
+ghc-jvm-native-oracle> checking for stdlib.h... o
+ghc-jvm-native-oracle> checking whether the compiler supports GNU C... yes
+ghc-jvm-native-oracle> checking for string.h... yes
+ghc-jvm-native-oracle> checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... yes
+ghc-jvm-native-oracle> checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... yes
+ghc-jvm-native-oracle> checking for inttypes.h... yes
+ghc-jvm-native-oracle> checking for stdint.h... none needed
+ghc-jvm-native-oracle> checking for stdio.h... yes
+ghc-jvm-native-oracle> checking for strings.h... yes
+ghc-jvm-native-oracle> checking for stdlib.h... yes
+ghc-jvm-native-oracle> checking for sys/stat.h... yes
+ghc-jvm-native-oracle> checking for string.h... yes
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for sys/types.h... checking for inttypes.h... yes
+ghc-jvm-native-oracle> checking for stdint.h... yes
+ghc-jvm-native-oracle> checking for unistd.h... yes
+ghc-jvm-native-oracle> checking for strings.h... yes
+ghc-jvm-native-oracle> checking for fcntl.h... yes
+ghc-jvm-native-oracle> checking for sys/stat.h... yes
+ghc-jvm-native-oracle> checking for limits.h... yes
+ghc-jvm-native-oracle> checking for sys/types.h... yes
+ghc-jvm-native-oracle> checking for sys/types.h... (cached) yes
+ghc-jvm-native-oracle> checking for sys/stat.h... (cached) yes
+ghc-jvm-native-oracle> checking for time.h... yes
+ghc-jvm-native-oracle> checking for unistd.h... yes
+ghc-jvm-native-oracle> checking for realpath... yes
+ghc-jvm-native-oracle> checking for fcntl.h... yes
+ghc-jvm-native-oracle> checking for limits.h... yes
+ghc-jvm-native-oracle> checking for sys/types.h... (cached) yes
+ghc-jvm-native-oracle> checking for sys/stat.h... (cached) yes
+ghc-jvm-native-oracle> checking for time.h... yes
+ghc-jvm-native-oracle> checking for realpath... yes
+ghc-jvm-native-oracle> checking for utimensat... yes
+ghc-jvm-native-oracle> checking for utimensat... yes
+ghc-jvm-native-oracle> checking for CreateSymbolicLinkW... no
+ghc-jvm-native-oracle> checking for GetFinalPathNameByHandleW... yes
+ghc-jvm-native-oracle> checking for CreateSymbolicLinkW... no
+ghc-jvm-native-oracle> configure: creating ./config.status
+ghc-jvm-native-oracle> no
+ghc-jvm-native-oracle> checking for GetFinalPathNameByHandleW... config.status: creating HsDirectoryConfig.h
+ghc-jvm-native-oracle> Building     directory-1.3.10.0 (lib)
+ghc-jvm-native-oracle> no
+ghc-jvm-native-oracle> configure: creating ./config.status
+ghc-jvm-native-oracle> config.status: creating HsDirectoryConfig.h
+ghc-jvm-native-oracle> Building     directory-1.3.10.0 (lib)
+ghc-jvm-native-oracle> Installing   directory-1.3.10.0 (lib)
+ghc-jvm-native-oracle> Completed    directory-1.3.10.0 (lib)
+ghc-jvm-native-oracle> Starting     process-1.6.29.0 (lib)
+ghc-jvm-native-oracle> Starting     alex-3.5.4.0 (exe:alex)
+ghc-jvm-native-oracle> Installing   directory-1.3.10.0 (lib)
+ghc-jvm-native-oracle> Completed    directory-1.3.10.0 (lib)
+ghc-jvm-native-oracle> Starting     process-1.6.29.0 (lib)
+ghc-jvm-native-oracle> Starting     hpc-0.7.0.2 (lib)
+ghc-jvm-native-oracle> Building     alex-3.5.4.0 (exe:alex)
+ghc-jvm-native-oracle> [runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/process-1.6.29.0")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:process"], setupKeepTempFiles = Last {getLast = Just False}}
+ghc-jvm-native-oracle> [runConfigureScript] configureScriptPath = /nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/process-1.6.29.0/configure
+ghc-jvm-native-oracle> [runConfigureScript] configureFile = /nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/process-1.6.29.0/configure
+ghc-jvm-native-oracle> [runConfigureScript] arg = --prefix=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin --bindir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/bin --libdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568 --libexecdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568/libexec --datadir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568/share --sysconfdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+ghc-jvm-native-oracle> [runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/process-1.6.29.0")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:process"], setupKeepTempFiles = Last {getLast = Just False}}
+ghc-jvm-native-oracle> [runConfigureScript] configureScriptPath = /nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/process-1.6.29.0/configure
+ghc-jvm-native-oracle> [runConfigureScript] configureFile = /nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/src/process-1.6.29.0/configure
+ghc-jvm-native-oracle> [runConfigureScript] arg = --prefix=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin --bindir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/bin --libdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568 --libexecdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568/libexec --datadir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568/share --sysconfdir=/nix/store/fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+ghc-jvm-native-oracle> Building     hpc-0.7.0.2 (lib)
+ghc-jvm-native-oracle> checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+ghc-jvm-native-oracle> checking whether the C compiler works... yes
+ghc-jvm-native-oracle> checking for C compiler default output file name... a.out
+ghc-jvm-native-oracle> checking for suffix of executables... checking whether the C compiler works...
+ghc-jvm-native-oracle> checking whether we are cross compiling... yes
+ghc-jvm-native-oracle> checking for C compiler default output file name... a.out
+ghc-jvm-native-oracle> checking for suffix of executables...
+ghc-jvm-native-oracle> checking whether we are cross compiling... no
+ghc-jvm-native-oracle> checking for suffix of object files... o
+ghc-jvm-native-oracle> checking whether the compiler supports GNU C... yes
+ghc-jvm-native-oracle> checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... no
+ghc-jvm-native-oracle> checking for suffix of object files... yes
+ghc-jvm-native-oracle> checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... o
+ghc-jvm-native-oracle> checking whether the compiler supports GNU C... none needed
+ghc-jvm-native-oracle> checking for stdio.h... yes
+ghc-jvm-native-oracle> checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... yes
+ghc-jvm-native-oracle> checking for stdlib.h... yes
+ghc-jvm-native-oracle> checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... yes
+ghc-jvm-native-oracle> checking for string.h... none needed
+ghc-jvm-native-oracle> checking for stdio.h... yes
+ghc-jvm-native-oracle> checking for inttypes.h... yes
+ghc-jvm-native-oracle> checking for stdlib.h... yes
+ghc-jvm-native-oracle> checking for stdint.h... yes
+ghc-jvm-native-oracle> checking for string.h... yes
+ghc-jvm-native-oracle> checking for strings.h... yes
+ghc-jvm-native-oracle> checking for inttypes.h... yes
+ghc-jvm-native-oracle> checking for sys/stat.h... yes
+ghc-jvm-native-oracle> checking for stdint.h... yes
+ghc-jvm-native-oracle> checking for sys/types.h... yes
+ghc-jvm-native-oracle> checking for strings.h... yes
+ghc-jvm-native-oracle> checking for unistd.h... yes
+ghc-jvm-native-oracle> checking for sys/stat.h... yes
+ghc-jvm-native-oracle> checking for vfork.h... yes
+ghc-jvm-native-oracle> checking for sys/types.h... Installing   hpc-0.7.0.2 (lib)
+ghc-jvm-native-oracle> no
+ghc-jvm-native-oracle> checking for pid_t... yes
+ghc-jvm-native-oracle> checking for unistd.h... yes
+ghc-jvm-native-oracle> checking for vfork.h... Completed    hpc-0.7.0.2 (lib)
+ghc-jvm-native-oracle> no
+ghc-jvm-native-oracle> checking for pid_t... yes
+ghc-jvm-native-oracle> checking for fork... yes
+ghc-jvm-native-oracle> checking for fork... yes
+ghc-jvm-native-oracle> checking for vfork... yes
+ghc-jvm-native-oracle> checking for vfork... yes
+ghc-jvm-native-oracle> checking for working fork... yes
+ghc-jvm-native-oracle> checking for working fork... yes
+ghc-jvm-native-oracle> checking for working vfork... (cached) yes
+ghc-jvm-native-oracle> checking for signal.h... yes
+ghc-jvm-native-oracle> checking for sys/wait.h... yes
+ghc-jvm-native-oracle> checking for fcntl.h... yes
+ghc-jvm-native-oracle> checking for setitimer... yes
+ghc-jvm-native-oracle> checking for working vfork... (cached) yes
+ghc-jvm-native-oracle> checking for signal.h... yes
+ghc-jvm-native-oracle> checking for sys/wait.h... yes
+ghc-jvm-native-oracle> checking for fcntl.h... yes
+ghc-jvm-native-oracle> checking for setitimer... yes
+ghc-jvm-native-oracle> checking for sysconf... yes
+ghc-jvm-native-oracle> checking for sysconf... yes
+ghc-jvm-native-oracle> checking for execvpe... no
+ghc-jvm-native-oracle> checking for pipe2... yes
+ghc-jvm-native-oracle> checking for execvpe... no
+ghc-jvm-native-oracle> checking for spawn.h... yes
+ghc-jvm-native-oracle> checking for posix_spawnp... no
+ghc-jvm-native-oracle> checking for pipe2... no
+ghc-jvm-native-oracle> checking for spawn.h... yes
+ghc-jvm-native-oracle> checking for posix_spawnp... yes
+ghc-jvm-native-oracle> checking for posix_spawn_file_actions_addchdir_np... Installing   alex-3.5.4.0 (exe:alex)
+ghc-jvm-native-oracle> Completed    alex-3.5.4.0 (exe:alex)
+ghc-jvm-native-oracle> Starting     genprimopcode-0.1 (exe:genprimopcode)
+ghc-jvm-native-oracle> Starting     Cabal-syntax-3.17.0.0 (lib)
+ghc-jvm-native-oracle> Starting     genprimopcode-0.1 (exe:genprimopcode)
+ghc-jvm-native-oracle> Starting     Cabal-syntax-3.17.0.0 (lib)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking for posix_spawn_file_actions_addchdir_np... yes
+ghc-jvm-native-oracle> checking for posix_spawn_file_actions_addchdir... no
+ghc-jvm-native-oracle> checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc options needed to detect all undeclared functions... none needed
+ghc-jvm-native-oracle> checking whether POSIX_SPAWN_SETSID is declared... yes
+ghc-jvm-native-oracle> checking for posix_spawn_file_actions_addchdir... yes
+ghc-jvm-native-oracle> checking whether POSIX_SPAWN_SETSID_NP is declared... no
+ghc-jvm-native-oracle> checking whether POSIX_SPAWN_SETPGROUP is declared... no
+ghc-jvm-native-oracle> checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc options needed to detect all undeclared functions... yes
+ghc-jvm-native-oracle> checking whether posix_spawn reports errors sensibly... none needed
+ghc-jvm-native-oracle> checking whether POSIX_SPAWN_SETSID is declared... yes
+ghc-jvm-native-oracle> checking whether POSIX_SPAWN_SETSID_NP is declared... no
+ghc-jvm-native-oracle> checking whether POSIX_SPAWN_SETPGROUP is declared... yes
+ghc-jvm-native-oracle> checking whether posix_spawn reports errors sensibly... yes
+ghc-jvm-native-oracle> checking value of SIG_DFL... -1
+ghc-jvm-native-oracle> checking value of SIG_IGN... Building     Cabal-syntax-3.17.0.0 (lib)
+ghc-jvm-native-oracle> Building     genprimopcode-0.1 (exe:genprimopcode)
+ghc-jvm-native-oracle> -1
+ghc-jvm-native-oracle> Building     genprimopcode-0.1 (exe:genprimopcode)
+ghc-jvm-native-oracle> yes
+ghc-jvm-native-oracle> checking value of SIG_DFL... configure: creating ./config.status
+ghc-jvm-native-oracle> Building     Cabal-syntax-3.17.0.0 (lib)
+ghc-jvm-native-oracle> -1
+ghc-jvm-native-oracle> checking value of SIG_IGN... config.status: creating include/HsProcessConfig.h
+ghc-jvm-native-oracle> -1
+ghc-jvm-native-oracle> Building     process-1.6.29.0 (lib)
+ghc-jvm-native-oracle> configure: creating ./config.status
+ghc-jvm-native-oracle> config.status: creating include/HsProcessConfig.h
+ghc-jvm-native-oracle> Building     process-1.6.29.0 (lib)
+ghc-jvm-native-oracle> Installing   process-1.6.29.0 (lib)
+ghc-jvm-native-oracle> Completed    process-1.6.29.0 (lib)
+ghc-jvm-native-oracle> Starting     deriveConstants-0.1 (exe:deriveConstants)
+ghc-jvm-native-oracle> Installing   process-1.6.29.0 (lib)
+ghc-jvm-native-oracle> Completed    process-1.6.29.0 (lib)
+ghc-jvm-native-oracle> Starting     hsc2hs-0.68.10 (exe:hsc2hs)
+ghc-jvm-native-oracle> Starting     ghc-toolchain-0.1.0.0 (lib)
+ghc-jvm-native-oracle> Starting     deriveConstants-0.1 (exe:deriveConstants)
+ghc-jvm-native-oracle> Building     deriveConstants-0.1 (exe:deriveConstants)
+ghc-jvm-native-oracle> Building     deriveConstants-0.1 (exe:deriveConstants)
+ghc-jvm-native-oracle> Building     ghc-toolchain-0.1.0.0 (lib)
+ghc-jvm-native-oracle> Building     hsc2hs-0.68.10 (exe:hsc2hs)
+ghc-jvm-native-oracle> Installing   genprimopcode-0.1 (exe:genprimopcode)
+ghc-jvm-native-oracle> Completed    genprimopcode-0.1 (exe:genprimopcode)
+ghc-jvm-native-oracle> Installing   genprimopcode-0.1 (exe:genprimopcode)
+ghc-jvm-native-oracle> Completed    genprimopcode-0.1 (exe:genprimopcode)
+ghc-jvm-native-oracle> Installing   deriveConstants-0.1 (exe:deriveConstants)
+ghc-jvm-native-oracle> Completed    deriveConstants-0.1 (exe:deriveConstants)
+ghc-jvm-native-oracle> Installing   deriveConstants-0.1 (exe:deriveConstants)
+ghc-jvm-native-oracle> Completed    deriveConstants-0.1 (exe:deriveConstants)
+ghc-jvm-native-oracle> Installing   ghc-toolchain-0.1.0.0 (lib)
+ghc-jvm-native-oracle> Completed    ghc-toolchain-0.1.0.0 (lib)
+ghc-jvm-native-oracle> Starting     ghc-toolchain-bin-0.1.0.0 (exe:ghc-toolchain-bin)
+ghc-jvm-native-oracle> Building     ghc-toolchain-bin-0.1.0.0 (exe:ghc-toolchain-bin)
+ghc-jvm-native-oracle> Installing   hsc2hs-0.68.10 (exe:hsc2hs)
+ghc-jvm-native-oracle> Completed    hsc2hs-0.68.10 (exe:hsc2hs)
+ghc-jvm-native-oracle> Installing   ghc-toolchain-bin-0.1.0.0 (exe:ghc-toolchain-bin)
+ghc-jvm-native-oracle> Completed    ghc-toolchain-bin-0.1.0.0 (exe:ghc-toolchain-bin)
+ghc-jvm-native-oracle> Installing   Cabal-syntax-3.17.0.0 (lib)
+ghc-jvm-native-oracle> Installing   Cabal-syntax-3.17.0.0 (lib)
+ghc-jvm-native-oracle> Completed    Cabal-syntax-3.17.0.0 (lib)
+ghc-jvm-native-oracle> Starting     Cabal-3.17.0.1 (lib)
+ghc-jvm-native-oracle> Completed    Cabal-syntax-3.17.0.0 (lib)
+ghc-jvm-native-oracle> Starting     Cabal-3.17.0.1 (lib)
+ghc-jvm-native-oracle> Building     Cabal-3.17.0.1 (lib)
+ghc-jvm-native-oracle> Building     Cabal-3.17.0.1 (lib)
+ghc-jvm-native-oracle> Installing   Cabal-3.17.0.1 (lib)
+ghc-jvm-native-oracle> Installing   Cabal-3.17.0.1 (lib)
+ghc-jvm-native-oracle> Completed    Cabal-3.17.0.1 (lib)
+ghc-jvm-native-oracle> Completed    Cabal-3.17.0.1 (lib)
+ghc-jvm-native-oracle> Starting     ghc-boot-9.14 (all, legacy fallback: build-type is Custom)
+ghc-jvm-native-oracle> Building     ghc-boot-9.14 (all, legacy fallback: build-type is Custom)
+ghc-jvm-native-oracle> Installing   ghc-boot-9.14 (all, legacy fallback: build-type is Custom)
+ghc-jvm-native-oracle> Completed    ghc-boot-9.14 (all, legacy fallback: build-type is Custom)
+ghc-jvm-native-oracle> Starting     ghci-9.14 (lib)
+ghc-jvm-native-oracle> Starting     ghc-pkg-9.14 (exe:ghc-pkg)
+ghc-jvm-native-oracle> Building     ghci-9.14 (lib)
+ghc-jvm-native-oracle> Building     ghc-pkg-9.14 (exe:ghc-pkg)
+ghc-jvm-native-oracle> Installing   ghc-pkg-9.14 (exe:ghc-pkg)
+ghc-jvm-native-oracle> Completed    ghc-pkg-9.14 (exe:ghc-pkg)
+ghc-jvm-native-oracle> Installing   ghci-9.14 (lib)
+ghc-jvm-native-oracle> Completed    ghci-9.14 (lib)
+ghc-jvm-native-oracle> Starting     ghc-9.14 (all, legacy fallback: build-type is Custom)
+ghc-jvm-native-oracle> Building     ghc-9.14 (all, legacy fallback: build-type is Custom)

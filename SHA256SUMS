@@ -84,7 +84,7 @@ d088243c3b82927c8b09de95e65142de522b9bf964aed4e3fcc9a70049156630  goals/0013-pri
 63b2b7b20a596ba1370eacb77be83daea45bc06e20b406519565292bc4e7845e  goals/0017-conformance-qualification-and-tooling.md
 b6e067d5d09c69d19dd9f13e6ebfc8e141e00f727ffc467174a922adc8e0a696  goals/0018-performance-and-jit-optimization.md
 d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec  goals/0019-release-upstreaming-and-version-adapters.md
-94053c5372a7143d0a69afb51423821bfd8839f8512c6f2a81702aefc662d4fb  goals/0020-native-ghc-reproducible-oracle-provenance.md
+91e2f2c1109e3a84e0488cf8e8d1bd3153d8fc6dadbcb61991bf75dff264407a  goals/0020-native-ghc-reproducible-oracle-provenance.md
 78a084d35a7e5490640caf20abf680efcef69b27894d927209eaa49d7a4c5b9e  goals/INDEX.md
 579a2d776b9b87f80a8fda94def83208d9fbd73728dc35b60859d8d0903a0854  goals/TEMPLATE.md
 c467a40b5a83c82ff5eb24315b3e770c49a7a07ae0d225e5fdd7559ee1deacf9  inputs/01-source-cross-review.md
@@ -1533,10 +1533,16 @@ d8632b156acc8f7f0ede9d2bbb3b11a3d3d2918cc27a91f37d9df0ccfe905d9a  oracle/0001/ev
 fcd0fe3ec2a466140561aa34e4196d49dfdc952f5f4fb24691a7ff7e970801e8  oracle/0001/evidence/2026-08-22T490000Z-0020-p-det-optp-stage2-base-capture-review/README.md
 9efe5e9dbb2cf37d1361fa19502c6d31dfaacc7539d33b8115b3a4ba6bab6ac9  oracle/0001/evidence/2026-08-22T490000Z-0020-p-det-optp-stage2-base-capture-review/report.json
 bf90402bec620a120b6ba5f626ef5226b28845279d36b449745a82540ea63ef0  oracle/0001/evidence/2026-08-22T490000Z-0020-p-det-optp-stage2-base-capture-review/task.json
-5eb741b767169b6dc56000090f2940331062ac8f94a6b29719622a698d19d433  oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/README.md
+ea89cd5f6425b7b6f76ef0ccc3bff8db90bf7194220350e6b883f0fed642b8ff  oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/AUTHORIZED
+d193e1f4a90558aca2dc2a6c9739a72b47fcd586459012a2bb79d1c09c40b255  oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/README.md
+d3ec1d647cb00f521509946cd92d66a41f2a575e4b0fed36638d1a0f8d109f23  oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/aborted-preflight.md
+fd88fc646ef267bd88b1952463ab559df26be9c0fc9eeb390f32fa94dce370c6  oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/attribution-scan.md
+34d3fc34edec15fe6bd0982314c1b01a76a78afdbc679b39741be1ce530a4f7a  oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/measurements.json
+848b91bfc19c2a880a3adfe2c42fa0fe6e6668737731388ecd89ce612a994c16  oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/nix-build.aborted-preflight.log
 33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae  oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/prev_native_ghc.nix
 f88efb80c7d2f075c636cdb09cc08851bc2c1147b1c3dbdc4c1f88dfaaca57fd  oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/supervise_nix_build.py
 e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958  oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/wired_native_ghc.nix
+08e4685d64e8da1c2f4a99e5b2d2abdcc0af345e18967502760ade6c8cd9341d  oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/wrapper.log
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
