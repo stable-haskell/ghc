@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1679,
+  "file_count": 1682,
   "files": [
     {
       "path": ".envrc",
@@ -7818,6 +7818,21 @@
       "path": "oracle/0001/evidence/2026-08-22T580000Z-0020-history-attribution-correction/worktree-inventory.md",
       "bytes": 2094,
       "sha256": "2cdde98c814b65f6b748a5bf2228da91439d5259987b09c50a5801b7518f3a7d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T590000Z-0020-review-196-reassessment/README.md",
+      "bytes": 1029,
+      "sha256": "690a7508815202184a7b9ea7b28ea819dddc424575065f466bb0c977fbad7446"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T590000Z-0020-review-196-reassessment/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "b57ac0f09995a592354a57b4dac6370d84a230bab973280e55303960edc65c03"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T590000Z-0020-review-196-reassessment/report.json",
+      "bytes": 1489,
+      "sha256": "687d9e65445d5c2dc44cf79b804f46f621b53e672d1bc500ce30fde147e69b91"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

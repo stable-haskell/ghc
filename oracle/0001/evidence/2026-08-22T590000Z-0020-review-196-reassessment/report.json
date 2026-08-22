@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-review-196-reassessment",
+  "goal_id": "0020",
+  "role": "coordinator-reassessment",
+  "base_commit": "9ce7031b87e454d5b86ab04479a3a9a18b587a13",
+  "prior_review": "oracle/0001/evidence/2026-08-22T570000Z-0020-review-196/report.json",
+  "correction_evidence": "oracle/0001/evidence/2026-08-22T580000Z-0020-history-attribution-correction/",
+  "status": "completed",
+  "summary": "VERDICT: coordinator MAY place annotated tag review-196 on 9ce7031 (done). Tag-blocking findings resolved: AGENTS-12 attribution corrected via controlled commit-tree rewrite (580000Z); scaffold validate/check/ready pass. Carry-forward highs (AC6, stale artifacts manifest, F13, pgcg3a3n) block Goal 0020 completion only. Freeze lifted for 550000Z capture enablement wire only; no native-ghc build until authorized wire slice.",
+  "verdict": {
+    "may_place_review_196_tag": true,
+    "tag_placed_on": "9ce7031b87e454d5b86ab04479a3a9a18b587a13",
+    "tag_blocked_by_snapshot_unsafe": false,
+    "next_permitted_work": "550000Z base install-step capture enablement wire per MAY; one supervised NEW-drv; no E6/E7; no Goal 0020 completion; no push."
+  },
+  "checks": {
+    "make_validate": "pass",
+    "make_check": "pass",
+    "make_ready": "pass",
+    "attribution_scan_since_review_146": "zero forbidden trailers",
+    "review_146_tag_unchanged": "7edd669b3e54cab9b090d8acf1668d258ff31e6a",
+    "commits_since_review_146_at_tag": 48
+  },
+  "children_active": false
+}

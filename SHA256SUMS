@@ -1561,6 +1561,9 @@ dfb4aaa7461f2dfa587231cf4bbaa5715a961f6b5118b0a1025749a2cae3bb36  oracle/0001/ev
 27d853bdc9e6c1fc72f546cabdd9f0fe959990f7ddd0ded50ab31b9ba6b8c82c  oracle/0001/evidence/2026-08-22T580000Z-0020-history-attribution-correction/SHA256SUMS
 44149bbd194174c1001ba6230f4cdcd5ee640ab36a3bb0c8b9fa8b32ef17ca13  oracle/0001/evidence/2026-08-22T580000Z-0020-history-attribution-correction/commit-map.json
 2cdde98c814b65f6b748a5bf2228da91439d5259987b09c50a5801b7518f3a7d  oracle/0001/evidence/2026-08-22T580000Z-0020-history-attribution-correction/worktree-inventory.md
+690a7508815202184a7b9ea7b28ea819dddc424575065f466bb0c977fbad7446  oracle/0001/evidence/2026-08-22T590000Z-0020-review-196-reassessment/README.md
+b57ac0f09995a592354a57b4dac6370d84a230bab973280e55303960edc65c03  oracle/0001/evidence/2026-08-22T590000Z-0020-review-196-reassessment/SHA256SUMS
+687d9e65445d5c2dc44cf79b804f46f621b53e672d1bc500ce30fde147e69b91  oracle/0001/evidence/2026-08-22T590000Z-0020-review-196-reassessment/report.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
