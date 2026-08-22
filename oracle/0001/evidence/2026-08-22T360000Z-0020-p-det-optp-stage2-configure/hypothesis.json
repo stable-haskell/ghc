@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "kind": "hypothesis",
+  "not_an_oracle": true,
+  "experiment": "P-DET-OPTP-STAGE2-CONFIGURE",
+  "revision": 9,
+  "addresses": "err=no-primary-source",
+  "not_e6": true,
+  "not_e7": true,
+  "native_ghc_build": false,
+  "live_recipe_edit": false,
+  "executed": false,
+  "authorized": false,
+  "statement": "After MAY, copying this helper over the live wrap helper lets Cabal configure-class hp2ps/unlit probes with modes=none leftover=0 and only $out -optP macros succeed by using cwd-only shadow rewrite (hashed .p-det-optp-out-stable relative strings) instead of identify_source_dirs fail-closed. Mixed --info+optP, missing macros, optP traversal, and -c without proper source still fail-closed. QUERY passthrough unchanged. ARGV_SHAPE_ON_ERROR stays False.",
+  "falsifier": "Live wrap edited before MAY; configure probe still raises no-primary-source; rewritten argv contains $out absolute path; -I. added; QUERY allowlist broadened; mixed --info+optP passes; missing cabal_macros.h passes; ARGV_SHAPE left True; cleanup_shadow restored in finally; E6/E7 started; --rebuild of failed first realization.",
+  "protected_paths": [
+    "oracle/expected/",
+    "nix/native-ghc.nix until MAY",
+    "nix/cabal-e1-storedir-wrapper.py until MAY",
+    "nix/optp_out_stable.py until MAY",
+    "no E6 ghcversion-file",
+    "no E7 no_uuid",
+    "stable-ghc-9.14 @ 2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "incomplete out izarymsg preserved"
+  ],
+  "timeout_hard_cap_seconds": 14400,
+  "no_output_hard_cap_seconds": 1200,
+  "network": "disabled"
+}

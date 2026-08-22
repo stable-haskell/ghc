@@ -1,0 +1,11 @@
+Quoted from 2026-08-22T340000Z-0020-p-det-optp-stage2-diag-wire/captured/wrap-probe-summary.txt
+(STAGE2-DIAG wrap-probe with ARGV_SHAPE_ON_ERROR=True on live helper at wire time).
+
+FACT shape optP-hp2ps-macros-no-source:
+OptPArgvShape v1 modes=none leftover=0 rsp=0 n=2 err=no-primary-source : -optP-include -optP<macros>
+
+FACT shape optP-unlit-macros-no-source:
+OptPArgvShape v1 modes=none leftover=0 rsp=0 n=2 err=no-primary-source : -optP-include -optP<macros>
+
+FACT shape mixed-info-optP:
+OptPArgvShape v1 modes=--info leftover=0 rsp=0 n=3 err=no-primary-source : -optP-include -optP<macros> --info
