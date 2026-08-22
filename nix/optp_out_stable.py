@@ -2,11 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-OUT-STABLE proposed transform. Not wired into the live wrap.
 
-Revision 9: P-DET-OPTP-STAGE2-CONFIGURE. Bounded cwd-only shadow for
-configure-class optP-only argv (modes=none leftover=0, $out -optP macros,
-no source). Not wired. Not QUERY passthrough; hashed -optP relative strings
-preserved. No -I.; cleanup_shadow still not in finally. ARGV_SHAPE_ON_ERROR
-False.
+Revision 11: P-DET-OPTP-STAGE2-BASE. Bounded library --make cwd-only shadow for
+captured base argv class (--make -fbuilding-cabal-package -XNoImplicitPrelude,
+no -no-hs-main, $out -optP). Not wired. Not broadening exe
+is_cabal_make_optp_probe (-no-hs-main / no-primary-source class).
 
 Revision 8: P-DET-OPTP-STAGE2-DIAG capture complete; still fail-closed; no query
 broaden; no -I.; lifecycle cleanup_shadow still not in finally. Shape returned
@@ -1128,6 +1127,34 @@ def is_cabal_make_optp_probe(expanded: list[str], out: str) -> bool:
     return True
 
 
+def is_cabal_library_make_optp_probe(expanded: list[str], out: str) -> bool:
+    """True for captured Cabal library --make argv with $out -optP macros.
+
+    FACT (500000Z OptPArgvCapture): base modes=--make leftover=241 rsp=1
+    n=40 err=missing-source; -fbuilding-cabal-package -XNoImplicitPrelude,
+    module leftovers, no -no-hs-main. Exe class (-no-hs-main) stays on
+    is_cabal_make_optp_probe (no-primary-source). identify_source_dirs fails
+    when resolve_via_finder cannot locate module targets for shadow selection;
+    cwd-only shadow suffices for -optP-include macro lookup.
+    """
+    if "--make" not in expanded:
+        return False
+    if "-fbuilding-cabal-package" not in expanded:
+        return False
+    if "-XNoImplicitPrelude" not in expanded:
+        return False
+    if "-no-hs-main" in expanded:
+        return False
+    if not collect_out_optp_files(expanded, out):
+        return False
+    for forbidden in ("-c", "-E", "-M", "-S", "-C", "--interactive", "--info"):
+        if forbidden in expanded:
+            return False
+    if any(tok in QUERY_PASSTHROUGH_TOKENS for tok in expanded):
+        return False
+    return True
+
+
 def is_pure_query_passthrough(expanded: list[str]) -> bool:
     """True iff argv is only allowlisted pre-compile queries plus flags.
 
@@ -1209,6 +1236,10 @@ def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
             source_dirs = [cwd_real]
             cwd_lookup = True
         elif is_cabal_make_optp_probe(expanded, out):
+            cwd_real = os.path.realpath(cwd)
+            source_dirs = [cwd_real]
+            cwd_lookup = True
+        elif is_cabal_library_make_optp_probe(expanded, out):
             cwd_real = os.path.realpath(cwd)
             source_dirs = [cwd_real]
             cwd_lookup = True

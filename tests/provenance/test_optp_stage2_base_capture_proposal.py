@@ -34,7 +34,9 @@ FLAKE_FRAGMENT = ENABLE_EV / "proposed_flake_packages.fragment"
 HP2PS_LOG = WIRE / "captured/0c76rq9/stage2-cabal-logs/hp2ps-0.1-hp2ps.log"
 UNLIT_LOG = WIRE / "captured/0c76rq9/stage2-cabal-logs/unlit-0.1-unlit.log"
 BASE_LOG = WIRE / "captured/0c76rq9/stage2-cabal-logs/base-4.22.0.0.log"
-LIVE_HELPER_SHA = "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3"
+LIVE_HELPER_SHA = (
+    "8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84"
+)
 LIVE_NIX_SHA = "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae"
 PROPOSED_NIX_SHA = (
     "e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958"

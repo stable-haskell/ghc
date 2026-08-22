@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""P-DET-OPTP-STAGE2-BASE semantic tests (510000Z proposal; not wired).
+"""P-DET-OPTP-STAGE2-BASE semantic tests (520000Z MAY wired rev 11).
 
 Captured shape (500000Z): base modes=--make leftover=241 rsp=1 n=40
 err=missing-source; -fbuilding-cabal-package -XNoImplicitPrelude, no -no-hs-main.
-Live (40d54cf3) fail-first; proposed (8c4fb4f1) cwd-only library --make shadow.
+Live (8c4fb4f1) cwd-only library --make shadow; prev (40d54cf3) fail-first.
 """
 from __future__ import annotations
 
@@ -20,18 +20,23 @@ LIVE = ROOT / "nix/optp_out_stable.py"
 EV = ROOT / (
     "oracle/0001/evidence/2026-08-22T510000Z-0020-p-det-optp-stage2-base-semantic"
 )
+WIRE = ROOT / (
+    "oracle/0001/evidence/2026-08-22T530000Z-0020-p-det-optp-stage2-base-semantic-wire"
+)
 PROPOSED = EV / "proposed_optp_out_stable.py"
-PREV = EV / "prev_optp_out_stable.py"
+PREV = WIRE / "prev_optp_out_stable.py"
 CAPTURE_WIRE = ROOT / (
     "oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire"
 )
 MAKE_EV = ROOT / (
     "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic"
 )
-LIVE_SHA = "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3"
-PROPOSED_SHA = (
+LIVE_SHA = (
     "8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84"
 )
+PREV_SHA = "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3"
+PROPOSED_SHA = LIVE_SHA
+MAKE_PROPOSED_SHA = PREV_SHA
 SHADOW = ".p-det-optp-out-stable"
 BASE_SUFFIX = (
     "stage2/build/host/aarch64-apple-darwin/"
@@ -189,16 +194,12 @@ class BaseSemanticPinTests(unittest.TestCase):
     def test_hashes(self) -> None:
         self.assertTrue(PREV.is_file())
         self.assertEqual(_sha256(LIVE), LIVE_SHA)
-        self.assertEqual(_sha256(PREV), LIVE_SHA)
+        self.assertEqual(_sha256(PREV), PREV_SHA)
         self.assertEqual(_sha256(PROPOSED), PROPOSED_SHA)
-        self.assertNotEqual(_sha256(LIVE), PROPOSED_SHA)
+        self.assertEqual(_sha256(LIVE), _sha256(PROPOSED))
         self.assertIn("is_cabal_make_optp_probe", LIVE.read_text(encoding="utf-8"))
-        self.assertNotIn(
-            "is_cabal_library_make_optp_probe", LIVE.read_text(encoding="utf-8")
-        )
         self.assertIn(
-            "is_cabal_library_make_optp_probe",
-            PROPOSED.read_text(encoding="utf-8"),
+            "is_cabal_library_make_optp_probe", LIVE.read_text(encoding="utf-8")
         )
 
     def test_capture_evidence_pinned(self) -> None:
@@ -211,33 +212,33 @@ class BaseSemanticPinTests(unittest.TestCase):
 
 
 class BaseSemanticFailFirstTests(unittest.TestCase):
-    def test_live_base_capture_argv_missing_source(self) -> None:
-        live = _load(LIVE)
+    def test_prev_base_capture_argv_missing_source(self) -> None:
+        prev = _load(PREV)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
             argv = _base_capture_argv(macros, out, cwd)
-            expanded = live.expand_response(argv)
-            self.assertFalse(live.is_cabal_make_optp_probe(expanded, str(out)))
-            self.assertFalse(hasattr(live, "is_cabal_library_make_optp_probe"))
-            with self.assertRaises(live.OptPOutStableError) as ctx:
-                live.transform(argv, str(out), str(cwd))
-            self.assertEqual(live.error_code(ctx.exception), "missing-source")
+            expanded = prev.expand_response(argv)
+            self.assertFalse(prev.is_cabal_make_optp_probe(expanded, str(out)))
+            self.assertFalse(hasattr(prev, "is_cabal_library_make_optp_probe"))
+            with self.assertRaises(prev.OptPOutStableError) as ctx:
+                prev.transform(argv, str(out), str(cwd))
+            self.assertEqual(prev.error_code(ctx.exception), "missing-source")
         finally:
             td.cleanup()
 
-    def test_live_base_rsp_argv_missing_source(self) -> None:
-        live = _load(LIVE)
+    def test_prev_base_rsp_argv_missing_source(self) -> None:
+        prev = _load(PREV)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
-            argv = _base_capture_rsp_argv(macros, out, cwd, live)
-            with self.assertRaises(live.OptPOutStableError) as ctx:
-                live.transform(argv, str(out), str(cwd))
-            self.assertEqual(live.error_code(ctx.exception), "missing-source")
+            argv = _base_capture_rsp_argv(macros, out, cwd, prev)
+            with self.assertRaises(prev.OptPOutStableError) as ctx:
+                prev.transform(argv, str(out), str(cwd))
+            self.assertEqual(prev.error_code(ctx.exception), "missing-source")
         finally:
             td.cleanup()
 
 
-class BaseSemanticProposedTests(unittest.TestCase):
+class BaseSemanticLiveTests(unittest.TestCase):
     def _assert_shadow_rewrite(self, m, argv: list[str], out: Path, cwd: Path, suffix: str) -> None:
         result = m.transform(argv, str(out), str(cwd))
         self.assertFalse(result.passthrough)
@@ -250,69 +251,69 @@ class BaseSemanticProposedTests(unittest.TestCase):
         self.assertTrue(shadow_copy.is_file())
         self.assertNotIn("-I.", result.argv)
 
-    def test_proposed_base_capture_transform(self) -> None:
-        prop = _load(PROPOSED)
+    def test_live_base_capture_transform(self) -> None:
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
             argv = _base_capture_argv(macros, out, cwd)
-            expanded = prop.expand_response(argv)
-            self.assertFalse(prop.is_cabal_make_optp_probe(expanded, str(out)))
-            self.assertTrue(prop.is_cabal_library_make_optp_probe(expanded, str(out)))
-            self._assert_shadow_rewrite(prop, argv, out, cwd, BASE_SUFFIX)
+            expanded = live.expand_response(argv)
+            self.assertFalse(live.is_cabal_make_optp_probe(expanded, str(out)))
+            self.assertTrue(live.is_cabal_library_make_optp_probe(expanded, str(out)))
+            self._assert_shadow_rewrite(live, argv, out, cwd, BASE_SUFFIX)
         finally:
             td.cleanup()
 
-    def test_proposed_base_rsp_transform(self) -> None:
-        prop = _load(PROPOSED)
+    def test_live_base_rsp_transform(self) -> None:
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
-            argv = _base_capture_rsp_argv(macros, out, cwd, prop)
-            expanded = prop.expand_response(argv)
-            self.assertTrue(prop.is_cabal_library_make_optp_probe(expanded, str(out)))
-            self._assert_shadow_rewrite(prop, argv, out, cwd, BASE_SUFFIX)
+            argv = _base_capture_rsp_argv(macros, out, cwd, live)
+            expanded = live.expand_response(argv)
+            self.assertTrue(live.is_cabal_library_make_optp_probe(expanded, str(out)))
+            self._assert_shadow_rewrite(live, argv, out, cwd, BASE_SUFFIX)
         finally:
             td.cleanup()
 
-    def test_proposed_make_exe_probe_unchanged(self) -> None:
-        prop = _load(PROPOSED)
+    def test_live_make_exe_probe_unchanged(self) -> None:
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(HP2PS_SUFFIX)
         try:
             argv = _hp2ps_exe_argv(macros, out, cwd)
-            expanded = prop.expand_response(argv)
-            self.assertTrue(prop.is_cabal_make_optp_probe(expanded, str(out)))
-            self.assertFalse(prop.is_cabal_library_make_optp_probe(expanded, str(out)))
-            self._assert_shadow_rewrite(prop, argv, out, cwd, HP2PS_SUFFIX)
+            expanded = live.expand_response(argv)
+            self.assertTrue(live.is_cabal_make_optp_probe(expanded, str(out)))
+            self.assertFalse(live.is_cabal_library_make_optp_probe(expanded, str(out)))
+            self._assert_shadow_rewrite(live, argv, out, cwd, HP2PS_SUFFIX)
         finally:
             td.cleanup()
 
 
 class BaseSemanticNegativeTests(unittest.TestCase):
     def test_library_probe_false_with_no_hs_main(self) -> None:
-        prop = _load(PROPOSED)
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
             argv = _base_capture_argv(macros, out, cwd) + ["-no-hs-main"]
-            expanded = prop.expand_response(argv)
-            self.assertFalse(prop.is_cabal_library_make_optp_probe(expanded, str(out)))
-            self.assertTrue(prop.is_cabal_make_optp_probe(expanded, str(out)))
+            expanded = live.expand_response(argv)
+            self.assertFalse(live.is_cabal_library_make_optp_probe(expanded, str(out)))
+            self.assertTrue(live.is_cabal_make_optp_probe(expanded, str(out)))
         finally:
             td.cleanup()
 
     def test_library_probe_false_without_x_no_implicit_prelude(self) -> None:
-        prop = _load(PROPOSED)
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
             argv = [a for a in _base_capture_argv(macros, out, cwd) if a != "-XNoImplicitPrelude"]
-            expanded = prop.expand_response(argv)
-            self.assertFalse(prop.is_cabal_library_make_optp_probe(expanded, str(out)))
-            with self.assertRaises(prop.OptPOutStableError) as ctx:
-                prop.transform(argv, str(out), str(cwd))
-            self.assertEqual(prop.error_code(ctx.exception), "missing-source")
+            expanded = live.expand_response(argv)
+            self.assertFalse(live.is_cabal_library_make_optp_probe(expanded, str(out)))
+            with self.assertRaises(live.OptPOutStableError) as ctx:
+                live.transform(argv, str(out), str(cwd))
+            self.assertEqual(live.error_code(ctx.exception), "missing-source")
         finally:
             td.cleanup()
 
     def test_library_probe_false_without_fbuilding(self) -> None:
-        prop = _load(PROPOSED)
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
             argv = [
@@ -320,15 +321,15 @@ class BaseSemanticNegativeTests(unittest.TestCase):
                 for a in _base_capture_argv(macros, out, cwd)
                 if a != "-fbuilding-cabal-package"
             ]
-            expanded = prop.expand_response(argv)
-            self.assertFalse(prop.is_cabal_library_make_optp_probe(expanded, str(out)))
-            with self.assertRaises(prop.OptPOutStableError):
-                prop.transform(argv, str(out), str(cwd))
+            expanded = live.expand_response(argv)
+            self.assertFalse(live.is_cabal_library_make_optp_probe(expanded, str(out)))
+            with self.assertRaises(live.OptPOutStableError):
+                live.transform(argv, str(out), str(cwd))
         finally:
             td.cleanup()
 
     def test_library_probe_false_without_optp(self) -> None:
-        prop = _load(PROPOSED)
+        live = _load(LIVE)
         td, out, cwd, _ = _tree(BASE_SUFFIX)
         try:
             argv = [
@@ -339,16 +340,16 @@ class BaseSemanticNegativeTests(unittest.TestCase):
                 str(cwd / "t"),
                 "Prelude",
             ]
-            expanded = prop.expand_response(argv)
-            self.assertFalse(prop.is_cabal_library_make_optp_probe(expanded, str(out)))
-            result = prop.transform(argv, str(out), str(cwd))
+            expanded = live.expand_response(argv)
+            self.assertFalse(live.is_cabal_library_make_optp_probe(expanded, str(out)))
+            result = live.transform(argv, str(out), str(cwd))
             self.assertEqual(result.argv, expanded)
             self.assertEqual(result.created, [])
         finally:
             td.cleanup()
 
     def test_mixed_c_mode_fail_closed(self) -> None:
-        prop = _load(PROPOSED)
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
             argv = [
@@ -360,15 +361,15 @@ class BaseSemanticNegativeTests(unittest.TestCase):
                 "-optP" + str(macros),
                 "Prelude",
             ]
-            expanded = prop.expand_response(argv)
-            self.assertFalse(prop.is_cabal_library_make_optp_probe(expanded, str(out)))
-            with self.assertRaises(prop.OptPOutStableError):
-                prop.transform(argv, str(out), str(cwd))
+            expanded = live.expand_response(argv)
+            self.assertFalse(live.is_cabal_library_make_optp_probe(expanded, str(out)))
+            with self.assertRaises(live.OptPOutStableError):
+                live.transform(argv, str(out), str(cwd))
         finally:
             td.cleanup()
 
     def test_query_not_broadened(self) -> None:
-        prop = _load(PROPOSED)
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(BASE_SUFFIX)
         try:
             argv = [
@@ -379,17 +380,26 @@ class BaseSemanticNegativeTests(unittest.TestCase):
                 "-optP-include",
                 "-optP" + str(macros),
             ]
-            self.assertFalse(prop.is_cabal_library_make_optp_probe(prop.expand_response(argv), str(out)))
+            self.assertFalse(live.is_cabal_library_make_optp_probe(live.expand_response(argv), str(out)))
         finally:
             td.cleanup()
 
 
 class BaseSemanticBoundaryTests(unittest.TestCase):
-    def test_make_semantic_still_on_live(self) -> None:
+    def test_make_probe_body_unchanged_on_live(self) -> None:
         make_prop = MAKE_EV / "proposed_optp_out_stable.py"
         self.assertTrue(make_prop.is_file())
-        self.assertEqual(_sha256(LIVE), _sha256(make_prop))
-        self.assertIn("is_cabal_make_optp_probe", LIVE.read_text(encoding="utf-8"))
+        self.assertNotEqual(_sha256(LIVE), _sha256(make_prop))
+        self.assertEqual(_sha256(make_prop), MAKE_PROPOSED_SHA)
+        live_src = LIVE.read_text(encoding="utf-8")
+        make_src = make_prop.read_text(encoding="utf-8")
+        self.assertIn("is_cabal_make_optp_probe", live_src)
+        idx = live_src.index("def is_cabal_make_optp_probe")
+        end = live_src.index("\n\n\ndef is_cabal_library_make_optp_probe", idx)
+        live_fn = live_src[idx:end]
+        make_idx = make_src.index("def is_cabal_make_optp_probe")
+        make_end = make_src.index("\n\n\ndef is_pure_query_passthrough", make_idx)
+        self.assertEqual(live_fn, make_src[make_idx:make_end])
 
     def test_capture_err_not_no_primary_source(self) -> None:
         cap = CAPTURE_WIRE / "captured/base-optp-argv-capture.txt"

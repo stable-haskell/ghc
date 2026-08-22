@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""P-DET-OPTP-OUT-STABLE argv/@rsp tests. P-DET-OPTP-STAGE2-MAKE wired rev 10
-(40d54cf3…); live ARGV_SHAPE_ON_ERROR is False. Proposed STAGE2-DIAG
+"""P-DET-OPTP-OUT-STABLE argv/@rsp tests. P-DET-OPTP-STAGE2-BASE wired rev 11
+(8c4fb4f1…); live ARGV_SHAPE_ON_ERROR is False. Proposed STAGE2-DIAG
 evidence helper remains True (historical artifact).
 """
 from __future__ import annotations
@@ -59,7 +59,11 @@ EV_CAPTURE = ROOT / (
 EV_MAKE = ROOT / (
     "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic"
 )
+EV_BASE = ROOT / (
+    "oracle/0001/evidence/2026-08-22T510000Z-0020-p-det-optp-stage2-base-semantic"
+)
 MAKE_PROPOSED = EV_MAKE / "proposed_optp_out_stable.py"
+BASE_PROPOSED = EV_BASE / "proposed_optp_out_stable.py"
 PROPOSED = EV_STAGE2 / "proposed_optp_out_stable.py"
 CONFIGURE_PROPOSED = EV_CONFIGURE / "proposed_optp_out_stable.py"
 CAPTURE_PROPOSED = EV_CAPTURE / "proposed_optp_out_stable.py"
@@ -100,7 +104,10 @@ PREV_CAPTURE_HELPER_SHA = (
 MAKE_SEMANTIC_HELPER_SHA = (
     "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3"
 )
-CONFIGURE_HELPER_SHA = MAKE_SEMANTIC_HELPER_SHA
+BASE_SEMANTIC_HELPER_SHA = (
+    "8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84"
+)
+CONFIGURE_HELPER_SHA = BASE_SEMANTIC_HELPER_SHA
 ABI_HELPER_SHA = CONFIGURE_HELPER_SHA
 EMPTY_ABI_HASH = "45381b12b3012c9090f28ee151e441de\n"
 
@@ -135,7 +142,10 @@ class LiveRecipeWiredTests(unittest.TestCase):
         self.assertNotEqual(_sha256(NIX), PRE_PDET_NIX_SHA)
         self.assertNotEqual(_sha256(WRAPPER), DX1_WRAP_SHA)
         self.assertEqual(_sha256(HELPER), CONFIGURE_HELPER_SHA)
-        self.assertEqual(_sha256(HELPER), _sha256(MAKE_PROPOSED))
+        self.assertEqual(_sha256(HELPER), _sha256(BASE_PROPOSED))
+        self.assertEqual(_sha256(BASE_PROPOSED), BASE_SEMANTIC_HELPER_SHA)
+        self.assertNotEqual(_sha256(HELPER), _sha256(MAKE_PROPOSED))
+        self.assertEqual(_sha256(MAKE_PROPOSED), MAKE_SEMANTIC_HELPER_SHA)
         self.assertNotEqual(_sha256(HELPER), _sha256(CAPTURE_PROPOSED))
         self.assertEqual(_sha256(CAPTURE_PROPOSED), PREV_CAPTURE_HELPER_SHA)
         self.assertNotEqual(_sha256(HELPER), _sha256(CONFIGURE_PROPOSED))
@@ -160,6 +170,7 @@ class LiveRecipeWiredTests(unittest.TestCase):
         self.assertIn("P-DET-OPTP-STAGE2-CONFIGURE", live)
         self.assertIn("is_configure_optp_only_probe", live)
         self.assertIn("is_cabal_make_optp_probe", live)
+        self.assertIn("is_cabal_library_make_optp_probe", live)
         self.assertIn("GHC_JVM_OPTP_CAPTURE", live)
         self.assertIn("capture complete", live)
         self.assertNotIn("cleanup_shadow(os.getcwd())", live)

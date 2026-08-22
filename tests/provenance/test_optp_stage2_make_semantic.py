@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""P-DET-OPTP-STAGE2-MAKE semantic tests (460000Z MAY wired rev 10).
+"""P-DET-OPTP-STAGE2-MAKE semantic tests (460000Z MAY wired rev 10 + base rev 11).
 
 Captured shapes (440000Z): hp2ps modes=--make leftover=18 rsp=1 n=40;
 unlit modes=--make leftover=1 rsp=1 n=40. Pre-wire prev (9446361e) fail-first;
-live (40d54cf3) cwd-only shadow for --make -no-hs-main $out optP class.
+live (8c4fb4f1) cwd-only shadow for --make -no-hs-main $out optP class.
 """
 from __future__ import annotations
 
@@ -28,9 +28,11 @@ PREV = WIRE / "prev_optp_out_stable.py"
 CAPTURE = ROOT / (
     "oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire"
 )
-LIVE_SHA = "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3"
+LIVE_SHA = (
+    "8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84"
+)
 PREV_SHA = "9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99"
-PROPOSED_SHA = LIVE_SHA
+PROPOSED_SHA = "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3"
 SHADOW = ".p-det-optp-out-stable"
 HP2PS_SUFFIX = (
     "stage2/build/host/aarch64-apple-darwin/"
@@ -259,7 +261,7 @@ class MakeSemanticPinTests(unittest.TestCase):
         self.assertEqual(_sha256(LIVE), LIVE_SHA)
         self.assertEqual(_sha256(PREV), PREV_SHA)
         self.assertEqual(_sha256(PROPOSED), PROPOSED_SHA)
-        self.assertEqual(_sha256(LIVE), _sha256(PROPOSED))
+        self.assertNotEqual(_sha256(LIVE), _sha256(PROPOSED))
         self.assertIn("is_cabal_make_optp_probe", LIVE.read_text(encoding="utf-8"))
 
     def test_capture_logs_document_make_class(self) -> None:
