@@ -1,0 +1,527 @@
+===== Cabal-7125 sections related to hp2ps / unlit =====
+===== from nix-log-full.txt =====
+41-::endgroup::
+42->>> Running ./configure
+43-./configure --no-create 
+44-checking for python3... python3
+45-configure: creating ./config.status
+46-::endgroup::
+47-./config.status ghc/ghc-bin.cabal
+48-config.status: creating ghc/ghc-bin.cabal
+49-./config.status compiler/GHC/CmmToLlvm/Version/Bounds.hs
+50-config.status: creating compiler/GHC/CmmToLlvm/Version/Bounds.hs
+51-./config.status compiler/ghc.cabal
+52-config.status: creating compiler/ghc.cabal
+53-./config.status libraries/ghc-boot/ghc-boot.cabal
+54-config.status: creating libraries/ghc-boot/ghc-boot.cabal
+55-./config.status libraries/ghc-boot-th/ghc-boot-th.cabal
+56-config.status: creating libraries/ghc-boot-th/ghc-boot-th.cabal
+57-./config.status libraries/ghc-heap/ghc-heap.cabal
+58-config.status: creating libraries/ghc-heap/ghc-heap.cabal
+59-./config.status libraries/template-haskell/template-haskell.cabal
+60-config.status: creating libraries/template-haskell/template-haskell.cabal
+61-./config.status libraries/ghci/ghci.cabal
+62-config.status: creating libraries/ghci/ghci.cabal
+63-./config.status utils/ghc-pkg/ghc-pkg.cabal
+64-config.status: creating utils/ghc-pkg/ghc-pkg.cabal
+65-./config.status utils/ghc-iserv/ghc-iserv.cabal
+66-config.status: creating utils/ghc-iserv/ghc-iserv.cabal
+67-./config.status utils/runghc/runghc.cabal
+68-config.status: creating utils/runghc/runghc.cabal
+69-./config.status libraries/ghc-internal/ghc-internal.cabal
+70-config.status: creating libraries/ghc-internal/ghc-internal.cabal
+71-./config.status libraries/ghc-experimental/ghc-experimental.cabal
+72-config.status: creating libraries/ghc-experimental/ghc-experimental.cabal
+73-./config.status libraries/base/base.cabal
+74-config.status: creating libraries/base/base.cabal
+75-./config.status rts/include/ghcversion.h
+76-config.status: creating rts/include/ghcversion.h
+77-'libraries/ghc-boot-th/changelog.md' -> 'libraries/ghc-boot-th-next/changelog.md'
+78-'libraries/ghc-boot-th/LICENSE' -> 'libraries/ghc-boot-th-next/LICENSE'
+79-::group::Synthesizing ghc-boot-th-next (copy & sed from ghc-boot-th)...
+80-::endgroup::
+81:_build/cabal/bin/cabal --remote-repo-cache /nix/var/nix/builds/nix-79149-2115800269/source/_build/packages --store-dir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/store --logs-dir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/logs build --project-file cabal.project.stage1 --builddir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1  --with-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --with-build-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --ghc-options "-ghcversion-file=/nix/var/nix/builds/nix-79149-2115800269/source/rts/include/ghcversion.h" exe:deriveConstants exe:genapply exe:genprimopcode exe:ghc exe:ghc-pkg exe:ghc-toolchain-bin exe:hsc2hs exe:unlit
+82-Config file path source is default config file.
+83-Config file not found:
+84-/nix/var/nix/builds/nix-79149-2115800269/cabal-home/config
+85-Writing default configuration to
+86-/nix/var/nix/builds/nix-79149-2115800269/cabal-home/config
+87-Toolchains:
+88-- build compiler ghc-9.8.4
+89-- host compiler ghc-9.8.4
+90-**initSecureRepo** cabalPath = Path "/nix/var/nix/builds/nix-79149-2115800269/source/_build/packages/hackage.haskell.org"
+91-Warning: The package list for 'hackage.haskell.org' does not exist. Run 'cabal
+92-update' to download it.
+93-Warning: There is no index-state for 'hackage.haskell.org' exactly at the
+94-requested timestamp (2025-10-26T19:17:08Z). Also, there are no index-states
+95-before the one requested, so the repository 'hackage.haskell.org' will be
+96-empty.
+97-Resolving dependencies...
+98-**initSecureRepo** cabalPath = Path "/nix/var/nix/builds/nix-79149-2115800269/source/_build/packages/hackage.haskell.org"
+99-Package rts-headers-1.0.3 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+100-Package rts-fs-1.0.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+101:Package unlit-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+102-Package ghc-platform-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+103-Package genapply-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+104-Package ghc-boot-th-next-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+105-Package deriveConstants-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+106-Package hsc2hs-0.68.10 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+107-Package ghc-toolchain-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+108-Package ghc-toolchain-bin-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+109-Package deriveConstants-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+110-Package genprimopcode-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+111-Package Cabal-syntax-3.17.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+112-Package Cabal-3.17.0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+113-Package genprimopcode-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+114-Package Cabal-syntax-3.17.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+115-Package Cabal-3.17.0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+116-Package ghc-boot-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+117-Package ghc-pkg-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+118-Package ghci-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+119-Package ghc-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+120-Package ghc-bin-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+121-Build profile: -w ghc-9.8.4 -W ghc-9.8.4 -O1
+122-In order, the following will be built (use -v for more details):
+123- - build happy-lib-2.1.7 (lib:grammar) (requires build)
+124- - build os-string-2.0.8 (lib) (requires build)
+125- - host genapply-0.1 (exe:genapply) (first run)
+126- - host ghc-boot-th-next-9.14 (lib) (first run)
+127- - host ghc-platform-0.1.0.0 (lib) (first run)
+128- - host libffi-clib-3.5.2 (lib) (requires build)
+129- - host os-string-2.0.8 (lib) (requires build)
+130- - host rts-fs-1.0.0.0 (lib) (first run)
+131- - host rts-headers-1.0.3 (lib) (first run)
+132- - build happy-lib-2.1.7 (lib:tabular) (requires build)
+133- - build happy-lib-2.1.7 (lib:frontend) (requires build)
+134- - build filepath-1.5.4.0 (lib) (requires build)
+135- - host filepath-1.5.4.0 (lib) (requires build)
+136: - host unlit-0.1 (exe:unlit) (first run)
+137- - build happy-lib-2.1.7 (lib:backend-lalr) (requires build)
+138- - build happy-lib-2.1.7 (lib:backend-glr) (requires build)
+139- - build unix-2.8.8.0 (lib) (requires build)
+140- - host unix-2.8.8.0 (lib) (requires build)
+141- - build happy-lib-2.1.7 (lib) (requires build)
+142- - build file-io-0.1.5 (lib) (requires build)
+143- - host semaphore-compat-1.0.0 (lib) (requires build)
+144- - host file-io-0.1.5 (lib) (requires build)
+145- - build happy-2.1.7 (exe:happy) (requires build)
+146- - build directory-1.3.10.0 (lib) (requires build)
+147- - host directory-1.3.10.0 (lib) (requires build)
+148- - build process-1.6.29.0 (lib) (requires build)
+149- - build alex-3.5.4.0 (exe:alex) (requires build)
+150- - host process-1.6.29.0 (lib) (requires build)
+151- - host hpc-0.7.0.2 (lib) (requires build)
+152- - build deriveConstants-0.1 (exe:deriveConstants) (first run)
+153- - host genprimopcode-0.1 (exe:genprimopcode) (first run)
+154- - host Cabal-syntax-3.17.0.0 (lib) (first run)
+155- - build genprimopcode-0.1 (exe:genprimopcode) (first run)
+156- - build Cabal-syntax-3.17.0.0 (lib) (first run)
+157- - host hsc2hs-0.68.10 (exe:hsc2hs) (first run)
+158- - host ghc-toolchain-0.1.0.0 (lib) (first run)
+159- - host deriveConstants-0.1 (exe:deriveConstants) (first run)
+160- - host Cabal-3.17.0.1 (lib) (first run)
+161- - build Cabal-3.17.0.1 (lib) (first run)
+162- - host ghc-toolchain-bin-0.1.0.0 (exe:ghc-toolchain-bin) (first run)
+163- - host ghc-boot-9.14 (lib:ghc-boot) (first run)
+164- - host ghci-9.14 (lib) (first run)
+165- - host ghc-pkg-9.14 (exe:ghc-pkg) (first run)
+166- - host ghc-9.14 (lib:ghc) (first run)
+167- - host ghc-bin-9.14 (exe:ghc) (first run)
+168-Starting     genapply-0.1 (exe:genapply)
+169-Starting     ghc-boot-th-next-9.14 (lib)
+170-Starting     rts-fs-1.0.0.0 (lib)
+171-Starting     rts-headers-1.0.3 (lib)
+172-Starting     ghc-platform-0.1.0.0 (lib)
+173-Starting     happy-lib-2.1.7 (lib:grammar)
+174-Starting     os-string-2.0.8 (lib)
+175-Starting     libffi-clib-3.5.2 (lib)
+176-Starting     os-string-2.0.8 (lib)
+177-Building     rts-headers-1.0.3 (lib)
+178-Building     os-string-2.0.8 (lib)
+179-Building     happy-lib-2.1.7 (lib:grammar)
+180-Building     rts-fs-1.0.0.0 (lib)
+181-Building     genapply-0.1 (exe:genapply)
+182-Building     ghc-boot-th-next-9.14 (lib)
+183-Building     ghc-platform-0.1.0.0 (lib)
+184-Installing   rts-headers-1.0.3 (lib)
+185-Building     os-string-2.0.8 (lib)
+186-[runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/libffi-clib-3.5.2")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:libffi-clib"], setupKeepTempFiles = Last {getLast = Just False}}
+187-[runConfigureScript] configureScriptPath = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/libffi-clib-3.5.2/configure
+188-[runConfigureScript] configureFile = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/libffi-clib-3.5.2/configure
+189-[runConfigureScript] arg = --prefix=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin --bindir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/bin --libdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4 --libexecdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4/libexec --datadir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4/share --sysconfdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+190-Completed    rts-headers-1.0.3 (lib)
+191-Installing   rts-fs-1.0.0.0 (lib)
+192-checking build system type... aarch64-apple-darwin
+193-checking host system type... aarch64-apple-darwin
+194-checking target system type... aarch64-apple-darwin
+195-checking for gsed... sed
+196-checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+197-Completed    rts-fs-1.0.0.0 (lib)
+198:Starting     unlit-0.1 (exe:unlit)
+199-checking whether the C compiler works... yes
+200-checking for C compiler default output file name... a.out
+201-checking for suffix of executables... Installing   happy-lib-2.1.7 (lib:grammar)
+202-Installing   ghc-platform-0.1.0.0 (lib)
+203-
+204-checking whether we are cross compiling... Completed    happy-lib-2.1.7 (lib:grammar)
+205-Starting     happy-lib-2.1.7 (lib:tabular)
+206-Starting     happy-lib-2.1.7 (lib:frontend)
+207-Completed    ghc-platform-0.1.0.0 (lib)
+208:Building     unlit-0.1 (exe:unlit)
+209-no
+210-checking for suffix of object files... o
+211-checking whether the compiler supports GNU C... yes
+212-checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... yes
+213-checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... none needed
+214-checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc understands -c and -o together... yes
+215-checking for aarch64-apple-darwin-g++... no
+216-checking for aarch64-apple-darwin-c++... no
+217-checking for aarch64-apple-darwin-gpp... no
+218-checking for aarch64-apple-darwin-aCC... no
+219-checking for aarch64-apple-darwin-CC... no
+220-checking for aarch64-apple-darwin-cxx... no
+221-checking for aarch64-apple-darwin-cc++... no
+222-checking for aarch64-apple-darwin-cl.exe... no
+223-checking for aarch64-apple-darwin-FCC... no
+224-checking for aarch64-apple-darwin-KCC... no
+225-checking for aarch64-apple-darwin-RCC... no
+226-checking for aarch64-apple-darwin-xlC_r... no
+227-checking for aarch64-apple-darwin-xlC... no
+228-checking for aarch64-apple-darwin-clang++... no
+229-checking for g++... no
+230-checking for c++... c++
+231:Installing   unlit-0.1 (exe:unlit)
+232:Completed    unlit-0.1 (exe:unlit)
+233-Building     happy-lib-2.1.7 (lib:tabular)
+234-Building     happy-lib-2.1.7 (lib:frontend)
+235-checking whether the compiler supports GNU C++... yes
+236-checking whether c++ accepts -g... yes
+237-checking for c++ option to enable C++11 features... none needed
+238-checking whether make supports the include directive... yes (GNU style)
+239-checking dependency style of /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc... none
+240-checking for grep that handles long lines and -e... /nix/store/xxh531z8m7qwy06jw7iqcvscxwcba7s5-gnugrep-3.12/bin/grep
+241-checking for egrep... /nix/store/xxh531z8m7qwy06jw7iqcvscxwcba7s5-gnugrep-3.12/bin/grep -E
+242-checking how to print strings... printf
+243-checking for a sed that does not truncate output... /nix/store/s58zylg8c2lj2vckyxic42f86fvcwmzv-gnused-4.10/bin/sed
+244-checking for fgrep... /nix/store/xxh531z8m7qwy06jw7iqcvscxwcba7s5-gnugrep-3.12/bin/grep -F
+245-checking for ld used by /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc... ld
+246-checking if the linker (ld) is GNU ld... no
+247-checking for BSD- or MS-compatible name lister (nm)... nm
+248-checking the name lister (nm) interface... BSD nm
+249-checking whether ln -s works... yes
+250-checking the maximum length of command line arguments... 786432
+251-checking how to convert aarch64-apple-darwin file names to aarch64-apple-darwin format... func_convert_file_noop
+252-checking how to convert aarch64-apple-darwin file names to toolchain format... func_convert_file_noop
+253-checking for ld option to reload object files... -r
+254-checking for file... file
+255-checking for aarch64-apple-darwin-objdump... objdump
+256-checking how to recognize dependent libraries... pass_all
+257-checking for aarch64-apple-darwin-dlltool... no
+258-checking for dlltool... no
+259-checking how to associate runtime and link libraries... printf %s\n
+260-checking for aarch64-apple-darwin-ranlib... ranlib
+261-checking for aarch64-apple-darwin-ar... ar
+262-checking for archiver @FILE support... @
+263-checking for aarch64-apple-darwin-strip... strip
+264-checking for gawk... gawk
+265-checking command to parse nm output from /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc object... Installing   genapply-0.1 (exe:genapply)
+266-Completed    genapply-0.1 (exe:genapply)
+267-ok
+268-checking for sysroot... no
+269-checking for a working dd... /nix/store/0y55d4qc8fmdhmn3c890m0zbaksprycj-coreutils-9.11/bin/dd
+270-checking how to truncate binary pipes... /nix/store/0y55d4qc8fmdhmn3c890m0zbaksprycj-coreutils-9.11/bin/dd bs=4096 count=1
+271-checking for aarch64-apple-darwin-mt... no
+272-checking for mt... no
+--
+1617-configure: creating ./config.status
+1618-config.status: creating ghcplatform.h.top
+1619-config.status: creating rts.buildinfo
+1620-config.status: creating ghcautoconf.h.autoconf
+1621-checking for nm... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/nm
+1622-checking for objdump... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/objdump
+1623-checking for deriveConstants... /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/store/host/aarch64-apple-darwin/bin/deriveConstants
+1624-checking for genapply... /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/store/host/aarch64-apple-darwin/bin/genapply
+1625-checking for python3... python3
+1626-checking for DerivedConstants.h... created
+1627-checking for include/rts/AutoApply.cmm.h... created
+1628-checking for include/rts/AutoApply_V16.cmm.h... created
+1629-checking for include/rts/AutoApply_V32.cmm.h... created
+1630-checking for include/rts/AutoApply_V64.cmm.h... created
+1631-checking for include/rts/EventLogConstants.h... created
+1632-checking for include/rts/EventTypes.h... created
+1633-configure: creating ./config.status
+1634-config.status: creating ghcplatform.h.top
+1635-config.status: creating rts.buildinfo
+1636-config.status: creating ghcautoconf.h.autoconf
+1637-config.status: ghcautoconf.h.autoconf is unchanged
+1638-Building     rts-1.0.3 (lib)
+1639-Installing   rts-1.0.3 (lib)
+1640-Completed    rts-1.0.3 (lib)
+1641-Starting     rts-1.0.3 (lib:threaded-nodebug)
+1642-Starting     rts-1.0.3 (lib:nonthreaded-nodebug)
+1643-Starting     rts-1.0.3 (lib:nonthreaded-debug)
+1644-Starting     rts-1.0.3 (lib:threaded-debug)
+1645-Building     rts-1.0.3 (lib:nonthreaded-nodebug)
+1646-Building     rts-1.0.3 (lib:threaded-debug)
+1647-Building     rts-1.0.3 (lib:nonthreaded-debug)
+1648-Building     rts-1.0.3 (lib:threaded-nodebug)
+1649-Installing   rts-1.0.3 (lib:nonthreaded-debug)
+1650-Installing   rts-1.0.3 (lib:threaded-debug)
+1651-Completed    rts-1.0.3 (lib:nonthreaded-debug)
+1652-Completed    rts-1.0.3 (lib:threaded-debug)
+1653-Installing   rts-1.0.3 (lib:nonthreaded-nodebug)
+1654-Completed    rts-1.0.3 (lib:nonthreaded-nodebug)
+1655-Installing   rts-1.0.3 (lib:threaded-nodebug)
+1656-Completed    rts-1.0.3 (lib:threaded-nodebug)
+1657:env DERIVE_CONSTANTS=/nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/store/host/aarch64-apple-darwin/bin/deriveConstants GENAPPLY=/nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/store/host/aarch64-apple-darwin/bin/genapply NM=nm OBJDUMP=objdump 		_build/cabal/bin/cabal --remote-repo-cache /nix/var/nix/builds/nix-79149-2115800269/source/_build/packages --store-dir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage2/store --logs-dir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage2/logs build --project-file cabal.project.stage2.static --builddir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage2  --with-compiler=/nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/store/host/aarch64-apple-darwin/bin/ghc --with-build-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --ghc-options "-ghcversion-file=/nix/var/nix/builds/nix-79149-2115800269/source/rts/include/ghcversion.h"   exe:ghc exe:ghc-iserv exe:ghc-pkg exe:haddock exe:hsc2hs exe:hpc exe:hp2ps exe:runghc exe:unlit
+1658-Warning: The package description file
+1659-libraries/system-cxx-std-lib/system-cxx-std-lib.cabal has warnings:
+1660-libraries/system-cxx-std-lib/system-cxx-std-lib.cabal:4:22: version with tags
+1661-Toolchains:
+1662-- build compiler ghc-9.8.4
+1663-- host compiler ghc-9.14
+1664-Package rts-headers-1.0.3 is up to date with build result: BuildResult {buildResultDocs = DocsNotTried, buildResultTests = TestsNotTried, buildResultLogFile = Nothing}
+1665-Package rts-fs-1.0.0.0 is up to date with build result: BuildResult {buildResultDocs = DocsNotTried, buildResultTests = TestsNotTried, buildResultLogFile = Nothing}
+1666:Package unlit-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1667-Package libffi-clib-3.5.2 is up to date with build result: BuildResult {buildResultDocs = DocsNotTried, buildResultTests = TestsNotTried, buildResultLogFile = Nothing}
+1668-Package rts-1.0.3 is up to date with build result: BuildResult {buildResultDocs = DocsNotTried, buildResultTests = TestsNotTried, buildResultLogFile = Nothing}
+1669-Package rts-1.0.3 needs to be rebuilt because: BuildStatusBuild (BuildReasonExtraTargets (fromList [CLibName (LSubLibName (UnqualComponentName "threaded-debug"))]))
+1670:Package hp2ps-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1671-Package ghc-internal-9.1400.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1672-Package ghc-prim-0.13.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1673-Package base-4.22.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1674-Package ghc-platform-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1675-Package ghc-boot-th-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1676-Package template-haskell-2.24.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1677-Package ghc-heap-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1678-Package hsc2hs-0.68.10 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1679-Package runghc-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1680-Package haddock-library-1.11.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1681-Package hpc-bin-0.69 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1682-Package deriveConstants-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1683-Package genprimopcode-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1684-Package Cabal-syntax-3.17.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1685-Package Cabal-3.17.0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1686-Package Cabal-syntax-3.17.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1687-Package Cabal-3.17.0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1688-Package ghc-boot-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1689-Package ghc-pkg-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1690-Package ghci-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1691-Package ghc-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1692-Package ghc-bin-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1693-Package ghc-iserv-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1694-Package haddock-api-2.33.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1695-Package haddock-2.33.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+1696-Build profile: -w ghc-9.14 -W ghc-9.8.4 -O1
+1697-In order, the following will be built (use -v for more details):
+1698- - build bytestring-0.12.2.0 (lib) (requires build)
+1699- - build containers-0.8 (lib) (requires build)
+1700- - build exceptions-0.10.11 (lib) (requires build)
+1701- - build happy-lib-2.1.5 (lib:grammar) (requires build)
+1702- - build time-1.15 (lib) (requires build)
+1703- - host ghc-internal-9.1400.0 (lib) (first run)
+1704: - host hp2ps-0.1 (exe:hp2ps) (first run)
+1705- - host rts-1.0.3 (lib:threaded-debug) (additional components to build)
+1706: - host unlit-0.1 (exe:unlit) (first run)
+1707- - build binary-0.8.9.3 (lib) (requires build)
+1708- - build os-string-2.0.8 (lib) (requires build)
+1709- - build happy-lib-2.1.5 (lib:tabular) (requires build)
+1710- - build happy-lib-2.1.5 (lib:frontend) (requires build)
+1711- - host ghc-prim-0.13.1 (lib) (first run)
+1712- - build text-2.1.3 (lib) (requires build)
+1713- - build filepath-1.5.4.0 (lib) (requires build)
+1714- - build happy-lib-2.1.5 (lib:backend-lalr) (requires build)
+1715- - build happy-lib-2.1.5 (lib:backend-glr) (requires build)
+1716- - host base-4.22.0.0 (lib) (first run)
+1717- - build parsec-3.1.18.0 (lib) (requires build)
+1718- - build unix-2.8.8.0 (lib) (requires build)
+1719- - build happy-lib-2.1.5 (lib) (requires build)
+1720- - host xhtml-3000.2.2.1 (lib) (requires build)
+1721- - host transformers-0.6.1.2 (lib) (requires build)
+1722- - host ghc-platform-0.1.0.0 (lib) (first run)
+1723- - host deepseq-1.5.1.0 (lib) (requires build)
+1724- - host array-0.5.8.0 (lib) (requires build)
+1725- - build file-io-0.1.5 (lib) (requires build)
+1726- - build happy-2.1.5 (exe:happy) (requires build)
+1727- - host mtl-2.3.1 (lib) (requires build)
+1728- - host pretty-1.1.3.6 (lib) (requires build)
+1729- - host stm-2.5.3.1 (lib) (requires build)
+1730- - build directory-1.3.10.0 (lib) (requires build)
+1731- - host ghc-boot-th-9.14 (lib) (first run)
+1732- - build process-1.6.29.0 (lib) (requires build)
+1733- - build alex-3.5.2.0 (exe:alex) (requires build)
+1734- - host template-haskell-2.24.0.0 (lib) (first run)
+1735- - build deriveConstants-0.1 (exe:deriveConstants) (first run)
+1736- - build genprimopcode-0.1 (exe:genprimopcode) (first run)
+1737- - build Cabal-syntax-3.17.0.0 (lib) (first run)
+1738- - host time-1.15 (lib) (requires build)
+1739- - host exceptions-0.10.11 (lib) (requires build)
+1740- - host containers-0.8 (lib) (requires build)
+1741- - host bytestring-0.12.2.0 (lib) (requires build)
+1742- - build Cabal-3.17.0.1 (lib) (first run)
+1743- - host ghc-heap-9.14 (lib) (first run)
+1744- - host os-string-2.0.8 (lib) (requires build)
+1745- - host binary-0.8.9.3 (lib) (requires build)
+1746- - host filepath-1.5.4.0 (lib) (requires build)
+1747- - host text-2.1.3 (lib) (requires build)
+1748- - host unix-2.8.8.0 (lib) (requires build)
+1749- - host parsec-3.1.18.0 (lib) (requires build)
+1750- - host semaphore-compat-1.0.0 (lib) (requires build)
+1751- - host file-io-0.1.5 (lib) (requires build)
+1752- - host haddock-library-1.11.0 (lib) (first run)
+1753- - host directory-1.3.10.0 (lib) (requires build)
+1754- - host process-1.6.29.0 (lib) (requires build)
+1755- - host hpc-0.7.0.2 (lib) (requires build)
+1756- - host Cabal-syntax-3.17.0.0 (lib) (first run)
+1757- - host runghc-9.14 (exe:runghc) (first run)
+1758- - host hsc2hs-0.68.10 (exe:hsc2hs) (first run)
+1759- - host haskeline-0.8.3.0 (lib) (requires build)
+1760- - host hpc-bin-0.69 (exe:hpc) (first run)
+1761- - host ghc-boot-9.14 (lib:ghc-boot) (first run)
+1762- - host Cabal-3.17.0.1 (lib) (first run)
+1763- - host ghci-9.14 (lib) (first run)
+1764- - host ghc-pkg-9.14 (exe:ghc-pkg) (first run)
+1765- - host ghc-iserv-9.14 (exe:ghc-iserv) (first run)
+1766- - host ghc-9.14 (lib:ghc) (first run)
+1767- - host haddock-api-2.33.0 (lib) (first run)
+1768- - host ghc-bin-9.14 (exe:ghc) (first run)
+1769- - host haddock-2.33.0 (exe:haddock) (first run)
+1770-Starting     ghc-internal-9.1400.0 (lib)
+1771:Starting     hp2ps-0.1 (exe:hp2ps)
+1772:Starting     unlit-0.1 (exe:unlit)
+1773-Building     rts-1.0.3 (lib:threaded-debug)
+1774-Starting     bytestring-0.12.2.0 (lib)
+1775-Starting     containers-0.8 (lib)
+1776-Starting     exceptions-0.10.11 (lib)
+1777-Starting     happy-lib-2.1.5 (lib:grammar)
+1778-Starting     time-1.15 (lib)
+1779:Building     unlit-0.1 (exe:unlit)
+1780:Building     hp2ps-0.1 (exe:hp2ps)
+1781-Building     bytestring-0.12.2.0 (lib)
+1782-Building     containers-0.8 (lib)
+1783-[runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/var/nix/builds/nix-79149-2115800269/source/libraries/ghc-internal")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-internal-9.1400.0")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:ghc-internal"], setupKeepTempFiles = Last {getLast = Just False}}
+1784-[runConfigureScript] configureScriptPath = /nix/var/nix/builds/nix-79149-2115800269/source/libraries/ghc-internal/configure
+1785-[runConfigureScript] configureFile = /nix/var/nix/builds/nix-79149-2115800269/source/libraries/ghc-internal/configure
+1786-[runConfigureScript] arg = --prefix=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin --bindir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/bin --libdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/ghc-internal-9.1400.0 --libexecdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/ghc-internal-9.1400.0/libexec --datadir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/ghc-internal-9.1400.0/share --sysconfdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+1787-Building     exceptions-0.10.11 (lib)
+1788-[runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:time"], setupKeepTempFiles = Last {getLast = Just False}}
+1789-[runConfigureScript] configureScriptPath = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/configure
+1790-[runConfigureScript] configureFile = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/configure
+1791-[runConfigureScript] arg = --prefix=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/build/aarch64-apple-darwin --bindir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/build/aarch64-apple-darwin/bin --libdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/build/aarch64-apple-darwin/lib/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75 --libexecdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/build/aarch64-apple-darwin/lib/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/libexec --datadir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/build/aarch64-apple-darwin/lib/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/share --sysconfdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/build/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+1792-Building     happy-lib-2.1.5 (lib:grammar)
+1793-Installing   rts-1.0.3 (lib:threaded-debug)
+1794-checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang
+1795-checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+1796-Completed    rts-1.0.3 (lib:threaded-debug)
+1797-checking whether the C compiler works... checking whether the C compiler works... yes
+1798-checking for C compiler default output file name... a.out
+1799-yes
+1800-checking for C compiler default output file name... a.out
+1801-checking for suffix of executables... checking for suffix of executables... 
+1802-checking whether we are cross compiling... 
+1803-checking whether we are cross compiling... Installing   happy-lib-2.1.5 (lib:grammar)
+1804-no
+1805-checking for suffix of object files... no
+1806-Completed    happy-lib-2.1.5 (lib:grammar)
+1807-checking for suffix of object files... o
+1808-checking whether the compiler supports GNU C... o
+1809-checking whether the compiler supports GNU C... yes
+1810-checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... yes
+1811-checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang accepts -g... yes
+1812-checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... yes
+1813-checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang option to enable C23 features... none needed
+1814-checking for stdio.h... yes
+1815-checking for stdlib.h... -std=gnu23
+1816-checking for stdio.h... yes
+1817-checking for string.h... yes
+1818-checking for stdlib.h... yes
+1819-checking for inttypes.h... yes
+1820-checking for string.h... yes
+--
+2061-checking value of EPROTONOSUPPORT... 43
+2062-checking value of EPROTOTYPE... 41
+2063-checking value of ERANGE... 34
+2064-checking value of EREMCHG... -1
+2065-checking value of EREMOTE... 71
+2066-checking value of EROFS... 30
+2067-checking value of ERPCMISMATCH... 73
+2068-checking value of ERREMOTE... -1
+2069-checking value of ESHUTDOWN... 58
+2070-checking value of ESOCKTNOSUPPORT... 44
+2071-checking value of ESPIPE... 29
+2072-checking value of ESRCH... 3
+2073-checking value of ESRMNT... -1
+2074-checking value of ESTALE... 70
+2075-checking value of ETIME... 101
+2076-checking value of ETIMEDOUT... 60
+2077-checking value of ETOOMANYREFS... 59
+2078-checking value of ETXTBSY... 26
+2079-checking value of EUSERS... 68
+2080-checking value of EWOULDBLOCK... 35
+2081-checking value of EXDEV... 18
+2082-checking value of ENOCIGAR... -1
+2083-checking value of ENOTSUP... 45
+2084-checking value of SIGINT... 2
+2085-checking value of O_BINARY... 0
+2086-checking whether environ is declared... no
+2087-checking for library containing iconv... -liconv
+2088-checking for library containing locale_charset... none required
+2089-checking size of struct MD5Context... 88
+2090-checking for ghc... /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc
+2091-checking for GHC/Internal/Prim.hs... created
+2092-checking for GHC/Internal/PrimopWrappers.hs... created
+2093-configure: creating ./config.status
+2094-config.status: creating ghc-internal.buildinfo
+2095-config.status: creating include/HsIntegerGmp.h
+2096-config.status: creating include/HsBaseConfig.h
+2097-config.status: creating include/EventConfig.h
+2098-Building     ghc-internal-9.1400.0 (lib)
+2099-Installing   ghc-internal-9.1400.0 (lib)
+2100-Completed    ghc-internal-9.1400.0 (lib)
+2101:Error: [Cabal-7125]
+2102:Failed to build exe:hp2ps from host:hp2ps-0.1-hp2ps. The build process terminated with exit code 2
+2103:Failed to build exe:unlit from host:unlit-0.1-unlit. The build process terminated with exit code 2
+2104-make: *** [Makefile:728: stage2] Error 1
+
+===== from nix-build.log =====
+39-ghc-jvm-native-oracle> ::endgroup::
+40-ghc-jvm-native-oracle> >>> Running ./configure
+41-ghc-jvm-native-oracle> ./configure --no-create
+42-ghc-jvm-native-oracle> checking for python3... python3
+43-ghc-jvm-native-oracle> configure: creating ./config.status
+44-ghc-jvm-native-oracle> ::endgroup::
+45-ghc-jvm-native-oracle> ./config.status ghc/ghc-bin.cabal
+46-ghc-jvm-native-oracle> config.status: creating ghc/ghc-bin.cabal
+47-ghc-jvm-native-oracle> ./config.status compiler/GHC/CmmToLlvm/Version/Bounds.hs
+48-ghc-jvm-native-oracle> config.status: creating compiler/GHC/CmmToLlvm/Version/Bounds.hs
+49-ghc-jvm-native-oracle> ./config.status compiler/ghc.cabal
+50-ghc-jvm-native-oracle> config.status: creating compiler/ghc.cabal
+51-ghc-jvm-native-oracle> ./config.status libraries/ghc-boot/ghc-boot.cabal
+52-ghc-jvm-native-oracle> config.status: creating libraries/ghc-boot/ghc-boot.cabal
+53-ghc-jvm-native-oracle> ./config.status libraries/ghc-boot-th/ghc-boot-th.cabal
+54-ghc-jvm-native-oracle> config.status: creating libraries/ghc-boot-th/ghc-boot-th.cabal
+55-ghc-jvm-native-oracle> ./config.status libraries/ghc-heap/ghc-heap.cabal
+56-ghc-jvm-native-oracle> config.status: creating libraries/ghc-heap/ghc-heap.cabal
+57-ghc-jvm-native-oracle> ./config.status libraries/template-haskell/template-haskell.cabal
+58-ghc-jvm-native-oracle> config.status: creating libraries/template-haskell/template-haskell.cabal
+59-ghc-jvm-native-oracle> ./config.status libraries/ghci/ghci.cabal
+60-ghc-jvm-native-oracle> config.status: creating libraries/ghci/ghci.cabal
+61-ghc-jvm-native-oracle> ./config.status utils/ghc-pkg/ghc-pkg.cabal
+62-ghc-jvm-native-oracle> config.status: creating utils/ghc-pkg/ghc-pkg.cabal
+63-ghc-jvm-native-oracle> ./config.status utils/ghc-iserv/ghc-iserv.cabal
+64-ghc-jvm-native-oracle> config.status: creating utils/ghc-iserv/ghc-iserv.cabal
+65-ghc-jvm-native-oracle> ./config.status utils/runghc/runghc.cabal
+66-ghc-jvm-native-oracle> config.status: creating utils/runghc/runghc.cabal
+67-ghc-jvm-native-oracle> ./config.status libraries/ghc-internal/ghc-internal.cabal
+68-ghc-jvm-native-oracle> config.status: creating libraries/ghc-internal/ghc-internal.cabal
+69-ghc-jvm-native-oracle> ./config.status libraries/ghc-experimental/ghc-experimental.cabal
+70-ghc-jvm-native-oracle> config.status: creating libraries/ghc-experimental/ghc-experimental.cabal
+71-ghc-jvm-native-oracle> ./config.status libraries/base/base.cabal
+72-ghc-jvm-native-oracle> config.status: creating libraries/base/base.cabal
+73-ghc-jvm-native-oracle> ./config.status rts/include/ghcversion.h
+74-ghc-jvm-native-oracle> config.status: creating rts/include/ghcversion.h
+75-ghc-jvm-native-oracle> 'libraries/ghc-boot-th/changelog.md' -> 'libraries/ghc-boot-th-next/changelog.md'
+76-ghc-jvm-native-oracle> 'libraries/ghc-boot-th/LICENSE' -> 'libraries/ghc-boot-th-next/LICENSE'
+77-ghc-jvm-native-oracle> ::group::Synthesizing ghc-boot-th-next (copy & sed from ghc-boot-th)...
+78-ghc-jvm-native-oracle> ::endgroup::
+79:ghc-jvm-native-oracle> _build/cabal/bin/cabal --remote-repo-cache /nix/var/nix/builds/nix-79149-2115800269/source/_build/packages --store-dir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/store --logs-dir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/logs build --project-file cabal.project.stage1 --builddir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1  --with-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --with-build-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --ghc-options "-ghcversion-file=/nix/var/nix/builds/nix-79149-2115800269/source/rts/include/ghcversion.h" exe:deriveConstants exe:genapply exe:genprimopcode exe:ghc exe:ghc-pkg exe:ghc-toolchain-bin exe:hsc2hs exe:unlit

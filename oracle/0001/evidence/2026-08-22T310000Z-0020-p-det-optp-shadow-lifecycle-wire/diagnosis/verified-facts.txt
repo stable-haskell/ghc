@@ -1,0 +1,210 @@
+=== HEAD ===
+011af7fe261b2c8ea11a8b4e43fdbc0292b40690
+=== SHA1 ===
+839fa47eba3360790a71afa5a041ea25518de1ed  nix/native-ghc.nix
+0bbe025122544b738ce18299b779392e330037ce  nix/optp_out_stable.py
+54937886eba45c425d38b5f3c42e4cd1d64373b2  nix/cabal-e1-storedir-wrapper.py
+=== SHA256 ===
+33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae  nix/native-ghc.nix
+a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c  nix/optp_out_stable.py
+28800b1e835849bf50017bc0ab7bdd98bb97a0b773e8121c550373d02ec2fe39  nix/cabal-e1-storedir-wrapper.py
+=== REVIEW ===
+last review tag: review-146
+commits since review: 4
+review gate not yet due
+=== DRV ===
+/nix/store/2i7nbiyxsbslqyrlfy6vvvvb05j463vq-ghc-jvm-native-oracle-9.14.drv
+=== OUT LINK ===
+ls: cannot access '.cache/native-ghc-p-det-optp-shadow-lifecycle': No such file or directory
+=== INCOMPLETE OUT ===
+OUT=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14
+total 0
+drwxr-xr-x     6 _nixbld1 nixbld     192 Aug 22 12:00 .
+drwxrwxr-t 65535 root     nixbld 5448128 Aug 22 12:00 ..
+drwxr-xr-x     4 _nixbld1 nixbld     128 Aug 22 11:40 cabal-store
+drwxr-xr-x     3 _nixbld1 nixbld      96 Aug 22 12:00 e4-host-ghc
+drwxr-xr-x     8 _nixbld1 nixbld     256 Aug 22 11:40 stage1
+drwxr-xr-x     8 _nixbld1 nixbld     256 Aug 22 12:00 stage2
+=== PACKAGE LOG EXACT BYTES ===
+FILE=oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps.log
+0000000   C   o   n   f   i   g   u   r   i   n   g       e   x   e   c
+0000020   u   t   a   b   l   e       '   h   p   2   p   s   '       f
+0000040   o   r       h   p   2   p   s   -   0   .   1   .   .   .  \n
+0000060   O   p   t   P   O   u   t   S   t   a   b   l   e   E   r   r
+0000100   o   r  \n   P   r   e   p   r   o   c   e   s   s   i   n   g
+TEXT:
+Configuring executable 'hp2ps' for hp2ps-0.1...$
+OptPOutStableError$
+Preprocessing executable 'hp2ps' for hp2ps-0.1...$
+Building executable 'hp2ps' for hp2ps-0.1...$
+
+FILE=oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/unlit-0.1-unlit.log
+0000000   C   o   n   f   i   g   u   r   i   n   g       e   x   e   c
+0000020   u   t   a   b   l   e       '   u   n   l   i   t   '       f
+0000040   o   r       u   n   l   i   t   -   0   .   1   .   .   .  \n
+0000060   O   p   t   P   O   u   t   S   t   a   b   l   e   E   r   r
+0000100   o   r  \n   P   r   e   p   r   o   c   e   s   s   i   n   g
+TEXT:
+Configuring executable 'unlit' for unlit-0.1...$
+OptPOutStableError$
+Preprocessing executable 'unlit' for unlit-0.1...$
+Building executable 'unlit' for unlit-0.1...$
+
+FILE=oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-0.1-hp2ps
+0000000   C   o   n   f   i   g   u   r   i   n   g       e   x   e   c
+0000020   u   t   a   b   l   e       '   h   p   2   p   s   '       f
+0000040   o   r       h   p   2   p   s   -   0   .   1   .   .   .  \n
+0000060   O   p   t   P   O   u   t   S   t   a   b   l   e   E   r   r
+0000100   o   r  \n   P   r   e   p   r   o   c   e   s   s   i   n   g
+TEXT:
+Configuring executable 'hp2ps' for hp2ps-0.1...$
+OptPOutStableError$
+Preprocessing executable 'hp2ps' for hp2ps-0.1...$
+Building executable 'hp2ps' for hp2ps-0.1...$
+
+FILE=oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/unlit-0.1-unlit
+0000000   C   o   n   f   i   g   u   r   i   n   g       e   x   e   c
+0000020   u   t   a   b   l   e       '   u   n   l   i   t   '       f
+0000040   o   r       u   n   l   i   t   -   0   .   1   .   .   .  \n
+0000060   O   p   t   P   O   u   t   S   t   a   b   l   e   E   r   r
+0000100   o   r  \n   P   r   e   p   r   o   c   e   s   s   i   n   g
+TEXT:
+Configuring executable 'unlit' for unlit-0.1...$
+OptPOutStableError$
+Preprocessing executable 'unlit' for unlit-0.1...$
+Building executable 'unlit' for unlit-0.1...$
+
+=== COUNTS ===
+processArgs nix-log-full=0
+processArgs nix-build.log=0
+OptPOutStableError nix-log-full=0
+OptPOutStableError nix-build.log=0
+OptPArgvShape nix-log-full=0
+OptPArgvShape nix-build.log=0
+Cabal-7125 nix-log-full=1
+Cabal-7125 nix-build.log=0
+hp2ps nix-log-full=6
+hp2ps nix-build.log=0
+unlit nix-log-full=13
+unlit nix-build.log=1
+panic nix-log-full=0
+panic nix-build.log=0
+Error nix-log-full=2
+Error nix-build.log=0
+=== TAIL FAILURE ===
+Installing   ghc-internal-9.1400.0 (lib)
+Completed    ghc-internal-9.1400.0 (lib)
+Error: [Cabal-7125]
+Failed to build exe:hp2ps from host:hp2ps-0.1-hp2ps. The build process terminated with exit code 2
+Failed to build exe:unlit from host:unlit-0.1-unlit. The build process terminated with exit code 2
+make: *** [Makefile:728: stage2] Error 1
+=== MEASUREMENTS ORIG ===
+{
+  "evidence_id": "2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire",
+  "git_head": "011af7fe261b2c8ea11a8b4e43fdbc0292b40690",
+  "review_status": {
+    "last_review_tag": "review-146",
+    "commits_since_review": 4,
+    "gate": "not_yet_due"
+  },
+  "drv": "/nix/store/2i7nbiyxsbslqyrlfy6vvvvb05j463vq-ghc-jvm-native-oracle-9.14.drv",
+  "intended_out": "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14",
+  "out_link": ".cache/native-ghc-p-det-optp-shadow-lifecycle",
+  "out_link_exists": false,
+  "incomplete_out_exists": true,
+  "nix_build_running": false,
+  "sandbox": {
+    "hint": "nix-79149-2115800269",
+    "path": "/nix/var/nix/builds/nix-79149-2115800269",
+    "exists": false
+  },
+  "supervise": {
+=== WRAPPER DONE LINE ===
+2026-08-22T02:40:01Z started pid=79147 pgid=79147 wall=14400s no_output=1200s network=offline argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-p-det-optp-shadow-lifecycle
+2026-08-22T03:13:28Z reattach_monitor done stop=exit exit_or_stop=exited wall=2007.8s peak_rss=22200320 log_bytes=6635
+=== LIST EV CAPTURED ===
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/cabal-7125-hp2ps-unlit.txt
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/cabal-7125-terminal-tail.txt
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-0.1-hp2ps
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/AreaBelow.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/AuxFile.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/Axes.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/Curves.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/Deviation.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/Dimensions.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/Error.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/HpFile.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/Key.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/Main.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/Marks.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/PsFile.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/Reorder.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/Scale.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/Shade.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/TopTwenty.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/TraceElement.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps-tmp/Utilities.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/autogen/cabal_macros.h
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/autogen/PackageInfo_hp2ps.hs
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/autogen/Paths_hp2ps.hs
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/AreaBelow.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/AuxFile.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/Axes.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/Curves.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/Deviation.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/Dimensions.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/Error.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/HpFile.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/Key.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/Main.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/Marks.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/PsFile.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/Reorder.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/Scale.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/Shade.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/TopTwenty.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/TraceElement.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/hp2ps/hp2ps-tmp/Utilities.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/PackageInfo_hp2ps.hs
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/PackageInfo_unlit.hs
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/Paths_hp2ps.hs
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/Paths_unlit.hs
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/unlit-0.1-unlit
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/unlit-tmp/unlit.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/Unlit.hi
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/incomplete-out-logs/Unlit.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps.log
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/autogen/cabal_macros.h
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/autogen/PackageInfo_hp2ps.hs
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/autogen/Paths_hp2ps.hs
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/AreaBelow.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/AuxFile.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/Axes.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/Curves.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/Deviation.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/Dimensions.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/Error.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/HpFile.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/Key.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/Main.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/Marks.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/PsFile.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/Reorder.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/Scale.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/Shade.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/TopTwenty.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/TraceElement.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/build/hp2ps/hp2ps-tmp/Utilities.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/cache/config
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/package.conf.inplace/package.cache
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/package.conf.inplace/package.cache.lock
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/hp2ps-0.1-hp2ps/setup-config
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/unlit-0.1-unlit.log
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/unlit-0.1-unlit/build/unlit/autogen/cabal_macros.h
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/unlit-0.1-unlit/build/unlit/autogen/PackageInfo_unlit.hs
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/unlit-0.1-unlit/build/unlit/autogen/Paths_unlit.hs
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/unlit-0.1-unlit/build/unlit/unlit-tmp/unlit.o
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/unlit-0.1-unlit/cache/config
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/unlit-0.1-unlit/package.conf.inplace/package.cache
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/unlit-0.1-unlit/package.conf.inplace/package.cache.lock
+oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/captured/stage2-cabal-logs/unlit-0.1-unlit/setup-config

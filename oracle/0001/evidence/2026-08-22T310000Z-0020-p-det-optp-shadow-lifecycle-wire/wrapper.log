@@ -1,0 +1,33 @@
+2026-08-22T02:40:01Z started pid=79147 pgid=79147 wall=14400s no_output=1200s network=offline argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-p-det-optp-shadow-lifecycle
+2026-08-22T02:47:31Z reattach_monitor start nix_pid=79147 wall_deadline=2026-08-22T06:40:01Z no_output=1200s build_hint=nix-79149-2115800269
+2026-08-22T02:47:32Z reattached supervisor_dead old_supervise_pid=79144 nix_pid=79147 monitor_pid=97424
+2026-08-22T02:47:53Z reattach_monitor start nix_pid=79147 wall_deadline=2026-08-22T06:40:01Z no_output=1200s build_hint=nix-79149-2115800269
+2026-08-22T02:48:09Z reattach_monitor start nix_pid=79147 wall_deadline=2026-08-22T06:40:01Z no_output=1200s build_hint=nix-79149-2115800269
+2026-08-22T02:48:34Z reattached supervisor_dead old_supervise_pid=79144 nix_pid=79147 monitor_pid=
+2026-08-22T02:48:47Z reattach_monitor start nix_pid=79147 wall_deadline=2026-08-22T06:40:01Z no_output=1200s build_hint=nix-79149-2115800269
+2026-08-22T02:49:02Z reattached supervisor_dead old_supervise_pid=79144 nix_pid=79147 monitor_pid=11201
+2026-08-22T02:51:54Z reattach_monitor start nix_pid=79147 wall_deadline=2026-08-22T06:40:01Z no_output=1200s build_hint=nix-79149-2115800269 daemon_pid=35006
+2026-08-22T02:52:08Z reattached supervisor_dead old_supervise_pid=79144 nix_pid=79147 monitor_pid=35006
+2026-08-22T02:52:54Z heartbeat wall=773s silent=60s log_bytes=6635 rss=20938752 builder_active=0 peak_rss=20938752
+2026-08-22T02:53:53Z reattach_monitor start nix_pid=79147 wall_deadline=2026-08-22T06:40:01Z no_output=1200s build_hint=nix-79149-2115800269 daemon_pid=50411
+2026-08-22T02:54:07Z reattached supervisor_dead old_supervise_pid=79144 nix_pid=79147 monitor_pid=50411
+2026-08-22T02:54:54Z heartbeat wall=893s silent=0s log_bytes=6635 rss=20971520 builder_active=1 peak_rss=20971520
+2026-08-22T02:55:55Z heartbeat wall=954s silent=0s log_bytes=6635 rss=20971520 builder_active=1 peak_rss=20971520
+2026-08-22T02:56:55Z heartbeat wall=1014s silent=0s log_bytes=6635 rss=20971520 builder_active=1 peak_rss=20971520
+2026-08-22T02:57:55Z heartbeat wall=1074s silent=0s log_bytes=6635 rss=20971520 builder_active=1 peak_rss=20971520
+2026-08-22T02:58:55Z heartbeat wall=1134s silent=0s log_bytes=6635 rss=20971520 builder_active=1 peak_rss=20971520
+2026-08-22T02:59:55Z heartbeat wall=1194s silent=0s log_bytes=6635 rss=21807104 builder_active=1 peak_rss=21807104
+2026-08-22T03:00:55Z heartbeat wall=1254s silent=0s log_bytes=6635 rss=22118400 builder_active=1 peak_rss=22118400
+2026-08-22T03:01:57Z heartbeat wall=1316s silent=0s log_bytes=6635 rss=22200320 builder_active=1 peak_rss=22200320
+2026-08-22T03:02:59Z heartbeat wall=1378s silent=0s log_bytes=6635 rss=22200320 builder_active=1 peak_rss=22200320
+2026-08-22T03:04:00Z heartbeat wall=1439s silent=0s log_bytes=6635 rss=22200320 builder_active=1 peak_rss=22200320
+2026-08-22T03:05:02Z heartbeat wall=1501s silent=0s log_bytes=6635 rss=22200320 builder_active=1 peak_rss=22200320
+2026-08-22T03:06:03Z heartbeat wall=1562s silent=0s log_bytes=6635 rss=22200320 builder_active=1 peak_rss=22200320
+2026-08-22T03:07:04Z heartbeat wall=1623s silent=0s log_bytes=6635 rss=22200320 builder_active=1 peak_rss=22200320
+2026-08-22T03:08:05Z heartbeat wall=1684s silent=0s log_bytes=6635 rss=22200320 builder_active=1 peak_rss=22200320
+2026-08-22T03:09:06Z heartbeat wall=1745s silent=0s log_bytes=6635 rss=22200320 builder_active=1 peak_rss=22200320
+2026-08-22T03:10:07Z heartbeat wall=1805s silent=0s log_bytes=6635 rss=22200320 builder_active=1 peak_rss=22200320
+2026-08-22T03:11:08Z heartbeat wall=1867s silent=0s log_bytes=6635 rss=22200320 builder_active=1 peak_rss=22200320
+2026-08-22T03:12:10Z heartbeat wall=1929s silent=0s log_bytes=6635 rss=22200320 builder_active=1 peak_rss=22200320
+2026-08-22T03:13:12Z heartbeat wall=1991s silent=0s log_bytes=6635 rss=22200320 builder_active=1 peak_rss=22200320
+2026-08-22T03:13:28Z reattach_monitor done stop=exit exit_or_stop=exited wall=2007.8s peak_rss=22200320 log_bytes=6635

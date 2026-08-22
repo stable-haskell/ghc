@@ -1,0 +1,125 @@
+{
+  "evidence_id": "2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire",
+  "git_head": "011af7fe261b2c8ea11a8b4e43fdbc0292b40690",
+  "review_status": {
+    "last_review_tag": "review-146",
+    "commits_since_review": 4,
+    "gate": "not_yet_due"
+  },
+  "drv": "/nix/store/2i7nbiyxsbslqyrlfy6vvvvb05j463vq-ghc-jvm-native-oracle-9.14.drv",
+  "intended_out": "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14",
+  "incomplete_out": "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14",
+  "out_link": ".cache/native-ghc-p-det-optp-shadow-lifecycle",
+  "out_link_exists": false,
+  "incomplete_out_exists": true,
+  "incomplete_out_dirs": [
+    "cabal-store/",
+    "e4-host-ghc/",
+    "stage1/",
+    "stage2/"
+  ],
+  "nix_build_running": false,
+  "sandbox": {
+    "hint": "nix-79149-2115800269",
+    "path": "/nix/var/nix/builds/nix-79149-2115800269",
+    "exists": false
+  },
+  "supervise": {
+    "nix_pid": 79147,
+    "exit_or_stop": "exited",
+    "wall_s": 2007.8,
+    "peak_rss_bytes": 22200320,
+    "log_bytes": 6635,
+    "stop_reason": "exit",
+    "started": "2026-08-22T02:40:01Z",
+    "finished": "2026-08-22T03:13:28Z",
+    "original_supervisor_lost_later_stderr": true,
+    "reattach_monitor_captured_exit": true
+  },
+  "nix_log_full": {
+    "path": "nix-log-full.txt",
+    "lines": 2104,
+    "bytes": 120607
+  },
+  "search_counts": {
+    "nix-log-full.txt": {
+      "processArgs": 0,
+      "OptPOutStableError": 0,
+      "OptPArgvShape": 0,
+      "Cabal-7125": 1,
+      "hp2ps": 6,
+      "unlit": 13,
+      "panic": 0,
+      "Error": 2
+    },
+    "nix-build.log": {
+      "processArgs": 0,
+      "OptPOutStableError": 0,
+      "OptPArgvShape": 0,
+      "Cabal-7125": 0,
+      "hp2ps": 0,
+      "unlit": 1,
+      "panic": 0,
+      "Error": 0
+    },
+    "stage2_package_logs": {
+      "OptPOutStableError": 2,
+      "paths": [
+        "captured/stage2-cabal-logs/hp2ps-0.1-hp2ps.log",
+        "captured/stage2-cabal-logs/unlit-0.1-unlit.log"
+      ]
+    }
+  },
+  "failure": {
+    "class": "Cabal-7125",
+    "stage": "stage2",
+    "makefile_target": "stage2",
+    "host_compiler": "stage1 wrap GHC",
+    "build_compiler": "bootstrap ghc-9.8.4",
+    "packages": [
+      {
+        "component": "exe:hp2ps",
+        "pkg": "host:hp2ps-0.1-hp2ps",
+        "exit": 2
+      },
+      {
+        "component": "exe:unlit",
+        "pkg": "host:unlit-0.1-unlit",
+        "exit": 2
+      }
+    ],
+    "package_log_banner": "OptPOutStableError",
+    "terminal_lines": [
+      "Error: [Cabal-7125]",
+      "Failed to build exe:hp2ps from host:hp2ps-0.1-hp2ps. The build process terminated with exit code 2",
+      "Failed to build exe:unlit from host:unlit-0.1-unlit. The build process terminated with exit code 2",
+      "make: *** [Makefile:728: stage2] Error 1"
+    ]
+  },
+  "lifecycle_hypothesis": {
+    "processArgs_race_closed_this_run": true,
+    "basis": "FACT: processArgs count 0 in nix-log-full.txt and nix-build.log; no panic",
+    "OptPOutStableError_eliminated": false,
+    "basis_optp": "FACT: OptPOutStableError in stage2 hp2ps and unlit package cabal logs"
+  },
+  "hashes_sha1": {
+    "nix/native-ghc.nix": "839fa47eba3360790a71afa5a041ea25518de1ed",
+    "nix/optp_out_stable.py": "0bbe025122544b738ce18299b779392e330037ce",
+    "nix/cabal-e1-storedir-wrapper.py": "54937886eba45c425d38b5f3c42e4cd1d64373b2"
+  },
+  "hashes_sha256_wire": {
+    "nix/native-ghc.nix": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae",
+    "nix/optp_out_stable.py": "a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c",
+    "nix/cabal-e1-storedir-wrapper.py": "28800b1e835849bf50017bc0ab7bdd98bb97a0b773e8121c550373d02ec2fe39"
+  },
+  "captured_key_paths": [
+    "captured/cabal-7125-hp2ps-unlit.txt",
+    "captured/cabal-7125-terminal-tail.txt",
+    "captured/stage2-cabal-logs/hp2ps-0.1-hp2ps.log",
+    "captured/stage2-cabal-logs/unlit-0.1-unlit.log",
+    "captured/incomplete-out-logs/hp2ps-0.1-hp2ps",
+    "captured/incomplete-out-logs/unlit-0.1-unlit"
+  ],
+  "must_not_rebuild_until_diagnosis_recorded": true,
+  "committed": false
+}

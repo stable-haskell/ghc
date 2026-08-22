@@ -1,0 +1,49 @@
+HEAD: 011af7fe261b2c8ea11a8b4e43fdbc0292b40690
+
+SHASUMS:
+  839fa47eba3360790a71afa5a041ea25518de1ed  nix/native-ghc.nix
+  0bbe025122544b738ce18299b779392e330037ce  nix/optp_out_stable.py
+  54937886eba45c425d38b5f3c42e4cd1d64373b2  nix/cabal-e1-storedir-wrapper.py
+
+REVIEW-STATUS:
+  last review tag: review-146
+  commits since review: 4
+  review gate not yet due
+
+OUT-LINK: MISSING (.cache/native-ghc-p-det-optp-shadow-lifecycle)
+
+DRV: /nix/store/2i7nbiyxsbslqyrlfy6vvvvb05j463vq-ghc-jvm-native-oracle-9.14.drv
+
+NIX-LOG-FULL: 2104 lines, 120607 bytes
+  path: EV/nix-log-full.txt
+
+SEARCH COUNTS (nix-log-full.txt / nix-build.log):
+  processArgs:        0 / 0
+  OptPOutStableError: 0 / 0
+  OptPArgvShape:      0 / 0
+  Cabal-7125:         1 / 0
+  hp2ps:              6 / 0
+  unlit:             13 / 1
+  panic:              0 / 0
+  Error:              2 / 0
+
+SANDBOX:
+  nix-79149-2115800269: DOES NOT EXIST (gone)
+  remaining under /nix/var/nix/builds/: only nix-10166-813030205 (unrelated; has build.img ~200GB sparse?, .exitcode, build.json)
+  find *hp2ps*/*unlit*/*stage1/logs*: no matches
+  no cabal logs copied (none found under builds)
+
+CAPTURED:
+  EV/captured/cabal-7125-hp2ps-unlit.txt (527 lines, 39424 bytes)
+  EV/diagnosis/sandbox-find-results.txt (empty)
+  EV/diagnosis/pgrep-nix.txt
+  EV/diagnosis/sandbox-status.txt
+  EV/diagnosis/structured-summary.txt
+
+CABAL-7125 TERMINAL ERROR (from nix-log-full.txt L2101-2104):
+  Error: [Cabal-7125]
+  Failed to build exe:hp2ps from host:hp2ps-0.1-hp2ps. The build process terminated with exit code 2
+  Failed to build exe:unlit from host:unlit-0.1-unlit. The build process terminated with exit code 2
+  make: *** [Makefile:728: stage2] Error 1
+
+NOTE: No processArgs/OptP* markers in either log; failure surface is Cabal-7125 exit 2 for hp2ps+unlit only. Per-package cabal logs from sandbox are unavailable (sandbox cleaned).

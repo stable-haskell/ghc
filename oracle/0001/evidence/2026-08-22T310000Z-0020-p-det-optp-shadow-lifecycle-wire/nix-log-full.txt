@@ -1,0 +1,2104 @@
+got build log for '/nix/store/2i7nbiyxsbslqyrlfy6vvvvb05j463vq-ghc-jvm-native-oracle-9.14.drv' from 'daemon'
+Running phase: unpackPhase
+@nix { "action": "setPhase", "phase": "unpackPhase" }
+unpacking source archive /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source
+source root is source
+Running phase: patchPhase
+@nix { "action": "setPhase", "phase": "patchPhase" }
+patched /nix/var/nix/builds/nix-79149-2115800269/source/cabal.project.stage0
+patched /nix/var/nix/builds/nix-79149-2115800269/source/cabal.project.stage1
+patched /nix/var/nix/builds/nix-79149-2115800269/source/cabal.project.stage2.common
+patched /nix/var/nix/builds/nix-79149-2115800269/source/cabal.project.stage2.dynamic
+patched /nix/var/nix/builds/nix-79149-2115800269/source/cabal.project.stage2.static
+patched /nix/var/nix/builds/nix-79149-2115800269/source/cabal.project.stage3
+Running phase: updateAutotoolsGnuConfigScriptsPhase
+@nix { "action": "setPhase", "phase": "updateAutotoolsGnuConfigScriptsPhase" }
+Updating Autotools / GNU config script to a newer upstream version: ./rts/config.sub
+Updating Autotools / GNU config script to a newer upstream version: ./libraries/ghc-internal/config.sub
+Updating Autotools / GNU config script to a newer upstream version: ./config.sub
+Updating Autotools / GNU config script to a newer upstream version: ./rts/config.guess
+Updating Autotools / GNU config script to a newer upstream version: ./libraries/ghc-internal/config.guess
+Updating Autotools / GNU config script to a newer upstream version: ./config.guess
+Running phase: buildPhase
+@nix { "action": "setPhase", "phase": "buildPhase" }
+>>> Running autoreconf .
+autoreconf .
+::endgroup::
+>>> Running autoreconf rts
+autoreconf rts
+configure.ac:214: warning: The macro 'AC_TRY_RUN' is obsolete.
+configure.ac:214: You should run autoupdate.
+./lib/autoconf/general.m4:3053: AC_TRY_RUN is expanded from...
+lib/m4sugar/m4sh.m4:689: _AS_IF_ELSE is expanded from...
+lib/m4sugar/m4sh.m4:696: AS_IF is expanded from...
+./lib/autoconf/general.m4:2305: AC_CACHE_VAL is expanded from...
+./lib/autoconf/general.m4:2326: AC_CACHE_CHECK is expanded from...
+../m4/fp_check_timer_create.m4:5: FP_CHECK_TIMER_CREATE is expanded from...
+configure.ac:214: the top level
+::endgroup::
+>>> Running autoreconf libraries/ghc-internal
+autoreconf libraries/ghc-internal
+::endgroup::
+>>> Running ./configure
+./configure --no-create 
+checking for python3... python3
+configure: creating ./config.status
+::endgroup::
+./config.status ghc/ghc-bin.cabal
+config.status: creating ghc/ghc-bin.cabal
+./config.status compiler/GHC/CmmToLlvm/Version/Bounds.hs
+config.status: creating compiler/GHC/CmmToLlvm/Version/Bounds.hs
+./config.status compiler/ghc.cabal
+config.status: creating compiler/ghc.cabal
+./config.status libraries/ghc-boot/ghc-boot.cabal
+config.status: creating libraries/ghc-boot/ghc-boot.cabal
+./config.status libraries/ghc-boot-th/ghc-boot-th.cabal
+config.status: creating libraries/ghc-boot-th/ghc-boot-th.cabal
+./config.status libraries/ghc-heap/ghc-heap.cabal
+config.status: creating libraries/ghc-heap/ghc-heap.cabal
+./config.status libraries/template-haskell/template-haskell.cabal
+config.status: creating libraries/template-haskell/template-haskell.cabal
+./config.status libraries/ghci/ghci.cabal
+config.status: creating libraries/ghci/ghci.cabal
+./config.status utils/ghc-pkg/ghc-pkg.cabal
+config.status: creating utils/ghc-pkg/ghc-pkg.cabal
+./config.status utils/ghc-iserv/ghc-iserv.cabal
+config.status: creating utils/ghc-iserv/ghc-iserv.cabal
+./config.status utils/runghc/runghc.cabal
+config.status: creating utils/runghc/runghc.cabal
+./config.status libraries/ghc-internal/ghc-internal.cabal
+config.status: creating libraries/ghc-internal/ghc-internal.cabal
+./config.status libraries/ghc-experimental/ghc-experimental.cabal
+config.status: creating libraries/ghc-experimental/ghc-experimental.cabal
+./config.status libraries/base/base.cabal
+config.status: creating libraries/base/base.cabal
+./config.status rts/include/ghcversion.h
+config.status: creating rts/include/ghcversion.h
+'libraries/ghc-boot-th/changelog.md' -> 'libraries/ghc-boot-th-next/changelog.md'
+'libraries/ghc-boot-th/LICENSE' -> 'libraries/ghc-boot-th-next/LICENSE'
+::group::Synthesizing ghc-boot-th-next (copy & sed from ghc-boot-th)...
+::endgroup::
+_build/cabal/bin/cabal --remote-repo-cache /nix/var/nix/builds/nix-79149-2115800269/source/_build/packages --store-dir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/store --logs-dir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/logs build --project-file cabal.project.stage1 --builddir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1  --with-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --with-build-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --ghc-options "-ghcversion-file=/nix/var/nix/builds/nix-79149-2115800269/source/rts/include/ghcversion.h" exe:deriveConstants exe:genapply exe:genprimopcode exe:ghc exe:ghc-pkg exe:ghc-toolchain-bin exe:hsc2hs exe:unlit
+Config file path source is default config file.
+Config file not found:
+/nix/var/nix/builds/nix-79149-2115800269/cabal-home/config
+Writing default configuration to
+/nix/var/nix/builds/nix-79149-2115800269/cabal-home/config
+Toolchains:
+- build compiler ghc-9.8.4
+- host compiler ghc-9.8.4
+**initSecureRepo** cabalPath = Path "/nix/var/nix/builds/nix-79149-2115800269/source/_build/packages/hackage.haskell.org"
+Warning: The package list for 'hackage.haskell.org' does not exist. Run 'cabal
+update' to download it.
+Warning: There is no index-state for 'hackage.haskell.org' exactly at the
+requested timestamp (2025-10-26T19:17:08Z). Also, there are no index-states
+before the one requested, so the repository 'hackage.haskell.org' will be
+empty.
+Resolving dependencies...
+**initSecureRepo** cabalPath = Path "/nix/var/nix/builds/nix-79149-2115800269/source/_build/packages/hackage.haskell.org"
+Package rts-headers-1.0.3 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package rts-fs-1.0.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package unlit-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-platform-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package genapply-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-boot-th-next-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package deriveConstants-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package hsc2hs-0.68.10 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-toolchain-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-toolchain-bin-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package deriveConstants-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package genprimopcode-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package Cabal-syntax-3.17.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package Cabal-3.17.0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package genprimopcode-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package Cabal-syntax-3.17.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package Cabal-3.17.0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-boot-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-pkg-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghci-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-bin-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Build profile: -w ghc-9.8.4 -W ghc-9.8.4 -O1
+In order, the following will be built (use -v for more details):
+ - build happy-lib-2.1.7 (lib:grammar) (requires build)
+ - build os-string-2.0.8 (lib) (requires build)
+ - host genapply-0.1 (exe:genapply) (first run)
+ - host ghc-boot-th-next-9.14 (lib) (first run)
+ - host ghc-platform-0.1.0.0 (lib) (first run)
+ - host libffi-clib-3.5.2 (lib) (requires build)
+ - host os-string-2.0.8 (lib) (requires build)
+ - host rts-fs-1.0.0.0 (lib) (first run)
+ - host rts-headers-1.0.3 (lib) (first run)
+ - build happy-lib-2.1.7 (lib:tabular) (requires build)
+ - build happy-lib-2.1.7 (lib:frontend) (requires build)
+ - build filepath-1.5.4.0 (lib) (requires build)
+ - host filepath-1.5.4.0 (lib) (requires build)
+ - host unlit-0.1 (exe:unlit) (first run)
+ - build happy-lib-2.1.7 (lib:backend-lalr) (requires build)
+ - build happy-lib-2.1.7 (lib:backend-glr) (requires build)
+ - build unix-2.8.8.0 (lib) (requires build)
+ - host unix-2.8.8.0 (lib) (requires build)
+ - build happy-lib-2.1.7 (lib) (requires build)
+ - build file-io-0.1.5 (lib) (requires build)
+ - host semaphore-compat-1.0.0 (lib) (requires build)
+ - host file-io-0.1.5 (lib) (requires build)
+ - build happy-2.1.7 (exe:happy) (requires build)
+ - build directory-1.3.10.0 (lib) (requires build)
+ - host directory-1.3.10.0 (lib) (requires build)
+ - build process-1.6.29.0 (lib) (requires build)
+ - build alex-3.5.4.0 (exe:alex) (requires build)
+ - host process-1.6.29.0 (lib) (requires build)
+ - host hpc-0.7.0.2 (lib) (requires build)
+ - build deriveConstants-0.1 (exe:deriveConstants) (first run)
+ - host genprimopcode-0.1 (exe:genprimopcode) (first run)
+ - host Cabal-syntax-3.17.0.0 (lib) (first run)
+ - build genprimopcode-0.1 (exe:genprimopcode) (first run)
+ - build Cabal-syntax-3.17.0.0 (lib) (first run)
+ - host hsc2hs-0.68.10 (exe:hsc2hs) (first run)
+ - host ghc-toolchain-0.1.0.0 (lib) (first run)
+ - host deriveConstants-0.1 (exe:deriveConstants) (first run)
+ - host Cabal-3.17.0.1 (lib) (first run)
+ - build Cabal-3.17.0.1 (lib) (first run)
+ - host ghc-toolchain-bin-0.1.0.0 (exe:ghc-toolchain-bin) (first run)
+ - host ghc-boot-9.14 (lib:ghc-boot) (first run)
+ - host ghci-9.14 (lib) (first run)
+ - host ghc-pkg-9.14 (exe:ghc-pkg) (first run)
+ - host ghc-9.14 (lib:ghc) (first run)
+ - host ghc-bin-9.14 (exe:ghc) (first run)
+Starting     genapply-0.1 (exe:genapply)
+Starting     ghc-boot-th-next-9.14 (lib)
+Starting     rts-fs-1.0.0.0 (lib)
+Starting     rts-headers-1.0.3 (lib)
+Starting     ghc-platform-0.1.0.0 (lib)
+Starting     happy-lib-2.1.7 (lib:grammar)
+Starting     os-string-2.0.8 (lib)
+Starting     libffi-clib-3.5.2 (lib)
+Starting     os-string-2.0.8 (lib)
+Building     rts-headers-1.0.3 (lib)
+Building     os-string-2.0.8 (lib)
+Building     happy-lib-2.1.7 (lib:grammar)
+Building     rts-fs-1.0.0.0 (lib)
+Building     genapply-0.1 (exe:genapply)
+Building     ghc-boot-th-next-9.14 (lib)
+Building     ghc-platform-0.1.0.0 (lib)
+Installing   rts-headers-1.0.3 (lib)
+Building     os-string-2.0.8 (lib)
+[runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/libffi-clib-3.5.2")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:libffi-clib"], setupKeepTempFiles = Last {getLast = Just False}}
+[runConfigureScript] configureScriptPath = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/libffi-clib-3.5.2/configure
+[runConfigureScript] configureFile = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/libffi-clib-3.5.2/configure
+[runConfigureScript] arg = --prefix=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin --bindir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/bin --libdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4 --libexecdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4/libexec --datadir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4/share --sysconfdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+Completed    rts-headers-1.0.3 (lib)
+Installing   rts-fs-1.0.0.0 (lib)
+checking build system type... aarch64-apple-darwin
+checking host system type... aarch64-apple-darwin
+checking target system type... aarch64-apple-darwin
+checking for gsed... sed
+checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+Completed    rts-fs-1.0.0.0 (lib)
+Starting     unlit-0.1 (exe:unlit)
+checking whether the C compiler works... yes
+checking for C compiler default output file name... a.out
+checking for suffix of executables... Installing   happy-lib-2.1.7 (lib:grammar)
+Installing   ghc-platform-0.1.0.0 (lib)
+
+checking whether we are cross compiling... Completed    happy-lib-2.1.7 (lib:grammar)
+Starting     happy-lib-2.1.7 (lib:tabular)
+Starting     happy-lib-2.1.7 (lib:frontend)
+Completed    ghc-platform-0.1.0.0 (lib)
+Building     unlit-0.1 (exe:unlit)
+no
+checking for suffix of object files... o
+checking whether the compiler supports GNU C... yes
+checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... none needed
+checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc understands -c and -o together... yes
+checking for aarch64-apple-darwin-g++... no
+checking for aarch64-apple-darwin-c++... no
+checking for aarch64-apple-darwin-gpp... no
+checking for aarch64-apple-darwin-aCC... no
+checking for aarch64-apple-darwin-CC... no
+checking for aarch64-apple-darwin-cxx... no
+checking for aarch64-apple-darwin-cc++... no
+checking for aarch64-apple-darwin-cl.exe... no
+checking for aarch64-apple-darwin-FCC... no
+checking for aarch64-apple-darwin-KCC... no
+checking for aarch64-apple-darwin-RCC... no
+checking for aarch64-apple-darwin-xlC_r... no
+checking for aarch64-apple-darwin-xlC... no
+checking for aarch64-apple-darwin-clang++... no
+checking for g++... no
+checking for c++... c++
+Installing   unlit-0.1 (exe:unlit)
+Completed    unlit-0.1 (exe:unlit)
+Building     happy-lib-2.1.7 (lib:tabular)
+Building     happy-lib-2.1.7 (lib:frontend)
+checking whether the compiler supports GNU C++... yes
+checking whether c++ accepts -g... yes
+checking for c++ option to enable C++11 features... none needed
+checking whether make supports the include directive... yes (GNU style)
+checking dependency style of /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc... none
+checking for grep that handles long lines and -e... /nix/store/xxh531z8m7qwy06jw7iqcvscxwcba7s5-gnugrep-3.12/bin/grep
+checking for egrep... /nix/store/xxh531z8m7qwy06jw7iqcvscxwcba7s5-gnugrep-3.12/bin/grep -E
+checking how to print strings... printf
+checking for a sed that does not truncate output... /nix/store/s58zylg8c2lj2vckyxic42f86fvcwmzv-gnused-4.10/bin/sed
+checking for fgrep... /nix/store/xxh531z8m7qwy06jw7iqcvscxwcba7s5-gnugrep-3.12/bin/grep -F
+checking for ld used by /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc... ld
+checking if the linker (ld) is GNU ld... no
+checking for BSD- or MS-compatible name lister (nm)... nm
+checking the name lister (nm) interface... BSD nm
+checking whether ln -s works... yes
+checking the maximum length of command line arguments... 786432
+checking how to convert aarch64-apple-darwin file names to aarch64-apple-darwin format... func_convert_file_noop
+checking how to convert aarch64-apple-darwin file names to toolchain format... func_convert_file_noop
+checking for ld option to reload object files... -r
+checking for file... file
+checking for aarch64-apple-darwin-objdump... objdump
+checking how to recognize dependent libraries... pass_all
+checking for aarch64-apple-darwin-dlltool... no
+checking for dlltool... no
+checking how to associate runtime and link libraries... printf %s\n
+checking for aarch64-apple-darwin-ranlib... ranlib
+checking for aarch64-apple-darwin-ar... ar
+checking for archiver @FILE support... @
+checking for aarch64-apple-darwin-strip... strip
+checking for gawk... gawk
+checking command to parse nm output from /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc object... Installing   genapply-0.1 (exe:genapply)
+Completed    genapply-0.1 (exe:genapply)
+ok
+checking for sysroot... no
+checking for a working dd... /nix/store/0y55d4qc8fmdhmn3c890m0zbaksprycj-coreutils-9.11/bin/dd
+checking how to truncate binary pipes... /nix/store/0y55d4qc8fmdhmn3c890m0zbaksprycj-coreutils-9.11/bin/dd bs=4096 count=1
+checking for aarch64-apple-darwin-mt... no
+checking for mt... no
+checking if : is a manifest tool... no
+checking for aarch64-apple-darwin-dsymutil... no
+checking for dsymutil... dsymutil
+checking for aarch64-apple-darwin-nmedit... no
+checking for nmedit... no
+checking for aarch64-apple-darwin-lipo... no
+checking for lipo... lipo
+checking for aarch64-apple-darwin-otool... no
+checking for otool... otool
+checking for aarch64-apple-darwin-otool64... no
+checking for otool64... no
+checking for -single_module linker flag... yes
+checking for -no_fixup_chains linker flag... Installing   os-string-2.0.8 (lib)
+Installing   os-string-2.0.8 (lib)
+yes
+checking for -exported_symbols_list linker flag... Completed    os-string-2.0.8 (lib)
+Starting     filepath-1.5.4.0 (lib)
+yes
+checking for -force_load linker flag... Completed    os-string-2.0.8 (lib)
+Starting     filepath-1.5.4.0 (lib)
+yes
+checking for stdio.h... yes
+checking for stdlib.h... yes
+checking for string.h... yes
+checking for inttypes.h... Installing   happy-lib-2.1.7 (lib:tabular)
+yes
+checking for stdint.h... yes
+checking for strings.h... Building     filepath-1.5.4.0 (lib)
+yes
+checking for sys/stat.h... Completed    happy-lib-2.1.7 (lib:tabular)
+Starting     happy-lib-2.1.7 (lib:backend-lalr)
+Starting     happy-lib-2.1.7 (lib:backend-glr)
+yes
+checking for sys/types.h... Building     filepath-1.5.4.0 (lib)
+yes
+checking for unistd.h... yes
+checking for dlfcn.h... yes
+checking for objdir... .libs
+checking if /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc supports -fno-rtti -fno-exceptions... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to produce PIC... -fno-common -DPIC
+checking if /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc PIC flag -fno-common -DPIC works... yes
+checking if /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc static flag -static works... no
+checking if /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc supports -c -o file.o... Building     happy-lib-2.1.7 (lib:backend-lalr)
+Building     happy-lib-2.1.7 (lib:backend-glr)
+yes
+checking if /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc supports -c -o file.o... (cached) yes
+checking whether the /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc linker (ld) supports shared libraries... yes
+checking dynamic linker characteristics... darwin dyld
+checking how to hardcode library paths into programs... immediate
+checking whether stripping libraries is possible... yes
+checking if libtool supports shared libraries... yes
+checking whether to build shared libraries... yes
+checking whether to build static libraries... yes
+checking how to run the C++ preprocessor... c++ -E
+checking for ld used by c++... ld
+checking if the linker (ld) is GNU ld... no
+checking whether the c++ linker (ld) supports shared libraries... yes
+checking for c++ option to produce PIC... -fno-common -DPIC
+checking if c++ PIC flag -fno-common -DPIC works... yes
+checking if c++ static flag -static works... Installing   happy-lib-2.1.7 (lib:frontend)
+no
+checking if c++ supports -c -o file.o... Completed    happy-lib-2.1.7 (lib:frontend)
+yes
+checking if c++ supports -c -o file.o... (cached) yes
+checking whether the c++ linker (ld) supports shared libraries... yes
+checking dynamic linker characteristics... darwin dyld
+checking how to hardcode library paths into programs... immediate
+checking size of size_t... Installing   happy-lib-2.1.7 (lib:backend-glr)
+Completed    happy-lib-2.1.7 (lib:backend-glr)
+8
+checking for C compiler vendor... clang
+
+********************************************************
+* WARNING: Don't know the best CFLAGS for this system  *
+* Use ./configure CFLAGS=... to specify your own flags *
+* (otherwise, a default of CFLAGS=-O3 will be used)    *
+********************************************************
+
+checking whether the C compiler accepts  -O3... yes
+checking CFLAGS for most reasonable warnings... -Wall
+checking whether to enable maintainer-specific portions of Makefiles... no
+checking for sys/memfd.h... no
+checking for memfd_create... no
+checking for memcpy... yes
+checking for alloca.h... Installing   filepath-1.5.4.0 (lib)
+Installing   filepath-1.5.4.0 (lib)
+yes
+checking size of double... Completed    filepath-1.5.4.0 (lib)
+Installing   happy-lib-2.1.7 (lib:backend-lalr)
+Starting     unix-2.8.8.0 (lib)
+Completed    filepath-1.5.4.0 (lib)
+Starting     unix-2.8.8.0 (lib)
+Completed    happy-lib-2.1.7 (lib:backend-lalr)
+Starting     happy-lib-2.1.7 (lib)
+8
+checking size of long double... 8
+checking whether byte ordering is bigendian... [runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/unix-2.8.8.0")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:unix"], setupKeepTempFiles = Last {getLast = Just False}}
+[runConfigureScript] configureScriptPath = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/unix-2.8.8.0/configure
+[runConfigureScript] configureFile = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/unix-2.8.8.0/configure
+[runConfigureScript] arg = --prefix=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin --bindir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/bin --libdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26 --libexecdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26/libexec --datadir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26/share --sysconfdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+no
+checking assembler .cfi pseudo-op support... [runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/unix-2.8.8.0")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:unix"], setupKeepTempFiles = Last {getLast = Just False}}
+[runConfigureScript] configureScriptPath = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/unix-2.8.8.0/configure
+[runConfigureScript] configureFile = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/unix-2.8.8.0/configure
+[runConfigureScript] arg = --prefix=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin --bindir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/bin --libdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26 --libexecdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26/libexec --datadir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26/share --sysconfdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+yes
+checking whether compiler supports pointer authentication... Building     happy-lib-2.1.7 (lib)
+Installing   happy-lib-2.1.7 (lib)
+no
+checking for _ prefix in compiled symbols... checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+yes
+checking whether the C compiler accepts -fno-lto... yes
+checking whether .eh_frame section should be read-only... Completed    happy-lib-2.1.7 (lib)
+yes
+checking for __attribute__((visibility("hidden")))... Starting     happy-2.1.7 (exe:happy)
+yes
+checking whether the C compiler works... checking whether the C compiler works... configure: versioning on shared library symbols is no
+configure: creating ./config.status
+yes
+checking for C compiler default output file name... a.out
+checking for suffix of executables... yes
+checking for C compiler default output file name... a.out
+checking for suffix of executables... 
+checking whether we are cross compiling... 
+checking whether we are cross compiling... no
+checking for suffix of object files... o
+checking whether the compiler supports GNU C... Building     happy-2.1.7 (exe:happy)
+no
+checking for suffix of object files... yes
+checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... o
+checking whether the compiler supports GNU C... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... yes
+checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... none needed
+checking for stdio.h... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... yes
+checking for stdlib.h... none needed
+checking for stdio.h... yes
+checking for string.h... yes
+checking for stdlib.h... yes
+checking for inttypes.h... yes
+checking for string.h... yes
+checking for stdint.h... yes
+checking for inttypes.h... yes
+checking for strings.h... yes
+checking for stdint.h... yes
+checking for sys/stat.h... config.status: creating include/ffi.h
+yes
+checking for strings.h... config.status: creating libffi-clib.buildinfo
+yes
+checking for sys/types.h... config.status: creating fficonfig.h
+config.status: executing buildir commands
+config.status: skipping top_srcdir/Makefile - not created
+config.status: executing depfiles commands
+yes
+checking for sys/stat.h... yes
+checking for unistd.h... config.status: executing libtool commands
+yes
+checking for sys/types.h... yes
+checking for wchar.h... Building     libffi-clib-3.5.2 (lib)
+yes
+checking for unistd.h... yes
+checking for minix/config.h... yes
+checking for wchar.h... no
+checking whether it is safe to define __EXTENSIONS__... yes
+checking for minix/config.h... yes
+checking whether _XOPEN_SOURCE should be defined... no
+checking whether it is safe to define __EXTENSIONS__... no
+checking for an ANSI C-conforming const... yes
+checking for  option for large files... yes
+checking whether _XOPEN_SOURCE should be defined... no
+checking for an ANSI C-conforming const... yes
+checking for  option for large files... none needed
+checking for dirent.h... yes
+checking for fcntl.h... none needed
+checking for dirent.h... yes
+checking for grp.h... yes
+checking for fcntl.h... yes
+checking for limits.h... yes
+checking for grp.h... yes
+checking for pwd.h... Installing   happy-2.1.7 (exe:happy)
+yes
+checking for limits.h... Completed    happy-2.1.7 (exe:happy)
+yes
+checking for signal.h... yes
+checking for pwd.h... yes
+checking for string.h... (cached) yes
+checking for sys/resource.h... yes
+checking for signal.h... yes
+checking for sys/stat.h... (cached) yes
+checking for sys/times.h... yes
+checking for string.h... (cached) yes
+checking for sys/resource.h... yes
+checking for sys/time.h... yes
+checking for sys/stat.h... (cached) yes
+checking for sys/times.h... yes
+checking for sys/utsname.h... yes
+checking for sys/time.h... yes
+checking for sys/wait.h... yes
+checking for sys/sysmacros.h... yes
+checking for sys/utsname.h... yes
+checking for sys/wait.h... no
+checking for bsd/libutil.h... yes
+checking for sys/sysmacros.h... no
+checking for libutil.h... Installing   libffi-clib-3.5.2 (lib)
+no
+checking for bsd/libutil.h... no
+checking for pty.h... no
+checking for libutil.h... no
+checking for utmp.h... Completed    libffi-clib-3.5.2 (lib)
+no
+checking for pty.h... yes
+checking for termios.h... yes
+checking for time.h... no
+checking for utmp.h... yes
+checking for unistd.h... (cached) yes
+checking for utime.h... yes
+checking for termios.h... yes
+yes
+checking for time.h... checking for dirent.h that defines DIR... yes
+checking for library containing opendir... yes
+checking for unistd.h... (cached) yes
+checking for utime.h... yes
+checking for dirent.h that defines DIR... yes
+checking for library containing opendir... none required
+checking for struct dirent.d_type... yes
+checking value of DT_UNKNOWN... none required
+checking for struct dirent.d_type... yes
+checking value of DT_UNKNOWN... 0
+checking value of DT_FIFO... 0
+checking value of DT_FIFO... 1
+checking value of DT_CHR... 1
+checking value of DT_CHR... 2
+checking value of DT_DIR... Installing   ghc-boot-th-next-9.14 (lib)
+2
+checking value of DT_DIR... Completed    ghc-boot-th-next-9.14 (lib)
+4
+checking value of DT_BLK... 4
+checking value of DT_BLK... 6
+checking value of DT_REG... 6
+checking value of DT_REG... 8
+checking value of DT_LNK... 8
+checking value of DT_LNK... 10
+checking value of DT_SOCK... 10
+checking value of DT_SOCK... 12
+checking value of DT_WHT... 12
+checking value of DT_WHT... 14
+checking for getgrgid_r... yes
+checking for getgrnam_r... 14
+checking for getgrgid_r... yes
+checking for getpwnam_r... yes
+checking for getgrnam_r... yes
+checking for getpwuid_r... yes
+checking for getpwnam_r... yes
+checking for getpwnam... yes
+checking for getpwuid_r... yes
+checking for getpwuid... yes
+checking for getpwnam... yes
+yes
+checking for getpwent... checking for getpwuid... yes
+yes
+checking for getpwent... checking for getgrent... yes
+checking for getgrent... yes
+checking for lchown... yes
+yes
+checking for lchown... checking for setenv... yes
+checking for setenv... yes
+checking for sysconf... yes
+yes
+checking for sysconf... checking for unsetenv... yes
+checking for unsetenv... yes
+checking for clearenv... no
+checking for nanosleep... yes
+checking for clearenv... yes
+checking for ptsname... no
+checking for nanosleep... yes
+checking for setitimer... yes
+checking for ptsname... yes
+checking for readdir_r... yes
+checking for setitimer... yes
+checking for readdir_r... yes
+checking for alarm... yes
+yes
+checking for alarm... checking for dup... yes
+checking for dup... yes
+checking for execv... yes
+checking for getpid... yes
+checking for execv... yes
+checking for mknod... yes
+checking for getpid... yes
+checking for mkstemp... yes
+checking for mknod... yes
+yes
+checking for mkstemp... checking for pipe... yes
+checking for times... yes
+checking for pipe... yes
+yes
+checking for times... checking for chown... yes
+checking for chown... yes
+checking for fchdir... yes
+checking for fchmod... yes
+checking for fchdir... yes
+checking for fchmod... yes
+checking for struct rlimit... yes
+checking for statx... no
+checking for struct statx... no
+checking for statx.stx_mnt_id... yes
+checking for struct rlimit... no
+checking for F_GETLK from fcntl.h... checking how to run the C preprocessor... yes
+checking for statx... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc -E
+checking for egrep -e... /nix/store/xxh531z8m7qwy06jw7iqcvscxwcba7s5-gnugrep-3.12/bin/grep -E
+no
+checking for struct statx... yes
+checking for O_DIRECT open flag... no
+checking for statx.stx_mnt_id... no
+checking for F_NOCACHE from fcntl.h... yes
+checking build system type... no
+aarch64-apple-darwin
+checking host system type... checking for F_GETLK from fcntl.h... checking how to run the C preprocessor... aarch64-apple-darwin
+checking target system type... aarch64-apple-darwin
+checking for telldir... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc -E
+checking for egrep -e... /nix/store/xxh531z8m7qwy06jw7iqcvscxwcba7s5-gnugrep-3.12/bin/grep -E
+yes
+checking for O_DIRECT open flag... no
+checking for F_NOCACHE from fcntl.h... yes
+checking build system type... aarch64-apple-darwin
+checking host system type... yes
+checking for seekdir... aarch64-apple-darwin
+checking target system type... aarch64-apple-darwin
+checking for telldir... yes
+yes
+checking for seekdir... checking for _NSGetEnviron... yes
+checking for _NSGetEnviron... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc options needed to detect all undeclared functions... none needed
+checking whether execvpe is declared... no
+checking for execvpe... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc options needed to detect all undeclared functions... no
+checking whether CLOCKS_PER_SEC is declared... yes
+checking for struct stat.st_atim... none needed
+checking whether execvpe is declared... no
+checking for execvpe... no
+checking for struct stat.st_mtim... no
+checking whether CLOCKS_PER_SEC is declared... no
+checking for struct stat.st_ctim... yes
+checking for struct stat.st_atim... no
+checking for struct stat.st_atimespec... no
+checking for struct stat.st_mtim... yes
+checking for struct stat.st_mtimespec... no
+checking for struct stat.st_ctim... yes
+checking for struct stat.st_ctimespec... no
+checking for struct stat.st_atimespec... yes
+checking for struct stat.st_atimensec... yes
+checking for struct stat.st_mtimespec... no
+checking for struct stat.st_mtimensec... yes
+checking for struct stat.st_ctimespec... no
+checking for struct stat.st_ctimensec... yes
+checking for struct stat.st_atimensec... no
+checking for struct stat.st_atime_n... no
+checking for struct stat.st_mtimensec... no
+checking for struct stat.st_mtime_n... no
+checking for struct stat.st_ctimensec... no
+checking for struct stat.st_ctime_n... no
+checking for struct stat.st_atime_n... no
+checking for struct stat.st_uatime... no
+checking for struct stat.st_mtime_n... no
+checking for struct stat.st_umtime... no
+checking for struct stat.st_ctime_n... no
+checking for struct stat.st_uctime... no
+checking for struct stat.st_uatime... no
+checking for struct stat.st_blocks... no
+checking for struct stat.st_umtime... yes
+checking for struct stat.st_blksize... yes
+checking for struct passwd.pw_gecos... yes
+checking for utimensat... no
+checking for struct stat.st_uctime... no
+checking for struct stat.st_blocks... yes
+checking for struct stat.st_blksize... yes
+checking for struct passwd.pw_gecos... yes
+checking for utimensat... yes
+checking for futimens... yes
+checking for futimens... yes
+checking for lutimes... yes
+checking for lutimes... yes
+checking for futimes... yes
+checking for futimes... yes
+checking for mkstemps... yes
+checking for mkstemps... yes
+checking for mkdtemp... yes
+checking for mkdtemp... yes
+checking for fsync... yes
+checking for fsync... yes
+checking whether fdatasync is declared... no
+checking for posix_fadvise... no
+checking for posix_fallocate... no
+checking whether tcdrain is declared... yes
+checking whether fdatasync is declared... yes
+checking whether ctermid is declared... no
+checking for posix_fadvise... yes
+checking for library containing shm_open... no
+checking for posix_fallocate... no
+checking whether tcdrain is declared... yes
+checking whether ctermid is declared... yes
+checking for library containing shm_open... none required
+checking for shm_open... none required
+checking for shm_open... yes
+checking for shm_unlink... yes
+checking for shm_unlink... yes
+checking value of SIGABRT... yes
+checking value of SIGABRT... 6
+checking value of SIGALRM... 6
+checking value of SIGALRM... 14
+checking value of SIGBUS... 14
+checking value of SIGBUS... 10
+checking value of SIGCHLD... 10
+checking value of SIGCHLD... 20
+checking value of SIGCONT... 20
+checking value of SIGCONT... 19
+checking value of SIGFPE... 19
+checking value of SIGFPE... 8
+checking value of SIGHUP... 8
+checking value of SIGHUP... 1
+checking value of SIGILL... 1
+checking value of SIGILL... 4
+checking value of SIGINT... 4
+checking value of SIGINT... 2
+checking value of SIGKILL... 2
+checking value of SIGKILL... 9
+checking value of SIGPIPE... 9
+checking value of SIGPIPE... 13
+checking value of SIGQUIT... 13
+checking value of SIGQUIT... 3
+checking value of SIGSEGV... 3
+checking value of SIGSEGV... 11
+checking value of SIGSTOP... 11
+checking value of SIGSTOP... 17
+checking value of SIGTERM... 17
+checking value of SIGTERM... 15
+checking value of SIGTSTP... 15
+checking value of SIGTSTP... 18
+checking value of SIGTTIN... 18
+checking value of SIGTTIN... 21
+checking value of SIGTTOU... 21
+checking value of SIGTTOU... 22
+checking value of SIGUSR1... 22
+checking value of SIGUSR1... 30
+checking value of SIGUSR2... 30
+checking value of SIGUSR2... 31
+checking value of SIGPOLL... -1
+checking value of SIGPROF... 31
+checking value of SIGPOLL... -1
+checking value of SIGPROF... 27
+checking value of SIGSYS... 27
+checking value of SIGSYS... 12
+checking value of SIGTRAP... 12
+checking value of SIGTRAP... 5
+checking value of SIGURG... 5
+checking value of SIGURG... 16
+checking value of SIGVTALRM... 16
+checking value of SIGVTALRM... 26
+checking value of SIGXCPU... 26
+checking value of SIGXCPU... 24
+checking value of SIGXFSZ... 24
+checking value of SIGXFSZ... 25
+checking value of SIG_BLOCK... 25
+checking value of SIG_BLOCK... 1
+checking value of SIG_SETMASK... 1
+checking value of SIG_SETMASK... 3
+checking value of SIG_UNBLOCK... 3
+checking value of SIG_UNBLOCK... 2
+checking value of SIGINFO... 2
+checking value of SIGINFO... 29
+checking value of SIGWINCH... 29
+checking value of SIGWINCH... 28
+checking for _SC_GETGR_R_SIZE_MAX... yes
+checking for _SC_GETPW_R_SIZE_MAX... yes
+checking return type of usleep... int
+checking return type of unsetenv... int
+checking for RTLD_NEXT from dlfcn.h... yes
+checking for RTLD_DEFAULT from dlfcn.h... yes
+checking for openpty... yes
+checking for /dev/ptmx... yes
+checking for /dev/ptc... no
+checking for library containing dlopen... 28
+checking for _SC_GETGR_R_SIZE_MAX... yes
+checking for _SC_GETPW_R_SIZE_MAX... yes
+checking return type of usleep... int
+checking return type of unsetenv... none required
+checking for library containing sem_close... int
+checking for RTLD_NEXT from dlfcn.h... yes
+checking for RTLD_DEFAULT from dlfcn.h... yes
+checking for openpty... none required
+checking whether sem_getvalue is declared... yes
+yes
+checking for /dev/ptmx... yes
+checking for /dev/ptc... no
+checking for library containing dlopen... configure: creating ./config.status
+config.status: creating unix.buildinfo
+config.status: creating include/HsUnixConfig.h
+Building     unix-2.8.8.0 (lib)
+none required
+checking for library containing sem_close... none required
+checking whether sem_getvalue is declared... yes
+configure: creating ./config.status
+config.status: creating unix.buildinfo
+config.status: creating include/HsUnixConfig.h
+Building     unix-2.8.8.0 (lib)
+Installing   unix-2.8.8.0 (lib)
+Completed    unix-2.8.8.0 (lib)
+Starting     semaphore-compat-1.0.0 (lib)
+Starting     file-io-0.1.5 (lib)
+Installing   unix-2.8.8.0 (lib)
+Completed    unix-2.8.8.0 (lib)
+Starting     file-io-0.1.5 (lib)
+Building     file-io-0.1.5 (lib)
+Building     semaphore-compat-1.0.0 (lib)
+Building     file-io-0.1.5 (lib)
+Installing   semaphore-compat-1.0.0 (lib)
+Completed    semaphore-compat-1.0.0 (lib)
+Installing   file-io-0.1.5 (lib)
+Completed    file-io-0.1.5 (lib)
+Starting     directory-1.3.10.0 (lib)
+Installing   file-io-0.1.5 (lib)
+Completed    file-io-0.1.5 (lib)
+Starting     directory-1.3.10.0 (lib)
+[runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/directory-1.3.10.0")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:directory"], setupKeepTempFiles = Last {getLast = Just False}}
+[runConfigureScript] configureScriptPath = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/directory-1.3.10.0/configure
+[runConfigureScript] configureFile = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/directory-1.3.10.0/configure
+[runConfigureScript] arg = --prefix=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin --bindir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/bin --libdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016 --libexecdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016/libexec --datadir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016/share --sysconfdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+[runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/directory-1.3.10.0")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:directory"], setupKeepTempFiles = Last {getLast = Just False}}
+[runConfigureScript] configureScriptPath = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/directory-1.3.10.0/configure
+[runConfigureScript] configureFile = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/directory-1.3.10.0/configure
+[runConfigureScript] arg = --prefix=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin --bindir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/bin --libdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016 --libexecdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016/libexec --datadir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016/share --sysconfdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+checking whether the C compiler works... checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+yes
+checking for C compiler default output file name... a.out
+checking for suffix of executables... 
+checking whether the C compiler works... checking whether we are cross compiling... yes
+checking for C compiler default output file name... a.out
+checking for suffix of executables... 
+checking whether we are cross compiling... no
+checking for suffix of object files... o
+checking whether the compiler supports GNU C... yes
+checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... no
+checking for suffix of object files... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... o
+checking whether the compiler supports GNU C... yes
+checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... none needed
+checking for stdio.h... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... yes
+checking for stdlib.h... yes
+checking for string.h... none needed
+checking for stdio.h... yes
+checking for inttypes.h... yes
+checking for stdlib.h... yes
+checking for stdint.h... yes
+checking for string.h... yes
+checking for strings.h... yes
+checking for inttypes.h... yes
+yes
+checking for stdint.h... checking for sys/stat.h... yes
+yes
+checking for sys/types.h... checking for strings.h... yes
+checking for sys/stat.h... yes
+checking for unistd.h... yes
+checking for sys/types.h... yes
+checking for fcntl.h... yes
+checking for unistd.h... yes
+checking for limits.h... yes
+checking for fcntl.h... yes
+checking for sys/types.h... (cached) yes
+checking for sys/stat.h... (cached) yes
+checking for time.h... yes
+checking for realpath... yes
+checking for limits.h... yes
+checking for sys/types.h... (cached) yes
+checking for sys/stat.h... (cached) yes
+checking for time.h... yes
+checking for realpath... yes
+checking for utimensat... yes
+checking for utimensat... yes
+checking for CreateSymbolicLinkW... yes
+checking for CreateSymbolicLinkW... no
+checking for GetFinalPathNameByHandleW... no
+checking for GetFinalPathNameByHandleW... no
+configure: creating ./config.status
+no
+configure: creating ./config.status
+config.status: creating HsDirectoryConfig.h
+Building     directory-1.3.10.0 (lib)
+config.status: creating HsDirectoryConfig.h
+Building     directory-1.3.10.0 (lib)
+Installing   directory-1.3.10.0 (lib)
+Installing   directory-1.3.10.0 (lib)
+Completed    directory-1.3.10.0 (lib)
+Starting     process-1.6.29.0 (lib)
+Starting     hpc-0.7.0.2 (lib)
+Completed    directory-1.3.10.0 (lib)
+Starting     process-1.6.29.0 (lib)
+Starting     alex-3.5.4.0 (exe:alex)
+[runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/process-1.6.29.0")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:process"], setupKeepTempFiles = Last {getLast = Just False}}
+[runConfigureScript] configureScriptPath = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/process-1.6.29.0/configure
+[runConfigureScript] configureFile = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/process-1.6.29.0/configure
+[runConfigureScript] arg = --prefix=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin --bindir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/bin --libdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568 --libexecdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568/libexec --datadir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568/share --sysconfdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+Building     hpc-0.7.0.2 (lib)
+[runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/process-1.6.29.0")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:process"], setupKeepTempFiles = Last {getLast = Just False}}
+[runConfigureScript] configureScriptPath = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/process-1.6.29.0/configure
+[runConfigureScript] configureFile = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/src/process-1.6.29.0/configure
+[runConfigureScript] arg = --prefix=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin --bindir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/bin --libdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568 --libexecdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568/libexec --datadir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568/share --sysconfdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+Building     alex-3.5.4.0 (exe:alex)
+checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+checking whether the C compiler works... yes
+checking for C compiler default output file name... a.out
+checking for suffix of executables... checking whether the C compiler works... 
+checking whether we are cross compiling... yes
+checking for C compiler default output file name... a.out
+checking for suffix of executables... 
+checking whether we are cross compiling... no
+checking for suffix of object files... o
+checking whether the compiler supports GNU C... yes
+checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... no
+checking for suffix of object files... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... o
+checking whether the compiler supports GNU C... none needed
+checking for stdio.h... yes
+checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... yes
+checking for stdlib.h... yes
+checking for string.h... none needed
+checking for stdio.h... yes
+checking for inttypes.h... yes
+checking for stdlib.h... yes
+checking for stdint.h... yes
+checking for string.h... yes
+checking for strings.h... yes
+checking for inttypes.h... yes
+checking for sys/stat.h... yes
+checking for stdint.h... yes
+checking for strings.h... yes
+checking for sys/types.h... Installing   hpc-0.7.0.2 (lib)
+yes
+checking for sys/stat.h... yes
+checking for unistd.h... yes
+checking for sys/types.h... yes
+checking for vfork.h... yes
+checking for unistd.h... Completed    hpc-0.7.0.2 (lib)
+no
+checking for pid_t... yes
+checking for vfork.h... no
+checking for pid_t... yes
+checking for fork... yes
+checking for fork... yes
+checking for vfork... yes
+checking for vfork... yes
+checking for working fork... yes
+checking for working fork... yes
+checking for working vfork... (cached) yes
+checking for signal.h... yes
+checking for sys/wait.h... yes
+checking for fcntl.h... yes
+checking for setitimer... yes
+checking for working vfork... (cached) yes
+checking for signal.h... yes
+checking for sys/wait.h... yes
+checking for fcntl.h... yes
+checking for setitimer... yes
+checking for sysconf... Installing   alex-3.5.4.0 (exe:alex)
+Completed    alex-3.5.4.0 (exe:alex)
+Starting     genprimopcode-0.1 (exe:genprimopcode)
+Starting     Cabal-syntax-3.17.0.0 (lib)
+Starting     genprimopcode-0.1 (exe:genprimopcode)
+Starting     Cabal-syntax-3.17.0.0 (lib)
+yes
+checking for sysconf... yes
+checking for execvpe... no
+checking for pipe2... yes
+checking for execvpe... no
+checking for spawn.h... yes
+checking for posix_spawnp... no
+checking for pipe2... no
+checking for spawn.h... yes
+checking for posix_spawnp... yes
+checking for posix_spawn_file_actions_addchdir_np... yes
+checking for posix_spawn_file_actions_addchdir_np... yes
+checking for posix_spawn_file_actions_addchdir... no
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc options needed to detect all undeclared functions... none needed
+yes
+checking for posix_spawn_file_actions_addchdir... checking whether POSIX_SPAWN_SETSID is declared... Building     Cabal-syntax-3.17.0.0 (lib)
+Building     genprimopcode-0.1 (exe:genprimopcode)
+yes
+checking whether POSIX_SPAWN_SETSID_NP is declared... Building     genprimopcode-0.1 (exe:genprimopcode)
+no
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc options needed to detect all undeclared functions... Building     Cabal-syntax-3.17.0.0 (lib)
+no
+checking whether POSIX_SPAWN_SETPGROUP is declared... yes
+checking whether posix_spawn reports errors sensibly... none needed
+checking whether POSIX_SPAWN_SETSID is declared... yes
+checking whether POSIX_SPAWN_SETSID_NP is declared... no
+checking whether POSIX_SPAWN_SETPGROUP is declared... yes
+checking whether posix_spawn reports errors sensibly... yes
+checking value of SIG_DFL... -1
+checking value of SIG_IGN... yes
+checking value of SIG_DFL... -1
+configure: creating ./config.status
+-1
+checking value of SIG_IGN... config.status: creating include/HsProcessConfig.h
+-1
+Building     process-1.6.29.0 (lib)
+configure: creating ./config.status
+config.status: creating include/HsProcessConfig.h
+Building     process-1.6.29.0 (lib)
+Installing   process-1.6.29.0 (lib)
+Installing   process-1.6.29.0 (lib)
+Completed    process-1.6.29.0 (lib)
+Starting     hsc2hs-0.68.10 (exe:hsc2hs)
+Starting     ghc-toolchain-0.1.0.0 (lib)
+Starting     deriveConstants-0.1 (exe:deriveConstants)
+Completed    process-1.6.29.0 (lib)
+Starting     deriveConstants-0.1 (exe:deriveConstants)
+Installing   genprimopcode-0.1 (exe:genprimopcode)
+Completed    genprimopcode-0.1 (exe:genprimopcode)
+Building     hsc2hs-0.68.10 (exe:hsc2hs)
+Building     deriveConstants-0.1 (exe:deriveConstants)
+Installing   genprimopcode-0.1 (exe:genprimopcode)
+Building     ghc-toolchain-0.1.0.0 (lib)
+Completed    genprimopcode-0.1 (exe:genprimopcode)
+Building     deriveConstants-0.1 (exe:deriveConstants)
+Installing   deriveConstants-0.1 (exe:deriveConstants)
+Completed    deriveConstants-0.1 (exe:deriveConstants)
+Installing   deriveConstants-0.1 (exe:deriveConstants)
+Completed    deriveConstants-0.1 (exe:deriveConstants)
+Installing   ghc-toolchain-0.1.0.0 (lib)
+Completed    ghc-toolchain-0.1.0.0 (lib)
+Starting     ghc-toolchain-bin-0.1.0.0 (exe:ghc-toolchain-bin)
+Building     ghc-toolchain-bin-0.1.0.0 (exe:ghc-toolchain-bin)
+Installing   hsc2hs-0.68.10 (exe:hsc2hs)
+Completed    hsc2hs-0.68.10 (exe:hsc2hs)
+Installing   ghc-toolchain-bin-0.1.0.0 (exe:ghc-toolchain-bin)
+Completed    ghc-toolchain-bin-0.1.0.0 (exe:ghc-toolchain-bin)
+Installing   Cabal-syntax-3.17.0.0 (lib)
+Installing   Cabal-syntax-3.17.0.0 (lib)
+Completed    Cabal-syntax-3.17.0.0 (lib)
+Starting     Cabal-3.17.0.1 (lib)
+Completed    Cabal-syntax-3.17.0.0 (lib)
+Starting     Cabal-3.17.0.1 (lib)
+Building     Cabal-3.17.0.1 (lib)
+Building     Cabal-3.17.0.1 (lib)
+Installing   Cabal-3.17.0.1 (lib)
+Installing   Cabal-3.17.0.1 (lib)
+Completed    Cabal-3.17.0.1 (lib)
+Starting     ghc-boot-9.14 (all, legacy fallback: build-type is Custom)
+Completed    Cabal-3.17.0.1 (lib)
+Building     ghc-boot-9.14 (all, legacy fallback: build-type is Custom)
+Installing   ghc-boot-9.14 (all, legacy fallback: build-type is Custom)
+Completed    ghc-boot-9.14 (all, legacy fallback: build-type is Custom)
+Starting     ghci-9.14 (lib)
+Starting     ghc-pkg-9.14 (exe:ghc-pkg)
+Building     ghci-9.14 (lib)
+Building     ghc-pkg-9.14 (exe:ghc-pkg)
+Installing   ghc-pkg-9.14 (exe:ghc-pkg)
+Completed    ghc-pkg-9.14 (exe:ghc-pkg)
+Installing   ghci-9.14 (lib)
+Completed    ghci-9.14 (lib)
+Starting     ghc-9.14 (all, legacy fallback: build-type is Custom)
+Building     ghc-9.14 (all, legacy fallback: build-type is Custom)
+Installing   ghc-9.14 (all, legacy fallback: build-type is Custom)
+Completed    ghc-9.14 (all, legacy fallback: build-type is Custom)
+Starting     ghc-bin-9.14 (exe:ghc)
+Building     ghc-bin-9.14 (exe:ghc)
+Installing   ghc-bin-9.14 (exe:ghc)
+Completed    ghc-bin-9.14 (exe:ghc)
+Normalised triple: aarch64-apple-darwin ~> aarch64-apple-darwin
+checking for C compiler...
+found for C compiler: Cc {ccProgram = Program { prgPath =  "clang" , prgFlags = [] }}
+checking for C compiler...
+found for C compiler: Cc {ccProgram = Program { prgPath =  "clang" , prgFlags = [] }}
+checking for -Qunused-arguments support...
+found for -Qunused-arguments support: Cc {ccProgram = Program { prgPath =  "clang" , prgFlags = ["-Qunused-arguments"] }}
+checking whether Cc supports --target...
+found whether Cc supports --target: Cc {ccProgram = Program { prgPath =  "clang" , prgFlags = ["--target=arm64-apple-darwin","-Qunused-arguments"] }}
+checking whether Cc works...
+found whether Cc works: ()
+checking for C99 support...
+found for C99 support: Cc {ccProgram = Program { prgPath =  "clang" , prgFlags = ["--target=arm64-apple-darwin","-Qunused-arguments"] }}
+checking whether cc supports extra via-c flags...
+found whether cc supports extra via-c flags: ()
+checking for C++ compiler...
+  checking whether C++ supports --target...
+  found whether C++ supports --target: Cxx {cxxProgram = Program { prgPath =  "clang++" , prgFlags = ["--target=arm64-apple-darwin"] }}
+found for C++ compiler: Cxx {cxxProgram = Program { prgPath =  "clang++" , prgFlags = ["--target=arm64-apple-darwin"] }}
+checking for C preprocessor...
+  Failed to find C preprocessor.
+  Looked for one of [] in the system search path.
+  Failed to find C preprocessor.
+  Looked for one of [] in the system search path.
+  checking for C99 support...
+  found for C99 support: Cc {ccProgram = Program { prgPath =  "clang" , prgFlags = [] }}
+found for C preprocessor: Cpp {cppProgram = Program { prgPath =  "clang" , prgFlags = ["-E"] }}
+checking for Haskell C preprocessor...
+  Failed to find Haskell C preprocessor.
+  Looked for one of [] in the system search path.
+  Failed to find Haskell C preprocessor.
+  Looked for one of [] in the system search path.
+found for Haskell C preprocessor: HsCpp {hsCppProgram = Program { prgPath =  "clang" , prgFlags = ["-E","-undef","-traditional","-Wno-invalid-pp-token","-Wno-unicode","-Wno-trigraphs"] }}
+checking for JavaScript C preprocessor...
+  aarch64-apple-darwin-emcc not found in search path
+  emcc not found in search path
+  Failed to find JavaScript C preprocessor.
+  Looked for one of ["aarch64-apple-darwin-emcc","emcc"] in the system search path.
+  Failed to find JavaScript C preprocessor.
+  Looked for one of ["aarch64-apple-darwin-emcc","emcc"] in the system search path.
+found for JavaScript C preprocessor: JsCpp {jsCppProgram = Program { prgPath =  "clang" , prgFlags = ["-E","-CC","-Wno-unicode","-nostdinc"] }}
+checking for a Cmm preprocessor...
+  Failed to find Cmm preprocessor.
+  Looked for one of [] in the system search path.
+  Failed to find Cmm preprocessor.
+  Looked for one of [] in the system search path.
+  checking for C99 support...
+  found for C99 support: Cc {ccProgram = Program { prgPath =  "clang" , prgFlags = [] }}
+  checking for -g0 support...
+  found for -g0 support: ()
+found for a Cmm preprocessor: CmmCpp {cmmCppProgram = Program { prgPath =  "clang" , prgFlags = ["-E"] }, cmmCppSupportsG0 = True}
+checking for 'readelf'...
+  aarch64-apple-darwin-readelf not found in search path
+  readelf not found in search path
+  Failed to find readelf utility.
+  Looked for one of ["aarch64-apple-darwin-readelf","readelf"] in the system search path.
+  Failed to find readelf utility.
+  Looked for one of ["aarch64-apple-darwin-readelf","readelf"] in the system search path.
+checking for 'ranlib'...
+  aarch64-apple-darwin-ranlib not found in search path
+  aarch64-apple-darwin-llvm-ranlib not found in search path
+found for 'ranlib': Ranlib {ranlibProgram = Program { prgPath =  "ranlib" , prgFlags = [] }}
+checking for 'ar'...
+  aarch64-apple-darwin-ar not found in search path
+  aarch64-apple-darwin-llvm-ar not found in search path
+  checking for how to make archives...
+    checking that ar works...
+      Command failed: ar qclsZ /nix/var/nix/builds/nix-79149-2115800269/tmp0/conftest.a /nix/var/nix/builds/nix-79149-2115800269/tmp0/conftest.dummy
+      Exited with code 1
+    checking that ar works...
+    found that ar works: ()
+  found for how to make archives: Program { prgPath =  "ar" , prgFlags = ["qcls"] }
+  checking that ar supports @-files...
+  found that ar supports @-files: True
+  checking that ar supports -L...
+  found that ar supports -L: True
+found for 'ar': Ar
+{ arMkArchive = Program { prgPath =  "ar" , prgFlags = ["qcls"] }
+, arIsGnu = False
+, arSupportsAtFile = True
+, arSupportsDashL = True
+, arNeedsRanlib = True
+}
+
+checking for C compiler for linking command...
+  Failed to find C compiler for linking.
+  Looked for one of [] in the system search path.
+  Failed to find C compiler for linking.
+  Looked for one of [] in the system search path.
+  checking whether cc linker supports --target...
+  found whether cc linker supports --target: Program { prgPath =  "clang" , prgFlags = ["--target=arm64-apple-darwin"] }
+  checking whether the cc linker supports -no-pie...
+  found whether the cc linker supports -no-pie: False
+  checking whether the cc linker understands -no_compact_unwind...
+  found whether the cc linker understands -no_compact_unwind: True
+  checking whether the cc linker understands -filelist...
+  found whether the cc linker understands -filelist: True
+  checking whether the darwin linker supports -single_module...
+  found whether the darwin linker supports -single_module: True
+  checking whether cc linker supports -l:libfoo.a...
+    Command failed: clang --target=arm64-apple-darwin /nix/var/nix/builds/nix-79149-2115800269/tmp0/main.c -o /nix/var/nix/builds/nix-79149-2115800269/tmp0/main -L/nix/var/nix/builds/nix-79149-2115800269/tmp0 -l:libtest.a
+    Exited with code 1
+  checking whether CC linker requires -no_fixup_chains...
+  found whether CC linker requires -no_fixup_chains: CcLink
+{ ccLinkProgram = Program { prgPath =  "clang" , prgFlags = ["--target=arm64-apple-darwin","-Wl,-no_fixup_chains"] }
+, ccLinkSupportsNoPie = False
+, ccLinkSupportsCompactUnwind = True
+, ccLinkSupportsFilelist = True
+, ccLinkSupportsSingleModule = True
+, ccLinkIsGnu = False
+, ccLinkSupportsVerbatimNamespace = False
+}
+
+  checking whether CC linker requires -no_warn_duplicate_libraries...
+  found whether CC linker requires -no_warn_duplicate_libraries: CcLink
+{ ccLinkProgram = Program { prgPath =  "clang" , prgFlags = ["--target=arm64-apple-darwin","-Wl,-no_fixup_chains","-Wl,-no_warn_duplicate_libraries"] }
+, ccLinkSupportsNoPie = False
+, ccLinkSupportsCompactUnwind = True
+, ccLinkSupportsFilelist = True
+, ccLinkSupportsSingleModule = True
+, ccLinkIsGnu = False
+, ccLinkSupportsVerbatimNamespace = False
+}
+
+found for C compiler for linking command: CcLink
+{ ccLinkProgram = Program { prgPath =  "clang" , prgFlags = ["--target=arm64-apple-darwin","-Wl,-no_fixup_chains","-Wl,-no_warn_duplicate_libraries"] }
+, ccLinkSupportsNoPie = False
+, ccLinkSupportsCompactUnwind = True
+, ccLinkSupportsFilelist = True
+, ccLinkSupportsSingleModule = True
+, ccLinkIsGnu = False
+, ccLinkSupportsVerbatimNamespace = False
+}
+
+checking for 'nm'...
+  aarch64-apple-darwin-nm not found in search path
+  aarch64-apple-darwin-llvm-nm not found in search path
+found for 'nm': Nm {nmProgram = Program { prgPath =  "nm" , prgFlags = [] }}
+checking for linker for merging objects...
+  aarch64-apple-darwin-ld not found in search path
+  checking whether object merging works...
+  found whether object merging works: ()
+  checking for ld.gold object merging bug (binutils #22266)...
+  found for ld.gold object merging bug (binutils #22266): ""
+  checking whether the merge objects tool supports response files...
+  found whether the merge objects tool supports response files: True
+found for linker for merging objects: MergeObjs {mergeObjsProgram = Program { prgPath =  "ld" , prgFlags = ["-r"] }, mergeObjsSupportsResponseFiles = True}
+aarch64-apple-darwin-llc not found in search path
+llc not found in search path
+Failed to find llc.
+Looked for one of ["aarch64-apple-darwin-llc","llc"] in the system search path.
+Failed to find llc.
+Looked for one of ["aarch64-apple-darwin-llc","llc"] in the system search path.
+aarch64-apple-darwin-opt not found in search path
+opt not found in search path
+Failed to find opt.
+Looked for one of ["aarch64-apple-darwin-opt","opt"] in the system search path.
+Failed to find opt.
+Looked for one of ["aarch64-apple-darwin-opt","opt"] in the system search path.
+aarch64-apple-darwin-clang not found in search path
+aarch64-apple-darwin-otool not found in search path
+aarch64-apple-darwin-install_name_tool not found in search path
+checking word size...
+found word size: WS8
+checking endianness (param.h)...
+found endianness (param.h): LittleEndian
+checking whether symbols have leading underscores...
+found whether symbols have leading underscores: True
+checking whether the .ident directive is supported...
+found whether the .ident directive is supported: True
+checking whether GNU non-executable stack directives are supported...
+  Command failed: clang --target=arm64-apple-darwin -Qunused-arguments -c -o /nix/var/nix/builds/nix-79149-2115800269/tmp0/test.o /nix/var/nix/builds/nix-79149-2115800269/tmp0/test.o.c
+  Exited with code 1
+found whether GNU non-executable stack directives are supported: False
+checking whether to use libffi for adjustors...
+found whether to use libffi for adjustors: True
+env DERIVE_CONSTANTS=/nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/store/host/aarch64-apple-darwin/bin/deriveConstants GENAPPLY=/nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/store/host/aarch64-apple-darwin/bin/genapply NM=nm OBJDUMP=objdump 		_build/cabal/bin/cabal --remote-repo-cache /nix/var/nix/builds/nix-79149-2115800269/source/_build/packages --store-dir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage2/store --logs-dir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage2/logs build --project-file cabal.project.stage2.static --builddir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage2  --with-compiler=/nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/store/host/aarch64-apple-darwin/bin/ghc --with-build-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --ghc-options "-ghcversion-file=/nix/var/nix/builds/nix-79149-2115800269/source/rts/include/ghcversion.h"   rts
+Warning: The package description file
+libraries/system-cxx-std-lib/system-cxx-std-lib.cabal has warnings:
+libraries/system-cxx-std-lib/system-cxx-std-lib.cabal:4:22: version with tags
+Toolchains:
+- build compiler ghc-9.8.4
+- host compiler ghc-9.14
+**initSecureRepo** cabalPath = Path "/nix/var/nix/builds/nix-79149-2115800269/source/_build/packages/hackage.haskell.org"
+Warning: The package list for 'hackage.haskell.org' does not exist. Run 'cabal
+update' to download it.
+Warning: There is no index-state for 'hackage.haskell.org' exactly at the
+requested timestamp (2025-10-26T19:17:08Z). Also, there are no index-states
+before the one requested, so the repository 'hackage.haskell.org' will be
+empty.
+Resolving dependencies...
+**initSecureRepo** cabalPath = Path "/nix/var/nix/builds/nix-79149-2115800269/source/_build/packages/hackage.haskell.org"
+Package rts-headers-1.0.3 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package rts-fs-1.0.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package rts-1.0.3 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package rts-1.0.3 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package rts-1.0.3 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package rts-1.0.3 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package rts-1.0.3 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Build profile: -w ghc-9.14 -W ghc-9.8.4 -O1
+In order, the following will be built (use -v for more details):
+ - host libffi-clib-3.5.2 (lib) (requires build)
+ - host rts-fs-1.0.0.0 (lib) (first run)
+ - host rts-headers-1.0.3 (lib) (first run)
+ - host rts-1.0.3 (lib) (first run)
+ - host rts-1.0.3 (lib:threaded-nodebug) (first run)
+ - host rts-1.0.3 (lib:threaded-debug) (first run)
+ - host rts-1.0.3 (lib:nonthreaded-nodebug) (first run)
+ - host rts-1.0.3 (lib:nonthreaded-debug) (first run)
+Starting     rts-fs-1.0.0.0 (lib)
+Starting     rts-headers-1.0.3 (lib)
+Starting     libffi-clib-3.5.2 (lib)
+Building     rts-fs-1.0.0.0 (lib)
+Building     rts-headers-1.0.3 (lib)
+[runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/src/libffi-clib-3.5.2")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:libffi-clib"], setupKeepTempFiles = Last {getLast = Just False}}
+[runConfigureScript] configureScriptPath = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/src/libffi-clib-3.5.2/configure
+[runConfigureScript] configureFile = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/src/libffi-clib-3.5.2/configure
+[runConfigureScript] arg = --prefix=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin --bindir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/bin --libdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d --libexecdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d/libexec --datadir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d/share --sysconfdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+Installing   rts-headers-1.0.3 (lib)
+Completed    rts-headers-1.0.3 (lib)
+Installing   rts-fs-1.0.0.0 (lib)
+checking build system type... aarch64-apple-darwin
+checking host system type... aarch64-apple-darwin
+checking target system type... aarch64-apple-darwin
+checking for gsed... sed
+checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang
+Completed    rts-fs-1.0.0.0 (lib)
+checking whether the C compiler works... yes
+checking for C compiler default output file name... a.out
+checking for suffix of executables... 
+checking whether we are cross compiling... no
+checking for suffix of object files... o
+checking whether the compiler supports GNU C... yes
+checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang accepts -g... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang option to enable C11 features... none needed
+checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang understands -c and -o together... yes
+checking for aarch64-apple-darwin-g++... no
+checking for aarch64-apple-darwin-c++... no
+checking for aarch64-apple-darwin-gpp... no
+checking for aarch64-apple-darwin-aCC... no
+checking for aarch64-apple-darwin-CC... no
+checking for aarch64-apple-darwin-cxx... no
+checking for aarch64-apple-darwin-cc++... no
+checking for aarch64-apple-darwin-cl.exe... no
+checking for aarch64-apple-darwin-FCC... no
+checking for aarch64-apple-darwin-KCC... no
+checking for aarch64-apple-darwin-RCC... no
+checking for aarch64-apple-darwin-xlC_r... no
+checking for aarch64-apple-darwin-xlC... no
+checking for aarch64-apple-darwin-clang++... no
+checking for g++... no
+checking for c++... c++
+checking whether the compiler supports GNU C++... yes
+checking whether c++ accepts -g... yes
+checking for c++ option to enable C++11 features... none needed
+checking whether make supports the include directive... yes (GNU style)
+checking dependency style of /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang... none
+checking for grep that handles long lines and -e... /nix/store/xxh531z8m7qwy06jw7iqcvscxwcba7s5-gnugrep-3.12/bin/grep
+checking for egrep... /nix/store/xxh531z8m7qwy06jw7iqcvscxwcba7s5-gnugrep-3.12/bin/grep -E
+checking how to print strings... printf
+checking for a sed that does not truncate output... /nix/store/s58zylg8c2lj2vckyxic42f86fvcwmzv-gnused-4.10/bin/sed
+checking for fgrep... /nix/store/xxh531z8m7qwy06jw7iqcvscxwcba7s5-gnugrep-3.12/bin/grep -F
+checking for ld used by /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang... ld
+checking if the linker (ld) is GNU ld... no
+checking for BSD- or MS-compatible name lister (nm)... nm
+checking the name lister (nm) interface... BSD nm
+checking whether ln -s works... yes
+checking the maximum length of command line arguments... 786432
+checking how to convert aarch64-apple-darwin file names to aarch64-apple-darwin format... func_convert_file_noop
+checking how to convert aarch64-apple-darwin file names to toolchain format... func_convert_file_noop
+checking for ld option to reload object files... -r
+checking for file... file
+checking for aarch64-apple-darwin-objdump... objdump
+checking how to recognize dependent libraries... pass_all
+checking for aarch64-apple-darwin-dlltool... no
+checking for dlltool... no
+checking how to associate runtime and link libraries... printf %s\n
+checking for aarch64-apple-darwin-ranlib... ranlib
+checking for aarch64-apple-darwin-ar... ar
+checking for archiver @FILE support... @
+checking for aarch64-apple-darwin-strip... strip
+checking for gawk... gawk
+checking command to parse nm output from /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang object... ok
+checking for sysroot... no
+checking for a working dd... /nix/store/0y55d4qc8fmdhmn3c890m0zbaksprycj-coreutils-9.11/bin/dd
+checking how to truncate binary pipes... /nix/store/0y55d4qc8fmdhmn3c890m0zbaksprycj-coreutils-9.11/bin/dd bs=4096 count=1
+checking for aarch64-apple-darwin-mt... no
+checking for mt... no
+checking if : is a manifest tool... no
+checking for aarch64-apple-darwin-dsymutil... no
+checking for dsymutil... dsymutil
+checking for aarch64-apple-darwin-nmedit... no
+checking for nmedit... no
+checking for aarch64-apple-darwin-lipo... no
+checking for lipo... lipo
+checking for aarch64-apple-darwin-otool... no
+checking for otool... otool
+checking for aarch64-apple-darwin-otool64... no
+checking for otool64... no
+checking for -single_module linker flag... yes
+checking for -no_fixup_chains linker flag... yes
+checking for -exported_symbols_list linker flag... yes
+checking for -force_load linker flag... yes
+checking for stdio.h... yes
+checking for stdlib.h... yes
+checking for string.h... yes
+checking for inttypes.h... yes
+checking for stdint.h... yes
+checking for strings.h... yes
+checking for sys/stat.h... yes
+checking for sys/types.h... yes
+checking for unistd.h... yes
+checking for dlfcn.h... yes
+checking for objdir... .libs
+checking if /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang supports -fno-rtti -fno-exceptions... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang option to produce PIC... -fno-common -DPIC
+checking if /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang PIC flag -fno-common -DPIC works... yes
+checking if /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang static flag -static works... no
+checking if /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang supports -c -o file.o... yes
+checking if /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang supports -c -o file.o... (cached) yes
+checking whether the /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang linker (ld) supports shared libraries... yes
+checking dynamic linker characteristics... darwin dyld
+checking how to hardcode library paths into programs... immediate
+checking whether stripping libraries is possible... yes
+checking if libtool supports shared libraries... yes
+checking whether to build shared libraries... yes
+checking whether to build static libraries... yes
+checking how to run the C++ preprocessor... c++ -E
+checking for ld used by c++... ld
+checking if the linker (ld) is GNU ld... no
+checking whether the c++ linker (ld) supports shared libraries... yes
+checking for c++ option to produce PIC... -fno-common -DPIC
+checking if c++ PIC flag -fno-common -DPIC works... yes
+checking if c++ static flag -static works... no
+checking if c++ supports -c -o file.o... yes
+checking if c++ supports -c -o file.o... (cached) yes
+checking whether the c++ linker (ld) supports shared libraries... yes
+checking dynamic linker characteristics... darwin dyld
+checking how to hardcode library paths into programs... immediate
+checking size of size_t... 8
+checking for C compiler vendor... clang
+
+********************************************************
+* WARNING: Don't know the best CFLAGS for this system  *
+* Use ./configure CFLAGS=... to specify your own flags *
+* (otherwise, a default of CFLAGS=-O3 will be used)    *
+********************************************************
+
+checking whether the C compiler accepts  -O3... yes
+checking CFLAGS for most reasonable warnings... -Wall
+checking whether to enable maintainer-specific portions of Makefiles... no
+checking for sys/memfd.h... no
+checking for memfd_create... no
+checking for memcpy... yes
+checking for alloca.h... yes
+checking size of double... 8
+checking size of long double... 8
+checking whether byte ordering is bigendian... no
+checking assembler .cfi pseudo-op support... yes
+checking whether compiler supports pointer authentication... no
+checking for _ prefix in compiled symbols... yes
+checking whether the C compiler accepts -fno-lto... yes
+checking whether .eh_frame section should be read-only... yes
+checking for __attribute__((visibility("hidden")))... yes
+configure: versioning on shared library symbols is no
+configure: creating ./config.status
+config.status: creating include/ffi.h
+config.status: creating libffi-clib.buildinfo
+config.status: creating fficonfig.h
+config.status: executing buildir commands
+config.status: skipping top_srcdir/Makefile - not created
+config.status: executing depfiles commands
+config.status: executing libtool commands
+Building     libffi-clib-3.5.2 (lib)
+Installing   libffi-clib-3.5.2 (lib)
+Completed    libffi-clib-3.5.2 (lib)
+Starting     rts-1.0.3 (lib)
+[runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/var/nix/builds/nix-79149-2115800269/source/rts")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/rts-1.0.3")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:rts"], setupKeepTempFiles = Last {getLast = Just False}}
+[runConfigureScript] configureScriptPath = /nix/var/nix/builds/nix-79149-2115800269/source/rts/configure
+[runConfigureScript] configureFile = /nix/var/nix/builds/nix-79149-2115800269/source/rts/configure
+[runConfigureScript] arg = --prefix=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin --bindir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/bin --libdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3 --libexecdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/libexec --datadir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/share --sysconfdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+checking build system type... aarch64-apple-darwin
+checking host system type... aarch64-apple-darwin
+checking for aarch64-apple-darwin-cc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang
+checking whether the C compiler works... yes
+checking for C compiler default output file name... a.out
+checking for suffix of executables... 
+checking whether we are cross compiling... no
+checking for suffix of object files... o
+checking whether the compiler supports GNU C... yes
+checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang accepts -g... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang option to enable C23 features... -std=gnu23
+checking for a race-free mkdir -p... /nix/store/0y55d4qc8fmdhmn3c890m0zbaksprycj-coreutils-9.11/bin/mkdir -p
+checking for stdio.h... yes
+checking for stdlib.h... yes
+checking for string.h... yes
+checking for inttypes.h... yes
+checking for stdint.h... yes
+checking for strings.h... yes
+checking for sys/stat.h... yes
+checking for sys/types.h... yes
+checking for unistd.h... yes
+checking for wchar.h... yes
+checking for minix/config.h... no
+checking for vfork.h... no
+checking whether it is safe to define __EXTENSIONS__... yes
+checking whether _XOPEN_SOURCE should be defined... no
+checking whether C compiler supports __atomic_ builtins... yes
+checking whether -latomic is needed for sub-word-sized atomic operations... no
+checking whether -latomic is needed for 64-bit atomic operations... no
+checking whether C compiler has an LLVM back end... yes
+configure: GHC build : aarch64-apple-darwin
+configure: GHC host : aarch64-apple-darwin
+checking for .subsections_via_symbols... yes
+checking for GNU non-executable stack support... no
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang -std=gnu23 option to support large files... none needed
+checking for ctype.h... yes
+checking for dirent.h... yes
+checking for dlfcn.h... yes
+checking for errno.h... yes
+checking for fcntl.h... yes
+checking for grp.h... yes
+checking for limits.h... yes
+checking for locale.h... yes
+checking for nlist.h... yes
+checking for pthread.h... yes
+checking for pwd.h... yes
+checking for signal.h... yes
+checking for sys/param.h... yes
+checking for sys/mman.h... yes
+checking for sys/resource.h... yes
+checking for sys/select.h... yes
+checking for sys/time.h... yes
+checking for sys/timeb.h... yes
+checking for sys/timerfd.h... no
+checking for sys/timers.h... no
+checking for sys/times.h... yes
+checking for sys/utsname.h... yes
+checking for sys/wait.h... yes
+checking for termios.h... yes
+checking for utime.h... yes
+checking for windows.h... no
+checking for winsock.h... no
+checking for sched.h... yes
+checking for sys/cpuset.h... no
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang -std=gnu23 options to detect undeclared functions... none needed
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang -std=gnu23 options to ignore future-version functions... -Werror=unguarded-availability-new
+checking whether environ is declared... no
+checking for long long... yes
+checking size of char... 1
+checking for char... yes
+checking alignment of char... 1
+checking size of double... 8
+checking for double... yes
+checking alignment of double... 8
+checking size of float... 4
+checking for float... yes
+checking alignment of float... 4
+checking size of int... 4
+checking for int... yes
+checking alignment of int... 4
+checking size of long... 8
+checking for long... yes
+checking alignment of long... 8
+checking size of long long... 8
+checking for long long... (cached) yes
+checking alignment of long long... 8
+checking size of short... 2
+checking for short... yes
+checking alignment of short... 2
+checking size of unsigned char... 1
+checking for unsigned char... yes
+checking alignment of unsigned char... 1
+checking size of unsigned int... 4
+checking for unsigned int... yes
+checking alignment of unsigned int... 4
+checking size of unsigned long... 8
+checking for unsigned long... yes
+checking alignment of unsigned long... 8
+checking size of unsigned long long... 8
+checking for unsigned long long... yes
+checking alignment of unsigned long long... 8
+checking size of unsigned short... 2
+checking for unsigned short... yes
+checking alignment of unsigned short... 2
+checking size of void *... 8
+checking for void *... yes
+checking alignment of void *... 8
+checking size of int8_t... 1
+checking for int8_t... yes
+checking alignment of int8_t... 1
+checking size of uint8_t... 1
+checking for uint8_t... yes
+checking alignment of uint8_t... 1
+checking size of int16_t... 2
+checking for int16_t... yes
+checking alignment of int16_t... 2
+checking size of uint16_t... 2
+checking for uint16_t... yes
+checking alignment of uint16_t... 2
+checking size of int32_t... 4
+checking for int32_t... yes
+checking alignment of int32_t... 4
+checking size of uint32_t... 4
+checking for uint32_t... yes
+checking alignment of uint32_t... 4
+checking size of int64_t... 8
+checking for int64_t... yes
+checking alignment of int64_t... 8
+checking size of uint64_t... 8
+checking for uint64_t... yes
+checking alignment of uint64_t... 8
+checking for WinExec... no
+checking for GetModuleFileName... no
+checking for getclock... no
+checking for getrusage... yes
+checking for gettimeofday... yes
+checking for setitimer... yes
+checking for siginterrupt... yes
+checking for sysconf... yes
+checking for times... yes
+checking for ctime_r... yes
+checking for sched_setaffinity... no
+checking for sched_getaffinity... no
+checking for setlocale... yes
+checking for uselocale... yes
+checking whether ctime_r is declared... yes
+checking whether program_invocation_short_name is declared... no
+checking for library containing exp2... none required
+checking for library containing dlopen... none required
+checking for dlinfo... no
+checking whether -lpthread is needed for pthreads... checking for library containing pthread_create... none required
+checking for size_t... yes
+checking for working alloca.h... yes
+checking for alloca... yes
+checking for pid_t... yes
+checking for fork... yes
+checking for vfork... yes
+checking for pthread_condattr_setclock... no
+checking for working fork... yes
+checking for working vfork... (cached) yes
+checking for an ANSI C-conforming const... yes
+checking whether byte ordering is bigendian... no
+checking whether float word order is big endian... no
+checking whether __attribute__((musttail)) is supported... yes
+checking for clock_gettime... yes
+checking for timer_settime... no
+checking for timer_create... no
+checking for printf$LDBLStub... no
+checking for pthread_np.h... no
+checking for pthread_setname_np in -lpthread... yes
+checking for pthread_setname_np (Darwin)... yes
+checking for pthread_setname_np (glibc)... no
+checking for pthread_setname_np (NetBSD)... no
+checking for pthread_set_name_np... no
+checking for sys/eventfd.h... no
+checking for eventfd... no
+checking for getpid... yes
+checking for getuid... yes
+checking for raise... yes
+checking for __thread support... yes
+checking whether MAP_NORESERVE is declared... yes
+checking whether MADV_FREE is declared... yes
+checking whether MADV_DONTNEED is declared... yes
+checking for __aarch64_ldadd1_acq... no
+checking for sys/select.h... (cached) yes
+checking if the the select I/O manager should be built... yes
+checking if the the mio I/O manager should be built... yes
+checking if the the win32-legacy I/O manager should be built... no
+checking if the the winio I/O manager should be built... no
+configure: default I/O manager for the non-threaded RTS: select
+configure: default I/O manager for the threaded RTS: mio
+configure: creating ./config.status
+config.status: creating ghcplatform.h.top
+config.status: creating rts.buildinfo
+config.status: creating ghcautoconf.h.autoconf
+checking for nm... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/nm
+checking for objdump... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/objdump
+checking for deriveConstants... /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/store/host/aarch64-apple-darwin/bin/deriveConstants
+checking for genapply... /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/store/host/aarch64-apple-darwin/bin/genapply
+checking for python3... python3
+checking for DerivedConstants.h... created
+checking for include/rts/AutoApply.cmm.h... created
+checking for include/rts/AutoApply_V16.cmm.h... created
+checking for include/rts/AutoApply_V32.cmm.h... created
+checking for include/rts/AutoApply_V64.cmm.h... created
+checking for include/rts/EventLogConstants.h... created
+checking for include/rts/EventTypes.h... created
+configure: creating ./config.status
+config.status: creating ghcplatform.h.top
+config.status: creating rts.buildinfo
+config.status: creating ghcautoconf.h.autoconf
+config.status: ghcautoconf.h.autoconf is unchanged
+Building     rts-1.0.3 (lib)
+Installing   rts-1.0.3 (lib)
+Completed    rts-1.0.3 (lib)
+Starting     rts-1.0.3 (lib:threaded-nodebug)
+Starting     rts-1.0.3 (lib:nonthreaded-nodebug)
+Starting     rts-1.0.3 (lib:nonthreaded-debug)
+Starting     rts-1.0.3 (lib:threaded-debug)
+Building     rts-1.0.3 (lib:nonthreaded-nodebug)
+Building     rts-1.0.3 (lib:threaded-debug)
+Building     rts-1.0.3 (lib:nonthreaded-debug)
+Building     rts-1.0.3 (lib:threaded-nodebug)
+Installing   rts-1.0.3 (lib:nonthreaded-debug)
+Installing   rts-1.0.3 (lib:threaded-debug)
+Completed    rts-1.0.3 (lib:nonthreaded-debug)
+Completed    rts-1.0.3 (lib:threaded-debug)
+Installing   rts-1.0.3 (lib:nonthreaded-nodebug)
+Completed    rts-1.0.3 (lib:nonthreaded-nodebug)
+Installing   rts-1.0.3 (lib:threaded-nodebug)
+Completed    rts-1.0.3 (lib:threaded-nodebug)
+env DERIVE_CONSTANTS=/nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/store/host/aarch64-apple-darwin/bin/deriveConstants GENAPPLY=/nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/store/host/aarch64-apple-darwin/bin/genapply NM=nm OBJDUMP=objdump 		_build/cabal/bin/cabal --remote-repo-cache /nix/var/nix/builds/nix-79149-2115800269/source/_build/packages --store-dir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage2/store --logs-dir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage2/logs build --project-file cabal.project.stage2.static --builddir /nix/var/nix/builds/nix-79149-2115800269/source/_build/stage2  --with-compiler=/nix/var/nix/builds/nix-79149-2115800269/source/_build/stage1/store/host/aarch64-apple-darwin/bin/ghc --with-build-compiler=/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc --ghc-options "-ghcversion-file=/nix/var/nix/builds/nix-79149-2115800269/source/rts/include/ghcversion.h"   exe:ghc exe:ghc-iserv exe:ghc-pkg exe:haddock exe:hsc2hs exe:hpc exe:hp2ps exe:runghc exe:unlit
+Warning: The package description file
+libraries/system-cxx-std-lib/system-cxx-std-lib.cabal has warnings:
+libraries/system-cxx-std-lib/system-cxx-std-lib.cabal:4:22: version with tags
+Toolchains:
+- build compiler ghc-9.8.4
+- host compiler ghc-9.14
+Package rts-headers-1.0.3 is up to date with build result: BuildResult {buildResultDocs = DocsNotTried, buildResultTests = TestsNotTried, buildResultLogFile = Nothing}
+Package rts-fs-1.0.0.0 is up to date with build result: BuildResult {buildResultDocs = DocsNotTried, buildResultTests = TestsNotTried, buildResultLogFile = Nothing}
+Package unlit-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package libffi-clib-3.5.2 is up to date with build result: BuildResult {buildResultDocs = DocsNotTried, buildResultTests = TestsNotTried, buildResultLogFile = Nothing}
+Package rts-1.0.3 is up to date with build result: BuildResult {buildResultDocs = DocsNotTried, buildResultTests = TestsNotTried, buildResultLogFile = Nothing}
+Package rts-1.0.3 needs to be rebuilt because: BuildStatusBuild (BuildReasonExtraTargets (fromList [CLibName (LSubLibName (UnqualComponentName "threaded-debug"))]))
+Package hp2ps-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-internal-9.1400.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-prim-0.13.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package base-4.22.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-platform-0.1.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-boot-th-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package template-haskell-2.24.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-heap-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package hsc2hs-0.68.10 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package runghc-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package haddock-library-1.11.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package hpc-bin-0.69 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package deriveConstants-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package genprimopcode-0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package Cabal-syntax-3.17.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package Cabal-3.17.0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package Cabal-syntax-3.17.0.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package Cabal-3.17.0.1 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-boot-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-pkg-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghci-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-bin-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package ghc-iserv-9.14 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package haddock-api-2.33.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Package haddock-2.33.0 needs to be rebuilt because: BuildStatusConfigure MonitorFirstRun
+Build profile: -w ghc-9.14 -W ghc-9.8.4 -O1
+In order, the following will be built (use -v for more details):
+ - build bytestring-0.12.2.0 (lib) (requires build)
+ - build containers-0.8 (lib) (requires build)
+ - build exceptions-0.10.11 (lib) (requires build)
+ - build happy-lib-2.1.5 (lib:grammar) (requires build)
+ - build time-1.15 (lib) (requires build)
+ - host ghc-internal-9.1400.0 (lib) (first run)
+ - host hp2ps-0.1 (exe:hp2ps) (first run)
+ - host rts-1.0.3 (lib:threaded-debug) (additional components to build)
+ - host unlit-0.1 (exe:unlit) (first run)
+ - build binary-0.8.9.3 (lib) (requires build)
+ - build os-string-2.0.8 (lib) (requires build)
+ - build happy-lib-2.1.5 (lib:tabular) (requires build)
+ - build happy-lib-2.1.5 (lib:frontend) (requires build)
+ - host ghc-prim-0.13.1 (lib) (first run)
+ - build text-2.1.3 (lib) (requires build)
+ - build filepath-1.5.4.0 (lib) (requires build)
+ - build happy-lib-2.1.5 (lib:backend-lalr) (requires build)
+ - build happy-lib-2.1.5 (lib:backend-glr) (requires build)
+ - host base-4.22.0.0 (lib) (first run)
+ - build parsec-3.1.18.0 (lib) (requires build)
+ - build unix-2.8.8.0 (lib) (requires build)
+ - build happy-lib-2.1.5 (lib) (requires build)
+ - host xhtml-3000.2.2.1 (lib) (requires build)
+ - host transformers-0.6.1.2 (lib) (requires build)
+ - host ghc-platform-0.1.0.0 (lib) (first run)
+ - host deepseq-1.5.1.0 (lib) (requires build)
+ - host array-0.5.8.0 (lib) (requires build)
+ - build file-io-0.1.5 (lib) (requires build)
+ - build happy-2.1.5 (exe:happy) (requires build)
+ - host mtl-2.3.1 (lib) (requires build)
+ - host pretty-1.1.3.6 (lib) (requires build)
+ - host stm-2.5.3.1 (lib) (requires build)
+ - build directory-1.3.10.0 (lib) (requires build)
+ - host ghc-boot-th-9.14 (lib) (first run)
+ - build process-1.6.29.0 (lib) (requires build)
+ - build alex-3.5.2.0 (exe:alex) (requires build)
+ - host template-haskell-2.24.0.0 (lib) (first run)
+ - build deriveConstants-0.1 (exe:deriveConstants) (first run)
+ - build genprimopcode-0.1 (exe:genprimopcode) (first run)
+ - build Cabal-syntax-3.17.0.0 (lib) (first run)
+ - host time-1.15 (lib) (requires build)
+ - host exceptions-0.10.11 (lib) (requires build)
+ - host containers-0.8 (lib) (requires build)
+ - host bytestring-0.12.2.0 (lib) (requires build)
+ - build Cabal-3.17.0.1 (lib) (first run)
+ - host ghc-heap-9.14 (lib) (first run)
+ - host os-string-2.0.8 (lib) (requires build)
+ - host binary-0.8.9.3 (lib) (requires build)
+ - host filepath-1.5.4.0 (lib) (requires build)
+ - host text-2.1.3 (lib) (requires build)
+ - host unix-2.8.8.0 (lib) (requires build)
+ - host parsec-3.1.18.0 (lib) (requires build)
+ - host semaphore-compat-1.0.0 (lib) (requires build)
+ - host file-io-0.1.5 (lib) (requires build)
+ - host haddock-library-1.11.0 (lib) (first run)
+ - host directory-1.3.10.0 (lib) (requires build)
+ - host process-1.6.29.0 (lib) (requires build)
+ - host hpc-0.7.0.2 (lib) (requires build)
+ - host Cabal-syntax-3.17.0.0 (lib) (first run)
+ - host runghc-9.14 (exe:runghc) (first run)
+ - host hsc2hs-0.68.10 (exe:hsc2hs) (first run)
+ - host haskeline-0.8.3.0 (lib) (requires build)
+ - host hpc-bin-0.69 (exe:hpc) (first run)
+ - host ghc-boot-9.14 (lib:ghc-boot) (first run)
+ - host Cabal-3.17.0.1 (lib) (first run)
+ - host ghci-9.14 (lib) (first run)
+ - host ghc-pkg-9.14 (exe:ghc-pkg) (first run)
+ - host ghc-iserv-9.14 (exe:ghc-iserv) (first run)
+ - host ghc-9.14 (lib:ghc) (first run)
+ - host haddock-api-2.33.0 (lib) (first run)
+ - host ghc-bin-9.14 (exe:ghc) (first run)
+ - host haddock-2.33.0 (exe:haddock) (first run)
+Starting     ghc-internal-9.1400.0 (lib)
+Starting     hp2ps-0.1 (exe:hp2ps)
+Starting     unlit-0.1 (exe:unlit)
+Building     rts-1.0.3 (lib:threaded-debug)
+Starting     bytestring-0.12.2.0 (lib)
+Starting     containers-0.8 (lib)
+Starting     exceptions-0.10.11 (lib)
+Starting     happy-lib-2.1.5 (lib:grammar)
+Starting     time-1.15 (lib)
+Building     unlit-0.1 (exe:unlit)
+Building     hp2ps-0.1 (exe:hp2ps)
+Building     bytestring-0.12.2.0 (lib)
+Building     containers-0.8 (lib)
+[runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/var/nix/builds/nix-79149-2115800269/source/libraries/ghc-internal")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-internal-9.1400.0")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:ghc-internal"], setupKeepTempFiles = Last {getLast = Just False}}
+[runConfigureScript] configureScriptPath = /nix/var/nix/builds/nix-79149-2115800269/source/libraries/ghc-internal/configure
+[runConfigureScript] configureFile = /nix/var/nix/builds/nix-79149-2115800269/source/libraries/ghc-internal/configure
+[runConfigureScript] arg = --prefix=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin --bindir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/bin --libdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/ghc-internal-9.1400.0 --libexecdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/ghc-internal-9.1400.0/libexec --datadir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/ghc-internal-9.1400.0/share --sysconfdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+Building     exceptions-0.10.11 (lib)
+[runConfigureScript] commonCfg= CommonSetupFlags {setupVerbosity = Last {getLast = Just (VerbosityFlags {vLevel = Normal, vFlags = fromList [], vQuiet = False})}, setupWorkingDir = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15")}, setupDistPref = Last {getLast = Just (SymbolicPath "/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75")}, setupCabalFilePath = Last {getLast = Nothing}, setupTargets = ["lib:time"], setupKeepTempFiles = Last {getLast = Just False}}
+[runConfigureScript] configureScriptPath = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/configure
+[runConfigureScript] configureFile = /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/configure
+[runConfigureScript] arg = --prefix=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/build/aarch64-apple-darwin --bindir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/build/aarch64-apple-darwin/bin --libdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/build/aarch64-apple-darwin/lib/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75 --libexecdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/build/aarch64-apple-darwin/lib/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/libexec --datadir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/build/aarch64-apple-darwin/lib/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/share --sysconfdir=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/stage2/store/build/aarch64-apple-darwin/etc --host=aarch64-apple-darwin --build=aarch64-apple-darwin
+Building     happy-lib-2.1.5 (lib:grammar)
+Installing   rts-1.0.3 (lib:threaded-debug)
+checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang
+checking for aarch64-apple-darwin-gcc... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc
+Completed    rts-1.0.3 (lib:threaded-debug)
+checking whether the C compiler works... checking whether the C compiler works... yes
+checking for C compiler default output file name... a.out
+yes
+checking for C compiler default output file name... a.out
+checking for suffix of executables... checking for suffix of executables... 
+checking whether we are cross compiling... 
+checking whether we are cross compiling... Installing   happy-lib-2.1.5 (lib:grammar)
+no
+checking for suffix of object files... no
+Completed    happy-lib-2.1.5 (lib:grammar)
+checking for suffix of object files... o
+checking whether the compiler supports GNU C... o
+checking whether the compiler supports GNU C... yes
+checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc accepts -g... yes
+checking whether /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang accepts -g... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc option to enable C11 features... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang option to enable C23 features... none needed
+checking for stdio.h... yes
+checking for stdlib.h... -std=gnu23
+checking for stdio.h... yes
+checking for string.h... yes
+checking for stdlib.h... yes
+checking for inttypes.h... yes
+checking for string.h... yes
+yes
+checking for stdint.h... checking for inttypes.h... yes
+yes
+checking for stdint.h... checking for strings.h... yes
+yes
+checking for strings.h... checking for sys/stat.h... Installing   exceptions-0.10.11 (lib)
+yes
+checking for sys/stat.h... yes
+checking for sys/types.h... yes
+checking for sys/types.h... yes
+checking for unistd.h... yes
+checking for unistd.h... Completed    exceptions-0.10.11 (lib)
+yes
+checking for wchar.h... yes
+checking for wchar.h... yes
+checking for minix/config.h... yes
+checking for minix/config.h... no
+checking for sys/time.h... no
+checking whether it is safe to define __EXTENSIONS__... yes
+checking whether it is safe to define __EXTENSIONS__... yes
+checking whether _XOPEN_SOURCE should be defined... yes
+checking whether _XOPEN_SOURCE should be defined... no
+no
+checking for time.h... checking build system type... aarch64-apple-darwin
+checking host system type... aarch64-apple-darwin
+checking for WINDOWS platform... NO
+checking for long long... yes
+checking for gmtime_r... yes
+checking for ctype.h... yes
+checking for errno.h... yes
+checking for fcntl.h... yes
+checking for inttypes.h... (cached) yes
+checking for limits.h... yes
+checking for signal.h... yes
+checking for localtime_r... yes
+checking for sys/file.h... yes
+checking for sys/resource.h... yes
+checking for sys/select.h... yes
+checking for sys/stat.h... (cached) yes
+checking for sys/syscall.h... yes
+checking for sys/time.h... yes
+checking for sys/timeb.h... yes
+checking for clock_gettime... yes
+checking for sys/timers.h... no
+checking for sys/times.h... yes
+checking for sys/types.h... (cached) yes
+checking for sys/utsname.h... yes
+checking for sys/wait.h... yes
+checking for termios.h... yes
+checking for tzset... yes
+checking for time.h... yes
+checking for unistd.h... (cached) yes
+checking for utime.h... yes
+checking for windows.h... no
+checking for winsock.h... no
+checking for langinfo.h... yes
+checking for poll.h... yes
+checking whether struct tm is in sys/time.h or time.h... time.h
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/cc options needed to detect all undeclared functions... yes
+checking for sys/epoll.h... no
+checking for sys/event.h... none needed
+checking for struct tm.tm_zone... yes
+checking for sys/eventfd.h... yes
+checking for sys/time.h... (cached) yes
+checking whether altzone is declared... no
+checking for sys/socket.h... no
+configure: creating ./config.status
+yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang -std=gnu23 option to support large files... none needed
+checking for wctype.h... config.status: creating lib/include/HsTimeConfig.h
+yes
+checking for iswspace... Building     time-1.15 (lib)
+yes
+checking for lstat... yes
+checking for clock_gettime in -lrt... no
+checking for clock_gettime... yes
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang -std=gnu23 options to detect undeclared functions... none needed
+checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang -std=gnu23 options to ignore future-version functions... -Werror=unguarded-availability-new
+checking whether CLOCK_PROCESS_CPUTIME_ID is declared... yes
+checking for getclock... no
+checking for getrusage... yes
+checking for times... yes
+checking for _chsize_s... no
+checking for ftruncate... yes
+checking for strerror_r... yes
+checking for strerror_s... no
+checking for epoll_ctl... no
+checking for eventfd... no
+checking for kevent... yes
+checking for kevent64... yes
+checking for kqueue... yes
+checking for poll... yes
+checking size of kev.filter... 2
+checking size of kev.flags... 2
+checking whether F_OFD_SETLK is declared... yes
+checking for flock... yes
+checking for unsetenv... yes
+checking for chmod... Installing   time-1.15 (lib)
+Installing   bytestring-0.12.2.0 (lib)
+yes
+checking for dup... Completed    time-1.15 (lib)
+Completed    bytestring-0.12.2.0 (lib)
+yes
+checking for fork... yes
+checking for getpid... yes
+checking for mkfifo... yes
+checking for pipe... yes
+checking for umask... yes
+checking for struct rlimit... yes
+checking how to run the C preprocessor... /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang -std=gnu23 -E
+checking for egrep -e... /nix/store/xxh531z8m7qwy06jw7iqcvscxwcba7s5-gnugrep-3.12/bin/grep -E
+checking return type of unsetenv... int
+checking Haskell type for char... Int8
+checking Haskell type for signed char... Int8
+checking Haskell type for unsigned char... Word8
+checking Haskell type for short... Int16
+checking Haskell type for unsigned short... Installing   containers-0.8 (lib)
+Completed    containers-0.8 (lib)
+Word16
+checking Haskell type for int... Int32
+checking Haskell type for unsigned int... Word32
+checking Haskell type for long... Int64
+checking Haskell type for unsigned long... Word64
+checking Haskell type for long long... Int64
+checking Haskell type for unsigned long long... Word64
+checking Haskell type for bool... Word8
+checking Haskell type for float... Float
+checking Haskell type for double... Double
+checking Haskell type for ptrdiff_t... Int64
+checking Haskell type for size_t... Word64
+checking Haskell type for wchar_t... Int32
+checking Haskell type for sig_atomic_t... Int32
+checking Haskell type for clock_t... Word64
+checking Haskell type for time_t... Int64
+checking Haskell type for useconds_t... Word32
+checking Haskell type for suseconds_t... Int32
+checking Haskell type for dev_t... Int32
+checking Haskell type for ino_t... Word64
+checking Haskell type for mode_t... Word16
+checking Haskell type for off_t... Int64
+checking Haskell type for pid_t... Int32
+checking Haskell type for gid_t... Word32
+checking Haskell type for uid_t... Word32
+checking Haskell type for cc_t... Word8
+checking Haskell type for speed_t... Word64
+checking Haskell type for tcflag_t... Word64
+checking Haskell type for nlink_t... Word16
+checking Haskell type for ssize_t... Int64
+checking Haskell type for rlim_t... Word64
+checking Haskell type for blksize_t... Int32
+checking Haskell type for blkcnt_t... Int64
+checking Haskell type for clockid_t... Word32
+checking Haskell type for fsblkcnt_t... Word32
+checking Haskell type for fsfilcnt_t... Word32
+checking Haskell type for id_t... Word32
+checking Haskell type for key_t... Int32
+checking Haskell type for timer_t... not supported
+checking Haskell type for socklen_t... Word32
+checking Haskell type for nfds_t... Word32
+checking Haskell type for intptr_t... Int64
+checking Haskell type for uintptr_t... Word64
+checking Haskell type for intmax_t... Int64
+checking Haskell type for uintmax_t... Word64
+checking value of E2BIG... 7
+checking value of EACCES... 13
+checking value of EADDRINUSE... 48
+checking value of EADDRNOTAVAIL... 49
+checking value of EADV... -1
+checking value of EAFNOSUPPORT... 47
+checking value of EAGAIN... 35
+checking value of EALREADY... 37
+checking value of EBADF... 9
+checking value of EBADMSG... 94
+checking value of EBADRPC... 72
+checking value of EBUSY... 16
+checking value of ECHILD... 10
+checking value of ECOMM... -1
+checking value of ECONNABORTED... 53
+checking value of ECONNREFUSED... 61
+checking value of ECONNRESET... 54
+checking value of EDEADLK... 11
+checking value of EDESTADDRREQ... 39
+checking value of EDIRTY... -1
+checking value of EDOM... 33
+checking value of EDQUOT... 69
+checking value of EEXIST... 17
+checking value of EFAULT... 14
+checking value of EFBIG... 27
+checking value of EFTYPE... 79
+checking value of EHOSTDOWN... 64
+checking value of EHOSTUNREACH... 65
+checking value of EIDRM... 90
+checking value of EILSEQ... 92
+checking value of EINPROGRESS... 36
+checking value of EINTR... 4
+checking value of EINVAL... 22
+checking value of EIO... 5
+checking value of EISCONN... 56
+checking value of EISDIR... 21
+checking value of ELOOP... 62
+checking value of EMFILE... 24
+checking value of EMLINK... 31
+checking value of EMSGSIZE... 40
+checking value of EMULTIHOP... 95
+checking value of ENAMETOOLONG... 63
+checking value of ENETDOWN... 50
+checking value of ENETRESET... 52
+checking value of ENETUNREACH... 51
+checking value of ENFILE... 23
+checking value of ENOBUFS... 55
+checking value of ENODATA... 96
+checking value of ENODEV... 19
+checking value of ENOENT... 2
+checking value of ENOEXEC... 8
+checking value of ENOLCK... 77
+checking value of ENOLINK... 97
+checking value of ENOMEM... 12
+checking value of ENOMSG... 91
+checking value of ENONET... -1
+checking value of ENOPROTOOPT... 42
+checking value of ENOSPC... 28
+checking value of ENOSR... 98
+checking value of ENOSTR... 99
+checking value of ENOSYS... 78
+checking value of ENOTBLK... 15
+checking value of ENOTCONN... 57
+checking value of ENOTDIR... 20
+checking value of ENOTEMPTY... 66
+checking value of ENOTSOCK... 38
+checking value of ENOTTY... 25
+checking value of ENXIO... 6
+checking value of EOPNOTSUPP... 102
+checking value of EPERM... 1
+checking value of EPFNOSUPPORT... 46
+checking value of EPIPE... 32
+checking value of EPROCLIM... 67
+checking value of EPROCUNAVAIL... 76
+checking value of EPROGMISMATCH... 75
+checking value of EPROGUNAVAIL... 74
+checking value of EPROTO... 100
+checking value of EPROTONOSUPPORT... 43
+checking value of EPROTOTYPE... 41
+checking value of ERANGE... 34
+checking value of EREMCHG... -1
+checking value of EREMOTE... 71
+checking value of EROFS... 30
+checking value of ERPCMISMATCH... 73
+checking value of ERREMOTE... -1
+checking value of ESHUTDOWN... 58
+checking value of ESOCKTNOSUPPORT... 44
+checking value of ESPIPE... 29
+checking value of ESRCH... 3
+checking value of ESRMNT... -1
+checking value of ESTALE... 70
+checking value of ETIME... 101
+checking value of ETIMEDOUT... 60
+checking value of ETOOMANYREFS... 59
+checking value of ETXTBSY... 26
+checking value of EUSERS... 68
+checking value of EWOULDBLOCK... 35
+checking value of EXDEV... 18
+checking value of ENOCIGAR... -1
+checking value of ENOTSUP... 45
+checking value of SIGINT... 2
+checking value of O_BINARY... 0
+checking whether environ is declared... no
+checking for library containing iconv... -liconv
+checking for library containing locale_charset... none required
+checking size of struct MD5Context... 88
+checking for ghc... /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc
+checking for GHC/Internal/Prim.hs... created
+checking for GHC/Internal/PrimopWrappers.hs... created
+configure: creating ./config.status
+config.status: creating ghc-internal.buildinfo
+config.status: creating include/HsIntegerGmp.h
+config.status: creating include/HsBaseConfig.h
+config.status: creating include/EventConfig.h
+Building     ghc-internal-9.1400.0 (lib)
+Installing   ghc-internal-9.1400.0 (lib)
+Completed    ghc-internal-9.1400.0 (lib)
+Error: [Cabal-7125]
+Failed to build exe:hp2ps from host:hp2ps-0.1-hp2ps. The build process terminated with exit code 2
+Failed to build exe:unlit from host:unlit-0.1-unlit. The build process terminated with exit code 2
+make: *** [Makefile:728: stage2] Error 1

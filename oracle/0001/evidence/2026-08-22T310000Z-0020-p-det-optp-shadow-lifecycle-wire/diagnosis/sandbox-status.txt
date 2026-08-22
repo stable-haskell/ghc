@@ -1,0 +1,20 @@
+=== /nix/var/nix/builds ===
+total 0
+drwxr-xr-x  3 root     nixbld  96 Aug 22 12:13 .
+drwxr-xr-x 11 root     nixbld 352 Jul 23 19:08 ..
+drwxr-xr-x  6 _nixbld1 nixbld 192 Aug 10 19:26 nix-10166-813030205
+=== find hp2ps/unlit/stage1/logs ===
+=== nix-79149-2115800269 ===
+ls: cannot access '/nix/var/nix/builds/nix-79149-2115800269': No such file or directory
+=== /nix/var/log/nix/drvs/2i/ ===
+total 44
+drwxr-xr-x   10 root nixbld   320 Aug 22 11:40 .
+drwxr-xr-x 1020 root nixbld 32640 Aug 13 09:27 ..
+-rw-r--r--    1 root nixbld    14 Jul 20 16:56 1lnr12a62s1932svd6y1m4wn6ddizk-etc-registry.json.drv.bz2
+-rw-r--r--    1 root nixbld   528 Jul 30 23:20 491y2bhc0b8gs041cmr978msp5c7fa-udev-rules.drv.bz2
+-rw-r--r--    1 root nixbld 14678 Aug 22 12:13 7nbiyxsbslqyrlfy6vvvvb05j463vq-ghc-jvm-native-oracle-9.14.drv.bz2
+-rw-r--r--    1 root nixbld    14 Aug 10 15:44 84vd9h4h3kymgnaxijkxhyw6l48zy9-xmms-prepare.drv.bz2
+-rw-r--r--    1 root nixbld    14 Jul 20 12:05 9682908453902p0dpbamsaj1xdjklc-etc-systemd-journald.conf.drv.bz2
+-rw-r--r--    1 root nixbld   226 Jul 29 23:33 iby7q0cr9kj29qh8m2cvz1wfkhbxax-crate-crossbeam-deque-0.8.7.tar.gz.drv.bz2
+-rw-r--r--    1 root nixbld    14 Jul 29 23:33 q76f0r7mmpqfs2safyn54qd9zadan2-hyper-1.11.0.drv.bz2
+-rw-r--r--    1 root nixbld    14 Aug  7 11:19 qbv1pv3hadlqcmk78i5wp7l28x84i7-ws1-rt.drv.bz2

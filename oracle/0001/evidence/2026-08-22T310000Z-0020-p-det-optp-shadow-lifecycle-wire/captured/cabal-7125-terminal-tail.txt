@@ -1,0 +1,85 @@
+checking value of ELOOP... 62
+checking value of EMFILE... 24
+checking value of EMLINK... 31
+checking value of EMSGSIZE... 40
+checking value of EMULTIHOP... 95
+checking value of ENAMETOOLONG... 63
+checking value of ENETDOWN... 50
+checking value of ENETRESET... 52
+checking value of ENETUNREACH... 51
+checking value of ENFILE... 23
+checking value of ENOBUFS... 55
+checking value of ENODATA... 96
+checking value of ENODEV... 19
+checking value of ENOENT... 2
+checking value of ENOEXEC... 8
+checking value of ENOLCK... 77
+checking value of ENOLINK... 97
+checking value of ENOMEM... 12
+checking value of ENOMSG... 91
+checking value of ENONET... -1
+checking value of ENOPROTOOPT... 42
+checking value of ENOSPC... 28
+checking value of ENOSR... 98
+checking value of ENOSTR... 99
+checking value of ENOSYS... 78
+checking value of ENOTBLK... 15
+checking value of ENOTCONN... 57
+checking value of ENOTDIR... 20
+checking value of ENOTEMPTY... 66
+checking value of ENOTSOCK... 38
+checking value of ENOTTY... 25
+checking value of ENXIO... 6
+checking value of EOPNOTSUPP... 102
+checking value of EPERM... 1
+checking value of EPFNOSUPPORT... 46
+checking value of EPIPE... 32
+checking value of EPROCLIM... 67
+checking value of EPROCUNAVAIL... 76
+checking value of EPROGMISMATCH... 75
+checking value of EPROGUNAVAIL... 74
+checking value of EPROTO... 100
+checking value of EPROTONOSUPPORT... 43
+checking value of EPROTOTYPE... 41
+checking value of ERANGE... 34
+checking value of EREMCHG... -1
+checking value of EREMOTE... 71
+checking value of EROFS... 30
+checking value of ERPCMISMATCH... 73
+checking value of ERREMOTE... -1
+checking value of ESHUTDOWN... 58
+checking value of ESOCKTNOSUPPORT... 44
+checking value of ESPIPE... 29
+checking value of ESRCH... 3
+checking value of ESRMNT... -1
+checking value of ESTALE... 70
+checking value of ETIME... 101
+checking value of ETIMEDOUT... 60
+checking value of ETOOMANYREFS... 59
+checking value of ETXTBSY... 26
+checking value of EUSERS... 68
+checking value of EWOULDBLOCK... 35
+checking value of EXDEV... 18
+checking value of ENOCIGAR... -1
+checking value of ENOTSUP... 45
+checking value of SIGINT... 2
+checking value of O_BINARY... 0
+checking whether environ is declared... no
+checking for library containing iconv... -liconv
+checking for library containing locale_charset... none required
+checking size of struct MD5Context... 88
+checking for ghc... /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc
+checking for GHC/Internal/Prim.hs... created
+checking for GHC/Internal/PrimopWrappers.hs... created
+configure: creating ./config.status
+config.status: creating ghc-internal.buildinfo
+config.status: creating include/HsIntegerGmp.h
+config.status: creating include/HsBaseConfig.h
+config.status: creating include/EventConfig.h
+Building     ghc-internal-9.1400.0 (lib)
+Installing   ghc-internal-9.1400.0 (lib)
+Completed    ghc-internal-9.1400.0 (lib)
+Error: [Cabal-7125]
+Failed to build exe:hp2ps from host:hp2ps-0.1-hp2ps. The build process terminated with exit code 2
+Failed to build exe:unlit from host:unlit-0.1-unlit. The build process terminated with exit code 2
+make: *** [Makefile:728: stage2] Error 1
