@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-STAGE2-ACTUAL-CAPTURE: env-gated argv capture on error.
 
-Live helper (9446361e…) wired at 410000Z: OptPArgvCapture when
-GHC_JVM_OPTP_CAPTURE=1. Enablement in sandbox requires separate proposal.
+Live helper (40d54cf3…) includes capture hook from 410000Z wire; capture
+env-gated default-off. Enablement in sandbox requires separate proposal.
 """
 from __future__ import annotations
 
@@ -25,9 +25,14 @@ WIRE = ROOT / (
 )
 PROPOSED = EV / "proposed_optp_out_stable.py"
 PREV = WIRE / "prev_optp_out_stable.py"
-LIVE_SHA = "9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99"
+MAKE_WIRE = ROOT / (
+    "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire"
+)
+MAKE_PREV = MAKE_WIRE / "prev_optp_out_stable.py"
+LIVE_SHA = "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3"
 PREV_SHA = "857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd"
-PROPOSED_SHA = LIVE_SHA
+CAPTURE_PREV_SHA = "9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99"
+PROPOSED_SHA = CAPTURE_PREV_SHA
 CAPTURE_PREFIX = "OptPArgvCapture v1"
 
 
@@ -57,8 +62,11 @@ def _cabal_like_argv(macros: Path, cwd: Path) -> list[str]:
 
 class ActualCapturePinTests(unittest.TestCase):
     def test_hashes(self) -> None:
+        self.assertTrue(MAKE_PREV.is_file())
         self.assertEqual(_sha256(LIVE), LIVE_SHA)
         self.assertEqual(_sha256(PROPOSED), PROPOSED_SHA)
+        self.assertEqual(_sha256(MAKE_PREV), CAPTURE_PREV_SHA)
+        self.assertNotEqual(_sha256(LIVE), _sha256(PROPOSED))
         self.assertEqual(_sha256(PREV), PREV_SHA)
 
     def test_live_has_capture_hook(self) -> None:

@@ -29,7 +29,7 @@ CONFIGURE_WIRE = ROOT / (
 )
 PREV = WIRE / "prev_optp_out_stable.py"
 REV8_PREV = CONFIGURE_WIRE / "prev_optp_out_stable.py"
-LIVE_SHA = "9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99"
+LIVE_SHA = "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3"
 PREV_SHA = "857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd"
 REV8_SHA = "3d09332cd7f36a873fc149d7ce7adf834bb8e18e06f10b7e83596df4ebdf249d"
 CONFIGURE_REV_SHA = PREV_SHA
@@ -106,6 +106,7 @@ class Stage2ConfigurePinTests(unittest.TestCase):
         self.assertEqual(_sha256(PREV), PREV_SHA)
         self.assertEqual(_sha256(PROPOSED), CONFIGURE_REV_SHA)
         self.assertIn("is_configure_optp_only_probe", LIVE.read_text(encoding="utf-8"))
+        self.assertIn("is_cabal_make_optp_probe", LIVE.read_text(encoding="utf-8"))
         self.assertIn("GHC_JVM_OPTP_CAPTURE", LIVE.read_text(encoding="utf-8"))
 
     def test_argv_shape_false_on_both(self) -> None:

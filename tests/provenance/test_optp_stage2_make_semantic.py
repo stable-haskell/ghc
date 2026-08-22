@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""P-DET-OPTP-STAGE2-MAKE semantic proposal tests (fail-first on live).
+"""P-DET-OPTP-STAGE2-MAKE semantic tests (460000Z MAY wired rev 10).
 
 Captured shapes (440000Z): hp2ps modes=--make leftover=18 rsp=1 n=40;
-unlit modes=--make leftover=1 rsp=1 n=40; err=no-primary-source on live.
-Not wired. Not optP-only configure probe.
+unlit modes=--make leftover=1 rsp=1 n=40. Pre-wire prev (9446361e) fail-first;
+live (40d54cf3) cwd-only shadow for --make -no-hs-main $out optP class.
 """
 from __future__ import annotations
 
@@ -21,13 +21,16 @@ EV = ROOT / (
     "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic"
 )
 PROPOSED = EV / "proposed_optp_out_stable.py"
+WIRE = ROOT / (
+    "oracle/0001/evidence/2026-08-22T470000Z-0020-p-det-optp-stage2-make-semantic-wire"
+)
+PREV = WIRE / "prev_optp_out_stable.py"
 CAPTURE = ROOT / (
     "oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire"
 )
-LIVE_SHA = "9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99"
-PROPOSED_SHA = (
-    "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3"
-)
+LIVE_SHA = "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3"
+PREV_SHA = "9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99"
+PROPOSED_SHA = LIVE_SHA
 SHADOW = ".p-det-optp-out-stable"
 HP2PS_SUFFIX = (
     "stage2/build/host/aarch64-apple-darwin/"
@@ -252,8 +255,12 @@ def _unlit_capture_argv(macros: Path, out: Path, cwd: Path) -> list[str]:
 
 class MakeSemanticPinTests(unittest.TestCase):
     def test_hashes(self) -> None:
+        self.assertTrue(PREV.is_file())
         self.assertEqual(_sha256(LIVE), LIVE_SHA)
+        self.assertEqual(_sha256(PREV), PREV_SHA)
         self.assertEqual(_sha256(PROPOSED), PROPOSED_SHA)
+        self.assertEqual(_sha256(LIVE), _sha256(PROPOSED))
+        self.assertIn("is_cabal_make_optp_probe", LIVE.read_text(encoding="utf-8"))
 
     def test_capture_logs_document_make_class(self) -> None:
         hp2ps = (CAPTURE / "captured/stage2-cabal-logs/hp2ps-0.1-hp2ps.log").read_text(
@@ -269,48 +276,48 @@ class MakeSemanticPinTests(unittest.TestCase):
 
 
 class MakeSemanticFailFirstTests(unittest.TestCase):
-    def test_live_hp2ps_configure_instant_fail_closed(self) -> None:
-        live = _load(LIVE)
+    def test_prev_hp2ps_configure_instant_fail_closed(self) -> None:
+        prev = _load(PREV)
         td, out, cwd, macros = _tree(HP2PS_SUFFIX)
         try:
             argv = _configure_instant_hp2ps_argv(macros, out, cwd)
-            expanded = live.expand_response(argv)
-            self.assertFalse(live.is_configure_optp_only_probe(expanded, str(out)))
-            self.assertFalse(hasattr(live, "is_cabal_make_optp_probe"))
-            with self.assertRaises(live.OptPOutStableError) as ctx:
-                live.transform(argv, str(out), str(cwd))
-            self.assertEqual(live.error_code(ctx.exception), "no-primary-source")
+            expanded = prev.expand_response(argv)
+            self.assertFalse(prev.is_configure_optp_only_probe(expanded, str(out)))
+            self.assertFalse(hasattr(prev, "is_cabal_make_optp_probe"))
+            with self.assertRaises(prev.OptPOutStableError) as ctx:
+                prev.transform(argv, str(out), str(cwd))
+            self.assertEqual(prev.error_code(ctx.exception), "no-primary-source")
         finally:
             td.cleanup()
 
-    def test_live_unlit_configure_instant_fail_closed(self) -> None:
-        live = _load(LIVE)
+    def test_prev_unlit_configure_instant_fail_closed(self) -> None:
+        prev = _load(PREV)
         td, out, cwd, macros = _tree(UNLIT_SUFFIX)
         try:
             argv = _configure_instant_unlit_argv(macros, out, cwd)
-            with self.assertRaises(live.OptPOutStableError) as ctx:
-                live.transform(argv, str(out), str(cwd))
-            self.assertEqual(live.error_code(ctx.exception), "no-primary-source")
+            with self.assertRaises(prev.OptPOutStableError) as ctx:
+                prev.transform(argv, str(out), str(cwd))
+            self.assertEqual(prev.error_code(ctx.exception), "no-primary-source")
         finally:
             td.cleanup()
 
-    def test_live_hp2ps_full_capture_argv_still_fail_closed(self) -> None:
+    def test_prev_full_capture_argv_still_fail_closed(self) -> None:
         """Boundary: compile-class tokens (separate -i paths, modules) stay fail-closed."""
-        live = _load(LIVE)
+        prev = _load(PREV)
         td, out, cwd, macros = _tree(HP2PS_SUFFIX)
         try:
             argv = _hp2ps_capture_argv(macros, out, cwd)
-            with self.assertRaises(live.OptPOutStableError) as ctx:
-                live.transform(argv, str(out), str(cwd))
+            with self.assertRaises(prev.OptPOutStableError) as ctx:
+                prev.transform(argv, str(out), str(cwd))
             self.assertIn(
-                live.error_code(ctx.exception),
+                prev.error_code(ctx.exception),
                 ("not-source", "missing-source", "no-primary-source"),
             )
         finally:
             td.cleanup()
 
 
-class MakeSemanticProposedTests(unittest.TestCase):
+class MakeSemanticLiveTests(unittest.TestCase):
     def _assert_shadow_rewrite(self, m, argv: list[str], out: Path, cwd: Path, suffix: str) -> None:
         result = m.transform(argv, str(out), str(cwd))
         self.assertFalse(result.passthrough)
@@ -323,95 +330,95 @@ class MakeSemanticProposedTests(unittest.TestCase):
         self.assertTrue(shadow_copy.is_file())
         self.assertNotIn("-I.", result.argv)
 
-    def test_proposed_hp2ps_configure_instant_transform(self) -> None:
-        prop = _load(PROPOSED)
+    def test_live_hp2ps_configure_instant_transform(self) -> None:
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(HP2PS_SUFFIX)
         try:
             argv = _configure_instant_hp2ps_argv(macros, out, cwd)
-            expanded = prop.expand_response(argv)
-            self.assertTrue(prop.is_cabal_make_optp_probe(expanded, str(out)))
-            self._assert_shadow_rewrite(prop, argv, out, cwd, HP2PS_SUFFIX)
+            expanded = live.expand_response(argv)
+            self.assertTrue(live.is_cabal_make_optp_probe(expanded, str(out)))
+            self._assert_shadow_rewrite(live, argv, out, cwd, HP2PS_SUFFIX)
         finally:
             td.cleanup()
 
-    def test_proposed_unlit_configure_instant_transform(self) -> None:
-        prop = _load(PROPOSED)
+    def test_live_unlit_configure_instant_transform(self) -> None:
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(UNLIT_SUFFIX)
         try:
             argv = _configure_instant_unlit_argv(macros, out, cwd)
-            expanded = prop.expand_response(argv)
-            self.assertTrue(prop.is_cabal_make_optp_probe(expanded, str(out)))
-            self._assert_shadow_rewrite(prop, argv, out, cwd, UNLIT_SUFFIX)
+            expanded = live.expand_response(argv)
+            self.assertTrue(live.is_cabal_make_optp_probe(expanded, str(out)))
+            self._assert_shadow_rewrite(live, argv, out, cwd, UNLIT_SUFFIX)
         finally:
             td.cleanup()
 
-    def test_proposed_hp2ps_full_capture_argv_transform(self) -> None:
-        prop = _load(PROPOSED)
+    def test_live_hp2ps_full_capture_argv_transform(self) -> None:
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(HP2PS_SUFFIX)
         try:
             argv = _hp2ps_capture_argv(macros, out, cwd)
-            expanded = prop.expand_response(argv)
-            self.assertTrue(prop.is_cabal_make_optp_probe(expanded, str(out)))
-            self._assert_shadow_rewrite(prop, argv, out, cwd, HP2PS_SUFFIX)
+            expanded = live.expand_response(argv)
+            self.assertTrue(live.is_cabal_make_optp_probe(expanded, str(out)))
+            self._assert_shadow_rewrite(live, argv, out, cwd, HP2PS_SUFFIX)
         finally:
             td.cleanup()
 
     def test_configure_optp_only_still_works(self) -> None:
-        prop = _load(PROPOSED)
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(HP2PS_SUFFIX)
         try:
             argv = ["-optP-include", "-optP" + str(macros)]
-            expanded = prop.expand_response(argv)
-            self.assertTrue(prop.is_configure_optp_only_probe(expanded, str(out)))
-            self.assertFalse(prop.is_cabal_make_optp_probe(expanded, str(out)))
-            self._assert_shadow_rewrite(prop, argv, out, cwd, HP2PS_SUFFIX)
+            expanded = live.expand_response(argv)
+            self.assertTrue(live.is_configure_optp_only_probe(expanded, str(out)))
+            self.assertFalse(live.is_cabal_make_optp_probe(expanded, str(out)))
+            self._assert_shadow_rewrite(live, argv, out, cwd, HP2PS_SUFFIX)
         finally:
             td.cleanup()
 
 
 class MakeSemanticNegativeTests(unittest.TestCase):
     def test_make_without_no_hs_main_fail_closed(self) -> None:
-        prop = _load(PROPOSED)
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(HP2PS_SUFFIX)
         try:
             argv = ["--make", "-optP-include", "-optP" + str(macros), "-outputdir", str(cwd / "t")]
-            expanded = prop.expand_response(argv)
-            self.assertFalse(prop.is_cabal_make_optp_probe(expanded, str(out)))
-            with self.assertRaises(prop.OptPOutStableError):
-                prop.transform(argv, str(out), str(cwd))
+            expanded = live.expand_response(argv)
+            self.assertFalse(live.is_cabal_make_optp_probe(expanded, str(out)))
+            with self.assertRaises(live.OptPOutStableError):
+                live.transform(argv, str(out), str(cwd))
         finally:
             td.cleanup()
 
     def test_make_without_optp_not_broadened(self) -> None:
-        prop = _load(PROPOSED)
+        live = _load(LIVE)
         td, out, cwd, _ = _tree(HP2PS_SUFFIX)
         try:
             argv = ["--make", "-no-hs-main", "-outputdir", str(cwd / "t")]
-            expanded = prop.expand_response(argv)
-            self.assertFalse(prop.is_cabal_make_optp_probe(expanded, str(out)))
-            result = prop.transform(argv, str(out), str(cwd))
+            expanded = live.expand_response(argv)
+            self.assertFalse(live.is_cabal_make_optp_probe(expanded, str(out)))
+            result = live.transform(argv, str(out), str(cwd))
             self.assertEqual(result.argv, expanded)
             self.assertEqual(result.created, [])
         finally:
             td.cleanup()
 
     def test_mixed_c_mode_fail_closed(self) -> None:
-        prop = _load(PROPOSED)
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(HP2PS_SUFFIX)
         try:
             argv = ["-c", "--make", "-no-hs-main", "-optP-include", "-optP" + str(macros)]
-            self.assertFalse(prop.is_cabal_make_optp_probe(prop.expand_response(argv), str(out)))
-            with self.assertRaises(prop.OptPOutStableError):
-                prop.transform(argv, str(out), str(cwd))
+            self.assertFalse(live.is_cabal_make_optp_probe(live.expand_response(argv), str(out)))
+            with self.assertRaises(live.OptPOutStableError):
+                live.transform(argv, str(out), str(cwd))
         finally:
             td.cleanup()
 
     def test_query_not_broadened(self) -> None:
-        prop = _load(PROPOSED)
+        live = _load(LIVE)
         td, out, cwd, macros = _tree(HP2PS_SUFFIX)
         try:
             argv = ["--make", "--numeric-version", "-optP-include", "-optP" + str(macros)]
-            self.assertFalse(prop.is_cabal_make_optp_probe(prop.expand_response(argv), str(out)))
+            self.assertFalse(live.is_cabal_make_optp_probe(live.expand_response(argv), str(out)))
         finally:
             td.cleanup()
 

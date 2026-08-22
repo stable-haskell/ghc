@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "slice": "P-DET-OPTP-STAGE2-MAKE-WIRE",
+  "prev_helper_sha256": "9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99",
+  "wired_helper_sha256": "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3",
+  "may_review": "460000Z",
+  "capture_env": "off",
+  "first_realization": "pending"
+}

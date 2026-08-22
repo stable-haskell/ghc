@@ -1105,6 +1105,29 @@ def is_configure_optp_only_probe(expanded: list[str], out: str) -> bool:
     return True
 
 
+def is_cabal_make_optp_probe(expanded: list[str], out: str) -> bool:
+    """True for captured Cabal --make -no-hs-main argv with $out -optP macros.
+
+    FACT (440000Z OptPArgvCapture): hp2ps modes=--make leftover=18 rsp=1
+    n=40 err=no-primary-source; unlit modes=--make leftover=1 rsp=1 n=40.
+    Not optP-only (configure probe false). identify_source_dirs fails because
+    partition_args treats -flags as inputs but identify skips dash tokens
+    (had_named=False when configure-time argv has no bare source files).
+    """
+    if "--make" not in expanded:
+        return False
+    if "-no-hs-main" not in expanded:
+        return False
+    if not collect_out_optp_files(expanded, out):
+        return False
+    for forbidden in ("-c", "-E", "-M", "-S", "-C", "--interactive", "--info"):
+        if forbidden in expanded:
+            return False
+    if any(tok in QUERY_PASSTHROUGH_TOKENS for tok in expanded):
+        return False
+    return True
+
+
 def is_pure_query_passthrough(expanded: list[str]) -> bool:
     """True iff argv is only allowlisted pre-compile queries plus flags.
 
@@ -1182,6 +1205,10 @@ def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
     if out_files:
         roots = writable_roots(cwd, out)
         if is_configure_optp_only_probe(expanded, out):
+            cwd_real = os.path.realpath(cwd)
+            source_dirs = [cwd_real]
+            cwd_lookup = True
+        elif is_cabal_make_optp_probe(expanded, out):
             cwd_real = os.path.realpath(cwd)
             source_dirs = [cwd_real]
             cwd_lookup = True
