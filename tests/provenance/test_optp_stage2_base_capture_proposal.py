@@ -23,6 +23,9 @@ WIRE = ROOT / (
 BASE_EV = ROOT / (
     "oracle/0001/evidence/2026-08-22T480000Z-0020-p-det-optp-stage2-base-capture-proposal"
 )
+BASE_WIRE = ROOT / (
+    "oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire"
+)
 ENABLE_EV = ROOT / (
     "oracle/0001/evidence/2026-08-22T420000Z-0020-p-det-optp-stage2-capture-enablement"
 )
@@ -65,7 +68,8 @@ def native_ghc_call_block(flake: str) -> str:
 class BaseCaptureProposalPinTests(unittest.TestCase):
     def test_pins(self) -> None:
         self.assertEqual(_sha256(LIVE_HELPER), LIVE_HELPER_SHA)
-        self.assertEqual(_sha256(LIVE_NIX), LIVE_NIX_SHA)
+        self.assertEqual(_sha256(LIVE_NIX), PROPOSED_NIX_SHA)
+        self.assertNotEqual(_sha256(LIVE_NIX), LIVE_NIX_SHA)
         self.assertEqual(_sha256(PROPOSED_NIX), PROPOSED_NIX_SHA)
         self.assertEqual(_sha256(HP2PS_LOG), HP2PS_LOG_SHA)
         self.assertEqual(_sha256(UNLIT_LOG), UNLIT_LOG_SHA)
@@ -74,13 +78,18 @@ class BaseCaptureProposalPinTests(unittest.TestCase):
 
 
 class BaseCaptureFailFirstLiveTests(unittest.TestCase):
-    def test_live_no_capture_enablement(self) -> None:
+    def test_wired_live_has_capture_enablement(self) -> None:
+        self.assertEqual(_sha256(LIVE_NIX), PROPOSED_NIX_SHA)
         text = LIVE_NIX.read_text(encoding="utf-8")
-        self.assertNotIn("optpCaptureBuild", text)
-        self.assertNotIn("GHC_JVM_OPTP_CAPTURE", text)
+        self.assertIn("optpCaptureBuild ? false", text)
+        self.assertIn("GHC_JVM_OPTP_CAPTURE=1", text)
         flake = FLAKE.read_text(encoding="utf-8")
-        self.assertNotIn("native-ghc-capture", flake)
-        self.assertNotIn("optpCaptureBuild", native_ghc_call_block(flake))
+        self.assertIn("native-ghc-capture", flake)
+        block = native_ghc_call_block(flake)
+        self.assertNotIn("optpCaptureBuild", block)
+        wired = BASE_WIRE / "wired_native_ghc.nix"
+        self.assertTrue(wired.is_file())
+        self.assertEqual(_sha256(wired), PROPOSED_NIX_SHA)
 
 
 class BaseCapturePreservedLogTests(unittest.TestCase):
