@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1558,
+  "file_count": 1560,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12267,
-      "sha256": "293935355946226c66fb5b593b2d1e7edeeb797bbd0e18838eaa21822070944d"
+      "bytes": 12052,
+      "sha256": "bcfbce45431f02cde0197bcf71a698ea783070224ce49fe61bf95aff81dca0a4"
     },
     {
       "path": "goals/INDEX.md",
@@ -7207,7 +7207,7 @@
     {
       "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/AUTHORIZED",
       "bytes": 50,
-      "sha256": "96fe761edb5f24f9abc213205c89d6100ed5682c436d2d9bb2044a51e95a3779"
+      "sha256": "fb2541b3f8596de9ed2f1fa4a4a692fcc6b087225964450a83d9654a90259f14"
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/README.md",
@@ -7220,9 +7220,19 @@
       "sha256": "2b4061032f21c4447ed5e74234a86e6a20dfff2fca8962bb634804c8d4c48329"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/diagnosis.md",
+      "bytes": 1392,
+      "sha256": "acb7b8faa5c453991ad9d24506fa3c39e2665d7a94929e3e9e7655716b1324dd"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/nix-build.aborted-preflight.log",
       "bytes": 6972,
       "sha256": "f4af9e761cbc8ae3b55ce016fb2765efd17ef778b4072534415df6f6ab34882b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/nix-build.log",
+      "bytes": 170641,
+      "sha256": "8ab77fc1131d71f0e63c2683835f158ab3e6feea3a053db737cd624acbcb8226"
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/prev_optp_out_stable.py",
@@ -7241,8 +7251,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire/wrapper.log",
-      "bytes": 418,
-      "sha256": "fb07fbf91df0e79e9f5fbf22e4a171661efa6a7069a5aaf0041a2b8db77ecd92"
+      "bytes": 2714,
+      "sha256": "f10ce9cdd84892f549a571822cefe431832ac55adbb477a73af0afb0795a1918"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
