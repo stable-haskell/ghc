@@ -1,0 +1,8 @@
+proposed_rc=2
+proposed_banner=True
+proposed_argv_shape_ok=True
+proposed_err_codes=['no-primary-source']
+proposed_shape_lines=['OptPArgvShape v1 modes=none leftover=0 rsp=0 n=2 err=no-primary-source : -optP-include -optP<macros>']
+wrap_exists=True
+wrap_recovered_err_codes=[]
+wrap_recovered_any=False

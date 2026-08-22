@@ -1,0 +1,6 @@
+# P-DET-OPTP-STAGE2-DIAG path / realpath / sha256 / sha1
+OUT=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14
+/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc	/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc	3728b573451ae51e5d0c0b4bf94597dbe81dbc6cdb1871fe578011ffa41ab12c	a495c19257590578d4f4976d9bddeaca963b8162
+/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/optp_out_stable.py	/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/optp_out_stable.py	a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c	0bbe025122544b738ce18299b779392e330037ce
+nix/optp_out_stable.py	/Users/angerman/Projects/zw3rk/jvm-ghc/nix/optp_out_stable.py	a7af8e403bbe7baf09783a0f36d175e22830695bc6d9a4c0aab42263c7855b7c	0bbe025122544b738ce18299b779392e330037ce
+oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/proposed_optp_out_stable.py	/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-22T320000Z-0020-p-det-optp-stage2-diag/proposed_optp_out_stable.py	ed99618fc0b4649b2523b4f6392a72f595ce03f0c335f29fe078ad204b7a1aa8	854d98fa9b04cfe942b9d818103f844ca36be655

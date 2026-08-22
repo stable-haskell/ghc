@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: Apache-2.0
+# P-DET-OPTP-STAGE2-DIAG — project / package -optP findings for hp2ps + unlit
+#
+# Searched incomplete out:
+#   /nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14
+# Prior wire evidence:
+#   oracle/0001/evidence/2026-08-22T310000Z-0020-p-det-optp-shadow-lifecycle-wire/
+# Repo fixtures / cache stage2 projects (not under OUT):
+#   tests/provenance/fixtures/ghc-src/cabal.project.stage2.{common,static,dynamic}
+#   .cache/ghc-native/src/cabal.project.stage2.{common,static,dynamic}
+#   .cache/ghc-native/src/utils/{hp2ps,unlit}/*.cabal
+
+## FACT: cabal.project.stage2* under incomplete OUT
+NONE. No cabal.project* files under $OUT.
+
+## FACT: stage2 project composition (from .cache / fixtures)
+cabal.project.stage2.common packages include:
+  utils/hp2ps
+  utils/unlit
+cabal.project.stage2.static:
+  import: cabal.project.stage2.common
+  package * shared: False; executable-dynamic: False
+No -optP / cabal_macros / -optP-include tokens in those project files.
+
+## FACT: hp2ps.cabal / unlit.cabal ghc-options
+Both only: -no-auto-link-packages
+unlit also: cc-options: -DFS_NAMESPACE=rts
+Neither package .cabal declares -optP / -optP-include / cabal_macros.
+
+## FACT: incomplete-out package logs (configure)
+$OUT/stage2/logs/host/aarch64-apple-darwin/hp2ps-0.1-hp2ps
+$OUT/stage2/logs/host/aarch64-apple-darwin/unlit-0.1-unlit
+(and EV_PREV captured copies):
+  Configuring executable '…' …
+  OptPOutStableError
+  Preprocessing …
+  Building …
+No argv / -optP lines in those logs.
+
+## FACT: setup-config flag-ish strings (no literal -optP)
+hp2ps:
+  -optc-ffile-prefix-map=…=/build
+  -ghcversion-file=…/rts/include/ghcversion.h
+  -no-auto-link-packages
+unlit:
+  same plus -DFS_NAMESPACE=rts
+
+## FACT: generated cabal_macros.h present after configure
+$OUT/stage2/build/host/aarch64-apple-darwin/hp2ps-0.1-hp2ps/build/hp2ps/autogen/cabal_macros.h
+$OUT/stage2/build/host/aarch64-apple-darwin/unlit-0.1-unlit/build/unlit/autogen/cabal_macros.h
+Cabal generates these; prior OptP diagnoses treat Cabal's usual probe as
+  -optP-include -optP<path>/cabal_macros.h
+but that exact argv was NOT captured in this realization (ARGV_SHAPE_ON_ERROR=False).
+
+## FACT: -optP elsewhere under stage1/stage2 src (unrelated to hp2ps/unlit)
+…/stage2/src/bytestring-0.12.2.0/bytestring.cabal: -optP-Wall -optP-Werror=undef
+…/stage1/src/filepath-1.5.4.0/filepath.cabal: -pgmPcpphs -optP--cpp
+…/stage2/src/exceptions-0.10.11/.ghci: -optPdist/build/autogen/cabal_macros.h
+
+## FACT: EV_PREV captured grep for -optP
+No matches under captured/ for literal -optP command lines for hp2ps/unlit.
+
+## INFERENCE (labeled)
+Cabal configure of C-primary host tools (Main.c / unlit.c) still injects
+cabal_macros via -optP-include; wrap fail-closes before shape logging.
+Need ARGV_SHAPE_ON_ERROR=True diagnostic wire to recover err=/modes=.

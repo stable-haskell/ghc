@@ -1,0 +1,8 @@
+wrap=/nix/store/izarymsgik0v7f5jgnkbvc7n04gy5ism-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc
+recovered_err_codes=[]
+recovered_any=False
+numeric-version: rc=0 banner=False shape=False err=[]
+print-libdir: rc=0 banner=False shape=False err=[]
+abi-hash: rc=0 banner=False shape=False err=[]
+c-optP-no-source-extra: rc=2 banner=True shape=False err=[]
+c-compile-optP: rc=0 banner=False shape=False err=[]
