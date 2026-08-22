@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1619,
+  "file_count": 1625,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 4976,
-      "sha256": "d8713af659bbf36c94c4e3083a16beac871ec3005f5e3d06a42184606e1af09c"
+      "bytes": 5024,
+      "sha256": "356db7f7b30cc234486bf5f4b72dfcdd63356ff839afa9b9341a3b67584c6a4c"
     },
     {
       "path": "README.md",
@@ -7471,8 +7471,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/README.md",
-      "bytes": 438,
-      "sha256": "72e8a66be8e67910cd589b7d40b7c2033ced2695e99bae5a2a1516db00fff252"
+      "bytes": 591,
+      "sha256": "bd93b84239155f1d9f930318de8a6b1990af996f6ccc0fecf35d518b93a8170f"
     },
     {
       "path": "oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/captured/SHA256SUMS",
@@ -7538,6 +7538,31 @@
       "path": "oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/wrapper.log",
       "bytes": 2793,
       "sha256": "20e0b08589ddf162ac5df3e69244a359c04de7bf7191a4d5fd759abc837dece3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/README.md",
+      "bytes": 312,
+      "sha256": "a395566e600016beef2d19e882c9ace2c0d2f245076d4012c9001002c1511f63"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/hypothesis.json",
+      "bytes": 363,
+      "sha256": "9f2c1af7b1afd45c7ad773c18d45fa60760c471de6e1cc3ff947c6336b10f659"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/proposal.md",
+      "bytes": 1774,
+      "sha256": "b87ab5e18187174c8b16303f4e38ee668ac81be9da34408f069c75d6a14734c4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/proposed_optp_out_stable.py",
+      "bytes": 51547,
+      "sha256": "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/root-cause-trace.md",
+      "bytes": 2755,
+      "sha256": "609684e7ca4cd2d0d103d497c90f9e0c8e4f56428b8b517e4c5d1ad76eabccb3"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -8073,6 +8098,11 @@
       "path": "tests/provenance/test_optp_stage2_diag.py",
       "bytes": 6667,
       "sha256": "a300e5f30469cbb8e236ce8bdabf05e2bbed3728264916dfe3bbc32070e96dfb"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_make_semantic.py",
+      "bytes": 14320,
+      "sha256": "56d6947bb2ed4b9a10b3ec984e81bc4f8c086ff97fa3bf9740bcefed4350e1c2"
     },
     {
       "path": "tests/provenance/test_patch_cabal_projects.py",

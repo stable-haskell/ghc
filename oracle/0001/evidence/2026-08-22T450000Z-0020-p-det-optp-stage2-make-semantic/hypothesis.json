@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "slice": "P-DET-OPTP-STAGE2-MAKE",
+  "statement": "is_cabal_make_optp_probe enables cwd-only shadow for captured --make -no-hs-main $out optP argv.",
+  "falsifier": "Post-wire first realization still fails hp2ps/unlit with OptPOutStableError.",
+  "rejected_basis": "is_configure_optp_only_probe / synthetic modes=none n=2 wrap-probe"
+}

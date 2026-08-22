@@ -3,7 +3,7 @@ f589eba9ef762ad26b001e2dd30f99eda0d8a651b8d95b8c61b36af512c0364b  .envrc
 fe0255b90dbfa7e04c7d66c01a5a8f0f971ded922d1efa95a5038b9d876f76fa  AGENTS.md
 3ca8dea21fc6c1a895e04dd4815248e6f1d15fdd7a9257d3e5275d281d23467c  GROK_HANDOFF.md
 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  LICENSE
-d8713af659bbf36c94c4e3083a16beac871ec3005f5e3d06a42184606e1af09c  Makefile
+356db7f7b30cc234486bf5f4b72dfcdd63356ff839afa9b9341a3b67584c6a4c  Makefile
 471a33e2a9347baf66512c4acddb964c30072037dd23576729bc008bce3b4c03  README.md
 6a8671a7ce9783a2962e491f37c6872268fb6df3d0de6235ebe79f89a1d18f1c  artifacts/cabal-install-317/manifest.json
 498704da06cbdd1566a985359a8e1f89f2bc8d6f2167aec32510a157b8efedf3  artifacts/native-ghc/manifest.json
@@ -1491,7 +1491,7 @@ e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958  oracle/0001/ev
 5bd798531100350b49dabcfb5de33b0733b09fa40835c7c1303414d87a5fd9ec  oracle/0001/evidence/2026-08-22T430000Z-0020-p-det-optp-stage2-capture-enablement-review/report.json
 927d74f1a7c31a5a4f701f71808653da8a2e61ce86edf6b7c74d91dbc5e39e5d  oracle/0001/evidence/2026-08-22T430000Z-0020-p-det-optp-stage2-capture-enablement-review/task.json
 64a1d89f1720ceaf8f9b8270a8d75ea4aab84e96f97cf189265bc67bdcd3baa4  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/AUTHORIZED
-72e8a66be8e67910cd589b7d40b7c2033ced2695e99bae5a2a1516db00fff252  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/README.md
+bd93b84239155f1d9f930318de8a6b1990af996f6ccc0fecf35d518b93a8170f  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/README.md
 ef77ad683af2dd13ff2b6d8ad1f70066558a8d94a8f2ae2bcfe8c2b27dee384e  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/captured/SHA256SUMS
 ce65544e937d7b968e7be625e839f48b3c030409cdd2c8eb0eb9a9e57c169b78  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/captured/hr4ymp0qa767z3ijpbaf185v1lnsg0yw/hp2ps-0.1-hp2ps.log
 bf33535fc832141ee672a576968021763d3778192276533a35b734aa9dfe30ea  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/captured/hr4ymp0qa767z3ijpbaf185v1lnsg0yw/unlit-0.1-unlit.log
@@ -1505,6 +1505,11 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/ev
 1b8c66a9c969e279db960e92af358c63be45dd91ef236ae79bf1e44ff2db7403  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/supervise_nix_build.py
 e9e2ad48070fbc9a142735c071244a69b935842b6f67ad5c4e0c660867d6e958  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/wired_native_ghc.nix
 20e0b08589ddf162ac5df3e69244a359c04de7bf7191a4d5fd759abc837dece3  oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/wrapper.log
+a395566e600016beef2d19e882c9ace2c0d2f245076d4012c9001002c1511f63  oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/README.md
+9f2c1af7b1afd45c7ad773c18d45fa60760c471de6e1cc3ff947c6336b10f659  oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/hypothesis.json
+b87ab5e18187174c8b16303f4e38ee668ac81be9da34408f069c75d6a14734c4  oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/proposal.md
+40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3  oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/proposed_optp_out_stable.py
+609684e7ca4cd2d0d103d497c90f9e0c8e4f56428b8b517e4c5d1ad76eabccb3  oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/root-cause-trace.md
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
@@ -1612,6 +1617,7 @@ bf4e374005261eaf631c940bce977106337b3c5b8a859226678adb11e5846668  tests/provenan
 b48e4ea969208fa6de09c68202e596c71602dc3612517a00cdd40fca6bb7f720  tests/provenance/test_optp_stage2_capture_enablement.py
 b514458006da4d0d8b22eb2e3319db9c31e7f68923e5921e72ab592476313a2f  tests/provenance/test_optp_stage2_configure.py
 a300e5f30469cbb8e236ce8bdabf05e2bbed3728264916dfe3bbc32070e96dfb  tests/provenance/test_optp_stage2_diag.py
+56d6947bb2ed4b9a10b3ec984e81bc4f8c086ff97fa3bf9740bcefed4350e1c2  tests/provenance/test_optp_stage2_make_semantic.py
 b550f6b3542b6d95434ef1b765cc25c4fbfc8954629364fe773cd6c2c345565f  tests/provenance/test_patch_cabal_projects.py
 72ed058234b77df5cbd4ae99fbc19327bb31edcfc7384e3d25ba43ab084e24fb  tests/provenance/test_rebuild_nondeterminism.py
 43cb3b54fc09a2a54c483419046043b46bd9a12a6c8bb3b6a54ababdf2ce69d7  tests/provenance/test_stage1_codesign_repair.py
