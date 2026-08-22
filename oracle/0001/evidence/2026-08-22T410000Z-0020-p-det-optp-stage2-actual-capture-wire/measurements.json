@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "slice": "P-DET-OPTP-STAGE2-ACTUAL-CAPTURE-wire",
+  "base_commit": "54af8de",
+  "review_evidence": "oracle/0001/evidence/2026-08-22T400000Z-0020-p-det-optp-stage2-actual-capture-review/",
+  "prev_helper_sha256": "857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd",
+  "wired_helper_sha256": "9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99",
+  "wrap_sha256": "28800b1e",
+  "native_ghc_nix_sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae",
+  "capture_build_started": false
+}

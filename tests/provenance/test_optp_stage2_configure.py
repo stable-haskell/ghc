@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-STAGE2-CONFIGURE: cwd-only shadow for configure-class optP-only.
 
-Live helper wired rev 9 (review 370000Z MAY): configure-class optP-only argv
-transforms with hashed shadow under .p-det-optp-out-stable.
+Live helper wired capture rev (review 400000Z MAY): configure-class optP-only
+argv transforms with hashed shadow under .p-det-optp-out-stable.
 """
 from __future__ import annotations
 
@@ -22,11 +22,17 @@ EV = ROOT / (
 )
 PROPOSED = EV / "proposed_optp_out_stable.py"
 WIRE = ROOT / (
+    "oracle/0001/evidence/2026-08-22T410000Z-0020-p-det-optp-stage2-actual-capture-wire"
+)
+CONFIGURE_WIRE = ROOT / (
     "oracle/0001/evidence/2026-08-22T380000Z-0020-p-det-optp-stage2-configure-wire"
 )
 PREV = WIRE / "prev_optp_out_stable.py"
-LIVE_SHA = "857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd"
-PREV_SHA = "3d09332cd7f36a873fc149d7ce7adf834bb8e18e06f10b7e83596df4ebdf249d"
+REV8_PREV = CONFIGURE_WIRE / "prev_optp_out_stable.py"
+LIVE_SHA = "9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99"
+PREV_SHA = "857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd"
+REV8_SHA = "3d09332cd7f36a873fc149d7ce7adf834bb8e18e06f10b7e83596df4ebdf249d"
+CONFIGURE_REV_SHA = PREV_SHA
 SHADOW = ".p-det-optp-out-stable"
 HP2PS_SUFFIX = (
     "stage2/build/host/aarch64-apple-darwin/"
@@ -93,13 +99,14 @@ def _macros_tree(suffix: str) -> tuple[tempfile.TemporaryDirectory[str], Path, P
 
 
 class Stage2ConfigurePinTests(unittest.TestCase):
-    def test_live_sha_and_proposed_match(self) -> None:
+    def test_live_sha_and_configure_prev(self) -> None:
         self.assertTrue(PROPOSED.is_file())
         self.assertTrue(PREV.is_file())
         self.assertEqual(_sha256(LIVE), LIVE_SHA)
-        self.assertEqual(_sha256(PROPOSED), LIVE_SHA)
         self.assertEqual(_sha256(PREV), PREV_SHA)
+        self.assertEqual(_sha256(PROPOSED), CONFIGURE_REV_SHA)
         self.assertIn("is_configure_optp_only_probe", LIVE.read_text(encoding="utf-8"))
+        self.assertIn("GHC_JVM_OPTP_CAPTURE", LIVE.read_text(encoding="utf-8"))
 
     def test_argv_shape_false_on_both(self) -> None:
         live = _load(LIVE)
@@ -123,8 +130,8 @@ class Stage2ConfigureFailFirstTests(unittest.TestCase):
     def _configure_argv(self, macros: Path) -> list[str]:
         return ["-optP-include", "-optP" + str(macros)]
 
-    def test_prev_fail_closed_hp2ps_like(self) -> None:
-        prev = _load(PREV)
+    def test_rev8_fail_closed_hp2ps_like(self) -> None:
+        prev = _load(REV8_PREV)
         td, out, cwd, macros = _macros_tree(HP2PS_SUFFIX)
         try:
             with self.assertRaises(prev.OptPOutStableError) as ctx:
@@ -133,8 +140,8 @@ class Stage2ConfigureFailFirstTests(unittest.TestCase):
         finally:
             td.cleanup()
 
-    def test_prev_fail_closed_unlit_like(self) -> None:
-        prev = _load(PREV)
+    def test_rev8_fail_closed_unlit_like(self) -> None:
+        prev = _load(REV8_PREV)
         td, out, cwd, macros = _macros_tree(UNLIT_SUFFIX)
         try:
             with self.assertRaises(prev.OptPOutStableError):

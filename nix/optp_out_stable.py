@@ -325,6 +325,7 @@ ARGV_SHAPE_ON_ERROR = False
 MAX_SHAPE_BYTES = 768
 MAX_SHAPE_TOKENS = 40
 SHAPE_PREFIX = "OptPArgvShape v1"
+CAPTURE_PREFIX = "OptPArgvCapture v1"
 SECRET_SUBSTR = (
     "password",
     "secret",
@@ -1545,7 +1546,13 @@ def error_code(exc: BaseException) -> str:
     return "other"
 
 
-def argv_shape_line(user: list[str], exc: BaseException | None = None) -> str:
+def capture_on_error_enabled() -> bool:
+    return os.environ.get("GHC_JVM_OPTP_CAPTURE") == "1"
+
+
+def argv_shape_line(
+    user: list[str], exc: BaseException | None = None, *, prefix: str = SHAPE_PREFIX
+) -> str:
     """Deterministic redacted argv shape. Never contains raw values."""
     rsp = 1 if argv_had_response_file(user) else 0
     try:
@@ -1569,7 +1576,7 @@ def argv_shape_line(user: list[str], exc: BaseException | None = None) -> str:
     mode_s = ",".join(modes) if modes else "none"
     err = error_code(exc) if exc is not None else "ok"
     head = (
-        SHAPE_PREFIX
+        prefix
         + " modes="
         + mode_s
         + " leftover="
@@ -1618,6 +1625,14 @@ def main(argv: list[str] | None = None) -> int:
         rc = proc.returncode
     except OptPOutStableError as exc:
         print("OptPOutStableError", file=sys.stderr)
+        if capture_on_error_enabled() and parsed:
+            try:
+                print(
+                    argv_shape_line(user, exc, prefix=CAPTURE_PREFIX),
+                    file=sys.stderr,
+                )
+            except Exception:
+                print(CAPTURE_PREFIX + " err=capture-failed", file=sys.stderr)
         if ARGV_SHAPE_ON_ERROR and parsed:
             try:
                 print(argv_shape_line(user, exc), file=sys.stderr)

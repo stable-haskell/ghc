@@ -2,15 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-STAGE2-ACTUAL-CAPTURE: env-gated argv capture on error.
 
-Live helper (857208aa…) emits bare OptPOutStableError with shape off.
-Proposed adds GHC_JVM_OPTP_CAPTURE=1 redacted OptPArgvCapture line only.
-Not wired. Not a semantic fix.
+Live helper (9446361e…) wired at 410000Z: OptPArgvCapture when
+GHC_JVM_OPTP_CAPTURE=1. Enablement in sandbox requires separate proposal.
 """
 from __future__ import annotations
 
 import importlib.util
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,9 +20,14 @@ LIVE = ROOT / "nix/optp_out_stable.py"
 EV = ROOT / (
     "oracle/0001/evidence/2026-08-22T390000Z-0020-p-det-optp-stage2-actual-invocation-forensic"
 )
+WIRE = ROOT / (
+    "oracle/0001/evidence/2026-08-22T410000Z-0020-p-det-optp-stage2-actual-capture-wire"
+)
 PROPOSED = EV / "proposed_optp_out_stable.py"
-LIVE_SHA = "857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd"
-PROPOSED_SHA = "9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99"
+PREV = WIRE / "prev_optp_out_stable.py"
+LIVE_SHA = "9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99"
+PREV_SHA = "857208aac131503e289dc25cc3802ac87f2da05549237c4242083761444bb6fd"
+PROPOSED_SHA = LIVE_SHA
 CAPTURE_PREFIX = "OptPArgvCapture v1"
 
 
@@ -56,17 +59,18 @@ class ActualCapturePinTests(unittest.TestCase):
     def test_hashes(self) -> None:
         self.assertEqual(_sha256(LIVE), LIVE_SHA)
         self.assertEqual(_sha256(PROPOSED), PROPOSED_SHA)
+        self.assertEqual(_sha256(PREV), PREV_SHA)
 
-    def test_live_has_no_capture_hook(self) -> None:
+    def test_live_has_capture_hook(self) -> None:
         src = LIVE.read_text(encoding="utf-8")
-        self.assertNotIn("GHC_JVM_OPTP_CAPTURE", src)
-        self.assertNotIn("OptPArgvCapture", src)
-
-    def test_proposed_has_capture_hook(self) -> None:
-        src = PROPOSED.read_text(encoding="utf-8")
         self.assertIn("GHC_JVM_OPTP_CAPTURE", src)
         self.assertIn(CAPTURE_PREFIX, src)
-        self.assertFalse(_load(PROPOSED).ARGV_SHAPE_ON_ERROR)
+        self.assertFalse(_load(LIVE).ARGV_SHAPE_ON_ERROR)
+
+    def test_prev_has_no_capture_hook(self) -> None:
+        src = PREV.read_text(encoding="utf-8")
+        self.assertNotIn("GHC_JVM_OPTP_CAPTURE", src)
+        self.assertNotIn("OptPArgvCapture", src)
 
 
 class ActualCaptureFailFirstTests(unittest.TestCase):
@@ -108,22 +112,22 @@ class ActualCaptureFailFirstTests(unittest.TestCase):
                 text=True,
             )
 
-    def test_live_no_capture_line_on_cabal_like(self) -> None:
+    def test_live_capture_on_cabal_like(self) -> None:
         proc = self._run_helper(LIVE, {"GHC_JVM_OPTP_CAPTURE": "1"})
-        self.assertEqual(proc.returncode, 2)
-        self.assertIn("OptPOutStableError", proc.stderr)
-        self.assertNotIn(CAPTURE_PREFIX, proc.stderr)
-
-    def test_proposed_capture_on_cabal_like(self) -> None:
-        proc = self._run_helper(PROPOSED, {"GHC_JVM_OPTP_CAPTURE": "1"})
         self.assertEqual(proc.returncode, 2)
         self.assertIn("OptPOutStableError", proc.stderr)
         self.assertIn(CAPTURE_PREFIX, proc.stderr)
         self.assertIn("err=no-primary-source", proc.stderr)
         self.assertIn("-outputdir", proc.stderr)
 
-    def test_proposed_capture_off_by_default(self) -> None:
-        proc = self._run_helper(PROPOSED, {})
+    def test_live_capture_off_by_default(self) -> None:
+        proc = self._run_helper(LIVE, {})
+        self.assertNotIn(CAPTURE_PREFIX, proc.stderr)
+
+    def test_prev_no_capture_line_on_cabal_like(self) -> None:
+        proc = self._run_helper(PREV, {"GHC_JVM_OPTP_CAPTURE": "1"})
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("OptPOutStableError", proc.stderr)
         self.assertNotIn(CAPTURE_PREFIX, proc.stderr)
 
 
