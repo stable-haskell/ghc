@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "parent_commit": "1bc406a071fd59e4aeb6a6f6aa52f3b8667bddfd",
+  "parent_wire": "oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire",
+  "live_nix_sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae",
+  "live_flake_sha256": "da4f6fc3a797ef47bb9794912830adf201d9d2dbbca3ebc6b1193ddb74d077b2",
+  "live_helper_sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14",
+  "proposed_nix_sha256": "daf263540471b431a09c8d16ff801e29d5c8cf42c3371b9363b7f1c0ee3e303f",
+  "parent_nix_build_log_sha256": "0ec35d5b3265b5341d043489b9e55ab071debd493340e9cdc3cd15ee0246eb50",
+  "failure_package": "Cabal-syntax-3.17.0.0",
+  "failure_site": "stage2 host rebuild",
+  "cabal_error": "Cabal-7125",
+  "base_install_completed": true,
+  "optp_argv_capture_in_parent_log": false,
+  "wired": false
+}

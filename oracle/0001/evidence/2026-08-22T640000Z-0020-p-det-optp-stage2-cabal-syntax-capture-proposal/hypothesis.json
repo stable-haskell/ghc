@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "statement": "420000Z-class temporary GHC_JVM_OPTP_CAPTURE=1 enablement exports OptPArgvCapture at Cabal-syntax-3.17.0.0 stage2 host failure (630000Z Cabal-7125).",
+  "falsifier": "Supervised .#native-ghc-capture NEW-drv reaches Cabal-syntax failure with zero OptPArgvCapture lines in retained logs.",
+  "failure_basis": {
+    "evidence": "oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/nix-build.log",
+    "package": "Cabal-syntax-3.17.0.0",
+    "site": "stage2 host rebuild after base Completed",
+    "cabal_error": "Cabal-7125",
+    "exit_code": 2,
+    "optp_argv_capture_observed": false,
+    "optp_out_stable_error_observed": false
+  },
+  "rejected": [
+    "Infer argv shape without capture",
+    "Reuse base install --abi-hash capture (600000Z) for Cabal-syntax",
+    "Unconditional capture on .#native-ghc",
+    "Semantic helper change before capture"
+  ]
+}

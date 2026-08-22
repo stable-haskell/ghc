@@ -1586,6 +1586,14 @@ d9a2f1e20a2c23883663d88fc2bbe558f17b10817392b68a8f36b43cc825b0fa  oracle/0001/ev
 51470700b0d995861e5d2f04665fbf37dabf010850d4e9f78ddd65113b9a1a54  oracle/0001/evidence/2026-08-22T620000Z-0020-p-det-optp-stage2-base-install-abi-hash-review/README.md
 aa977743aae225fe5a5d9ed12752112a56a85d71a4bcec7b0aa88c2ff0e15dee  oracle/0001/evidence/2026-08-22T620000Z-0020-p-det-optp-stage2-base-install-abi-hash-review/report.json
 a2a995620e96bb2465f1e4498accdb07f515c27700ec15f26ee33033939bb888  oracle/0001/evidence/2026-08-22T620000Z-0020-p-det-optp-stage2-base-install-abi-hash-review/task.json
+05145b5b08c0d6e3548cc9ca858d712127ddf33fca4f7018113998326153ae44  oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/AUTHORIZED
+a87baf47774b1beb0681c27dc74a88f3f8b7f47bc643c88e3c6f7b59bb6fdeee  oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/README.md
+f8b8f6876bb8e26e04bc6616614c07b6c2b9235faf0a45352b85a2a7bf585cf7  oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/diagnosis.md
+370de89b8936bce641ff8e59c0a2ca0ce1f36dedd2c24da471b4ecbee0bc4876  oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/measurements.json
+0ec35d5b3265b5341d043489b9e55ab071debd493340e9cdc3cd15ee0246eb50  oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/nix-build.log
+8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84  oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/prev_optp_out_stable.py
+45d6af8f74abda53be0b039049aaf93b6634718c22f35b928cc78b9ba03fbeb7  oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/supervise_nix_build.py
+c3e80ddb1fa324af568af9aa6d120d2cff7c96be7a111d98ad42054335075832  oracle/0001/evidence/2026-08-22T630000Z-0020-p-det-optp-stage2-base-install-abi-hash-wire/wrapper.log
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
