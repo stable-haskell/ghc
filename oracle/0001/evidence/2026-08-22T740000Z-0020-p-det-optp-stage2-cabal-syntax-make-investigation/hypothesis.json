@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "slice": "740000Z-p-det-optp-stage2-cabal-syntax-make-investigation",
+  "parent_wire": "730000Z",
+  "parent_capture": "700000Z",
+  "investigation_verdict": "no_exact_second_semantic_cause_provable",
+  "build_cleared_reason_fact": "stage2 build Cabal-syntax does not use e4-host-ghc OptP wrap; zero OptPOutStableError in build package log",
+  "host_optp_same_as_700000Z": {
+    "same_site": true,
+    "same_log_skeleton": true,
+    "same_exception_message": "unknown_capture_off_on_730000Z",
+    "same_argv_bytes": "unknown"
+  },
+  "proposal_kind": "diagnostic_combined_capture_only",
+  "proposed_helper_sha256": "d55edb4abd469eda1ebeb9ba43f3ef65b4f7d184abf7e7d2cea3e22295be6e17",
+  "falsifier": "Supervised combined-capture NEW-drv reaches host Cabal-syntax OptP failure without OptPCaptureExc/OptPArgvCapture v2 in host package log, or cannot order multi-invocation host OptP lines."
+}

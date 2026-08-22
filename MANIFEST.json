@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1787,
+  "file_count": 1814,
   "files": [
     {
       "path": ".envrc",
@@ -8325,6 +8325,131 @@
       "sha256": "ad68291961bf0f666e3420074d669e3f311f668c68b694257078aacda999cfc0"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/AUTHORIZED",
+      "bytes": 77,
+      "sha256": "46414be5a3d79b6715e2ea7ea9e02bd39a5668c90bc9bf0da9f7df51e05d2394"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/README.md",
+      "bytes": 636,
+      "sha256": "46608d75dfa0619b7dc43ec847a3eb0bbd82d8a28eacd97202df40490b7e765f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/SHA256SUMS",
+      "bytes": 1147,
+      "sha256": "f8bebff2c50ad1b9bc3d28645943e89780820b43e436d1216e4188f1cc82b445"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/captured/d3402mv6/stage2-logs/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0",
+      "bytes": 7989,
+      "sha256": "8ebdae46097fb59e07f5b7dc5621126fd98e6a2697451c68dbbb0be56a3a738c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/captured/d3402mv6/stage2-logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0",
+      "bytes": 165,
+      "sha256": "9bf3ccec8f8d8cc1590d7f4afa5c3d97778d83815297340115af4064f05e54eb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/captured/host-cabal-syntax-package-log-head.txt",
+      "bytes": 165,
+      "sha256": "9bf3ccec8f8d8cc1590d7f4afa5c3d97778d83815297340115af4064f05e54eb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/diagnosis.md",
+      "bytes": 2091,
+      "sha256": "c03e46fa4661da4422ebbfefb4baabd1f2fb5899dfeb7a95dfa999d756811e40"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/measurements.json",
+      "bytes": 1396,
+      "sha256": "bfca73b853a4361fd4eb23a2dfa2d623501f625c30284ca22a4146a21f9c2c27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/nix-build.log",
+      "bytes": 231769,
+      "sha256": "b04b958511f465cf8528d080b25bc13aa9b3853569caf65fd21fe79b9a12ac39"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/prev_optp_out_stable.py",
+      "bytes": 54674,
+      "sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/supervise_nix_build.py",
+      "bytes": 4622,
+      "sha256": "6c0c1e9dba826ce67942cd034c0a6aaf064ac5dca469cfc57f660d1d4639ee27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/wired_optp_out_stable.py",
+      "bytes": 57633,
+      "sha256": "9fab9f39a144e368af5ef27b2865007abf6a1c709a73fca2139020ae1341823a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire/wrapper.log",
+      "bytes": 2503,
+      "sha256": "0285d52e8454f29df0eb3280a06c3f24f443734ab8772aff99e55ef84c43ca8e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T740000Z-0020-p-det-optp-stage2-cabal-syntax-make-investigation/README.md",
+      "bytes": 855,
+      "sha256": "54e6ccc6b2ecea5a33f3746d4d1841d883dbd6334c9047f8665cadee6219170b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T740000Z-0020-p-det-optp-stage2-cabal-syntax-make-investigation/SHA256SUMS",
+      "bytes": 716,
+      "sha256": "499e2eb8cc906c4a1018d5ac55b15a9e5df908681e765bd08aeb0a80f173717c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T740000Z-0020-p-det-optp-stage2-cabal-syntax-make-investigation/hypothesis.json",
+      "bytes": 914,
+      "sha256": "0ddf734b98c82384eb9aaa99b3f72f7bdb9904b1c531d8f4aad685701f06d244"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T740000Z-0020-p-det-optp-stage2-cabal-syntax-make-investigation/investigation-report.md",
+      "bytes": 5795,
+      "sha256": "1ddbd02ca2dd03a8522cbbf57053adbd955d78de06a4f14cdf65eb596d0224fe"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T740000Z-0020-p-det-optp-stage2-cabal-syntax-make-investigation/measurements.json",
+      "bytes": 932,
+      "sha256": "24550d5bac87dc31e4051c4b8b27ca05b469454baae252b9b941a9f5d075525d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T740000Z-0020-p-det-optp-stage2-cabal-syntax-make-investigation/proposal.md",
+      "bytes": 2728,
+      "sha256": "7f7253a94bb27a67bc2c73e3fcfb6c6c27688d4757c113f7f58b22c11bf5a17e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T740000Z-0020-p-det-optp-stage2-cabal-syntax-make-investigation/proposed_native_ghc_capture.fragment",
+      "bytes": 272,
+      "sha256": "0a68b036a8c3f4e8e9c663f9295922e7d71352e120c1cd9d5cdac81423ae1a58"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T740000Z-0020-p-det-optp-stage2-cabal-syntax-make-investigation/proposed_optp_out_stable.py",
+      "bytes": 59899,
+      "sha256": "d55edb4abd469eda1ebeb9ba43f3ef65b4f7d184abf7e7d2cea3e22295be6e17"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T740000Z-0020-p-det-optp-stage2-cabal-syntax-make-investigation/replay/d3402mv6_build_host_comparison.json",
+      "bytes": 1399,
+      "sha256": "12a0b733c34ea4f715a3558e5e570c24fffec25afc87821de92d84c8df77ec65"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T750000Z-0020-p-det-optp-stage2-cabal-syntax-make-investigation-review/README.md",
+      "bytes": 519,
+      "sha256": "6f2c32669eac441e31bfd24eff7e60189ef571a20a90cf56727cc49fda231096"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T750000Z-0020-p-det-optp-stage2-cabal-syntax-make-investigation-review/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "d47c43b7cfb53e9762e2186361219d36ab40abadeed007e0807dcf569701a7ef"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T750000Z-0020-p-det-optp-stage2-cabal-syntax-make-investigation-review/report.json",
+      "bytes": 5130,
+      "sha256": "d1f99eaa2b85326e5a51ac8ed1393ab59fbf567c94c9f3a873812d89c88db1ee"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -8890,9 +9015,19 @@
       "sha256": "7a6843664f60fd5390f5adb7c0c0e4fb1ce8c26e9cc5f550a730fbad258791ee"
     },
     {
+      "path": "tests/provenance/test_optp_stage2_cabal_syntax_make_investigation.py",
+      "bytes": 5480,
+      "sha256": "46ff3e93552a9697c3aa8c9fc62a695ab3b6afc79b489a312cdb961fcdf9804b"
+    },
+    {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_make_semantic.py",
       "bytes": 16336,
       "sha256": "361f42f79f53ac0fc3c6cd26861cbbed5b30632cdec4c1cbc8a9582d82d25f2c"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_cabal_syntax_make_wire.py",
+      "bytes": 3364,
+      "sha256": "708c326141022afa8929b800f165100d58ce717d1c52bf4ed24207ad9cf57587"
     },
     {
       "path": "tests/provenance/test_optp_stage2_capture_enablement.py",

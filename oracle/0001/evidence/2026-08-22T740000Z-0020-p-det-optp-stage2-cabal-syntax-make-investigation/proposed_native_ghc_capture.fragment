@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# 740000Z diagnostic combined capture — apply inside native-ghc-capture drv only.
+# Requires optpCaptureBuild=true (or equivalent) so cabal wrapper exports:
+      export GHC_JVM_OPTP_CAPTURE=1
+      export GHC_JVM_OPTP_CAPTURE_V2=1

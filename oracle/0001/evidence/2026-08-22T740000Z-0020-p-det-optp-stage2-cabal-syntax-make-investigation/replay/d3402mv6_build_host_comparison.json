@@ -1,0 +1,48 @@
+{
+  "incomplete_out": "/nix/store/d3402mv6lkcvjbcv9ncw8flngr9grm9n-ghc-jvm-native-oracle-9.14",
+  "wired_helper_sha256": "9fab9f39a144e368af5ef27b2865007abf6a1c709a73fca2139020ae1341823a",
+  "rows": [
+    {
+      "side": "build",
+      "cwd_kind": "pkg",
+      "probe_library_make": true,
+      "probe_configure_optp_only": false,
+      "note": "read-only store replay today; in-build writability not represented",
+      "transform": "source dir is not writable",
+      "err_code": "other"
+    },
+    {
+      "side": "host",
+      "cwd_kind": "pkg",
+      "probe_library_make": true,
+      "probe_configure_optp_only": false,
+      "note": "read-only store replay today; in-build writability not represented",
+      "transform": "source dir is not writable",
+      "err_code": "other"
+    },
+    {
+      "case": "build_configure_optp_only",
+      "cwd_kind": "pkg",
+      "probe": true,
+      "transform": "source dir is not writable"
+    },
+    {
+      "case": "build_configure_optp_only",
+      "cwd_kind": "build",
+      "probe": true,
+      "transform": "source dir is not writable"
+    },
+    {
+      "case": "host_configure_optp_only",
+      "cwd_kind": "pkg",
+      "probe": true,
+      "transform": "source dir is not writable"
+    },
+    {
+      "case": "host_configure_optp_only",
+      "cwd_kind": "build",
+      "probe": true,
+      "transform": "source dir is not writable"
+    }
+  ]
+}

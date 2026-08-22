@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-cabal-syntax-make-investigation-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "4dd2cada",
+  "final_commit": "4dd2cada",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "may_wire_scope": "diagnostic combined capture only: copy oracle/0001/evidence/2026-08-22T740000Z-0020-p-det-optp-stage2-cabal-syntax-make-investigation/proposed_optp_out_stable.py (SHA-256 d55edb4abd469eda1ebeb9ba43f3ef65b4f7d184abf7e7d2cea3e22295be6e17) over nix/optp_out_stable.py and apply proposed_native_ghc_capture.fragment in native-ghc-capture drv only. One supervised NEW-drv .#native-ghc-capture --offline. Revert helper to de900dd4 and remove capture enablement post-run.",
+    "must_not": [
+      "wire before operator authorizes this 750000Z MAY diagnostic slice",
+      "treat stage2 build Cabal-syntax 140/140 success as proof that library_make_shadow_root cleared build configure (build path bypasses e4-host-ghc OptP wrap)",
+      "ship further semantic rule change without new verified multi-invocation capture",
+      "leave GHC_JVM_OPTP_CAPTURE or GHC_JVM_OPTP_CAPTURE_V2 on routine .#native-ghc",
+      "claim 730000Z host OptPOutStableError message matches 700000Z without new capture",
+      "--rebuild d3402mv6 / 5qbzcn4a / bql5hykw / m9cw7y7s / idk3w4z / m2rny7q1 / pgcg3a3n / fn83yaj / 0c76rq9",
+      "start E6 / E7",
+      "complete Goal 0020 / fill AC6 / write oracle/expected/0001",
+      "push"
+    ],
+    "first_realization_permitted_after_wire": true,
+    "realization_command": "nix build .#native-ghc-capture -L --max-jobs 1 --cores 4 --offline",
+    "supervision_required": "700000Z/730000Z class wall/no-output/resource limits; retain all stage2 host package logs with OptP lines",
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false,
+    "semantic_wire_may_proceed": false
+  },
+  "summary": "VERDICT: MAY wire diagnostic combined capture (740000Z) only. Investigation FACT: stage2 build Cabal-syntax never hit OptP wrapper (no ghc in build cabal-store; plan_host_farm wraps --with-compiler only). Host still OptPOutStableError with 9fab9f39 embedded in d3402mv6. 700000Z vs 730000Z: same configure log site/skeleton; message and per-invocation argv identity UNKNOWN (capture off). No exact second semantic cause provable — reject revised semantic in this slice. MUST NOT wire here.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "CHECK1 REPEATED-FAILURE: 730000Z falsified after 700000Z proved source dir is not writable on host library --make probe; host still fails with wired 9fab9f39; exit-2 pattern unchanged.",
+      "evidence": ["730000Z/measurements.json", "700000Z/captured/cabal-syntax-optp-capture-v2.txt"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2 BUILD VS HOST: build package log 140 modules, zero OptP lines; host log OptPOutStableError + zero modules. stage1/build cabal-store has no ghc binary.",
+      "evidence": ["740000Z/measurements.json", "740000Z/investigation-report.md"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK3 SHADOW-ROOT SCOPE: library_make_shadow_root applies only on host wrap-ghc invocations matching is_cabal_library_make_optp_probe; build path success is not regression proof for shadow-root selection.",
+      "evidence": ["nix/cabal-e1-storedir-wrapper.py plan_host_farm", "nix/native-ghc.nix E4 comment"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK4 MULTI-INVOCATION: 700000Z and 730000Z both show OptPOutStableError then Preprocessing/Building without module lines; per-call ordering and exit-2 cause not retained when capture off.",
+      "evidence": ["730000Z/captured/host-cabal-syntax-package-log-head.txt", "700000Z/captured/5qbzcn4a/stage2-logs/host/.../Cabal-syntax-3.17.0.0"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK5 SAME VS DISTINCT: same site and failure class; 730000Z exception message and argv bytes not provably identical to 700000Z without capture.",
+      "evidence": ["740000Z/investigation-report.md"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK6 CLEANUP: proposal requires revert de900dd4 and capture disablement; no incomplete-out rebuild.",
+      "evidence": ["740000Z/proposal.md MUST NOT"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK7 DETERMINISM: combined proposed helper preserves 9fab9f39 semantic + v2 redaction; tests fail-first on live.",
+      "evidence": ["test_optp_stage2_cabal_syntax_make_investigation.py"]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK8 STABLE-GHC: diagnostic slice touches optp helper + capture env only in capture drv; no GHC pin or build-compiler wrap change.",
+      "evidence": ["740000Z/proposal.md", "proposed_native_ghc_capture.fragment"]
+    },
+    {
+      "kind": "unknown",
+      "text": "CHECK9: Whether host configure optp-only probe runs before library --make and contributes to logged OptP line — needs multi-line capture ordering.",
+      "evidence": ["replay/d3402mv6_build_host_comparison.json"]
+    }
+  ]
+}

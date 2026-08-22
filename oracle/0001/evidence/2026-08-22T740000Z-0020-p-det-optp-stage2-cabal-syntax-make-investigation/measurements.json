@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "investigation_parent": "4dd2cada",
+  "wire_evidence": "2026-08-22T730000Z-0020-p-det-optp-stage2-cabal-syntax-make-wire",
+  "capture_evidence": "2026-08-22T700000Z-0020-p-det-optp-stage2-cabal-syntax-capture-v2-wire",
+  "incomplete_out": "d3402mv6lkcvjbcv9ncw8flngr9grm9n-ghc-jvm-native-oracle-9.14",
+  "wired_helper_in_out_sha256": "9fab9f39a144e368af5ef27b2865007abf6a1c709a73fca2139020ae1341823a",
+  "live_helper_sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14",
+  "proposed_combined_helper_sha256": "d55edb4abd469eda1ebeb9ba43f3ef65b4f7d184abf7e7d2cea3e22295be6e17",
+  "build_package_log_optp_lines": 0,
+  "host_package_log_optp_lines": 1,
+  "build_modules_compiled": 140,
+  "host_modules_compiled": 0,
+  "stage1_host_ghc_present": true,
+  "stage1_build_ghc_present": false,
+  "exact_second_semantic_cause_proven": false,
+  "proposal_kind": "diagnostic_combined_capture"
+}
