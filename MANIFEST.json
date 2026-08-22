@@ -8586,8 +8586,8 @@
     },
     {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_capture_proposal.py",
-      "bytes": 8807,
-      "sha256": "3e44aaba109f330f2a240ca9b02b69b31735a1fe45ce4c8c278038fb60387763"
+      "bytes": 8815,
+      "sha256": "9887e33483167c9c74e2bc6300b693c24be7ed69a28b5f3c2a191ba72aeed49a"
     },
     {
       "path": "tests/provenance/test_optp_stage2_capture_enablement.py",

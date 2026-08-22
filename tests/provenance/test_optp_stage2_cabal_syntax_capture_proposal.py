@@ -3,8 +3,8 @@
 """P-DET-OPTP-STAGE2-CABAL-SYNTAX capture proposal tests (fail-first on live).
 
 After install abi-hash wire (630000Z/m9cw7y7s): Cabal-syntax host rebuild
-Cabal-7125; argv unknown. Proposed 420000Z-class enablement for one capture
-build. Not wired. Flake round-trip + eval guard.
+Cabal-7125. 660000Z capture wire completed; live enablement removed.
+Proposed enablement + flake round-trip guard for future slices.
 """
 from __future__ import annotations
 
