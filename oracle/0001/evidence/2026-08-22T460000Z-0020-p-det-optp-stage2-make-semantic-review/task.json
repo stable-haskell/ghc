@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-make-semantic-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "249eea8",
+  "final_commit": "249eea8",
+  "branch": "agent/cursor/0020-p-det-optp-stage2-make-semantic-review",
+  "worktree": "/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/0020-p-det-optp-stage2-make-semantic-review",
+  "objective": "Fresh isolated read-only MAY vs MUST NOT review of P-DET-OPTP-STAGE2-MAKE semantic proposal (450000Z): proposed_optp_out_stable.py 40d54cf3… only. Live helper 9446361e; capture enablement removed; OptPArgvCapture shapes from 440000Z. Answer diff boundedness, root-cause alignment, test coverage, QUERY/-I./capture/ARGV_SHAPE preservation, MAP alignment, falsifier, MUST NOT preservation.",
+  "required_reading": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/",
+    "oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/",
+    "oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/diagnosis.md",
+    "tests/provenance/test_optp_stage2_make_semantic.py",
+    "tests/provenance/test_optp_stage2_configure.py",
+    "nix/optp_out_stable.py"
+  ],
+  "allow_paths": [
+    "oracle/0001/evidence/2026-08-22T460000Z-0020-p-det-optp-stage2-make-semantic-review/"
+  ],
+  "deny_paths": [
+    "nix/optp_out_stable.py",
+    "nix/native-ghc.nix",
+    "flake.nix",
+    "goals/",
+    "oracle/expected/",
+    "state/goal-state.json"
+  ],
+  "non_goals": [
+    "Do not wire proposed_optp_out_stable.py over nix/optp_out_stable.py.",
+    "Do not nix build .#native-ghc or --rebuild dr14aggp/hr4ymp0/zw70mjmv.",
+    "Do not re-enable capture or set GHC_JVM_OPTP_CAPTURE=1.",
+    "Do not start E6/E7, complete Goal 0020, fill AC6, or edit oracle/expected/0001.",
+    "Do not GC incomplete out m75zq7di, hr4ymp0, izarymsg, or discard DX1 evidence.",
+    "Do not spawn children.",
+    "Do not push or edit live nix/flake."
+  ],
+  "acceptance_criteria": [
+    "report.json with verdict.may_wire, may_wire_scope, must_not[], first_realization_permitted_after_wire, semantic_wire_command, capture_env_off, e6/e7/goal flags",
+    "observations labeled fact|inference|result",
+    "children_active false",
+    "Short README with MAY/MUST NOT"
+  ],
+  "expected_commits": 0,
+  "network_policy": "disabled",
+  "report_path": "oracle/0001/evidence/2026-08-22T460000Z-0020-p-det-optp-stage2-make-semantic-review/report.json"
+}

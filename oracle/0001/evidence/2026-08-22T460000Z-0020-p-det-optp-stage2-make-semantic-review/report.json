@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-make-semantic-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "249eea8",
+  "final_commit": "249eea8",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "may_wire_scope": "copy oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/proposed_optp_out_stable.py (SHA-256 40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3) over nix/optp_out_stable.py only. Do not edit nix/native-ghc.nix, flake.nix, wrap scripts, or cabal-e1-storedir-wrapper.py in this slice.",
+    "must_not": [
+      "wire from falsified synthetic optP-only configure probe (modes=none leftover=0 n=2) alone",
+      "broaden QUERY_PASSTHROUGH_TOKENS or unconditional --make passthrough",
+      "add -I. / -iquote . or weaken optP traversal checks",
+      "set ARGV_SHAPE_ON_ERROR True or leave capture enablement wired for AC6",
+      "set GHC_JVM_OPTP_CAPTURE=1 for routine/AC6 builds",
+      "--rebuild dr14aggp / hr4ymp0 / zw70mjmv before post-wire first realization MAY",
+      "start E6 / E7",
+      "complete Goal 0020 / fill AC6 / write oracle/expected/0001",
+      "unblock Goal 0001",
+      "GC incomplete out m75zq7di / hr4ymp0 / izarymsg / discard DX1 untracked evidence",
+      "push"
+    ],
+    "first_realization_permitted_after_wire": true,
+    "semantic_wire_command": "cp oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/proposed_optp_out_stable.py nix/optp_out_stable.py",
+    "first_realization_build_command": "nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline",
+    "capture_env_off": true,
+    "enablement_must_remain_removed": true,
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false
+  },
+  "summary": "VERDICT: MAY wire semantic fix — copy proposed_optp_out_stable.py (40d54cf3) over nix/optp_out_stable.py only. Unified diff vs live (9446361e) is 27 lines: is_cabal_make_optp_probe() (~23 lines) plus transform() elif cwd-only branch mirroring configure probe. QUERY allowlist, capture hook (OptPArgvCapture v1 env-gated), ARGV_SHAPE_ON_ERROR=False, lifecycle (no cleanup_shadow in finally), and is_configure_optp_only_probe unchanged outside the new branch. Root-cause trace aligns with 440000Z capture (modes=--make rsp=1 n=40 err=no-primary-source): rev9 configure probe false → identify_source_dirs → had_named=False when configure-time leftovers are dash-only (glued -iPATH rsp-style). tests/provenance/test_optp_stage2_make_semantic.py 13/13 pass; configure regression 13/13 pass combined 26/26. After wire: one supervised NEW-drv nix build .#native-ghc --offline (not --rebuild dr14aggp); capture env off; enablement stays removed. Falsifier: hp2ps/unlit still fail with OptPOutStableError after wire. E6/E7 forbidden; Goal 0020 incomplete; AC6 empty.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "Isolation: read-only review at base_commit 249eea8 on branch agent/cursor/0020-p-det-optp-stage2-make-semantic-review. Writes limited to oracle/0001/evidence/2026-08-22T460000Z-0020-p-det-optp-stage2-make-semantic-review/. children_active=false. No live nix/flake edit, nix-build, --rebuild, E6/E7, Goal completion, push, or children.",
+      "evidence": ["task.json"]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK1 FACT (diff bounded): live nix/optp_out_stable.py SHA-256 9446361ef14993f42492b6dab1417aa0dc6d243e06c580c538a1a0e2fc985c99. Proposed proposed_optp_out_stable.py SHA-256 40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3. Unified diff is 27 lines only: is_cabal_make_optp_probe() and transform() elif branch (cwd-only shadow, same as configure probe). No edits to native-ghc.nix, flake.nix, or cabal wrapper.",
+      "evidence": [
+        "nix/optp_out_stable.py",
+        "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/proposed_optp_out_stable.py",
+        "diff -u"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK2 FACT (capture basis): 440000Z OptPArgvCapture hp2ps modes=--make leftover=18 rsp=1 n=40 err=no-primary-source; unlit modes=--make leftover=1 rsp=1 n=40 err=no-primary-source. Not synthetic modes=none n=2. root-cause-trace.md documents is_configure_optp_only_probe false on capture class; identify_source_dirs no-primary-source path when dash-only leftovers after glued -iPATH rsp-style replay.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/diagnosis.md",
+        "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/root-cause-trace.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK3 FACT (probe predicate bounded): is_cabal_make_optp_probe requires --make, -no-hs-main, verified $out -optP macros; forbids -c/-E/-M/-S/-C/--interactive/--info and QUERY_PASSTHROUGH_TOKENS. Does not match optP-only configure (still handled by is_configure_optp_only_probe). Negative tests: missing -no-hs-main, -c mixed mode, query token, make without optP not broadened.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/proposed_optp_out_stable.py:1108-1128",
+        "tests/provenance/test_optp_stage2_make_semantic.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK4 FACT (invariants preserved): proposed ARGV_SHAPE_ON_ERROR=False; QUERY_PASSTHROUGH_TOKENS unchanged vs live; no cleanup_shadow in main finally; capture_on_error_enabled env-gated OptPArgvCapture only; transform refuses -I./-iquote additions. Configure optP-only regression test passes on proposed.",
+      "evidence": [
+        "proposed_optp_out_stable.py",
+        "tests/provenance/test_optp_stage2_make_semantic.py:test_configure_optp_only_still_works",
+        "tests/provenance/test_optp_stage2_configure.py"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK5 FACT (tests): tests/provenance/test_optp_stage2_make_semantic.py — 13/13 unittest OK. Live fail-first on configure-instant hp2ps/unlit (no-primary-source); full capture argv boundary still fail-closed. Proposed positive on configure-instant and full hp2ps argv; negatives for probe boundaries. Combined with test_optp_stage2_configure: 26/26 OK.",
+      "evidence": [
+        "tests/provenance/test_optp_stage2_make_semantic.py",
+        "unittest run 2026-08-22"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK6 FACT (MAP): proposal.md MAP — copy proposed helper over nix/optp_out_stable.py only; one supervised NEW-drv first realization; capture env off; no semantic broaden beyond --make/-no-hs-main/$out optP class. enablement removed at 1e701c0; live native-ghc lacks optpCaptureBuild.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/proposal.md",
+        "nix/native-ghc.nix",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK7 FACT (MUST NOT preserved): semantic fix not wired (live remains 9446361e). Capture enablement removed. E6/E7 not authorized. Goal 0020 AC6 empty. oracle/expected/0001 absent. m75zq7di/hr4ymp0/izarymsg preserved per goal. No push.",
+      "evidence": [
+        "nix/optp_out_stable.py",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "CHECK8 INFERENCE (residual, not MAY-blocking): configure-instant test argv uses glued -iPATH to replay rsp-expanded dash-only leftovers; actual rsp byte layout unverified but capture err=no-primary-source and configure-instant replay match on live. Full separate -i argv still fail-closed on live (not-source boundary test). Post-wire first realization may still fail on later compile-phase argv — falsifier documented.",
+      "evidence": [
+        "root-cause-trace.md",
+        "tests/provenance/test_optp_stage2_make_semantic.py:test_live_hp2ps_full_capture_argv_still_fail_closed"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "CHECK9 FACT (falsifier): hypothesis.json — post-wire first realization still fails hp2ps/unlit with OptPOutStableError. proposal.md MAP step 2 names NEW drv only.",
+      "evidence": [
+        "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/hypothesis.json",
+        "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/proposal.md"
+      ]
+    }
+  ],
+  "commands_run": [
+    {
+      "cmd": "diff -u nix/optp_out_stable.py oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/proposed_optp_out_stable.py",
+      "exit_code": 1,
+      "note": "27-line bounded diff as expected"
+    },
+    {
+      "cmd": "shasum -a 256 nix/optp_out_stable.py proposed_optp_out_stable.py",
+      "exit_code": 0,
+      "note": "9446361e live; 40d54cf3 proposed"
+    },
+    {
+      "cmd": "python3 -m unittest tests.provenance.test_optp_stage2_make_semantic tests.provenance.test_optp_stage2_configure -v",
+      "exit_code": 0,
+      "id": "tests.provenance.test_optp_stage2_make_semantic+configure",
+      "note": "26/26 OK"
+    }
+  ]
+}
