@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "base_commit": "ba848ca",
+  "live_helper_sha256": "40d54cf345db46a8c149edcc05b7cb5714dc6b0100c2723191f7cff8c4ae43c3",
+  "proposed_helper_sha256": "8c4fb4f12fa98b1359576fc93ad782436376ae9cf5786a1954d9753f91376f84",
+  "unified_diff_lines": 66,
+  "capture_line_sha256": "603f926ca7f842f1b1c064f878d0a524da5fa13a2987ed39cf8edea16b2844c5",
+  "incomplete_out": "fn83yajqhgxvxzblpqxdg420xmms6aaf-ghc-jvm-native-oracle-9.14",
+  "base_macros_suffix": "stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/autogen/cabal_macros.h"
+}

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "statement": "is_cabal_library_make_optp_probe enables cwd-only shadow for captured base library --make $out optP argv (500000Z missing-source class).",
+  "falsifier": "Post-wire supervised first realization still fails base-4.22.0.0 with OptPOutStableError at same site.",
+  "capture_basis": {
+    "evidence": "oracle/0001/evidence/2026-08-22T500000Z-0020-p-det-optp-stage2-base-capture-wire/captured/base-optp-argv-capture.txt",
+    "modes": "--make",
+    "leftover": 241,
+    "rsp": 1,
+    "err": "missing-source",
+    "discriminators": [
+      "-fbuilding-cabal-package",
+      "-XNoImplicitPrelude",
+      "no -no-hs-main"
+    ]
+  },
+  "rejected": [
+    "Broaden is_cabal_make_optp_probe (drop -no-hs-main)",
+    "Unconditional --make passthrough",
+    "Use hp2ps no-primary-source shape for base"
+  ]
+}
