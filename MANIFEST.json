@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1625,
+  "file_count": 1629,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12174,
-      "sha256": "53900749505fe0ba0248591f2f76a421c6b223dbb88fb4ce7abe6d5b70ed720c"
+      "bytes": 12331,
+      "sha256": "452c771f9349a30a621b295e77ca09b17f17aa984275cd9bf45234d9a28ea4d5"
     },
     {
       "path": "goals/INDEX.md",
@@ -7550,6 +7550,11 @@
       "sha256": "9f2c1af7b1afd45c7ad773c18d45fa60760c471de6e1cc3ff947c6336b10f659"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/measurements.json",
+      "bytes": 595,
+      "sha256": "adf2501c4ec07a1cf48e45095cb4255e5b24296703b2d4a9864511bc326da63d"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/proposal.md",
       "bytes": 1774,
       "sha256": "b87ab5e18187174c8b16303f4e38ee668ac81be9da34408f069c75d6a14734c4"
@@ -7563,6 +7568,21 @@
       "path": "oracle/0001/evidence/2026-08-22T450000Z-0020-p-det-optp-stage2-make-semantic/root-cause-trace.md",
       "bytes": 2755,
       "sha256": "609684e7ca4cd2d0d103d497c90f9e0c8e4f56428b8b517e4c5d1ad76eabccb3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T460000Z-0020-p-det-optp-stage2-make-semantic-review/README.md",
+      "bytes": 301,
+      "sha256": "e0da5377c3e9d184160d9afd5f03de65f546bc9bc59dff2b6809859470e098a1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T460000Z-0020-p-det-optp-stage2-make-semantic-review/report.json",
+      "bytes": 9256,
+      "sha256": "24ec3565cdee2d81aac777a556309a085e611f8649e8ce0ff1e6ac6d2c137c6b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-22T460000Z-0020-p-det-optp-stage2-make-semantic-review/task.json",
+      "bytes": 2573,
+      "sha256": "65c9851f1ab4018a92c9ed932ea3e94d70988df4b942ed9062f08db47e0a8641"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
