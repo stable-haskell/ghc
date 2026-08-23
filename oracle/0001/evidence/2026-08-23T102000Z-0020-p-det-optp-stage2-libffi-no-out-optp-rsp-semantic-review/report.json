@@ -1,0 +1,160 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-review",
+  "goal_id": "0020",
+  "role": "adversarial-correctness-reviewer",
+  "base_commit": "d095d7d6980e4c2315ddce13c681c1abff70a0f4",
+  "final_commit": "d095d7d6980e4c2315ddce13c681c1abff70a0f4",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "diagnostic_only": false,
+    "semantic_wire_may_proceed": true,
+    "may_wire_scope": "semantic helper only: copy oracle/0001/evidence/2026-08-23T101000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic/proposed_optp_out_stable.py (SHA-256 594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d, ef999da9 + Revision 24 cwd_local_rsp_relative_optp dispatch) over nix/optp_out_stable.py on .#native-ghc routine path. One supervised NEW-drv `nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline`. Falsifier: stage2 host libffi-clib `-c`/rsp=1/`no_out_optp` passes rsp gate; build reaches stage2 host Cabal-syntax H2010 falsifier point (separate evaluation). No capture env on semantic wire.",
+    "must_not": [
+      "wire 594d9b63 on capture drv or with GHC_JVM_OPTP_CAPTURE_* enabled",
+      "wire ef999da9 diagnostic-only helper as the semantic fix",
+      "enable capture on semantic wire slice",
+      "treat libffi rsp pass as H2010 Cabal-syntax falsifier success",
+      "broaden cwd_local_rsp_relative_optp to non-empty source_dirs or -optP rewrite paths",
+      "weaken approved_shadow_relative_optp / approved_shadow_relative_fail_gate for H2010 sibling-shadow `..` class",
+      "--rebuild incomplete outs (4jzinf6…)",
+      "start E6 / E7",
+      "complete Goal 0020",
+      "push"
+    ],
+    "distinguishes_libffi_from_cabal_syntax": true,
+    "h2010_falsifier_unevaluated_by_design": true,
+    "capture_wire_may_proceed": false,
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false
+  },
+  "summary": "VERDICT: MAY wire semantic only (594d9b63 on native-ghc). Revision 24 adds bounded `rsp_relative_optp` dispatch: empty `source_dirs` → `cwd_local_rsp_relative_optp` (dest under cwd/.p-det-optp-out-stable/, roots, store-hash-free rel, realpath bind, unique ghc.*.rsp); non-empty `source_dirs` unchanged via `approved_shadow_relative_optp`. Shared `approved_shadow_relative_at_token` dispatches through the same predicate; H2010 path is byte-identical when `source_dirs` non-empty. Offline fail-first pins 100000Z class; no P1+ confinement defect found. Medium test gaps: proposal-advertised foreign-@/store-hash negatives and cwd_local gate branches mostly untested; H2010 positive kv818 regression not re-run on 594d9b63 (static equivalence only). H2010 falsifier remains unevaluated.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "100000Z capture confirms falsifier: rsp=1, branch=no_out_optp, source_dirs_n=0, site=ghc_argv_after_transform_rsp, gate=dest_not_under_approved_shadow; live de900dd4 unchanged.",
+      "evidence": [
+        "100000Z/captured/libffi-clib-stage2-host-optp-capture.txt",
+        "101000Z/root-cause.md",
+        "test_100000Z_capture_class_pinned"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Revision 24 diff (ef999da9→594d9b63) is limited to cwd_local shadow helpers, rsp_relative_optp dispatch, gated trace branch in ghc_argv_after_transform_rsp, and approved_shadow_relative_at_token calling rsp_relative_optp; rewrite_optp_argv still calls approved_shadow_relative_optp directly and is unreachable with empty source_dirs.",
+      "evidence": [
+        "diff 980000Z/proposed..101000Z/proposed",
+        "transform()",
+        "rewrite_optp_argv()"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "cwd_local_rsp_relative_fail_gate mirrors approved_shadow_relative_optp confinement structure (shadow subtree, writable roots, rel validity, store-hash ban, realpath join bind) with an additional is_unique_rsp_path check; permits only helper-created ghc.*.rsp under cwd local shadow, not arbitrary paths or `..` escapes.",
+      "evidence": [
+        "cwd_local_rsp_relative_fail_gate",
+        "dest_under_cwd_local_shadow",
+        "approved_shadow_relative_fail_gate"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "H2010 approved_shadow path not weakened: rsp_relative_optp branches on truthiness of source_dirs; all transform branches that reach rewrite_optp_argv or writable_rsp_root with non-empty source_dirs still use approved_shadow_relative_optp; offline test_non_empty_source_dirs_still_requires_approved_shadow rejects evil rsp under sd/.p-det-optp-out-stable/.",
+      "evidence": [
+        "rsp_relative_optp",
+        "test_non_empty_source_dirs_still_requires_approved_shadow",
+        "transform() probe order"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Symlink and cross-root confinement: expand_response rejects symlink input rsp; approved_shadow_relative_at_token lstat-rejects symlink dest; cwd_local gate requires dest_norm under realpath(cwd/SHADOW) and is_under_any(roots); test_symlink_rsp_rejected_at_token and test_dest_outside_roots_rejected cover token-level symlink and roots rejection.",
+      "evidence": [
+        "expand_response",
+        "approved_shadow_relative_at_token",
+        "test_symlink_rsp_rejected_at_token",
+        "test_dest_outside_roots_rejected"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "Response-file lifetime unchanged from Revision 7/21: unique_rsp_path + atomic_write_text under shadow; cleanup_created unlinks only this invocation's ghc.*.rsp after subprocess.run; shared shadow headers retained; assert_no_foreign_rsp_forward enforces 1:1 @/created rsp on success path in captured class test.",
+      "evidence": [
+        "ghc_argv_after_transform",
+        "cleanup_created",
+        "test_proposed_succeeds_on_captured_class"
+      ]
+    },
+    {
+      "kind": "hypothesis",
+      "text": "If cwd/.p-det-optp-out-stable is a symlink resolving outside writable roots, dest_norm realpath should fail dest_not_under_roots before emit; not exercised offline.",
+      "evidence": [
+        "cwd_local_rsp_relative_fail_gate",
+        "is_under_any"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "severity": "medium",
+      "id": "F102-M1",
+      "title": "Proposal-advertised adversarial negatives not implemented",
+      "text": "proposal.md lists offline negatives for foreign @ forward and store-hash rel; test_optp_stage2_libffi_no_out_optp_rsp_semantic.py exercises symlink rsp, dest outside roots, and H2010 guard only. assert_no_foreign_rsp_forward is called on the success path but has no dedicated rejection test in this slice (unlike 920000Z test_foreign_at_rejected).",
+      "evidence": [
+        "101000Z/proposal.md",
+        "tests/provenance/test_optp_stage2_libffi_no_out_optp_rsp_semantic.py",
+        "920000Z/test_optp_stage2_cabal_syntax_haskell2010_shadow_rsp_at_semantic.py:test_foreign_at_rejected"
+      ]
+    },
+    {
+      "severity": "medium",
+      "id": "F102-M2",
+      "title": "cwd_local gate branches beyond ok mostly untested",
+      "text": "Only cwd_local gate ok path and dest_not_under_roots are exercised; dest_not_under_cwd_local_shadow, dest_not_unique_rsp, rel_invalid, rel_has_store_hash, and relpath_bind_mismatch lack unit coverage (same class of gap as F990-L4 on approved gate).",
+      "evidence": [
+        "cwd_local_rsp_relative_fail_gate",
+        "test_cwd_local_gate_ok_for_unique_rsp",
+        "test_dest_outside_roots_rejected"
+      ]
+    },
+    {
+      "severity": "low",
+      "id": "F102-L1",
+      "title": "No H2010 kv818 positive regression on 594d9b63",
+      "text": "approved_shadow_relative_at_token now calls rsp_relative_optp; non-empty source_dirs path is statically identical to ef999da9 but 920000Z sibling-topology positive tests are not re-run against the 101000Z helper SHA in this slice.",
+      "evidence": [
+        "diff approved_shadow_relative_at_token",
+        "920000Z semantic tests"
+      ]
+    },
+    {
+      "severity": "low",
+      "id": "F102-L2",
+      "title": "approved_shadow_relative_at_token docstring stale",
+      "text": "Docstring still claims confinement is only approved_shadow_relative_optp; implementation dispatches via rsp_relative_optp (cwd-local when source_dirs empty).",
+      "evidence": [
+        "approved_shadow_relative_at_token"
+      ]
+    },
+    {
+      "severity": "low",
+      "id": "F102-L3",
+      "title": "Shadow-dir symlink falsifier unevaluated",
+      "text": "No offline test places a symlink at cwd/.p-det-optp-out-stable pointing outside writable roots to confirm dest_not_under_roots or dest_not_under_cwd_local_shadow rejection.",
+      "evidence": [
+        "dest_under_cwd_local_shadow",
+        "hypothesis shadow symlink"
+      ]
+    }
+  ],
+  "findings_counts": {
+    "critical": 0,
+    "high": 0,
+    "medium": 2,
+    "low": 3
+  },
+  "next_falsifier": "After operator authorizes semantic wire: copy 594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d to nix/optp_out_stable.py (no capture fragment); one supervised NEW-drv `nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline`; extract stage2 host libffi-clib package log — must show no OptPOutStableError at ghc_argv_after_transform_rsp for `-c`/rsp=1/no_out_optp; build must reach stage2 host Cabal-syntax ord where H2010 falsifier is evaluated (incomplete out 4jzinf6… preserved; do not --rebuild)."
+}
