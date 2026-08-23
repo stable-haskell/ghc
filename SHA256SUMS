@@ -1754,6 +1754,7 @@ da4f6fc3a797ef47bb9794912830adf201d9d2dbbca3ebc6b1193ddb74d077b2  oracle/0001/ev
 59169d37c08f3553244da2058d528598eed9622766123caec018d38742f488c2  oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/resume.log
 5adef5bab9ee462fbf0b44ec0478ef196f1129dc8b6d99cb1073381818a54c2a  oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/supervise.stdout
 d604afa5b92106b4dbe4a3fb23ecd0016066369b1430fa2e03bef05ce1bfb374  oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/supervise_nix_build.attempt1-broken.py
+709e9bf7f1e398dd93a457ff38d561c113051eb47c10feb1ef4621a35e25cab7  oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/supervise_nix_build.py
 123143dfcb55aeca3614068ebfb8baaa748dd65d9a76d6e625a1107cb55b0c49  oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/wired_flake.nix
 0b556b42a08670f1407bd085c610f293b67b82dd2d397c3ab55507032a2ed2fa  oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/wired_native_ghc.nix
 594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d  oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/wired_optp_out_stable.py
@@ -1761,6 +1762,8 @@ d604afa5b92106b4dbe4a3fb23ecd0016066369b1430fa2e03bef05ce1bfb374  oracle/0001/ev
 5adef5bab9ee462fbf0b44ec0478ef196f1129dc8b6d99cb1073381818a54c2a  oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/wrapper.log
 5b669c5447da48dd8d698670029fcc3603b51996753c255d8975bc4e5f34e155  oracle/0001/evidence/2026-08-23T108000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-capture-supervision-review/README.md
 cde228314459ece70d7bca97d3abbf04e25743507418b2ba0a4f99849bfe2fb7  oracle/0001/evidence/2026-08-23T108000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-capture-supervision-review/report.json
+ddcc4876b3f48887ce81c21f0d30a9356eab536425712529c27eac261baf9a0b  oracle/0001/evidence/2026-08-23T109000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-capture-supervision-repair-review/README.md
+a2da74e84cf9a1db7fa21064bcb850a484ddecb5441291d4b2418ad8350c7e78  oracle/0001/evidence/2026-08-23T109000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-capture-supervision-repair-review/report.json
 9e5ee60b59655e49c3ef6653d9a17af861ef69270d7251b8b21947e02f086cee  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/AUTHORIZED
 57c69d9b70ccafccd5f0ffa68b3bca59b3fcabfed5fad695900386d90bc49328  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/README.md
 7fcfb2e3642f26db870bab87252e4e60c4d57ce9813cc6adc30cb293cf3247ab  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/SHA256SUMS

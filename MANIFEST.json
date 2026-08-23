@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2105,
+  "file_count": 2108,
   "files": [
     {
       "path": ".envrc",
@@ -8785,6 +8785,11 @@
       "sha256": "d604afa5b92106b4dbe4a3fb23ecd0016066369b1430fa2e03bef05ce1bfb374"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/supervise_nix_build.py",
+      "bytes": 5159,
+      "sha256": "709e9bf7f1e398dd93a457ff38d561c113051eb47c10feb1ef4621a35e25cab7"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/wired_flake.nix",
       "bytes": 3645,
       "sha256": "123143dfcb55aeca3614068ebfb8baaa748dd65d9a76d6e625a1107cb55b0c49"
@@ -8818,6 +8823,16 @@
       "path": "oracle/0001/evidence/2026-08-23T108000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-capture-supervision-review/report.json",
       "bytes": 5844,
       "sha256": "cde228314459ece70d7bca97d3abbf04e25743507418b2ba0a4f99849bfe2fb7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T109000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-capture-supervision-repair-review/README.md",
+      "bytes": 1017,
+      "sha256": "ddcc4876b3f48887ce81c21f0d30a9356eab536425712529c27eac261baf9a0b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T109000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-capture-supervision-repair-review/report.json",
+      "bytes": 2692,
+      "sha256": "a2da74e84cf9a1db7fa21064bcb850a484ddecb5441291d4b2418ad8350c7e78"
     },
     {
       "path": "oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/AUTHORIZED",
