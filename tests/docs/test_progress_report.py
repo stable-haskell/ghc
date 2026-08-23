@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+import html.parser
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+REPORT = ROOT / "docs" / "progress" / "index.html"
+
+
+class ReportParser(html.parser.HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.ids: set[str] = set()
+        self.hrefs: list[str] = []
+        self.title_parts: list[str] = []
+        self._in_title = False
+
+    def handle_starttag(
+        self, tag: str, attrs: list[tuple[str, str | None]]
+    ) -> None:
+        values = dict(attrs)
+        if values.get("id"):
+            self.ids.add(values["id"] or "")
+        if tag == "a" and values.get("href"):
+            self.hrefs.append(values["href"] or "")
+        if tag == "title":
+            self._in_title = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "title":
+            self._in_title = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.title_parts.append(data)
+
+
+class ProgressReportTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.source = REPORT.read_text(encoding="utf-8")
+        self.parser = ReportParser()
+        self.parser.feed(self.source)
+
+    def test_required_sections_and_current_gate_are_present(self) -> None:
+        self.assertIn("Goal 0020", "".join(self.parser.title_parts))
+        self.assertEqual(
+            {"overview", "journey", "learning", "challenges", "commits", "next"},
+            {section for section in self.parser.ids if section in {
+                "overview", "journey", "learning", "challenges", "commits", "next"
+            }},
+        )
+        self.assertIn("stable-ghc-9.14", self.source)
+        self.assertIn("semantic wire awaits authorization", self.source)
+        self.assertIn("H2010 falsifier remains unevaluated", self.source)
+
+    def test_local_links_resolve(self) -> None:
+        for href in self.parser.hrefs:
+            if href.startswith(("#", "http://", "https://", "mailto:")):
+                continue
+            target = (REPORT.parent / href.split("#", 1)[0]).resolve()
+            self.assertTrue(target.exists(), f"missing report link target: {href}")
+
+    def test_document_is_self_contained_and_accessible(self) -> None:
+        self.assertNotIn("<script", self.source.lower())
+        self.assertNotIn("http://", self.source.lower())
+        self.assertNotIn("https://", self.source.lower())
+        self.assertIn('<main id="main-content">', self.source)
+        self.assertIn('href="#main-content"', self.source)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PYTHON ?= python3
 
-.PHONY: help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch
+.PHONY: help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch
 
 help: ## Show documented targets
 	@awk 'BEGIN {FS = ":.*## "; printf "GHC-JVM handoff targets:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -15,7 +15,10 @@ source-verify: ## Verify GHC/JDK/profile pins; fail closed on origin or hash mis
 foundation-tests: ## Run Goal 0000 unit tests for manifests, later leases/runner
 	@$(PYTHON) -m unittest discover -s tests/foundation -v
 
-check: validate source-verify foundation-tests ## Run all currently available checks
+progress-report-check: ## Validate the Goal 0020 HTML progress report
+	@$(PYTHON) -m unittest tests.docs.test_progress_report -v
+
+check: validate source-verify foundation-tests progress-report-check ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
 
 ready: check review-status resources ## Verify the scaffold is ready for the next goal

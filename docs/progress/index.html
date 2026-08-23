@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Goal 0020 progress — GHC on the JVM</title>
+  <style>
+    :root {
+      --ink: #f4f0e7;
+      --muted: #aaa89f;
+      --paper: #101313;
+      --panel: #181c1b;
+      --line: #313834;
+      --lime: #c7f36b;
+      --amber: #ffbd59;
+      --blue: #79c7ff;
+      --red: #ff7d72;
+      --content: 1180px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 83% 2%, rgba(121, 199, 255, .12), transparent 28rem),
+        linear-gradient(135deg, rgba(199, 243, 107, .045) 1px, transparent 1px),
+        var(--paper);
+      background-size: auto, 24px 24px, auto;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.55;
+    }
+
+    a { color: inherit; }
+    a:hover { color: var(--lime); }
+    code, .mono {
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      font-size: .92em;
+    }
+    .skip-link {
+      position: fixed;
+      left: 1rem;
+      top: -4rem;
+      z-index: 10;
+      padding: .7rem 1rem;
+      color: #101313;
+      background: var(--lime);
+      border-radius: .35rem;
+    }
+    .skip-link:focus { top: 1rem; }
+
+    header, main, footer {
+      width: min(calc(100% - 2rem), var(--content));
+      margin-inline: auto;
+    }
+    header { padding: 4.5rem 0 2.5rem; }
+    .eyebrow {
+      margin: 0 0 1.2rem;
+      color: var(--lime);
+      font: 700 .76rem/1.2 "SFMono-Regular", Consolas, monospace;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+    h1 {
+      max-width: 980px;
+      margin: 0;
+      font-size: clamp(2.7rem, 8vw, 6.6rem);
+      font-weight: 780;
+      letter-spacing: -.065em;
+      line-height: .92;
+    }
+    h1 span { color: var(--lime); }
+    .lede {
+      max-width: 790px;
+      margin: 1.8rem 0 2rem;
+      color: #d1d0ca;
+      font-size: clamp(1rem, 2vw, 1.3rem);
+    }
+    .metadata {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .65rem;
+      padding: 0;
+      list-style: none;
+    }
+    .metadata li, .badge {
+      padding: .38rem .65rem;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      color: var(--muted);
+      background: rgba(16, 19, 19, .8);
+      font: 650 .75rem/1.25 "SFMono-Regular", Consolas, monospace;
+    }
+    .metadata .active { color: var(--lime); border-color: rgba(199, 243, 107, .5); }
+
+    nav {
+      position: sticky;
+      top: 0;
+      z-index: 5;
+      margin-bottom: 2rem;
+      border-block: 1px solid var(--line);
+      background: rgba(16, 19, 19, .9);
+      backdrop-filter: blur(12px);
+    }
+    nav ul {
+      display: flex;
+      gap: 1.25rem;
+      width: min(calc(100% - 2rem), var(--content));
+      margin: auto;
+      padding: .9rem 0;
+      overflow-x: auto;
+      list-style: none;
+    }
+    nav a {
+      color: var(--muted);
+      font: 700 .72rem/1 "SFMono-Regular", Consolas, monospace;
+      letter-spacing: .08em;
+      text-decoration: none;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    section { padding: 2.4rem 0; scroll-margin-top: 4rem; }
+    .section-head {
+      display: grid;
+      grid-template-columns: 5rem minmax(0, 1fr);
+      align-items: baseline;
+      gap: 1rem;
+      margin-bottom: 1.4rem;
+    }
+    .section-number {
+      color: var(--lime);
+      font: 700 .8rem/1 "SFMono-Regular", Consolas, monospace;
+    }
+    h2 {
+      margin: 0;
+      font-size: clamp(1.8rem, 4vw, 3.1rem);
+      letter-spacing: -.04em;
+      line-height: 1;
+    }
+    h3 { margin: 0 0 .5rem; font-size: 1rem; }
+    p { margin: 0 0 1rem; }
+    .muted { color: var(--muted); }
+
+    .status-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 1px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: .8rem;
+      background: var(--line);
+    }
+    .stat { min-height: 9.5rem; padding: 1.2rem; background: var(--panel); }
+    .stat strong {
+      display: block;
+      margin: .5rem 0 .35rem;
+      font-size: clamp(1.4rem, 3vw, 2.5rem);
+      letter-spacing: -.04em;
+      line-height: 1;
+    }
+    .stat small { color: var(--muted); }
+    .stat .label {
+      color: var(--blue);
+      font: 700 .68rem/1.2 "SFMono-Regular", Consolas, monospace;
+      letter-spacing: .1em;
+      text-transform: uppercase;
+    }
+
+    .gate {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 1.5rem;
+      align-items: center;
+      margin-top: 1rem;
+      padding: 1.35rem;
+      border: 1px solid rgba(255, 189, 89, .45);
+      border-left: .35rem solid var(--amber);
+      border-radius: .65rem;
+      background: rgba(255, 189, 89, .07);
+    }
+    .gate p { margin: .25rem 0 0; color: #d4d0c8; }
+    .gate .badge { color: var(--amber); border-color: rgba(255, 189, 89, .45); }
+
+    .journey {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: .8rem;
+      padding: 0;
+      list-style: none;
+      counter-reset: stages;
+    }
+    .journey li {
+      position: relative;
+      min-height: 13.5rem;
+      padding: 1.2rem;
+      border: 1px solid var(--line);
+      border-radius: .75rem;
+      background: var(--panel);
+      counter-increment: stages;
+    }
+    .journey li::before {
+      content: "0" counter(stages);
+      display: block;
+      margin-bottom: 2rem;
+      color: var(--muted);
+      font: 700 .72rem/1 "SFMono-Regular", Consolas, monospace;
+    }
+    .journey li.done { border-top: .25rem solid var(--lime); }
+    .journey li.current { border-top: .25rem solid var(--amber); background: #201e18; }
+    .journey li.pending { opacity: .65; }
+    .journey p { color: var(--muted); font-size: .9rem; }
+    .journey .state {
+      position: absolute;
+      right: 1rem;
+      top: 1rem;
+      color: var(--muted);
+      font: 700 .66rem/1 "SFMono-Regular", Consolas, monospace;
+      text-transform: uppercase;
+    }
+    .journey .done .state { color: var(--lime); }
+    .journey .current .state { color: var(--amber); }
+
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    .note {
+      padding: 1.25rem;
+      border: 1px solid var(--line);
+      border-radius: .7rem;
+      background: var(--panel);
+    }
+    .note .tag {
+      display: inline-block;
+      margin-bottom: 1rem;
+      color: var(--blue);
+      font: 700 .68rem/1 "SFMono-Regular", Consolas, monospace;
+      letter-spacing: .1em;
+      text-transform: uppercase;
+    }
+    .note p:last-child { margin-bottom: 0; color: var(--muted); }
+
+    .commit-list { display: grid; gap: .6rem; }
+    .commit {
+      display: grid;
+      grid-template-columns: 6.5rem 1fr auto;
+      gap: 1rem;
+      align-items: baseline;
+      padding: .85rem 1rem;
+      border: 1px solid var(--line);
+      border-radius: .55rem;
+      background: var(--panel);
+    }
+    .commit code { color: var(--lime); }
+    .commit .kind { color: var(--muted); font: 700 .65rem/1 monospace; text-transform: uppercase; }
+    details {
+      margin-top: 1rem;
+      border: 1px solid var(--line);
+      border-radius: .65rem;
+      background: var(--panel);
+    }
+    summary { cursor: pointer; padding: 1rem 1.15rem; font-weight: 700; }
+    details ol { margin: 0; padding: 0 1.15rem 1rem 3.4rem; color: var(--muted); }
+    details li { padding: .25rem 0; }
+    details code { color: var(--ink); }
+
+    .next-card {
+      padding: clamp(1.4rem, 4vw, 2.8rem);
+      border: 1px solid rgba(199, 243, 107, .4);
+      border-radius: 1rem;
+      background: linear-gradient(135deg, rgba(199, 243, 107, .12), rgba(121, 199, 255, .05));
+    }
+    .next-card .step {
+      margin: .7rem 0 1.2rem;
+      font-size: clamp(1.5rem, 4vw, 2.8rem);
+      font-weight: 760;
+      letter-spacing: -.04em;
+      line-height: 1.05;
+    }
+    .guardrails { display: flex; flex-wrap: wrap; gap: .55rem; margin-top: 1.2rem; }
+    .guardrails .badge { color: #d5d3cb; }
+
+    footer {
+      margin-top: 3rem;
+      padding: 1.5rem 0 3rem;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: .82rem;
+    }
+
+    @media (max-width: 900px) {
+      .status-grid, .journey { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 620px) {
+      header { padding-top: 3rem; }
+      .status-grid, .journey, .two-col { grid-template-columns: 1fr; }
+      .section-head { grid-template-columns: 2.7rem minmax(0, 1fr); }
+      .gate { grid-template-columns: 1fr; }
+      .commit { grid-template-columns: 5rem 1fr; }
+      .commit .kind { grid-column: 2; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  </style>
+</head>
+<body>
+  <!-- SPDX-License-Identifier: Apache-2.0 -->
+  <a class="skip-link" href="#main-content">Skip to report</a>
+  <header>
+    <p class="eyebrow">GHC on the JVM · Foundation remediation</p>
+    <h1>Bind the compiler<br><span>to its source.</span></h1>
+    <p class="lede">
+      Goal 0020 is building a reproducible native GHC oracle from the pinned
+      Stable Haskell source. The binary must be cryptographically bound to its
+      exact inputs before JVM semantic work can continue.
+    </p>
+    <ul class="metadata" aria-label="Report metadata">
+      <li class="active">Status · active</li>
+      <li>Branch · master</li>
+      <li>Profile · stable-ghc-9.14</li>
+      <li>Updated · 2026-08-23 12:04 KST</li>
+      <li>Technical HEAD · 9c91e5c</li>
+    </ul>
+  </header>
+
+  <nav aria-label="Report sections">
+    <ul>
+      <li><a href="#overview">Overview</a></li>
+      <li><a href="#journey">Journey</a></li>
+      <li><a href="#learning">Learning</a></li>
+      <li><a href="#challenges">Challenges</a></li>
+      <li><a href="#commits">Commits</a></li>
+      <li><a href="#next">Next</a></li>
+    </ul>
+  </nav>
+
+  <main id="main-content">
+    <section id="overview">
+      <div class="section-head"><span class="section-number">01 / 06</span><h2>Current position</h2></div>
+      <div class="status-grid">
+        <article class="stat"><span class="label">Source pin</span><strong>2c2ebfa8…</strong><small>Stable Haskell <code>stable-ghc-9.14</code>; unchanged.</small></article>
+        <article class="stat"><span class="label">Goal history</span><strong>203 commits</strong><small>From Goal 0020 activation through the current technical commit.</small></article>
+        <article class="stat"><span class="label">Review window</span><strong>32 commits</strong><small>Since the cleared-context <code>review-196</code> gate.</small></article>
+        <article class="stat"><span class="label">Final artifact</span><strong>Not yet</strong><small>No accepted native compiler binary or provenance manifest exists.</small></article>
+      </div>
+      <div class="gate">
+        <div>
+          <h3>Current gate: semantic wire awaits authorization</h3>
+          <p>Revision 24 (<code>594d9b63…</code>) fixes the captured stage2-host <code>libffi-clib</code> response-file class. Its adversarial review permits one semantic wire. The 103000Z addendum closes both medium test gaps.</p>
+        </div>
+        <span class="badge">READY FOR ONE SUPERVISED BUILD</span>
+      </div>
+      <p class="muted" style="margin-top:1rem">
+        The H2010 falsifier remains unevaluated. A successful libffi response-file step must not be reported as a Cabal-syntax result.
+      </p>
+    </section>
+
+    <section id="journey">
+      <div class="section-head"><span class="section-number">02 / 06</span><h2>Where we are on the route</h2></div>
+      <ol class="journey">
+        <li class="done"><span class="state">done</span><h3>Freeze identity</h3><p>Pin the Stable Haskell origin, revision, source hash, bootstrap tools, and offline inputs.</p></li>
+        <li class="done"><span class="state">done</span><h3>Express the recipe</h3><p>Build through Nix, use the repository Makefile, disable network access, and retain exact evidence.</p></li>
+        <li class="done"><span class="state">done</span><h3>Find nondeterminism</h3><p>Diff interface files and prove that absolute <code>-optP</code> paths changed GHC interface fingerprints.</p></li>
+        <li class="done"><span class="state">done</span><h3>Stabilize early stages</h3><p>Fix configure queries and the base install <code>--abi-hash</code> path without broadening wrapper behavior.</p></li>
+        <li class="current"><span class="state">current</span><h3>Cross stage2 host packages</h3><p>Resolve the reviewed <code>libffi-clib</code> response-file gate, then evaluate the separate Cabal-syntax H2010 falsifier.</p></li>
+        <li class="pending"><span class="state">pending</span><h3>Finish native GHC</h3><p>Complete one supervised offline build from the pinned source and record all resource evidence.</p></li>
+        <li class="pending"><span class="state">pending</span><h3>Prove reproducibility</h3><p>Repeat or substitute the same derivation and match the output or binary hash.</p></li>
+        <li class="pending"><span class="state">pending</span><h3>Bind and review</h3><p>Commit the manifest, verify the binary bytes, pass provenance gates, and complete a fresh final review.</p></li>
+      </ol>
+    </section>
+
+    <section id="learning">
+      <div class="section-head"><span class="section-number">03 / 06</span><h2>What we learned</h2></div>
+      <div class="two-col">
+        <article class="note"><span class="tag">Source profile</span><h3>This is Stable Haskell GHC, not upstream GHC</h3><p>The required tree is the cabal-first <code>stable-ghc-9.14</code> branch at <code>2c2ebfa8…</code>. Hadrian and the upstream <code>ghc-9.14</code> branch are not the build oracle.</p></article>
+        <article class="note"><span class="tag">Root cause</span><h3><code>.hi</code> bytes exposed an absolute path</h3><p>Cabal placed an absolute Nix store path to <code>cabal_macros.h</code> in raw <code>-optP</code> arguments. GHC included that path in the interface flags fingerprint.</p></article>
+        <article class="note"><span class="tag">Concurrency</span><h3>Response files need invocation-local lifetime</h3><p>A shared rewritten response file created a cleanup race. Unique per-invocation files preserve binding and make cleanup safe.</p></article>
+        <article class="note"><span class="tag">Classification</span><h3>Similar failures can be different invocation classes</h3><p>Base install uses a query path. Cabal-syntax uses H2010 <code>--make</code> with source shadows. Libffi uses <code>-c</code>, a response file, no <code>-optP</code>, and zero source directories.</p></article>
+        <article class="note"><span class="tag">Evidence</span><h3>Stage2 build is not stage2-host behavior</h3><p>A package completing during stage2 construction does not prove that the OptP wrapper handled the later stage2-host package invocation.</p></article>
+        <article class="note"><span class="tag">Confinement</span><h3>The “security” review is narrow and concrete</h3><p>It checks path traversal, symlink escape, cross-root writes, response-file binding, and cleanup before any relaxation of <code>..</code> or shadow-root guards.</p></article>
+      </div>
+    </section>
+
+    <section id="challenges">
+      <div class="section-head"><span class="section-number">04 / 06</span><h2>Challenges and constraints</h2></div>
+      <div class="two-col">
+        <article class="note"><span class="tag">Long feedback loop</span><h3>One falsifier can cost about 20 minutes</h3><p>Each heavyweight Nix build is supervised, offline, single-job, and bounded. A failure before the intended package leaves the hypothesis unevaluated.</p></article>
+        <article class="note"><span class="tag">Evidence integrity</span><h3>Failures are assets, not clutter</h3><p>Incomplete store outputs, raw logs, wrapper traces, hashes, and untracked evidence must survive. We do not use <code>--rebuild</code> to erase the causal trail.</p></article>
+        <article class="note"><span class="tag">Narrow semantics</span><h3>A fix must not weaken another branch</h3><p>Query passthrough, H2010 source shadows, store-hash rejection, foreign <code>@</code> arguments, symlinks, and response-file cleanup each have separate guards.</p></article>
+        <article class="note"><span class="tag">Goal distance</span><h3>Compiler construction is not provenance completion</h3><p>Even after the build succeeds, Goal 0020 still needs a manifest, byte hash verification, a reproducibility result, the full provenance gates, and final independent review.</p></article>
+      </div>
+    </section>
+
+    <section id="commits">
+      <div class="section-head"><span class="section-number">05 / 06</span><h2>Commit trail</h2></div>
+      <p class="muted">Selected decision points since <code>review-196</code>. The collapsible list contains the complete 32-commit workstream.</p>
+      <div class="commit-list">
+        <div class="commit"><code>1bc406a</code><span>Wire the base install <code>--abi-hash</code> semantic fix and complete that stage.</span><span class="kind">fix</span></div>
+        <div class="commit"><code>4dd2cad</code><span>Record and revert the falsified first Cabal-syntax writable-shadow wire.</span><span class="kind">falsifier</span></div>
+        <div class="commit"><code>8bb2671</code><span>Capture the exact H2010 decision path for stage2-host Cabal-syntax.</span><span class="kind">evidence</span></div>
+        <div class="commit"><code>3a4e836</code><span>Record the combined H2010 wire abort at stage2-host <code>libffi-clib</code>.</span><span class="kind">falsifier</span></div>
+        <div class="commit"><code>d095d7d</code><span>Capture <code>source_dirs_n=0</code> and the failed approved-shadow gate for libffi.</span><span class="kind">evidence</span></div>
+        <div class="commit"><code>b4e5c50</code><span>Propose the bounded cwd-local response-file semantic for libffi.</span><span class="kind">proposal</span></div>
+        <div class="commit"><code>9c91e5c</code><span>Close the two medium review findings with negative and boundary tests.</span><span class="kind">review gate</span></div>
+      </div>
+      <details>
+        <summary>Show all 32 commits since review-196</summary>
+        <ol class="mono">
+          <li><code>9729c30</code> — Review-196 reassessment after attribution correction</li>
+          <li><code>289fc4e</code> — Base install-step OptPArgvCapture</li>
+          <li><code>fe08fc1</code> — Base install <code>--abi-hash</code> semantic proposal</li>
+          <li><code>122fa05</code> — Base install adversarial MAY review</li>
+          <li><code>1bc406a</code> — Base install semantic wire and first realization</li>
+          <li><code>79b83c9</code> — Cabal-syntax capture proposal and fail-first tests</li>
+          <li><code>dfa961f</code> — Cabal-syntax capture adversarial review</li>
+          <li><code>0885b38</code> — Cabal-syntax OptP argv capture</li>
+          <li><code>5ffb5cf</code> — Cabal-syntax forensic investigation and v2 proposal</li>
+          <li><code>e35d968</code> — Cabal-syntax v2 capture</li>
+          <li><code>dfda9eb</code> — First writable-shadow semantic proposal</li>
+          <li><code>4dd2cad</code> — Falsified Cabal-syntax wire and revert</li>
+          <li><code>2c289c5</code> — Falsified-wire investigation and capture review</li>
+          <li><code>a5fae00</code> — Combined OptP capture</li>
+          <li><code>d3c131f</code> — Path-trace diagnostic proposal</li>
+          <li><code>558612e</code> — Path-trace capture</li>
+          <li><code>037585c</code> — Haskell2010 Cabal library probe proposal</li>
+          <li><code>aaebd22</code> — Falsified Haskell2010 semantic wire</li>
+          <li><code>894cfa6</code> — H2010 probe-trace proposal</li>
+          <li><code>8bb2671</code> — H2010 probe-trace capture</li>
+          <li><code>753be13</code> — H2010 shadow-relative proposal and review</li>
+          <li><code>1cc74e4</code> — Falsified shadow-relative wire</li>
+          <li><code>4f64034</code> — H2010 shadow-response-file proposal</li>
+          <li><code>a07ae14</code> — H2010 response-file <code>@</code> acceptance review</li>
+          <li><code>3a4e836</code> — Combined wire abort before H2010 falsifier</li>
+          <li><code>ea4c0cb</code> — Libffi diagnostic proposal and review</li>
+          <li><code>436e280</code> — Libffi OptP diagnostic capture</li>
+          <li><code>f87cdf5</code> — Libffi shadow-relative trace proposal and review</li>
+          <li><code>d095d7d</code> — Libffi shadow-relative trace capture</li>
+          <li><code>b4e5c50</code> — Libffi cwd-local response-file semantic proposal</li>
+          <li><code>ac8b555</code> — Libffi semantic adversarial review</li>
+          <li><code>9c91e5c</code> — Review-gap closure and 103000Z addendum</li>
+        </ol>
+      </details>
+    </section>
+
+    <section id="next">
+      <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
+      <div class="next-card">
+        <span class="eyebrow">Reviewed falsifier</span>
+        <p class="step">Wire Revision 24 to the normal native-GHC recipe and run one supervised new derivation.</p>
+        <p>The stage2-host libffi log must pass the response-file gate for the exact <code>-c</code>, response-file, <code>no_out_optp</code> class. The build must then reach the stage2-host Cabal-syntax ordinal before its H2010 hypothesis can be evaluated.</p>
+        <div class="guardrails" aria-label="Next-step guardrails">
+          <span class="badge">offline</span><span class="badge">new derivation</span><span class="badge">one heavy job</span><span class="badge">no capture flags</span><span class="badge">no --rebuild</span><span class="badge">no E6/E7</span><span class="badge">no push</span>
+        </div>
+      </div>
+      <p class="muted" style="margin-top:1rem">
+        Authoritative sources: <a href="../../goals/0020-native-ghc-reproducible-oracle-provenance.md">active Goal 0020</a>,
+        <a href="../adr/0007-stable-haskell-ghc-9.14-origin.md">ADR 0007</a>, and the
+        <a href="../architecture/GHC-JVM-Architecture-and-Implementation-Plan.md">architecture baseline</a>.
+      </p>
+    </section>
+  </main>
+
+  <footer>
+    <p>This page is a high-level, lossy view. Git history, goal records, hashes, build logs, and committed review evidence remain the sources of truth. Update this page after each material Goal 0020 milestone.</p>
+  </footer>
+</body>
+</html>
