@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2012,
+  "file_count": 2024,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 13174,
-      "sha256": "7057f06de96ea1e2be63e357b45dfcdb7f9bc1f35a19a3f04f6c0c874a421f95"
+      "bytes": 13135,
+      "sha256": "85a5ae50b286f62f170f65414072afc266cfee461133f766e83dabc9c8d0d3c8"
     },
     {
       "path": "goals/INDEX.md",
@@ -9370,6 +9370,61 @@
       "sha256": "7152032d8f2dee9b6d57b6083a118189d7bcf63b132a31c961b3cdbfbcd8f256"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/README.md",
+      "bytes": 738,
+      "sha256": "f9adadcfc6df0d12bf50d6e3cc51c0cc8d75e996d33bd17ca1f067fac18f31dd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/SHA256SUMS",
+      "bytes": 618,
+      "sha256": "16dc643ec3284f12412797ff8a1dde791036d7041a15fa856654e30d0370655d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/control-flow.md",
+      "bytes": 1747,
+      "sha256": "95e83fa2cfe7bd904ed92f8534bdbcb2c31261dcd90c3a0f8c28ea87804e363a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/hypothesis.json",
+      "bytes": 971,
+      "sha256": "0a1d3c37a8b89129e4ccac5c1c509187db22f18dc11c05270773614839f35827"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/measurements.json",
+      "bytes": 534,
+      "sha256": "5df0b381fd5cb2984cd2cb12b50da98dc5f9d5c47c25b21ab1713850466d2a21"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/proposal.md",
+      "bytes": 2441,
+      "sha256": "3f5f7a26c25cc890d8df9ed8f7780526ed2b4a051da310a8499504e6682250d7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/proposed_native_ghc_libffi_trace.fragment",
+      "bytes": 315,
+      "sha256": "91c727cf54c75a6592a3f9426306e580bba13cac4d51afd6e98befd7a25f22a4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/proposed_optp_out_stable.py",
+      "bytes": 93732,
+      "sha256": "ef999da9f0f43357a543c422ebb0ccb8416e6556a6bd31931e59295ccaa40d8c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T990000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-review/README.md",
+      "bytes": 349,
+      "sha256": "f56837e72f7d4c0c3127d4002744ca512304c880715e17dac57de2a14c271898"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T990000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-review/SHA256SUMS",
+      "bytes": 158,
+      "sha256": "0f93875e739864e0d9b7e0750ad1e675e622f040ee598f0b28818de8a26b99cb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T990000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-review/report.json",
+      "bytes": 7740,
+      "sha256": "5659ae573be93236d92de417b7acf86cb8e9d7f11f54e70102c17e654b2aae86"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -9993,6 +10048,11 @@
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_libffi_clib_optp_capture_wire.py",
       "bytes": 5429,
       "sha256": "88198601f436fddb79dab7e2548fc2e120585797014836bbfa5518e2576e3f3d"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_cabal_syntax_libffi_no_out_optp_shadow_rel_trace_proposal.py",
+      "bytes": 10477,
+      "sha256": "dab91795d889db483d61991873beb0469f9b58a83b94c714b4f1b879eef0fff8"
     },
     {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_make_investigation.py",

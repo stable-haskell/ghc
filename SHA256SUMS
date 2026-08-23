@@ -84,7 +84,7 @@ d088243c3b82927c8b09de95e65142de522b9bf964aed4e3fcc9a70049156630  goals/0013-pri
 63b2b7b20a596ba1370eacb77be83daea45bc06e20b406519565292bc4e7845e  goals/0017-conformance-qualification-and-tooling.md
 b6e067d5d09c69d19dd9f13e6ebfc8e141e00f727ffc467174a922adc8e0a696  goals/0018-performance-and-jit-optimization.md
 d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec  goals/0019-release-upstreaming-and-version-adapters.md
-7057f06de96ea1e2be63e357b45dfcdb7f9bc1f35a19a3f04f6c0c874a421f95  goals/0020-native-ghc-reproducible-oracle-provenance.md
+85a5ae50b286f62f170f65414072afc266cfee461133f766e83dabc9c8d0d3c8  goals/0020-native-ghc-reproducible-oracle-provenance.md
 78a084d35a7e5490640caf20abf680efcef69b27894d927209eaa49d7a4c5b9e  goals/INDEX.md
 579a2d776b9b87f80a8fda94def83208d9fbd73728dc35b60859d8d0903a0854  goals/TEMPLATE.md
 c467a40b5a83c82ff5eb24315b3e770c49a7a07ae0d225e5fdd7559ee1deacf9  inputs/01-source-cross-review.md
@@ -1871,6 +1871,17 @@ a98c1cc51f43a12408e0ee542d5c0abdaceebaaed7a2d4bd9e1326e8a713dfdc  oracle/0001/ev
 4c9470f2e9aeabc85b8a95f184af7c77fa8ba9fac463488fac829bc6db06e25d  oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/wired_native_ghc.nix
 0b4fe54e70276c9fcc9625af629a871e5ca99e40891e5912aa1eeb800df1a1c1  oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/wired_optp_out_stable.py
 7152032d8f2dee9b6d57b6083a118189d7bcf63b132a31c961b3cdbfbcd8f256  oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/wrapper.log
+f9adadcfc6df0d12bf50d6e3cc51c0cc8d75e996d33bd17ca1f067fac18f31dd  oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/README.md
+16dc643ec3284f12412797ff8a1dde791036d7041a15fa856654e30d0370655d  oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/SHA256SUMS
+95e83fa2cfe7bd904ed92f8534bdbcb2c31261dcd90c3a0f8c28ea87804e363a  oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/control-flow.md
+0a1d3c37a8b89129e4ccac5c1c509187db22f18dc11c05270773614839f35827  oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/hypothesis.json
+5df0b381fd5cb2984cd2cb12b50da98dc5f9d5c47c25b21ab1713850466d2a21  oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/measurements.json
+3f5f7a26c25cc890d8df9ed8f7780526ed2b4a051da310a8499504e6682250d7  oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/proposal.md
+91c727cf54c75a6592a3f9426306e580bba13cac4d51afd6e98befd7a25f22a4  oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/proposed_native_ghc_libffi_trace.fragment
+ef999da9f0f43357a543c422ebb0ccb8416e6556a6bd31931e59295ccaa40d8c  oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/proposed_optp_out_stable.py
+f56837e72f7d4c0c3127d4002744ca512304c880715e17dac57de2a14c271898  oracle/0001/evidence/2026-08-23T990000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-review/README.md
+0f93875e739864e0d9b7e0750ad1e675e622f040ee598f0b28818de8a26b99cb  oracle/0001/evidence/2026-08-23T990000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-review/SHA256SUMS
+5659ae573be93236d92de417b7acf86cb8e9d7f11f54e70102c17e654b2aae86  oracle/0001/evidence/2026-08-23T990000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-review/report.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
@@ -1996,6 +2007,7 @@ d389ffb3c0c4e6ac4f0901f0768198e6bf564b643d036e6681752952eaa08a35  tests/provenan
 6383988b6e260df69aabdb667838813cea6059bb5d6f01e898d6cbea3c42d871  tests/provenance/test_optp_stage2_cabal_syntax_haskell2010_shadow_rsp_semantic.py
 8c4556e4d1e191c7768643912f20a8fc84d11b83d28dd4f46ac662f7fa2937df  tests/provenance/test_optp_stage2_cabal_syntax_libffi_clib_optp_capture_proposal.py
 88198601f436fddb79dab7e2548fc2e120585797014836bbfa5518e2576e3f3d  tests/provenance/test_optp_stage2_cabal_syntax_libffi_clib_optp_capture_wire.py
+dab91795d889db483d61991873beb0469f9b58a83b94c714b4f1b879eef0fff8  tests/provenance/test_optp_stage2_cabal_syntax_libffi_no_out_optp_shadow_rel_trace_proposal.py
 46ff3e93552a9697c3aa8c9fc62a695ab3b6afc79b489a312cdb961fcdf9804b  tests/provenance/test_optp_stage2_cabal_syntax_make_investigation.py
 361f42f79f53ac0fc3c6cd26861cbbed5b30632cdec4c1cbc8a9582d82d25f2c  tests/provenance/test_optp_stage2_cabal_syntax_make_semantic.py
 708c326141022afa8929b800f165100d58ce717d1c52bf4ed24207ad9cf57587  tests/provenance/test_optp_stage2_cabal_syntax_make_wire.py

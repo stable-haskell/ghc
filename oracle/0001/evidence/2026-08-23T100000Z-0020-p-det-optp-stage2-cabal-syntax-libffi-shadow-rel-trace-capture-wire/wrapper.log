@@ -1,0 +1,9 @@
+2026-08-23T02:03:23Z started pid=77884 pgid=77884 wall=14400s no_output=1200s network=offline argv=nix build .#native-ghc-capture-libffi -L --max-jobs 1 --cores 4 --offline --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-pdet-optp-libffi-shadow-rel-capture
+2026-08-23T02:04:23Z heartbeat wall=60s silent=0s log_bytes=39921 rss=251035648 nproc=1 peak_rss=251035648
+2026-08-23T02:05:23Z heartbeat wall=120s silent=0s log_bytes=54689 rss=207945728 nproc=1 peak_rss=251035648
+2026-08-23T02:06:50Z heartbeat wall=207s silent=0s log_bytes=59353 rss=147898368 nproc=1 peak_rss=251035648
+2026-08-23T02:07:58Z heartbeat wall=275s silent=0s log_bytes=81462 rss=147898368 nproc=1 peak_rss=251035648
+2026-08-23T02:10:01Z heartbeat wall=398s silent=0s log_bytes=83137 rss=23740416 nproc=1 peak_rss=251035648
+2026-08-23T02:18:50Z heartbeat wall=927s silent=0s log_bytes=84418 rss=23527424 nproc=1 peak_rss=251035648
+2026-08-23T02:19:51Z heartbeat wall=987s silent=0s log_bytes=104954 rss=24084480 nproc=1 peak_rss=251035648
+2026-08-23T02:20:03Z done exit=1 stop=None wall=1000.3s peak_rss=251035648
