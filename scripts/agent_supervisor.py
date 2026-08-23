@@ -9,7 +9,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Callable, Mapping, Sequence
 
 
 class SupervisorStop(RuntimeError):
@@ -27,6 +27,7 @@ class SupervisorResult:
     stop_reason: str | None
     stdout_path: Path
     stderr_path: Path
+    child_pid: int | None = None
 
 
 def _descendant_count(pid: int) -> int:
@@ -53,6 +54,34 @@ def _kill_group(pid: int) -> None:
     _kill_one(pid, signal.SIGKILL)
 
 
+def terminate_process_group(pid: int) -> None:
+    """Terminate a child session/process group (for caps and signal handlers)."""
+    _kill_group(pid)
+
+
+def process_group_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        out = subprocess.check_output(
+            ["ps", "-p", str(pid), "-o", "pid="],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return False
+    return bool(out.strip())
+
+
+def wait_process_group_gone(pid: int, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not process_group_alive(pid):
+            return True
+        time.sleep(0.1)
+    return not process_group_alive(pid)
+
+
 def run_supervised(
     argv: Sequence[str],
     cwd: Path,
@@ -64,6 +93,7 @@ def run_supervised(
     max_processes: int,
     max_log_bytes: int,
     poll_seconds: float = 0.2,
+    on_child_started: Callable[[int], None] | None = None,
 ) -> SupervisorResult:
     stdout_path.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -79,6 +109,8 @@ def run_supervised(
             stderr=err_f,
             start_new_session=True,
         )
+        if on_child_started is not None:
+            on_child_started(proc.pid)
         stop_reason = None
         try:
             while True:
@@ -95,19 +127,19 @@ def run_supervised(
                     pass
                 if size > max_log_bytes:
                     stop_reason = "log-cap"
-                    _kill_group(proc.pid)
+                    terminate_process_group(proc.pid)
                     break
                 if max_seen > max_processes:
                     stop_reason = "process-cap"
-                    _kill_group(proc.pid)
+                    terminate_process_group(proc.pid)
                     break
                 if wall > wall_seconds:
                     stop_reason = "timeout"
-                    _kill_group(proc.pid)
+                    terminate_process_group(proc.pid)
                     break
                 if (now - last_output) > no_output_seconds:
                     stop_reason = "no-output"
-                    _kill_group(proc.pid)
+                    terminate_process_group(proc.pid)
                     break
                 if rc is not None:
                     break
@@ -116,10 +148,11 @@ def run_supervised(
                 try:
                     proc.wait(timeout=2)
                 except subprocess.TimeoutExpired:
-                    _kill_group(proc.pid)
+                    terminate_process_group(proc.pid)
         finally:
             if proc.poll() is None:
-                _kill_group(proc.pid)
+                terminate_process_group(proc.pid)
+            wait_process_group_gone(proc.pid)
     wall = time.monotonic() - started
     log_bytes = stdout_path.stat().st_size + stderr_path.stat().st_size
     return SupervisorResult(
@@ -130,4 +163,5 @@ def run_supervised(
         stop_reason=stop_reason,
         stdout_path=stdout_path,
         stderr_path=stderr_path,
+        child_pid=proc.pid,
     )
