@@ -27,8 +27,15 @@ class EvidenceSuperviseNoOutputTests(unittest.TestCase):
         )
 
     def test_107000Z_supervise_script_has_documented_readline_defect(self) -> None:
-        text = (EV / "supervise_nix_build.py").read_text(encoding="utf-8")
+        text = (
+            EV / "supervise_nix_build.attempt1-broken.py"
+        ).read_text(encoding="utf-8")
         self.assertIn("proc.stdout.readline()", text)
+
+    def test_fixed_h2010_supervise_delegates_to_agent_supervisor(self) -> None:
+        text = (EV / "supervise_nix_build.py").read_text(encoding="utf-8")
+        self.assertIn("run_supervised", text)
+        self.assertNotIn("readline()", text)
 
     def test_agent_supervisor_polls_without_blocking_readline(self) -> None:
         text = AGENT_SUPERVISOR.read_text(encoding="utf-8")

@@ -2,15 +2,23 @@
 # SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
+import os
+import signal
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from agent_supervisor import run_supervised  # noqa: E402
+from agent_supervisor import (  # noqa: E402
+    run_supervised,
+    terminate_process_group,
+    wait_process_group_gone,
+)
 
 
 class SupervisorTests(unittest.TestCase):
@@ -83,6 +91,64 @@ class SupervisorTests(unittest.TestCase):
             )
             self.assertEqual(result.stop_reason, "log-cap")
             self.assertGreater(result.log_bytes, 4096)
+
+    def test_wait_process_group_gone_after_kill(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            proc = subprocess.Popen(
+                ["/bin/sleep", "120"],
+                cwd=str(tmp_path),
+                start_new_session=True,
+            )
+            terminate_process_group(proc.pid)
+            proc.wait(timeout=5)
+            self.assertTrue(wait_process_group_gone(proc.pid, timeout=5))
+
+    def test_sigterm_handler_pattern_reaps_child(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            runner = tmp_path / "runner.py"
+            runner.write_text(
+                f"""\
+import signal
+import sys
+from pathlib import Path
+sys.path.insert(0, {str(ROOT / "scripts")!r})
+from agent_supervisor import run_supervised, terminate_process_group, wait_process_group_gone
+child = None
+
+def on_sig(signum, _frame):
+    global child
+    if child is not None:
+        terminate_process_group(child)
+        wait_process_group_gone(child)
+    raise SystemExit(128 + signum)
+
+signal.signal(signal.SIGTERM, on_sig)
+run_supervised(
+    ["/bin/sleep", "120"],
+    Path({str(tmp_path)!r}),
+    {{"PATH": "/bin:/usr/bin"}},
+    Path("out.log"),
+    Path("err.log"),
+    30,
+    60,
+    8,
+    1024,
+    poll_seconds=0.1,
+    on_child_started=lambda p: globals().__setitem__("child", p),
+)
+""",
+                encoding="utf-8",
+            )
+            proc = subprocess.Popen(
+                [sys.executable, str(runner)],
+                cwd=str(tmp_path),
+                start_new_session=True,
+            )
+            time.sleep(0.5)
+            os.kill(proc.pid, signal.SIGTERM)
+            self.assertEqual(proc.wait(timeout=10), 143)
 
     def test_process_cap(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
