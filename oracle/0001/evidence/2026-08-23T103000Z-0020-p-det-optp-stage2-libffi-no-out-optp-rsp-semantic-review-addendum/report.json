@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-review-addendum",
+  "goal_id": "0020",
+  "role": "adversarial-correctness-reviewer",
+  "parent_review": "2026-08-23T102000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-review",
+  "base_commit": "ac8b55547b5b3eefb116eb7a4ee32d2ffbb91887",
+  "final_commit": "ac8b55547b5b3eefb116eb7a4ee32d2ffbb91887",
+  "status": "completed",
+  "verdict": {
+    "may_wire": true,
+    "semantic_wire_may_proceed": true,
+    "capture_wire_may_proceed": false,
+    "addendum_scope": "closes F102-M1 and F102-M2 via offline tests; re-runs H2010 kv818 positive on 594d9b63; no semantic change"
+  },
+  "summary": "ADDENDUM: F102-M1 and F102-M2 resolved by dedicated tests in test_optp_stage2_libffi_no_out_optp_rsp_semantic.py. F102-L1 resolved by kv818 sibling-topology and writable-cwd H2010 regressions on proposed helper 594d9b63. F102-L2/L3 retained (docstring stale; shadow-dir symlink falsifier unevaluated). semantic_wire_may_proceed unchanged true; no helper semantic change in this slice.",
+  "finding_addendum": [
+    {
+      "id": "F102-M1",
+      "resolution": "resolved",
+      "text": "Added test_foreign_at_token_rejected, test_stale_rsp_not_in_created_rejected_libffi_class, and test_store_hash_rel_raises_from_optp."
+    },
+    {
+      "id": "F102-M2",
+      "resolution": "resolved",
+      "text": "Added cwd_local_rsp_relative_fail_gate unit tests for dest_not_unique_rsp, dest_not_under_cwd_local_shadow, rel_has_store_hash, rel_invalid, and relpath_bind_mismatch."
+    },
+    {
+      "id": "F102-L1",
+      "resolution": "resolved",
+      "text": "Added test_kv818_sibling_topology_main_gate_passes and test_kv818_writable_cwd_no_dotdot against 594d9b63 proposed helper."
+    },
+    {
+      "id": "F102-L2",
+      "resolution": "retained",
+      "text": "approved_shadow_relative_at_token docstring still describes approved_shadow only; behavior dispatches via rsp_relative_optp. Non-blocking."
+    },
+    {
+      "id": "F102-L3",
+      "resolution": "retained",
+      "text": "No offline test for cwd/.p-det-optp-out-stable symlink escaping roots; hypothetical only."
+    }
+  ],
+  "tests_added": 12,
+  "helper_sha256": "594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d",
+  "semantic_change_in_slice": false
+}

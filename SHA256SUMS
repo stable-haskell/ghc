@@ -84,7 +84,7 @@ d088243c3b82927c8b09de95e65142de522b9bf964aed4e3fcc9a70049156630  goals/0013-pri
 63b2b7b20a596ba1370eacb77be83daea45bc06e20b406519565292bc4e7845e  goals/0017-conformance-qualification-and-tooling.md
 b6e067d5d09c69d19dd9f13e6ebfc8e141e00f727ffc467174a922adc8e0a696  goals/0018-performance-and-jit-optimization.md
 d107af2946ee309bc00bd8aca0e687fdad2b6e175792aa6e32214ceb53db3dec  goals/0019-release-upstreaming-and-version-adapters.md
-443468a4b99364be57cf28284b71622e99b3c3f48d99ba4dd89264bc41c60de2  goals/0020-native-ghc-reproducible-oracle-provenance.md
+d941e9202f549345f917c8df473318e788dcb2b05a5bcb84d4dcd8d1d654492b  goals/0020-native-ghc-reproducible-oracle-provenance.md
 78a084d35a7e5490640caf20abf680efcef69b27894d927209eaa49d7a4c5b9e  goals/INDEX.md
 579a2d776b9b87f80a8fda94def83208d9fbd73728dc35b60859d8d0903a0854  goals/TEMPLATE.md
 c467a40b5a83c82ff5eb24315b3e770c49a7a07ae0d225e5fdd7559ee1deacf9  inputs/01-source-cross-review.md
@@ -1704,6 +1704,16 @@ a98c1cc51f43a12408e0ee542d5c0abdaceebaaed7a2d4bd9e1326e8a713dfdc  oracle/0001/ev
 1c93fb14f986ece0c04509126725d76459b498a7efc33ef83ecefa9d554584c2  oracle/0001/evidence/2026-08-23T100000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-shadow-rel-trace-capture-wire/wired_native_ghc.nix
 ef999da9f0f43357a543c422ebb0ccb8416e6556a6bd31931e59295ccaa40d8c  oracle/0001/evidence/2026-08-23T100000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-shadow-rel-trace-capture-wire/wired_optp_out_stable.py
 63a13943fa2735e0bbd871dba7bb887d67ca81f97ad911f1b054302635efce24  oracle/0001/evidence/2026-08-23T100000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-shadow-rel-trace-capture-wire/wrapper.log
+ace0ed26e7e31971b73a03f4e2b9df9986d4e2664219034709db183248a2900d  oracle/0001/evidence/2026-08-23T101000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic/README.md
+5026208e439ade6b8b25293ed543069a5e0f35f4300eedd8117b6b223fafe3e7  oracle/0001/evidence/2026-08-23T101000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic/SHA256SUMS
+f2b2bd9a17242d4ee41da8c7fdfca191a8381a512e3171fd141d3b68a9869aa8  oracle/0001/evidence/2026-08-23T101000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic/hypothesis.json
+d8f5fb7ff3d81b51b94e46273b7d305b469b87e84c3829ff5052dcc3883b91d3  oracle/0001/evidence/2026-08-23T101000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic/measurements.json
+2c2151d94215f99dedbcaa5c209c15883700a89e7fd118cdbae478df6fbcce27  oracle/0001/evidence/2026-08-23T101000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic/proposal.md
+594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d  oracle/0001/evidence/2026-08-23T101000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic/proposed_optp_out_stable.py
+d9bd6e3c6c02118a3f30468dc25221f33d1390e12f0e25b65e7176cbbe98ffd2  oracle/0001/evidence/2026-08-23T101000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic/root-cause.md
+8a1c412ee9f4ff6e1c76154454831e543b93a183c843251dc5d0fb9c612d4c5e  oracle/0001/evidence/2026-08-23T102000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-review/README.md
+4ac18ef7e6176c51da4d39f5f7092ab2dbe0fde1f4f0bdfc5be3a914d39589c2  oracle/0001/evidence/2026-08-23T102000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-review/SHA256SUMS
+b8104def3cff1fd906866d05c6804912e0e584dc1da8166b0ce62553b454ef0a  oracle/0001/evidence/2026-08-23T102000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-review/report.json
 9e5ee60b59655e49c3ef6653d9a17af861ef69270d7251b8b21947e02f086cee  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/AUTHORIZED
 57c69d9b70ccafccd5f0ffa68b3bca59b3fcabfed5fad695900386d90bc49328  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/README.md
 7fcfb2e3642f26db870bab87252e4e60c4d57ce9813cc6adc30cb293cf3247ab  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/SHA256SUMS
@@ -2034,6 +2044,7 @@ be472de6f20c2e3d2dda9b3326e58e3b470bf91bd571b0019b5d7fee5a7bc7fb  tests/provenan
 9f3929dc2d5640d4ee277f28d76e553640fe6c21fe7d0ed1066db28114ac47de  tests/provenance/test_optp_stage2_capture_enablement.py
 7243105d673382ffb425208b20ed3d23a7215d1986baa80527e1091031fd55df  tests/provenance/test_optp_stage2_configure.py
 a300e5f30469cbb8e236ce8bdabf05e2bbed3728264916dfe3bbc32070e96dfb  tests/provenance/test_optp_stage2_diag.py
+704f70dc94195beb3a432886a989b43ea3d6e268643585e321f87280e84fa86e  tests/provenance/test_optp_stage2_libffi_no_out_optp_rsp_semantic.py
 a80fbe78b71f67778e8622ba29a5333164875c80df43de7d88160d647dc205e7  tests/provenance/test_optp_stage2_make_semantic.py
 b550f6b3542b6d95434ef1b765cc25c4fbfc8954629364fe773cd6c2c345565f  tests/provenance/test_patch_cabal_projects.py
 72ed058234b77df5cbd4ae99fbc19327bb31edcfc7384e3d25ba43ab084e24fb  tests/provenance/test_rebuild_nondeterminism.py
