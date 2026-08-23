@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "comparison_parent": "104000Z",
+  "wired_helper_sha256": "594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d",
+  "prev_helper_sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14",
+  "host_log_sha256": "9bf3ccec8f8d8cc1590d7f4afa5c3d97778d83815297340115af4064f05e54eb",
+  "incomplete_out": "pxnbg7z82qmwviy70avjsql65yfyh8jn-ghc-jvm-native-oracle-9.14",
+  "shadow_header_present": true,
+  "ghc_rsp_present_in_incomplete_out": false,
+  "slices_compared": ["790000Z", "830000Z", "860000Z", "890000Z", "900000Z", "920000Z", "940000Z", "104000Z"],
+  "860000Z_captured_gate": "shadow relative path escapes cwd",
+  "860000Z_captured_branch": "h2010_library_make",
+  "860000Z_shadow_topo_h": "8be8800b85359909",
+  "790000Z_captured_gate": "dest_root_not_writable",
+  "offline_pxnb_replay_on_594d9b63": "ghc_argv_after_transform_pass",
+  "semantic_change_in_slice": false,
+  "diagnostic_capture_proposed": true
+}

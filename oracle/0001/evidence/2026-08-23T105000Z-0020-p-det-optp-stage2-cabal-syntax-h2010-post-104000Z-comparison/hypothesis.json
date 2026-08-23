@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "hypothesis_id": "h2010-post-104000z-diagnostic-capture",
+  "statement": "One H2010 probe + shadow-rel capture ord=1 on wired 594d9b63 names the exact rsp/@ or approved_shadow gate that produces scrubbed OptPOutStableError while shadow header materializes without persisted ghc.*.rsp.",
+  "falsifier": "capture ord=1 emits OptPShadowRelTrace gate != ok OR OptPCaptureExc with message; gate reproduced offline on pxnb topology",
+  "not_falsifier": "byte-identical 9bf3ccec host log without capture lines",
+  "parent_facts": "104000Z",
+  "distinct_from_libffi": true
+}
