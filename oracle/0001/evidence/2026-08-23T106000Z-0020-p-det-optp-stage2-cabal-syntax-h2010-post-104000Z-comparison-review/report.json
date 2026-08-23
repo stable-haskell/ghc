@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-cabal-syntax-h2010-post-104000Z-comparison-review",
+  "goal_id": "0020",
+  "role": "adversarial-correctness-reviewer",
+  "parent_proposal": "2026-08-23T105000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-post-104000Z-comparison",
+  "base_commit": "e2fae15f0f80e965ab23494ae0999df1a763cae0",
+  "final_commit": "e2fae15f0f80e965ab23494ae0999df1a763cae0",
+  "status": "completed",
+  "verdict": {
+    "diagnostic_capture_may_proceed": true,
+    "semantic_wire_may_proceed": false,
+    "semantic_change_in_slice": false,
+    "may_wire_scope": "diagnostic capture only on wired helper 594d9b63 via capture drv; H2010_PROBE_TRACE + SHADOW_REL_TRACE + V2; resume pxnbg7z82 incomplete out; one supervised NEW-drv; falsifier: ord=1 names gate",
+    "must_not": [
+      "semantic helper change before gate named",
+      "wire capture on routine .#native-ghc semantic path",
+      "treat diagnostic capture as H2010 falsifier success",
+      "treat libffi rsp pass as Cabal-syntax resolution",
+      "weaken approved_shadow or cwd_local gates speculatively",
+      "--rebuild incomplete outs",
+      "E6/E7/Goal completion/push"
+    ]
+  },
+  "summary": "VERDICT: MAY diagnostic capture only. 105000Z comparison correctly distinguishes 790000Z dest_root_not_writable, 860000Z pre-870000Z -optP shadow escape, and 104000Z post-materialize unknown gate under identical 9bf3ccec log hash. Offline pxnb forensic replay passes on wired 594d9b63; production artifact shows shadow header without ghc.*.rsp. No semantic wire until capture names gate and offline reproducer binds to it.",
+  "findings": [
+    {
+      "id": "F106-L1",
+      "severity": "low",
+      "resolution": "retained",
+      "text": "Offline pxnb replay passes while production fails with same scrubbed log; capture ord=1 required before semantic proposal."
+    },
+    {
+      "id": "F106-L2",
+      "severity": "low",
+      "resolution": "retained",
+      "text": "Identical 9bf3ccec hash must not be read as same gate across 790000Z/860000Z/104000Z slices."
+    }
+  ],
+  "tests_added": 9,
+  "wired_helper_sha256": "594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d"
+}

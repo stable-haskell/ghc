@@ -1738,6 +1738,9 @@ c6f432a3f1659c52839bb9e2333e894e0f0665d9938dffc9b07c8dd53b47aa64  oracle/0001/ev
 f57d64d188786dac07ff3bb21a1f0cd1c1e48eaa4eac2b07782c2d448acd8252  oracle/0001/evidence/2026-08-23T105000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-post-104000Z-comparison/measurements.json
 16d06bdc469218e18f902e713169004a9afce3a124e2bff82de8400f4fcde767  oracle/0001/evidence/2026-08-23T105000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-post-104000Z-comparison/proposal.md
 880c5dfd1f56884aae579d8d7834b075c9e7ff7558d16aa448346b549773b980  oracle/0001/evidence/2026-08-23T105000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-post-104000Z-comparison/root-cause-comparison.md
+078d8846191394f02e5a5f58d1c02ad180098391083f1d131e4534dff83ef6b8  oracle/0001/evidence/2026-08-23T106000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-post-104000Z-comparison-review/README.md
+8315b5dfd94538a2c63a55b6421c113075e163dff4a1d9e39e4669fdd1c68983  oracle/0001/evidence/2026-08-23T106000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-post-104000Z-comparison-review/SHA256SUMS
+48f06bd6e88c35d283b4aaa6bb96e1ae20d58120ebb8d3dac0cfac1d2209f358  oracle/0001/evidence/2026-08-23T106000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-post-104000Z-comparison-review/report.json
 9e5ee60b59655e49c3ef6653d9a17af861ef69270d7251b8b21947e02f086cee  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/AUTHORIZED
 57c69d9b70ccafccd5f0ffa68b3bca59b3fcabfed5fad695900386d90bc49328  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/README.md
 7fcfb2e3642f26db870bab87252e4e60c4d57ce9813cc6adc30cb293cf3247ab  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/SHA256SUMS

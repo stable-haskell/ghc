@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2080,
+  "file_count": 2083,
   "files": [
     {
       "path": ".envrc",
@@ -8703,6 +8703,21 @@
       "path": "oracle/0001/evidence/2026-08-23T105000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-post-104000Z-comparison/root-cause-comparison.md",
       "bytes": 5331,
       "sha256": "880c5dfd1f56884aae579d8d7834b075c9e7ff7558d16aa448346b549773b980"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T106000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-post-104000Z-comparison-review/README.md",
+      "bytes": 187,
+      "sha256": "078d8846191394f02e5a5f58d1c02ad180098391083f1d131e4534dff83ef6b8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T106000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-post-104000Z-comparison-review/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "8315b5dfd94538a2c63a55b6421c113075e163dff4a1d9e39e4669fdd1c68983"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T106000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-post-104000Z-comparison-review/report.json",
+      "bytes": 2194,
+      "sha256": "48f06bd6e88c35d283b4aaa6bb96e1ae20d58120ebb8d3dac0cfac1d2209f358"
     },
     {
       "path": "oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/AUTHORIZED",
