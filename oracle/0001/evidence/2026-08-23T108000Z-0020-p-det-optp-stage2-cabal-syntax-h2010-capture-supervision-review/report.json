@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-cabal-syntax-h2010-capture-supervision-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "subject_evidence": "oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire",
+  "base_commit": "e7c20a7fba12d4df0ab6721f03a8a9334bf5f9b7",
+  "final_commit": "e7c20a7fba12d4df0ab6721f03a8a9334bf5f9b7",
+  "status": "completed",
+  "verdict": "BLOCKED: 107000Z capture aborted by supervision defect (blocking readline bypassed 1200s no-output cap; 2634s silence; operator SIGTERM to supervisor 31207 exit 143; nix child 31218 orphaned to PID 1; operator exact-pid cleanup). H2010 ord=1 falsifier unevaluated (stage1 unix only). Evidence integrity sound. Capture retry MUST NOT until supervisor fixed and fail-first test passes; semantic wire remains blocked until gate named by successful capture.",
+  "may_retry_capture": false,
+  "may_wire_semantic": false,
+  "findings": [
+    {
+      "id": "F108-H1",
+      "severity": "high",
+      "kind": "fact",
+      "text": "107000Z supervise_nix_build.py uses blocking proc.stdout.readline(); heartbeat and no-output checks only run when readline returns. Last heartbeat 2026-08-23T11:34:55Z; 2634s subsequent silence exceeded configured 1200s cap without internal stop_reason."
+    },
+    {
+      "id": "F108-H2",
+      "severity": "high",
+      "kind": "fact",
+      "text": "Attempt 1: operator SIGTERM to supervisor python pid 31207 (~12:18:49Z, exit 143). Nix child pid 31218 orphaned (reparented to PID 1); operator terminated 31218 and exact descendants. killpg in evidence script did not prevent orphan; footer done exit= never written."
+    },
+    {
+      "id": "F108-M1",
+      "severity": "medium",
+      "kind": "fact",
+      "text": "Unauthorized attempt 2 (distinct from attempt 1): supervisor python 47855, nix child 47861, start 2026-08-23T12:19:37Z, operator SIGTERM ~12:19:46Z (~9s, exit 143). Not a capture realization; wrapper truncated at start line."
+    },
+    {
+      "id": "F108-L1",
+      "severity": "low",
+      "kind": "fact",
+      "text": "Build never reached stage2-host Cabal-syntax; nix-build.log ends at stage1 unix-2.8.8.0 (lib). h2010_stage2_host_cabal_syntax_reached=false; h2010_falsifier_evaluated=false."
+    },
+    {
+      "id": "F108-L2",
+      "severity": "low",
+      "kind": "fact",
+      "text": "Post-abort hygiene verified: live flake.nix and nix/native-ghc.nix match prev_* snapshots; helper 594d9b63 retained at HEAD; incomplete outs fs0w5p55 and pxnbg7z82 preserved; rebuild_used=false."
+    },
+    {
+      "id": "F108-I1",
+      "severity": "info",
+      "kind": "fact",
+      "text": "Evidence integrity: diagnosis, measurements.json, abort-record, and log SHA-256 pins are mutually consistent. Classification as supervision failure (not semantic falsifier) is correct. No oracle expectation or threshold weakening observed."
+    },
+    {
+      "id": "F108-I2",
+      "severity": "info",
+      "kind": "fact",
+      "text": "Fail-first regression tests/foundation/test_evidence_supervise_no_output.py currently FAILS on 107000Z script (no run_supervised; readline present). Fix is a prerequisite for capture retry authorization."
+    }
+  ],
+  "must_not": [
+    "retry H2010 capture before supervise_nix_build.py delegates to scripts/agent_supervisor.run_supervised (or equivalent non-blocking poll) and tests/foundation/test_evidence_supervise_no_output.py passes",
+    "use blocking proc.stdout.readline() for evidence capture supervision",
+    "silent or unauthorized resume after SIGTERM (107000Z attempt 2 class)",
+    "treat 107000Z abort as H2010 ord=1 falsifier outcome or gate identification",
+    "wire semantic helper change before capture names gate (106000Z/850000Z chain)",
+    "may_wire_semantic while h2010_falsifier_evaluated is false",
+    "leave capture enablement on routine .#native-ghc after any retry",
+    "--rebuild fs0w5p55 / pxnbg7z82 or other incomplete outs",
+    "infer Cabal-syntax gate from stage1-only 107000Z log",
+    "weaken no-output cap, RESOURCE-BUDGETS hard stop, or supervision thresholds to pass a stalled build",
+    "delete or merge attempt1 vs attempt2 logs without preserving distinct hashes",
+    "start E6 / E7 / Goal 0020 completion / oracle/expected/0001",
+    "push"
+  ],
+  "may_after_supervisor_fix": [
+    "integrate agent_supervisor.run_supervised into evidence supervise_nix_build.py with wall 14400s, no-output 1200s, max_nproc 24, log cap 2GiB, offline nix",
+    "operator AUTHORIZED in a new evidence slice for one supervised NEW-drv .#native-ghc-capture-cabal-syntax-h2010 per 106000Z scope",
+    "resume pxnbg7z82 incomplete semantic-wire out without --rebuild",
+    "retain helper 594d9b63 unless a separate semantic review authorizes change"
+  ],
+  "commands_run": [
+    {
+      "cmd": "diff -q nix/native-ghc.nix oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/prev_native_ghc.nix",
+      "exit_code": 0,
+      "note": "recipe restored"
+    },
+    {
+      "cmd": "diff -q flake.nix oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/prev_flake.nix",
+      "exit_code": 0,
+      "note": "recipe restored"
+    },
+    {
+      "cmd": "python3 -m unittest tests.foundation.test_evidence_supervise_no_output -v",
+      "exit_code": 1,
+      "note": "expected fail-first: 107000Z supervise still uses readline"
+    },
+    {
+      "cmd": "shasum -a 256 nix/optp_out_stable.py",
+      "exit_code": 0,
+      "note": "594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d"
+    }
+  ],
+  "prior_chain": [
+    "oracle/0001/evidence/2026-08-23T106000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-post-104000Z-comparison-review/report.json"
+  ]
+}
