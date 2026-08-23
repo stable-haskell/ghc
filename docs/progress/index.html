@@ -344,10 +344,10 @@
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: H2010 ord=1 unevaluated — capture no-output cap abort (110000Z)</h3>
-          <p>110000Z authorized retry from <code>1cfd283</code>: repaired supervisor enforced 1200s no-output cap at ~3h22m wall during stage1 <code>unix-2.8.8.0</code>; child reaped, no orphans. 107000Z attempt-1 logs and broken script unchanged. Ord=1 <code>OptPShadowRelTrace</code> site/gate still unevaluated. Resume <code>fs0w5p55…</code> / <code>pxnbg7z82…</code>; helper <code>594d9b63…</code> unchanged.</p>
+          <h3>Current gate: 50-commit review — feature freeze until review-246 (035000Z)</h3>
+          <p>54 commits since <code>review-196</code> on <code>9ce7031</code>. Reassessment complete: snapshot safe (<code>make validate</code>/<code>check</code> pass); attribution clean in window. 110000Z abort class = <strong>cap mis-calibration</strong> (1200s no-output vs &gt;43m legitimate unix compile silence per 107000Z); supervision repair validated; ord=1 unevaluated. Operator must authorize <code>review-246</code> tag and H2010 capture no-output budget before resuming capture.</p>
         </div>
-        <span class="badge">CAPTURE NO-OUTPUT · ORD=1 UNEVAL</span>
+        <span class="badge">REVIEW-246 PENDING · ORD=1 UNEVAL</span>
       </div>
       <p class="muted" style="margin-top:1rem">
         Libffi rsp falsifier is met. H2010 stage2-host falsifier failed with a scrubbed log; do not equate identical log hash with identical failure gate.
@@ -379,7 +379,8 @@
         <article class="note"><span class="tag">Evidence</span><h3>Stage2 build is not stage2-host behavior</h3><p>A package completing during stage2 construction does not prove that the OptP wrapper handled the later stage2-host package invocation.</p></article>
         <article class="note"><span class="tag">Validation</span><h3>Libffi cwd-local rsp fix survived production build</h3><p>104000Z NEW-drv confirms Revision 24: stage2-host <code>libffi-clib</code> rsp gate met under <code>594d9b63…</code>. H2010 Cabal-syntax remains a distinct class.</p></article>
         <article class="note"><span class="tag">Operations</span><h3>Evidence supervise must not block on readline</h3><p>107000Z: blocking <code>readline()</code> bypassed the 20-minute no-output cap and orphaned nix on SIGTERM. 109000Z repair uses <code>agent_supervisor</code> polling; 110000Z confirms cap enforcement and clean reap.</p></article>
-        <article class="note"><span class="tag">Operations</span><h3>1200s no-output may be shorter than stage1 compile silence</h3><p>110000Z retry: GHC building <code>unix-2.8.8.0</code> exceeded 20 minutes without stderr lines; supervisor stopped correctly. Ord=1 falsifier still unevaluated.</p></article>
+        <article class="note"><span class="tag">Operations</span><h3>1200s no-output may be shorter than stage1 compile silence</h3><p>110000Z retry: GHC building <code>unix-2.8.8.0</code> exceeded 20 minutes without stderr lines; supervisor stopped correctly. 035000Z review: same plateau as 107000Z (~59.6KiB log); 107000Z later ran 2634s silent — cap mis-calibration, not supervision defect.</p></article>
+        <article class="note"><span class="tag">Governance</span><h3>50-commit gate since review-196</h3><p>035000Z reassessment at 54 commits: coordinator MAY place <code>review-246</code> after operator authorization; feature freeze until tag placed. H2010 capture needs explicit no-output budget before next <code>AUTHORIZED</code>.</p></article>
         <article class="note"><span class="tag">Confinement</span><h3>The “security” review is narrow and concrete</h3><p>It checks path traversal, symlink escape, cross-root writes, response-file binding, and cleanup before any relaxation of <code>..</code> or shadow-root guards.</p></article>
       </div>
     </section>
@@ -455,10 +456,10 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next hypothesis</span>
-        <p class="step">Operator decision: adjust capture supervision no-output budget or authorize another supervised resume — ord=1 still unevaluated after 110000Z no-output abort.</p>
-        <p>110000Z: cap worked; stage1 compile silence exceeded 1200s. MUST NOT wire semantic helper or claim gate named until successful capture names <code>OptPShadowRelTrace</code> site/gate with argv/rsp hashes.</p>
+        <p class="step">Operator: authorize annotated <code>review-246</code> tag on HEAD to lift 50-commit feature freeze; separately authorize H2010 capture no-output budget (recommend ≥3600s) before next <code>AUTHORIZED</code> capture resume.</p>
+        <p>035000Z reassessment: snapshot safe; ord=1 still unevaluated; helper <code>594d9b63…</code> unchanged. Preserve <code>fs0w5p55…</code> / <code>pxnbg7z82…</code>. No semantic wire until gate named by successful capture.</p>
         <div class="guardrails" aria-label="Next-step guardrails">
-          <span class="badge">operator decision required</span><span class="badge">offline</span><span class="badge">resume incomplete outs</span><span class="badge">no capture on semantic path</span><span class="badge">no --rebuild</span><span class="badge">no semantic wire</span><span class="badge">no E6/E7</span><span class="badge">no push</span>
+          <span class="badge">review-246 tag needs operator</span><span class="badge">capture cap decision required</span><span class="badge">offline</span><span class="badge">no capture on semantic path</span><span class="badge">no --rebuild</span><span class="badge">no semantic wire</span><span class="badge">no E6/E7</span><span class="badge">no push</span>
         </div>
       </div>
       <p class="muted" style="margin-top:1rem">
