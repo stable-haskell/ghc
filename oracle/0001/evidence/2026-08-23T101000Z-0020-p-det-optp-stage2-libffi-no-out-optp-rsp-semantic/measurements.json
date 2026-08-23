@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "slice": "101000Z-proposal-no-build",
+  "parent_commit": "d095d7d6980e4c2315ddce13c681c1abff70a0f4",
+  "nix_build": false,
+  "unit_tests_only": true,
+  "capture_extract_sha256": "42549c4cfd78cef0505713054d0c2a21f3de0a34f350997dc618ab400b690e23",
+  "base_helper_sha256": "ef999da9f0f43357a543c422ebb0ccb8416e6556a6bd31931e59295ccaa40d8c",
+  "proposed_helper_sha256": "594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d"
+}

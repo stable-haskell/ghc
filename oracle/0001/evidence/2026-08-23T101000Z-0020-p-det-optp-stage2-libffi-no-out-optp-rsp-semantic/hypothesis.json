@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "parent_commit": "d095d7d6980e4c2315ddce13c681c1abff70a0f4",
+  "capture_evidence": "2026-08-23T100000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-shadow-rel-trace-capture-wire",
+  "base_helper_sha256": "ef999da9f0f43357a543c422ebb0ccb8416e6556a6bd31931e59295ccaa40d8c",
+  "proposed_helper_sha256": "594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d",
+  "live_helper_sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14",
+  "hypothesis": "no_out_optp rsp rewrite with source_dirs_n=0 requires cwd-local shadow gate, not approved_shadow_relative_optp",
+  "falsifier_offline": "base ef999da9 raises; proposed 594d9b63 succeeds on captured libffi -c/rsp class",
+  "falsifier_wire": "supervised native-ghc NEW-drv passes stage2 host libffi and reaches Cabal-syntax H2010 point",
+  "h2010_stage2_host_cabal_syntax_reached": false,
+  "build_in_scope": false
+}
