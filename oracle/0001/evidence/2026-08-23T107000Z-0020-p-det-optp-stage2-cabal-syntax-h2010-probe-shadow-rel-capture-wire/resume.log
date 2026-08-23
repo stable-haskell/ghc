@@ -1,0 +1,1 @@
+2026-08-23T12:20:00Z unauthorized attempt 2 aborted: supervisor 47855 / nix child 47861 (~9s). Attempt 1: supervisor 31207 / nix child 31218 orphaned to PID 1 after operator SIGTERM to 31207. No --rebuild.

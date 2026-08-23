@@ -1,0 +1,4 @@
+107000Z diagnostic-only NEW-drv capture for stage2-host Cabal-syntax H2010.
+Helper 594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d retained.
+H2010_PROBE_TRACE + SHADOW_REL_TRACE + V2 only. No semantic change. No --rebuild.
+Resume pxnbg7z82. Authorized from e7c20a7.
