@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-cabal-syntax-h2010-capture-supervision-repair-review",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "subject_evidence": "oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire",
+  "prior_review": "oracle/0001/evidence/2026-08-23T108000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-capture-supervision-review/report.json",
+  "base_commit": "453641d",
+  "status": "completed",
+  "verdict": "SUPERVISOR REPAIR ACCEPTED: H2010 capture supervise successor uses agent_supervisor.run_supervised with poll-based no-output enforcement and SIGTERM/INT descendant reap. F108-H1 and F108-H2 resolved for the H2010 capture path. Capture retry MAY with fresh operator AUTHORIZED; semantic wire remains blocked until ord=1 names gate.",
+  "may_retry_capture": true,
+  "may_wire_semantic": false,
+  "findings": [
+    {
+      "id": "F109-H1",
+      "severity": "high",
+      "kind": "resolution",
+      "resolution": "resolved",
+      "maps_to": "F108-H1",
+      "text": "supervise_nix_build.py delegates to run_supervised (poll_seconds=0.2); no blocking readline. Tests confirm sparse-output stop_reason=no-output within configured cap."
+    },
+    {
+      "id": "F109-H2",
+      "severity": "high",
+      "kind": "resolution",
+      "resolution": "resolved",
+      "maps_to": "F108-H2",
+      "text": "terminate_process_group + wait_process_group_gone in agent_supervisor finally path; H2010 supervise registers SIGTERM/INT handlers that reap recorded child_pid before exit. Tests cover TERM cleanup."
+    },
+    {
+      "id": "F109-M1",
+      "severity": "medium",
+      "kind": "fact",
+      "text": "107000Z attempt1 broken script preserved as supervise_nix_build.attempt1-broken.py; measurements and raw logs unchanged."
+    },
+    {
+      "id": "F109-L1",
+      "severity": "low",
+      "kind": "fact",
+      "text": "Repair scoped to H2010 capture evidence supervise path only; other evidence supervise scripts still use legacy readline pattern."
+    }
+  ],
+  "must_not": [
+    "retry capture without operator AUTHORIZED in a new evidence slice",
+    "run capture on routine .#native-ghc",
+    "change helper 594d9b63 semantics",
+    "--rebuild fs0w5p55 / pxnbg7z82",
+    "may_wire_semantic while h2010_falsifier_evaluated is false",
+    "rewrite or delete supervise_nix_build.attempt1-broken.py or attempt1 logs",
+    "start E6 / E7 / Goal 0020 completion",
+    "push"
+  ],
+  "may_with_operator_authorized": [
+    "one supervised NEW-drv .#native-ghc-capture-cabal-syntax-h2010 per 106000Z scope",
+    "resume pxnbg7z82 / fs0w5p55 incomplete outs without --rebuild"
+  ]
+}
