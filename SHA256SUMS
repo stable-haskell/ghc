@@ -26,7 +26,7 @@ b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f  docs/architect
 fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530  docs/operations/RESOURCE-BUDGETS.md
 d463cbf4dec23ef38abbff053a4c4c32cd0e1dae4a59a303a7ac76a2d92608ab  docs/operations/REVIEW-CHECKLIST.md
 7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe  docs/operations/SECURITY-AND-SUPPLY-CHAIN.md
-5e8a4d74c8ad57c5bd0dc6a0f2a5d9f48b9508c1d56457b84640c03ac476431f  docs/progress/index.html
+d29de28430ccd362ec2e05bafc5c1771a2505c9c10e30314ffdb47771d327e97  docs/progress/index.html
 c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/SOURCE-REGISTER.md
 5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3  docs/roadmap/FILE-OWNERSHIP.md
 52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09  docs/roadmap/INTERFACE-MAP.md
@@ -1764,6 +1764,20 @@ d604afa5b92106b4dbe4a3fb23ecd0016066369b1430fa2e03bef05ce1bfb374  oracle/0001/ev
 cde228314459ece70d7bca97d3abbf04e25743507418b2ba0a4f99849bfe2fb7  oracle/0001/evidence/2026-08-23T108000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-capture-supervision-review/report.json
 ddcc4876b3f48887ce81c21f0d30a9356eab536425712529c27eac261baf9a0b  oracle/0001/evidence/2026-08-23T109000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-capture-supervision-repair-review/README.md
 a2da74e84cf9a1db7fa21064bcb850a484ddecb5441291d4b2418ad8350c7e78  oracle/0001/evidence/2026-08-23T109000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-capture-supervision-repair-review/report.json
+2aca7b4fb586c6b764df5775cb8468c3a3778b1ee7f975e306b554b701aeeaa0  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/AUTHORIZED
+2b26547070318330bd98d8d9f0e083f79f4ee3e9ed8a2c7eb478946845a6c5b1  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/README.md
+978e5584378d829f0d64963cb8b998a2d5909f98c2e6a990c7ff0727bb386533  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/diagnosis.md
+a7269d2fffd32c288b9f69d059ecd195e318438d1e92bccbe3196ceccc04373d  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/measurements.json
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/nix-build.log
+8498e446c8fd75725315d456bca5615a330696e80d93d428dc2d9c3e70ebf947  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/nix-build.stderr.log
+49696e5805a0e521a18b606fd9965a5ebeb6a673c51f37eb89a4d6325cd23a73  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/orphan-cleanup.md
+da4f6fc3a797ef47bb9794912830adf201d9d2dbbca3ebc6b1193ddb74d077b2  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/prev_flake.nix
+33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/prev_native_ghc.nix
+f46bcb8ed3a3ac3b4be68a77c4cff56a5e95c383ff1a2301ed3a65b3a592c1ad  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/supervise.stdout
+ae360914aebb410d3ad917ffe332205d957474fc86a95e06130e26292d6732d6  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/supervise_nix_build.py
+123143dfcb55aeca3614068ebfb8baaa748dd65d9a76d6e625a1107cb55b0c49  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/wired_flake.nix
+3c4582821c42821c26f907f7a21ec1650c9dbee5999ad1683cc8814b1b795ac5  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/wired_native_ghc.nix
+3df2b25c873b22c630c1d7b9f27cf6e4ec18e98064515a26653722a2850b3928  oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/wrapper.log
 9e5ee60b59655e49c3ef6653d9a17af861ef69270d7251b8b21947e02f086cee  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/AUTHORIZED
 57c69d9b70ccafccd5f0ffa68b3bca59b3fcabfed5fad695900386d90bc49328  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/README.md
 7fcfb2e3642f26db870bab87252e4e60c4d57ce9813cc6adc30cb293cf3247ab  oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/SHA256SUMS
@@ -2003,7 +2017,7 @@ ae3f6ed610850e75a84519029e39c4ce67dc088bc1c9d20c84370feefc6b05f3  scripts/verify
 bd79094eba840aef029c132e3583ffd74d798b93a95b64cdc804f79acd10ef98  state/goal-state.json
 6161eaa6903b218752661343bb76713b72ad1f16462243cc1782815da572fcba  state/leases.json
 6c6ec57de9f82ef42d82760f144a4571cb16b3cd6de33aaa7aa9fd65e8ab1fa1  tests/docs/__init__.py
-fc94255e811c812ba91656fcb223efb1f5d2e4b7ca53465a309e5e7905d9a591  tests/docs/test_progress_report.py
+dfd1e4e9450296888ae3b38d3c172d6c4dfb11b194a4f890f6a6ec44bf88daac  tests/docs/test_progress_report.py
 136e14140bad6f04a638c7c23bb16688760929af8cdb96052171f10df89b6425  tests/foundation/fakes/denylist.py
 08799b2d57db585a11fc56b2938e97dcea96bf23e80e4fd273567b62a596486f  tests/foundation/fakes/env_probe.py
 0cfb2334bfff394416a98835a0ef4b853bfd94715b97118e126288870b708352  tests/foundation/fakes/malformed.py
@@ -2076,6 +2090,7 @@ a3ad3dfa0415858d04eccefc6d894899997dfe3ee4f120f21eeae2375deaf3c0  tests/provenan
 8e08570293c5b59564500dd79237437dcde68be266c5757d27c6ee3d13091f7b  tests/provenance/test_optp_stage2_cabal_syntax_capture_wire.py
 1bf7dec62ae41619dc951f9cd45b0aa02f660c19af2172cb0d874d38983f5d2e  tests/provenance/test_optp_stage2_cabal_syntax_combined_capture_wire.py
 7a6843664f60fd5390f5adb7c0c0e4fb1ce8c26e9cc5f550a730fbad258791ee  tests/provenance/test_optp_stage2_cabal_syntax_forensic.py
+1d8f33a4bbdc2394bd1786a0671a81b779ed0d844cf53eab5a9551842a0e2ce5  tests/provenance/test_optp_stage2_cabal_syntax_h2010_capture_retry_110000Z.py
 f9b0e0c283b9c3a4d49719fd38c58822f01ecc969f09d2ddd8520dfbf5e06f6b  tests/provenance/test_optp_stage2_cabal_syntax_h2010_capture_supervision_107000Z.py
 26d4a7eaa3b7a41b05c49822585676714842ac946daec274403c24b2364979a7  tests/provenance/test_optp_stage2_cabal_syntax_h2010_post_104000Z_comparison.py
 dc297fe39fc0e081138786dfca19cf0562b27216805cd8dcd3525c80ff873d19  tests/provenance/test_optp_stage2_cabal_syntax_haskell2010_probe_trace_proposal.py

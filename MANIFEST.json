@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2108,
+  "file_count": 2123,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 24750,
-      "sha256": "5e8a4d74c8ad57c5bd0dc6a0f2a5d9f48b9508c1d56457b84640c03ac476431f"
+      "bytes": 25085,
+      "sha256": "d29de28430ccd362ec2e05bafc5c1771a2505c9c10e30314ffdb47771d327e97"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -8835,6 +8835,76 @@
       "sha256": "a2da74e84cf9a1db7fa21064bcb850a484ddecb5441291d4b2418ad8350c7e78"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/AUTHORIZED",
+      "bytes": 189,
+      "sha256": "2aca7b4fb586c6b764df5775cb8468c3a3778b1ee7f975e306b554b701aeeaa0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/README.md",
+      "bytes": 820,
+      "sha256": "2b26547070318330bd98d8d9f0e083f79f4ee3e9ed8a2c7eb478946845a6c5b1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/diagnosis.md",
+      "bytes": 2065,
+      "sha256": "978e5584378d829f0d64963cb8b998a2d5909f98c2e6a990c7ff0727bb386533"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/measurements.json",
+      "bytes": 2059,
+      "sha256": "a7269d2fffd32c288b9f69d059ecd195e318438d1e92bccbe3196ceccc04373d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/nix-build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/nix-build.stderr.log",
+      "bytes": 59584,
+      "sha256": "8498e446c8fd75725315d456bca5615a330696e80d93d428dc2d9c3e70ebf947"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/orphan-cleanup.md",
+      "bytes": 763,
+      "sha256": "49696e5805a0e521a18b606fd9965a5ebeb6a673c51f37eb89a4d6325cd23a73"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/prev_flake.nix",
+      "bytes": 3312,
+      "sha256": "da4f6fc3a797ef47bb9794912830adf201d9d2dbbca3ebc6b1193ddb74d077b2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/prev_native_ghc.nix",
+      "bytes": 5854,
+      "sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/supervise.stdout",
+      "bytes": 581,
+      "sha256": "f46bcb8ed3a3ac3b4be68a77c4cff56a5e95c383ff1a2301ed3a65b3a592c1ad"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/supervise_nix_build.py",
+      "bytes": 5432,
+      "sha256": "ae360914aebb410d3ad917ffe332205d957474fc86a95e06130e26292d6732d6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/wired_flake.nix",
+      "bytes": 3645,
+      "sha256": "123143dfcb55aeca3614068ebfb8baaa748dd65d9a76d6e625a1107cb55b0c49"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/wired_native_ghc.nix",
+      "bytes": 6423,
+      "sha256": "3c4582821c42821c26f907f7a21ec1650c9dbee5999ad1683cc8814b1b795ac5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry/wrapper.log",
+      "bytes": 21683,
+      "sha256": "3df2b25c873b22c630c1d7b9f27cf6e4ec18e98064515a26653722a2850b3928"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/AUTHORIZED",
       "bytes": 56,
       "sha256": "9e5ee60b59655e49c3ef6653d9a17af861ef69270d7251b8b21947e02f086cee"
@@ -10031,8 +10101,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 2724,
-      "sha256": "fc94255e811c812ba91656fcb223efb1f5d2e4b7ca53465a309e5e7905d9a591"
+      "bytes": 2769,
+      "sha256": "dfd1e4e9450296888ae3b38d3c172d6c4dfb11b194a4f890f6a6ec44bf88daac"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -10393,6 +10463,11 @@
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_forensic.py",
       "bytes": 2792,
       "sha256": "7a6843664f60fd5390f5adb7c0c0e4fb1ce8c26e9cc5f550a730fbad258791ee"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_capture_retry_110000Z.py",
+      "bytes": 2190,
+      "sha256": "1d8f33a4bbdc2394bd1786a0671a81b779ed0d844cf53eab5a9551842a0e2ce5"
     },
     {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_capture_supervision_107000Z.py",
