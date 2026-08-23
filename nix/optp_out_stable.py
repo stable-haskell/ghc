@@ -2,6 +2,76 @@
 # SPDX-License-Identifier: Apache-2.0
 """P-DET-OPTP-OUT-STABLE proposed transform. Not wired into the live wrap.
 
+Revision 14 (710000Z proposal only): P-DET-OPTP-STAGE2-CABAL-SYNTAX-MAKE.
+When `is_cabal_library_make_optp_probe` matches but process cwd is not
+writable, shadow under first writable `-outputdir`/`-odir` under roots and
+rewrite `-optP` relative to cwd. Not wired.
+
+Revision 15 (740000Z diagnostic proposal only): combine 9fab9f39 semantic
+with 680000Z v2 capture (OptPCaptureExc / OptPArgvCapture v2 / OptPRspCapture)
+for one supervised host multi-invocation recording slice. Not wired.
+
+Revision 16 (770000Z diagnostic proposal only): P-DET-OPTP-PATH-TRACE layered
+on v2 capture (`GHC_JVM_OPTP_CAPTURE_PATH_TRACE=1`). Emits deterministic
+`OptPPathTrace v1` lines for cwd/dir-flag candidates, shadow-root selection,
+materialize_one dest roots, and rejection branch. Not wired.
+
+Revision 17 (810000Z semantic proposal only): P-DET-OPTP-STAGE2-CABAL-SYNTAX-
+HASKELL2010. Separate `is_cabal_library_make_haskell2010_optp_probe` for
+790000Z-verified `-XHaskell2010` (no `-XNoImplicitPrelude`) Cabal library
+`--make` rsp class; routes to `library_make_shadow_root` instead of
+`identify_source_dirs`. Not wired.
+
+Revision 18 (840000Z diagnostic proposal only): P-DET-OPTP-H2010-PROBE-TRACE
+layered on a95fd399 semantic + v2/path-trace (`GHC_JVM_OPTP_CAPTURE_H2010_PROBE_TRACE=1`).
+Emits deterministic `OptPH2010ProbeTrace v1` predicate booleans, transform
+branch order, and shadow/materialize correlation for host Cabal-syntax ord=1.
+Not wired.
+
+Revision 19 (870000Z semantic proposal only): P-DET-OPTP-STAGE2-CABAL-SYNTAX-
+HASKELL2010-SHADOW-RELATIVE. 860000Z FACT: h2010_probe=1, writable shadow
+root selected, failure `shadow relative path escapes cwd` when cwd (read-only
+src tree) and shadow_root (outputdir/build) are siblings. Permit `..` in GHC
+cwd-relative -optP only when resolved dest is under approved shadow subtree of
+source_dirs and writable roots. Not wired.
+
+Revision 20 (900000Z semantic proposal only): P-DET-OPTP-STAGE2-CABAL-SYNTAX-
+HASKELL2010-SHADOW-RSP. 890000Z FACT: shadow header materialized under
+writable shadow_root/.p-det-optp-out-stable/ but no ghc.*.rsp; offline repro
+on kv818 sibling topology shows transform succeeds then unique_rsp_path fails
+mkdir on read-only cwd/.p-det-optp-out-stable (PermissionError). Place per-
+invocation rewritten @rsp under writable source_dirs shadow root; emit cwd-
+relative @ token via approved_shadow_relative_optp. Not wired.
+
+Revision 21 (920000Z semantic proposal only): P-DET-OPTP-STAGE2-CABAL-SYNTAX-
+HASKELL2010-SHADOW-RSP-AT. 910000Z REVIEW GAP: main() rejected sibling-shadow
+@../../…/.p-det-optp-out-stable/ghc.*.rsp because it only accepted
+@.p-det-optp-out-stable prefix. Shared approved_shadow_relative_at_token binds
+the exact created ghc.*.rsp from this invocation under approved source_dirs
+shadow subtree via canonical identity; main() uses assert_no_foreign_rsp_forward.
+Not wired.
+
+Revision 22 (950000Z diagnostic proposal only): P-DET-OPTP-STAGE2-LIBFFI-CLIB-
+TRACE. 940000Z FACT: stage2 host libffi-clib OptPOutStableError aborts before
+stage2 host Cabal-syntax falsifier point. Capture-only `OptPLibffiTrace v1`
+under `GHC_JVM_OPTP_CAPTURE_LIBFFI_TRACE=1` records every libffi-clib cwd
+invocation (enter/branch/exit) plus v2 argv/rsp/exception on all libffi paths.
+No semantic change when flags off. Not wired.
+
+Revision 23 (980000Z diagnostic proposal only): P-DET-OPTP-SHADOW-REL-TRACE.
+970000Z FACT: stage2 host libffi `-c`/no_out_optp with rsp=1 fails
+`approved_shadow_relative_optp` at `ghc_argv_after_transform` with empty
+`source_dirs`. Emit `OptPShadowRelTrace v1` gate/site/source_dirs_n on failure.
+Not wired.
+
+Revision 24 (101000Z semantic proposal only): P-DET-OPTP-NO-OUT-OPTP-RSP.
+100000Z FACT: `no_out_optp` with rsp=1 and `source_dirs_n=0` fails
+`dest_not_under_approved_shadow` because rsp rewrite has no `-optP` shadow
+materialization under source_dirs. Route empty-`source_dirs` rsp `@` tokens via
+`cwd_local_rsp_relative_optp` (dest under cwd/.p-det-optp-out-stable/, roots,
+store-hash-free rel, bind). Non-empty `source_dirs` unchanged
+(`approved_shadow_relative_optp`). Not wired.
+
 Revision 12: P-DET-OPTP-STAGE2-BASE-INSTALL-ABI-HASH. Bounded library install
 --abi-hash cwd-only shadow for captured base install argv class (--abi-hash
 -fbuilding-cabal-package -XNoImplicitPrelude, no --make, no -no-hs-main, $out
@@ -51,6 +121,7 @@ guessTargetId, and Finder source_exts. Fail closed when ambiguous.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
 import sys
@@ -330,6 +401,25 @@ MAX_SHAPE_BYTES = 768
 MAX_SHAPE_TOKENS = 40
 SHAPE_PREFIX = "OptPArgvShape v1"
 CAPTURE_PREFIX = "OptPArgvCapture v1"
+CAPTURE_V2_PREFIX = "OptPArgvCapture v2"
+EXC_CAPTURE_PREFIX = "OptPCaptureExc v1"
+RSP_CAPTURE_PREFIX = "OptPRspCapture v1"
+PATH_TRACE_PREFIX = "OptPPathTrace v1"
+H2010_PROBE_TRACE_PREFIX = "OptPH2010ProbeTrace v1"
+LIBFFI_TRACE_PREFIX = "OptPLibffiTrace v1"
+SHADOW_REL_TRACE_PREFIX = "OptPShadowRelTrace v1"
+LIBFFI_CWD_MARKER = "/libffi-clib"
+DIR_TRACE_FLAGS = ("outputdir", "odir", "hidir", "hiedir", "stubdir")
+MAX_V2_SHAPE_BYTES = 4096
+MAX_V2_SHAPE_TOKENS = 256
+MAX_PATH_TRACE_LINES = 64
+MAX_H2010_PROBE_TRACE_LINES = 64
+MAX_LIBFFI_TRACE_LINES = 128
+TOPO_SUFFIX_PARTS = 8
+_INVOCATION_ORDINAL = 0
+_PATH_TRACE_BUFFER: list[str] = []
+_H2010_PROBE_TRACE_BUFFER: list[str] = []
+_LIBFFI_TRACE_BUFFER: list[str] = []
 SECRET_SUBSTR = (
     "password",
     "secret",
@@ -826,6 +916,634 @@ def is_under_any(path: str, roots: list[str]) -> bool:
     return any(is_under_root(path, r) for r in roots)
 
 
+def path_trace_enabled() -> bool:
+    if libffi_trace_enabled() and os.environ.get("GHC_JVM_OPTP_CAPTURE_PATH_TRACE") == "1":
+        return capture_on_error_enabled() and capture_v2_enabled()
+    return (
+        capture_on_error_enabled()
+        and os.environ.get("GHC_JVM_OPTP_CAPTURE_V2") == "1"
+        and os.environ.get("GHC_JVM_OPTP_CAPTURE_PATH_TRACE") == "1"
+    )
+
+
+def path_trace_reset() -> None:
+    global _INVOCATION_ORDINAL, _PATH_TRACE_BUFFER, _H2010_PROBE_TRACE_BUFFER
+    _INVOCATION_ORDINAL = 0
+    _PATH_TRACE_BUFFER = []
+    _H2010_PROBE_TRACE_BUFFER = []
+
+
+def path_trace_begin_invocation() -> int:
+    global _INVOCATION_ORDINAL
+    _INVOCATION_ORDINAL += 1
+    return _INVOCATION_ORDINAL
+
+
+def topo_anonymize_part(part: str) -> str:
+    if part == "":
+        return ""
+    if part == "store":
+        return "<store>"
+    if looks_secret(part):
+        return "<redacted>"
+    if "-" in part:
+        tail = part.split("-", 1)[-1]
+        if tail and tail[0].isalpha() and not tail.startswith("."):
+            return "<store>/" + tail
+    return part
+
+
+def topo_suffix(path: str) -> str:
+    if looks_secret(path):
+        return "<redacted>"
+    p = posix(os.path.normpath(path))
+    parts = [x for x in p.split("/") if x != ""]
+    anon = [topo_anonymize_part(x) for x in parts]
+    if len(anon) > TOPO_SUFFIX_PARTS:
+        anon = anon[-TOPO_SUFFIX_PARTS:]
+    return "/".join(anon) if anon else "."
+
+
+def topo_hash(path: str) -> str:
+    if looks_secret(path):
+        return "redacted"
+    return hashlib.sha256(topo_suffix(path).encode("ascii", "replace")).hexdigest()[:16]
+
+
+def resolve_path_for_trace(raw: str, cwd: str) -> str:
+    if raw == "" or looks_secret(raw):
+        return raw
+    if os.path.isabs(raw):
+        return raw
+    return join_cwd(cwd, raw)
+
+
+def path_stat_fields(raw: str, cwd: str, roots: list[str]) -> dict[str, str]:
+    """Sanitized path fields for OptPPathTrace. Never emits raw store paths."""
+    if looks_secret(raw):
+        return {
+            "topo": "<redacted>",
+            "topo_h": "redacted",
+            "raw_eq_real": "?",
+            "symlink": "?",
+            "exists": "?",
+            "is_dir": "?",
+            "w_ok": "?",
+            "under_root": "?",
+        }
+    joined = resolve_path_for_trace(raw, cwd)
+    try:
+        real = os.path.realpath(joined)
+    except OSError:
+        real = joined
+    topo = topo_suffix(real)
+    fields: dict[str, str] = {
+        "topo": topo,
+        "topo_h": topo_hash(real),
+        "raw_eq_real": "1" if posix(os.path.normpath(joined)) == posix(real) else "0",
+        "symlink": "0",
+        "exists": "0",
+        "is_dir": "0",
+        "w_ok": "0",
+        "under_root": "1" if is_under_any(real, roots) else "0",
+    }
+    try:
+        st = os.lstat(joined)
+        fields["exists"] = "1"
+        fields["symlink"] = "1" if stat.S_ISLNK(st.st_mode) else "0"
+        fields["is_dir"] = "1" if stat.S_ISDIR(st.st_mode) else "0"
+        if stat.S_ISDIR(st.st_mode):
+            fields["w_ok"] = "1" if os.access(real, os.W_OK) else "0"
+    except OSError:
+        pass
+    return fields
+
+
+def path_trace_emit(
+    *,
+    evt: str,
+    role: str,
+    flag: str = "-",
+    branch: str = "-",
+    raw: str = "",
+    cwd: str = ".",
+    roots: list[str] | None = None,
+    ord_override: int | None = None,
+) -> None:
+    if not path_trace_enabled():
+        return
+    if len(_PATH_TRACE_BUFFER) >= MAX_PATH_TRACE_LINES:
+        return
+    roots = roots if roots is not None else []
+    ord_n = ord_override if ord_override is not None else _INVOCATION_ORDINAL
+    st = path_stat_fields(raw if raw else cwd, cwd, roots)
+    parts = [
+        PATH_TRACE_PREFIX,
+        "ord=" + str(ord_n),
+        "evt=" + evt,
+        "role=" + role,
+        "flag=" + flag,
+        "branch=" + branch,
+        "topo=" + st["topo"],
+        "topo_h=" + st["topo_h"],
+        "raw_eq_real=" + st["raw_eq_real"],
+        "symlink=" + st["symlink"],
+        "exists=" + st["exists"],
+        "is_dir=" + st["is_dir"],
+        "w_ok=" + st["w_ok"],
+        "under_root=" + st["under_root"],
+    ]
+    _PATH_TRACE_BUFFER.append(" ".join(parts))
+
+
+def path_trace_flush() -> None:
+    if not path_trace_enabled():
+        return
+    for line in _PATH_TRACE_BUFFER:
+        print(line, file=sys.stderr)
+    _PATH_TRACE_BUFFER.clear()
+
+
+def h2010_probe_trace_enabled() -> bool:
+    return (
+        capture_on_error_enabled()
+        and capture_v2_enabled()
+        and os.environ.get("GHC_JVM_OPTP_CAPTURE_H2010_PROBE_TRACE") == "1"
+    )
+
+
+def h2010_probe_trace_reset() -> None:
+    global _H2010_PROBE_TRACE_BUFFER
+    _H2010_PROBE_TRACE_BUFFER = []
+
+
+def h2010_probe_trace_emit(line: str) -> None:
+    if not h2010_probe_trace_enabled():
+        return
+    if len(_H2010_PROBE_TRACE_BUFFER) >= MAX_H2010_PROBE_TRACE_LINES:
+        return
+    _H2010_PROBE_TRACE_BUFFER.append(line)
+
+
+def h2010_probe_trace_flush() -> None:
+    if not h2010_probe_trace_enabled():
+        return
+    for line in _H2010_PROBE_TRACE_BUFFER:
+        print(line, file=sys.stderr)
+    _H2010_PROBE_TRACE_BUFFER.clear()
+
+
+def libffi_trace_enabled() -> bool:
+    return (
+        capture_on_error_enabled()
+        and capture_v2_enabled()
+        and os.environ.get("GHC_JVM_OPTP_CAPTURE_LIBFFI_TRACE") == "1"
+    )
+
+
+def is_libffi_invocation_cwd(cwd: str) -> bool:
+    p = posix(os.path.normpath(cwd))
+    return LIBFFI_CWD_MARKER in p
+
+
+def libffi_stage_from_cwd(cwd: str) -> str:
+    p = posix(os.path.normpath(cwd))
+    if "/stage2/" in p:
+        return "stage2"
+    if "/stage1/" in p:
+        return "stage1"
+    return "other"
+
+
+def libffi_trace_reset() -> None:
+    global _LIBFFI_TRACE_BUFFER
+    _LIBFFI_TRACE_BUFFER = []
+
+
+def libffi_trace_emit(line: str) -> None:
+    if not libffi_trace_enabled():
+        return
+    if len(_LIBFFI_TRACE_BUFFER) >= MAX_LIBFFI_TRACE_LINES:
+        return
+    _LIBFFI_TRACE_BUFFER.append(LIBFFI_TRACE_PREFIX + " " + line)
+
+
+def libffi_trace_flush() -> None:
+    if not libffi_trace_enabled():
+        return
+    for line in _LIBFFI_TRACE_BUFFER:
+        print(line, file=sys.stderr)
+    _LIBFFI_TRACE_BUFFER.clear()
+
+
+def libffi_trace_record_enter(user: list[str], cwd: str, out: str) -> None:
+    ord_n = _INVOCATION_ORDINAL
+    stage = libffi_stage_from_cwd(cwd)
+    had_rsp = 1 if argv_had_response_file(user) else 0
+    libffi_trace_emit(
+        "ord="
+        + str(ord_n)
+        + " phase=enter stage="
+        + stage
+        + " rsp="
+        + str(had_rsp)
+        + " topo="
+        + topo_suffix(cwd)
+        + " topo_h="
+        + topo_hash(cwd)
+    )
+    try:
+        expanded = expand_response(user)
+        branch, order = resolve_transform_branch(expanded, out)
+        libffi_trace_emit(
+            "ord="
+            + str(ord_n)
+            + " phase=branch name="
+            + branch
+            + " order="
+            + str(order)
+            + " n="
+            + str(len(expanded))
+        )
+    except OptPOutStableError as exc:
+        libffi_trace_emit(
+            "ord="
+            + str(ord_n)
+            + " phase=expand err="
+            + error_code(exc)
+        )
+
+
+def libffi_trace_emit_argv_capture(user: list[str], exc: BaseException | None = None) -> None:
+    if not libffi_trace_enabled():
+        return
+    print(
+        argv_shape_line(
+            user,
+            exc,
+            prefix=CAPTURE_V2_PREFIX,
+            max_tokens=MAX_V2_SHAPE_TOKENS,
+            max_bytes=MAX_V2_SHAPE_BYTES,
+        ),
+        file=sys.stderr,
+    )
+    rsp_line = rsp_capture_line(user)
+    if rsp_line is not None:
+        print(rsp_line, file=sys.stderr)
+    if exc is not None:
+        print(exc_capture_line(exc), file=sys.stderr)
+
+
+def libffi_trace_record_exit(rc: int, exc: BaseException | None = None) -> None:
+    ord_n = _INVOCATION_ORDINAL
+    if exc is not None:
+        libffi_trace_emit(
+            "ord="
+            + str(ord_n)
+            + " phase=error rc="
+            + str(rc)
+            + " err="
+            + error_code(exc)
+        )
+    else:
+        libffi_trace_emit("ord=" + str(ord_n) + " phase=exit rc=" + str(rc))
+
+
+H2010_CLAUSE_ORDER = (
+    "make",
+    "building_cabal",
+    "haskell2010",
+    "nip_absent",
+    "no_hs_main_absent",
+    "hide_all",
+    "optp_include",
+    "out_macro",
+    "outputdir_or_odir",
+    "mod_ge_1",
+    "forbidden_absent",
+    "query_absent",
+)
+
+
+def h2010_probe_clause_snapshot(
+    expanded: list[str], out: str, user_argv: list[str]
+) -> dict[str, int]:
+    """Sanitized predicate clause booleans mirroring is_cabal_library_make_haskell2010_optp_probe."""
+    mod_cnt = cabal_library_module_leftover_count(expanded)
+    forbidden_absent = not any(
+        f in expanded for f in ("-c", "-E", "-M", "-S", "-C", "--interactive", "--info")
+    )
+    query_absent = not any(tok in QUERY_PASSTHROUGH_TOKENS for tok in expanded)
+    has_outdir = (
+        expanded_flag_path(expanded, "outputdir") is not None
+        or expanded_flag_path(expanded, "odir") is not None
+    )
+    return {
+        "make": 1 if "--make" in expanded else 0,
+        "building_cabal": 1 if "-fbuilding-cabal-package" in expanded else 0,
+        "haskell2010": 1 if "-XHaskell2010" in expanded else 0,
+        "nip_absent": 1 if "-XNoImplicitPrelude" not in expanded else 0,
+        "no_hs_main_absent": 1 if "-no-hs-main" not in expanded else 0,
+        "hide_all": 1 if "-hide-all-packages" in expanded else 0,
+        "optp_include": 1 if "-optP-include" in expanded else 0,
+        "out_macro": 1 if bool(collect_out_optp_files(expanded, out)) else 0,
+        "outputdir_or_odir": 1 if has_outdir else 0,
+        "mod_ge_1": 1 if mod_cnt >= 1 else 0,
+        "mod": mod_cnt,
+        "forbidden_absent": 1 if forbidden_absent else 0,
+        "query_absent": 1 if query_absent else 0,
+        "rsp": 1 if argv_had_response_file(user_argv) else 0,
+        "n": len(expanded),
+    }
+
+
+def h2010_probe_first_fail_clause(clauses: dict[str, int]) -> str:
+    for name in H2010_CLAUSE_ORDER:
+        if clauses.get(name, 0) != 1:
+            if name == "nip_absent":
+                return "nip_present"
+            if name == "no_hs_main_absent":
+                return "no_hs_main"
+            if name == "mod_ge_1":
+                return "mod_zero"
+            return name
+    return "none"
+
+
+def h2010_probe_trace_record_predicate(
+    expanded: list[str], out: str, user_argv: list[str]
+) -> dict[str, int]:
+    if not h2010_probe_trace_enabled():
+        return {}
+    clauses = h2010_probe_clause_snapshot(expanded, out, user_argv)
+    probe = is_cabal_library_make_haskell2010_optp_probe(expanded, out)
+    fail_clause = h2010_probe_first_fail_clause(clauses) if not probe else "none"
+    parts = [
+        H2010_PROBE_TRACE_PREFIX,
+        "ord=" + str(_INVOCATION_ORDINAL),
+        "phase=predicate",
+        "make=" + str(clauses["make"]),
+        "building_cabal=" + str(clauses["building_cabal"]),
+        "haskell2010=" + str(clauses["haskell2010"]),
+        "nip_absent=" + str(clauses["nip_absent"]),
+        "no_hs_main_absent=" + str(clauses["no_hs_main_absent"]),
+        "hide_all=" + str(clauses["hide_all"]),
+        "optp_include=" + str(clauses["optp_include"]),
+        "out_macro=" + str(clauses["out_macro"]),
+        "outputdir_or_odir=" + str(clauses["outputdir_or_odir"]),
+        "mod=" + str(clauses["mod"]),
+        "forbidden_absent=" + str(clauses["forbidden_absent"]),
+        "query_absent=" + str(clauses["query_absent"]),
+        "rsp=" + str(clauses["rsp"]),
+        "n=" + str(clauses["n"]),
+        "h2010_probe=" + ("1" if probe else "0"),
+        "fail_clause=" + fail_clause,
+    ]
+    h2010_probe_trace_emit(" ".join(parts))
+    return clauses
+
+
+def h2010_probe_trace_record_branch(branch: str, order: int) -> None:
+    if not h2010_probe_trace_enabled():
+        return
+    h2010_probe_trace_emit(
+        " ".join(
+            [
+                H2010_PROBE_TRACE_PREFIX,
+                "ord=" + str(_INVOCATION_ORDINAL),
+                "phase=branch",
+                "name=" + branch,
+                "order=" + str(order),
+            ]
+        )
+    )
+
+
+def h2010_probe_trace_record_shadow(
+    *,
+    role: str,
+    branch: str,
+    raw: str,
+    cwd: str,
+    roots: list[str],
+) -> None:
+    if not h2010_probe_trace_enabled():
+        return
+    st = path_stat_fields(raw, cwd, roots)
+    h2010_probe_trace_emit(
+        " ".join(
+            [
+                H2010_PROBE_TRACE_PREFIX,
+                "ord=" + str(_INVOCATION_ORDINAL),
+                "phase=shadow",
+                "role=" + role,
+                "branch=" + branch,
+                "topo=" + st["topo"],
+                "topo_h=" + st["topo_h"],
+                "w_ok=" + st["w_ok"],
+            ]
+        )
+    )
+
+
+def resolve_transform_branch(expanded: list[str], out: str) -> tuple[str, int]:
+    """Mirror transform() probe order without side effects."""
+    if is_pure_query_passthrough(expanded):
+        return "query_passthrough", 0
+    if not collect_out_optp_files(expanded, out):
+        return "no_out_optp", 0
+    if is_configure_optp_only_probe(expanded, out):
+        return "configure_optp_only", 1
+    if is_cabal_make_optp_probe(expanded, out):
+        return "cabal_make", 2
+    if is_cabal_library_make_optp_probe(expanded, out):
+        return "nip_library_make", 3
+    if is_cabal_library_make_haskell2010_optp_probe(expanded, out):
+        return "h2010_library_make", 4
+    if is_cabal_library_abi_hash_install_optp_probe(expanded, out):
+        return "abi_hash_install", 5
+    return "identify_source_dirs", 6
+
+
+def collect_dir_flag_candidates(
+    expanded: list[str], cwd: str
+) -> list[tuple[str, str]]:
+    """Every parsed dir-flag absolute path in argv order."""
+    found: list[tuple[str, str]] = []
+    i = 0
+    n = len(expanded)
+    while i < n:
+        arg = expanded[i]
+        if not arg.startswith("-") or arg == "-":
+            i += 1
+            continue
+        body = arg[1:]
+        matched = match_flag(body)
+        if matched is None:
+            i += 1
+            continue
+        name, rest, kind = matched
+        if name not in DIR_TRACE_FLAGS:
+            i += 1
+            continue
+        rest_no_eq = drop_eq(rest)
+        val: str | None = None
+        if kind in (KIND_PREFIX, KIND_ANY, KIND_OPTPREFIX) or (
+            kind == KIND_HAS and rest_no_eq != ""
+        ):
+            val = rest_no_eq if rest_no_eq != "" else rest
+        elif kind in (KIND_HAS, KIND_SEP):
+            if i + 1 < n:
+                val = expanded[i + 1]
+                if not os.path.isabs(val):
+                    val = join_cwd(cwd, val)
+                found.append((name, val))
+                i += 2
+                continue
+        if val is not None:
+            if not os.path.isabs(val):
+                val = join_cwd(cwd, val)
+            found.append((name, val))
+        i += 1
+    return found
+
+
+def expanded_flag_path(expanded: list[str], flag_name: str) -> str | None:
+    """First absolute path argument for a HasArg/SepArg/PREFIX flag in expanded argv."""
+    i = 0
+    n = len(expanded)
+    while i < n:
+        arg = expanded[i]
+        if not arg.startswith("-") or arg == "-":
+            i += 1
+            continue
+        body = arg[1:]
+        matched = match_flag(body)
+        if matched is None:
+            i += 1
+            continue
+        name, rest, kind = matched
+        if name != flag_name:
+            i += 1
+            continue
+        rest_no_eq = drop_eq(rest)
+        if kind in (KIND_PREFIX, KIND_ANY, KIND_OPTPREFIX) or (
+            kind == KIND_HAS and rest_no_eq != ""
+        ):
+            val = rest_no_eq if rest_no_eq != "" else rest
+            if val.startswith("/"):
+                return val
+            i += 1
+            continue
+        if kind in (KIND_HAS, KIND_SEP):
+            if i + 1 >= n:
+                raise OptPOutStableError("flag missing argument")
+            val = expanded[i + 1]
+            if val.startswith("/"):
+                return val
+            i += 2
+            continue
+        i += 1
+    return None
+
+
+def library_make_shadow_root(
+    cwd: str, expanded: list[str], out: str, roots: list[str]
+) -> str:
+    """Writable directory for library --make -optP shadow materialization.
+
+    FACT (700000Z v2 capture): Cabal-syntax host configure `--make` with
+    `is_cabal_library_make_optp_probe` true fails `materialize_one` at
+    `os.access(dest_root, W_OK)` when dest_root is read-only process cwd.
+    Prefer cwd when writable; else first writable `-outputdir` or `-odir`
+    under roots (captured argv sets both to package `build/`).
+    """
+    ord_n = _INVOCATION_ORDINAL
+    if path_trace_enabled():
+        path_trace_emit(
+            evt="cwd_role",
+            role="process_cwd",
+            flag="-",
+            raw=cwd,
+            cwd=cwd,
+            roots=roots,
+            ord_override=ord_n,
+        )
+        for flag_name, val in collect_dir_flag_candidates(expanded, cwd):
+            path_trace_emit(
+                evt="dir_flag",
+                role="parsed",
+                flag=flag_name,
+                raw=val,
+                cwd=cwd,
+                roots=roots,
+                ord_override=ord_n,
+            )
+    cwd_real = os.path.realpath(cwd)
+    candidates: list[str] = []
+    if os.path.isdir(cwd_real) and is_under_any(cwd_real, roots):
+        candidates.append(cwd_real)
+    for flag_name in ("outputdir", "odir"):
+        val = expanded_flag_path(expanded, flag_name)
+        if val is None:
+            continue
+        p = os.path.realpath(val)
+        if os.path.isdir(p) and is_under_any(p, roots) and p not in candidates:
+            candidates.append(p)
+    for idx, candidate in enumerate(candidates):
+        role = "cwd" if idx == 0 and candidate == cwd_real else "dir_flag"
+        flag = "-" if role == "cwd" else "outputdir|odir"
+        if path_trace_enabled():
+            path_trace_emit(
+                evt="candidate",
+                role=role,
+                flag=flag,
+                raw=candidate,
+                cwd=cwd,
+                roots=roots,
+                ord_override=ord_n,
+            )
+        if os.access(candidate, os.W_OK):
+            if path_trace_enabled():
+                path_trace_emit(
+                    evt="selected",
+                    role="library_make_shadow",
+                    flag=flag,
+                    branch="writable",
+                    raw=candidate,
+                    cwd=cwd,
+                    roots=roots,
+                    ord_override=ord_n,
+                )
+            h2010_probe_trace_record_shadow(
+                role="library_make_shadow",
+                branch="writable",
+                raw=candidate,
+                cwd=cwd,
+                roots=roots,
+            )
+            return candidate
+    if path_trace_enabled():
+        path_trace_emit(
+            evt="reject",
+            role="library_make_shadow",
+            flag="-",
+            branch="no_writable_candidate",
+            raw=cwd,
+            cwd=cwd,
+            roots=roots,
+            ord_override=ord_n,
+        )
+    h2010_probe_trace_record_shadow(
+        role="library_make_shadow",
+        branch="no_writable_candidate",
+        raw=cwd,
+        cwd=cwd,
+        roots=roots,
+    )
+    raise OptPOutStableError("source dir is not writable")
+
+
 def source_dir_of(path: str) -> str:
     d = os.path.dirname(path)
     if d == "":
@@ -960,15 +1678,64 @@ def materialize_one(
     out: str,
     dest_root: str,
     roots: list[str],
+    *,
+    cwd: str = ".",
 ) -> str:
     """Copy abs_path to dest_root/SHADOW/suffix. Return dest path."""
+    ord_n = _INVOCATION_ORDINAL
+    if path_trace_enabled():
+        path_trace_emit(
+            evt="materialize",
+            role="dest_root",
+            flag="-",
+            raw=dest_root,
+            cwd=cwd,
+            roots=roots,
+            ord_override=ord_n,
+        )
     suffix = out_relative_suffix(abs_path, out)
     if suffix is None:
         raise OptPOutStableError("internal: not under $out")
     verify_regular_file_under_out(abs_path, out)
     if not os.path.isdir(dest_root):
+        if path_trace_enabled():
+            path_trace_emit(
+                evt="reject",
+                role="materialize_one",
+                flag="-",
+                branch="not_a_directory",
+                raw=dest_root,
+                cwd=cwd,
+                roots=roots,
+                ord_override=ord_n,
+            )
+        h2010_probe_trace_record_shadow(
+            role="materialize_one",
+            branch="not_a_directory",
+            raw=dest_root,
+            cwd=cwd,
+            roots=roots,
+        )
         raise OptPOutStableError("source dir is not a directory")
     if not os.access(dest_root, os.W_OK):
+        if path_trace_enabled():
+            path_trace_emit(
+                evt="reject",
+                role="materialize_one",
+                flag="-",
+                branch="dest_root_not_writable",
+                raw=dest_root,
+                cwd=cwd,
+                roots=roots,
+                ord_override=ord_n,
+            )
+        h2010_probe_trace_record_shadow(
+            role="materialize_one",
+            branch="dest_root_not_writable",
+            raw=dest_root,
+            cwd=cwd,
+            roots=roots,
+        )
         raise OptPOutStableError("source dir is not writable")
     dest = Path(dest_root) / SHADOW_DIRNAME / Path(*suffix.split("/"))
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -999,25 +1766,215 @@ def maybe_out_file(value: str, out: str) -> str | None:
     return None
 
 
+_STORE_HASH_COMPONENT = __import__("re").compile(r"^[0-9a-z]{32}-[A-Za-z0-9._+-]+$")
+
+
+def rel_has_store_hash_component(rel: str) -> bool:
+    """True if any relative path component embeds a nix store hash prefix."""
+    for part in rel.split("/"):
+        if part in ("", ".", ".."):
+            continue
+        if _STORE_HASH_COMPONENT.match(part):
+            return True
+    return False
+
+
+def dest_under_approved_shadow(dest_real: str, source_dirs: list[str]) -> bool:
+    dest_norm = os.path.realpath(dest_real)
+    for sd in source_dirs:
+        shadow_base = os.path.realpath(os.path.join(sd, SHADOW_DIRNAME))
+        if dest_norm == shadow_base or is_under_root(dest_norm, shadow_base):
+            return True
+    return False
+
+
+def dest_under_cwd_local_shadow(dest_real: str, cwd_real: str) -> bool:
+    """True when dest is under cwd/.p-det-optp-out-stable/ (no_out_optp rsp)."""
+    dest_norm = os.path.realpath(dest_real)
+    shadow_base = os.path.realpath(os.path.join(cwd_real, SHADOW_DIRNAME))
+    if dest_norm == shadow_base:
+        return True
+    return is_under_root(dest_norm, shadow_base)
+
+
+def cwd_local_rsp_relative_fail_gate(
+    dest_real: str,
+    cwd_real: str,
+    roots: list[str],
+) -> str:
+    """Gate classifier for no_out_optp rsp rewrite (empty source_dirs)."""
+    dest_norm = os.path.realpath(dest_real)
+    if not is_unique_rsp_path(dest_real):
+        return "dest_not_unique_rsp"
+    if not dest_under_cwd_local_shadow(dest_norm, cwd_real):
+        return "dest_not_under_cwd_local_shadow"
+    if not is_under_any(dest_norm, roots):
+        return "dest_not_under_roots"
+    rel = posix(os.path.relpath(dest_norm, cwd_real))
+    if os.path.isabs(rel) or rel == "" or "\x00" in rel:
+        return "rel_invalid"
+    if rel_has_store_hash_component(rel):
+        return "rel_has_store_hash"
+    joined = os.path.normpath(os.path.join(cwd_real, rel))
+    if os.path.realpath(joined) != dest_norm:
+        return "relpath_bind_mismatch"
+    return "ok"
+
+
+def cwd_local_rsp_relative_optp(
+    dest_real: str,
+    cwd_real: str,
+    roots: list[str],
+) -> str:
+    """GHC cwd-relative @rsp for no_out_optp rewrite under cwd local shadow."""
+    dest_norm = os.path.realpath(dest_real)
+    gate = cwd_local_rsp_relative_fail_gate(dest_norm, cwd_real, roots)
+    if gate != "ok":
+        shadow_rel_trace_emit(
+            site="cwd_local_rsp_relative_optp",
+            gate=gate,
+            source_dirs_n=0,
+            branch="no_out_optp",
+        )
+        raise OptPOutStableError("shadow relative path escapes cwd")
+    return posix(os.path.relpath(dest_norm, cwd_real))
+
+
+def rsp_relative_optp(
+    dest_real: str,
+    cwd_real: str,
+    source_dirs: list[str],
+    roots: list[str],
+) -> str:
+    """Dispatch rsp/@ rel: approved shadow when source_dirs non-empty else cwd-local."""
+    if source_dirs:
+        return approved_shadow_relative_optp(dest_real, cwd_real, source_dirs, roots)
+    return cwd_local_rsp_relative_optp(dest_real, cwd_real, roots)
+
+
+def approved_shadow_relative_fail_gate(
+    dest_real: str,
+    cwd_real: str,
+    source_dirs: list[str],
+    roots: list[str],
+) -> str:
+    """Which approved_shadow_relative_optp gate would reject (or ok)."""
+    dest_norm = os.path.realpath(dest_real)
+    if not dest_under_approved_shadow(dest_norm, source_dirs):
+        return "dest_not_under_approved_shadow"
+    if not is_under_any(dest_norm, roots):
+        return "dest_not_under_roots"
+    rel = posix(os.path.relpath(dest_norm, cwd_real))
+    if os.path.isabs(rel) or rel == "" or "\x00" in rel:
+        return "rel_invalid"
+    if rel_has_store_hash_component(rel):
+        return "rel_has_store_hash"
+    joined = os.path.normpath(os.path.join(cwd_real, rel))
+    if os.path.realpath(joined) != dest_norm:
+        return "relpath_bind_mismatch"
+    return "ok"
+
+
+_SHADOW_REL_TRACE_BUFFER: list[str] = []
+
+
+def shadow_rel_trace_enabled() -> bool:
+    return (
+        capture_on_error_enabled()
+        and capture_v2_enabled()
+        and os.environ.get("GHC_JVM_OPTP_CAPTURE_SHADOW_REL_TRACE") == "1"
+    )
+
+
+def shadow_rel_trace_reset() -> None:
+    global _SHADOW_REL_TRACE_BUFFER
+    _SHADOW_REL_TRACE_BUFFER = []
+
+
+def shadow_rel_trace_emit(
+    *,
+    site: str,
+    gate: str,
+    source_dirs_n: int,
+    branch: str = "-",
+) -> None:
+    if not shadow_rel_trace_enabled():
+        return
+    if len(_SHADOW_REL_TRACE_BUFFER) >= MAX_PATH_TRACE_LINES:
+        return
+    _SHADOW_REL_TRACE_BUFFER.append(
+        " ".join(
+            [
+                SHADOW_REL_TRACE_PREFIX,
+                "site=" + site,
+                "gate=" + gate,
+                "source_dirs_n=" + str(source_dirs_n),
+                "branch=" + branch,
+            ]
+        )
+    )
+
+
+def shadow_rel_trace_flush() -> None:
+    if not shadow_rel_trace_enabled():
+        return
+    for line in _SHADOW_REL_TRACE_BUFFER:
+        print(line, file=sys.stderr)
+    _SHADOW_REL_TRACE_BUFFER.clear()
+
+
+def approved_shadow_relative_optp(
+    dest_real: str,
+    cwd_real: str,
+    source_dirs: list[str],
+    roots: list[str],
+) -> str:
+    """GHC cwd-relative -optP string for materialized shadow dest.
+
+    FACT (860000Z): Cabal-syntax host cwd is read-only src/; shadow_root is
+    sibling outputdir/build/. relpath(cwd, dest) may require `..` when dest is
+    under shadow_root/.p-det-optp-out-stable/. Permit `..` only when:
+    - dest resolves under an approved shadow subtree of source_dirs;
+    - join(cwd, rel) realpath equals dest realpath (no symlink/canonical drift);
+    - dest stays within writable roots;
+    - rel has no store-hash components (topology-stable string).
+    """
+    dest_norm = os.path.realpath(dest_real)
+    gate = approved_shadow_relative_fail_gate(dest_norm, cwd_real, source_dirs, roots)
+    if gate != "ok":
+        shadow_rel_trace_emit(
+            site="approved_shadow_relative_optp",
+            gate=gate,
+            source_dirs_n=len(source_dirs),
+        )
+        raise OptPOutStableError("shadow relative path escapes cwd")
+    rel = posix(os.path.relpath(dest_norm, cwd_real))
+    return rel
+
+
 def rewrite_optp_argv(
     argv: list[str],
     out: str,
     source_dirs: list[str],
     roots: list[str],
     created: list[str],
+    *,
+    cwd: str,
 ) -> list[str]:
-    """Rewrite -optP $out files. Same relative string. Copy per source dir."""
+    """Rewrite -optP $out files. Relative -optP string is from process cwd."""
 
     def rewrite_value(value: str) -> str:
         suffix = maybe_out_file(value, out)
         if suffix is None:
             return value
-        rel = hashed_rel(suffix)
+        dest_real: str | None = None
         for dest_root in source_dirs:
-            created.append(materialize_one(value, out, dest_root, roots))
-        if rel.startswith("..") or os.path.isabs(rel):
-            raise OptPOutStableError("shadow relative path is not relative")
-        return rel
+            dest_real = materialize_one(value, out, dest_root, roots, cwd=cwd)
+            created.append(dest_real)
+        if dest_real is None:
+            raise OptPOutStableError("internal: no shadow dest")
+        cwd_real = os.path.realpath(cwd)
+        return approved_shadow_relative_optp(dest_real, cwd_real, source_dirs, roots)
 
     new: list[str] = []
     i = 0
@@ -1160,6 +2117,53 @@ def is_cabal_library_make_optp_probe(expanded: list[str], out: str) -> bool:
     return True
 
 
+def cabal_library_module_leftover_count(expanded: list[str]) -> int:
+    """Count module-name leftovers after mode/dyn flag consumption."""
+    leftovers, _ = consume_dyn_flags(expanded)
+    src_tokens = partition_args(leftovers)
+    return sum(1 for t in src_tokens if looks_like_module_name(t))
+
+
+def is_cabal_library_make_haskell2010_optp_probe(expanded: list[str], out: str) -> bool:
+    """True for 790000Z-verified Cabal-syntax host library --make argv class.
+
+    FACT (790000Z path trace): modes=--make leftover=140 rsp=1 n=215;
+    -fbuilding-cabal-package -XHaskell2010 (no -XNoImplicitPrelude);
+    -hide-all-packages -optP-include $out macros; -outputdir/-odir;
+    materialize_one dest_root_not_writable on identify_source_dirs path.
+    Distinct from is_cabal_library_make_optp_probe (-XNoImplicitPrelude).
+    """
+    if "--make" not in expanded:
+        return False
+    if "-fbuilding-cabal-package" not in expanded:
+        return False
+    if "-XHaskell2010" not in expanded:
+        return False
+    if "-XNoImplicitPrelude" in expanded:
+        return False
+    if "-no-hs-main" in expanded:
+        return False
+    if "-hide-all-packages" not in expanded:
+        return False
+    if "-optP-include" not in expanded:
+        return False
+    if not collect_out_optp_files(expanded, out):
+        return False
+    if (
+        expanded_flag_path(expanded, "outputdir") is None
+        and expanded_flag_path(expanded, "odir") is None
+    ):
+        return False
+    if cabal_library_module_leftover_count(expanded) < 1:
+        return False
+    for forbidden in ("-c", "-E", "-M", "-S", "-C", "--interactive", "--info"):
+        if forbidden in expanded:
+            return False
+    if any(tok in QUERY_PASSTHROUGH_TOKENS for tok in expanded):
+        return False
+    return True
+
+
 def is_cabal_library_abi_hash_install_optp_probe(expanded: list[str], out: str) -> bool:
     """True for captured Cabal library install --abi-hash argv with $out -optP.
 
@@ -1255,7 +2259,10 @@ def is_pure_query_passthrough(expanded: list[str]) -> bool:
 
 def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
     expanded = expand_response(argv)
+    h2010_probe_trace_record_predicate(expanded, out, argv)
     if is_pure_query_passthrough(expanded):
+        branch, order = "query_passthrough", 0
+        h2010_probe_trace_record_branch(branch, order)
         return TransformResult(
             argv=list(argv),
             created=[],
@@ -1270,27 +2277,45 @@ def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
     if out_files:
         roots = writable_roots(cwd, out)
         if is_configure_optp_only_probe(expanded, out):
+            branch, order = "configure_optp_only", 1
+            h2010_probe_trace_record_branch(branch, order)
             cwd_real = os.path.realpath(cwd)
             source_dirs = [cwd_real]
             cwd_lookup = True
         elif is_cabal_make_optp_probe(expanded, out):
+            branch, order = "cabal_make", 2
+            h2010_probe_trace_record_branch(branch, order)
             cwd_real = os.path.realpath(cwd)
             source_dirs = [cwd_real]
             cwd_lookup = True
         elif is_cabal_library_make_optp_probe(expanded, out):
-            cwd_real = os.path.realpath(cwd)
-            source_dirs = [cwd_real]
+            branch, order = "nip_library_make", 3
+            h2010_probe_trace_record_branch(branch, order)
+            shadow_root = library_make_shadow_root(cwd, expanded, out, roots)
+            source_dirs = [shadow_root]
+            cwd_lookup = True
+        elif is_cabal_library_make_haskell2010_optp_probe(expanded, out):
+            branch, order = "h2010_library_make", 4
+            h2010_probe_trace_record_branch(branch, order)
+            shadow_root = library_make_shadow_root(cwd, expanded, out, roots)
+            source_dirs = [shadow_root]
             cwd_lookup = True
         elif is_cabal_library_abi_hash_install_optp_probe(expanded, out):
+            branch, order = "abi_hash_install", 5
+            h2010_probe_trace_record_branch(branch, order)
             cwd_real = os.path.realpath(cwd)
             source_dirs = [cwd_real]
             cwd_lookup = True
         else:
+            branch, order = "identify_source_dirs", 6
+            h2010_probe_trace_record_branch(branch, order)
             source_dirs, cwd_lookup = identify_source_dirs(expanded, cwd, out)
         rewritten = rewrite_optp_argv(
-            expanded, out, source_dirs, roots, created
+            expanded, out, source_dirs, roots, created, cwd=cwd
         )
     else:
+        branch, order = "no_out_optp", 0
+        h2010_probe_trace_record_branch(branch, order)
         rewritten = expanded
     added = [a for a in rewritten if a not in expanded]
     if any(a == "-I." or a.startswith("-iquote") for a in added):
@@ -1340,8 +2365,32 @@ def argv_had_response_file(argv: list[str]) -> bool:
     return any(a.startswith("@") and not a.startswith("@@") for a in argv)
 
 
-def unique_rsp_path(cwd: str) -> Path:
-    shadow = Path(cwd) / SHADOW_DIRNAME
+def writable_rsp_root(source_dirs: list[str], cwd: str, roots: list[str]) -> str:
+    """Writable directory for per-invocation ghc.*.rsp under SHADOW_DIRNAME.
+
+    FACT (890000Z): library_make_shadow_root selects writable shadow_root while
+    process cwd may be read-only; unique_rsp_path(cwd) fails closed.
+    """
+    cwd_real = os.path.realpath(cwd)
+    for sd in source_dirs:
+        sd_real = os.path.realpath(sd)
+        if (
+            os.path.isdir(sd_real)
+            and is_under_any(sd_real, roots)
+            and os.access(sd_real, os.W_OK)
+        ):
+            return sd_real
+    if (
+        os.path.isdir(cwd_real)
+        and is_under_any(cwd_real, roots)
+        and os.access(cwd_real, os.W_OK)
+    ):
+        return cwd_real
+    raise OptPOutStableError("response file shadow root not writable")
+
+
+def unique_rsp_path(writable_root: str) -> Path:
+    shadow = Path(writable_root) / SHADOW_DIRNAME
     shadow.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(
         prefix="ghc.",
@@ -1352,6 +2401,91 @@ def unique_rsp_path(cwd: str) -> Path:
     return Path(name)
 
 
+def atomic_write_text(path: Path, text: str) -> None:
+    """Write rsp bytes via temp file + replace in the shadow dir."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def is_rsp_at_token(arg: str) -> bool:
+    return arg.startswith("@") and not arg.startswith("@@")
+
+
+def created_rsp_paths(created: list[str]) -> list[str]:
+    return [p for p in created if is_unique_rsp_path(p)]
+
+
+def approved_shadow_relative_at_token(
+    at_token: str,
+    expected_dest_real: str,
+    cwd_real: str,
+    source_dirs: list[str],
+    roots: list[str],
+) -> str:
+    """Validate rewritten @ token for the exact ghc.*.rsp created this invocation.
+
+    Shares approved_shadow_relative_optp confinement (shadow subtree, roots,
+    store-hash-free rel, realpath join bind) and requires byte identity with the
+    expected_dest_real path from unique_rsp_path + atomic_write_text.
+    """
+    if not is_rsp_at_token(at_token):
+        raise OptPOutStableError("rewritten response file would be forwarded")
+    dest_norm = os.path.realpath(expected_dest_real)
+    if not is_unique_rsp_path(expected_dest_real):
+        raise OptPOutStableError("rewritten response file would be forwarded")
+    try:
+        st = os.lstat(expected_dest_real)
+    except OSError as exc:
+        raise OptPOutStableError("rewritten response file would be forwarded") from exc
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise OptPOutStableError("rewritten response file would be forwarded")
+    rel = rsp_relative_optp(dest_norm, cwd_real, source_dirs, roots)
+    if at_token != "@" + rel:
+        raise OptPOutStableError("rewritten response file would be forwarded")
+    return rel
+
+
+def rsp_relative_at_token(
+    at_token: str,
+    expected_dest_real: str,
+    cwd_real: str,
+    source_dirs: list[str],
+    roots: list[str],
+) -> str:
+    """Alias for approved_shadow_relative_at_token (Revision 24 dispatch)."""
+    return approved_shadow_relative_at_token(
+        at_token, expected_dest_real, cwd_real, source_dirs, roots
+    )
+
+
+def assert_no_foreign_rsp_forward(
+    ghc_args: list[str],
+    cwd: str,
+    out: str,
+    source_dirs: list[str],
+    created: list[str],
+) -> None:
+    """Reject original or stale @rsp tokens; accept only this invocation's rewrite."""
+    at_tokens = [a for a in ghc_args if is_rsp_at_token(a)]
+    rsp_created = created_rsp_paths(created)
+    if not at_tokens:
+        if any(is_rsp_at_token(a) for a in ghc_args):
+            raise OptPOutStableError("original response file would be forwarded")
+        return
+    if len(at_tokens) != 1 or len(rsp_created) != 1:
+        raise OptPOutStableError("rewritten response file would be forwarded")
+    roots = writable_roots(cwd, out)
+    cwd_real = os.path.realpath(cwd)
+    approved_shadow_relative_at_token(
+        at_tokens[0],
+        rsp_created[0],
+        cwd_real,
+        source_dirs,
+        roots,
+    )
+
+
 def ghc_argv_after_transform(
     user_argv: list[str],
     out: str,
@@ -1359,20 +2493,42 @@ def ghc_argv_after_transform(
     *,
     had_response_file: bool,
     created: list[str] | None = None,
-) -> list[str]:
+) -> tuple[list[str], list[str]]:
     result = transform(user_argv, out, cwd)
     if created is not None:
         created.extend(result.created)
     if result.passthrough:
-        return [OBJDET, *user_argv]
+        return [OBJDET, *user_argv], result.source_dirs
     if had_response_file:
-        rsp = unique_rsp_path(cwd)
-        rsp.write_text(escape_args(result.argv), encoding="utf-8")
+        roots = writable_roots(cwd, out)
+        rsp_root = writable_rsp_root(result.source_dirs, cwd, roots)
+        rsp = unique_rsp_path(rsp_root)
+        atomic_write_text(rsp, escape_args(result.argv))
         if created is not None:
             created.append(str(rsp))
-        rel = posix(os.path.relpath(str(rsp), cwd))
-        return [OBJDET, "@" + rel]
-    return [OBJDET, *result.argv]
+        cwd_real = os.path.realpath(cwd)
+        branch, _order = resolve_transform_branch(expand_response(user_argv), out)
+        if result.source_dirs:
+            gate = approved_shadow_relative_fail_gate(
+                str(rsp), cwd_real, result.source_dirs, roots
+            )
+        else:
+            gate = cwd_local_rsp_relative_fail_gate(str(rsp), cwd_real, roots)
+        shadow_rel_trace_emit(
+            site="ghc_argv_after_transform_rsp",
+            gate=gate,
+            source_dirs_n=len(result.source_dirs),
+            branch=branch,
+        )
+        rel = rsp_relative_optp(
+            str(rsp), cwd_real, result.source_dirs, roots
+        )
+        at_token = "@" + rel
+        approved_shadow_relative_at_token(
+            at_token, str(rsp), cwd_real, result.source_dirs, roots
+        )
+        return [OBJDET, at_token], result.source_dirs
+    return [OBJDET, *result.argv], result.source_dirs
 
 
 def parse_helper_argv(argv: list[str]) -> tuple[str, str, list[str]]:
@@ -1650,8 +2806,53 @@ def capture_on_error_enabled() -> bool:
     return os.environ.get("GHC_JVM_OPTP_CAPTURE") == "1"
 
 
+def capture_v2_enabled() -> bool:
+    return capture_on_error_enabled() and os.environ.get("GHC_JVM_OPTP_CAPTURE_V2") == "1"
+
+
+def sanitize_exc_message(exc: BaseException) -> str:
+    msg = str(exc).replace("\n", " ").strip()
+    if looks_secret(msg):
+        return "<redacted>"
+    if len(msg) > 160:
+        return msg[:160] + "…"
+    return msg
+
+
+def rsp_capture_line(user: list[str]) -> str | None:
+    for arg in user:
+        if not arg.startswith("@") or arg.startswith("@@"):
+            continue
+        path = arg[1:]
+        try:
+            expanded = expand_response([arg])
+        except OptPOutStableError:
+            return RSP_CAPTURE_PREFIX + " err=expand-failed"
+        tokens, _, leftover = redact_expanded_argv(expanded)
+        body = " ".join(tokens)
+        return (
+            RSP_CAPTURE_PREFIX
+            + " leftover="
+            + str(leftover)
+            + " n="
+            + str(len(tokens))
+            + " : "
+            + body
+        )
+    return None
+
+
+def exc_capture_line(exc: BaseException) -> str:
+    return EXC_CAPTURE_PREFIX + " err=" + error_code(exc) + " msg=" + sanitize_exc_message(exc)
+
+
 def argv_shape_line(
-    user: list[str], exc: BaseException | None = None, *, prefix: str = SHAPE_PREFIX
+    user: list[str],
+    exc: BaseException | None = None,
+    *,
+    prefix: str = SHAPE_PREFIX,
+    max_tokens: int = MAX_SHAPE_TOKENS,
+    max_bytes: int = MAX_SHAPE_BYTES,
 ) -> str:
     """Deterministic redacted argv shape. Never contains raw values."""
     rsp = 1 if argv_had_response_file(user) else 0
@@ -1671,8 +2872,8 @@ def argv_shape_line(
             else:
                 expanded.append("<file>")
     tokens, modes, leftover = redact_expanded_argv(expanded)
-    if len(tokens) > MAX_SHAPE_TOKENS:
-        tokens = tokens[:MAX_SHAPE_TOKENS] + ["<truncated>"]
+    if len(tokens) > max_tokens:
+        tokens = tokens[:max_tokens] + ["<truncated>"]
     mode_s = ",".join(modes) if modes else "none"
     err = error_code(exc) if exc is not None else "ok"
     head = (
@@ -1684,15 +2885,15 @@ def argv_shape_line(
         + " rsp="
         + str(rsp)
         + " n="
-        + str(min(len(tokens), MAX_SHAPE_TOKENS))
+        + str(min(len(tokens), max_tokens))
         + " err="
         + err
         + " :"
     )
     body = " ".join(tokens)
     line = head + ((" " + body) if body else "")
-    if len(line.encode("ascii", "replace")) > MAX_SHAPE_BYTES:
-        raw = line.encode("ascii", "replace")[: MAX_SHAPE_BYTES - 12] + b" <truncated>"
+    if len(line.encode("ascii", "replace")) > max_bytes:
+        raw = line.encode("ascii", "replace")[: max_bytes - 12] + b" <truncated>"
         line = raw.decode("ascii", "replace")
     return line
 
@@ -1710,27 +2911,60 @@ def main(argv: list[str] | None = None) -> int:
             list(sys.argv[1:] if argv is None else argv)
         )
         parsed = True
+        libffi_active = libffi_trace_enabled() and is_libffi_invocation_cwd(cwd)
+        if libffi_active:
+            libffi_trace_reset()
+            libffi_trace_record_enter(user, cwd, out)
+        if path_trace_enabled() or h2010_probe_trace_enabled() or libffi_active:
+            path_trace_begin_invocation()
+        if h2010_probe_trace_enabled():
+            h2010_probe_trace_reset()
         had = argv_had_response_file(user)
-        ghc_args = ghc_argv_after_transform(
+        ghc_args, source_dirs = ghc_argv_after_transform(
             user, out, cwd, had_response_file=had, created=created
         )
         allow_orig_rsp = is_pure_query_passthrough(expand_response(user))
-        if not allow_orig_rsp and any(
-            a.startswith("@")
-            and not a.startswith("@" + SHADOW_DIRNAME)
-            for a in ghc_args
-        ):
-            raise OptPOutStableError("original response file would be forwarded")
+        if not allow_orig_rsp:
+            assert_no_foreign_rsp_forward(ghc_args, cwd, out, source_dirs, created)
         proc = subprocess.run([real_ghc, *ghc_args], cwd=cwd)
         rc = proc.returncode
+        if libffi_active:
+            libffi_trace_record_exit(rc)
+            libffi_trace_emit_argv_capture(user)
+            path_trace_flush()
+            libffi_trace_flush()
     except OptPOutStableError as exc:
         print("OptPOutStableError", file=sys.stderr)
-        if capture_on_error_enabled() and parsed:
+        if libffi_trace_enabled() and parsed and is_libffi_invocation_cwd(cwd):
+            libffi_trace_record_exit(2, exc)
+            libffi_trace_emit_argv_capture(user, exc)
+            path_trace_flush()
+            shadow_rel_trace_flush()
+            libffi_trace_flush()
+        elif capture_on_error_enabled() and parsed:
             try:
                 print(
                     argv_shape_line(user, exc, prefix=CAPTURE_PREFIX),
                     file=sys.stderr,
                 )
+                if capture_v2_enabled():
+                    print(exc_capture_line(exc), file=sys.stderr)
+                    print(
+                        argv_shape_line(
+                            user,
+                            exc,
+                            prefix=CAPTURE_V2_PREFIX,
+                            max_tokens=MAX_V2_SHAPE_TOKENS,
+                            max_bytes=MAX_V2_SHAPE_BYTES,
+                        ),
+                        file=sys.stderr,
+                    )
+                    rsp_line = rsp_capture_line(user)
+                    if rsp_line is not None:
+                        print(rsp_line, file=sys.stderr)
+                    path_trace_flush()
+                    h2010_probe_trace_flush()
+                    shadow_rel_trace_flush()
             except Exception:
                 print(CAPTURE_PREFIX + " err=capture-failed", file=sys.stderr)
         if ARGV_SHAPE_ON_ERROR and parsed:
