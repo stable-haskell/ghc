@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-review",
+  "goal_id": "0020",
+  "role": "adversarial-correctness-reviewer",
+  "base_commit": "3a4e83631427e4068210d854f862d2a91f90dd8f",
+  "final_commit": "3a4e83631427e4068210d854f862d2a91f90dd8f",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "diagnostic_only": true,
+    "semantic_wire_may_proceed": false,
+    "may_wire_scope": "diagnostic capture only: copy oracle/0001/evidence/2026-08-23T950000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-proposal/proposed_optp_out_stable.py (SHA-256 0b4fe54e70276c9fcc9625af629a871e5ca99e40891e5912aa1eeb800df1a1c1) plus temporary native-ghc-capture-libffi enablement per capture-plan.md. One supervised NEW-drv .#native-ghc-capture-libffi --offline. Extract stage2 host libffi package log only.",
+    "must_not": [
+      "wire 0b4fe54e on .#native-ghc routine path",
+      "wire d1cc1226 semantic on native-ghc without separate 930000Z authorization",
+      "enable capture on semantic wire slice",
+      "infer argv/semantics from 940000Z logs without capture",
+      "claim H2010 Cabal-syntax falsifier evaluated from libffi capture",
+      "--rebuild incomplete outs",
+      "start E6 / E7",
+      "complete Goal 0020",
+      "push"
+    ],
+    "distinguishes_libffi_from_cabal_syntax": true,
+    "h2010_falsifier_unevaluated_by_design": true,
+    "capture_wire_may_proceed": true,
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false
+  },
+  "summary": "VERDICT: MAY wire diagnostic capture only (0b4fe54e + native-ghc-capture-libffi). Gating, per-invocation libffi trace, v2/rsp/exc layering, package-log routing, and mandatory cleanup are complete. Distinguishes libffi ord/class from prior Cabal-syntax H2010 captures via cwd marker and package-ordering record. Cabal-syntax falsifier remains explicitly unevaluated.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "940000Z stage2 host libffi log 4 lines with OptPOutStableError; no stage2 Cabal-syntax log path.",
+      "evidence": ["950000Z/package-ordering.md", "dc57ef77…"]
+    },
+    {
+      "kind": "inference",
+      "text": "OptPLibffiTrace enter/branch/exit per ord plus v2 on all libffi paths suffices to classify libffi-specific failure without semantic change when flags off.",
+      "evidence": ["test_enter_exit_lines_redacted", "test_semantic_round_trip_unchanged_when_trace_off"]
+    },
+    {
+      "kind": "inference",
+      "text": "vs 840000Z H2010 probe trace: libffi cwd marker targets orthogonal package class; ordering doc prevents Cabal-syntax falsifier conflation.",
+      "evidence": ["package-ordering.md", "build-layout.md"]
+    },
+    {
+      "kind": "inference",
+      "text": "Capture gating requires CAPTURE+V2+LIBFFI_TRACE; live de900dd4 unchanged; no routine capture.",
+      "evidence": ["test_live_unchanged_no_libffi_capture", "test_no_routine_capture_in_live_flake"]
+    }
+  ],
+  "findings": {
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 0
+  }
+}

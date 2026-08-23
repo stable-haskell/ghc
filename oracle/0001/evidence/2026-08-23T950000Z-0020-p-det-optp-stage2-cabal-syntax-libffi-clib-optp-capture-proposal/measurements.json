@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "wired": false,
+  "parent_wire": "940000Z",
+  "parent_commit": "3a4e83631427e4068210d854f862d2a91f90dd8f",
+  "base_combined_semantic_sha256": "d1cc1226efec139290ed60f189bde10869bbc18f0e2a75fb0339e79b73c8c2f4",
+  "proposed_helper_sha256": "0b4fe54e70276c9fcc9625af629a871e5ca99e40891e5912aa1eeb800df1a1c1",
+  "live_helper_sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14",
+  "940000Z_incomplete_out": "xcgj3blfvrmkwcqg4ra07ls7l45ihh1c-ghc-jvm-native-oracle-9.14",
+  "940000Z_stage2_libffi_host_log_sha256": "dc57ef771163caf3c45cec14ec03f7fc739be088ef12577e38b9722110215c56",
+  "h2010_stage2_host_cabal_syntax_reached_940000Z": false,
+  "capture_env": [
+    "GHC_JVM_OPTP_CAPTURE=1",
+    "GHC_JVM_OPTP_CAPTURE_V2=1",
+    "GHC_JVM_OPTP_CAPTURE_PATH_TRACE=1",
+    "GHC_JVM_OPTP_CAPTURE_LIBFFI_TRACE=1"
+  ],
+  "capture_flake_target": "native-ghc-capture-libffi"
+}

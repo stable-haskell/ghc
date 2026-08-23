@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fragment for native-ghc-capture-libffi buildPhase (NOT wired; proposal only).
+export GHC_JVM_OPTP_CAPTURE=1
+export GHC_JVM_OPTP_CAPTURE_V2=1
+export GHC_JVM_OPTP_CAPTURE_PATH_TRACE=1
+export GHC_JVM_OPTP_CAPTURE_LIBFFI_TRACE=1

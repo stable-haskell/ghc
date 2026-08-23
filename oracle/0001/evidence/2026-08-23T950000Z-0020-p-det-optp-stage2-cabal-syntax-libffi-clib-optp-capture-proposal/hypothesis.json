@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "hypothesis": "940000Z stage2 host libffi-clib OptPOutStableError is a distinct invocation class from prior Cabal-syntax H2010 probes; capture will reveal transform branch and exception code per ord without semantic change when flags off.",
+  "falsifier": "Supervised capture drv emits OptPLibffiTrace for every stage2 host libffi ord with v2/rsp/exc on error ord; stage2 Cabal-syntax log path absent.",
+  "non_goals": [
+    "semantic fix",
+    "H2010 Cabal-syntax falsifier evaluation",
+    "routine capture enablement"
+  ]
+}
