@@ -1,0 +1,2 @@
+2026-08-23T14:06:18Z retry attempt supervisor_pid=11536 wall=14400s no_output=1200s max_nproc=24 max_log_bytes=2147483648 poll_seconds=0.2 prior_evidence=2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire network=offline argv=nix build .#native-ghc-capture-cabal-syntax-h2010 -L --max-jobs 1 --cores 4 --offline --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-capture-cabal-syntax-h2010-retry
+2026-08-23T17:28:47Z done exit=1 stop=no-output wall=12148.1s log_bytes=59584 peak_nproc=1 child_pid=11537 supervisor_pid=11536
