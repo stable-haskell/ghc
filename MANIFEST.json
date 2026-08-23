@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2059,
+  "file_count": 2073,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 23845,
-      "sha256": "e3b384da3b5c02ca73e5b5eb99e4e1640773684d58f78dc8725bf019e729066c"
+      "bytes": 23854,
+      "sha256": "cf324cd2a74418ceffe82d5d08a4accac4096894fda3e493488334ab0a41303f"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -8603,6 +8603,76 @@
       "path": "oracle/0001/evidence/2026-08-23T103000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-review-addendum/report.json",
       "bytes": 2328,
       "sha256": "61214af0a47f865ed4981fe938f53b52cce370c0a06a42fe59692705cc499673"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/AUTHORIZED",
+      "bytes": 217,
+      "sha256": "2ff0a3eb892ebedb91c64f7f3640a0e24baf96f82f2d867873a2d0c4af58100c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/README.md",
+      "bytes": 1219,
+      "sha256": "a9254c9a714b225bf0b59066f9a299aed1e795b88ecee405717ceae7368f70e0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/SHA256SUMS",
+      "bytes": 1499,
+      "sha256": "be25267be462d1cbc1bc4f3af9a66b7846400c28249ba4ab3dc3a46ece18f2e8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/captured/pxnbg7z82qmwviy70avjsql65yfyh8jn-ghc-jvm-native-oracle-9.14/stage1/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0",
+      "bytes": 7988,
+      "sha256": "95bf30acf23a51a24e558f9d424b3ccf91da8fa986fd2173abcbb6e317bc8a34"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/captured/pxnbg7z82qmwviy70avjsql65yfyh8jn-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0",
+      "bytes": 165,
+      "sha256": "9bf3ccec8f8d8cc1590d7f4afa5c3d97778d83815297340115af4064f05e54eb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/captured/pxnbg7z82qmwviy70avjsql65yfyh8jn-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d",
+      "bytes": 2374,
+      "sha256": "dc09b5ef18b72adcd787859a6c1864a3f7d3e911609deb5a45fc2b44e4bc47c0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/diagnosis.md",
+      "bytes": 2161,
+      "sha256": "fe2fe958f98b17384515ed2c9bb3762dec0f7f73481c0361a1d4e0ffb108ec20"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/measurements.json",
+      "bytes": 1982,
+      "sha256": "f252d351ad315226df1ce3b99909cda80756836fa5bdabb61b10ad830645a76b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/nix-build.log",
+      "bytes": 231830,
+      "sha256": "d588ce7badcfd8e25cdd9614fd021e9f55b136052a5d6e3d3c99eba3aad9d941"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/prev_optp_out_stable.py",
+      "bytes": 54674,
+      "sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/supervise.stdout",
+      "bytes": 236236,
+      "sha256": "8df878b95c01fb6aaae1f8c798697afef062752377706c3bf83fb2d9f9336de6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/supervise_nix_build.py",
+      "bytes": 5829,
+      "sha256": "f79fc13f1ea1bff733f725d6f0a8f48339ce85ddeab09db20017066414e0db75"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/wired_optp_out_stable.py",
+      "bytes": 96942,
+      "sha256": "594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/wrapper.log",
+      "bytes": 4406,
+      "sha256": "6068c1574e0f1d19e99f86c0a29aefd5e54dad290d97934cf72d47eb6c5315e4"
     },
     {
       "path": "oracle/0001/evidence/2026-08-23T760000Z-0020-p-det-optp-stage2-cabal-syntax-combined-capture-wire/AUTHORIZED",

@@ -1,0 +1,37 @@
+Configuring library for libffi-clib-3.5.2...
+src/java_raw_api.c:328:46: error:
+     warning: 'ffi_java_raw_size' is deprecated [-Wdeprecated-declarations]
+      328 |   ffi_java_raw *raw = (ffi_java_raw*)alloca (ffi_java_raw_size (cif));
+          |                                              ^
+    |
+328 |   ffi_java_raw *raw = (ffi_java_raw*)alloca (ffi_java_raw_size (cif));
+    |                                              ^
+
+/nix/store/pxnbg7z82qmwviy70avjsql65yfyh8jn-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d/build/include/ffi.h:315:56: error:
+     note: 'ffi_java_raw_size' has been explicitly marked deprecated here
+      315 | size_t ffi_java_raw_size (ffi_cif *cif) __attribute__((deprecated));
+          |                                                        ^
+    |
+315 | size_t ffi_java_raw_size (ffi_cif *cif) __attribute__((deprecated));
+    |                                                        ^
+
+src/java_raw_api.c:331:3: error:
+     warning: 'ffi_java_ptrarray_to_raw' is deprecated [-Wdeprecated-declarations]
+      331 |   ffi_java_ptrarray_to_raw (cif, avalue, raw);
+          |   ^
+    |
+331 |   ffi_java_ptrarray_to_raw (cif, avalue, raw);
+    |   ^
+
+/nix/store/pxnbg7z82qmwviy70avjsql65yfyh8jn-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d/build/include/ffi.h:311:93: error:
+     note: 'ffi_java_ptrarray_to_raw' has been explicitly marked deprecated here
+      311 | void ffi_java_ptrarray_to_raw (ffi_cif *cif, void **args, ffi_java_raw *raw) __attribute__((deprecated));
+          |                                                                                             ^
+    |
+311 | void ffi_java_ptrarray_to_raw (ffi_cif *cif, void **args, ffi_java_raw *raw) __attribute__((deprecated));
+    |                                                                                             ^
+
+2 warnings generated.
+Preprocessing library for libffi-clib-3.5.2...
+Building library for libffi-clib-3.5.2...
+Installing library in /nix/store/pxnbg7z82qmwviy70avjsql65yfyh8jn-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d

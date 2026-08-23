@@ -1,0 +1,13 @@
+2ff0a3eb892ebedb91c64f7f3640a0e24baf96f82f2d867873a2d0c4af58100c  ./AUTHORIZED
+95bf30acf23a51a24e558f9d424b3ccf91da8fa986fd2173abcbb6e317bc8a34  ./captured/pxnbg7z82qmwviy70avjsql65yfyh8jn-ghc-jvm-native-oracle-9.14/stage1/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
+9bf3ccec8f8d8cc1590d7f4afa5c3d97778d83815297340115af4064f05e54eb  ./captured/pxnbg7z82qmwviy70avjsql65yfyh8jn-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
+dc09b5ef18b72adcd787859a6c1864a3f7d3e911609deb5a45fc2b44e4bc47c0  ./captured/pxnbg7z82qmwviy70avjsql65yfyh8jn-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d
+fe2fe958f98b17384515ed2c9bb3762dec0f7f73481c0361a1d4e0ffb108ec20  ./diagnosis.md
+f252d351ad315226df1ce3b99909cda80756836fa5bdabb61b10ad830645a76b  ./measurements.json
+d588ce7badcfd8e25cdd9614fd021e9f55b136052a5d6e3d3c99eba3aad9d941  ./nix-build.log
+de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14  ./prev_optp_out_stable.py
+a9254c9a714b225bf0b59066f9a299aed1e795b88ecee405717ceae7368f70e0  ./README.md
+f79fc13f1ea1bff733f725d6f0a8f48339ce85ddeab09db20017066414e0db75  ./supervise_nix_build.py
+8df878b95c01fb6aaae1f8c798697afef062752377706c3bf83fb2d9f9336de6  ./supervise.stdout
+594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d  ./wired_optp_out_stable.py
+6068c1574e0f1d19e99f86c0a29aefd5e54dad290d97934cf72d47eb6c5315e4  ./wrapper.log

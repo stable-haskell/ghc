@@ -54,8 +54,8 @@ class ProgressReportTests(unittest.TestCase):
             }},
         )
         self.assertIn("stable-ghc-9.14", self.source)
-        self.assertIn("semantic wire awaits authorization", self.source)
-        self.assertIn("H2010 falsifier remains unevaluated", self.source)
+        self.assertIn("libffi rsp falsifier is met", self.source)
+        self.assertIn("H2010 stage2-host falsifier failed", self.source)
 
     def test_local_links_resolve(self) -> None:
         for href in self.parser.hrefs:

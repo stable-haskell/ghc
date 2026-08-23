@@ -1,0 +1,3 @@
+Authorized from master bf9a21e: one reviewed semantic wire of helper
+594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d to .#native-ghc.
+No capture fragment; no GHC_JVM_OPTP_CAPTURE_* env. No --rebuild.
