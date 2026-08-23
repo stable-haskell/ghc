@@ -55,6 +55,7 @@ class ProgressReportTests(unittest.TestCase):
         )
         self.assertIn("stable-ghc-9.14", self.source)
         self.assertIn("supervision defect", self.source)
+        self.assertIn("operator AUTHORIZED", self.source)
         self.assertIn("9bf3ccec", self.source)
         self.assertIn("594d9b63", self.source)
 
