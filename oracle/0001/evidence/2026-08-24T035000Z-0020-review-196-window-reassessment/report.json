@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-review-196-window-reassessment",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "9ce7031b87e454d5b86ab04479a3a9a18b587a13",
+  "final_commit": "82ac8eb34b4cb2a1e5f2aaf673bb152a1ba242c7",
+  "prior_review_tag": "review-196",
+  "prior_review_evidence": "oracle/0001/evidence/2026-08-22T590000Z-0020-review-196-reassessment/report.json",
+  "subject_h2010_abort": "oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry",
+  "status": "completed",
+  "summary": "VERDICT: 54 commits since review-196; feature work MUST stop until annotated review-246 placed (operator authorization). Snapshot safe: make validate/check pass; attribution clean in window; no oracle/expected tampering; live recipe has no capture wire; helper 594d9b63 retained. 110000Z abort class is cap mis-calibration (1200s no-output vs >43m legitimate unix compile silence proven by 107000Z); supervision repair validated; H2010 ord=1 unevaluated. Goal 0020 completion still blocked (AC6, F13, stale artifacts carry-forward).",
+  "checks": {
+    "commits_since_review_196": 54,
+    "make_review_status": "REVIEW REQUIRED (>=50)",
+    "make_validate": "pass",
+    "make_check": "pass",
+    "make_doctor": "pass",
+    "make_resources": "within budget",
+    "attribution_scan_review_196_head": "zero forbidden trailers",
+    "attribution_scan_review_146_head": "pass (foundation test)",
+    "live_optp_helper_sha256": "594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d",
+    "capture_wire_at_head": false,
+    "h2010_falsifier_evaluated": false
+  },
+  "h2010_abort_class": {
+    "verdict": "cap_miscalibration_not_supervision_defect",
+    "no_output_cap_s": 1200,
+    "110000Z_stop_reason": "no-output",
+    "110000Z_last_log": "Building unix-2.8.8.0 (lib)",
+    "110000Z_log_bytes": 59584,
+    "107000Z_comparable_last_log": "Building unix-2.8.8.0 (lib)",
+    "107000Z_log_bytes_at_last_heartbeat": 59637,
+    "107000Z_silence_after_last_output_s": 2634,
+    "supervision_failure_110000Z": false,
+    "orphan_cleanup_required_110000Z": false,
+    "falsifier_evaluated": false,
+    "operator_must_set_capture_no_output_budget": true
+  },
+  "findings": [
+    {
+      "id": "F246-H1",
+      "severity": "high",
+      "kind": "fact",
+      "text": "make review-status: 54 commits since review-196 on 9ce7031; AGENTS.md 50-commit gate triggered. Feature work must stop until this reassessment completes and review-246 tag placed."
+    },
+    {
+      "id": "F246-H2",
+      "severity": "high",
+      "kind": "inference",
+      "text": "110000Z no-output abort at identical stage1 plateau as 107000Z (unix-2.8.8.0 lib, ~59.6KiB log). 107000Z recorded 2634s compile silence while nix remained healthy. 1200s no-output cap is insufficient for capture drv stage1 on this host; not a supervision regression post-109000Z repair."
+    },
+    {
+      "id": "F246-M1",
+      "severity": "medium",
+      "kind": "fact",
+      "text": "H2010 ord=1 OptPShadowRelTrace site/gate unevaluated after 107000Z and 110000Z. Semantic wire blocked. Incomplete outs preserved: fs0w5p55, pxnbg7z82. No --rebuild."
+    },
+    {
+      "id": "F246-M2",
+      "severity": "medium",
+      "kind": "fact",
+      "text": "Live recipe at HEAD: flake.nix and nix/native-ghc.nix without capture enablement; optp helper 594d9b63. Libffi rsp falsifier met on semantic path (104000Z carry-forward)."
+    },
+    {
+      "id": "F246-L1",
+      "severity": "low",
+      "kind": "fact",
+      "text": "54 commits since review-196: zero forbidden Co-authored-by trailers. commit-tree discipline maintained."
+    },
+    {
+      "id": "F246-L2",
+      "severity": "low",
+      "kind": "carry-forward",
+      "text": "Goal-completion-only: AC6 empty, artifacts/native-ghc/manifest.json stale (F13 GIT_COMMIT_ID), Goal 0001 blocked. Not tag-blocking for review-246 on current snapshot."
+    }
+  ],
+  "operator_decisions_required": [
+    {
+      "id": "OD-246-TAG",
+      "text": "Authorize placement of annotated git tag review-246 on HEAD (or post-evidence integration commit) to lift 50-commit feature freeze."
+    },
+    {
+      "id": "OD-H2010-CAP",
+      "text": "Before fresh H2010 capture AUTHORIZED: specify no-output budget (recommend >=3600s grounded in 107000Z 2634s silence envelope) or authorize alternate stall-detection design slice."
+    }
+  ],
+  "verdict": {
+    "may_place_review_246_tag": true,
+    "tag_placement_requires_operator_authorization": true,
+    "tag_blocked_by_snapshot_unsafe": false,
+    "may_resume_feature_work_after_tag": true,
+    "may_retry_h2010_capture": false,
+    "may_retry_h2010_capture_after": "operator AUTHORIZED in new evidence slice AND explicit no-output budget recorded",
+    "may_wire_semantic": false,
+    "goal_0020_may_complete": false,
+    "goal_0001_may_unblock": false,
+    "next_permitted_work": "Integrate this reassessment evidence; operator places review-246 when authorized. Diagnosis and non-build documentation MAY continue. No capture/build, no semantic helper change, no acceptance-criteria edit until OD-H2010-CAP resolved for capture path.",
+    "must_not": [
+      "place review-246 tag without operator authorization",
+      "start another capture/build without fresh AUTHORIZED and cap decision",
+      "change helper 594d9b63 semantics",
+      "claim h2010 ord=1 evaluated",
+      "weaken acceptance criteria",
+      "--rebuild fs0w5p55 / pxnbg7z82",
+      "wire capture on routine .#native-ghc",
+      "complete Goal 0020",
+      "unblock Goal 0001",
+      "E6 / E7",
+      "push"
+    ]
+  },
+  "children_active": false
+}
