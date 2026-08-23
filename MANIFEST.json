@@ -16,8 +16,8 @@
     },
     {
       "path": "AGENTS.md",
-      "bytes": 12395,
-      "sha256": "fe0255b90dbfa7e04c7d66c01a5a8f0f971ded922d1efa95a5038b9d876f76fa"
+      "bytes": 12679,
+      "sha256": "bd1edbf78c6fe62d9bb3e5c9068091a6de1ddffe41a3e7e6b524ea13b641f06a"
     },
     {
       "path": "GROK_HANDOFF.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 24157,
-      "sha256": "74d578936927a33cb7898cf39c190e410bf3af21afdd5fa685ea5ca698c0c6ed"
+      "bytes": 24202,
+      "sha256": "e1476c8d1b8ba0e474b25b898aaf837b75627d7c5a41a3232a7a5abb4fc5bff3"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -8611,8 +8611,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/README.md",
-      "bytes": 1219,
-      "sha256": "a9254c9a714b225bf0b59066f9a299aed1e795b88ecee405717ceae7368f70e0"
+      "bytes": 1477,
+      "sha256": "90ab9b5955f4e43537a8a40236122bc52dbe78736bc783096dc48da67ed136aa"
     },
     {
       "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/SHA256SUMS",
@@ -8641,8 +8641,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/measurements.json",
-      "bytes": 1982,
-      "sha256": "f252d351ad315226df1ce3b99909cda80756836fa5bdabb61b10ad830645a76b"
+      "bytes": 2079,
+      "sha256": "8f92b2e4d2ef48cf2adccfbe026fe48e88c75a6a01f3f9821725d4e5d1118bf3"
     },
     {
       "path": "oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/nix-build.log",

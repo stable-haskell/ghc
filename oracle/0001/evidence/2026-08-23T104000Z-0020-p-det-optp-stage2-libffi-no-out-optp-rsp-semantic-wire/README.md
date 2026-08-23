@@ -11,6 +11,11 @@ out-link `.cache/native-ghc-pdet-optp-libffi-no-out-optp-rsp-semantic-wire`.
 
 Pre-wire helper: `prev_optp_out_stable.py` (`de900dd4…`).
 
+The raw `AUTHORIZED` record and original `wire_parent_commit` preserve the
+build-time parent. Standing-authorized attribution cleanup later mapped that
+content-identical parent from `bf9a21e…` to `0b15e3d…`; `measurements.json`
+records both identities.
+
 ## First realization (partial)
 
 Supervised NEW-drv `5r4d6j6v…` (~3592s; nix exit 1). Wired helper `594d9b63…`

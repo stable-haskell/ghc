@@ -1,6 +1,6 @@
 f589eba9ef762ad26b001e2dd30f99eda0d8a651b8d95b8c61b36af512c0364b  .envrc
 362383cffb0646b5cdddd8b8bef0299dfec7577fcf2d990e7e93ee072621b5d0  .gitignore
-fe0255b90dbfa7e04c7d66c01a5a8f0f971ded922d1efa95a5038b9d876f76fa  AGENTS.md
+bd1edbf78c6fe62d9bb3e5c9068091a6de1ddffe41a3e7e6b524ea13b641f06a  AGENTS.md
 3ca8dea21fc6c1a895e04dd4815248e6f1d15fdd7a9257d3e5275d281d23467c  GROK_HANDOFF.md
 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  LICENSE
 ac8a9a61594516b6d7098505aaed3a2ee5e71808a17502c23ae5d0552e1ff685  Makefile
@@ -26,7 +26,7 @@ b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f  docs/architect
 fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530  docs/operations/RESOURCE-BUDGETS.md
 d463cbf4dec23ef38abbff053a4c4c32cd0e1dae4a59a303a7ac76a2d92608ab  docs/operations/REVIEW-CHECKLIST.md
 7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe  docs/operations/SECURITY-AND-SUPPLY-CHAIN.md
-74d578936927a33cb7898cf39c190e410bf3af21afdd5fa685ea5ca698c0c6ed  docs/progress/index.html
+e1476c8d1b8ba0e474b25b898aaf837b75627d7c5a41a3232a7a5abb4fc5bff3  docs/progress/index.html
 c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/SOURCE-REGISTER.md
 5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3  docs/roadmap/FILE-OWNERSHIP.md
 52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09  docs/roadmap/INTERFACE-MAP.md
@@ -1719,13 +1719,13 @@ b8104def3cff1fd906866d05c6804912e0e584dc1da8166b0ce62553b454ef0a  oracle/0001/ev
 ae022605f210a98985cf9aceb218b53ac4785c3fb06646209535ca6efe8d57e1  oracle/0001/evidence/2026-08-23T103000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-review-addendum/SHA256SUMS
 61214af0a47f865ed4981fe938f53b52cce370c0a06a42fe59692705cc499673  oracle/0001/evidence/2026-08-23T103000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-review-addendum/report.json
 2ff0a3eb892ebedb91c64f7f3640a0e24baf96f82f2d867873a2d0c4af58100c  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/AUTHORIZED
-a9254c9a714b225bf0b59066f9a299aed1e795b88ecee405717ceae7368f70e0  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/README.md
+90ab9b5955f4e43537a8a40236122bc52dbe78736bc783096dc48da67ed136aa  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/README.md
 be25267be462d1cbc1bc4f3af9a66b7846400c28249ba4ab3dc3a46ece18f2e8  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/SHA256SUMS
 95bf30acf23a51a24e558f9d424b3ccf91da8fa986fd2173abcbb6e317bc8a34  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/captured/pxnbg7z82qmwviy70avjsql65yfyh8jn-ghc-jvm-native-oracle-9.14/stage1/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
 9bf3ccec8f8d8cc1590d7f4afa5c3d97778d83815297340115af4064f05e54eb  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/captured/pxnbg7z82qmwviy70avjsql65yfyh8jn-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
 dc09b5ef18b72adcd787859a6c1864a3f7d3e911609deb5a45fc2b44e4bc47c0  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/captured/pxnbg7z82qmwviy70avjsql65yfyh8jn-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d
 fe2fe958f98b17384515ed2c9bb3762dec0f7f73481c0361a1d4e0ffb108ec20  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/diagnosis.md
-f252d351ad315226df1ce3b99909cda80756836fa5bdabb61b10ad830645a76b  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/measurements.json
+8f92b2e4d2ef48cf2adccfbe026fe48e88c75a6a01f3f9821725d4e5d1118bf3  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/measurements.json
 d588ce7badcfd8e25cdd9614fd021e9f55b136052a5d6e3d3c99eba3aad9d941  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/nix-build.log
 de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/prev_optp_out_stable.py
 8df878b95c01fb6aaae1f8c798697afef062752377706c3bf83fb2d9f9336de6  oracle/0001/evidence/2026-08-23T104000Z-0020-p-det-optp-stage2-libffi-no-out-optp-rsp-semantic-wire/supervise.stdout
