@@ -54,8 +54,9 @@ class ProgressReportTests(unittest.TestCase):
             }},
         )
         self.assertIn("stable-ghc-9.14", self.source)
-        self.assertIn("diagnostic capture MAY", self.source)
+        self.assertIn("supervision defect", self.source)
         self.assertIn("9bf3ccec", self.source)
+        self.assertIn("594d9b63", self.source)
 
     def test_local_links_resolve(self) -> None:
         for href in self.parser.hrefs:

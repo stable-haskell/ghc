@@ -344,10 +344,10 @@
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: H2010 gate unnamed — diagnostic capture MAY</h3>
-          <p>105000Z comparison: wired <code>594d9b63…</code> moved past the 860000Z <code>-optP</code> escape (shadow header in <code>pxnbg7z82…</code>; no <code>ghc.*.rsp</code>) while the host log remains <code>9bf3ccec…</code>. 106000Z review MAY one H2010+shadow-rel capture ord=1 on the existing helper to name the gate.</p>
+          <h3>Current gate: H2010 gate unnamed — capture blocked (supervision defect)</h3>
+          <p>107000Z diagnostic capture aborted: <code>supervise_nix_build.py</code> blocked on <code>readline()</code>; last heartbeat <code>2026-08-23T11:34:55Z</code> (20:34:55 JST); 2634s silence exceeded the 1200s no-output cap; external SIGTERM at ~3h49m. H2010 ord=1 falsifier <strong>unevaluated</strong>. 108000Z review: retry MUST NOT until supervisor delegates to <code>agent_supervisor</code>.</p>
         </div>
-        <span class="badge">COMPARISON DONE · CAPTURE NEXT</span>
+        <span class="badge">CAPTURE ABORTED · SUPERVISION FIX REQUIRED</span>
       </div>
       <p class="muted" style="margin-top:1rem">
         Libffi rsp falsifier is met. H2010 stage2-host falsifier failed with a scrubbed log; do not equate identical log hash with identical failure gate.
@@ -378,7 +378,7 @@
         <article class="note"><span class="tag">Classification</span><h3>Similar failures can be different invocation classes</h3><p>Base install uses a query path. Cabal-syntax uses H2010 <code>--make</code> with source shadows. Libffi uses <code>-c</code>, a response file, no <code>-optP</code>, and zero source directories.</p></article>
         <article class="note"><span class="tag">Evidence</span><h3>Stage2 build is not stage2-host behavior</h3><p>A package completing during stage2 construction does not prove that the OptP wrapper handled the later stage2-host package invocation.</p></article>
         <article class="note"><span class="tag">Validation</span><h3>Libffi cwd-local rsp fix survived production build</h3><p>104000Z NEW-drv confirms Revision 24: stage2-host <code>libffi-clib</code> rsp gate met under <code>594d9b63…</code>. H2010 Cabal-syntax remains a distinct class.</p></article>
-        <article class="note"><span class="tag">Observability</span><h3>Identical log hash can hide gate movement</h3><p>104000Z host log <code>9bf3ccec…</code> matches 830000Z/890000Z, but incomplete-out artifacts show shadow header without <code>ghc.*.rsp</code> — past the 860000Z <code>-optP</code> escape class.</p></article>
+        <article class="note"><span class="tag">Operations</span><h3>Evidence supervise must not block on readline</h3><p>107000Z: blocking <code>readline()</code> bypassed the 20-minute no-output cap and orphaned nix on SIGTERM. Future capture supervise must use <code>scripts/agent_supervisor.py</code> polling.</p></article>
         <article class="note"><span class="tag">Confinement</span><h3>The “security” review is narrow and concrete</h3><p>It checks path traversal, symlink escape, cross-root writes, response-file binding, and cleanup before any relaxation of <code>..</code> or shadow-root guards.</p></article>
       </div>
     </section>
@@ -454,10 +454,10 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next hypothesis</span>
-        <p class="step">Run one H2010+shadow-rel diagnostic capture on wired <code>594d9b63…</code> to name the stage2-host gate.</p>
-        <p>106000Z review MAY capture only. Resume from incomplete out <code>pxnbg7z82…</code>; ord=1 must emit <code>OptPShadowRelTrace</code> gate/site. No semantic helper change until the gate is reproduced offline.</p>
+        <p class="step">Fix evidence capture supervision (<code>agent_supervisor</code> + fail-first test pass), then obtain fresh operator authorization for one H2010+shadow-rel capture on wired <code>594d9b63…</code>.</p>
+        <p>108000Z review blocks capture retry and semantic wire until supervisor fixed. Resume from incomplete outs <code>pxnbg7z82…</code> / <code>fs0w5p55…</code>; ord=1 must emit <code>OptPShadowRelTrace</code> gate/site. No semantic helper change until gate named.</p>
         <div class="guardrails" aria-label="Next-step guardrails">
-          <span class="badge">offline</span><span class="badge">new derivation</span><span class="badge">one heavy job</span><span class="badge">no capture flags</span><span class="badge">no --rebuild</span><span class="badge">no E6/E7</span><span class="badge">no push</span>
+          <span class="badge">supervisor fix first</span><span class="badge">offline</span><span class="badge">new derivation</span><span class="badge">one heavy job</span><span class="badge">no capture on semantic path</span><span class="badge">no --rebuild</span><span class="badge">no E6/E7</span><span class="badge">no push</span>
         </div>
       </div>
       <p class="muted" style="margin-top:1rem">
