@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2123,
+  "file_count": 2128,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 25085,
-      "sha256": "d29de28430ccd362ec2e05bafc5c1771a2505c9c10e30314ffdb47771d327e97"
+      "bytes": 25702,
+      "sha256": "d45c1e3d298bde40f51d55f96befe90d962768c2f4cd6c0543b7b12245ff4849"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -9880,6 +9880,26 @@
       "sha256": "5659ae573be93236d92de417b7acf86cb8e9d7f11f54e70102c17e654b2aae86"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-24T035000Z-0020-review-196-window-reassessment/README.md",
+      "bytes": 500,
+      "sha256": "88723f49e0789451cd29dbbe4fe32612c6aa402930e2eef71a6eaf8c3b89257e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T035000Z-0020-review-196-window-reassessment/attribution-assessment.md",
+      "bytes": 516,
+      "sha256": "505ae6b157021f6b2776b85b00d51878f6d6d9849e66d6fac6734dba77c94a21"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T035000Z-0020-review-196-window-reassessment/h2010-no-output-abort-class-review.md",
+      "bytes": 2449,
+      "sha256": "6adb7e3098d14e9fe49962c69f7e288ce0a71bdd09d4adecf979c6591dae4e95"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T035000Z-0020-review-196-window-reassessment/report.json",
+      "bytes": 5646,
+      "sha256": "12793d006f10b99b78cb38c0270c1f669a8dd105240252ed783491eb9ab68932"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -10101,8 +10121,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 2769,
-      "sha256": "dfd1e4e9450296888ae3b38d3c172d6c4dfb11b194a4f890f6a6ec44bf88daac"
+      "bytes": 2760,
+      "sha256": "8c6bb4a6cfe402bf0874180310e8ef829d58f57659e7fa8efbaf07b18297cdf7"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -10603,6 +10623,11 @@
       "path": "tests/provenance/test_rebuild_nondeterminism.py",
       "bytes": 5278,
       "sha256": "72ed058234b77df5cbd4ae99fbc19327bb31edcfc7384e3d25ba43ab084e24fb"
+    },
+    {
+      "path": "tests/provenance/test_review_196_window_reassessment_035000Z.py",
+      "bytes": 2267,
+      "sha256": "121b1f9ab7136db9cca1e58ce62b2478323deb804e7ba7c171243cb8ce8df47e"
     },
     {
       "path": "tests/provenance/test_stage1_codesign_repair.py",
