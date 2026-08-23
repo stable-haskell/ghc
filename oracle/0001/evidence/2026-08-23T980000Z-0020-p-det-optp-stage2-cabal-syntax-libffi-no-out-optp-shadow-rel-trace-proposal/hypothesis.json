@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "parent_commit": "436e280ec1a849d204ffaf825f1bac8c4810c76e",
+  "capture_evidence": "2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire",
+  "capture_extract_sha256": "3a0acac13e64f03e81c80ae24e9bf142fabdf0b97fbb1e1044290133396d0623",
+  "base_helper_sha256": "0b4fe54e70276c9fcc9625af629a871e5ca99e40891e5912aa1eeb800df1a1c1",
+  "proposed_helper_sha256": "ef999da9f0f43357a543c422ebb0ccb8416e6556a6bd31931e59295ccaa40d8c",
+  "live_helper_sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14",
+  "control_flow_site": "ghc_argv_after_transform_rsp",
+  "control_flow_gate": "dest_not_under_approved_shadow",
+  "source_dirs_n": 0,
+  "transform_branch": "no_out_optp",
+  "transform_order": 0,
+  "argv_modes": "-c",
+  "argv_rsp": 1,
+  "exc_msg": "shadow relative path escapes cwd",
+  "h2010_stage2_host_cabal_syntax_reached": false,
+  "semantic_wire_in_scope": false,
+  "build_in_scope": false
+}

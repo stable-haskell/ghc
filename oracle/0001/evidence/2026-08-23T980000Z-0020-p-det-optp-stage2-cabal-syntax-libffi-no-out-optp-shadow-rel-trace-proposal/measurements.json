@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "slice": "980000Z-proposal-no-build",
+  "parent_commit": "436e280ec1a849d204ffaf825f1bac8c4810c76e",
+  "nix_build": false,
+  "unit_tests_only": true,
+  "capture_extract_sha256": "3a0acac13e64f03e81c80ae24e9bf142fabdf0b97fbb1e1044290133396d0623",
+  "proposed_helper_sha256": "ef999da9f0f43357a543c422ebb0ccb8416e6556a6bd31931e59295ccaa40d8c",
+  "missing_discriminator_before": [
+    "failure_site",
+    "approved_shadow_relative_gate",
+    "source_dirs_n"
+  ],
+  "missing_discriminator_after_proposal": []
+}

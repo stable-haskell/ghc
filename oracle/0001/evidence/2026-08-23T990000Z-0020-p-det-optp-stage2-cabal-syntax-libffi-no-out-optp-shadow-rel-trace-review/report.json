@@ -1,0 +1,154 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-review",
+  "goal_id": "0020",
+  "role": "adversarial-correctness-reviewer",
+  "base_commit": "436e280ec1a849d204ffaf825f1bac8c4810c76e",
+  "final_commit": "436e280ec1a849d204ffaf825f1bac8c4810c76e",
+  "status": "completed",
+  "children_active": false,
+  "verdict": {
+    "may_wire": true,
+    "diagnostic_only": true,
+    "semantic_wire_may_proceed": false,
+    "may_wire_scope": "diagnostic capture only: copy oracle/0001/evidence/2026-08-23T980000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-no-out-optp-shadow-rel-trace-proposal/proposed_optp_out_stable.py (SHA-256 ef999da9f0f43357a543c422ebb0ccb8416e6556a6bd31931e59295ccaa40d8c) plus proposed_native_ghc_libffi_trace.fragment (adds GHC_JVM_OPTP_CAPTURE_SHADOW_REL_TRACE=1 alongside existing libffi capture env). One supervised NEW-drv .#native-ghc-capture-libffi --offline. Extract stage2 host libffi package log only; expect OptPShadowRelTrace v1 site=ghc_argv_after_transform_rsp gate=dest_not_under_approved_shadow source_dirs_n=0 branch=no_out_optp on the captured failure class.",
+    "must_not": [
+      "wire ef999da9 on .#native-ghc routine path",
+      "wire d1cc1226 or other semantic helper on native-ghc without separate authorization",
+      "enable capture on semantic wire slice",
+      "treat OptPShadowRelTrace as semantic fix for empty source_dirs on no_out_optp",
+      "infer gate/site from 970000Z capture without shadow-rel re-capture",
+      "claim H2010 Cabal-syntax falsifier evaluated from libffi capture",
+      "--rebuild incomplete outs",
+      "start E6 / E7",
+      "complete Goal 0020",
+      "push"
+    ],
+    "distinguishes_libffi_from_cabal_syntax": true,
+    "h2010_falsifier_unevaluated_by_design": true,
+    "capture_wire_may_proceed": true,
+    "e6_may_proceed": false,
+    "e7_may_proceed": false,
+    "goal_0020_may_complete": false
+  },
+  "summary": "VERDICT: MAY wire diagnostic capture only (ef999da9 + SHADOW_REL_TRACE env on libffi capture drv). approved_shadow_relative_fail_gate is a faithful extraction of approved_shadow_relative_optp checks with no confinement weakening when flags off; trace is CAPTURE+V2+SHADOW_REL gated and emits only sanitized site/gate/source_dirs_n/branch. Offline repro pins 970000Z no_out_optp failure class. One medium test-gap: trace stderr falsifier omits shadow_rel_trace_flush. H2010 Cabal-syntax falsifier remains unevaluated; no semantic fix in slice.",
+  "observations": [
+    {
+      "kind": "fact",
+      "text": "970000Z stage2 host libffi capture: rsp=1, branch=no_out_optp order=0, exc=shadow relative path escapes cwd; no OptPShadowRelTrace line.",
+      "evidence": [
+        "970000Z/captured/libffi-clib-stage2-host-optp-capture.txt",
+        "980000Z/control-flow.md"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Static review pins failure at ghc_argv_after_transform_rsp with gate dest_not_under_approved_shadow and source_dirs_n=0 (empty source_dirs on no_out_optp -c path).",
+      "evidence": [
+        "980000Z/control-flow.md",
+        "980000Z/hypothesis.json"
+      ]
+    },
+    {
+      "kind": "fact",
+      "text": "Proposed helper ef999da9 = 0b4fe54e + Revision 23; live de900dd4 unchanged; no flake/native-ghc wire in 980000Z commit.",
+      "evidence": [
+        "980000Z/proposed_optp_out_stable.py",
+        "nix/optp_out_stable.py",
+        "test_live_lacks_shadow_rel_trace"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "approved_shadow_relative_fail_gate mirrors the five inline rejection checks in approved_shadow_relative_optp in identical order; refactor does not relax path confinement or change exception messages when GHC_JVM_OPTP_CAPTURE_SHADOW_REL_TRACE is unset.",
+      "evidence": [
+        "diff 0b4fe54e..ef999da9",
+        "test_semantic_unchanged_when_trace_off",
+        "test_fail_gate_empty_source_dirs"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "OptPShadowRelTrace v1 is capture-gated (CAPTURE=1, V2=1, SHADOW_REL_TRACE=1), buffered until main() error-path flush; lines carry no raw paths. Pre-raise emit at ghc_argv_after_transform_rsp supplies the missing 970000Z discriminator without altering raise site.",
+      "evidence": [
+        "shadow_rel_trace_enabled",
+        "ghc_argv_after_transform",
+        "main except OptPOutStableError"
+      ]
+    },
+    {
+      "kind": "inference",
+      "text": "No-build slice is sufficiently bounded before heavyweight build: offline repro of captured -c/rsp/no_out_optp class, gate classifier unit test, semantic parity when flags off; capture re-wire remains one supervised NEW-drv with mandatory cleanup per 960000Z/970000Z pattern.",
+      "evidence": [
+        "980000Z/proposal.md",
+        "980000Z/measurements.json",
+        "test_captured_class_offline_repro"
+      ]
+    },
+    {
+      "kind": "hypothesis",
+      "text": "On failure with trace enabled, both ghc_argv_after_transform_rsp and approved_shadow_relative_optp emit sites may print OptPShadowRelTrace lines (duplicate gate, different site=); acceptable for diagnostic capture but not asserted in tests.",
+      "evidence": [
+        "ghc_argv_after_transform",
+        "approved_shadow_relative_optp"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "severity": "medium",
+      "id": "F990-M1",
+      "title": "Offline trace falsifier omits shadow_rel_trace_flush",
+      "text": "test_shadow_rel_trace_emits_gate_on_failure calls ghc_argv_after_transform directly and expects stderr output, but OptPShadowRelTrace lines are buffered until shadow_rel_trace_flush in main() error paths (same pattern as libffi_trace_flush in 950000Z tests). Test fails on HEAD; capture-wire path via main() would flush correctly.",
+      "evidence": [
+        "tests/provenance/test_optp_stage2_cabal_syntax_libffi_no_out_optp_shadow_rel_trace_proposal.py:test_shadow_rel_trace_emits_gate_on_failure",
+        "950000Z test_error_path_emits_exc_capture"
+      ]
+    },
+    {
+      "severity": "low",
+      "id": "F990-L1",
+      "title": "No negative trace-gating tests",
+      "text": "Unlike 950000Z libffi trace tests, there is no assertion that SHADOW_REL_TRACE alone or without V2 leaves shadow_rel_trace_enabled false.",
+      "evidence": [
+        "shadow_rel_trace_enabled",
+        "950000Z test_libffi_trace_off_by_default_and_requires_v2"
+      ]
+    },
+    {
+      "severity": "low",
+      "id": "F990-L2",
+      "title": "Proposed helper SHA not pinned in tests",
+      "text": "980000Z measurements.json records ef999da9 but unit tests do not assert proposed_optp_out_stable.py SHA-256 (950000Z measurements test does pin helper hash).",
+      "evidence": [
+        "980000Z/measurements.json",
+        "950000Z test_measurements"
+      ]
+    },
+    {
+      "severity": "low",
+      "id": "F990-L3",
+      "title": "Capture fragment untested",
+      "text": "proposed_native_ghc_libffi_trace.fragment adds GHC_JVM_OPTP_CAPTURE_SHADOW_REL_TRACE=1 but no unit test asserts fragment contents (950000Z tests assert LIBFFI_TRACE in fragment).",
+      "evidence": [
+        "980000Z/proposed_native_ghc_libffi_trace.fragment"
+      ]
+    },
+    {
+      "severity": "low",
+      "id": "F990-L4",
+      "title": "fail_gate branches beyond dest_not_under_approved_shadow untested",
+      "text": "Only the empty source_dirs gate exercised offline; dest_not_under_roots, rel_invalid, rel_has_store_hash, and relpath_bind_mismatch classifier paths lack unit coverage.",
+      "evidence": [
+        "approved_shadow_relative_fail_gate",
+        "test_fail_gate_empty_source_dirs"
+      ]
+    }
+  ],
+  "findings_counts": {
+    "critical": 0,
+    "high": 0,
+    "medium": 1,
+    "low": 4
+  }
+}

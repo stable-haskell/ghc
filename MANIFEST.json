@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 1993,
+  "file_count": 2012,
   "files": [
     {
       "path": ".envrc",
@@ -436,8 +436,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12393,
-      "sha256": "6ebc9d9f53d1dc1efa1fa0be085187bece7d64d3181bee5f59b3ebfa4517544b"
+      "bytes": 13174,
+      "sha256": "7057f06de96ea1e2be63e357b45dfcdb7f9bc1f35a19a3f04f6c0c874a421f95"
     },
     {
       "path": "goals/INDEX.md",
@@ -9280,6 +9280,96 @@
       "sha256": "f841727bedf5da417988dab562ce1a7460c49672fd301c787caecf06d7cbe5db"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/AUTHORIZED",
+      "bytes": 81,
+      "sha256": "b752569ac0466333c77145c6dbaddc265d69c43aa5842c344934ae8254873382"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/README.md",
+      "bytes": 342,
+      "sha256": "5547298066eca9b7d5fca2da0c0fe5c8a02f442018377f2fd8a37deb45de35b1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/SHA256SUMS",
+      "bytes": 1825,
+      "sha256": "45a81497323a13ec888fa6623da705e735e3a16e30926a599f4ed92b21116a78"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/captured/libffi-clib-stage2-host-optp-capture.txt",
+      "bytes": 971,
+      "sha256": "3a0acac13e64f03e81c80ae24e9bf142fabdf0b97fbb1e1044290133396d0623"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/captured/p5nn5pjxkhsm085hzf8m430v1l99dn77-ghc-jvm-native-oracle-9.14/stage1/logs/host/aarch64-apple-darwin/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4",
+      "bytes": 2374,
+      "sha256": "c39edf568abc8a618c39643b32700972cbf3131eea78e12fd107b8cc485f5df3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/captured/p5nn5pjxkhsm085hzf8m430v1l99dn77-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d",
+      "bytes": 1124,
+      "sha256": "ecb38ffb2ca8db921cbed81fa69b72883d8cf5b94a37b8a75c0cd591416c82a3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/diagnosis.md",
+      "bytes": 2031,
+      "sha256": "cadb5be87d5e655700d59370515dffd005a80e938387e6be794bfbd63a86c3ff"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/measurements.json",
+      "bytes": 2076,
+      "sha256": "422c3bcb5767779924e376e06e69f24ba7bfef2c0d5800373c6b6db400c0f0b3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/nix-build.log",
+      "bytes": 119152,
+      "sha256": "151ea9f03d7577f56924e81dab6048d15cb2f1b0ee4ee3f34cf6ca87f0ea72a1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/prev_flake.nix",
+      "bytes": 3312,
+      "sha256": "da4f6fc3a797ef47bb9794912830adf201d9d2dbbca3ebc6b1193ddb74d077b2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/prev_native_ghc.nix",
+      "bytes": 5854,
+      "sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/prev_optp_out_stable.py",
+      "bytes": 54674,
+      "sha256": "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/supervise.stdout",
+      "bytes": 120466,
+      "sha256": "49d13e1e08ace8afbe4e1183ac023afb9f98a8425321fbf2ea457bff3d7c8d32"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/supervise_nix_build.py",
+      "bytes": 5068,
+      "sha256": "2aa5cf24919a57f278c355b4f45739ca8e8d723a930a3ee8bc34d29fe1fa34ee"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/wired_flake.nix",
+      "bytes": 3633,
+      "sha256": "a98c1cc51f43a12408e0ee542d5c0abdaceebaaed7a2d4bd9e1326e8a713dfdc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/wired_native_ghc.nix",
+      "bytes": 6389,
+      "sha256": "4c9470f2e9aeabc85b8a95f184af7c77fa8ba9fac463488fac829bc6db06e25d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/wired_optp_out_stable.py",
+      "bytes": 91273,
+      "sha256": "0b4fe54e70276c9fcc9625af629a871e5ca99e40891e5912aa1eeb800df1a1c1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-23T970000Z-0020-p-det-optp-stage2-cabal-syntax-libffi-clib-optp-capture-wire/wrapper.log",
+      "bytes": 1314,
+      "sha256": "7152032d8f2dee9b6d57b6083a118189d7bcf63b132a31c961b3cdbfbcd8f256"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -9898,6 +9988,11 @@
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_libffi_clib_optp_capture_proposal.py",
       "bytes": 10025,
       "sha256": "8c4556e4d1e191c7768643912f20a8fc84d11b83d28dd4f46ac662f7fa2937df"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_cabal_syntax_libffi_clib_optp_capture_wire.py",
+      "bytes": 5429,
+      "sha256": "88198601f436fddb79dab7e2548fc2e120585797014836bbfa5518e2576e3f3d"
     },
     {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_make_investigation.py",
