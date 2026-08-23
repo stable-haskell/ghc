@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 24820,
-      "sha256": "6b448abf862a48f7dcd31c03aacc2af2dcb996fdc2ba63a37a501fac5837a60c"
+      "bytes": 24750,
+      "sha256": "5e8a4d74c8ad57c5bd0dc6a0f2a5d9f48b9508c1d56457b84640c03ac476431f"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -8726,8 +8726,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/README.md",
-      "bytes": 589,
-      "sha256": "e5d22fa1808172567a2903476fec3ce3d45c37851a3f36200f6bdbc15b8d2db7"
+      "bytes": 704,
+      "sha256": "a3ac4dbc920cb33d096269ff6228fe92935a28c2e80e3d5827e149d5b276fe0b"
     },
     {
       "path": "oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/abort-record.md",
@@ -8780,7 +8780,7 @@
       "sha256": "5adef5bab9ee462fbf0b44ec0478ef196f1129dc8b6d99cb1073381818a54c2a"
     },
     {
-      "path": "oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/supervise_nix_build.py",
+      "path": "oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire/supervise_nix_build.attempt1-broken.py",
       "bytes": 5811,
       "sha256": "d604afa5b92106b4dbe4a3fb23ecd0016066369b1430fa2e03bef05ce1bfb374"
     },
@@ -9921,8 +9921,8 @@
     },
     {
       "path": "scripts/agent_supervisor.py",
-      "bytes": 3979,
-      "sha256": "a31202485e19807c336c8aec336a36c4a32c14ef51c3059d994d7afec6d7a321"
+      "bytes": 5106,
+      "sha256": "a738f72b042dfb4b6e970f87cbae612d3e2f387569d35e28fd53eea6c8b254ea"
     },
     {
       "path": "scripts/build_native_ghc.sh",
@@ -10016,8 +10016,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 2666,
-      "sha256": "70e921d48467bafb99da6c5fa36c5e1ab386f077d6894e9ffc7777cb9b322aa2"
+      "bytes": 2724,
+      "sha256": "fc94255e811c812ba91656fcb223efb1f5d2e4b7ca53465a309e5e7905d9a591"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -10051,8 +10051,8 @@
     },
     {
       "path": "tests/foundation/test_evidence_supervise_no_output.py",
-      "bytes": 1599,
-      "sha256": "81140fbe4eb8eecbd0b9585f7f56a140829e5b8d2807892ae274b383bb046a37"
+      "bytes": 1884,
+      "sha256": "b3feca52866b699e0b697618fd5394ea1f21a0257673c45f057f60d73b01ca5d"
     },
     {
       "path": "tests/foundation/test_goal_graph.py",
@@ -10081,8 +10081,8 @@
     },
     {
       "path": "tests/foundation/test_supervisor.py",
-      "bytes": 3981,
-      "sha256": "f64da1f7cb60ff8ec99e880610ef6e9aca5e0cad204ede9fde50b56bbf7844a6"
+      "bytes": 5868,
+      "sha256": "21990931548693c426dd56667acd86941ebfb297cbe8d67ea0a6867599ad7428"
     },
     {
       "path": "tests/provenance/fixtures/cabal-src/README.md",
@@ -10381,8 +10381,8 @@
     },
     {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_capture_supervision_107000Z.py",
-      "bytes": 2864,
-      "sha256": "b28cb6ddb33ad7c342a97158f7058afc6cd4e0bd85bd3dd9eef32305ce0e5bd6"
+      "bytes": 6475,
+      "sha256": "f9b0e0c283b9c3a4d49719fd38c58822f01ecc969f09d2ddd8520dfbf5e06f6b"
     },
     {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_post_104000Z_comparison.py",
