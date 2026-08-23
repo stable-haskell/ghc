@@ -1,0 +1,10 @@
+Configuring library for libffi-clib-3.5.2...
+OptPOutStableError
+OptPArgvCapture v2 modes=-c leftover=1 rsp=1 n=27 err=other : -package-env<path> -c -fPIC -odir <path> -I<path> -I<path> -I<path> -I<path> -I<path> -I<path> -I<path> -optc<str> -optc<str> -optc<str> -optc<str> -pgmc <path> -hide-all-packages -no-user-package-db -package-db <path> -package-db <path> <src> -no-rts -optc<str>
+OptPRspCapture v1 leftover=1 n=27 : -package-env<path> -c -fPIC -odir <path> -I<path> -I<path> -I<path> -I<path> -I<path> -I<path> -I<path> -optc<str> -optc<str> -optc<str> -optc<str> -pgmc <path> -hide-all-packages -no-user-package-db -package-db <path> -package-db <path> <src> -no-rts -optc<str>
+OptPCaptureExc v1 err=other msg=shadow relative path escapes cwd
+OptPLibffiTrace v1 ord=0 phase=enter stage=stage2 rsp=1 topo=nix/<store>/<store>/ghc-jvm-native-oracle-9.14/stage2/src/<store>/clib-3.5.2 topo_h=7e2f1f4b488a2626
+OptPLibffiTrace v1 ord=0 phase=branch name=no_out_optp order=0 n=27
+OptPLibffiTrace v1 ord=1 phase=error rc=2 err=other
+Preprocessing library for libffi-clib-3.5.2...
+Building library for libffi-clib-3.5.2...

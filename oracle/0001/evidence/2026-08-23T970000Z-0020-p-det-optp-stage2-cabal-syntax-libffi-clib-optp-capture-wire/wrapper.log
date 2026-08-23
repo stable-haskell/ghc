@@ -1,0 +1,11 @@
+2026-08-23T01:09:08Z started pid=34260 pgid=34260 wall=14400s no_output=1200s network=offline argv=nix build .#native-ghc-capture-libffi -L --max-jobs 1 --cores 4 --offline --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-pdet-optp-libffi-clib-capture
+2026-08-23T01:10:09Z heartbeat wall=60s silent=0s log_bytes=26140 rss=149291008 nproc=1 peak_rss=149291008
+2026-08-23T01:11:09Z heartbeat wall=120s silent=0s log_bytes=46480 rss=149291008 nproc=1 peak_rss=149291008
+2026-08-23T01:12:09Z heartbeat wall=180s silent=0s log_bytes=56967 rss=149291008 nproc=1 peak_rss=149291008
+2026-08-23T01:14:07Z heartbeat wall=298s silent=0s log_bytes=59369 rss=149291008 nproc=1 peak_rss=149291008
+2026-08-23T01:15:19Z heartbeat wall=370s silent=0s log_bytes=80659 rss=24395776 nproc=1 peak_rss=149291008
+2026-08-23T01:16:28Z heartbeat wall=439s silent=0s log_bytes=82376 rss=24395776 nproc=1 peak_rss=149291008
+2026-08-23T01:18:47Z heartbeat wall=578s silent=0s log_bytes=83153 rss=24395776 nproc=1 peak_rss=149291008
+2026-08-23T01:28:06Z heartbeat wall=1137s silent=0s log_bytes=84434 rss=23560192 nproc=1 peak_rss=149291008
+2026-08-23T01:29:09Z heartbeat wall=1200s silent=0s log_bytes=99523 rss=24166400 nproc=1 peak_rss=149291008
+2026-08-23T01:29:37Z done exit=1 stop=None wall=1228.5s peak_rss=149291008
