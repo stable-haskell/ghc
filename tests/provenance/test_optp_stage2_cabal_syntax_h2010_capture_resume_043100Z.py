@@ -39,6 +39,20 @@ class CaptureResume043100ZTests(unittest.TestCase):
         self.assertIn("594d9b63", auth)
         self.assertIn("No --rebuild", auth)
 
+    def test_host_starvation_finding_recorded(self) -> None:
+        m = json.loads((EV / "measurements.json").read_text(encoding="utf-8"))
+        self.assertTrue(m["host_starvation_contaminated"])
+        self.assertFalse(m["intrinsic_four_hour_requirement_claimed"])
+        hs = m["host_starvation"]
+        self.assertEqual(hs["cabal_pid"], 20364)
+        self.assertEqual(hs["idle_percent"], 0)
+        self.assertGreaterEqual(hs["unrelated_zw3rk_vnc_burner_command_processes_ge"], 86)
+        self.assertFalse(hs["burner_kill_performed"])
+        text = (EV / "host-starvation.md").read_text(encoding="utf-8")
+        self.assertIn("host-starvation contaminated", text)
+        self.assertIn("20364", text)
+        self.assertIn("MUST-NOT", text)
+
 
 if __name__ == "__main__":
     unittest.main()
