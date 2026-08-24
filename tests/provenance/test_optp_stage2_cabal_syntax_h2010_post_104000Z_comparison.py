@@ -41,7 +41,7 @@ HOST_LOG_SHA = (
     "9bf3ccec8f8d8cc1590d7f4afa5c3d97778d83815297340115af4064f05e54eb"
 )
 LIVE_SHA = (
-    "594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d"
+    "2c780da1d0384297513a1b24cd1c92f260f3b106584e3855aa0e8876f493ebf3"
 )
 PREV_SHA = (
     "de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14"
@@ -207,10 +207,12 @@ class Post104000ZFailFirstTests(unittest.TestCase):
             argv = _pxnb_forensic_argv(rsp, macros)
             created: list[str] = []
             os.chdir(cwd)
-            ghc, sds = mod.ghc_argv_after_transform(
+            ghc, sds, _exec_cwd = mod.ghc_argv_after_transform(
                 argv, str(INCOMPLETE), cwd, had_response_file=True, created=created
             )
-            mod.assert_no_foreign_rsp_forward(ghc, cwd, str(INCOMPLETE), sds, created)
+            mod.assert_no_foreign_rsp_forward(
+                ghc, cwd, str(INCOMPLETE), sds, created, exec_cwd=_exec_cwd
+            )
             at = [a for a in ghc if a.startswith("@")][0]
             self.assertTrue(at.startswith("@.p-det-optp-out-stable/ghc."))
             self.assertEqual(len(mod.created_rsp_paths(created)), 1)

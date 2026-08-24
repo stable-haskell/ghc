@@ -40,7 +40,7 @@ CAPTURE100 = ROOT / (
 PROPOSED = EV / "proposed_optp_out_stable.py"
 BASE_BROKEN = BASE / "proposed_optp_out_stable.py"
 LIVE_SHA = (
-    "594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d"
+    "2c780da1d0384297513a1b24cd1c92f260f3b106584e3855aa0e8876f493ebf3"
 )
 BASE_BROKEN_SHA = (
     "ef999da9f0f43357a543c422ebb0ccb8416e6556a6bd31931e59295ccaa40d8c"
@@ -168,10 +168,11 @@ def _simulate_main_rsp_gate(mod, user, out, cwd, created):
 class LibffiNoOutOptpRspFailFirstTests(unittest.TestCase):
     def test_live_wired_semantic(self) -> None:
         self.assertEqual(_sha256(LIVE), LIVE_SHA)
-        self.assertEqual(LIVE_SHA, PROPOSED_SHA)
+        self.assertNotEqual(LIVE_SHA, PROPOSED_SHA)
         src = LIVE.read_text(encoding="utf-8")
         self.assertIn("cwd_local_rsp_relative_optp", src)
         self.assertIn("rsp_relative_optp", src)
+        self.assertIn("choose_approved_shadow_rel_base", src)
 
     def test_base_ef999da9_pinned(self) -> None:
         self.assertEqual(_sha256(BASE_BROKEN), BASE_BROKEN_SHA)
