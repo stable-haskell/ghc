@@ -344,13 +344,13 @@
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: H2010 ord=1 gate named — stage2 Cabal-syntax cwd escape (044400Z)</h3>
-          <p>Clean-host preflight retry from <code>9cec6e0</code>: failed at wall=2310.4s with nix exit 1 — stage2 <code>host:Cabal-syntax</code> exit 2. Forensic log <code>f9275305…</code> (12 lines): <code>OptPCaptureExc</code> <code>shadow relative path escapes cwd</code> → <code>OptPOutStableError</code>; ord=1 <code>OptPShadowRelTrace</code> names <code>site=approved_shadow_relative_optp</code> <code>gate=rel_has_store_hash</code> but falsifier <strong>not met</strong>. Helper <code>594d9b63…</code> retained; recipe restored. No retry without fresh authorization.</p>
+          <h3>Current gate: H2010 cross-store semantic in live helper (060700Z) — wire unevaluated</h3>
+          <p>044400Z forensic named <code>rel_has_store_hash</code> for cabal-src cwd vs <code>$out</code> shadow. Live helper <code>2c780da1…</code> adds <code>choose_approved_shadow_rel_base</code> + <code>exec_cwd</code> (five gates retained). Offline fail-first vs base <code>594d9b63…</code> passes. No capture wire; no heavy build; falsifier still needs fresh <code>AUTHORIZED</code> NEW-drv.</p>
         </div>
-        <span class="badge">STAGE2 BUILD FAIL · GATE NAMED · NOT MET</span>
+        <span class="badge">SEMANTIC IN LIVE · WIRE UNEVAL</span>
       </div>
       <p class="muted" style="margin-top:1rem">
-        Libffi rsp falsifier is met. H2010 stage2-host falsifier evaluated and not met: capture-on log <code>f9275305…</code> names <code>rel_has_store_hash</code>; capture-off <code>9bf3ccec…</code> does not. Do not equate identical failure symptom with identical gate path.
+        Libffi rsp falsifier is met. H2010 stage2-host: 044400Z named <code>rel_has_store_hash</code>; 060700Z live helper <code>2c780da1…</code> implements cross-store <code>exec_cwd</code> fallback offline. Production falsifier still unevaluated.
       </p>
     </section>
 
@@ -362,7 +362,7 @@
         <li class="done"><span class="state">done</span><h3>Find nondeterminism</h3><p>Diff interface files and prove that absolute <code>-optP</code> paths changed GHC interface fingerprints.</p></li>
         <li class="done"><span class="state">done</span><h3>Stabilize early stages</h3><p>Fix configure queries and the base install <code>--abi-hash</code> path without broadening wrapper behavior.</p></li>
         <li class="done"><span class="state">done</span><h3>Cross stage2 host libffi</h3><p>104000Z wire: stage2-host <code>libffi-clib</code> rsp gate passed under <code>594d9b63…</code> (no <code>OptPOutStableError</code>).</p></li>
-        <li class="current"><span class="state">current</span><h3>Resolve stage2 host Cabal-syntax H2010</h3><p>044400Z forensic: <code>shadow relative path escapes cwd</code> at <code>rel_has_store_hash</code> gate (<code>f9275305…</code>). Distinct from capture-off <code>9bf3ccec…</code> and libffi class.</p></li>
+        <li class="current"><span class="state">current</span><h3>Resolve stage2 host Cabal-syntax H2010</h3><p>060700Z: cross-store <code>rel_has_store_hash</code> semantic in live (<code>2c780da1…</code>). Needs authorized NEW-drv; distinct from libffi and capture-off <code>9bf3ccec…</code>.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Finish native GHC</h3><p>Complete one supervised offline build from the pinned source and record all resource evidence.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Prove reproducibility</h3><p>Repeat or substitute the same derivation and match the output or binary hash.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Bind and review</h3><p>Commit the manifest, verify the binary bytes, pass provenance gates, and complete a fresh final review.</p></li>
@@ -384,6 +384,7 @@
         <article class="note"><span class="tag">Operations</span><h3>Wall can bind before Cabal-syntax on resume</h3><p>043100Z: with 3600s no-output, stderr kept growing through unix configure until the 14400s wall. Ord=1 still unevaluated.</p></article>
         <article class="note"><span class="tag">Operations</span><h3>Preflight retry reached stage2 before build failure</h3><p>044400Z: improved (not fully idle) host; failed at 2310s with stage2 <code>host:Cabal-syntax</code> exit 2 — not wall/no-output. Forensic log names <code>rel_has_store_hash</code> gate then cwd escape.</p></article>
         <article class="note"><span class="tag">Evidence</span><h3>Capture-on Cabal-syntax log differs from capture-off</h3><p>044400Z <code>f9275305…</code> (12 lines) vs 104000Z <code>9bf3ccec…</code> (4 lines): ord=1 <code>OptPShadowRelTrace</code> site/gate only with capture enabled.</p></article>
+        <article class="note"><span class="tag">Semantics</span><h3>Cross-store cwd needs shadow exec base</h3><p>060700Z: cabal-src cwd vs <code>$out</code> shadow embeds store hash in <code>relpath</code>; fix keeps five gates and switches <code>exec_cwd</code> to approved shadow root.</p></article>
         <article class="note"><span class="tag">Confinement</span><h3>The “security” review is narrow and concrete</h3><p>It checks path traversal, symlink escape, cross-root writes, response-file binding, and cleanup before any relaxation of <code>..</code> or shadow-root guards.</p></article>
       </div>
     </section>
@@ -459,7 +460,7 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next hypothesis</span>
-        <p class="step">Propose bounded semantic fix for <code>shadow relative path escapes cwd</code> at <code>rel_has_store_hash</code> (044400Z forensic) before any new capture <code>AUTHORIZED</code>. Falsifier evaluated, not met; semantic wire blocked.</p>
+        <p class="step">Authorize one supervised NEW-drv wire of live helper <code>2c780da1…</code> (060700Z cross-store semantic) after clean-host preflight. No capture on semantic path; no <code>--rebuild</code>.</p>
         <p>Preserve <code>fs0w5p55…</code> / <code>pxnbg7z82…</code>. No retry without fresh authorization. Clean-host preflight required (or explicit waiver) for any future heavy build.</p>
         <div class="guardrails" aria-label="Next-step guardrails">
           <span class="badge">fresh AUTHORIZED required</span><span class="badge">stage2 failure diagnosis</span><span class="badge">offline</span><span class="badge">no capture on semantic path</span><span class="badge">no --rebuild</span><span class="badge">no semantic wire</span><span class="badge">no E6/E7</span><span class="badge">no push</span>
