@@ -4,8 +4,10 @@
 ## Verdict (FACT)
 
 Supervised capture retry **failed** with nix exit **1** after wall **2310.4s**
-(~38.5m). Not wall/no-output cap. H2010 ord=1 falsifier **unevaluated** (no
-`OptPShadowRelTrace` site/gate). Child reaped; no capture orphans.
+(~38.5m). Not wall/no-output cap. H2010 ord=1 **evaluated and not met**:
+`OptPShadowRelTrace` names `site=approved_shadow_relative_optp`
+`gate=rel_has_store_hash`, but build exits **2** on `OptPOutStableError` /
+`shadow relative path escapes cwd`. Child reaped; no capture orphans.
 
 Host was **improved but not fully idle** per preflight (`preflight.md`).
 
@@ -35,9 +37,23 @@ Caps configured: `no_output=3600s`, `wall=14400s` — neither triggered.
 - Stage1: Cabal-syntax built/installed successfully
 - Stage2: `Building host:Cabal-syntax-3.17.0.0 (lib)` then
   `Failed to build host:Cabal-syntax-3.17.0.0 … exit code 2`
-- **stage2-host** Cabal-syntax H2010 capture path: **not reached**
-- `h2010_stage2_host_cabal_syntax_reached`: false
-- `h2010_falsifier_evaluated`: false
+- **stage2 host Cabal-syntax reached:** yes
+- `h2010_falsifier_evaluated`: **true** (capture traces on package log)
+- `h2010_falsifier_met`: **false** (exit 2; cwd escape)
+
+## Exit-code-2 diagnostic (FACT — forensic, no rebuild)
+
+Preserved package log `fs0w5p55…/stage2/logs/host/…/Cabal-syntax-3.17.0.0`
+(SHA `f9275305…`, 12 lines; copy under `captured/`). See
+`stage2-cabal-syntax-diagnostic.md`.
+
+| Line | Content |
+|------|---------|
+| 2 | `OptPOutStableError` |
+| 4 | `OptPCaptureExc v1 err=other msg=shadow relative path escapes cwd` |
+| 10 | `OptPShadowRelTrace v1 site=approved_shadow_relative_optp gate=rel_has_store_hash source_dirs_n=1 branch=-` |
+
+Capture-on log differs from capture-off 104000Z (`9bf3ccec…`, 4 lines, no shadow-rel trace).
 
 ## Supervision (FACT)
 
@@ -57,5 +73,5 @@ build after improved preflight — different failure class.
 
 ## Unknowns
 
-- Root cause of stage2 `host:Cabal-syntax` exit 2 (not diagnosed in this slice)
-- Whether stage2-host H2010 ord=1 would name gate if stage2 completed
+- Which specific `-optP` path triggered `shadow relative path escapes cwd`
+- Whether GHC compile after log line 12 emitted further errors (log ends at line 12)
