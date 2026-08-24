@@ -344,13 +344,13 @@
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: package-env sentinel fixed offline (081200Z) — H2010 wire unevaluated</h3>
-          <p>073400Z standing-auth wire: rts threaded-debug completed under <code>e7282a3d…</code>; stage2-host Cabal-syntax failed with GHC <code>…/Cabal-syntax/=-</code> (4-line log, no OptP traces). 081200Z: verified <code>absolutize_non_optp_path_args</code> joined attached <code>-package-env=-</code> to exec_cwd. Live helper <code>b8c58f6f…</code> preserves sentinels. H2010 ord=1 gate still needs standing-auth NEW-drv.</p>
+          <h3>Current gate: include dash-relative fixed offline (092800Z) — H2010 wire unevaluated</h3>
+          <p>082400Z: package-env fix held; stage2-host Cabal-syntax failed on GHC <code>…/-isrc</code> (4-line log, no OptP traces). 092800Z: verified separate <code>-i -isrc</code> joined to exec_cwd. Live helper <code>11071dc8…</code> preserves leading-dash relatives; attached <code>-isrc</code> still absolutizes <code>src</code>. Standing-auth NEW-drv next.</p>
         </div>
-        <span class="badge">PKG-ENV FIXED · H2010 UNEVAL</span>
+        <span class="badge">I-DASH FIXED · H2010 UNEVAL</span>
       </div>
       <p class="muted" style="margin-top:1rem">
-        Libffi rsp falsifier is met. 063400Z rts race (base <code>2c780da1…</code>) fixed in 070800Z; 073400Z reached Cabal-syntax but failed on package-env absolutization; 081200Z offline fix in live <code>b8c58f6f…</code> (base <code>e7282a3d…</code>). Production H2010 falsifier still unevaluated.
+        073400Z package-env fixed in 081200Z; 082400Z verified that fix in production then failed on <code>…/-isrc</code>; 092800Z offline fix in live <code>11071dc8…</code>. Production H2010 ord=1 gate still unevaluated.
       </p>
     </section>
 
@@ -362,7 +362,7 @@
         <li class="done"><span class="state">done</span><h3>Find nondeterminism</h3><p>Diff interface files and prove that absolute <code>-optP</code> paths changed GHC interface fingerprints.</p></li>
         <li class="done"><span class="state">done</span><h3>Stabilize early stages</h3><p>Fix configure queries and the base install <code>--abi-hash</code> path without broadening wrapper behavior.</p></li>
         <li class="done"><span class="state">done</span><h3>Cross stage2 host libffi</h3><p>104000Z wire: stage2-host <code>libffi-clib</code> rsp gate passed under <code>594d9b63…</code> (no <code>OptPOutStableError</code>).</p></li>
-        <li class="current"><span class="state">current</span><h3>Resolve stage2 host Cabal-syntax H2010</h3><p>073400Z: rts fix verified; Cabal-syntax failed on <code>…/=-</code> package-env. 081200Z offline fix in live (<code>b8c58f6f…</code>). Cross-store H2010 ord=1 gate still unevaluated; standing-auth NEW-drv next.</p></li>
+        <li class="current"><span class="state">current</span><h3>Resolve stage2 host Cabal-syntax H2010</h3><p>082400Z: package-env fix held; failed on <code>/-isrc</code>. 092800Z offline fix in live (<code>11071dc8…</code>). Ord=1 gate still unevaluated; standing-auth NEW-drv next.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Finish native GHC</h3><p>Complete one supervised offline build from the pinned source and record all resource evidence.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Prove reproducibility</h3><p>Repeat or substitute the same derivation and match the output or binary hash.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Bind and review</h3><p>Commit the manifest, verify the binary bytes, pass provenance gates, and complete a fresh final review.</p></li>
@@ -385,6 +385,7 @@
         <article class="note"><span class="tag">Operations</span><h3>Preflight retry reached stage2 before build failure</h3><p>044400Z: improved (not fully idle) host; failed at 2310s with stage2 <code>host:Cabal-syntax</code> exit 2 — not wall/no-output. Forensic log names <code>rel_has_store_hash</code> gate then cwd escape.</p></article>
         <article class="note"><span class="tag">Evidence</span><h3>Capture-on Cabal-syntax log differs from capture-off</h3><p>044400Z <code>f9275305…</code> (12 lines) vs 104000Z <code>9bf3ccec…</code> (4 lines): ord=1 <code>OptPShadowRelTrace</code> site/gate only with capture enabled.</p></article>
         <article class="note"><span class="tag">Semantics</span><h3>Cross-store cwd needs shadow exec base</h3><p>060700Z: cabal-src cwd vs <code>$out</code> shadow embeds store hash in <code>relpath</code>; fix keeps five gates and switches <code>exec_cwd</code> to approved shadow root.</p></article>
+        <article class="note"><span class="tag">Semantics</span><h3>Cross-store exec_cwd must not break -i dash relatives</h3><p>082400Z: GHC saw <code>…/-isrc</code> after package-env fix. 092800Z: separate <code>-i -isrc</code> was joined to exec_cwd; live preserves leading-dash values; attached <code>-isrc</code> still maps to <code>src</code>.</p></article>
         <article class="note"><span class="tag">Semantics</span><h3>Cross-store exec_cwd must not break package-env sentinels</h3><p>073400Z: GHC saw <code>…/Cabal-syntax/=-</code> after cross-store absolutize. 081200Z: attached <code>-package-env=-</code> suffix <code>=-</code> was joined to exec_cwd; live preserves <code>-</code> and <code>=-</code>.</p></article>
         <article class="note"><span class="tag">Concurrency</span><h3>Shared rts cwd can trip shadow mkdir</h3><p>063400Z: concurrent host:rts flavours share <code>source/rts</code>; <code>unique_rsp_path</code> raised <code>FileExistsError</code>. 070800Z: verified <code>cleanup_created</code> empty-shadow rmdir race; live stops rmdir and retries.</p></article>
         <article class="note"><span class="tag">Confinement</span><h3>The “security” review is narrow and concrete</h3><p>It checks path traversal, symlink escape, cross-root writes, response-file binding, and cleanup before any relaxation of <code>..</code> or shadow-root guards.</p></article>
@@ -462,8 +463,8 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next hypothesis</span>
-        <p class="step">Under AGENTS.md item 14 standing authorization: one supervised NEW-drv wire of live helper <code>b8c58f6f…</code> (081200Z package-env + 070800Z rts + 060700Z cross-store) after preflight. No capture on semantic path; no <code>--rebuild</code>.</p>
-        <p>Preserve <code>w5dazzd4…</code>, <code>plgjvy5h…</code>, <code>fs0w5p55…</code>, <code>pxnbg7z82…</code>. Stop on goal completion, hard-cap breach, or blocker needing broader authority.</p>
+        <p class="step">Under AGENTS.md item 14: one supervised NEW-drv wire of live helper <code>11071dc8…</code> (092800Z include-dash + prior cross-store/rts fixes) after preflight. No capture on semantic path; no <code>--rebuild</code>.</p>
+        <p>Preserve <code>dg6z8sa…</code>, <code>w5dazzd4…</code>, <code>plgjvy5h…</code>, <code>fs0w5p55…</code>, <code>pxnbg7z82…</code>.</p>
         <div class="guardrails" aria-label="Next-step guardrails">
           <span class="badge">standing auth (AGENTS-14)</span><span class="badge">offline</span><span class="badge">no capture on semantic path</span><span class="badge">no --rebuild</span><span class="badge">no E6/E7</span><span class="badge">no push</span>
         </div>
