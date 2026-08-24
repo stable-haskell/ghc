@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2168,
+  "file_count": 2196,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 26826,
-      "sha256": "733d70e3b8518bde7d14c0197584f660ab39186815acc72abe148be4bf1fdb70"
+      "bytes": 27093,
+      "sha256": "3c196a3f07cc5c85f76057379dacd90ad944d8da1210aa1ced20ecfdc590f304"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -10085,6 +10085,141 @@
       "sha256": "5a2f161d39594a6dbeec488c56a84962e2cdee49e56bd2cb8a6164c8bc284394"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/AUTHORIZED",
+      "bytes": 419,
+      "sha256": "1535ab0d61052b2b8f5737876fa736518f00bb9c5c1dc8925594d857d86b6bea"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/README.md",
+      "bytes": 938,
+      "sha256": "d896e236d22d1a1efca1934382b250c683678443644e0756ddd07cd12fa06507"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/capture.drv.path",
+      "bytes": 143,
+      "sha256": "97202894f36d779ab1abaffa9e6abfd4f07150c1aad10d28e9e83374c32d0bb5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/captured/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/stage1/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0",
+      "bytes": 7988,
+      "sha256": "b60c0e5a866aac2e89477ed112fc1ec249673ba70ab27f45272c212bf9403801"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/captured/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d",
+      "bytes": 2374,
+      "sha256": "1a2d576582b01e9ff4433a65ae534c92ac1d41f689ca07530e4fad94d9375074"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/captured/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/rts-1.0.3",
+      "bytes": 26867,
+      "sha256": "17dc605939d3cfcaf8e71b20c30d25d6a96dd4e743e1509da875e39cd2f57f9e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/captured/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/rts-1.0.3-nonthreaded-debug",
+      "bytes": 26972,
+      "sha256": "859e99d3d1874170075de40a18af8fe3122558fa78a1093f5640dd92f72593fd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/captured/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/rts-1.0.3-nonthreaded-nodebug",
+      "bytes": 26982,
+      "sha256": "622e0551de436eb4f9b6660fc986053f51d17ce9acdca115b4c9c6c1c910f733"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/captured/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/rts-1.0.3-threaded-debug",
+      "bytes": 28124,
+      "sha256": "eb368d73872797e8f64f44828f75b9f52970a7888df3baa728aee2aff746da67"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/captured/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/rts-1.0.3-threaded-nodebug",
+      "bytes": 26967,
+      "sha256": "2dc1af82546aaf706fb9e6c3568d49671ca717f223f12f27c046d6f32939b127"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/captured/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/rts-fs-1.0.0.0",
+      "bytes": 276,
+      "sha256": "7b49d84c71f980b4c6b81c8758fdebb2ca55adf37e68cbe23179ad0c529d4552"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/captured/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/rts-headers-1.0.3",
+      "bytes": 288,
+      "sha256": "83e5947ea0ba6160f034d4e6c32595f5782a1eb9a8e80637d148163161e7b33a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/diagnosis.md",
+      "bytes": 3331,
+      "sha256": "99be7659cf6858f591c1b464363eeac8ee8d2fe433d370e4ab33952dd033403e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/failure-tail.txt",
+      "bytes": 6595,
+      "sha256": "b45601f16ea41ae2282195d86edc5f9dbbf019c7df9a527223acf3e9cdc96aac"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/live_optp_out_stable.py",
+      "bytes": 103557,
+      "sha256": "2c780da1d0384297513a1b24cd1c92f260f3b106584e3855aa0e8876f493ebf3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/measurements.json",
+      "bytes": 3321,
+      "sha256": "640a162f6825e52b403a9065e420b7fae17a0d9b1d6f1522c98850df034870c8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/nix-build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/nix-build.stderr.log",
+      "bytes": 173704,
+      "sha256": "a75159bdd724336a1fbd1e13791b2ecd93c2b1a373c33316fe667b135bbf4305"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/orphan-cleanup.md",
+      "bytes": 931,
+      "sha256": "801c27350eb6f2f57d4a871a7183094e258fcad79284cec0ae9fade65601110d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/preflight.md",
+      "bytes": 1310,
+      "sha256": "c045f5d0661a7b1a9267ac8173dfa70130a4d3dc9a60b71d39e42eebc9c80dc7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/prev_flake.nix",
+      "bytes": 3312,
+      "sha256": "da4f6fc3a797ef47bb9794912830adf201d9d2dbbca3ebc6b1193ddb74d077b2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/prev_native_ghc.nix",
+      "bytes": 5854,
+      "sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/supervise.stdout",
+      "bytes": 621,
+      "sha256": "01e2a6dd43142d5fb11c0bbbd7e3601c07985b3b180a494904114e7ca800f089"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/supervise_nix_build.py",
+      "bytes": 5486,
+      "sha256": "02965c1b22ae1cb21535234f5e457649fe9f689a2c2e1830aabb4b4ecbd9adc6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/wired_flake.nix",
+      "bytes": 3645,
+      "sha256": "123143dfcb55aeca3614068ebfb8baaa748dd65d9a76d6e625a1107cb55b0c49"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/wired_native_ghc.nix",
+      "bytes": 6402,
+      "sha256": "3de2ae2f96979060630f5908f4f98180566afa98f01208960d71a3cd62d14432"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire/wrapper.log",
+      "bytes": 2807,
+      "sha256": "543d3bc9952dfb9ca963b8507d0f100efa0af7d18093513800b8f22bc180fb47"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -10306,8 +10441,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 2850,
-      "sha256": "3171f631b9e55d1a7cc16da0e0a02e1539be19cf0b72f4b13e4543ba884d8d12"
+      "bytes": 2950,
+      "sha256": "afbc8b84672e889b0f4138a5187f139a24e6cf6ed29aa0589e11664c9863dbaa"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -10683,6 +10818,11 @@
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_capture_supervision_107000Z.py",
       "bytes": 6475,
       "sha256": "f9b0e0c283b9c3a4d49719fd38c58822f01ecc969f09d2ddd8520dfbf5e06f6b"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_cross_store_semantic_wire_063400Z.py",
+      "bytes": 3640,
+      "sha256": "1e5bafbaf66eee1575ae8645b3ae111c1fe142f79dbcab0ec86457e943f00bed"
     },
     {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_cross_store_shadow_rel_060700Z.py",
