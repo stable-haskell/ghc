@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "parent_commit": "6fa44548ce422aada8f0dfb164cbab1b9775fbe3",
+  "prior_wire": "oracle/0001/evidence/2026-08-24T063400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-semantic-wire",
+  "base_helper_sha256": "2c780da1d0384297513a1b24cd1c92f260f3b106584e3855aa0e8876f493ebf3",
+  "proposed_helper_sha256": "e7282a3d6ab975028b281392c0a05f478661b3041fbd4fffd977242d3927912e",
+  "live_helper_sha256": "e7282a3d6ab975028b281392c0a05f478661b3041fbd4fffd977242d3927912e",
+  "sandbox_inode_preserved": false,
+  "production_object_type_known": false,
+  "verified_cleanup_created_rmdirs_empty_shadow": true,
+  "verified_concurrent_unique_rsp_failures_on_base": [
+    "FileExistsError",
+    "FileNotFoundError",
+    "OSError"
+  ],
+  "verified_regular_file_shadow_raises_FileExistsError_on_base": true,
+  "fix": "cleanup_created_no_shadow_rmdir + unique_rsp_path_retry_fail_closed",
+  "heavy_build": false,
+  "rebuild_used": false,
+  "capture_wire": false
+}
