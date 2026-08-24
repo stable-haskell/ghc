@@ -344,10 +344,10 @@
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: H2010 ord=1 unevaluated — 043100Z wall under host starvation</h3>
-          <p><code>review-246</code> on <code>489eece</code>. Authorized resume stopped at wall=14400.4s (<code>stop=timeout</code>, log_bytes=57097); nix child gone; no capture processes. Stage2-host Cabal-syntax not reached. Post-run: Cabal waited ~2h31m on clang conftest under load≈167 / 0% idle with ≥86 unrelated <code>zw3rk/vnc</code> burners — treat as <strong>host-starvation contaminated</strong>, not an intrinsic four-hour native-GHC requirement. Helper <code>594d9b63…</code> retained; recipe restored; outs preserved. No retry; burners not killed without authorization.</p>
+          <h3>Current gate: H2010 ord=1 unevaluated — stage2 Cabal-syntax build failure (044400Z)</h3>
+          <p>Clean-host preflight retry from <code>9cec6e0</code>: improved host (not fully idle); 28-loop burners absent. Failed at wall=2310.4s with nix exit 1 — stage2 <code>host:Cabal-syntax</code> build exit 2; caps unused. Ord=1 <code>OptPShadowRelTrace</code> site/gate still unevaluated. Helper <code>594d9b63…</code> retained; recipe restored; outs preserved. No retry without fresh authorization.</p>
         </div>
-        <span class="badge">HOST STARVATION · ORD=1 UNEVAL</span>
+        <span class="badge">STAGE2 BUILD FAIL · ORD=1 UNEVAL</span>
       </div>
       <p class="muted" style="margin-top:1rem">
         Libffi rsp falsifier is met. H2010 stage2-host falsifier failed with a scrubbed log; do not equate identical log hash with identical failure gate.
@@ -382,7 +382,7 @@
         <article class="note"><span class="tag">Operations</span><h3>1200s no-output may be shorter than stage1 compile silence</h3><p>110000Z retry: GHC building <code>unix-2.8.8.0</code> exceeded 20 minutes without stderr lines; supervisor stopped correctly. 035000Z review: same plateau as 107000Z (~59.6KiB log); 107000Z later ran 2634s silent — cap mis-calibration, not supervision defect.</p></article>
         <article class="note"><span class="tag">Governance</span><h3>50-commit gate since review-196</h3><p>035000Z reassessment accepted; operator placed annotated <code>review-246</code> on <code>489eece</code>. Feature freeze lifted. H2010 capture OD-H2010-CAP set no_output=3600s.</p></article>
         <article class="note"><span class="tag">Operations</span><h3>Wall can bind before Cabal-syntax on resume</h3><p>043100Z: with 3600s no-output, stderr kept growing through unix configure until the 14400s wall. Ord=1 still unevaluated.</p></article>
-        <article class="note"><span class="tag">Operations</span><h3>Host starvation contaminates wall evidence</h3><p>043100Z post-run: Cabal PID 20364 waited ~2h31m on unix configure clang conftest while load≈167 / 0% idle and ≥86 unrelated <code>zw3rk/vnc</code> burners ran. Do not infer native GHC needs four hours; require clean-host preflight before next capture.</p></article>
+        <article class="note"><span class="tag">Operations</span><h3>Preflight retry reached stage2 before build failure</h3><p>044400Z: improved (not fully idle) host; failed at 2310s with stage2 <code>host:Cabal-syntax</code> exit 2 — not wall/no-output. Ord=1 capture path still unevaluated.</p></article>
         <article class="note"><span class="tag">Confinement</span><h3>The “security” review is narrow and concrete</h3><p>It checks path traversal, symlink escape, cross-root writes, response-file binding, and cleanup before any relaxation of <code>..</code> or shadow-root guards.</p></article>
       </div>
     </section>
@@ -458,10 +458,10 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next hypothesis</span>
-        <p class="step">Before any fresh H2010 capture <code>AUTHORIZED</code>: clear or waive host starvation (unrelated burners / load), then set wall/no-output budget. 043100Z wall is contaminated — not an intrinsic four-hour requirement; ord=1 still unevaluated.</p>
-        <p><code>review-246</code> placed. Preserve <code>fs0w5p55…</code> / <code>pxnbg7z82…</code>. MUST NOT wire semantic helper until gate named. No retry from this finding. Do not kill unrelated burners without operator authorization.</p>
+        <p class="step">Diagnose stage2 <code>host:Cabal-syntax</code> exit 2 from 044400Z before any new capture <code>AUTHORIZED</code>. Ord=1 still unevaluated; semantic wire blocked.</p>
+        <p>Preserve <code>fs0w5p55…</code> / <code>pxnbg7z82…</code>. No retry without fresh authorization. Clean-host preflight required (or explicit waiver) for any future heavy build.</p>
         <div class="guardrails" aria-label="Next-step guardrails">
-          <span class="badge">clean-host preflight</span><span class="badge">fresh AUTHORIZED required</span><span class="badge">offline</span><span class="badge">no capture on semantic path</span><span class="badge">no --rebuild</span><span class="badge">no semantic wire</span><span class="badge">no E6/E7</span><span class="badge">no push</span>
+          <span class="badge">fresh AUTHORIZED required</span><span class="badge">stage2 failure diagnosis</span><span class="badge">offline</span><span class="badge">no capture on semantic path</span><span class="badge">no --rebuild</span><span class="badge">no semantic wire</span><span class="badge">no E6/E7</span><span class="badge">no push</span>
         </div>
       </div>
       <p class="muted" style="margin-top:1rem">
