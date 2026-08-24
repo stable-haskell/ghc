@@ -1,0 +1,40 @@
+ghc-jvm-native-oracle> ):
+ghc-jvm-native-oracle> Configuring library for Cabal-syntax-3.17.0.0...
+ghc-jvm-native-oracle> <command line>: Package environment "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source/Cabal-syntax/=-" not found
+ghc-jvm-native-oracle> Preprocessing library for Cabal-syntax-3.17.0.0...
+ghc-jvm-native-oracle> Building library for Cabal-syntax-3.17.0.0...
+ghc-jvm-native-oracle> Error: [Cabal-7125]
+ghc-jvm-native-oracle> Failed to build host:Cabal-syntax-3.17.0.0 (which is required by exe:ghc-pkg from host:ghc-pkg-9.14-ghc-pkg, exe:haddock from host:haddock-2.33.0-haddock and others). See the build log above for details.
+ghc-jvm-native-oracle> make: *** [Makefile:728: stage2] Error 1
+error: Cannot build '/nix/store/2i2f12makfs723mp7w58xcy6sh4ndm1k-ghc-jvm-native-oracle-9.14.drv'.
+       Reason: builder failed with exit code 2.
+       Output paths:
+         /nix/store/w5dazzd4ldvsc1zidnqshl2n0x5fzcwq-ghc-jvm-native-oracle-9.14
+       Last 25 log lines:
+       > checking for posix_spawn_file_actions_addchdir... no
+       > checking for /nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang options needed to detect all undeclared functions... none needed
+       > checking whether POSIX_SPAWN_SETSID is declared... yes
+       > checking whether POSIX_SPAWN_SETSID_NP is declared... no
+       > checking whether POSIX_SPAWN_SETPGROUP is declared... yes
+       > checking whether posix_spawn reports errors sensibly... yes
+       > checking value of SIG_DFL... -1
+       > checking value of SIG_IGN... -1
+       > configure: creating ./config.status
+       > config.status: creating include/HsProcessConfig.h
+       > Building     process-1.6.29.0 (lib)
+       > Installing   process-1.6.29.0 (lib)
+       > Completed    process-1.6.29.0 (lib)
+       >
+       > Failed to build host:Cabal-syntax-3.17.0.0.
+       > Build log (
+       > /nix/store/w5dazzd4ldvsc1zidnqshl2n0x5fzcwq-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0
+       > ):
+       > Configuring library for Cabal-syntax-3.17.0.0...
+       > <command line>: Package environment "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source/Cabal-syntax/=-" not found
+       > Preprocessing library for Cabal-syntax-3.17.0.0...
+       > Building library for Cabal-syntax-3.17.0.0...
+       > Error: [Cabal-7125]
+       > Failed to build host:Cabal-syntax-3.17.0.0 (which is required by exe:ghc-pkg from host:ghc-pkg-9.14-ghc-pkg, exe:haddock from host:haddock-2.33.0-haddock and others). See the build log above for details.
+       > make: *** [Makefile:728: stage2] Error 1
+       For full logs, run:
+         nix log /nix/store/2i2f12makfs723mp7w58xcy6sh4ndm1k-ghc-jvm-native-oracle-9.14.drv

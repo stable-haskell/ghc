@@ -1,0 +1,5 @@
+073400Z standing authorization via AGENTS.md item 14 (736c489).
+One supervised NEW-drv H2010 capture from HEAD 736c489 with live helper e7282a3d….
+Preflight 16:33 KST: load 4.44/5.94/8.10, 5 runnable, 57% idle; no 28-loop burners;
+no capture process; PPID-1 44488 and 47476 remain (~one core each). Not fully idle.
+Offline --max-jobs 1 --cores 4; no --rebuild; wall=14400s no_output=3600s; one attempt.
