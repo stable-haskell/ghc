@@ -103,6 +103,13 @@ separate `-i` `-isrc` and attached `-i-isrc` join a leading-dash remainder
 to exec_cwd. Preserve relative path values starting with `-`; attached
 `-isrc` (`src` remainder) still absolutizes.
 
+Revision 29 (094800Z semantic): P-DET-OPTP-GHCVERSION-FILE-EQUALS-ABS.
+090500Z FACT: stage2-host Cabal-syntax failed with GHC
+`ghcversion.h not found in: …/Cabal-syntax/=/nix/…/ghcversion.h` (4-line
+log; no OptP traces). VERIFIED: attached `-ghcversion-file=/abs` remainder
+`=/abs` is joined to exec_cwd. Strip one leading `=` before an absolute
+path in abs_val.
+
 Revision 12: P-DET-OPTP-STAGE2-BASE-INSTALL-ABI-HASH. Bounded library install
 --abi-hash cwd-only shadow for captured base install argv class (--abi-hash
 -fbuilding-cabal-package -XNoImplicitPrelude, no --make, no -no-hs-main, $out
@@ -2072,6 +2079,9 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
         # Leading-dash relatives (e.g. separate -i -isrc) are not cwd joins.
         if val.startswith("-"):
             return val
+        # Attached -ghcversion-file=/abs → remainder =/abs must not join cwd.
+        if val.startswith("=/"):
+            return val[1:]
         return os.path.realpath(os.path.join(cwd_real, val))
 
     out: list[str] = []
