@@ -82,6 +82,13 @@ When that gate alone would fire, reuse the same five-gate checker with
 `cwd=rel_base`. Does not drop the store-hash ban; sibling same-store
 topology unchanged. Not a capture wire.
 
+Revision 26 (070800Z semantic): P-DET-OPTP-UNIQUE-RSP-SHADOW-MKDIR-RACE.
+063400Z FACT: host:rts FileExistsError at unique_rsp_path.mkdir; sandbox
+inode not preserved. VERIFIED: cleanup_created rmdirs empty SHADOW_DIRNAME
+and races concurrent unique_rsp_path (FileExistsError / FileNotFoundError /
+OSError on mkstemp). Stop rmdir of shared shadow root; retry mkdir/mkstemp
+when shadow is absent; fail closed if SHADOW_DIRNAME exists as non-directory.
+
 Revision 12: P-DET-OPTP-STAGE2-BASE-INSTALL-ABI-HASH. Bounded library install
 --abi-hash cwd-only shadow for captured base install argv class (--abi-hash
 -fbuilding-cabal-package -XNoImplicitPrelude, no --make, no -no-hs-main, $out
@@ -2559,15 +2566,49 @@ def writable_rsp_root(source_dirs: list[str], cwd: str, roots: list[str]) -> str
 
 
 def unique_rsp_path(writable_root: str) -> Path:
+    """Create a unique ghc.*.rsp under writable_root/SHADOW_DIRNAME.
+
+    Concurrent cleanup may remove an empty shared shadow between mkdir and
+    mkstemp. pathlib mkdir(exist_ok=True) can also raise FileExistsError when
+    os.mkdir sees EEXIST and a later is_dir() is False (path absent after
+    sibling rmdir). Retry a bounded number of times. If SHADOW_DIRNAME exists
+    and is not a directory, fail closed with OptPOutStableError.
+    """
     shadow = Path(writable_root) / SHADOW_DIRNAME
-    shadow.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(
-        prefix="ghc.",
-        suffix=".rsp",
-        dir=str(shadow),
-    )
-    os.close(fd)
-    return Path(name)
+    last_exc: BaseException | None = None
+    for _ in range(32):
+        try:
+            shadow.mkdir(parents=True, exist_ok=True)
+        except FileExistsError as exc:
+            if shadow.is_dir():
+                last_exc = exc
+                continue
+            if os.path.lexists(str(shadow)):
+                raise OptPOutStableError(
+                    "shadow path exists and is not a directory"
+                ) from exc
+            last_exc = exc
+            continue
+        try:
+            fd, name = tempfile.mkstemp(
+                prefix="ghc.",
+                suffix=".rsp",
+                dir=str(shadow),
+            )
+            os.close(fd)
+            return Path(name)
+        except FileNotFoundError as exc:
+            last_exc = exc
+            continue
+        except OSError as exc:
+            # Darwin may surface errno 22 when the dir vanishes mid-create.
+            if shadow.is_dir():
+                raise
+            last_exc = exc
+            continue
+    raise OptPOutStableError(
+        "response file shadow root not creatable"
+    ) from last_exc
 
 
 def atomic_write_text(path: Path, text: str) -> None:
@@ -2760,6 +2801,11 @@ def cleanup_created(created: list[str], cwd: str, out: str) -> None:
     Shared immutable shadow headers under SHADOW_DIRNAME must remain so
     concurrent wrap-ghc siblings can still -include them. Full-tree
     cleanup_shadow is not safe during concurrent Cabal configures.
+
+    Do not rmdir SHADOW_DIRNAME (or parents under it): removing an empty
+    shared shadow races concurrent unique_rsp_path.mkdir/mkstemp (063400Z
+    FileExistsError / FileNotFoundError). Empty shadow dirs are harmless
+    under the build sandbox.
     """
     roots = writable_roots(cwd, out)
     for path in created:
@@ -2777,13 +2823,6 @@ def cleanup_created(created: list[str], cwd: str, out: str) -> None:
             os.unlink(real)
         except OSError:
             pass
-        parent = os.path.dirname(real)
-        while parent and SHADOW_DIRNAME in parent.split(os.sep):
-            try:
-                os.rmdir(parent)
-            except OSError:
-                break
-            parent = os.path.dirname(parent)
 
 
 def cleanup_shadow(cwd: str) -> None:
