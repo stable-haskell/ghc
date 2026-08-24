@@ -1,0 +1,80 @@
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DDEBUG'
+ghc-jvm-native-oracle> Warning: [misplaced-c-opt] Instead of 'ghc-options: -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DDYNAMIC -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS'
+ghc-jvm-native-oracle> use 'jspp-options: -DCOMPILING_RTS -DTHREADED_RTS -DDYNAMIC -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS'
+ghc-jvm-native-oracle> Warning: [misplaced-c-opt] Instead of 'ghc-options: -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DNOSMP -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS'
+ghc-jvm-native-oracle> use 'jspp-options: -DCOMPILING_RTS -DTHREADED_RTS -DNOSMP -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS
+ghc-jvm-native-oracle> -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS -DCOMPILING_RTS -DTHREADED_RTS
+ghc-jvm-native-oracle> -DCOMPILING_RTS -DTHREADED_RTS'
+ghc-jvm-native-oracle> Traceback (most recent call last):
+ghc-jvm-native-oracle>   File "/nix/store/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/optp_out_stable.py", line 3176, in <module>
+ghc-jvm-native-oracle>     raise SystemExit(main())
+ghc-jvm-native-oracle>                      ~~~~^^
+ghc-jvm-native-oracle>   File "/nix/store/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/optp_out_stable.py", line 3109, in main
+ghc-jvm-native-oracle>     ghc_args, source_dirs, exec_cwd = ghc_argv_after_transform(
+ghc-jvm-native-oracle>                                       ~~~~~~~~~~~~~~~~~~~~~~~~^
+ghc-jvm-native-oracle>         user, out, cwd, had_response_file=had, created=created
+ghc-jvm-native-oracle>         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ghc-jvm-native-oracle>     )
+ghc-jvm-native-oracle>     ^
+ghc-jvm-native-oracle>   File "/nix/store/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/optp_out_stable.py", line 2677, in ghc_argv_after_transform
+ghc-jvm-native-oracle>     rsp = unique_rsp_path(rsp_root)
+ghc-jvm-native-oracle>   File "/nix/store/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/optp_out_stable.py", line 2563, in unique_rsp_path
+ghc-jvm-native-oracle>     shadow.mkdir(parents=True, exist_ok=True)
+ghc-jvm-native-oracle>     ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ghc-jvm-native-oracle>   File "/nix/store/kmq6qdcg0yq6r4awf02dgq003n42r6zk-python3-3.14.7/lib/python3.14/pathlib/__init__.py", line 1011, in mkdir
+ghc-jvm-native-oracle>     os.mkdir(self, mode)
+ghc-jvm-native-oracle>     ~~~~~~~~^^^^^^^^^^^^
+ghc-jvm-native-oracle> FileExistsError: [Errno 17] File exists: '/nix/var/nix/builds/nix-45876-511061997/source/rts/.p-det-optp-out-stable'
+ghc-jvm-native-oracle> Preprocessing library 'threaded-debug' for rts-1.0.3...
+ghc-jvm-native-oracle> Building library 'threaded-debug' for rts-1.0.3...
+ghc-jvm-native-oracle> Error: [Cabal-7125]
+ghc-jvm-native-oracle> Failed to build lib:threaded-debug from host:rts-1.0.3-threaded-debug. See the build log above for details.
+ghc-jvm-native-oracle> make: *** [Makefile:724: stage2] Error 1
+error: Cannot build '/nix/store/izqnk22fvnh1pgfxcn9byw2fxq4l0hwd-ghc-jvm-native-oracle-9.14.drv'.
+       Reason: builder failed with exit code 2.
+       Output paths:
+         /nix/store/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14
+       Last 25 log lines:
+       > Traceback (most recent call last):
+       >   File "/nix/store/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/optp_out_stable.py", line 3176, in <module>
+       >     raise SystemExit(main())
+       >                      ~~~~^^
+       >   File "/nix/store/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/optp_out_stable.py", line 3109, in main
+       >     ghc_args, source_dirs, exec_cwd = ghc_argv_after_transform(
+       >                                       ~~~~~~~~~~~~~~~~~~~~~~~~^
+       >         user, out, cwd, had_response_file=had, created=created
+       >         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+       >     )
+       >     ^
+       >   File "/nix/store/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/optp_out_stable.py", line 2677, in ghc_argv_after_transform
+       >     rsp = unique_rsp_path(rsp_root)
+       >   File "/nix/store/plgjvy5hynp8hqf44lhkz2qvhh3a457l-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/optp_out_stable.py", line 2563, in unique_rsp_path
+       >     shadow.mkdir(parents=True, exist_ok=True)
+       >     ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+       >   File "/nix/store/kmq6qdcg0yq6r4awf02dgq003n42r6zk-python3-3.14.7/lib/python3.14/pathlib/__init__.py", line 1011, in mkdir
+       >     os.mkdir(self, mode)
+       >     ~~~~~~~~^^^^^^^^^^^^
+       > FileExistsError: [Errno 17] File exists: '/nix/var/nix/builds/nix-45876-511061997/source/rts/.p-det-optp-out-stable'
+       > Preprocessing library 'threaded-debug' for rts-1.0.3...
+       > Building library 'threaded-debug' for rts-1.0.3...
+       > Error: [Cabal-7125]
+       > Failed to build lib:threaded-debug from host:rts-1.0.3-threaded-debug. See the build log above for details.
+       > make: *** [Makefile:724: stage2] Error 1
+       For full logs, run:
+         nix log /nix/store/izqnk22fvnh1pgfxcn9byw2fxq4l0hwd-ghc-jvm-native-oracle-9.14.drv

@@ -1,0 +1,23 @@
+2026-08-24T06:36:42Z cross-store-wire supervisor_pid=45871 wall=14400s no_output=3600s max_nproc=24 max_log_bytes=2147483648 poll_seconds=0.2 prior_evidence=2026-08-24T060700Z-0020-p-det-optp-stage2-cabal-syntax-h2010-cross-store-shadow-rel parent_commit=84487ec helper=2c780da1 network=offline argv=nix build .#native-ghc-capture-cabal-syntax-h2010 -L --max-jobs 1 --cores 4 --offline --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-capture-cabal-syntax-h2010-cross-store-wire
+2026-08-24T06:36:42Z child_started pid=45872 pgid=45872
+2026-08-24T06:37:42Z heartbeat wall=60s silent=60s log_bytes=21702 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:38:42Z heartbeat wall=120s silent=120s log_bytes=46022 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:39:42Z heartbeat wall=180s silent=180s log_bytes=57175 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:40:42Z heartbeat wall=240s silent=240s log_bytes=59299 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:41:42Z heartbeat wall=300s silent=300s log_bytes=81390 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:42:42Z heartbeat wall=360s silent=360s log_bytes=83082 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:43:42Z heartbeat wall=420s silent=420s log_bytes=84330 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:44:42Z heartbeat wall=480s silent=480s log_bytes=84330 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:45:42Z heartbeat wall=540s silent=540s log_bytes=84330 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:46:42Z heartbeat wall=600s silent=600s log_bytes=84330 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:47:42Z heartbeat wall=660s silent=660s log_bytes=84330 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:48:42Z heartbeat wall=720s silent=720s log_bytes=84330 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:49:42Z heartbeat wall=780s silent=780s log_bytes=84330 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:50:42Z heartbeat wall=840s silent=840s log_bytes=84330 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:51:42Z heartbeat wall=900s silent=900s log_bytes=84330 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:52:42Z heartbeat wall=960s silent=960s log_bytes=92412 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:53:42Z heartbeat wall=1020s silent=1020s log_bytes=118747 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:54:42Z heartbeat wall=1080s silent=1080s log_bytes=126326 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:55:42Z heartbeat wall=1140s silent=1140s log_bytes=132840 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:56:42Z heartbeat wall=1200s silent=1200s log_bytes=132840 supervisor_pid=45871 child_pid=45872
+2026-08-24T06:56:57Z done exit=1 stop=None wall=1215.0s log_bytes=173704 peak_nproc=1 child_pid=45872 supervisor_pid=45871

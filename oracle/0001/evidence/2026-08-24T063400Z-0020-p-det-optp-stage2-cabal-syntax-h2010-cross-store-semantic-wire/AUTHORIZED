@@ -1,0 +1,6 @@
+063400Z operator authorized exactly one supervised NEW-drv production H2010 wire
+from HEAD 84487ec using live helper 2c780da1….
+Preflight at 15:32 KST: load 4.87/6.89/9.17, 8 runnable, 13.64% idle;
+no 28-loop burner group; no existing capture; PPID-1 one-core 44488 and 47476 remain
+(not fully idle). Capture-on for ord=1 trace; no --rebuild; one attempt;
+wall=14400s no_output=3600s; offline --max-jobs 1 --cores 4.
