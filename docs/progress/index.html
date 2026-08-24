@@ -344,13 +344,13 @@
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: H2010 ord=1 unevaluated — stage2 Cabal-syntax build failure (044400Z)</h3>
-          <p>Clean-host preflight retry from <code>9cec6e0</code>: improved host (not fully idle); 28-loop burners absent. Failed at wall=2310.4s with nix exit 1 — stage2 <code>host:Cabal-syntax</code> build exit 2; caps unused. Ord=1 <code>OptPShadowRelTrace</code> site/gate still unevaluated. Helper <code>594d9b63…</code> retained; recipe restored; outs preserved. No retry without fresh authorization.</p>
+          <h3>Current gate: H2010 ord=1 gate named — stage2 Cabal-syntax cwd escape (044400Z)</h3>
+          <p>Clean-host preflight retry from <code>9cec6e0</code>: failed at wall=2310.4s with nix exit 1 — stage2 <code>host:Cabal-syntax</code> exit 2. Forensic log <code>f9275305…</code> (12 lines): <code>OptPCaptureExc</code> <code>shadow relative path escapes cwd</code> → <code>OptPOutStableError</code>; ord=1 <code>OptPShadowRelTrace</code> names <code>site=approved_shadow_relative_optp</code> <code>gate=rel_has_store_hash</code> but falsifier <strong>not met</strong>. Helper <code>594d9b63…</code> retained; recipe restored. No retry without fresh authorization.</p>
         </div>
-        <span class="badge">STAGE2 BUILD FAIL · ORD=1 UNEVAL</span>
+        <span class="badge">STAGE2 BUILD FAIL · GATE NAMED · NOT MET</span>
       </div>
       <p class="muted" style="margin-top:1rem">
-        Libffi rsp falsifier is met. H2010 stage2-host falsifier failed with a scrubbed log; do not equate identical log hash with identical failure gate.
+        Libffi rsp falsifier is met. H2010 stage2-host falsifier evaluated and not met: capture-on log <code>f9275305…</code> names <code>rel_has_store_hash</code>; capture-off <code>9bf3ccec…</code> does not. Do not equate identical failure symptom with identical gate path.
       </p>
     </section>
 
@@ -362,7 +362,7 @@
         <li class="done"><span class="state">done</span><h3>Find nondeterminism</h3><p>Diff interface files and prove that absolute <code>-optP</code> paths changed GHC interface fingerprints.</p></li>
         <li class="done"><span class="state">done</span><h3>Stabilize early stages</h3><p>Fix configure queries and the base install <code>--abi-hash</code> path without broadening wrapper behavior.</p></li>
         <li class="done"><span class="state">done</span><h3>Cross stage2 host libffi</h3><p>104000Z wire: stage2-host <code>libffi-clib</code> rsp gate passed under <code>594d9b63…</code> (no <code>OptPOutStableError</code>).</p></li>
-        <li class="current"><span class="state">current</span><h3>Resolve stage2 host Cabal-syntax H2010</h3><p>Build reached stage2-host Cabal-syntax; package log <code>OptPOutStableError</code> at ordinal (<code>9bf3ccec…</code>). Separate from libffi class.</p></li>
+        <li class="current"><span class="state">current</span><h3>Resolve stage2 host Cabal-syntax H2010</h3><p>044400Z forensic: <code>shadow relative path escapes cwd</code> at <code>rel_has_store_hash</code> gate (<code>f9275305…</code>). Distinct from capture-off <code>9bf3ccec…</code> and libffi class.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Finish native GHC</h3><p>Complete one supervised offline build from the pinned source and record all resource evidence.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Prove reproducibility</h3><p>Repeat or substitute the same derivation and match the output or binary hash.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Bind and review</h3><p>Commit the manifest, verify the binary bytes, pass provenance gates, and complete a fresh final review.</p></li>
@@ -382,7 +382,8 @@
         <article class="note"><span class="tag">Operations</span><h3>1200s no-output may be shorter than stage1 compile silence</h3><p>110000Z retry: GHC building <code>unix-2.8.8.0</code> exceeded 20 minutes without stderr lines; supervisor stopped correctly. 035000Z review: same plateau as 107000Z (~59.6KiB log); 107000Z later ran 2634s silent — cap mis-calibration, not supervision defect.</p></article>
         <article class="note"><span class="tag">Governance</span><h3>50-commit gate since review-196</h3><p>035000Z reassessment accepted; operator placed annotated <code>review-246</code> on <code>489eece</code>. Feature freeze lifted. H2010 capture OD-H2010-CAP set no_output=3600s.</p></article>
         <article class="note"><span class="tag">Operations</span><h3>Wall can bind before Cabal-syntax on resume</h3><p>043100Z: with 3600s no-output, stderr kept growing through unix configure until the 14400s wall. Ord=1 still unevaluated.</p></article>
-        <article class="note"><span class="tag">Operations</span><h3>Preflight retry reached stage2 before build failure</h3><p>044400Z: improved (not fully idle) host; failed at 2310s with stage2 <code>host:Cabal-syntax</code> exit 2 — not wall/no-output. Ord=1 capture path still unevaluated.</p></article>
+        <article class="note"><span class="tag">Operations</span><h3>Preflight retry reached stage2 before build failure</h3><p>044400Z: improved (not fully idle) host; failed at 2310s with stage2 <code>host:Cabal-syntax</code> exit 2 — not wall/no-output. Forensic log names <code>rel_has_store_hash</code> gate then cwd escape.</p></article>
+        <article class="note"><span class="tag">Evidence</span><h3>Capture-on Cabal-syntax log differs from capture-off</h3><p>044400Z <code>f9275305…</code> (12 lines) vs 104000Z <code>9bf3ccec…</code> (4 lines): ord=1 <code>OptPShadowRelTrace</code> site/gate only with capture enabled.</p></article>
         <article class="note"><span class="tag">Confinement</span><h3>The “security” review is narrow and concrete</h3><p>It checks path traversal, symlink escape, cross-root writes, response-file binding, and cleanup before any relaxation of <code>..</code> or shadow-root guards.</p></article>
       </div>
     </section>
@@ -458,7 +459,7 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next hypothesis</span>
-        <p class="step">Diagnose stage2 <code>host:Cabal-syntax</code> exit 2 from 044400Z before any new capture <code>AUTHORIZED</code>. Ord=1 still unevaluated; semantic wire blocked.</p>
+        <p class="step">Propose bounded semantic fix for <code>shadow relative path escapes cwd</code> at <code>rel_has_store_hash</code> (044400Z forensic) before any new capture <code>AUTHORIZED</code>. Falsifier evaluated, not met; semantic wire blocked.</p>
         <p>Preserve <code>fs0w5p55…</code> / <code>pxnbg7z82…</code>. No retry without fresh authorization. Clean-host preflight required (or explicit waiver) for any future heavy build.</p>
         <div class="guardrails" aria-label="Next-step guardrails">
           <span class="badge">fresh AUTHORIZED required</span><span class="badge">stage2 failure diagnosis</span><span class="badge">offline</span><span class="badge">no capture on semantic path</span><span class="badge">no --rebuild</span><span class="badge">no semantic wire</span><span class="badge">no E6/E7</span><span class="badge">no push</span>

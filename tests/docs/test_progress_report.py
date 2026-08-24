@@ -56,7 +56,8 @@ class ProgressReportTests(unittest.TestCase):
         self.assertIn("stable-ghc-9.14", self.source)
         self.assertIn("044400Z", self.source)
         self.assertIn("stage2", self.source)
-        self.assertIn("ord=1 unevaluated", self.source)
+        self.assertIn("rel_has_store_hash", self.source)
+        self.assertIn("f9275305", self.source)
         self.assertIn("9bf3ccec", self.source)
         self.assertIn("594d9b63", self.source)
 
