@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "parent_commit": "489eeceea5a8067b5234ed7486f2d41233669a46",
+  "authorized_from": "489eeceea5a8067b5234ed7486f2d41233669a46",
+  "review_tag": "review-246",
+  "operator_decisions": ["OD-246-TAG", "OD-H2010-CAP"],
+  "prior_evidence": [
+    "oracle/0001/evidence/2026-08-23T107000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-wire",
+    "oracle/0001/evidence/2026-08-23T110000Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-retry"
+  ],
+  "wired_helper_sha256": "594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d",
+  "live_helper_retained_sha256": "594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d",
+  "capture_drv": "3pjx2lcdpwpf3w6b2hhzyix2jq6hwnjm-ghc-jvm-native-oracle-9.14.drv",
+  "capture_incomplete_out": "fs0w5p55qhp8q398hlvng739mp38zvjg-ghc-jvm-native-oracle-9.14",
+  "semantic_wire_incomplete_out": "pxnbg7z82qmwviy70avjsql65yfyh8jn-ghc-jvm-native-oracle-9.14",
+  "resume": {
+    "supervise_start_utc": "2026-08-23T23:33:49Z",
+    "supervisor_python_pid": 46808,
+    "nix_build_child_pid": 46851,
+    "termination_utc": "2026-08-24T03:33:53Z",
+    "supervise_exit": 124,
+    "nix_exit": 1,
+    "wall_s": 14400.4,
+    "stop_reason": "timeout"
+  },
+  "no_output_cap_s": 3600,
+  "wall_cap_s": 14400,
+  "supervision_failure": false,
+  "orphan_cleanup_required": false,
+  "peak_nproc": 1,
+  "log_bytes_combined": 57097,
+  "h2010_stage2_host_cabal_syntax_reached": false,
+  "h2010_falsifier_evaluated": false,
+  "h2010_falsifier_met": false,
+  "capture_enabled": true,
+  "recipe_restored": true,
+  "rebuild_used": false,
+  "semantic_path_unwired_after": true,
+  "nix_build_stderr_log_sha256": "d9499d0e2c9a1dd7d292edb874cfdeb137bcf39c49dc9a9f2f903c9b863231e8",
+  "wrapper_log_sha256": "c454e61942cab2481f518a9ea1fe4e0ac12e7c5d7b9097b717a14c7211f84248",
+  "supervise_script_sha256": "15c7bdbb43c82fea8b5972602b836279ae2ddbac8d30c4475ddfbfea1d284c87"
+}

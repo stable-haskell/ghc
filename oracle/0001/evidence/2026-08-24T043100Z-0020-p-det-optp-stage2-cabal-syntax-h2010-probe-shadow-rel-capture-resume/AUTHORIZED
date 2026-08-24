@@ -1,0 +1,3 @@
+043100Z operator authorized H2010 capture resume from review-246 HEAD 489eece.
+OD-H2010-CAP: no_output=3600s wall=14400s. Resume fs0w5p55 + pxnbg7z82.
+Helper 594d9b63 unchanged. No --rebuild. One supervised resume only.
