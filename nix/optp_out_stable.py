@@ -89,6 +89,13 @@ and races concurrent unique_rsp_path (FileExistsError / FileNotFoundError /
 OSError on mkstemp). Stop rmdir of shared shadow root; retry mkdir/mkstemp
 when shadow is absent; fail closed if SHADOW_DIRNAME exists as non-directory.
 
+Revision 27 (081200Z semantic): P-DET-OPTP-PACKAGE-ENV-SENTINEL.
+073400Z FACT: stage2-host Cabal-syntax failed with GHC package environment
+`…/Cabal-syntax/=-` not found (4-line log; no OptP traces). VERIFIED:
+`absolutize_non_optp_path_args` attached `-package-env=-` suffix `=-` is
+joined to exec_cwd. Preserve GHC `-package-env` sentinels `-` and `=-`
+without absolutization.
+
 Revision 12: P-DET-OPTP-STAGE2-BASE-INSTALL-ABI-HASH. Bounded library install
 --abi-hash cwd-only shadow for captured base install argv class (--abi-hash
 -fbuilding-cabal-package -XNoImplicitPrelude, no --make, no -no-hs-main, $out
@@ -2051,6 +2058,9 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
 
     def abs_val(val: str) -> str:
         if val == "" or val.startswith("/") or "\x00" in val:
+            return val
+        # GHC -package-env=- / separate -package-env - mean empty env, not cwd paths.
+        if val in ("-", "=-"):
             return val
         return os.path.realpath(os.path.join(cwd_real, val))
 
