@@ -344,10 +344,10 @@
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: H2010 ord=1 unevaluated — capture wall timeout (043100Z)</h3>
-          <p><code>review-246</code> placed on <code>489eece</code>. Authorized resume with no_output=3600s hit <strong>wall 14400s</strong> during stage1 unix configure; logs still advancing (3600s unused). Ord=1 unevaluated. Helper <code>594d9b63…</code> retained; recipe restored; <code>fs0w5p55…</code> / <code>pxnbg7z82…</code> preserved. Further heavy builds need fresh operator authorization.</p>
+          <h3>Current gate: H2010 ord=1 unevaluated — 043100Z wall under host starvation</h3>
+          <p><code>review-246</code> on <code>489eece</code>. Authorized resume stopped at wall=14400.4s (<code>stop=timeout</code>, log_bytes=57097); nix child gone; no capture processes. Stage2-host Cabal-syntax not reached. Post-run: Cabal waited ~2h31m on clang conftest under load≈167 / 0% idle with ≥86 unrelated <code>zw3rk/vnc</code> burners — treat as <strong>host-starvation contaminated</strong>, not an intrinsic four-hour native-GHC requirement. Helper <code>594d9b63…</code> retained; recipe restored; outs preserved. No retry; burners not killed without authorization.</p>
         </div>
-        <span class="badge">REVIEW-246 · CAPTURE WALL · ORD=1 UNEVAL</span>
+        <span class="badge">HOST STARVATION · ORD=1 UNEVAL</span>
       </div>
       <p class="muted" style="margin-top:1rem">
         Libffi rsp falsifier is met. H2010 stage2-host falsifier failed with a scrubbed log; do not equate identical log hash with identical failure gate.
@@ -381,7 +381,8 @@
         <article class="note"><span class="tag">Operations</span><h3>Evidence supervise must not block on readline</h3><p>107000Z: blocking <code>readline()</code> bypassed the 20-minute no-output cap and orphaned nix on SIGTERM. 109000Z repair uses <code>agent_supervisor</code> polling; 110000Z confirms cap enforcement and clean reap.</p></article>
         <article class="note"><span class="tag">Operations</span><h3>1200s no-output may be shorter than stage1 compile silence</h3><p>110000Z retry: GHC building <code>unix-2.8.8.0</code> exceeded 20 minutes without stderr lines; supervisor stopped correctly. 035000Z review: same plateau as 107000Z (~59.6KiB log); 107000Z later ran 2634s silent — cap mis-calibration, not supervision defect.</p></article>
         <article class="note"><span class="tag">Governance</span><h3>50-commit gate since review-196</h3><p>035000Z reassessment accepted; operator placed annotated <code>review-246</code> on <code>489eece</code>. Feature freeze lifted. H2010 capture OD-H2010-CAP set no_output=3600s.</p></article>
-        <article class="note"><span class="tag">Operations</span><h3>Wall can bind before Cabal-syntax on resume</h3><p>043100Z: with 3600s no-output, stderr kept growing through unix configure until the 14400s wall. Ord=1 still unevaluated; further capture needs fresh AUTHORIZED and likely a larger wall or faster resume path.</p></article>
+        <article class="note"><span class="tag">Operations</span><h3>Wall can bind before Cabal-syntax on resume</h3><p>043100Z: with 3600s no-output, stderr kept growing through unix configure until the 14400s wall. Ord=1 still unevaluated.</p></article>
+        <article class="note"><span class="tag">Operations</span><h3>Host starvation contaminates wall evidence</h3><p>043100Z post-run: Cabal PID 20364 waited ~2h31m on unix configure clang conftest while load≈167 / 0% idle and ≥86 unrelated <code>zw3rk/vnc</code> burners ran. Do not infer native GHC needs four hours; require clean-host preflight before next capture.</p></article>
         <article class="note"><span class="tag">Confinement</span><h3>The “security” review is narrow and concrete</h3><p>It checks path traversal, symlink escape, cross-root writes, response-file binding, and cleanup before any relaxation of <code>..</code> or shadow-root guards.</p></article>
       </div>
     </section>
@@ -457,10 +458,10 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next hypothesis</span>
-        <p class="step">Operator: decide next H2010 capture budget (wall and/or no-output) before another <code>AUTHORIZED</code> resume — 043100Z hit 14400s wall during stage1 unix configure; ord=1 still unevaluated.</p>
-        <p><code>review-246</code> placed. Preserve <code>fs0w5p55…</code> / <code>pxnbg7z82…</code>. MUST NOT wire semantic helper until gate named. No further heavy build without new authorization.</p>
+        <p class="step">Before any fresh H2010 capture <code>AUTHORIZED</code>: clear or waive host starvation (unrelated burners / load), then set wall/no-output budget. 043100Z wall is contaminated — not an intrinsic four-hour requirement; ord=1 still unevaluated.</p>
+        <p><code>review-246</code> placed. Preserve <code>fs0w5p55…</code> / <code>pxnbg7z82…</code>. MUST NOT wire semantic helper until gate named. No retry from this finding. Do not kill unrelated burners without operator authorization.</p>
         <div class="guardrails" aria-label="Next-step guardrails">
-          <span class="badge">fresh AUTHORIZED required</span><span class="badge">wall/budget decision</span><span class="badge">offline</span><span class="badge">no capture on semantic path</span><span class="badge">no --rebuild</span><span class="badge">no semantic wire</span><span class="badge">no E6/E7</span><span class="badge">no push</span>
+          <span class="badge">clean-host preflight</span><span class="badge">fresh AUTHORIZED required</span><span class="badge">offline</span><span class="badge">no capture on semantic path</span><span class="badge">no --rebuild</span><span class="badge">no semantic wire</span><span class="badge">no E6/E7</span><span class="badge">no push</span>
         </div>
       </div>
       <p class="muted" style="margin-top:1rem">
