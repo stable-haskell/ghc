@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2196,
+  "file_count": 2203,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 27093,
-      "sha256": "3c196a3f07cc5c85f76057379dacd90ad944d8da1210aa1ced20ecfdc590f304"
+      "bytes": 27004,
+      "sha256": "e1ba133e53037e294eb390455bb3f6799c5985c62000fd653f36b6cd7ee20f4a"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -496,8 +496,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 103557,
-      "sha256": "2c780da1d0384297513a1b24cd1c92f260f3b106584e3855aa0e8876f493ebf3"
+      "bytes": 105364,
+      "sha256": "e7282a3d6ab975028b281392c0a05f478661b3041fbd4fffd977242d3927912e"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -10220,6 +10220,36 @@
       "sha256": "543d3bc9952dfb9ca963b8507d0f100efa0af7d18093513800b8f22bc180fb47"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-24T070800Z-0020-p-det-optp-stage2-rts-unique-rsp-shadow-mkdir-race/README.md",
+      "bytes": 597,
+      "sha256": "391bc5b3e90b6e2fda11ba6cab4220964d9183e602acb86f218cff51183bb91b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T070800Z-0020-p-det-optp-stage2-rts-unique-rsp-shadow-mkdir-race/__pycache__/base_optp_out_stable.cpython-312.pyc",
+      "bytes": 119293,
+      "sha256": "435142733804007346d95a0f6ba169646ee7241ea96e6701405c194b44eb0435"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T070800Z-0020-p-det-optp-stage2-rts-unique-rsp-shadow-mkdir-race/base_optp_out_stable.py",
+      "bytes": 103557,
+      "sha256": "2c780da1d0384297513a1b24cd1c92f260f3b106584e3855aa0e8876f493ebf3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T070800Z-0020-p-det-optp-stage2-rts-unique-rsp-shadow-mkdir-race/diagnosis.md",
+      "bytes": 3071,
+      "sha256": "2950469169e96891a885dcaf59446475554ebd246f37c5df812ad5fe4ed311a1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T070800Z-0020-p-det-optp-stage2-rts-unique-rsp-shadow-mkdir-race/measurements.json",
+      "bytes": 976,
+      "sha256": "b9e5210ff6a92353856f5d7c178df38f00ec431473104f0027562bfad649c30e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T070800Z-0020-p-det-optp-stage2-rts-unique-rsp-shadow-mkdir-race/proposed_optp_out_stable.py",
+      "bytes": 105364,
+      "sha256": "e7282a3d6ab975028b281392c0a05f478661b3041fbd4fffd977242d3927912e"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -10441,8 +10471,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 2950,
-      "sha256": "afbc8b84672e889b0f4138a5187f139a24e6cf6ed29aa0589e11664c9863dbaa"
+      "bytes": 3043,
+      "sha256": "a0fb4ce343cfe70626c577157554b50795aef63ca239914e7a0af414f2579854"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -10832,7 +10862,7 @@
     {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_post_104000Z_comparison.py",
       "bytes": 8963,
-      "sha256": "813fbcc33c3c506d56d183bbe60ac9949fe0ba88e442fefa2e5428af7b5de121"
+      "sha256": "10035748d49bceef43a6d8d9a91a79d5daf05e2472035afbbc6fa5d91679454c"
     },
     {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_preflight_capture_retry_044400Z.py",
@@ -10947,12 +10977,17 @@
     {
       "path": "tests/provenance/test_optp_stage2_libffi_no_out_optp_rsp_semantic.py",
       "bytes": 19646,
-      "sha256": "ac5715937b7450ad9b78f6202f6fce0ad4b69c1c95f1ff4e96023112c81e13e2"
+      "sha256": "a6da00def5fcb3da2eafdc17f8bb80a16dfa2b3f80925c57e622cd46c324d273"
     },
     {
       "path": "tests/provenance/test_optp_stage2_make_semantic.py",
       "bytes": 14773,
       "sha256": "a80fbe78b71f67778e8622ba29a5333164875c80df43de7d88160d647dc205e7"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_rts_unique_rsp_shadow_mkdir_race_070800Z.py",
+      "bytes": 9246,
+      "sha256": "31367b5f30bdd110737efc8404fe70814c927187bb99f108feae3b3813e7d400"
     },
     {
       "path": "tests/provenance/test_patch_cabal_projects.py",
