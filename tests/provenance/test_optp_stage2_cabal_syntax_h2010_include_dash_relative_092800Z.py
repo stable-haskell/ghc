@@ -96,8 +96,8 @@ class IncludeDashPositiveTests(unittest.TestCase):
         td, _pkg, cwd = _cabal_cwd()
         try:
             out = live.absolutize_non_optp_path_args(["-i-isrc", "Mod"], cwd)
-            self.assertTrue(out[0].startswith("-i/"), out)
-            self.assertTrue(out[0].endswith("/src"), out)
+            self.assertEqual(out[0], "-i")
+            self.assertTrue(out[1].endswith("/src"), out)
         finally:
             td.cleanup()
 
@@ -115,8 +115,8 @@ class IncludeDashPositiveTests(unittest.TestCase):
         td, _pkg, cwd = _cabal_cwd()
         try:
             out = live.absolutize_non_optp_path_args(["-isrc", "Mod"], cwd)
-            self.assertTrue(out[0].startswith("-i/"), out)
-            self.assertTrue(out[0].endswith("/src"), out)
+            self.assertEqual(out[0], "-i")
+            self.assertTrue(out[1].endswith("/src"), out)
         finally:
             td.cleanup()
 

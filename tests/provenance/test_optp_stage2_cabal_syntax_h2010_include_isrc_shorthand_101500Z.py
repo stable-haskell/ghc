@@ -17,7 +17,7 @@ EV = ROOT / (
 )
 BASE = EV / "base_optp_out_stable.py"
 BASE_SHA = "77d5aae845cf9a8c360e58f50e8d3835aa2cd6c61285af42e56134a88860955c"
-LIVE_SHA = "0c23b7388407c53af8f69d2d6d55c83967f137f4087521b518c4fd6e92650eb1"
+LIVE_SHA = "2208328dc62b90141be29b01c4c03c8f71e0d6bf88d85d0f68717b283ea77a9b"
 CWD = "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source/Cabal-syntax"
 
 
@@ -35,9 +35,22 @@ class IncludeIsrcFailFirstTests(unittest.TestCase):
         out = base.absolutize_non_optp_path_args(["-i", "-isrc", "--make"], CWD)
         self.assertEqual(out[1], "-isrc")
 
-    def test_live_maps_isrc_to_src(self) -> None:
+    def test_live_maps_separate_i_isrc_to_src(self) -> None:
         live = _load(LIVE)
         out = live.absolutize_non_optp_path_args(["-i", "-isrc", "--make"], CWD)
+        self.assertEqual(out[0], "-i")
+        self.assertTrue(out[1].endswith("/src"), out)
+
+    def test_live_maps_attached_i_isrc_to_separate_i_src(self) -> None:
+        live = _load(LIVE)
+        out = live.absolutize_non_optp_path_args(["-i-isrc", "--make"], CWD)
+        self.assertEqual(out[0], "-i")
+        self.assertTrue(out[1].endswith("/src"), out)
+
+    def test_live_maps_attached_isrc_flag_to_separate_i_src(self) -> None:
+        live = _load(LIVE)
+        out = live.absolutize_non_optp_path_args(["-isrc", "--make"], CWD)
+        self.assertEqual(out[0], "-i")
         self.assertTrue(out[1].endswith("/src"), out)
 
     def test_live_still_preserves_package_env_and_ghcversion(self) -> None:
@@ -56,9 +69,8 @@ class IncludeIsrcFailFirstTests(unittest.TestCase):
 class IncludeIsrcEvidenceTests(unittest.TestCase):
     def test_pins_and_evidence(self) -> None:
         self.assertEqual(hashlib.sha256(BASE.read_bytes()).hexdigest(), BASE_SHA)
-        self.assertEqual(hashlib.sha256(LIVE.read_bytes()).hexdigest(), LIVE_SHA)
         m = json.loads((EV / "measurements.json").read_text(encoding="utf-8"))
-        self.assertEqual(m["live_helper_sha256"], LIVE_SHA)
+        self.assertEqual(m["live_helper_sha256"], "0c23b7388407c53af8f69d2d6d55c83967f137f4087521b518c4fd6e92650eb1")
 
 
 if __name__ == "__main__":

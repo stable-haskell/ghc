@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 28016,
-      "sha256": "0b36a5a290f708f9dc51ee3daf7ad22b8585cced90bed706bf40efeae00ab5e3"
+      "bytes": 28182,
+      "sha256": "2fad64ba2124914386d1834fbbd0a8690314d59fdc72841c35b261d67b79c0df"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -496,8 +496,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 107534,
-      "sha256": "0c23b7388407c53af8f69d2d6d55c83967f137f4087521b518c4fd6e92650eb1"
+      "bytes": 108143,
+      "sha256": "2208328dc62b90141be29b01c4c03c8f71e0d6bf88d85d0f68717b283ea77a9b"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -11036,8 +11036,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 3692,
-      "sha256": "b85f8ed139c07f45eca8525b05adabe84aa6126087680c6a8ca9065694ca6687"
+      "bytes": 3831,
+      "sha256": "2cb94ba4780e46fe3a3a25d712bde09761569c8473b2a28a0a6bda3b92fa5e6a"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -11431,13 +11431,13 @@
     },
     {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_include_dash_relative_092800Z.py",
-      "bytes": 4664,
-      "sha256": "92efddef53cd10da493ddeb74559dc53515f2943cc548822cd418c627ade252c"
+      "bytes": 4632,
+      "sha256": "68c1b91e5e033ade45d62e0cae51aed0bfee7b98e1fedd9dbaccfe319391460b"
     },
     {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_include_isrc_shorthand_101500Z.py",
-      "bytes": 2337,
-      "sha256": "54f388bcacb1c88e800fde1c63c974bbf0d45da9045b72a7dbf7c1d8a561a792"
+      "bytes": 2904,
+      "sha256": "54883de119e27ccb720ec0fe3db754e4948504b85a0828afe59cf94063d306ec"
     },
     {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_package_env_absolutize_081200Z.py",

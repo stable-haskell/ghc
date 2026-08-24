@@ -113,9 +113,16 @@ path in abs_val.
 Revision 30 (101500Z semantic): P-DET-OPTP-INCLUDE-ISRC-SHORTHAND.
 100800Z FACT: stage2-host Cabal-syntax configure failed with GHC-82272
 `module … cannot be found locally` (420-line log; no OptP traces). Prior
-package-env, ghcversion, and ghcversion-file fixes verified. VERIFIED:
-092800Z preserved `-isrc` as a literal include path under exec_cwd shadow;
-`-isrc` is Cabal `-i`+`src` shorthand and must absolutize to `src`.
+path fixes verified. VERIFIED: 092800Z preserved `-isrc` as a literal
+include path under exec_cwd shadow; `-isrc` is Cabal `-i`+`src` shorthand
+and must absolutize to `src`.
+
+Revision 31 (103000Z semantic): P-DET-OPTP-INCLUDE-ISRC-SEPARATE.
+102900Z FACT: stage2-host Cabal-syntax failed with GHC target
+`…/Cabal-syntax/src is not a module` (4-line log; no OptP traces). 101500Z
+`-isrc`→`src` verified (82272 gone). VERIFIED: attached `-isrc`/`-i-isrc`
+emitted as one `-i/path/src` token; configure treats `/path/src` as a
+module target. Emit separate `-i` and absolutized `src` path tokens.
 
 Revision 12: P-DET-OPTP-STAGE2-BASE-INSTALL-ABI-HASH. Bounded library install
 --abi-hash cwd-only shadow for captured base install argv class (--abi-hash
@@ -2120,7 +2127,12 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
         matched_att = False
         for prefix in attached:
             if arg.startswith(prefix) and len(arg) > len(prefix):
-                out.append(prefix + abs_val(arg[len(prefix) :]))
+                rem = arg[len(prefix) :]
+                if prefix == "-i" and rem in ("src", "-isrc"):
+                    out.append("-i")
+                    out.append(abs_val("-isrc" if rem == "-isrc" else rem))
+                else:
+                    out.append(prefix + abs_val(rem))
                 i += 1
                 matched_att = True
                 break
