@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "supervisor_pid": 71896,
+  "supervisor_comm": "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python",
+  "nix_child_pid": 71897,
+  "nix_ppid": 71896,
+  "heartbeat_seen": true,
+  "wrapper_bytes": 640,
+  "stderr_bytes": 24326,
+  "min_wait_s": 60.0
+}

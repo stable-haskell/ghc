@@ -117,12 +117,16 @@ path fixes verified. VERIFIED: 092800Z preserved `-isrc` as a literal
 include path under exec_cwd shadow; `-isrc` is Cabal `-i`+`src` shorthand
 and must absolutize to `src`.
 
-Revision 31 (103000Z semantic): P-DET-OPTP-INCLUDE-ISRC-SEPARATE.
-102900Z FACT: stage2-host Cabal-syntax failed with GHC target
-`…/Cabal-syntax/src is not a module` (4-line log; no OptP traces). 101500Z
-`-isrc`→`src` verified (82272 gone). VERIFIED: attached `-isrc`/`-i-isrc`
-emitted as one `-i/path/src` token; configure treats `/path/src` as a
-module target. Emit separate `-i` and absolutized `src` path tokens.
+Revision 31 (103000Z semantic, superseded): P-DET-OPTP-INCLUDE-ISRC-SEPARATE.
+103000Z split was wrong offline inference; see revision 32.
+
+Revision 32 (120900Z semantic): P-DET-OPTP-INCLUDE-ISRC-ATTACHED.
+113200Z FACT: helper `2208328d…` unchanged 4-line `src is not a module`.
+Offline GHC 9.8.4: separate `-i /abs/src` in @rsp treats `/abs/src` as a
+compile target; attached `-i/abs/src` is include-path. VERIFIED: production
+cross-store exec_cwd runs absolutize; `-isrc`/`src` must become one attached
+`-i{abs}` token, not separate `-i` + path. Absolutize before @rsp when
+shadow exec_cwd is selected via source_dirs.
 
 Revision 12: P-DET-OPTP-STAGE2-BASE-INSTALL-ABI-HASH. Bounded library install
 --abi-hash cwd-only shadow for captured base install argv class (--abi-hash
@@ -2117,8 +2121,12 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
         matched_sep = False
         for flag in separate:
             if arg == flag and i + 1 < len(argv):
-                out.append(arg)
-                out.append(abs_val(argv[i + 1]))
+                nxt = argv[i + 1]
+                if flag == "-i" and nxt in ("-isrc", "src"):
+                    out.append("-i" + abs_val("-isrc" if nxt == "-isrc" else nxt))
+                else:
+                    out.append(arg)
+                    out.append(abs_val(nxt))
                 i += 2
                 matched_sep = True
                 break
@@ -2129,8 +2137,7 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
             if arg.startswith(prefix) and len(arg) > len(prefix):
                 rem = arg[len(prefix) :]
                 if prefix == "-i" and rem in ("src", "-isrc"):
-                    out.append("-i")
-                    out.append(abs_val("-isrc" if rem == "-isrc" else rem))
+                    out.append("-i" + abs_val("-isrc" if rem == "-isrc" else rem))
                 else:
                     out.append(prefix + abs_val(rem))
                 i += 1
@@ -2537,7 +2544,12 @@ def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
         rewritten, exec_cwd = rewrite_optp_argv(
             expanded, out, source_dirs, roots, created, cwd=cwd
         )
-        if exec_cwd is not None:
+        cwd_real = os.path.realpath(cwd)
+        shadow_exec = exec_cwd is not None or (
+            source_dirs
+            and os.path.realpath(source_dirs[0]) != cwd_real
+        )
+        if shadow_exec:
             rewritten = absolutize_non_optp_path_args(rewritten, cwd)
     else:
         branch, order = "no_out_optp", 0
@@ -2764,11 +2776,19 @@ def ghc_argv_after_transform(
     if result.passthrough:
         return [OBJDET, *user_argv], result.source_dirs, None
     exec_cwd = result.exec_cwd
+    cwd_real = os.path.realpath(cwd)
+    argv_out = list(result.argv)
+    shadow_exec = exec_cwd is not None or (
+        result.source_dirs
+        and os.path.realpath(result.source_dirs[0]) != cwd_real
+    )
+    if shadow_exec:
+        argv_out = absolutize_non_optp_path_args(result.argv, cwd)
     if had_response_file:
         roots = writable_roots(cwd, out)
         rsp_root = writable_rsp_root(result.source_dirs, cwd, roots)
         rsp = unique_rsp_path(rsp_root)
-        atomic_write_text(rsp, escape_args(result.argv))
+        atomic_write_text(rsp, escape_args(argv_out))
         if created is not None:
             created.append(str(rsp))
         cwd_real = os.path.realpath(cwd)
@@ -2807,7 +2827,7 @@ def ghc_argv_after_transform(
             at_token, str(rsp), rel_base, result.source_dirs, roots
         )
         return [OBJDET, at_token], result.source_dirs, exec_cwd
-    return [OBJDET, *result.argv], result.source_dirs, exec_cwd
+    return [OBJDET, *argv_out], result.source_dirs, exec_cwd
 
 
 def parse_helper_argv(argv: list[str]) -> tuple[str, str, list[str]]:

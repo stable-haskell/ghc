@@ -344,13 +344,13 @@
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: attached -isrc split offline (103000Z) — H2010 wire unevaluated</h3>
-          <p>102900Z (valid supervision): 101500Z held (no GHC-82272); stage2-host Cabal-syntax failed on 4-line <code>src is not a module</code>. 103000Z: attached <code>-isrc</code>/<code>-i-isrc</code> emit separate <code>-i</code> + absolutized <code>src</code>. Live helper <code>2208328d…</code>. Standing-auth wire 7 running.</p>
+          <h3>Current gate: attached -isrc include offline (120900Z) — wire 8 running</h3>
+          <p>113200Z wire 7: valid supervision; helper <code>2208328d…</code>; 103000Z separate split unchanged 4-line <code>src is not a module</code>. 120900Z offline: GHC 9.8.4 @rsp rejects separate <code>-i /abs/src</code>; attached <code>-i/abs/src</code> required. Live helper <code>8e49b028…</code>.</p>
         </div>
-        <span class="badge">ISRC SEPARATE · H2010 UNEVAL</span>
+        <span class="badge">ISRC ATTACHED · WIRE 8</span>
       </div>
       <p class="muted" style="margin-top:1rem">
-        063400Z rts race (base <code>2c780da1…</code>, fix <code>e7282a3d…</code>); 073400Z package-env fixed in 081200Z (<code>b8c58f6f…</code>); 092800Z offline fix in <code>11071dc8…</code>; 094800Z in <code>77d5aae8…</code>; 095500Z infrastructure-invalid; 100800Z valid supervised wire; 101500Z in <code>0c23b738…</code>; 102900Z valid wire 6; 103000Z in live <code>2208328d…</code>. Production H2010 ord=1 gate still unevaluated.
+        063400Z rts race (base <code>2c780da1…</code>, fix <code>e7282a3d…</code>); 073400Z package-env fixed in 081200Z (<code>b8c58f6f…</code>); 092800Z offline fix in <code>11071dc8…</code>; 094800Z in <code>77d5aae8…</code>; 095500Z infrastructure-invalid; 100800Z valid supervised wire; 101500Z in <code>0c23b738…</code>; 102900Z wire 6; 103000Z separate split falsified on wire 7 (<code>2208328d…</code>); 120900Z attached <code>-i&#123;abs&#125;</code> in live <code>8e49b028…</code>. Production H2010 ord=1 gate still unevaluated.
       </p>
     </section>
 
@@ -362,7 +362,7 @@
         <li class="done"><span class="state">done</span><h3>Find nondeterminism</h3><p>Diff interface files and prove that absolute <code>-optP</code> paths changed GHC interface fingerprints.</p></li>
         <li class="done"><span class="state">done</span><h3>Stabilize early stages</h3><p>Fix configure queries and the base install <code>--abi-hash</code> path without broadening wrapper behavior.</p></li>
         <li class="done"><span class="state">done</span><h3>Cross stage2 host libffi</h3><p>104000Z wire: stage2-host <code>libffi-clib</code> rsp gate passed under <code>594d9b63…</code> (no <code>OptPOutStableError</code>).</p></li>
-        <li class="current"><span class="state">current</span><h3>Resolve stage2 host Cabal-syntax H2010</h3><p>102900Z wire 6: 101500Z held; failed on attached <code>-isrc</code> 4-line configure. 103000Z fix in live (<code>2208328d…</code>). Ord=1 gate still unevaluated.</p></li>
+        <li class="current"><span class="state">current</span><h3>Resolve stage2 host Cabal-syntax H2010</h3><p>113200Z wire 7: 103000Z separate split falsified. 120900Z attached <code>-i&#123;abs&#125;</code> in live (<code>8e49b028…</code>). Wire 8 supervised.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Finish native GHC</h3><p>Complete one supervised offline build from the pinned source and record all resource evidence.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Prove reproducibility</h3><p>Repeat or substitute the same derivation and match the output or binary hash.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Bind and review</h3><p>Commit the manifest, verify the binary bytes, pass provenance gates, and complete a fresh final review.</p></li>
@@ -464,8 +464,8 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next hypothesis</span>
-        <p class="step">Under AGENTS.md item 14: wire 7 with foreground-supervised launch and helper <code>2208328d…</code>. No <code>--rebuild</code>.</p>
-        <p>Preserve <code>vylqy83…</code>, <code>dg6z8sa…</code>, <code>w5dazzd4…</code>, <code>9nf1byv…</code>, <code>yada0jx…</code>, and prior incomplete outs.</p>
+        <p class="step">Under AGENTS.md item 14: wire 8 with foreground-supervised launch and helper <code>8e49b028…</code>. No <code>--rebuild</code>.</p>
+        <p>Preserve <code>vylqy83…</code>, <code>dg6z8sa…</code>, <code>w5dazzd4…</code>, <code>9nf1byv…</code>, <code>yada0jx…</code>, <code>4kanp7za…</code>, and prior incomplete outs.</p>
         <div class="guardrails" aria-label="Next-step guardrails">
           <span class="badge">standing auth (AGENTS-14)</span><span class="badge">offline</span><span class="badge">no capture on semantic path</span><span class="badge">no --rebuild</span><span class="badge">no E6/E7</span><span class="badge">no push</span>
         </div>

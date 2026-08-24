@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""103000Z: attached -isrc must split to separate -i + src."""
+"""103000Z historical: separate -i split (superseded by 120900Z)."""
 from __future__ import annotations
 
 import hashlib
@@ -17,7 +17,8 @@ EV = ROOT / (
 )
 BASE = EV / "base_optp_out_stable.py"
 BASE_SHA = "0c23b7388407c53af8f69d2d6d55c83967f137f4087521b518c4fd6e92650eb1"
-LIVE_SHA = "2208328dc62b90141be29b01c4c03c8f71e0d6bf88d85d0f68717b283ea77a9b"
+PROP_SHA = "2208328dc62b90141be29b01c4c03c8f71e0d6bf88d85d0f68717b283ea77a9b"
+LIVE_SHA = "8e49b028d10595fe9f91bda06b0fdba9a389988567e90a38aca8d2327f2819fe"
 CWD = "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source/Cabal-syntax"
 
 
@@ -29,46 +30,29 @@ def _load(path: Path):
     return mod
 
 
-class IncludeIsrcSeparateFailFirstTests(unittest.TestCase):
-    def test_base_attached_isrc_emits_single_i_path(self) -> None:
-        base = _load(BASE)
-        out = base.absolutize_non_optp_path_args(["-isrc", "--make"], CWD)
-        self.assertEqual(len(out), 2)
-        self.assertTrue(out[0].startswith("-i/"), out)
-        self.assertTrue(out[0].endswith("/src"), out)
+class IncludeIsrcSeparateHistoricalTests(unittest.TestCase):
+    def test_proposed_103000Z_emitted_separate_i_path(self) -> None:
+        proposed = _load(EV / "proposed_optp_out_stable.py")
+        out = proposed.absolutize_non_optp_path_args(["-isrc", "--make"], CWD)
+        self.assertEqual(out[0], "-i")
+        self.assertTrue(out[1].endswith("/src"), out)
 
-    def test_base_attached_i_isrc_emits_single_i_path(self) -> None:
-        base = _load(BASE)
-        out = base.absolutize_non_optp_path_args(["-i-isrc", "--make"], CWD)
-        self.assertEqual(len(out), 2)
-        self.assertTrue(out[0].startswith("-i/"), out)
-        self.assertTrue(out[0].endswith("/src"), out)
-
-    def test_live_attached_isrc_splits_to_i_and_src(self) -> None:
+    def test_live_uses_attached_after_120900Z(self) -> None:
         live = _load(LIVE)
         out = live.absolutize_non_optp_path_args(["-isrc", "--make"], CWD)
-        self.assertEqual(out[0], "-i")
-        self.assertTrue(out[1].endswith("/src"), out)
-
-    def test_live_attached_i_isrc_splits_to_i_and_src(self) -> None:
-        live = _load(LIVE)
-        out = live.absolutize_non_optp_path_args(["-i-isrc", "--make"], CWD)
-        self.assertEqual(out[0], "-i")
-        self.assertTrue(out[1].endswith("/src"), out)
-
-    def test_live_still_maps_separate_i_isrc(self) -> None:
-        live = _load(LIVE)
-        out = live.absolutize_non_optp_path_args(["-i", "-isrc", "--make"], CWD)
-        self.assertEqual(out[0], "-i")
-        self.assertTrue(out[1].endswith("/src"), out)
+        self.assertTrue(out[0].startswith("-i/"), out)
 
 
 class IncludeIsrcSeparateEvidenceTests(unittest.TestCase):
     def test_pins_and_evidence(self) -> None:
         self.assertEqual(hashlib.sha256(BASE.read_bytes()).hexdigest(), BASE_SHA)
+        self.assertEqual(
+            hashlib.sha256((EV / "proposed_optp_out_stable.py").read_bytes()).hexdigest(),
+            PROP_SHA,
+        )
         self.assertEqual(hashlib.sha256(LIVE.read_bytes()).hexdigest(), LIVE_SHA)
         m = json.loads((EV / "measurements.json").read_text(encoding="utf-8"))
-        self.assertEqual(m["live_helper_sha256"], LIVE_SHA)
+        self.assertEqual(m["proposed_helper_sha256"], PROP_SHA)
 
 
 if __name__ == "__main__":

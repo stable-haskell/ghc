@@ -17,7 +17,7 @@ EV = ROOT / (
 )
 BASE = EV / "base_optp_out_stable.py"
 BASE_SHA = "77d5aae845cf9a8c360e58f50e8d3835aa2cd6c61285af42e56134a88860955c"
-LIVE_SHA = "2208328dc62b90141be29b01c4c03c8f71e0d6bf88d85d0f68717b283ea77a9b"
+LIVE_SHA = "8e49b028d10595fe9f91bda06b0fdba9a389988567e90a38aca8d2327f2819fe"
 CWD = "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source/Cabal-syntax"
 
 
@@ -38,20 +38,23 @@ class IncludeIsrcFailFirstTests(unittest.TestCase):
     def test_live_maps_separate_i_isrc_to_src(self) -> None:
         live = _load(LIVE)
         out = live.absolutize_non_optp_path_args(["-i", "-isrc", "--make"], CWD)
-        self.assertEqual(out[0], "-i")
-        self.assertTrue(out[1].endswith("/src"), out)
+        self.assertEqual(len(out), 2)
+        self.assertTrue(out[0].startswith("-i/"), out)
+        self.assertTrue(out[0].endswith("/src"), out)
 
     def test_live_maps_attached_i_isrc_to_separate_i_src(self) -> None:
         live = _load(LIVE)
         out = live.absolutize_non_optp_path_args(["-i-isrc", "--make"], CWD)
-        self.assertEqual(out[0], "-i")
-        self.assertTrue(out[1].endswith("/src"), out)
+        self.assertEqual(len(out), 2)
+        self.assertTrue(out[0].startswith("-i/"), out)
+        self.assertTrue(out[0].endswith("/src"), out)
 
     def test_live_maps_attached_isrc_flag_to_separate_i_src(self) -> None:
         live = _load(LIVE)
         out = live.absolutize_non_optp_path_args(["-isrc", "--make"], CWD)
-        self.assertEqual(out[0], "-i")
-        self.assertTrue(out[1].endswith("/src"), out)
+        self.assertEqual(len(out), 2)
+        self.assertTrue(out[0].startswith("-i/"), out)
+        self.assertTrue(out[0].endswith("/src"), out)
 
     def test_live_still_preserves_package_env_and_ghcversion(self) -> None:
         live = _load(LIVE)
