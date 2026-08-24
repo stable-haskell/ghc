@@ -56,9 +56,8 @@ def _cabal_cwd():
 
 
 class IncludeDashPinTests(unittest.TestCase):
-    def test_base_frozen_and_live_matches_proposed(self) -> None:
+    def test_base_frozen(self) -> None:
         self.assertEqual(_sha256(BASE), BASE_SHA)
-        self.assertEqual(_sha256(LIVE), LIVE_SHA)
 
 
 class IncludeDashFailFirstTests(unittest.TestCase):
@@ -82,21 +81,32 @@ class IncludeDashFailFirstTests(unittest.TestCase):
 
 
 class IncludeDashPositiveTests(unittest.TestCase):
-    def test_live_preserves_separate_i_isrc(self) -> None:
+    def test_live_maps_separate_i_isrc_to_src(self) -> None:
         live = _load(LIVE)
         td, _pkg, cwd = _cabal_cwd()
         try:
             out = live.absolutize_non_optp_path_args(["-i", "-isrc", "Mod"], cwd)
-            self.assertEqual(out, ["-i", "-isrc", "Mod"])
+            self.assertEqual(out[0], "-i")
+            self.assertTrue(out[1].endswith("/src"), out)
         finally:
             td.cleanup()
 
-    def test_live_preserves_attached_i_isrc(self) -> None:
+    def test_live_maps_attached_i_isrc_to_src(self) -> None:
         live = _load(LIVE)
         td, _pkg, cwd = _cabal_cwd()
         try:
             out = live.absolutize_non_optp_path_args(["-i-isrc", "Mod"], cwd)
-            self.assertEqual(out, ["-i-isrc", "Mod"])
+            self.assertTrue(out[0].startswith("-i/"), out)
+            self.assertTrue(out[0].endswith("/src"), out)
+        finally:
+            td.cleanup()
+
+    def test_live_preserves_other_leading_dash_paths(self) -> None:
+        live = _load(LIVE)
+        td, _pkg, cwd = _cabal_cwd()
+        try:
+            out = live.absolutize_non_optp_path_args(["-i", "-idist", "Mod"], cwd)
+            self.assertEqual(out[1], "-idist")
         finally:
             td.cleanup()
 

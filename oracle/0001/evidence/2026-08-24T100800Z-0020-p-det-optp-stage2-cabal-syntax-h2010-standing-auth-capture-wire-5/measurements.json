@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "parent_commit": "eb6de3cf3583c57480708828c5c2212363273ea6",
+  "wired_helper_sha256": "77d5aae845cf9a8c360e58f50e8d3835aa2cd6c61285af42e56134a88860955c",
+  "capture_drv": "k8js30km9ndvqkba9sxlrqrriz24cy2h-ghc-jvm-native-oracle-9.14.drv",
+  "capture_incomplete_out": "9nf1byvgr7y0n33j4ypd0gaj2p0f1al1-ghc-jvm-native-oracle-9.14",
+  "attempt": {
+    "supervise_exit": 1,
+    "stop_reason": null,
+    "wall_s": 2082.0,
+    "log_bytes": 257499,
+    "supervisor_pid": 70176,
+    "nix_child_pid": 70178,
+    "launch_verified": true
+  },
+  "failure_class": "ghc_82272_modules_not_found_locally",
+  "ghcversion_equals_abs_error": false,
+  "package_env_equals_dash_error": false,
+  "include_isrc_not_a_module_error": false,
+  "h2010_falsifier_evaluated": false,
+  "recipe_restored": true,
+  "infrastructure_valid": true
+}

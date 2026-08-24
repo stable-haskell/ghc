@@ -61,18 +61,19 @@ class GhcversionFileFailFirstTests(unittest.TestCase):
             live.absolutize_non_optp_path_args(["-package-env=-"], CWD)[0],
             "-package-env=-",
         )
-        self.assertEqual(
-            live.absolutize_non_optp_path_args(["-i", "-isrc"], CWD)[1], "-isrc"
+        self.assertTrue(
+            live.absolutize_non_optp_path_args(["-i", "-isrc"], CWD)[1].endswith("/src")
         )
 
 
 class GhcversionFileEvidenceTests(unittest.TestCase):
     def test_pins_and_evidence(self) -> None:
+        proposed = EV / "proposed_optp_out_stable.py"
         self.assertEqual(
             hashlib.sha256(BASE.read_bytes()).hexdigest(), BASE_SHA
         )
         self.assertEqual(
-            hashlib.sha256(LIVE.read_bytes()).hexdigest(), LIVE_SHA
+            hashlib.sha256(proposed.read_bytes()).hexdigest(), LIVE_SHA
         )
         m = json.loads((EV / "measurements.json").read_text(encoding="utf-8"))
         self.assertEqual(m["live_helper_sha256"], LIVE_SHA)

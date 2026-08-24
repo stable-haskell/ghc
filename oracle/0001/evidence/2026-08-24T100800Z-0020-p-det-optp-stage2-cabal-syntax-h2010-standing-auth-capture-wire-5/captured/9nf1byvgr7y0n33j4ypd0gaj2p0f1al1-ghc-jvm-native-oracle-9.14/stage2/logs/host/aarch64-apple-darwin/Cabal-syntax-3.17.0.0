@@ -1,0 +1,420 @@
+Configuring library for Cabal-syntax-3.17.0.0...
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Backpack’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.CabalSpecVersion’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Compat.Binary’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Compat.CharParsing’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Compat.DList’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Compat.Exception’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Compat.Graph’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Compat.Lens’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Compat.Newtype’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Compat.NonEmptySet’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Compat.Parsing’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Compat.Prelude’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Compat.Semigroup’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Compiler’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.FieldGrammar’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.FieldGrammar.Class’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.FieldGrammar.FieldDescrs’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.FieldGrammar.Newtypes’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.FieldGrammar.Parsec’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.FieldGrammar.Pretty’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Fields’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Fields.ConfVar’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Fields.Field’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Fields.LexerMonad’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Fields.ParseResult’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Fields.Parser’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Fields.Pretty’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.InstalledPackageInfo’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.License’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.ModuleName’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Package’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.PackageDescription’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.PackageDescription.Configuration’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.PackageDescription.FieldGrammar’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.PackageDescription.Parsec’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.PackageDescription.PrettyPrint’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.PackageDescription.Quirks’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.PackageDescription.Utils’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Parsec’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Parsec.Error’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Parsec.FieldLineStream’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Parsec.Position’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Parsec.Warning’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Parsec.Source’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Pretty’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.SPDX’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.SPDX.License’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.SPDX.LicenseExceptionId’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.SPDX.LicenseExpression’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.SPDX.LicenseId’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.SPDX.LicenseListVersion’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.SPDX.LicenseReference’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.System’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Text’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.AbiDependency’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.AbiHash’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.Benchmark’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.Benchmark.Lens’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.BenchmarkInterface’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.BenchmarkType’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.BuildInfo’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.BuildInfo.Lens’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.BuildType’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.Component’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.ComponentId’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.ComponentName’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.ComponentRequestedSpec’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.CondTree’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.Condition’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.ConfVar’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.Dependency’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.DependencyMap’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.DependencySatisfaction’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.ExeDependency’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.Executable’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.Executable.Lens’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.ExecutableScope’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.ExtraSource’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.ExposedModule’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.Flag’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.ForeignLib’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.ForeignLib.Lens’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.ForeignLibOption’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.ForeignLibType’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.GenericPackageDescription’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.GenericPackageDescription.Lens’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.HookedBuildInfo’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.IncludeRenaming’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.InstalledPackageInfo’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.InstalledPackageInfo.Lens’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.InstalledPackageInfo.FieldGrammar’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.LegacyExeDependency’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.Lens’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.Library’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.Library.Lens’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.LibraryName’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.LibraryVisibility’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.MissingDependency’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.MissingDependencyReason’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.Mixin’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.Module’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.ModuleReexport’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.ModuleRenaming’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.MungedPackageId’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.MungedPackageName’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.PackageDescription’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.PackageDescription.Lens’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.PackageId’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.PackageId.Lens’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.PackageName’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.PackageVersionConstraint’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.PkgconfigDependency’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.PkgconfigName’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.PkgconfigVersion’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.PkgconfigVersionRange’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.SetupBuildInfo’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.SetupBuildInfo.Lens’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.SourceRepo’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.SourceRepo.Lens’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.TestSuite’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.TestSuite.Lens’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.TestSuiteInterface’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.TestType’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.UnitId’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.UnqualComponentName’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.Version’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.VersionInterval’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.VersionInterval.Legacy’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.VersionRange’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Types.VersionRange.Internal’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Utils.Base62’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Utils.Generic’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Utils.MD5’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Utils.Path’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Utils.ShortText’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Utils.String’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Utils.Structured’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Distribution.Version’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Language.Haskell.Extension’ cannot be found locally
+
+Preprocessing library for Cabal-syntax-3.17.0.0...
+Building library for Cabal-syntax-3.17.0.0...
