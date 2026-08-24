@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2143,
+  "file_count": 2144,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 25837,
-      "sha256": "cbd6709b4e07c9f798f88dc068b7a6faa50c71f817290f67129e766454c1448d"
+      "bytes": 26407,
+      "sha256": "5a4846d171f58633d43b8c1cfe8c34743375f1a731ab9e13cd90e71fc3842dfc"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -9906,18 +9906,23 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-24T043100Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-resume/README.md",
-      "bytes": 743,
-      "sha256": "2a7e33a4009ebd30218e2076d7d8b787e343dcc927ceddb75b00f790c87078f6"
+      "bytes": 1181,
+      "sha256": "e6166b511bc4bd04e3f785c0617c39157edf0507d2e05ff606da2ff40fe9559d"
     },
     {
       "path": "oracle/0001/evidence/2026-08-24T043100Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-resume/diagnosis.md",
-      "bytes": 2115,
-      "sha256": "8a94a440f18fe845e37be4099c4cc69550fe1f3a3e1fd14813ae29a6d46fc398"
+      "bytes": 2716,
+      "sha256": "b8b1667fcf5caf1f5a0778dcee49e35fa4c8c67390127f6b0bd83c2cb5da849a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T043100Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-resume/host-starvation.md",
+      "bytes": 2387,
+      "sha256": "999794b541547aca3815d2cf56b7fc9cf4a8dcde4b96f7b76f3ecb4edda82e18"
     },
     {
       "path": "oracle/0001/evidence/2026-08-24T043100Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-resume/measurements.json",
-      "bytes": 1953,
-      "sha256": "e04ca8f9980fcfecdac2a95db9e35f35171340170a51fa82ae5df35666400110"
+      "bytes": 2592,
+      "sha256": "5db8f068d3f025650019a6c7e8d863c0db31ad4ee074243d1d07d8bf4129e48c"
     },
     {
       "path": "oracle/0001/evidence/2026-08-24T043100Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-capture-resume/nix-build.log",
@@ -10191,8 +10196,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 2760,
-      "sha256": "9b0ee50c9098327c9fdb23568d68b20fd46c314bdcbfb82a54b04fd1521ea5bc"
+      "bytes": 2827,
+      "sha256": "6b087f69b8b6aa47d7326fa3e0352ea5c2d7ddffd1a650c9cc6ce167834654f2"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -10556,8 +10561,8 @@
     },
     {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_capture_resume_043100Z.py",
-      "bytes": 1691,
-      "sha256": "467fb303a2fa82468e828769b59009400236d3fd2a8e3d00f43cd59115dffb20"
+      "bytes": 2446,
+      "sha256": "534d69e2212def81842c84adb3819b03f98e4a2b1bb2e949f883b2edd018e5d6"
     },
     {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_capture_retry_110000Z.py",
