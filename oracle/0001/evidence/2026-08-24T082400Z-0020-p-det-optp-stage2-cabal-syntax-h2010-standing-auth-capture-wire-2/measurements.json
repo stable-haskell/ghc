@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "parent_commit": "6660e1ce8817a7d162757a9ca07ee07300020950",
+  "authorized_from": "AGENTS.md item 14 (736c489)",
+  "prior_evidence": "oracle/0001/evidence/2026-08-24T081200Z-0020-p-det-optp-stage2-cabal-syntax-h2010-package-env-absolutize",
+  "wired_helper_sha256": "b8c58f6f51ce0d61cfb1b5fc59432d181fe9dadd0bf8b3be25bb09b1576b2d86",
+  "capture_drv": "98ayw5plzxpaiz0zm5dhpns4xghbpqlg-ghc-jvm-native-oracle-9.14.drv",
+  "capture_incomplete_out": "dg6z8sa98jb32di7vpyms1fdwf3d75gl-ghc-jvm-native-oracle-9.14",
+  "attempt": {
+    "supervise_start_utc": "2026-08-24T08:23:46Z",
+    "supervise_done_utc": "2026-08-24T08:51:31Z",
+    "supervisor_python_pid": 85252,
+    "nix_build_child_pid": 85253,
+    "supervise_exit": 1,
+    "stop_reason": null,
+    "wall_s": 1664.7,
+    "log_bytes": 232645,
+    "peak_nproc": 1
+  },
+  "no_output_cap_s": 3600,
+  "wall_cap_s": 14400,
+  "failure_package": "host:Cabal-syntax-3.17.0.0",
+  "failure_class": "include_dash_relative_absolutized",
+  "failure_ghc_message": "target …/Cabal-syntax/-isrc is not a module name or a source file",
+  "package_env_equals_dash_error": false,
+  "stage2_host_cabal_syntax_log_lines": 4,
+  "h2010_falsifier_evaluated": false,
+  "recipe_restored": true,
+  "preflight": {
+    "recorded_at_kst": "2026-08-24T17:23",
+    "load_averages": [12.16, 11.65, 10.30],
+    "fully_idle_host_claimed": false,
+    "ppid1_one_core_pids": [44488, 47476]
+  },
+  "nix_build_stderr_sha256": "21be5afeb6384cafaf8cc6b18e1e4c890a653b3922af8e405bb69b72b13c509a",
+  "supervise_stdout_sha256": "e98403b71ff74f47717f74fe9451694a2c7dc2db50261093c4b83044965f5cbb"
+}

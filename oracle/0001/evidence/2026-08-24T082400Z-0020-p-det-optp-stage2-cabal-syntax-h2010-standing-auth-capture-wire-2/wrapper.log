@@ -1,0 +1,30 @@
+2026-08-24T08:23:46Z standing-auth-wire-2 supervisor_pid=85252 wall=14400s no_output=3600s max_nproc=24 max_log_bytes=2147483648 poll_seconds=0.2 prior_evidence=2026-08-24T081200Z-0020-p-det-optp-stage2-cabal-syntax-h2010-package-env-absolutize parent_commit=6660e1c helper=b8c58f6f network=offline argv=nix build .#native-ghc-capture-cabal-syntax-h2010 -L --max-jobs 1 --cores 4 --offline --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-capture-cabal-syntax-h2010-standing-auth-wire-2
+2026-08-24T08:23:46Z child_started pid=85253 pgid=85253
+2026-08-24T08:24:46Z heartbeat wall=60s silent=60s log_bytes=22829 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:25:46Z heartbeat wall=120s silent=120s log_bytes=45434 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:26:46Z heartbeat wall=180s silent=180s log_bytes=55691 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:27:46Z heartbeat wall=240s silent=240s log_bytes=59313 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:28:46Z heartbeat wall=300s silent=300s log_bytes=80599 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:29:46Z heartbeat wall=360s silent=360s log_bytes=83095 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:30:46Z heartbeat wall=420s silent=420s log_bytes=84059 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:31:46Z heartbeat wall=480s silent=480s log_bytes=84343 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:32:46Z heartbeat wall=540s silent=540s log_bytes=84343 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:33:46Z heartbeat wall=600s silent=600s log_bytes=84343 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:34:46Z heartbeat wall=660s silent=660s log_bytes=84343 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:35:46Z heartbeat wall=720s silent=720s log_bytes=84343 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:36:46Z heartbeat wall=780s silent=780s log_bytes=84343 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:37:46Z heartbeat wall=840s silent=840s log_bytes=84343 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:38:46Z heartbeat wall=900s silent=900s log_bytes=99487 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:39:46Z heartbeat wall=960s silent=960s log_bytes=124107 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:40:46Z heartbeat wall=1020s silent=1020s log_bytes=132881 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:41:46Z heartbeat wall=1080s silent=1080s log_bytes=134796 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:42:46Z heartbeat wall=1140s silent=1140s log_bytes=159010 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:43:46Z heartbeat wall=1200s silent=1200s log_bytes=173182 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:44:46Z heartbeat wall=1260s silent=1260s log_bytes=177764 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:45:46Z heartbeat wall=1320s silent=1320s log_bytes=192393 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:46:46Z heartbeat wall=1380s silent=1380s log_bytes=196269 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:47:46Z heartbeat wall=1440s silent=1440s log_bytes=196269 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:48:46Z heartbeat wall=1500s silent=1500s log_bytes=204150 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:49:46Z heartbeat wall=1560s silent=1560s log_bytes=215407 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:50:46Z heartbeat wall=1620s silent=1620s log_bytes=219388 supervisor_pid=85252 child_pid=85253
+2026-08-24T08:51:31Z done exit=1 stop=None wall=1664.7s log_bytes=232645 peak_nproc=1 child_pid=85253 supervisor_pid=85252
