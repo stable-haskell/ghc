@@ -1,0 +1,187 @@
+# SPDX-License-Identifier: Apache-2.0
+# CI cache-hit path: make QUIET=1 DYNAMIC=0 USE_SYSTEM_CABAL=1, flake-locked
+# SRPs, no stage0 cabal-install bootstrap, no floating IOG devx action.
+# Makefile CABAL is flake cabal-install-317 (cabal-src 01d053ac / 3.17.0.1).
+# Stage1 bind for CI index units: patch-cabal-projects.py injects hashed
+# hpc-0.7.0.2.tar.gz, happy-lib-2.1.7.tar.gz, happy-2.1.7.tar.gz, and
+# alex-3.5.4.0.tar.gz into cabal.project.stage1 packages:. Stage2 keeps
+# URL pins happy-2.1.5 / alex-3.5.2.0. Empty 01-index remains a Makefile
+# stamp only; it is not the package bind.
+# Do not hardcode Nix store paths. Do not patch the GHC Makefile.
+# GIT_COMMIT_ID is the ghc-boot Setup skip (P-GHCBOOT-GITENV): flake
+# ghc-src.rev only, not a handwritten pin and not a binary bind.
+# P-DET-STOREDIR E1: cabal wrapper rewrites --store-dir to
+# $out/cabal-store/stageN. Makefile GHC1 still reads _build/stage1/store
+# via a symlink.
+# P-DET-BUILDDIR E2: wrapper also rewrites --builddir to $out/stageN.
+# Cabal distStoreDirLayout is builddir/store; $out/stageN/store is a
+# symlink onto the E1 cabal-store so GHC1 still resolves.
+# P-DET-C-FILEMAP E3: wrapper injects
+# -optc-ffile-prefix-map=${NIX_BUILD_TOP}=/build on cabal build.
+# C compiler only.
+# P-DET-HOST-GHC-FARM E4: wrapper materializes $out/e4-host-ghc/bin
+# from realpath($out/cabal-store/stage1) tools. Host wrap ghc execs
+# nix/optp_out_stable.py (P-DET-OPTP-OUT-STABLE, review e318414 MAY)
+# which prepends -fobject-determinism and rewrites $out -optP paths.
+# DX1 fwrite is removed. Do not add -I. / -iquote . Do not override
+# host or build hc-pkg. Build GHC 9.8.4 is untouched.
+# P-DET-THREADS E5: THREADS=1 and enableParallelBuilding = false.
+# Upstream package-wide -j remains. Do not add E6-E7.
+# P-DET-OPTP-CAPTURE-ENABLEMENT: optpCaptureBuild=true exports capture env
+# inside the sandbox only (044400Z H2010 preflight retry diagnostic).
+# Temporary; remove post-capture.
+{
+  lib,
+  stdenv,
+  fetchurl,
+  ghc-src,
+  ghcSrcRev,
+  cabal-src,
+  hsc2hs-src,
+  hackage-security-src,
+  hpc-bin-src,
+  bootstrapGhc,
+  cabalInstall317,
+  autoconf,
+  automake,
+  libtool,
+  pkg-config,
+  python3,
+  gmp,
+  ncurses,
+  zlib,
+  optpCaptureBuild ? false,
+}:
+
+assert builtins.match "[0-9a-f]{40}" ghcSrcRev != null;
+
+let
+  tarballs = import ./hackage-tarballs.nix { inherit fetchurl; };
+  tarballDir = stdenv.mkDerivation {
+    name = "ghc-hackage-offline-tarballs";
+    dontUnpack = true;
+    buildCommand = ''
+      mkdir -p $out
+      ${lib.concatStringsSep "\n" (
+        lib.mapAttrsToList (name: src: ''
+          cp ${src} $out/${name}.tar.gz
+        '') tarballs
+      )}
+    '';
+  };
+  optpCaptureEnv = if optpCaptureBuild then "1" else "";
+in
+stdenv.mkDerivation {
+  pname = "ghc-jvm-native-oracle";
+  version = "9.14";
+  src = ghc-src;
+  # Setup.hs lookupEnv skip; corroboration only. Identity is src + FODs.
+  GIT_COMMIT_ID = ghcSrcRev;
+
+  nativeBuildInputs = [
+    bootstrapGhc
+    cabalInstall317
+    autoconf
+    automake
+    libtool
+    pkg-config
+    python3
+  ];
+  buildInputs = [
+    gmp
+    ncurses
+    zlib
+  ];
+
+  dontConfigure = true;
+  enableParallelBuilding = false;
+
+  postPatch = ''
+    python3 ${./patch-cabal-projects.py} \
+      --cabal-src ${cabal-src} \
+      --hsc2hs-src ${hsc2hs-src} \
+      --hackage-security-src ${hackage-security-src} \
+      --hpc-bin-src ${hpc-bin-src} \
+      --tarball-dir ${tarballDir} \
+      --root "$PWD"
+  '';
+
+  buildPhase = ''
+    runHook preBuild
+    export HOME="$TMPDIR"
+    export CABAL_DIR="$TMPDIR/cabal-home"
+    export GIT_COMMIT_ID=${ghcSrcRev}
+    ${lib.optionalString optpCaptureBuild ''
+      export GHC_JVM_OPTP_CAPTURE=1
+      export GHC_JVM_OPTP_CAPTURE_V2=1
+      export GHC_JVM_OPTP_CAPTURE_H2010_PROBE_TRACE=1
+      export GHC_JVM_OPTP_CAPTURE_SHADOW_REL_TRACE=1
+    ''}
+    mkdir -p "$CABAL_DIR" _build/cabal/bin _build/packages/hackage.haskell.org
+    # P-DET-STOREDIR E1: nonce-free Cabal store under $out. Symlink the
+    # Makefile STORE_DIR so GHC1/STAGE1_PATH still resolve.
+    mkdir -p "$out/cabal-store/stage1" "$out/cabal-store/stage2"
+    mkdir -p _build/stage1 _build/stage2
+    ln -sfn "$out/cabal-store/stage1" _build/stage1/store
+    ln -sfn "$out/cabal-store/stage2" _build/stage2/store
+    # P-DET-BUILDDIR E2: nonce-free Cabal --builddir under $out.
+    # distStoreDirLayout = builddir/store; keep that on the E1 store.
+    mkdir -p "$out/stage1" "$out/stage2"
+    ln -sfn "$out/cabal-store/stage1" "$out/stage1/store"
+    ln -sfn "$out/cabal-store/stage2" "$out/stage2/store"
+    # CI cache-hit equivalent: cabal-install 3.17.0.1 at the Makefile CABAL path.
+    cat > _build/cabal/bin/cabal <<EOF
+    #!/bin/sh
+    export GHC_JVM_CABAL=${cabalInstall317}/bin/cabal
+    export GHC_JVM_OPTP_HELPER=${./optp_out_stable.py}
+    export GHC_JVM_OPTP_CAPTURE=${optpCaptureEnv}
+    exec python3 ${./cabal-e1-storedir-wrapper.py} --offline "\$@"
+    EOF
+    chmod +x _build/cabal/bin/cabal
+    # Satisfy Makefile 'hackage' order-only prereq without cabal update.
+    python3 -c 'import tarfile; tarfile.open("_build/packages/hackage.haskell.org/01-index.tar.gz", "w:gz").close()'
+    # stable-cabal does not touch the stamp when USE_SYSTEM_CABAL=1.
+    touch _build/.stamp-stage0
+    make \
+      QUIET=1 \
+      DYNAMIC=0 \
+      USE_SYSTEM_CABAL=1 \
+      GHC0=${bootstrapGhc}/bin/ghc \
+      CABAL0=_build/cabal/bin/cabal \
+      THREADS=1
+    runHook postBuild
+  '';
+
+  installPhase = ''
+    runHook preInstall
+    mkdir -p $out/bin $out/share/native-ghc
+    cp -a _build/dist/bin/ghc $out/bin/ghc
+    if [ -e _build/dist/lib ]; then
+      mkdir -p $out/lib
+      cp -a _build/dist/lib/. $out/lib/
+    fi
+    cp ${cabalInstall317}/share/cabal-install-317/source.json $out/share/native-ghc/cabal-input.json
+    cat > $out/share/native-ghc/source.json <<EOF
+    {
+      "ghc_src_rev": "${ghcSrcRev}",
+      "ghc_src_nar_hash": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+      "cabal_tool": "cabal-install-317",
+      "cabal_src_rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+      "cabal_version": "3.17.0.1",
+      "network": "disabled"
+    }
+    EOF
+    runHook postInstall
+  '';
+
+  passthru = {
+    cabalInstall317 = cabalInstall317;
+    hackageTarballs = tarballDir;
+    inherit optpCaptureBuild;
+  };
+
+  meta = {
+    description = "Pinned Stable Haskell GHC 9.14 native oracle (CI cache-hit make path)";
+    license = lib.licenses.bsd3;
+  };
+}
