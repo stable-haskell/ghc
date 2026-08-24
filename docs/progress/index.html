@@ -350,7 +350,7 @@
         <span class="badge">I-DASH FIXED · H2010 UNEVAL</span>
       </div>
       <p class="muted" style="margin-top:1rem">
-        073400Z package-env fixed in 081200Z; 082400Z verified that fix in production then failed on <code>…/-isrc</code>; 092800Z offline fix in live <code>11071dc8…</code>. Production H2010 ord=1 gate still unevaluated.
+        073400Z package-env fixed in 081200Z (<code>b8c58f6f…</code>); 082400Z verified that fix in production then failed on <code>…/-isrc</code>; 092800Z offline fix in live <code>11071dc8…</code>. Production H2010 ord=1 gate still unevaluated.
       </p>
     </section>
 
@@ -387,7 +387,7 @@
         <article class="note"><span class="tag">Semantics</span><h3>Cross-store cwd needs shadow exec base</h3><p>060700Z: cabal-src cwd vs <code>$out</code> shadow embeds store hash in <code>relpath</code>; fix keeps five gates and switches <code>exec_cwd</code> to approved shadow root.</p></article>
         <article class="note"><span class="tag">Semantics</span><h3>Cross-store exec_cwd must not break -i dash relatives</h3><p>082400Z: GHC saw <code>…/-isrc</code> after package-env fix. 092800Z: separate <code>-i -isrc</code> was joined to exec_cwd; live preserves leading-dash values; attached <code>-isrc</code> still maps to <code>src</code>.</p></article>
         <article class="note"><span class="tag">Semantics</span><h3>Cross-store exec_cwd must not break package-env sentinels</h3><p>073400Z: GHC saw <code>…/Cabal-syntax/=-</code> after cross-store absolutize. 081200Z: attached <code>-package-env=-</code> suffix <code>=-</code> was joined to exec_cwd; live preserves <code>-</code> and <code>=-</code>.</p></article>
-        <article class="note"><span class="tag">Concurrency</span><h3>Shared rts cwd can trip shadow mkdir</h3><p>063400Z: concurrent host:rts flavours share <code>source/rts</code>; <code>unique_rsp_path</code> raised <code>FileExistsError</code>. 070800Z: verified <code>cleanup_created</code> empty-shadow rmdir race; live stops rmdir and retries.</p></article>
+        <article class="note"><span class="tag">Concurrency</span><h3>Shared rts cwd can trip shadow mkdir</h3><p>063400Z: concurrent host:rts flavours share <code>source/rts</code>; <code>unique_rsp_path</code> raised <code>FileExistsError</code>. 070800Z: verified empty-shadow rmdir race; live <code>e7282a3d…</code> stops rmdir and retries.</p></article>
         <article class="note"><span class="tag">Confinement</span><h3>The “security” review is narrow and concrete</h3><p>It checks path traversal, symlink escape, cross-root writes, response-file binding, and cleanup before any relaxation of <code>..</code> or shadow-root guards.</p></article>
       </div>
     </section>
