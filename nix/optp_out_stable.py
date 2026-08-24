@@ -96,6 +96,13 @@ Revision 27 (081200Z semantic): P-DET-OPTP-PACKAGE-ENV-SENTINEL.
 joined to exec_cwd. Preserve GHC `-package-env` sentinels `-` and `=-`
 without absolutization.
 
+Revision 28 (092800Z semantic): P-DET-OPTP-INCLUDE-DASH-RELATIVE.
+082400Z FACT: stage2-host Cabal-syntax failed with GHC target
+`…/Cabal-syntax/-isrc` not a module (4-line log; no OptP traces). VERIFIED:
+separate `-i` `-isrc` and attached `-i-isrc` join a leading-dash remainder
+to exec_cwd. Preserve relative path values starting with `-`; attached
+`-isrc` (`src` remainder) still absolutizes.
+
 Revision 12: P-DET-OPTP-STAGE2-BASE-INSTALL-ABI-HASH. Bounded library install
 --abi-hash cwd-only shadow for captured base install argv class (--abi-hash
 -fbuilding-cabal-package -XNoImplicitPrelude, no --make, no -no-hs-main, $out
@@ -2061,6 +2068,9 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
             return val
         # GHC -package-env=- / separate -package-env - mean empty env, not cwd paths.
         if val in ("-", "=-"):
+            return val
+        # Leading-dash relatives (e.g. separate -i -isrc) are not cwd joins.
+        if val.startswith("-"):
             return val
         return os.path.realpath(os.path.join(cwd_real, val))
 
