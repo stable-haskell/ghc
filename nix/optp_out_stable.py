@@ -72,6 +72,16 @@ materialization under source_dirs. Route empty-`source_dirs` rsp `@` tokens via
 store-hash-free rel, bind). Non-empty `source_dirs` unchanged
 (`approved_shadow_relative_optp`). Not wired.
 
+Revision 25 (060700Z semantic): P-DET-OPTP-STAGE2-CABAL-SYNTAX-H2010-
+CROSS-STORE-SHADOW-REL. 044400Z FACT: cwd under cabal-src store
+(`capwlpx…-source/Cabal-syntax`) and dest under `$out` makes
+`relpath(dest,cwd)` embed `$out` store-hash → gate `rel_has_store_hash`.
+When that gate alone would fire, reuse the same five-gate checker with
+`rel_base` = the approved shadow `source_dir` containing dest (rel under
+`.p-det-optp-out-stable/` is store-hash-free) and exec GHC with
+`cwd=rel_base`. Does not drop the store-hash ban; sibling same-store
+topology unchanged. Not a capture wire.
+
 Revision 12: P-DET-OPTP-STAGE2-BASE-INSTALL-ABI-HASH. Bounded library install
 --abi-hash cwd-only shadow for captured base install argv class (--abi-hash
 -fbuilding-cabal-package -XNoImplicitPrelude, no --make, no -no-hs-main, $out
@@ -538,12 +548,16 @@ class TransformResult:
         source_dirs: list[str] | None = None,
         cwd_lookup: bool = False,
         passthrough: bool = False,
+        exec_cwd: str | None = None,
     ) -> None:
         self.argv = argv
         self.created = created if created is not None else []
         self.source_dirs = source_dirs if source_dirs is not None else []
         self.cwd_lookup = cwd_lookup
         self.passthrough = passthrough
+        # When set, GHC must run with this cwd so approved-shadow relative
+        # strings (cross-store fallback) resolve. None => process cwd.
+        self.exec_cwd = exec_cwd
 
 
 def posix(p: str) -> str:
@@ -1923,6 +1937,41 @@ def shadow_rel_trace_flush() -> None:
     _SHADOW_REL_TRACE_BUFFER.clear()
 
 
+def choose_approved_shadow_rel_base(
+    dest_real: str,
+    cwd_real: str,
+    source_dirs: list[str],
+    roots: list[str],
+) -> str:
+    """Pick cwd or approved shadow root as the relative-path base.
+
+    Prefer process cwd when the five-gate checker accepts it. On the sole
+    044400Z class `rel_has_store_hash` (cross-store cwd vs `$out` shadow),
+    retry each approved shadow source_dir as rel_base. Caller must exec GHC
+    with cwd equal to the returned base when it differs from process cwd.
+    """
+    gate = approved_shadow_relative_fail_gate(
+        dest_real, cwd_real, source_dirs, roots
+    )
+    if gate == "ok":
+        return cwd_real
+    if gate != "rel_has_store_hash":
+        return cwd_real
+    dest_norm = os.path.realpath(dest_real)
+    for sd in source_dirs:
+        sd_real = os.path.realpath(sd)
+        if not dest_under_approved_shadow(dest_norm, [sd_real]):
+            continue
+        if (
+            approved_shadow_relative_fail_gate(
+                dest_norm, sd_real, source_dirs, roots
+            )
+            == "ok"
+        ):
+            return sd_real
+    return cwd_real
+
+
 def approved_shadow_relative_optp(
     dest_real: str,
     cwd_real: str,
@@ -1938,6 +1987,12 @@ def approved_shadow_relative_optp(
     - join(cwd, rel) realpath equals dest realpath (no symlink/canonical drift);
     - dest stays within writable roots;
     - rel has no store-hash components (topology-stable string).
+
+    FACT (044400Z): when cwd is a foreign nix store (cabal-src) and dest is
+    under `$out`, cwd-relative strings embed `$out` store-hash. Callers that
+    select `rel_base` via choose_approved_shadow_rel_base may pass the approved
+    shadow source_dir as cwd_real so the same five gates pass on a
+    store-hash-free `.p-det-optp-out-stable/...` string.
     """
     dest_norm = os.path.realpath(dest_real)
     gate = approved_shadow_relative_fail_gate(dest_norm, cwd_real, source_dirs, roots)
@@ -1952,6 +2007,91 @@ def approved_shadow_relative_optp(
     return rel
 
 
+def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
+    """Absolutize relative path-valued flags against cwd; leave -optP alone.
+
+    Used when exec_cwd switches to an approved shadow root so Cabal's relative
+    -i/-I/-odir-style values still resolve from the original package cwd.
+    """
+    cwd_real = os.path.realpath(cwd)
+    attached = (
+        "-i",
+        "-I",
+        "-L",
+        "-odir",
+        "-hidir",
+        "-hiedir",
+        "-stubdir",
+        "-outputdir",
+        "-dumpdir",
+        "-package-db",
+        "-package-env",
+        "-ghcversion-file",
+    )
+    separate = {
+        "-package-db",
+        "-package-env",
+        "-odir",
+        "-hidir",
+        "-hiedir",
+        "-stubdir",
+        "-outputdir",
+        "-dumpdir",
+        "-i",
+        "-I",
+        "-L",
+    }
+
+    def abs_val(val: str) -> str:
+        if val == "" or val.startswith("/") or "\x00" in val:
+            return val
+        return os.path.realpath(os.path.join(cwd_real, val))
+
+    out: list[str] = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == OPT_P and i + 1 < len(argv):
+            out.append(arg)
+            out.append(argv[i + 1])
+            i += 2
+            continue
+        if arg.startswith(OPT_P) and len(arg) > len(OPT_P):
+            out.append(arg)
+            i += 1
+            continue
+        matched_sep = False
+        for flag in separate:
+            if arg == flag and i + 1 < len(argv):
+                out.append(arg)
+                out.append(abs_val(argv[i + 1]))
+                i += 2
+                matched_sep = True
+                break
+        if matched_sep:
+            continue
+        matched_att = False
+        for prefix in attached:
+            if arg.startswith(prefix) and len(arg) > len(prefix):
+                out.append(prefix + abs_val(arg[len(prefix) :]))
+                i += 1
+                matched_att = True
+                break
+        if matched_att:
+            continue
+        if arg.startswith("@") and not arg.startswith("@@"):
+            body = arg[1:]
+            if body and not body.startswith("/"):
+                out.append("@" + abs_val(body))
+            else:
+                out.append(arg)
+            i += 1
+            continue
+        out.append(arg)
+        i += 1
+    return out
+
+
 def rewrite_optp_argv(
     argv: list[str],
     out: str,
@@ -1960,8 +2100,15 @@ def rewrite_optp_argv(
     created: list[str],
     *,
     cwd: str,
-) -> list[str]:
-    """Rewrite -optP $out files. Relative -optP string is from process cwd."""
+) -> tuple[list[str], str | None]:
+    """Rewrite -optP $out files. Relative -optP string is from rel_base.
+
+    Returns (new_argv, exec_cwd). exec_cwd is set when cross-store fallback
+    selects an approved shadow source_dir as rel_base.
+    """
+
+    cwd_real = os.path.realpath(cwd)
+    rel_bases: set[str] = set()
 
     def rewrite_value(value: str) -> str:
         suffix = maybe_out_file(value, out)
@@ -1973,8 +2120,20 @@ def rewrite_optp_argv(
             created.append(dest_real)
         if dest_real is None:
             raise OptPOutStableError("internal: no shadow dest")
-        cwd_real = os.path.realpath(cwd)
-        return approved_shadow_relative_optp(dest_real, cwd_real, source_dirs, roots)
+        rel_base = choose_approved_shadow_rel_base(
+            dest_real, cwd_real, source_dirs, roots
+        )
+        rel_bases.add(rel_base)
+        if rel_base != cwd_real:
+            shadow_rel_trace_emit(
+                site="approved_shadow_relative_optp",
+                gate="ok_rel_base_shadow",
+                source_dirs_n=len(source_dirs),
+                branch="cross_store_exec_cwd",
+            )
+        return approved_shadow_relative_optp(
+            dest_real, rel_base, source_dirs, roots
+        )
 
     new: list[str] = []
     i = 0
@@ -1998,7 +2157,13 @@ def rewrite_optp_argv(
         if a == "-I." or a == "-iquote" or a.startswith("-iquote."):
             if a not in argv:
                 raise OptPOutStableError("refusing to add include search path")
-    return new
+    exec_cwd: str | None = None
+    non_cwd = {b for b in rel_bases if b != cwd_real}
+    if non_cwd:
+        if len(non_cwd) != 1:
+            raise OptPOutStableError("conflicting shadow exec cwd")
+        exec_cwd = next(iter(non_cwd))
+    return new, exec_cwd
 
 
 def iter_optp_values(argv: list[str]) -> list[str]:
@@ -2310,13 +2475,16 @@ def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
             branch, order = "identify_source_dirs", 6
             h2010_probe_trace_record_branch(branch, order)
             source_dirs, cwd_lookup = identify_source_dirs(expanded, cwd, out)
-        rewritten = rewrite_optp_argv(
+        rewritten, exec_cwd = rewrite_optp_argv(
             expanded, out, source_dirs, roots, created, cwd=cwd
         )
+        if exec_cwd is not None:
+            rewritten = absolutize_non_optp_path_args(rewritten, cwd)
     else:
         branch, order = "no_out_optp", 0
         h2010_probe_trace_record_branch(branch, order)
         rewritten = expanded
+        exec_cwd = None
     added = [a for a in rewritten if a not in expanded]
     if any(a == "-I." or a.startswith("-iquote") for a in added):
         raise OptPOutStableError("refusing to add include search path")
@@ -2326,6 +2494,7 @@ def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
         source_dirs=source_dirs,
         cwd_lookup=cwd_lookup,
         passthrough=False,
+        exec_cwd=exec_cwd,
     )
 
 
@@ -2465,6 +2634,8 @@ def assert_no_foreign_rsp_forward(
     out: str,
     source_dirs: list[str],
     created: list[str],
+    *,
+    exec_cwd: str | None = None,
 ) -> None:
     """Reject original or stale @rsp tokens; accept only this invocation's rewrite."""
     at_tokens = [a for a in ghc_args if is_rsp_at_token(a)]
@@ -2476,11 +2647,11 @@ def assert_no_foreign_rsp_forward(
     if len(at_tokens) != 1 or len(rsp_created) != 1:
         raise OptPOutStableError("rewritten response file would be forwarded")
     roots = writable_roots(cwd, out)
-    cwd_real = os.path.realpath(cwd)
+    rel_base = os.path.realpath(exec_cwd) if exec_cwd else os.path.realpath(cwd)
     approved_shadow_relative_at_token(
         at_tokens[0],
         rsp_created[0],
-        cwd_real,
+        rel_base,
         source_dirs,
         roots,
     )
@@ -2493,12 +2664,13 @@ def ghc_argv_after_transform(
     *,
     had_response_file: bool,
     created: list[str] | None = None,
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], str | None]:
     result = transform(user_argv, out, cwd)
     if created is not None:
         created.extend(result.created)
     if result.passthrough:
-        return [OBJDET, *user_argv], result.source_dirs
+        return [OBJDET, *user_argv], result.source_dirs, None
+    exec_cwd = result.exec_cwd
     if had_response_file:
         roots = writable_roots(cwd, out)
         rsp_root = writable_rsp_root(result.source_dirs, cwd, roots)
@@ -2507,13 +2679,27 @@ def ghc_argv_after_transform(
         if created is not None:
             created.append(str(rsp))
         cwd_real = os.path.realpath(cwd)
+        rel_base = os.path.realpath(exec_cwd) if exec_cwd else cwd_real
+        if exec_cwd is None and result.source_dirs:
+            # Cross-store may appear only on the rsp path (no $out -optP).
+            rel_base = choose_approved_shadow_rel_base(
+                str(rsp), cwd_real, result.source_dirs, roots
+            )
+            if rel_base != cwd_real:
+                exec_cwd = rel_base
+                shadow_rel_trace_emit(
+                    site="ghc_argv_after_transform_rsp",
+                    gate="ok_rel_base_shadow",
+                    source_dirs_n=len(result.source_dirs),
+                    branch="cross_store_exec_cwd",
+                )
         branch, _order = resolve_transform_branch(expand_response(user_argv), out)
         if result.source_dirs:
             gate = approved_shadow_relative_fail_gate(
-                str(rsp), cwd_real, result.source_dirs, roots
+                str(rsp), rel_base, result.source_dirs, roots
             )
         else:
-            gate = cwd_local_rsp_relative_fail_gate(str(rsp), cwd_real, roots)
+            gate = cwd_local_rsp_relative_fail_gate(str(rsp), rel_base, roots)
         shadow_rel_trace_emit(
             site="ghc_argv_after_transform_rsp",
             gate=gate,
@@ -2521,14 +2707,14 @@ def ghc_argv_after_transform(
             branch=branch,
         )
         rel = rsp_relative_optp(
-            str(rsp), cwd_real, result.source_dirs, roots
+            str(rsp), rel_base, result.source_dirs, roots
         )
         at_token = "@" + rel
         approved_shadow_relative_at_token(
-            at_token, str(rsp), cwd_real, result.source_dirs, roots
+            at_token, str(rsp), rel_base, result.source_dirs, roots
         )
-        return [OBJDET, at_token], result.source_dirs
-    return [OBJDET, *result.argv], result.source_dirs
+        return [OBJDET, at_token], result.source_dirs, exec_cwd
+    return [OBJDET, *result.argv], result.source_dirs, exec_cwd
 
 
 def parse_helper_argv(argv: list[str]) -> tuple[str, str, list[str]]:
@@ -2920,13 +3106,16 @@ def main(argv: list[str] | None = None) -> int:
         if h2010_probe_trace_enabled():
             h2010_probe_trace_reset()
         had = argv_had_response_file(user)
-        ghc_args, source_dirs = ghc_argv_after_transform(
+        ghc_args, source_dirs, exec_cwd = ghc_argv_after_transform(
             user, out, cwd, had_response_file=had, created=created
         )
         allow_orig_rsp = is_pure_query_passthrough(expand_response(user))
         if not allow_orig_rsp:
-            assert_no_foreign_rsp_forward(ghc_args, cwd, out, source_dirs, created)
-        proc = subprocess.run([real_ghc, *ghc_args], cwd=cwd)
+            assert_no_foreign_rsp_forward(
+                ghc_args, cwd, out, source_dirs, created, exec_cwd=exec_cwd
+            )
+        run_cwd = exec_cwd if exec_cwd is not None else cwd
+        proc = subprocess.run([real_ghc, *ghc_args], cwd=run_cwd)
         rc = proc.returncode
         if libffi_active:
             libffi_trace_record_exit(rc)
