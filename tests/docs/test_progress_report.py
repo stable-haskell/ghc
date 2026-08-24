@@ -54,7 +54,7 @@ class ProgressReportTests(unittest.TestCase):
             }},
         )
         self.assertIn("stable-ghc-9.14", self.source)
-        self.assertIn("110000Z", self.source)
+        self.assertIn("043100Z", self.source)
         self.assertIn("review-246", self.source)
         self.assertIn("ord=1 unevaluated", self.source)
         self.assertIn("9bf3ccec", self.source)
