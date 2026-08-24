@@ -40,7 +40,7 @@ CAPTURE100 = ROOT / (
 PROPOSED = EV / "proposed_optp_out_stable.py"
 BASE_BROKEN = BASE / "proposed_optp_out_stable.py"
 LIVE_SHA = (
-    "2c780da1d0384297513a1b24cd1c92f260f3b106584e3855aa0e8876f493ebf3"
+    "e7282a3d6ab975028b281392c0a05f478661b3041fbd4fffd977242d3927912e"
 )
 BASE_BROKEN_SHA = (
     "ef999da9f0f43357a543c422ebb0ccb8416e6556a6bd31931e59295ccaa40d8c"
