@@ -36,6 +36,23 @@
   "recipe_restored": true,
   "rebuild_used": false,
   "semantic_path_unwired_after": true,
+  "host_starvation_contaminated": true,
+  "intrinsic_four_hour_requirement_claimed": false,
+  "host_starvation": {
+    "cabal_pid": 20364,
+    "waited_on": "two unix-2.8.8.0 configure processes (host/build)",
+    "wait_approx_s": 9060,
+    "configure_blocked_in": "clang conftest probes",
+    "host_load_approx": 167,
+    "runnable_approx": 125,
+    "idle_percent": 0,
+    "unrelated_zw3rk_vnc_burner_command_processes_ge": 86,
+    "orphaned_burner_sessions_approx_age_h": 22.5,
+    "burners_per_orphaned_session": 28,
+    "burner_kill_authorized": false,
+    "burner_kill_performed": false,
+    "evidence_file": "host-starvation.md"
+  },
   "nix_build_stderr_log_sha256": "d9499d0e2c9a1dd7d292edb874cfdeb137bcf39c49dc9a9f2f903c9b863231e8",
   "wrapper_log_sha256": "c454e61942cab2481f518a9ea1fe4e0ac12e7c5d7b9097b717a14c7211f84248",
   "supervise_script_sha256": "15c7bdbb43c82fea8b5972602b836279ae2ddbac8d30c4475ddfbfea1d284c87"

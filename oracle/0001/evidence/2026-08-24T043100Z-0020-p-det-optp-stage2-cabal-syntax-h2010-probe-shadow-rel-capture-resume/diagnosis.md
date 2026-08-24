@@ -1,12 +1,16 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# H2010 capture resume — wall timeout (043100Z)
+# H2010 capture resume — wall timeout under host starvation (043100Z)
 
-## Verdict (FACT)
+## Verdict (FACT + INFERENCE)
 
-Supervised capture resume **aborted** by configured **wall cap** (14400s)
+Supervised capture resume **aborted** by configured **wall cap** (14400.4s)
 before stage2-host Cabal-syntax. H2010 ord=1 falsifier **unevaluated**.
 Supervisor with **no_output=3600s** (OD-H2010-CAP) did **not** fire; logs kept
-growing until wall. Child reaped; **no orphans**.
+growing until wall. Child **46851** reaped; **no capture orphans**.
+
+**Post-run finding:** treat this wall as **host-starvation contaminated**, not
+as proof that native GHC intrinsically needs four hours. See
+`host-starvation.md`.
 
 ## Authorization (FACT)
 
@@ -20,6 +24,7 @@ Operator authorized OD-246-TAG and OD-H2010-CAP. Annotated `review-246` on
 | Supervise start (python 46808; nix 46851) | 2026-08-23T23:33:49Z |
 | Wall stop `timeout` | 2026-08-24T03:33:53Z |
 | Wall | 14400.4s (exactly at wall cap) |
+| Log bytes at stop | 57097 |
 
 Configured: `no_output=3600s`, `wall=14400s`, `max_nproc=24`, offline,
 `--max-jobs 1 --cores 4`. No `--rebuild`.
@@ -35,25 +40,32 @@ Configured: `no_output=3600s`, `wall=14400s`, `max_nproc=24`, offline,
 - `h2010_stage2_host_cabal_syntax_reached`: false
 - `h2010_falsifier_evaluated`: false
 
+## Host starvation (FACT — operator process evidence)
+
+- Cabal PID **20364** waited ~2h31m on two unix-2.8.8.0 configure processes
+  (host/build), each blocked in clang conftest probes.
+- Host load ≈167, ≈125 runnable, 0% idle.
+- ≥86 unrelated `zw3rk/vnc` CPU-burner command processes; multiple orphaned
+  ≈22.5h sessions each launching 28 infinite while-loop burners.
+- Those unrelated burners were **not** killed (no operator kill authorization).
+
 ## Supervision (FACT)
 
 - `stop_reason=timeout`, supervise exit **124**, nix exit **1**
-- Log bytes at stop: 57097 (stderr); stdout empty
-- Heartbeats show continuous log growth near end → no-output cap not triggered
-- Post-exit: no capture processes
+- Post-exit: nix child 46851 gone; no capture processes remain
 
 ## Recipe hygiene (FACT)
 
 Live `flake.nix` / `nix/native-ghc.nix` restored from `prev_*`. Helper
-`594d9b63…` retained. Semantic path unwired.
+`594d9b63…` retained. Semantic path unwired. No retry started.
 
 ## Contrast with 110000Z (FACT)
 
 110000Z: no-output at 1200s during unix **build**. 043100Z: wall at 14400s
-during unix **configure**; 3600s no-output budget unused because stderr kept
-advancing.
+during unix **configure**; 3600s no-output unused because stderr kept
+advancing under contention.
 
 ## Unknowns
 
-- Whether wall >14400s would reach Cabal-syntax on this resume path
-- Whether incomplete out resume progressed past 110000Z plateau (configure vs build)
+- Idle-host wall required to reach Cabal-syntax / ord=1
+- Fraction of 14400s lost to burner contention vs configure work
