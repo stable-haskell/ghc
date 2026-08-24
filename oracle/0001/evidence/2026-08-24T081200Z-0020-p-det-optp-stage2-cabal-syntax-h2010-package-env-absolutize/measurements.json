@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "prior_wire": "oracle/0001/evidence/2026-08-24T073400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire",
+  "base_helper_sha256": "e7282a3d6ab975028b281392c0a05f478661b3041fbd4fffd977242d3927912e",
+  "proposed_helper_sha256": "b8c58f6f51ce0d61cfb1b5fc59432d181fe9dadd0bf8b3be25bb09b1576b2d86",
+  "live_helper_sha256": "b8c58f6f51ce0d61cfb1b5fc59432d181fe9dadd0bf8b3be25bb09b1576b2d86",
+  "production_error_suffix": "Cabal-syntax/=-",
+  "revision": 27,
+  "heavy_build": false,
+  "h2010_falsifier_evaluated": false
+}
