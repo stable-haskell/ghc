@@ -64,6 +64,8 @@ class ProgressReportTests(unittest.TestCase):
         self.assertIn("092800Z", self.source)
         self.assertIn("090500Z", self.source)
         self.assertIn("094800Z", self.source)
+        self.assertIn("095500Z", self.source)
+        self.assertIn("100800Z", self.source)
         self.assertIn("stage2", self.source)
         self.assertIn("rel_has_store_hash", self.source)
         self.assertIn("FileExistsError", self.source)

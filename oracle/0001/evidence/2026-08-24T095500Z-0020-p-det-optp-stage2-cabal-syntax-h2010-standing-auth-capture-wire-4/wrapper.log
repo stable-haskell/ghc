@@ -1,0 +1,2 @@
+2026-08-24T09:55:14Z standing-auth-wire-4 supervisor_pid=32633 wall=14400s no_output=3600s max_nproc=24 max_log_bytes=2147483648 poll_seconds=0.2 prior_evidence=2026-08-24T094800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-ghcversion-file-equals-abs parent_commit=f6c1cff helper=77d5aae8 network=offline argv=nix build .#native-ghc-capture-cabal-syntax-h2010 -L --max-jobs 1 --cores 4 --offline --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-capture-cabal-syntax-h2010-standing-auth-wire-4
+2026-08-24T09:55:14Z child_started pid=32638 pgid=32638

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "parent_commit": "f6c1cffacc1d51bede9cca91f9777c526e066ba4",
+  "wired_helper_sha256": "77d5aae845cf9a8c360e58f50e8d3835aa2cd6c61285af42e56134a88860955c",
+  "planned_capture_drv": "k8js30km9ndvqkba9sxlrqrriz24cy2h-ghc-jvm-native-oracle-9.14.drv",
+  "attempt": {
+    "supervise_exit": null,
+    "stop_reason": "supervision_breach",
+    "wall_s": null,
+    "log_bytes": 84392,
+    "supervisor_pid": 32633,
+    "nix_child_pid": 32638,
+    "nix_orphan_ppid": 1
+  },
+  "failure_class": "supervision_breach_orphan_nix",
+  "infrastructure_invalid": true,
+  "h2010_falsifier_evaluated": false,
+  "recipe_restored": true,
+  "launch_method": "nohup_shell_background_forbidden"
+}
