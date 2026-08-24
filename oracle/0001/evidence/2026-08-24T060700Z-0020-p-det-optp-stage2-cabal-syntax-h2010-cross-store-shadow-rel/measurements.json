@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "parent_commit": "457872708a5dfe65db2b107cd162f4fdc913f56e",
+  "prior_forensic": "oracle/0001/evidence/2026-08-24T044400Z-0020-p-det-optp-stage2-cabal-syntax-h2010-probe-shadow-rel-preflight-capture-retry",
+  "base_helper_sha256": "594d9b6358aeae377e7502246c4494dae8ab2bd57c61cd70dab1f93f204b070d",
+  "proposed_helper_sha256": "2c780da1d0384297513a1b24cd1c92f260f3b106584e3855aa0e8876f493ebf3",
+  "live_helper_sha256": "2c780da1d0384297513a1b24cd1c92f260f3b106584e3855aa0e8876f493ebf3",
+  "failure_gate_044400Z": "rel_has_store_hash",
+  "failure_site_044400Z": "approved_shadow_relative_optp",
+  "cross_store_cwd_store": "capwlpxvcr7gn2c19sdwbs56hmjyxw55-source",
+  "fix": "choose_approved_shadow_rel_base + exec_cwd",
+  "capture_wire": false,
+  "heavy_build": false,
+  "rebuild_used": false
+}
