@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "wire_reviewed": 19,
+  "base_commit": "e754d222e3e7301f4266be798ae857e8750b159a",
+  "reviewed_evidence": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19",
+  "prior_class_context_read_only": [
+    "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/README.md",
+    "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/README.md"
+  ],
+  "required_reading_completed": [
+    "AGENTS.md",
+    "docs/adr/0007-stable-haskell-ghc-9.14-origin.md",
+    "docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "wire-19 evidence set as listed in review mission"
+  ],
+  "verdict": "ac6_falsified_by_real_check_rebuild; characterization_insufficient_for_fix",
+  "ac6_claim": false,
+  "ac6_criterion_text_ref": "goals/0020 acceptance: second clean build reproduces binary SHA-256 or Nix output hash",
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "real_check_rebuild": true,
+  "nix_proved_nondeterminism": true,
+  "drv": "/nix/store/4wma2186y8iigv06dwscv0a2xld4587n-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14",
+  "independent_checks_this_review": {
+    "head_matches_base_commit": true,
+    "baseline_nar_hash": "sha256:1ppavbj533acx7bawvfyk6nsxqa5jxxxmgi3f60a65prxpdzhz5k",
+    "baseline_bin_ghc_sha256": "d48ea7725e436d3e66f6854d10206024fc43154f0c406e8cb9bfef31fa2c8a7f",
+    "check_path_invalid_in_nix_db": true,
+    "preserved_and_store_nar_base32": "095gbjndijkvk5vjvyjiwk9rd8xpzc1ka113gxb7wplhmchrrwq6",
+    "preserved_bin_ghc_sha256": "c6627d615a0cdee86373f956d0b584198e6d210d29c6731fccc1d32ac37eb60f",
+    "every_hi_differs": true,
+    "hi_count": 11367,
+    "check_ghc_executed_by_reviewer": false
+  },
+  "p0_count": 2,
+  "p1_count": 5,
+  "findings_path": "findings.json",
+  "constraints_honored": {
+    "recipe_semantics_read_only": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "no_live_recipe_fix_proposed": true,
+    "no_oracle_or_ac_weakening": true,
+    "no_llm_attribution": true
+  }
+}

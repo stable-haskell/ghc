@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "e754d222e3e7301f4266be798ae857e8750b159a",
+  "reviewed_evidence": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19",
+  "p0_count": 2,
+  "p1_count": 5,
+  "findings": [
+    {
+      "id": "W19-ADV-P0-01",
+      "severity": "P0",
+      "label": "FACT",
+      "title": "Cabal-store identical-iface claim is methodological false",
+      "detail": "root-cause.md fact 7 and comparison.json hi_semantic_sample for cabal-store Backpack/*.hi claim identical parsed iface fields / identical --show-iface (ppr_equal_after_path_nonce_norm true, empty differing_fields) despite unequal raw bytes. Recorded show-iface outputs are identical version-mismatch errors (wanted 9140, got 9084), not parsed interfaces. fields_orig/fields_check are empty because parsing never succeeded. This must not be used as evidence of a pure binary-layout / serialization-only class.",
+      "evidence_refs": [
+        "forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.orig.txt",
+        "forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.check.txt",
+        "root-cause.md",
+        "comparison.json"
+      ]
+    },
+    {
+      "id": "W19-ADV-P0-02",
+      "severity": "P0",
+      "label": "INFERENCE",
+      "title": "Causal input to dominant .hi drift not isolated; fix not permitted",
+      "detail": "FACT: every .hi differs (11367/11367); many samples show flags fingerprint + interface hash drift with ABI equal; hi_with_nonce_count is 0; bin/ghc has zero sandbox nonces. HYPOTHESIS H1 (E5-lineage flags-fingerprint class) is plausible and correctly separated from the early sandbox-nonce OptP class, but the causal input that changes the flags fingerprint across two builds of the same drv is explicitly unisolated (forensics/summary.json). A bounded recipe fix requires a falsifiable cause, not a symptom label. UUID-only Mach-O deltas do not explain .hi drift (H2 correctly stated).",
+      "evidence_refs": [
+        "forensics/summary.json",
+        "forensics/embedded-paths.json",
+        "forensics/hi-header.json",
+        "root-cause.md",
+        "comparison.json"
+      ]
+    },
+    {
+      "id": "W19-ADV-P1-01",
+      "severity": "P1",
+      "label": "INFERENCE",
+      "title": "ABI-often-equal / offset-13 class overclaimed relative to census",
+      "detail": "Offset-13 first-diff covers 5418/11367 changed .hi (~47.7%), not a majority absolute. Sample Paths_Cabal.hi and Paths_haddock_api.hi also differ in ABI hash and src hash. Goal remaining-uncertainty and progress HTML compress this to 'ABI often equal; flags fingerprint + interface hash differ (offset-13 class)' without a population rate. Misleading for fix scoping.",
+      "evidence_refs": [
+        "forensics/embedded-paths.json",
+        "comparison.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "docs/progress/index.html"
+      ]
+    },
+    {
+      "id": "W19-ADV-P1-02",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "Progress HTML historical OptP root-cause note risks class conflation",
+      "detail": "docs/progress/index.html still presents a tagged 'Root cause' card that absolute -optP cabal_macros.h paths drove flags fingerprints, adjacent to wire-19 evidence cards that report zero sandbox nonces. Wire-19 evidence and 192200Z prior class show that nonce-OptP path embedding is not the observed wire-19 class. Historical learning is fine; presenting it as undifferentiated 'root cause' next to current gate invites a wrong fix proposal.",
+      "evidence_refs": [
+        "docs/progress/index.html",
+        "forensics/embedded-paths.json",
+        "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/README.md"
+      ]
+    },
+    {
+      "id": "W19-ADV-P1-03",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "Object-code and non-bin/ghc binaries largely uncharacterized",
+      "detail": "1665 .o changed; object-sample.json only records that 400 sampled first-diffs are all >=64 with 387 size-equal — no Mach-O/UUID/codegen classification. Suffix inventory also shows multiple differing ghc/alex/happy/hsc2hs/ghc-pkg binaries. bin/ghc UUID+codesig-only is well supported for that one path and must not be generalized.",
+      "evidence_refs": [
+        "forensics/object-sample.json",
+        "forensics/inventory.json",
+        "forensics/mach-o.json",
+        "comparison.json"
+      ]
+    },
+    {
+      "id": "W19-ADV-P1-04",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "Parent-commit labels inconsistent across wire-19 artifacts",
+      "detail": "decision.json parent_commit=bedccea / launch_commit=901ae02; launch-verification.json parent_commit=bedccea; supervise.stdout parent_commit=baaf0ba helper=84af39af. Both baaf0ba and bedccea are ancestors of launch 901ae02; drv identity 4wma2186 is the binding fact. Label inconsistency is identity-hygiene debt, not proof of store reuse, but hashes/commits used in narratives should be reconciled before a fix decision record.",
+      "evidence_refs": [
+        "decision.json",
+        "launch-verification.json",
+        "supervise.stdout"
+      ]
+    },
+    {
+      "id": "W19-ADV-P1-05",
+      "severity": "P1",
+      "label": "HYPOTHESIS",
+      "title": "Package-conf abi-line diffs remain secondary until proven",
+      "detail": "package-conf-sample.json shows single-line abi: diffs on samples. H4 that these are secondary to .hi ABI drift is reasonable and not overclaimed as fact in root-cause.md. Remains unproven; must not drive a conf-only fix.",
+      "evidence_refs": [
+        "forensics/package-conf-sample.json",
+        "root-cause.md",
+        "forensics/summary.json"
+      ]
+    }
+  ],
+  "challenges": {
+    "real_check_rebuild_vs_store_reuse": {
+      "verdict": "real_check_rebuild",
+      "label": "FACT",
+      "basis": [
+        "stderr token checking outputs of …4wma2186….drv",
+        "nix may not be deterministic error naming baseline 1jsdhs6s",
+        "wall_s 2562.4 with growing stderr",
+        "launch-verification check_rebuild_token_present",
+        "CHECK-SEMANTICS.md probe + --option substitute false"
+      ]
+    },
+    "identity_hash_completeness": {
+      "verdict": "sufficient_for_ac6_false_incomplete_for_fix",
+      "label": "INFERENCE",
+      "ok": [
+        "baseline NAR + bin/ghc sha256",
+        "check NAR base32/SRI + bin/ghc sha256",
+        "preserved copy NAR re-hash matches 095gbjnd",
+        "preserved bin/ghc sha256 match"
+      ],
+      "gaps": [
+        "no population census of hi differing_fields",
+        "non-bin/ghc Mach-O identities incomplete",
+        "parent_commit label inconsistency",
+        "cabal-store show-iface methodology failure not flagged as such in root-cause"
+      ]
+    },
+    "bin_ghc_uuid_codesig_only": {
+      "verdict": "supported_for_bin_ghc_only",
+      "label": "FACT",
+      "basis": "mach-o.json payload_outside_uuid_and_codesig_diff_bytes=0; total_diff_bytes=1069; unique_ascii_strings_differ=false"
+    },
+    "hi_flags_fp_vs_sandbox_nonce_optp": {
+      "verdict": "classes_separated_cause_not_isolated",
+      "label": "INFERENCE",
+      "sandbox_nonce_class_present": false,
+      "flags_fingerprint_symptom_observed": true,
+      "prior_nonce_class_evidence": "oracle/0001/evidence/2026-08-20T192200Z-0020-rebuild-forensics/README.md",
+      "prior_e5_flags_fp_lineage": "oracle/0001/evidence/2026-08-21T071800Z-0020-e5-threads-forensics/README.md"
+    }
+  },
+  "confirmations": {
+    "ac6": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "semantic_recipe_edit_authorized": false,
+    "oracle_expected_absent": true
+  },
+  "must_be_true_before_fix_proposal": [
+    "Census of .hi semantic classes with rates (flags-fp-only vs ABI/src vs other), including Paths_* and stage1 cabal-store disposition.",
+    "Falsifiable isolation of the build input that changes flags fingerprint between two realizations of drv 4wma2186.",
+    "Explicit written rejection that LC_UUID/codesig-only or sandbox-nonce OptP remediation alone would satisfy AC6 on this evidence.",
+    "No reliance on cabal-store identical-show-iface claims without a matching-compiler parse.",
+    "Coordinator sets fix_permitted only after the above; this review leaves fix_permitted false."
+  ]
+}
