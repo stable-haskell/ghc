@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2614,
+  "file_count": 2619,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 34130,
-      "sha256": "713f5b912af3341a0b8820f8e7e5be96684eb0560dae536f2c10ae0b74981de8"
+      "bytes": 34710,
+      "sha256": "17c930c22ab966456364851b129477b5f72701ca38e8e5f6e5eab767692cf938"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 13336,
-      "sha256": "2ab06e52fbaddf18accecf54d7f24b76b2ae53f86f8d4f710917df2085d07977"
+      "bytes": 13129,
+      "sha256": "78c1022a2c48a290be5a80ced3e94f81c29b0cfd6d39de4ff8597ba0ad195162"
     },
     {
       "path": "goals/INDEX.md",
@@ -12160,6 +12160,26 @@
       "sha256": "586753b91f9262f1726e236ef5dbdaed9b3ecc60dc8a923c192f3febfa129369"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-25T220000Z-0020-wire19-check-rebuild-adversarial-review/README.md",
+      "bytes": 3342,
+      "sha256": "c753463c104025e4e157708f6bc4e83a321cbfadebdb1fa91c11002901660b8a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T220000Z-0020-wire19-check-rebuild-adversarial-review/SHA256SUMS",
+      "bytes": 234,
+      "sha256": "9e6d13c663ac30f8aed5aa6dcfbab86d35a1ba9f29c54c1952818a51635ab85d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T220000Z-0020-wire19-check-rebuild-adversarial-review/findings.json",
+      "bytes": 8576,
+      "sha256": "f65d239717f006ebe175123a93794aa4a74059d72faa6ccc42919f50796d452e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T220000Z-0020-wire19-check-rebuild-adversarial-review/review.json",
+      "bytes": 2417,
+      "sha256": "3726b92e62c35d5bb9db35d8669e4e3654c161cc9dab69f5fec1cb4aab2ec792"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -12386,8 +12406,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 6046,
-      "sha256": "a430f2800510b93ba84d8ac399d8091325cceeadc21870d1bf9229e4554eb6a2"
+      "bytes": 6189,
+      "sha256": "6039c6c6d24838af291d7afe2a6750d5fde062ff66a685b9edb609c109df3cd0"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -13033,6 +13053,11 @@
       "path": "tests/provenance/test_optp_stage2_rts_unique_rsp_shadow_mkdir_race_070800Z.py",
       "bytes": 9246,
       "sha256": "31367b5f30bdd110737efc8404fe70814c927187bb99f108feae3b3813e7d400"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_wire19_adversarial_review_hold_220000Z.py",
+      "bytes": 2439,
+      "sha256": "09378f1c1d95fb77e0bb51d000699e74ec96909a65229468bad228291a32549c"
     },
     {
       "path": "tests/provenance/test_optp_stage2_wire19_check_rebuild_forensics_112500Z.py",
