@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T021500Z-0020-rev42-out-includes-stable-adversarial-review",
+  "review_question": "Does tested Rev42 correctly stabilize Dummy flags-fp includes for both -I$out and outdir-family without hardcoding wire-19 hashes, with acceptable concurrency/copy-back/rsp/hsc2hs/hygiene, and may retry_permitted and/or wire20_permitted become true?",
+  "base_commit": "4fffd3559a6860671ad70f696ea1d7bdfaf1eb8d",
+  "fix_commit": "4fffd3559a6860671ad70f696ea1d7bdfaf1eb8d",
+  "parent_slice_start": "870c296384e5853b920868c875b00b1ed149a5b7",
+  "hygiene_commit_p1_02": "d8915db1f45eb3a29fcf6600dba91a43fa1ec6c6",
+  "prior_cause_evidence": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay",
+  "prior_cause_review": "oracle/0001/evidence/2026-08-26T015500Z-0020-wire19-flags-fp-014500Z-cause-identification-review",
+  "reviewed_fix_evidence": "oracle/0001/evidence/2026-08-26T020000Z-0020-p-det-optp-out-includes-stable",
+  "helper_path": "nix/optp_out_stable.py",
+  "helper_revision": 42,
+  "helper_sha256": "8bfec1bbdfad7630e993472b25e328809180770e846c480ea179e6f7c3604ba3",
+  "test_optp_out_stable_sha256_vs_870c296": "4d4eed15f07118e1ad6c55a156ddaf6187d9fb7c9e79f65637cbce5ba6139a09",
+  "test_optp_out_stable_unmodified_vs_870c296": true,
+  "required_reading_completed": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "nix/optp_out_stable.py (Rev42 stabilize/copy-back/absolutize SHADOW skip)",
+    "tests/provenance/test_optp_stage2_out_includes_stable_020000Z.py",
+    "oracle/0001/evidence/2026-08-26T020000Z-0020-p-det-optp-out-includes-stable/",
+    "oracle/0001/evidence/2026-08-26T015500Z-0020-wire19-flags-fp-014500Z-cause-identification-review/",
+    "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/controls/path-subset.json"
+  ],
+  "independent_checks_this_review": {
+    "head_is_4fffd35_or_descendant": true,
+    "rev42_commit_is_head": true,
+    "helper_sha_matches_020000Z_conclusion": true,
+    "no_wire19_store_or_dummy_fp_literals_in_helper": true,
+    "unittest_020000Z_ran": true,
+    "unittest_020000Z_result": "10/10 OK including Dummy FP equalization + copy-back",
+    "reviewer_probe_no_store_hi_into_shadow": true,
+    "reviewer_probe_copyback_byte_delivery": true,
+    "reviewer_probe_concurrent_distinct_cwds": true,
+    "test_optp_out_stable_byte_identical_to_870c296": true,
+    "p1_02_driver_emits_path_subset_and_strict_one_var": true,
+    "full_native_ghc_build_run": false,
+    "standing_auth_retry_run": false,
+    "wire20_started": false
+  },
+  "adversarial_answers": [
+    {
+      "q": 1,
+      "question": "Correctness: both Cabal -I$out and outdir-family stabilized without hardcoding wire-19 hashes or check-store substitution?",
+      "label": "FACT",
+      "answer": "Yes for the scoped ordinary library --make with $out -optP path. Relative SHADOW rewrite + materialize/copy-back; Dummy two-outs flags-fp equalize under live GHC; helper has no 1jsdhs6s/vpfkzw57/d5aff65c/ad5e2fcd literals."
+    },
+    {
+      "q": 2,
+      "question": "Concurrency: per-package SHADOW trees / copy-back races?",
+      "label": "FACT+INFERENCE",
+      "answer": "Per-cwd/writable-base SHADOW trees; distinct-cwd concurrency OK. Same-cwd shared outdir suffix shares shadow (intended). last_copyback is per helper process."
+    },
+    {
+      "q": 3,
+      "question": "Copy-back byte-correct; RO store .hi not copied into shadow?",
+      "label": "FACT",
+      "answer": "Yes. include_dir/autogen paths do not copy store .hi/.o into shadow; copy_back_output_artifacts delivers compiler artifacts to real trees."
+    },
+    {
+      "q": 4,
+      "question": "Response-file: stabilized argv in unique @rsp; no $out reintroduction?",
+      "label": "FACT",
+      "answer": "Yes per suite test_rsp_expansion_preserves_stabilize; SHADOW skip in absolutize prevents second-pass re-absolutization of stabilized tokens."
+    },
+    {
+      "q": 5,
+      "question": "hsc2hs / no_out_optp not regressed?",
+      "label": "FACT",
+      "answer": "Yes: empty out_files branch skips stabilize; -odir remains absolute under $out."
+    },
+    {
+      "q": 6,
+      "question": "Evidence hygiene: P1-02 closed; LiveRecipeWiredTests baseline recorded without editing test_optp_out_stable.py?",
+      "label": "FACT",
+      "answer": "Yes. d8915db closed P1-02; test_optp_out_stable.py SHA matches 870c296; baseline failures JSON under 020000Z."
+    },
+    {
+      "q": 7,
+      "question": "May retry_permitted and/or wire20_permitted become true?",
+      "label": "INFERENCE",
+      "answer": "retry_permitted=true (residual risk acceptable for Goal 0020 standing-auth supervised check-rebuild). wire20_permitted=false until that retry completes and is adversarially triaged; ABI-src class still open; AC6 false."
+    }
+  ],
+  "verdict": {
+    "fix_accepted_for_retry_consideration": true,
+    "retry_permitted": true,
+    "wire20_permitted": false,
+    "ac6": false,
+    "goal_complete": false,
+    "recipe_edit_authorized_by_this_review": false,
+    "standing_auth_retry_executed_by_this_review": false,
+    "wire20_started_by_this_review": false,
+    "text": "Rev42 Dummy includes stabilization is accepted for standing-auth retry consideration. Coordinator may set retry_permitted=true for one supervised Goal 0020 standing-auth check-rebuild attempt under existing caps. wire20_permitted remains false until that retry is complete and reviewed; ABI-src residual and AC6 remain open. Do not mark Goal 0020 complete. Do not start wire 20 from this review alone."
+  },
+  "p0_count": 0,
+  "p1_count": 2,
+  "findings": [
+    {
+      "id": "REV42-ADV-P1-01",
+      "severity": "P1",
+      "summary": "Stabilize gated on nonempty collect_out_optp_files; $out -I/outdir without $out -optP remain absolute"
+    },
+    {
+      "id": "REV42-ADV-P1-02",
+      "severity": "P1",
+      "summary": "Wire-19 ABI-src class (~31%) unaddressed by Rev42; blocks wire20/AC6 until production evidence"
+    }
+  ],
+  "residual_risks": [
+    "Stabilize applies only when $out -optP files exist (documented Rev42 scope; no_out_optp intentionally unchanged).",
+    "Wire-19 ABI-src nondeterminism class remains; flags-fp Dummy fix alone does not imply AC6.",
+    "Prelude historical pair not re-matched; module-specific LBI may differ from Dummy micro-repro.",
+    "ghc_argv_after_transform.last_copyback is process-local function state (acceptable for one-shot wrap-ghc processes).",
+    "COPYBACK_ARTIFACT_SUFFIXES includes bare .c (broader than stubs); monitor unexpected copy-back on retry."
+  ],
+  "retry_permitted": true,
+  "wire20_permitted": false,
+  "fix_accepted_for_retry_consideration": true,
+  "wire20_blocked_missing_prerequisite": "Completed supervised standing-auth check-rebuild with Rev42 live, plus adversarial triage of that run; ABI-src class still open; AC6 remains false.",
+  "findings_path": "findings.json",
+  "constraints_honored": {
+    "recipe_semantics_read_only": true,
+    "nix_untouched_by_this_review": true,
+    "live_helper_untouched_by_this_review": true,
+    "test_optp_out_stable_untouched": true,
+    "wrote_only_this_review_dir_and_new_characterization_test": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "no_standing_auth_retry": true,
+    "no_full_build": true,
+    "no_oracle_or_ac_weakening": true,
+    "no_llm_attribution": true
+  }
+}
