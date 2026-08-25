@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-hsc2hs-cc-rsp-odir-wire-18",
+  "goal_id": "0020",
+  "wire": 18,
+  "wire_label": "semantic",
+  "revision": 41,
+  "helper_sha256_prefix": "84af39af",
+  "helper_sha256": "84af39af0657d51e4e7986b744e811a91ccda0c1f18e8c97ba30ec276bd05b4c",
+  "parent_commit": "baaf0bae4400db472fcc6161e1f3d91de535ed61",
+  "prior_evidence": "2026-08-25T174600Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset-standing-auth-wire-17",
+  "optpHsc2hsDiagBuild": false,
+  "rebuild": false,
+  "status": "completed_success",
+  "classification": "one_successful_realization",
+  "goal_0020_complete": false,
+  "reproducibility_proof": false,
+  "artifacts_native_ghc_manifest_rebound": false,
+  "result": {
+    "exit": 0,
+    "wall_s": 1880.3,
+    "stop_reason": null,
+    "out": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14",
+    "out_basename": "1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14",
+    "drv": "/nix/store/4wma2186y8iigv06dwscv0a2xld4587n-ghc-jvm-native-oracle-9.14.drv",
+    "drv_basename": "4wma2186y8iigv06dwscv0a2xld4587n-ghc-jvm-native-oracle-9.14.drv",
+    "nix_output_hash": "sha256:1ppavbj533acx7bawvfyk6nsxqa5jxxxmgi3f60a65prxpdzhz5k",
+    "binary_sha256_ghc": "d48ea7725e436d3e66f6854d10206024fc43154f0c406e8cb9bfef31fa2c8a7f",
+    "rev41_cc_rsp_falsifier": "met",
+    "hsc2hs_binary_present": true,
+    "compile_smoke_ok": true
+  },
+  "supervision": {
+    "launch_verification_ok": true,
+    "done_exit_0": true,
+    "post_completion_ok_false_reason": "supervisor_not_alive",
+    "post_completion_invalidates_launch": false
+  },
+  "next_reproducibility_criterion": "Second supervised offline realization of the same drv/output identity must match nix_output_hash and/or binary_sha256 before AC6 / Goal 0020 completion. Do not start wire 19 until this success record is committed.",
+  "documents": [
+    "README.md",
+    "ARTIFACT-CHECKS.md",
+    "measurements.json",
+    "launch-verification.json",
+    "launch-verification-complete.json"
+  ]
+}

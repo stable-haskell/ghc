@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 32564,
-      "sha256": "927d8c2711a33f7a7bf6830be1981303a9ef4e3c7cb1b003dbcde4f15af72030"
+      "bytes": 33458,
+      "sha256": "6d656ec965e9301a032f505c75bac04ab748ab89fe64f90ef96f1e61009c3900"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 13403,
-      "sha256": "b499dad8a414117516727de1e951b19448bce80b9e23479f4fc1a5045ae64a58"
+      "bytes": 13802,
+      "sha256": "33f640623101f3042dd59d6a1bbd20f679fc216b219055f180f4fff7072089d0"
     },
     {
       "path": "goals/INDEX.md",
@@ -12101,8 +12101,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 5519,
-      "sha256": "8167a72ad0e8c1653bc99fe2ca12b0a603f5a6701be46eadae2d52f60bc2a165"
+      "bytes": 5829,
+      "sha256": "c95f85d08f985e9acac9791248adf0eeccf02d490a655b52a5ff37ccb420a3a9"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
