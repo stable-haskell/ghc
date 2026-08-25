@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "parent_commit": "ee91e9f934d7c406a72997ad07774cb3160339b9",
+  "wire_class": "valid_supervised_failure",
+  "semantically_valid_supervision": true,
+  "wire_exit": 1,
+  "wall_seconds": 1568.5,
+  "helper_sha256": "14c75b4dd5728b39e12302f281f938ec673565301adf08d6c001395485723b8b",
+  "drv": "8vpbr9daryzz29icjiifgf1ysddi6q63-ghc-jvm-native-oracle-9.14.drv",
+  "incomplete_out": "w1z4x3mwmdygqn28qxfgwyyj1rxby0sd-ghc-jvm-native-oracle-9.14",
+  "libffi_clib_completed": true,
+  "prep_cif_o_under_build_src": true,
+  "123900Z_production_evaluated": true,
+  "hpc_bin_completed": true,
+  "103500Z_production_evaluated": true,
+  "hsc2hs_failed": true,
+  "hsc2hs_error": "GHC-82272 module cannot be found locally",
+  "recorded_at": "2026-08-25T04:14:06Z"
+}

@@ -317,8 +317,8 @@
       <li class="active">Status · active</li>
       <li>Branch · master</li>
       <li>Profile · stable-ghc-9.14</li>
-      <li>Updated · 2026-08-25 12:45 KST</li>
-      <li>Technical HEAD · pending 123900Z</li>
+      <li>Updated · 2026-08-25 13:15 KST</li>
+      <li>Technical HEAD · ee91e9f</li>
     </ul>
   </header>
 
@@ -344,13 +344,13 @@
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: libffi C keep-relative (123900Z) — wire 13 queued</h3>
-          <p>120500Z wire 12: valid supervision; <code>ar</code> missed <code>build/src/prep_cif.o</code> because objects landed under source <code>src/*.o</code>. Deprecated <code>ffi_java_*</code> warnings incidental. 123900Z: keep relative <code>.c</code> on <code>no_out_optp</code> (helper <code>14c75b4d…</code>); hpc-bin <code>app/Main.hs</code> abs retained.</p>
+          <h3>Current gate: host:hsc2hs module not found (wire 13)</h3>
+          <p>124800Z wire 13: valid supervision. <strong>libffi-clib completed</strong> (123900Z validated). <strong>hpc-bin completed</strong> (103500Z validated). Failed at <code>host:hsc2hs</code> — GHC-82272 modules not found locally.</p>
         </div>
-        <span class="badge">LIBFFI C · WIRE 13</span>
+        <span class="badge">HSC2HS · BLOCKING</span>
       </div>
       <p class="muted" style="margin-top:1rem">
-        063400Z rts race (base <code>2c780da1…</code>, fix <code>e7282a3d…</code>); 073400Z package-env fixed in 081200Z (<code>b8c58f6f…</code>); 082400Z dash-relative <code>-isrc</code>; 092800Z offline fix in <code>11071dc8…</code>; 094800Z in <code>77d5aae8…</code>; 095500Z infrastructure-invalid; 100800Z valid supervised wire; 101500Z in <code>2ac2acc0…</code>; 102900Z wire 6; 103000Z separate split falsified on wire 7 (<code>2208328d…</code>); 113200Z wire 7; 120900Z attached <code>-i&#123;abs&#125;</code> in <code>8e49b028…</code>; 122900Z wire 8 H2010 ord=1 <code>dest_root_not_writable</code>; 085500Z <code>h2010_abi_hash_install</code> in <code>ef2a80fb…</code>; 090600Z wire 9 Cabal-syntax held, hpc-bin <code>app/Main.hs</code>; 101800Z wire 10 falsified 101500Z; 103500Z relative main-is abs in <code>a8dcd96f…</code>; 111800Z wire 11 infrastructure-invalid; 114700Z review-246 reassessment (51 commits, freeze); <code>review-296</code> on <code>50be060</code> lifts freeze; 120500Z wire 12 valid supervision, libffi-clib fail, 103500Z unevaluated; 123900Z C keep-relative <code>14c75b4d…</code>.
+        063400Z rts race (base <code>2c780da1…</code>, fix <code>e7282a3d…</code>); 073400Z package-env fixed in 081200Z (<code>b8c58f6f…</code>); 082400Z dash-relative <code>-isrc</code>; 092800Z offline fix in <code>11071dc8…</code>; 094800Z in <code>77d5aae8…</code>; 095500Z infrastructure-invalid; 100800Z valid supervised wire; 101500Z in <code>2ac2acc0…</code>; 102900Z wire 6; 103000Z separate split falsified on wire 7 (<code>2208328d…</code>); 113200Z wire 7; 120900Z attached <code>-i&#123;abs&#125;</code> in <code>8e49b028…</code>; 122900Z wire 8 H2010 ord=1 <code>dest_root_not_writable</code>; 085500Z <code>h2010_abi_hash_install</code> in <code>ef2a80fb…</code>; 090600Z wire 9 Cabal-syntax held, hpc-bin <code>app/Main.hs</code>; 101800Z wire 10 falsified 101500Z; 103500Z relative main-is abs in <code>a8dcd96f…</code>; 111800Z wire 11 infrastructure-invalid; 114700Z review-246 reassessment (51 commits, freeze); <code>review-296</code> on <code>50be060</code> lifts freeze; 120500Z wire 12 valid supervision, libffi-clib fail, 103500Z unevaluated; 123900Z C keep-relative <code>14c75b4d…</code>; 124800Z wire 13 libffi+hpc-bin held, hsc2hs fail.
       </p>
     </section>
 
@@ -362,7 +362,7 @@
         <li class="done"><span class="state">done</span><h3>Find nondeterminism</h3><p>Diff interface files and prove that absolute <code>-optP</code> paths changed GHC interface fingerprints.</p></li>
         <li class="done"><span class="state">done</span><h3>Stabilize early stages</h3><p>Fix configure queries and the base install <code>--abi-hash</code> path without broadening wrapper behavior.</p></li>
         <li class="done"><span class="state">done</span><h3>Cross stage2 host libffi</h3><p>104000Z wire: stage2-host <code>libffi-clib</code> rsp gate passed under <code>594d9b63…</code> (no <code>OptPOutStableError</code>).</p></li>
-        <li class="current"><span class="state">current</span><h3>Resolve stage2 host Cabal-syntax H2010</h3><p>Wire 12 valid-supervised libffi miss; 123900Z keeps relative C sources (<code>14c75b4d…</code>). Wire 13 evaluates libffi then hpc-bin.</p></li>
+        <li class="current"><span class="state">current</span><h3>Resolve stage2 host Cabal-syntax H2010</h3><p>Wire 13 cleared libffi + hpc-bin; new gate <code>host:hsc2hs</code> GHC-82272. Incomplete out <code>w1z4x3mw…</code>.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Finish native GHC</h3><p>Complete one supervised offline build from the pinned source and record all resource evidence.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Prove reproducibility</h3><p>Repeat or substitute the same derivation and match the output or binary hash.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Bind and review</h3><p>Commit the manifest, verify the binary bytes, pass provenance gates, and complete a fresh final review.</p></li>
@@ -466,8 +466,8 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next hypothesis</span>
-        <p class="step">Under AGENTS.md item 14: one foreground-supervised semantic wire 13 of <code>.#native-ghc</code> with helper <code>14c75b4d…</code>. Require ≥60s heartbeat and script-written launch verification. No <code>--rebuild</code> erase of <code>3zm5xh74…</code>.</p>
-        <p>Preserve wire 12 evidence. 103500Z hpc-bin abs still pending production evaluation after libffi.</p>
+        <p class="step">Diagnose wire 13 <code>host:hsc2hs</code> GHC-82272 (modules not found locally). Preserve incomplete out <code>w1z4x3mw…</code>. Do not claim wire 13 semantically complete.</p>
+        <p>123900Z libffi and 103500Z hpc-bin are production-validated on wire 13.</p>
         <div class="guardrails" aria-label="Next-step guardrails">
           <span class="badge">standing auth (AGENTS-14)</span><span class="badge">offline</span><span class="badge">no capture on semantic path</span><span class="badge">no --rebuild</span><span class="badge">no E6/E7</span><span class="badge">no push</span>
         </div>
