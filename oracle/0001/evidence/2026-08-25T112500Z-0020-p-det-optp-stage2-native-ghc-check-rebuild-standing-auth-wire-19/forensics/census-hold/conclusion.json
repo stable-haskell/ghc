@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "wire": 19,
+  "hold_parent_review": "2026-08-25T220000Z-0020-wire19-check-rebuild-adversarial-review",
+  "ac6": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "w19_adv_p0_01_corrected": true,
+  "hi_census": {
+    "n": 11367,
+    "parse_ok": 11367,
+    "parse_failed": 0,
+    "primary": {
+      "flags_fingerprint_class": 7790,
+      "abi_or_src_changed": 3577,
+      "interface_hash_only": 0,
+      "raw_only_layout": 0
+    },
+    "offset13_rate": 0.4766429136975455,
+    "paths_star_abi_or_src_when_parsed": true
+  },
+  "causal_isolation": {
+    "status": "unknown",
+    "sandbox_nonce_optp_present": false,
+    "lib_settings_identical": true
+  },
+  "macho_exec": {
+    "uuid_and_or_codesig_only": 17,
+    "size_differs": 14,
+    "payload_or_codegen": 4,
+    "bin_ghc_uuid_codesig_only": true
+  },
+  "objects": {
+    "changed_o": 1665,
+    "payload_or_codegen": 1631,
+    "size_differs": 34,
+    "uuid_and_or_codesig_only": 0
+  },
+  "ac6_rejections": {
+    "lc_uuid_codesig_only_sufficient": false,
+    "sandbox_nonce_optp_sufficient": false
+  },
+  "label_reconcile": "label-reconcile.json",
+  "next": "fresh_cleared_context_review_of_census_sufficiency_for_fix",
+  "population_record": "hi-census.ndjson.gz",
+  "rates": "hi-census-rates.md"
+}

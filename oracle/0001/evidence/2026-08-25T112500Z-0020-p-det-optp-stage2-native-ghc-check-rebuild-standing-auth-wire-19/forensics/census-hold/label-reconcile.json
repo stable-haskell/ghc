@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "wire": 19,
+  "drv": "/nix/store/4wma2186y8iigv06dwscv0a2xld4587n-ghc-jvm-native-oracle-9.14.drv",
+  "binding_identity": "drv_4wma2186",
+  "reconcile": {
+    "launch_commit": {
+      "sha": "901ae02608473e03cc4107a7cd6ac925e65fe636",
+      "role": "wire-19 launch commit on master"
+    },
+    "evidence_parent_commit_bedccea": {
+      "sha": "bedccea01bddfea601e5c35c28101835618177b6",
+      "role": "decision.json / launch-verification.json / baseline.json parent_commit",
+      "note": "wire-18 success hash-update tip before launch commit 901ae02"
+    },
+    "supervise_parent_commit_baaf0ba": {
+      "sha": "baaf0bae4400db472fcc6161e1f3d91de535ed61",
+      "role": "supervise.stdout parent_commit field",
+      "note": "Rev41 helper tip recorded by supervisor argv banner; ancestor of 901ae02"
+    },
+    "helper_84af39af": {
+      "sha_prefix": "84af39af",
+      "role": "Rev41 optp helper hash (launch-verification helper_hash / supervise banner)"
+    },
+    "ancestry_facts": {
+      "baaf0ba_is_ancestor_of_901ae02": true,
+      "bedccea_is_ancestor_of_901ae02": true,
+      "raw_logs_not_rewritten": true
+    }
+  },
+  "narrative_rule": "Prefer drv 4wma2186 + launch_commit 901ae02 + helper 84af39af as the binding identities. Treat baaf0ba vs bedccea as label hygiene (both ancestors), not as evidence of store reuse or wrong drv."
+}

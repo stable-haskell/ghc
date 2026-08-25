@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "wire": 19,
+  "hold": "220000Z-adversarial-review",
+  "w19_adv_p0_01_correction": "Version-mismatch or parse-failure show-iface text is never treated as parsed semantic equality. Only parse_ok pairs enter semantic class rates.",
+  "compilers": {
+    "ghc_9_14": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "ghc_9_8_4": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc",
+    "selection": "heuristic then alternate-compiler retry on failure",
+    "retry_recovered": 1256
+  },
+  "population": {
+    "changed_hi_dyn_hi": 11367,
+    "dyn_hi": 0,
+    "parse_ok": 11367,
+    "parse_failed_excluded": 0,
+    "parse_ok_rate": 1.0,
+    "first_diff_offset_13": 5418,
+    "first_diff_offset_13_rate_of_all": 0.4766429136975455,
+    "size_differ": 8989
+  },
+  "primary_class_counts": {
+    "flags_fingerprint_class": 7790,
+    "abi_or_src_changed": 3577
+  },
+  "primary_class_rates_of_all": {
+    "flags_fingerprint_class": 0.685317146124747,
+    "abi_or_src_changed": 0.3146828538752529
+  },
+  "primary_class_rates_of_parse_ok": {
+    "abi_or_src_changed": 0.3146828538752529,
+    "flags_fingerprint_class": 0.685317146124747
+  },
+  "label_counts": {
+    "flags_fingerprint_class": 7790,
+    "flags_fingerprint_only_iface_stable": 3742,
+    "flags_fingerprint_and_iface_hash": 4048,
+    "abi_or_src_changed": 3577,
+    "other_fields_also": 3530
+  },
+  "label_rates_of_parse_ok": {
+    "flags_fingerprint_class": 0.685317146124747,
+    "flags_fingerprint_only_iface_stable": 0.3291985572270608,
+    "flags_fingerprint_and_iface_hash": 0.3561185888976863,
+    "abi_or_src_changed": 0.3146828538752529,
+    "other_fields_also": 0.31054807776898036
+  },
+  "by_location": {
+    "cabal-store/stage1": 1683,
+    "cabal-store/stage2": 2828,
+    "lib": 2215,
+    "stage1": 1738,
+    "stage2": 2903
+  },
+  "primary_by_location": {
+    "cabal-store/stage1": {
+      "flags_fingerprint_class": 1678,
+      "abi_or_src_changed": 5
+    },
+    "cabal-store/stage2": {
+      "flags_fingerprint_class": 1651,
+      "abi_or_src_changed": 1177
+    },
+    "lib": {
+      "abi_or_src_changed": 1173,
+      "flags_fingerprint_class": 1042
+    },
+    "stage1": {
+      "flags_fingerprint_class": 1730,
+      "abi_or_src_changed": 8
+    },
+    "stage2": {
+      "flags_fingerprint_class": 1689,
+      "abi_or_src_changed": 1214
+    }
+  },
+  "paths_star": {
+    "count": 23,
+    "primary_counts": {
+      "abi_or_src_changed": 23
+    },
+    "paths": [
+      "cabal-store/stage1/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "cabal-store/stage1/build/aarch64-apple-darwin/lib/happy-lib-2.1.7-l-tabular-f6c6d9a86b8355bdf59d404cbe4d5e009aa6276ebc2be4bb59fce274c0e56478/Paths_happy_lib.hi",
+      "cabal-store/stage1/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "cabal-store/stage2/build/aarch64-apple-darwin/lib/happy-lib-2.1.5-l-tabular-36d62379aac9a71120ab39f08ec8543f5dd085242be5ef7006298d034dac050a/Paths_happy_lib.hi",
+      "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "cabal-store/stage2/host/aarch64-apple-darwin/lib/haddock-api-2.33.0/Paths_haddock_api.hi",
+      "lib/aarch64-apple-darwin/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "lib/aarch64-apple-darwin/haddock-api-2.33.0/Paths_haddock_api.hi",
+      "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "stage1/build/build/aarch64-apple-darwin/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/build/alex/alex-tmp/Paths_alex.hi",
+      "stage1/build/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/build/happy/happy-tmp/Paths_happy.hi",
+      "stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-tabular-f6c6d9a86b8355bdf59d404cbe4d5e009aa6276ebc2be4bb59fce274c0e56478/build/tabular/Paths_happy_lib.hi",
+      "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "stage1/build/host/aarch64-apple-darwin/hsc2hs-0.68.10-hsc2hs/build/hsc2hs/hsc2hs-tmp/Paths_hsc2hs.hi",
+      "stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "stage2/build/build/aarch64-apple-darwin/alex-3.5.2.0-e-alex-0d88d94aaf180449b565d90292d37f0219cddf7355f0fab304a2bcb4fe8c064d/build/alex/alex-tmp/Paths_alex.hi",
+      "stage2/build/build/aarch64-apple-darwin/happy-2.1.5-e-happy-a6a6531a52394130cce831c5a7bb99d6af63602f7207b8ca3931114f5166a716/build/happy/happy-tmp/Paths_happy.hi",
+      "stage2/build/build/aarch64-apple-darwin/happy-lib-2.1.5-l-tabular-36d62379aac9a71120ab39f08ec8543f5dd085242be5ef7006298d034dac050a/build/tabular/Paths_happy_lib.hi",
+      "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/Paths_haddock_api.hi",
+      "stage2/build/host/aarch64-apple-darwin/hpc-bin-0.69-hpc/build/hpc/hpc-tmp/Paths_hpc_bin.hi",
+      "stage2/build/host/aarch64-apple-darwin/hsc2hs-0.68.10-hsc2hs/build/hsc2hs/hsc2hs-tmp/Paths_hsc2hs.hi"
+    ]
+  },
+  "interface_hash_only_count": 0,
+  "raw_only_layout_count": 0,
+  "ac6": false,
+  "fix_permitted": false
+}

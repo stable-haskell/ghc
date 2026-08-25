@@ -42,10 +42,26 @@
     "binary_sha256_ghc": "d48ea7725e436d3e66f6854d10206024fc43154f0c406e8cb9bfef31fa2c8a7f",
     "out": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14"
   },
+  "hold_census": {
+    "dir": "forensics/census-hold",
+    "w19_adv_p0_01_corrected": true,
+    "parse_ok": 11367,
+    "primary": {
+      "flags_fingerprint_class": 7790,
+      "abi_or_src_changed": 3577,
+      "interface_hash_only": 0,
+      "raw_only_layout": 0
+    },
+    "causal_isolation": "unknown",
+    "ac6_rejections": {
+      "lc_uuid_codesig_only_sufficient": false,
+      "sandbox_nonce_optp_sufficient": false
+    }
+  },
   "next": {
     "wire_20_permitted": false,
     "retry_permitted": false,
     "fix_decision_permitted": false,
-    "required": "fresh_cleared_context_read_only_adversarial_review"
+    "required": "fresh_cleared_context_review_of_census_sufficiency_for_fix"
   }
 }

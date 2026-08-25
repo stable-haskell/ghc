@@ -40,7 +40,21 @@ See `comparison.json`, `forensics/`, `IDENTITIES.txt`, `root-cause.md`.
 - Sample `Dummy.hi` / `Prelude.hi`: ABI equal; **flags fingerprint** and **interface hash** differ; first binary diff often at offset **13**.
 - `lib/settings` identical; mtimes/modes match; check `bin/ghc` was **not** executed.
 
+## Hold census (230000Z characterization under 220000Z hold)
+
+See `forensics/census-hold/`. Read-only; no recipe edit; no wire 20; no retry.
+
+- **P0-01 corrected:** matching-compiler parse only; version-error text never
+  counted as semantic equality. **11367/11367 parse_ok**.
+- Primary rates: flags-fingerprint class **7790 (68.53%)**; ABI/src **3577
+  (31.47%)**; interface-hash-only **0**; raw-only **0**. Paths_* **23/23**
+  ABI/src. Causal flags-fp input: **UNKNOWN**.
+- Mach-O execs (35): 17 uuid/codesig-only; 14 size; 4 payload. `.o` (1665):
+  1631 payload; 34 size; 0 uuid-only.
+- Explicit AC6 rejections: UUID/codesig-only and sandbox-nonce OptP are **not**
+  sufficient. `fix_permitted` remains **false**.
+
 ## Next
 
-Fresh cleared-context read-only adversarial review **before** any fix decision.
-Standing-auth retries exist but **no retry is permitted yet**.
+Fresh cleared-context read-only review of whether census + causal-UNKNOWN
+suffice to permit a fix proposal. **No wire 20 / no standing-auth retry.**

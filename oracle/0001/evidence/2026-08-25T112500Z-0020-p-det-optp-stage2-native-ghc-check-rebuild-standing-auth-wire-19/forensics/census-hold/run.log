@@ -1,0 +1,48 @@
+hi_count=11367 workers=8
+hi_progress 500/11367
+hi_progress 1000/11367
+hi_progress 1500/11367
+hi_progress 2000/11367
+hi_progress 2500/11367
+hi_progress 3000/11367
+hi_progress 3500/11367
+hi_progress 4000/11367
+hi_progress 4500/11367
+hi_progress 5000/11367
+hi_progress 5500/11367
+hi_progress 6000/11367
+hi_progress 6500/11367
+hi_progress 7000/11367
+hi_progress 7500/11367
+hi_progress 8000/11367
+hi_progress 8500/11367
+hi_progress 9000/11367
+hi_progress 9500/11367
+hi_progress 10000/11367
+hi_progress 10500/11367
+hi_progress 11000/11367
+object_count=1665
+o_progress 200/1665
+o_progress 400/1665
+o_progress 600/1665
+o_progress 800/1665
+o_progress 1000/1665
+o_progress 1200/1665
+o_progress 1400/1665
+o_progress 1600/1665
+{
+  "hi": {
+    "flags_fingerprint_class": 6544,
+    "abi_or_src_changed": 3567,
+    "parse_failed_excluded": 1256
+  },
+  "macho": {
+    "uuid_and_or_codesig_only": 17,
+    "size_differs": 14,
+    "payload_or_codegen": 4
+  },
+  "o": {
+    "payload_or_codegen": 1631,
+    "size_differs": 34
+  }
+}
