@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T030000Z-0020-rev42-standing-auth-check-rebuild-preflight-hold",
+  "head": "30555978ff3d4cb0fbc68d08748b4817a555ea2f",
+  "helper_sha256": "8bfec1bbdfad7630e993472b25e328809180770e846c480ea179e6f7c3604ba3",
+  "rev42_drv": "/nix/store/jcw89klg9mpvn1zmaip55ln5kb2x6850-ghc-jvm-native-oracle-9.14.drv",
+  "rev42_out": "/nix/store/qr3aa9a41iaycbj4ggrjfsmjy00n1mad-ghc-jvm-native-oracle-9.14",
+  "rev42_out_valid": false,
+  "launch_decision": "HOLD_NO_LAUNCH",
+  "build_launched": false,
+  "wire20_permitted": false,
+  "wire20_started": false,
+  "retry_permitted_consumed": false,
+  "fresh_review_requested": true,
+  "reason": "Rev42 derivation produces out that is not valid and does not exist. nix-build DRV --check requires already-valid outputs to perform a comparison rebuild (CHECK-SEMANTICS.md). A first realization is a separate supervised attempt not covered by the 021500Z exact one check-rebuild permission. Do not broaden scope."
+}
