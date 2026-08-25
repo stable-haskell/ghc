@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T154500Z-0020-rev47-package-dist-build-hs-incl-adversarial-review",
+  "fix_accepted": true,
+  "first_realization_permitted": false,
+  "first_realization_eligible_for_operator_auth": true,
+  "next_permitted_action": "operator_authorized_supervised_first_realization_only",
+  "helper_sha256": "799e680d719969ffcfbc979e075cfb0ffe11d5a5e554bc4e8237b2cf209d97d6",
+  "recorded_at_utc": "2026-08-25T224500Z"
+}

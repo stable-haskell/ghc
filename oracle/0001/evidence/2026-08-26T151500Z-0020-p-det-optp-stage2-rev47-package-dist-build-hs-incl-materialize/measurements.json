@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T151500Z-0020-p-det-optp-stage2-rev47-package-dist-build-hs-incl-materialize",
+  "prior_evidence": "2026-08-26T141500Z-0020-rev47-primop-hs-incl-build-root-causal-characterization",
+  "authorizing_review": "2026-08-26T143500Z-0020-rev46-first-realization-failure-adversarial-review",
+  "helper_sha256": "799e680d719969ffcfbc979e075cfb0ffe11d5a5e554bc4e8237b2cf209d97d6",
+  "prior_helper_sha256": "645e0eefe03a22df75d8ef6583b1a8ef55dd98fefcae49edb7ff1daff15d2da1",
+  "topology_predicate": "unchanged_rev46_six_part_package_dist_build",
+  "materializer_filter": "top_level_regular_dot_h_or_dot_hs_incl",
+  "named_only_three_rejected": true,
+  "top_level_hs_incl_count_forensics": 20,
+  "production_build_launched": false,
+  "recorded_at_utc": "2026-08-25T221500Z"
+}
