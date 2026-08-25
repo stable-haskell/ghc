@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2941,
+  "file_count": 2948,
   "files": [
     {
       "path": ".envrc",
@@ -13625,6 +13625,31 @@
       "sha256": "67633df0d649ad1544a0c5aa241f257828e25098005e302287f5db7929d8f6d6"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-26T131500Z-0020-p-det-optp-stage2-rev46-package-dist-build-configure-header-materialize/README.md",
+      "bytes": 1660,
+      "sha256": "164c7d19795b93b0f130fe260f1186c074c232b390b27a9928fff5bbc2f12d55"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T131500Z-0020-p-det-optp-stage2-rev46-package-dist-build-configure-header-materialize/measurements.json",
+      "bytes": 1305,
+      "sha256": "4a96ea8f32a4a561118222b7fe5bdbb73c716a970cf3bd41c05287e75104b4df"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T134500Z-0020-rev46-package-dist-build-configure-header-adversarial-review/README.md",
+      "bytes": 1717,
+      "sha256": "5b72eed23be69438712c41bec687ce1a76d705edc45aa4f7281585f463926917"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T134500Z-0020-rev46-package-dist-build-configure-header-adversarial-review/conclusion.json",
+      "bytes": 533,
+      "sha256": "0e78e6ce86858d842af3d6b6355d0d85d5e3bf25dbc4870131da1e241bd525c9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T134500Z-0020-rev46-package-dist-build-configure-header-adversarial-review/findings.json",
+      "bytes": 788,
+      "sha256": "10d26d03b700e97363f89e23f58561ff14e8a89d2802947c7ca5057ec33e490d"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -14603,6 +14628,16 @@
       "path": "tests/provenance/test_optp_stage2_rev46_build_root_configure_header_characterization_120000Z.py",
       "bytes": 6347,
       "sha256": "d3e15a14c86e5a8dc22f1059184c7855e4ee4a8def98d640d85d8d280d962e94"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_rev46_package_dist_build_configure_header_adversarial_review_134500Z.py",
+      "bytes": 1441,
+      "sha256": "cbbab988ce6ef87f9a6031e6521f441910956b0246197161d76e1db91eea5c76"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_rev46_package_dist_build_configure_header_materialize_131500Z.py",
+      "bytes": 27538,
+      "sha256": "4cff36df83f25dae2a44b2fb584ce31142ec7fede4586fb1146918dfd2a2b108"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rts_unique_rsp_shadow_mkdir_race_070800Z.py",
