@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 13155,
-      "sha256": "f03e2859bfae4fe8c3cb1b948570b90e2303f071526d99a78ed771d104b2a594"
+      "bytes": 13179,
+      "sha256": "01b7f19871c48d21488c270c4e54d028a998a84875c5007733791dc7d48d8e9b"
     },
     {
       "path": "goals/INDEX.md",
