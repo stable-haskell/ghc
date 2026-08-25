@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2751,
+  "file_count": 2792,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 38957,
-      "sha256": "ace8bd551dd71ee7be7dfb8aa405939cb844507435e07f710bbca1a7556a6e8f"
+      "bytes": 39704,
+      "sha256": "5a2701d409a7e676868839ad7b2eb5d9d47f6eab39369c1ca229a71f0c82df30"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12881,
-      "sha256": "caa35fee1b3411fdabe0ed9e2745c577a2b1c2a6cb67c8bd490613feb7a6a8f4"
+      "bytes": 13350,
+      "sha256": "0b7707b1f1f92b5403bf9157aac3440bbba0e93ff8b673abfe4f3cef23227916"
     },
     {
       "path": "goals/INDEX.md",
@@ -12800,6 +12800,206 @@
       "sha256": "65ccf4770207f72d23b60c46ebe7fdd6212f068a17ea576c0bab687ca96dd7c5"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/README.md",
+      "bytes": 1644,
+      "sha256": "52e7ab60dc392d351762f8b96b79acf766f56763e3f868a7cb0594f206bfa154"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/SHA256SUMS",
+      "bytes": 4056,
+      "sha256": "c138836f5468845f5a9febfb2afa87e518f5cdeb7781a350b8f369e581f7f433"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/captures/baseline.expanded.argv.txt",
+      "bytes": 2088,
+      "sha256": "a84bed1e763e38d15a035525478999cf092cff354232119edf7dbf680a418c66"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/captures/baseline.final.argv.txt",
+      "bytes": 2061,
+      "sha256": "70c4e3d92b897cfb696903d5630a7cb4107114f3258979a2b64b7c2d61365111"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/captures/baseline.meta.json",
+      "bytes": 3473,
+      "sha256": "45a3915a2c07a14b1ec1f294693bbc38fab35a97544dd8fa7ddc8654fac8eab1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/captures/baseline.user.argv.txt",
+      "bytes": 2088,
+      "sha256": "a84bed1e763e38d15a035525478999cf092cff354232119edf7dbf680a418c66"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/captures/check_evidence_faithful.expanded.argv.txt",
+      "bytes": 2088,
+      "sha256": "a84bed1e763e38d15a035525478999cf092cff354232119edf7dbf680a418c66"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/captures/check_evidence_faithful.final.argv.txt",
+      "bytes": 2061,
+      "sha256": "70c4e3d92b897cfb696903d5630a7cb4107114f3258979a2b64b7c2d61365111"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/captures/check_evidence_faithful.meta.json",
+      "bytes": 3533,
+      "sha256": "cfe116d43af5226fa51a79014d5d15ab69451e764f2646d06e7171020cbc3791"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/captures/check_evidence_faithful.user.argv.txt",
+      "bytes": 2088,
+      "sha256": "a84bed1e763e38d15a035525478999cf092cff354232119edf7dbf680a418c66"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/captures/check_synthetic_out_remap.expanded.argv.txt",
+      "bytes": 2256,
+      "sha256": "65617819e5332e1fc54da9a8c17965256ff44a9efd7eac6e9ec0c5e7795d5abf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/captures/check_synthetic_out_remap.final.argv.txt",
+      "bytes": 2215,
+      "sha256": "0e32106633635519d7664702eebc60782a4add3cddbf2d10d4ac2a82a72cc76b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/captures/check_synthetic_out_remap.meta.json",
+      "bytes": 3709,
+      "sha256": "a96e7a2fcc9f89a58ca3eb1919deb15b9cc56e293feb2f90f4236ccff6000735"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/captures/check_synthetic_out_remap.user.argv.txt",
+      "bytes": 2256,
+      "sha256": "65617819e5332e1fc54da9a8c17965256ff44a9efd7eac6e9ec0c5e7795d5abf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/captures/lbi-base.argv.txt",
+      "bytes": 2099,
+      "sha256": "82d3d5ce6e3c24eaf9d1ca628cc3ad9f29cfde2136d06f59b5dc2fa431730e6b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/captures/lbi-ghc-prim.argv.txt",
+      "bytes": 2075,
+      "sha256": "0481c6e9a475d49b1258adc916ae588644c958c479642b106593ad2c3cab3381"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/causal-isolation.md",
+      "bytes": 858,
+      "sha256": "8b9609272683a6e232df0d199fdfbbc806ee997044e988032ffecdd01898379b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/conclusion.json",
+      "bytes": 3448,
+      "sha256": "db906ef7053611de4f0228e05db0c8ac136b5ca6804c7627d8a37ce2a30ed0d4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/controls/one-var.json",
+      "bytes": 1959,
+      "sha256": "96450a3410136fc598bc9c055c25c58c38f14837b9ee401c02d1f3f87cf50319"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/controls/path-subset.json",
+      "bytes": 928,
+      "sha256": "42e52a1af40f0ab131b02a8b26b8e100d41a543ef3cc36e2a8c72bd268c86416"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/controls/prelude-outputdir-one-var.json",
+      "bytes": 264,
+      "sha256": "51dd26205344e24f8a5828e76c6d1c5c83cf3dc4f09e481414e9ece718077162"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/controls/strict-one-var.json",
+      "bytes": 777,
+      "sha256": "4608d1cecb94a477db8edaed2bd109691872ef8d882385d5734ee9eb534f5f0e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/forensics/argv-compare.json",
+      "bytes": 1485,
+      "sha256": "d9cb4bfe5ab8cd1b30670b49233457ad936b97b9b444c3d5158b6a4d88661568"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/forensics/wrapper-chain.json",
+      "bytes": 2956,
+      "sha256": "5d237d169da127a038c2adb7badb114b589de56e64c19ed24da2d43c7e0ae942"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/helper/cabal-e1-storedir-wrapper.py",
+      "bytes": 14852,
+      "sha256": "28800b1e835849bf50017bc0ab7bdd98bb97a0b773e8121c550373d02ec2fe39"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/helper/optp_out_stable.py",
+      "bytes": 136401,
+      "sha256": "84af39af0657d51e4e7986b744e811a91ccda0c1f18e8c97ba30ec276bd05b4c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/micro/ctrl_objdet_off.iface.txt",
+      "bytes": 5024,
+      "sha256": "58ad335a8bffb92af27ed6ab549671b2b113d6fea4e550a2378d590ba68ce281"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/micro/ctrl_objdet_on.iface.txt",
+      "bytes": 5051,
+      "sha256": "508d5d2cc0dd9ec04b91d4c3de4943894757f04ff862186790d3938356cf77f0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/micro/ctrl_odir_string_base.iface.txt",
+      "bytes": 5333,
+      "sha256": "ce580fbb69547d4a746b34b2553f5b2831163736796db9c1a44b13806c7a0a37"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/micro/ctrl_odir_string_check.iface.txt",
+      "bytes": 5333,
+      "sha256": "e55b137c00148b9b4d6b3b02cdc7cc778cc4d9305688d446e485f423686a079f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/micro/ohi_base_lbi_prelude_base.iface.txt",
+      "bytes": 5228,
+      "sha256": "62fae8ff42a23f3a9fbfb71523af64cfbf6bfba6305c7709bb1a795849f85e81"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/micro/ohi_base_lbi_prelude_check.iface.txt",
+      "bytes": 5228,
+      "sha256": "b0ba8f2385b0bb12dd0c6485cb5fc8235d783c10e67f1fdb55f9a5507df938f7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/micro/ohi_keep_outputdir_baseline.iface.txt",
+      "bytes": 5333,
+      "sha256": "ce580fbb69547d4a746b34b2553f5b2831163736796db9c1a44b13806c7a0a37"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/micro/ohi_keep_outputdir_synthetic_check.iface.txt",
+      "bytes": 5543,
+      "sha256": "d3d236ac85212172c88a6842a18e6bd0cc3834db37e418b20c2589ab607eb65d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/micro/repro-results.json",
+      "bytes": 3397,
+      "sha256": "ca93ba3f6455732ce162067c629026333f0b3b4dd10556dc5afd349eeeaf6669"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/micro/shared_odir_baseline.iface.txt",
+      "bytes": 5033,
+      "sha256": "4179a43ae6f4f27d82b9f1a9b47658c2de03ee9ee8c8442eb1b4fc0e2cb4c323"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/micro/shared_odir_check_evidence_faithful.iface.txt",
+      "bytes": 5033,
+      "sha256": "4179a43ae6f4f27d82b9f1a9b47658c2de03ee9ee8c8442eb1b4fc0e2cb4c323"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/micro/writable_odir_baseline.iface.txt",
+      "bytes": 5045,
+      "sha256": "1a0d7965e57c011ba0c6ba3eaa1b63bc89cb86a38305943cdbeacf4666826fb9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/micro/writable_odir_check_evidence_faithful.iface.txt",
+      "bytes": 5135,
+      "sha256": "a8387286553b3642a7fbb55beb68637f44df976b831d6f957eb1d8632e44d099"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/run_wrapper_replay.py",
+      "bytes": 32547,
+      "sha256": "74a938d3a786caf482031e55a0d6be185baaea72b8b23598b2260e1d4c2d1856"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -13713,6 +13913,11 @@
       "path": "tests/provenance/test_optp_stage2_wire19_flags_fp_optp_include_001500Z.py",
       "bytes": 2302,
       "sha256": "93d4340019fc1d5ce6ff2f2a9c00b5b64768241d02ea745a06093595ff137991"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_wire19_flags_fp_wrapper_boundary_014500Z.py",
+      "bytes": 3719,
+      "sha256": "587cc6ca2e7ffa95534f0429bbaef6c701e96881f4d138d67f698b65d4182a1a"
     },
     {
       "path": "tests/provenance/test_optp_stage2_wire19_hold_census_230000Z.py",
