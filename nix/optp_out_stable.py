@@ -198,6 +198,14 @@ whose $out suffix is exactly six parts
 ``materialize_package_dist_build_configure_headers`` (top-level regular ``.h``
 only). Still no arbitrary $out tree copy.
 
+Revision 47 (141500Z semantic): P-DET-OPTP-STAGE2-PACKAGE-DIST-BUILD-HS-INCL.
+140000Z FACT: host:ghc-9.14 HsCpp failed with primop ``*.hs-incl`` not found
+after Rev46 materialized only top-level ``.h`` on the same six-part package dist
+``build/`` topology (20 regular ``*.hs-incl`` at real ``build/`` root). Bounded
+fix: extend ``materialize_package_dist_build_configure_headers`` to also copy
+top-level regular ``*.hs-incl`` (``name.endswith('.hs-incl')``); still no
+``.hs``, bare ``.incl``, objects, nested trees, or arbitrary suffixes.
+
 Revision 44 (080000Z semantic): P-DET-OPTP-BUILD-LIB-INCLUDE-MATERIALIZE.
 070000Z FACT: time-1.15 HsCpp failed with HsTimeConfig.h not found after Rev43
 redirected ``-I$out/.../build/lib/include`` to an empty SHADOW tree (configure-
@@ -3019,6 +3027,13 @@ def materialize_include_tree(
     return hashed_rel(suffix)
 
 
+def _package_dist_build_top_level_materialize_name(name: str) -> bool:
+    """Top-level regular configure ``.h`` or generated ``*.hs-incl`` only."""
+    if name.endswith(".hs-incl"):
+        return True
+    return name.endswith(".h")
+
+
 def materialize_package_dist_build_configure_headers(
     abs_dir: str,
     out: str,
@@ -3026,7 +3041,7 @@ def materialize_package_dist_build_configure_headers(
     roots: list[str],
     created: list[str],
 ) -> str:
-    """Copy top-level regular ``.h`` configure headers from package dist build/."""
+    """Copy top-level regular ``.h`` and ``*.hs-incl`` from package dist build/."""
     suffix = out_relative_suffix(abs_dir, out)
     if suffix is None:
         raise OptPOutStableError("include path escapes $out")
@@ -3040,7 +3055,7 @@ def materialize_package_dist_build_configure_headers(
         for src in sorted(src_root.iterdir()):
             if not src.is_file() or src.is_symlink():
                 continue
-            if src.suffix != ".h":
+            if not _package_dist_build_top_level_materialize_name(src.name):
                 continue
             atomic_copy(src, dest / src.name)
             created.append(str(dest / src.name))
@@ -3107,7 +3122,8 @@ def stabilize_out_rooted_includes_and_outdirs(
     stay unchanged.     Autogen/global-autogen, ``.../build/include``, ``.../build/lib/include``,
     ``stage2/src/<package>/lib/include``, and exact six-part
     ``stage2/build/<role>/<platform>/<package>/build`` include dirs are
-    materialized; other build-tree -I maps onto the shadow outdir without copying
+    materialized (top-level regular ``.h`` and ``*.hs-incl`` on package dist
+    ``build/``); other build-tree -I maps onto the shadow outdir without copying
     store .hi/.o.
     """
     cwd_real = os.path.realpath(cwd)
