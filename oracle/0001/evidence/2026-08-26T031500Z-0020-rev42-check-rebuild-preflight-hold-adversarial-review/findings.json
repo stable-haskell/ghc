@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "b9f7ea437d94d6a7f941af0701395e16251b67f8",
+  "reviewed_preflight_evidence": "oracle/0001/evidence/2026-08-26T030000Z-0020-rev42-standing-auth-check-rebuild-preflight-hold",
+  "prior_retry_review": "oracle/0001/evidence/2026-08-26T021500Z-0020-rev42-out-includes-stable-adversarial-review",
+  "p0_count": 0,
+  "p1_count": 1,
+  "findings": [
+    {
+      "id": "REV42-HOLD-ADV-P1-01",
+      "severity": "P1",
+      "label": "FACT+INFERENCE",
+      "title": "50-commit REVIEW REQUIRED not discharged by this hold-gate review",
+      "detail": "FACT: 030000Z preflight recorded make review-status REVIEW REQUIRED (50 commits since review-296). FACT: AGENTS.md stops feature work at 50 commits pending architecture/correctness/security/resource review. INFERENCE: this cleared-context review authorizes only the bounded Rev42 first-realization operational step (and deferred one-shot check-rebuild after valid out); it does not place or substitute an annotated 50-commit review. Non-blocking for first_realization_permitted under Goal 0020 standing-auth discipline and the goal's stated next permitted action. Blocks treating this package as clearing review-status.",
+      "evidence_refs": [
+        "oracle/0001/evidence/2026-08-26T030000Z-0020-rev42-standing-auth-check-rebuild-preflight-hold/preflight.json",
+        "AGENTS.md (50-commit review gate)",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md remaining uncertainty / next permitted"
+      ],
+      "blocks_hold_acceptance": false,
+      "blocks_first_realization": false,
+      "blocks_check_rebuild_after_first_realization": false,
+      "blocks_wire20": true
+    }
+  ],
+  "confirmations": [
+    {
+      "id": "C-hold-required",
+      "label": "FACT",
+      "title": "HOLD_NO_LAUNCH required: Rev42 out not valid; --check needs valid outs",
+      "detail": "Independent nix path-info --derivation --offline .#native-ghc → jcw89klg…; nix-store -q --outputs → qr3aa9a41…; nix-store --check-validity rc=1 path not valid; path absent on disk. CHECK-SEMANTICS.md: outputs must already exist for classic nix-build DRV --check."
+    },
+    {
+      "id": "C-preflight-facts-match",
+      "label": "FACT",
+      "title": "030000Z preflight drv/out/helper/HEAD facts reconfirm on b9f7ea4",
+      "detail": "Helper SHA-256 8bfec1bb…; HEAD b9f7ea4 is descendant of 3055597 (030000Z record); wire18 out 1jsdhs6s… still valid; no AUTHORIZED; build not launched."
+    },
+    {
+      "id": "C-021500Z-retry-deferred",
+      "label": "FACT",
+      "title": "021500Z one-shot check-rebuild permission unused and not consumed",
+      "detail": "030000Z retry_permitted_consumed=false; HOLD preserved incomplete/empty evidence. retry_permitted remains deferred until a valid-out check-rebuild runs."
+    },
+    {
+      "id": "C-scope-separation",
+      "label": "INFERENCE",
+      "title": "First realization is a distinct supervised attempt from --check",
+      "detail": "021500Z authorized check-rebuild shape only. First realization of jcw89klg…/qr3aa9a41… requires this review's first_realization_permitted gate; must not use --check until out is valid."
+    }
+  ],
+  "verdict_summary": "hold_no_launch_accepted=true; first_realization_permitted=true; check_rebuild_after_first_realization_permitted=true (after successful valid first realization only); retry_permitted=true (deferred); wire20_permitted=false; ac6=false; goal_complete=false; 0 P0 / 1 P1 (non-blocking for first realization)."
+}

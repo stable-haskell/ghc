@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T031500Z-0020-rev42-check-rebuild-preflight-hold-adversarial-review",
+  "review_question": "Given 021500Z permitted one supervised check-rebuild and 030000Z recorded HOLD_NO_LAUNCH because Rev42 out is not valid: is HOLD correct; may first_realization_permitted become true; may check-rebuild follow without another review; must wire20 stay false; any P0/P1 on the preflight evidence?",
+  "base_commit": "b9f7ea437d94d6a7f941af0701395e16251b67f8",
+  "fix_commit": "4fffd3559a6860671ad70f696ea1d7bdfaf1eb8d",
+  "preflight_evidence": "oracle/0001/evidence/2026-08-26T030000Z-0020-rev42-standing-auth-check-rebuild-preflight-hold",
+  "prior_retry_review": "oracle/0001/evidence/2026-08-26T021500Z-0020-rev42-out-includes-stable-adversarial-review",
+  "fix_evidence": "oracle/0001/evidence/2026-08-26T020000Z-0020-p-det-optp-out-includes-stable",
+  "check_semantics_authority": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/CHECK-SEMANTICS.md",
+  "helper_path": "nix/optp_out_stable.py",
+  "helper_revision": 42,
+  "helper_sha256": "8bfec1bbdfad7630e993472b25e328809180770e846c480ea179e6f7c3604ba3",
+  "rev42_drv": "/nix/store/jcw89klg9mpvn1zmaip55ln5kb2x6850-ghc-jvm-native-oracle-9.14.drv",
+  "rev42_out": "/nix/store/qr3aa9a41iaycbj4ggrjfsmjy00n1mad-ghc-jvm-native-oracle-9.14",
+  "required_reading_completed": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "oracle/0001/evidence/2026-08-26T021500Z-0020-rev42-out-includes-stable-adversarial-review/review.json",
+    "oracle/0001/evidence/2026-08-26T020000Z-0020-p-det-optp-out-includes-stable/conclusion.json",
+    "oracle/0001/evidence/2026-08-26T030000Z-0020-rev42-standing-auth-check-rebuild-preflight-hold/{README.md,preflight.json,conclusion.json}",
+    "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/CHECK-SEMANTICS.md"
+  ],
+  "independent_checks_this_review": {
+    "head": "b9f7ea437d94d6a7f941af0701395e16251b67f8",
+    "head_is_b9f7ea4_or_descendant_with_030000Z": true,
+    "030000Z_commit_is_ancestor": true,
+    "030000Z_commit": "b9f7ea437d94d6a7f941af0701395e16251b67f8",
+    "helper_sha256": "8bfec1bbdfad7630e993472b25e328809180770e846c480ea179e6f7c3604ba3",
+    "helper_sha_matches_020000Z_and_030000Z": true,
+    "nix_path_info_derivation_offline": "/nix/store/jcw89klg9mpvn1zmaip55ln5kb2x6850-ghc-jvm-native-oracle-9.14.drv",
+    "nix_store_q_outputs": "/nix/store/qr3aa9a41iaycbj4ggrjfsmjy00n1mad-ghc-jvm-native-oracle-9.14",
+    "rev42_drv_exists_on_disk": true,
+    "rev42_out_exists_on_disk": false,
+    "rev42_out_check_validity_rc": 1,
+    "rev42_out_check_validity_stderr": "error: path '/nix/store/qr3aa9a41iaycbj4ggrjfsmjy00n1mad-ghc-jvm-native-oracle-9.14' is not valid",
+    "rev42_out_valid": false,
+    "wire18_out": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14",
+    "wire18_out_valid": true,
+    "preflight_drv_out_match_live_flake": true,
+    "full_native_ghc_build_run": false,
+    "standing_auth_attempt_run": false,
+    "authorized_created": false,
+    "wire20_started": false,
+    "nix_build_launched": false,
+    "parent_of_030000Z": "30555978ff3d4cb0fbc68d08748b4817a555ea2f",
+    "coordinator_factual_correction": "independent_checks.030000Z_commit was wrongly set to parent 3055597; corrected to b9f7ea4 before integration"
+  },
+  "adversarial_answers": [
+    {
+      "q": 1,
+      "question": "Is HOLD_NO_LAUNCH correct and required?",
+      "label": "FACT+INFERENCE",
+      "answer": "Yes. FACT: CHECK-SEMANTICS.md requires already-valid outputs for classic nix-build DRV --check. FACT (independent re-check): Rev42 out qr3aa9a41\u2026 is absent and not valid (check-validity rc=1); drv jcw89klg\u2026 exists and is the live .#native-ghc derivation. INFERENCE: launching the 021500Z-permitted check-rebuild argv without a valid out would perform a first realization, outside the exact one-attempt check-rebuild permission. HOLD_NO_LAUNCH is therefore correct and required."
+    },
+    {
+      "q": 2,
+      "question": "May first_realization_permitted become true for one supervised first realization of Rev42 drv jcw89klg\u2026 / out qr3aa9a41\u2026 under existing caps?",
+      "label": "DECISION",
+      "answer": "Yes. first_realization_permitted=true for exactly one supervised Goal 0020 standing-auth first realization of drv /nix/store/jcw89klg9mpvn1zmaip55ln5kb2x6850-ghc-jvm-native-oracle-9.14.drv aiming at out /nix/store/qr3aa9a41iaycbj4ggrjfsmjy00n1mad-ghc-jvm-native-oracle-9.14 under existing caps (offline/substitute false, --max-jobs 1, --cores 4, wall 14400s, no-output 3600s, no --rebuild, process-group cleanup, preserve incomplete outputs/evidence). Do not use --check for this attempt. Do not create AUTHORIZED for a check-rebuild until the out is valid. This does not consume the deferred 021500Z check-rebuild permission."
+    },
+    {
+      "q": 3,
+      "question": "After first realization, may a subsequent check-rebuild be considered without another review?",
+      "label": "DECISION",
+      "answer": "Yes, conditionally. check_rebuild_after_first_realization_permitted=true only if the first realization succeeds with rev42_out_valid=true for qr3aa9a41\u2026 (same drv). That subsequent attempt is the unused 021500Z one-shot supervised check-rebuild (retry_permitted deferred, not yet consumed) under the same caps and CHECK-SEMANTICS shape. If first realization fails, diverges, or leaves the out invalid: do not auto-launch --check; diagnose and obtain a fresh review. A second check-rebuild after that one attempt still requires another review."
+    },
+    {
+      "q": 4,
+      "question": "Must wire20_permitted remain false?",
+      "label": "DECISION",
+      "answer": "Yes. wire20_permitted=false. No production Rev42 realization or check-rebuild triage yet; wire-19 ABI-src residual and AC6 remain open. This review does not start wire 20."
+    },
+    {
+      "q": 5,
+      "question": "Any P0/P1 findings on the preflight evidence itself?",
+      "label": "FACT+INFERENCE",
+      "answer": "No P0. One non-blocking P1: host make review-status was REVIEW REQUIRED (50 commits since review-296) at 030000Z; this review does not discharge that architecture gate. Preflight facts (helper SHA, drv/out identity, invalid out, HOLD rationale, no launch/AUTHORIZED/wire20) independently reconfirm; no factual defect in the hold package."
+    }
+  ],
+  "verdict": {
+    "hold_no_launch_accepted": true,
+    "retry_permitted": true,
+    "retry_permitted_status": "deferred_unused_021500Z_check_rebuild_permission_still_holds",
+    "first_realization_permitted": true,
+    "check_rebuild_after_first_realization_permitted": true,
+    "wire20_permitted": false,
+    "ac6": false,
+    "goal_complete": false,
+    "recipe_edit_authorized_by_this_review": false,
+    "standing_auth_first_realization_executed_by_this_review": false,
+    "standing_auth_check_rebuild_executed_by_this_review": false,
+    "wire20_started_by_this_review": false,
+    "text": "HOLD_NO_LAUNCH accepted. Coordinator may run exactly one supervised first realization of Rev42 drv jcw89klg\u2026 (out qr3aa9a41\u2026) under existing caps without --check. The unused 021500Z check-rebuild permission remains deferred (retry_permitted=true). After a successful valid first realization only, one supervised nix-build DRV --check may follow without another review; failure of first realization requires fresh diagnosis/review before any --check. wire20_permitted stays false. AC6 false. Goal 0020 incomplete. Do not start wire 20. No push."
+  },
+  "hold_no_launch_accepted": true,
+  "retry_permitted": true,
+  "first_realization_permitted": true,
+  "check_rebuild_after_first_realization_permitted": true,
+  "wire20_permitted": false,
+  "ac6": false,
+  "goal_complete": false,
+  "p0_count": 0,
+  "p1_count": 1,
+  "findings": [
+    {
+      "id": "REV42-HOLD-ADV-P1-01",
+      "severity": "P1",
+      "summary": "50-commit REVIEW REQUIRED since review-296 not discharged by this hold-gate review; does not block authorized first realization"
+    }
+  ],
+  "residual_risks": [
+    "Wire-19 ABI-src nondeterminism class (~31%) remains; first realization / check-rebuild may still diverge even if Dummy flags-fp clears.",
+    "021500Z P1 stabilize gated on nonempty $out -optP still applies on production census.",
+    "First realization is a heavy job under resource hard caps; preserve incomplete outputs on failure.",
+    "50-commit architecture/correctness/security/resource review remains owed; this authorization is operational only."
+  ],
+  "wire20_blocked_missing_prerequisite": "Successful Rev42 first realization, completed supervised check-rebuild with adversarial triage, and ABI-src residual addressed or explicitly accepted; AC6 remains false.",
+  "findings_path": "findings.json",
+  "constraints_honored": {
+    "recipe_semantics_read_only": true,
+    "nix_untouched_by_this_review": true,
+    "live_helper_untouched_by_this_review": true,
+    "test_optp_out_stable_untouched": true,
+    "oracle_expected_untouched": true,
+    "accepted_adr_untouched": true,
+    "wrote_only_this_review_dir_and_new_characterization_test": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "no_standing_auth_attempt": true,
+    "no_authorized_file": true,
+    "no_nix_build": true,
+    "no_oracle_or_ac_weakening": true,
+    "no_llm_attribution": true
+  }
+}
