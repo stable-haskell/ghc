@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2704,
+  "file_count": 2709,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 37670,
-      "sha256": "e52d851426d5fbfa79d9ded97cbe46f5f9d11b7dec22351dd2f5d3b689748121"
+      "bytes": 38146,
+      "sha256": "3562460963d954a789bfe4250eeb8e6260d42044e05a489d66b482cd64b0f205"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 13369,
-      "sha256": "27c0c46e1e36bceddf01b273c0d9181108914238a27f5dc4b53af427df1d2839"
+      "bytes": 13126,
+      "sha256": "9959309ee243fa782cb2d247d1a2e05b8445d8118f203c4282e654194da548fd"
     },
     {
       "path": "goals/INDEX.md",
@@ -12580,6 +12580,26 @@
       "sha256": "b221021cc0ead89a0c3e20ec6fc3fe5553edeb79930b9734df8334529d8cf9c1"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-26T002500Z-0020-wire19-flags-fp-001500Z-cause-identification-review/README.md",
+      "bytes": 4680,
+      "sha256": "cc71d90ce3ee5941307e5a53afb3f345ac25a9c5b731f93def387fa11e74a834"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T002500Z-0020-wire19-flags-fp-001500Z-cause-identification-review/SHA256SUMS",
+      "bytes": 234,
+      "sha256": "e2ab340ea3ace13f3bfb988e02d5b8a94594fc020b8ea3a9d67b02563a9b208b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T002500Z-0020-wire19-flags-fp-001500Z-cause-identification-review/findings.json",
+      "bytes": 6660,
+      "sha256": "b509082162492cb77024aca4d3c7a9615f5c0707ea4fe152f8b6066057c5f20d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T002500Z-0020-wire19-flags-fp-001500Z-cause-identification-review/review.json",
+      "bytes": 5620,
+      "sha256": "34de6343192a00e2f9139baa1e9975aba4126fcd883a44a97d2bf4e2b8309f03"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -13463,6 +13483,11 @@
       "path": "tests/provenance/test_optp_stage2_wire19_check_rebuild_forensics_112500Z.py",
       "bytes": 5296,
       "sha256": "c6d642f7ea4d54e5dec5b37b5b0f4abc3c365b8f80b8ae73aebea75a89b29942"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_wire19_flags_fp_001500Z_cause_id_review_002500Z.py",
+      "bytes": 1662,
+      "sha256": "05270befe558185a891e853a603dfcd237609b2a4a1016b3c53f952e5fa36b81"
     },
     {
       "path": "tests/provenance/test_optp_stage2_wire19_flags_fp_causal_isolation_234500Z.py",
