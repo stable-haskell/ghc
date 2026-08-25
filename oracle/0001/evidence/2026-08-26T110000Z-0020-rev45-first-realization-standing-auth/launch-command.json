@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T110000Z-0020-rev45-first-realization-standing-auth",
+  "label": "rev45_first_realization_standing_auth",
+  "not_wire_20": true,
+  "wire20_permitted": false,
+  "authorizing_review": "2026-08-26T104500Z-0020-rev45-stage2-src-lib-include-materialize-adversarial-review",
+  "standing_operator_authorization": "AGENTS.md rule 14",
+  "head": "931e15f",
+  "helper_sha256": "74777d73626516bf86945754e534a147c57b997cca29b25baf20a772a6c25d6d",
+  "rev45_drv": "/nix/store/87drw9s2m3mdwglmwp73g9wlg2pjwdpp-ghc-jvm-native-oracle-9.14.drv",
+  "rev45_out": "/nix/store/2vr9lgrrvg9g207hmvvlacffd7qfifj2-ghc-jvm-native-oracle-9.14",
+  "rev45_out_valid_at_launch": false,
+  "argv": [
+    "nix-build",
+    "/nix/store/87drw9s2m3mdwglmwp73g9wlg2pjwdpp-ghc-jvm-native-oracle-9.14.drv",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "-o",
+    "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev45-first"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "no_rebuild": true,
+    "no_check": true,
+    "substitute": false
+  },
+  "recorded_at_utc": "2026-08-25T200500Z"
+}
