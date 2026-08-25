@@ -1,0 +1,26 @@
+[
+  {
+    "id": "REV45-FAIL-ADV-P0-01",
+    "severity": "P0",
+    "summary": "Rev45 first realization failed; out 2vr9lgrr… invalid",
+    "detail": "done exit=1 wall≈1504.9s; nix-store path exists but output not valid."
+  },
+  {
+    "id": "REV45-FAIL-ADV-P1-01",
+    "severity": "P1",
+    "summary": "host:directory HsCpp HsDirectoryConfig.h missing; package build/ root class distinct from Rev43 build/include",
+    "detail": "Header at stage2/build/host/.../directory-1.3.10.0/build/HsDirectoryConfig.h; no build/include subtree; _is_build_include_suffix false for .../build suffix."
+  },
+  {
+    "id": "REV45-FAIL-ADV-P1-02",
+    "severity": "P1",
+    "summary": "Rev45 suite did not cover configure headers at package dist build/ root",
+    "detail": "100800Z bounded to stage2/src/<pkg>/lib/include; 080000Z to build/lib/include; 060000Z to build/include."
+  },
+  {
+    "id": "REV45-FAIL-ADV-P1-03",
+    "severity": "P1",
+    "summary": "Wire-19 ABI-src residual carry-forward",
+    "detail": "Unchanged."
+  }
+]

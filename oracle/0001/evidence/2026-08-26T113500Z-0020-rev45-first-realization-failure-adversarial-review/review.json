@@ -1,0 +1,142 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T113500Z-0020-rev45-first-realization-failure-adversarial-review",
+  "review_question": "110000Z Rev45 first realization FAILED at host:directory HsCpp missing HsDirectoryConfig.h after time/unix/file-io cleared: supervision; partial Rev45 success; HsTime.h production clearance; distinct failure class; fix_permitted scope; retry/check-rebuild/wire20 gates.",
+  "failure_evidence": "oracle/0001/evidence/2026-08-26T110000Z-0020-rev45-first-realization-standing-auth",
+  "authorizing_review": "2026-08-26T104500Z-0020-rev45-stage2-src-lib-include-materialize-adversarial-review",
+  "helper_path": "nix/optp_out_stable.py",
+  "helper_revision": 45,
+  "helper_sha256": "74777d73626516bf86945754e534a147c57b997cca29b25baf20a772a6c25d6d",
+  "rev45_drv": "/nix/store/87drw9s2m3mdwglmwp73g9wlg2pjwdpp-ghc-jvm-native-oracle-9.14.drv",
+  "rev45_out": "/nix/store/2vr9lgrrvg9g207hmvvlacffd7qfifj2-ghc-jvm-native-oracle-9.14",
+  "independent_checks_this_review": {
+    "110000Z_wall_seconds": 1504.9,
+    "110000Z_done_exit": 1,
+    "110000Z_launch_verification_ok": true,
+    "110000Z_no_check": true,
+    "ghc_internal_host_completed": true,
+    "time_host_completed": true,
+    "time_host_modules": 47,
+    "hstime_ctimespec_compiled": true,
+    "unix_host_completed": true,
+    "file_io_host_completed": true,
+    "hsdirectoryconfig_present_build_root": true,
+    "build_include_absent": true,
+    "failure_phase": "Haskell C pre-processor",
+    "failure_package": "host:directory-1.3.10.0",
+    "standing_auth_attempt_consumed": true,
+    "production_build_launched": true,
+    "second_build_launched": false,
+    "wire20_started": false
+  },
+  "adversarial_answers": [
+    {
+      "q": 1,
+      "question": "Is supervision hygiene acceptable?",
+      "label": "FACT",
+      "answer": "Yes. launch-verification ok=true; caps respected; not_wire_20; incomplete out preserved (~3.4G); process cleanup verified; standing operator authorization recorded."
+    },
+    {
+      "q": 2,
+      "question": "Did Rev45 partially succeed? Is HsTime.h cleared? Is the next failure class isolated?",
+      "label": "FACT+INFERENCE",
+      "answer": "Yes partial success beyond Rev44. FACT: time-1.15 host Completed 47/47 modules; log shows CTimespec module 15 compiled (HsTime.h C Compiler class production-cleared). unix, file-io, ghc-internal host Completed. FACT: host:directory failed HsCpp HsDirectoryConfig.h not found; header at .../directory-1.3.10.0/build/HsDirectoryConfig.h (sha256 8637973883…); no build/include subtree; Rev43 suffix predicate false for .../build. DISTINCT from Rev43 build/include, Rev44 build/lib/include, Rev45 stage2/src/lib/include. INFERENCE: configure header at package build/ root; 120000Z characterization closes mechanism."
+    },
+    {
+      "q": 3,
+      "question": "May fix_permitted become true for bounded remediation?",
+      "label": "DECISION",
+      "answer": "Yes. fix_permitted=true for bounded Rev46 materialization of configure-generated headers at exact package dist build/ root when used as $out-rooted -I include_dir (directory HsDirectoryConfig.h class). Mandatory 120000Z characterization before implementation. Does not authorize arbitrary build-tree copying or weakening Rev43/44/45 suffix guards."
+    },
+    {
+      "q": 4,
+      "question": "May another standing-auth attempt / check-rebuild be launched?",
+      "label": "DECISION",
+      "answer": "No. standing_auth_attempt_consumed=true. retry_permitted=false; first_realization_retry_permitted=false; check_rebuild_permitted=false. Another attempt requires bounded fix + characterization + fresh review + operator authorization."
+    },
+    {
+      "q": 5,
+      "question": "Must wire20_permitted remain false?",
+      "label": "DECISION",
+      "answer": "Yes. wire20_permitted=false. Production Rev45 first realization failed; AC6 false."
+    },
+    {
+      "q": 6,
+      "question": "P0/P1 findings?",
+      "label": "FACT",
+      "answer": "1 P0. 3 P1 (build/ root configure header class; micro-suite gap; ABI-src residual). See findings.json."
+    }
+  ],
+  "verdict": {
+    "failure_accepted": true,
+    "rev45_partial_success": true,
+    "hstime_hscpp_and_c_compiler_production_cleared": true,
+    "next_failure_class_isolated": true,
+    "fix_permitted": true,
+    "fix_permitted_scope": "bounded package dist build/ root configure-header materialization for HsDirectoryConfig.h class (distinct from Rev43 build/include); not another stage2/src/lib/include extension",
+    "retry_permitted": false,
+    "first_realization_retry_permitted": false,
+    "check_rebuild_permitted": false,
+    "standing_auth_attempt_consumed": true,
+    "wire20_permitted": false,
+    "ac6": false,
+    "goal_complete": false,
+    "text": "110000Z Rev45 failure accepted. Partial success: time host 47/47 (HsTime.h cleared), unix, file-io, ghc-internal. Next class: host directory HsCpp missing HsDirectoryConfig.h at package build/ root. fix_permitted=true for bounded Rev46 remediation. standing_auth_attempt_consumed=true. retry/check-rebuild/wire20 false. AC6 false. No production build from this review. No push."
+  },
+  "failure_accepted": true,
+  "rev45_partial_success": true,
+  "fix_permitted": true,
+  "retry_permitted": false,
+  "first_realization_retry_permitted": false,
+  "check_rebuild_permitted": false,
+  "standing_auth_attempt_consumed": true,
+  "wire20_permitted": false,
+  "ac6": false,
+  "goal_complete": false,
+  "p0_count": 1,
+  "p1_count": 3,
+  "findings": [
+    {
+      "id": "REV45-FAIL-ADV-P0-01",
+      "severity": "P0",
+      "summary": "Rev45 first realization failed; out 2vr9lgrr… invalid; AC6/check-rebuild/wire20 blocked"
+    },
+    {
+      "id": "REV45-FAIL-ADV-P1-01",
+      "severity": "P1",
+      "summary": "host:directory HsCpp cannot find HsDirectoryConfig.h; header at package build/ root not Rev43 build/include class"
+    },
+    {
+      "id": "REV45-FAIL-ADV-P1-02",
+      "severity": "P1",
+      "summary": "104500Z/100800Z suite did not cover configure headers at package dist build/ root"
+    },
+    {
+      "id": "REV45-FAIL-ADV-P1-03",
+      "severity": "P1",
+      "summary": "Wire-19 ABI-src residual still blocks wire20/AC6"
+    }
+  ],
+  "closures": [
+    {
+      "id": "REV44-FAIL-ADV-P1-01",
+      "status": "production_verified_closed",
+      "method": "110000Z time host 47/47; CTimespec module 15 compiled; HsTime.h at stage2/src/time-1.15/lib/include materialized in Rev45 shadow"
+    },
+    {
+      "id": "REV45-ADV-P1-02",
+      "status": "characterization_scheduled",
+      "method": "120000Z build/ root configure-header causal characterization"
+    }
+  ],
+  "constraints_honored": {
+    "no_second_build": true,
+    "no_check_rebuild": true,
+    "no_wire_20": true,
+    "no_push": true,
+    "forensics_all_four_trees_preserved": true
+  }
+}
