@@ -1,0 +1,6 @@
+component=lib
+moduleCount=241
+argvCount=35
+odir=/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build
+hasOptPInclude=True
+optPIncludePaths=/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/autogen/cabal_macros.h

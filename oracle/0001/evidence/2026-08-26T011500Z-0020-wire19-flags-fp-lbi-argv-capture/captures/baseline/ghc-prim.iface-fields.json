@@ -1,0 +1,49 @@
+{
+  "optP_include_paths": [
+    "-optP/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h"
+  ],
+  "optP_other": [],
+  "include_I": [
+    "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen",
+    "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/global-autogen",
+    "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build"
+  ],
+  "outputdir": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build",
+  "odir": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build",
+  "hidir": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build",
+  "stubdir": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build",
+  "import_i": [
+    "",
+    ".",
+    "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build",
+    "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen",
+    "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/global-autogen"
+  ],
+  "package_db": [
+    "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d"
+  ],
+  "this_unit_id": "ghc-prim-0.13.1",
+  "language": "-XHaskell2010",
+  "extensions": [],
+  "optimisation": "-O",
+  "other_flags": [
+    "-fbuilding-cabal-package",
+    "-hiedir",
+    "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/extra-compilation-artifacts/hie",
+    "-hide-all-packages",
+    "-Wmissing-home-modules",
+    "-no-user-package-db",
+    "-package-id",
+    "ghc-internal-9.1400.0"
+  ],
+  "hashed_into_flags_fp": {
+    "includes_from_I_and_stub_outputdir": true,
+    "opt_P_signature_from_optP_strings": true,
+    "language_exts": true,
+    "codegen_general_flags": true,
+    "importPaths_i": false,
+    "odir_hidir_as_ifacePaths": false,
+    "package_db": false,
+    "note": "ifacePaths only hcSuf; -i omitted; -outputdir/-stubdir still affect includes via setStubDir/addGlobalInclude"
+  }
+}

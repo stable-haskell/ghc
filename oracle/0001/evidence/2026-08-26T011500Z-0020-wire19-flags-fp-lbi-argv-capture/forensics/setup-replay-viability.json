@@ -1,0 +1,11 @@
+{
+  "cabal_install": "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1/bin/cabal",
+  "cabal_version": "3.17.0.1",
+  "setup_config_header_compiler_field": "ghc-9.8 (Cabal library System.Info, not target GHC)",
+  "target_compiler_in_lbi": "ghc-9.14",
+  "ghc_prim_setup_binary_present": false,
+  "package_source_tree_in_preserved_out": false,
+  "package_source_in_ghc_src_pin": "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/libraries/ghc-prim",
+  "direct_setup_replay_viable": false,
+  "reason": "No ghc-prim Setup executable in preserved trees; package source dir only exists in vanished sandbox (and ghc-src pin). LBI build paths are final store paths (read-only now). Preferred path: Cabal LBI deserialize + renderGhcOptions (done)."
+}

@@ -1,0 +1,99 @@
+{
+  "cabal_install": "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1/bin/cabal",
+  "cabal_library_for_helper": "Cabal-3.17.0.1 via BASE/lib/package.conf.d + BASE/bin/ghc",
+  "ghc_src": "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source",
+  "packages": {
+    "baseline": {
+      "ghc-prim": {
+        "setup_config_sha256": "241cc447ebf3cc6f21c335af56a874773f81412875fe8a4bcc950b11273f7ce7",
+        "setup_config_header": "Saved package config for ghc-prim-0.13.1 written by Cabal-3.17.0.1 using ghc-9.8",
+        "build_entries": [
+          "Dummy.hi",
+          "Dummy.o",
+          "HSghc-prim-0.13.1.o",
+          "autogen",
+          "libHSghc-prim-0.13.1.a"
+        ],
+        "has_Dummy_hi": true,
+        "has_Prelude_hi": false,
+        "has_GHC_Base_hi": false,
+        "mtime_epoch_normalized": true
+      },
+      "base": {
+        "setup_config_sha256": "3686f36b6202373b4c0e3a3b5dc497382a365bd86fe4dddf0ecd6971e2c8d0ff",
+        "setup_config_header": "Saved package config for base-4.22.0.0 written by Cabal-3.17.0.1 using ghc-9.8",
+        "build_entries": [
+          "Control",
+          "Data",
+          "Debug",
+          "Foreign",
+          "Foreign.hi",
+          "Foreign.o",
+          "GHC",
+          "HSbase-4.22.0.0.o",
+          "Numeric",
+          "Numeric.hi",
+          "Numeric.o",
+          "Prelude.hi",
+          "Prelude.o",
+          "System",
+          "Text",
+          "Type",
+          "Unsafe",
+          "autogen",
+          "libHSbase-4.22.0.0.a"
+        ],
+        "has_Dummy_hi": false,
+        "has_Prelude_hi": true,
+        "has_GHC_Base_hi": true,
+        "mtime_epoch_normalized": true
+      }
+    },
+    "check": {
+      "ghc-prim": {
+        "setup_config_sha256": "f2ae19e304327c251a781f3ca10d0dcef1ac73cbcd0625d8cea84b0c8bd956d9",
+        "setup_config_header": "Saved package config for ghc-prim-0.13.1 written by Cabal-3.17.0.1 using ghc-9.8",
+        "build_entries": [
+          "Dummy.hi",
+          "Dummy.o",
+          "HSghc-prim-0.13.1.o",
+          "autogen",
+          "libHSghc-prim-0.13.1.a"
+        ],
+        "has_Dummy_hi": true,
+        "has_Prelude_hi": false,
+        "has_GHC_Base_hi": false,
+        "mtime_epoch_normalized": true
+      },
+      "base": {
+        "setup_config_sha256": "c6dc81dd66674237e082972dd610b67ea7b4286d7a94499cb11837bde51c1d96",
+        "setup_config_header": "Saved package config for base-4.22.0.0 written by Cabal-3.17.0.1 using ghc-9.8",
+        "build_entries": [
+          "Control",
+          "Data",
+          "Debug",
+          "Foreign",
+          "Foreign.hi",
+          "Foreign.o",
+          "GHC",
+          "HSbase-4.22.0.0.o",
+          "Numeric",
+          "Numeric.hi",
+          "Numeric.o",
+          "Prelude.hi",
+          "Prelude.o",
+          "System",
+          "Text",
+          "Type",
+          "Unsafe",
+          "autogen",
+          "libHSbase-4.22.0.0.a"
+        ],
+        "has_Dummy_hi": false,
+        "has_Prelude_hi": true,
+        "has_GHC_Base_hi": true,
+        "mtime_epoch_normalized": true
+      }
+    }
+  }
+}
