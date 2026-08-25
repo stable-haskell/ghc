@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2978,
+  "file_count": 3002,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 50362,
-      "sha256": "7be3d066017f2c97f3be7a6254fc21f13a66e0b9fa7349d172791f63e61b56d2"
+      "bytes": 50795,
+      "sha256": "ea2eef07a832263f3099695595de9d70a138c652e9ba221e0cca75939d27c79f"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 21995,
-      "sha256": "30787038e39e44e3fc79fc930d8de2a30105d0e9ef4debcf04e166ded972fd5c"
+      "bytes": 22479,
+      "sha256": "1fabbc49e22b4b0a4f8f61b80d4e016bf1fd2342d47261192bffd47a3147e8f9"
     },
     {
       "path": "goals/INDEX.md",
@@ -13775,6 +13775,116 @@
       "sha256": "d6a667cd4ca80812030237f09018971a626aa37a16bcd49eaf46d32ce890bb56"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/ARTIFACT-CHECKS.md",
+      "bytes": 2820,
+      "sha256": "a3d1eb98c8821c2b13b8c34ef10a9b19994283afda6e61f2b5ec0602f8834a26"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/AUTHORIZED",
+      "bytes": 90,
+      "sha256": "d3880cb8b9731f343017f48c531813b10abb5915dea317a4bdaac8fd5f33a3cd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/README.md",
+      "bytes": 1013,
+      "sha256": "f8a40c95d9691925453147d9c48a6756364bad561bc3cfe66910f6cea4568195"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/conclusion.json",
+      "bytes": 1267,
+      "sha256": "5b0651de573fd3501948b6deb37c706873d42209a1a4f85986bdd85e8802ce57"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/decision.json",
+      "bytes": 1953,
+      "sha256": "3721b9963347f711068537f51429cd2ea9fd13f0a780e57769c087f01b678540"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/launch-command.json",
+      "bytes": 1294,
+      "sha256": "0bd7f38bc72cc54f306dd1e4d40ca88866c94b8cf0d84dd325fe2ea4abe80ac3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/launch-verification-complete.json",
+      "bytes": 273,
+      "sha256": "154cfaa73c56d8428b1dabb3b66ac08bdc0ba6ab08daefa512665d11d57dc881"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/launch-verification.json",
+      "bytes": 367,
+      "sha256": "1e75c2f47e45d91d795d325f5aefd529fe1d7015fed9368155261a164d57d178"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/measurements.json",
+      "bytes": 4635,
+      "sha256": "c2c3aa347c48535aabfa1ebebfae421b0fdd41db54845f244621c67f7dd59655"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/nix-build.log",
+      "bytes": 71,
+      "sha256": "4cca0d2e5ac84999edc1b8ba9df381dea484c06c67f3562841ea62e4ee8339e6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/nix-build.stderr.log",
+      "bytes": 205144,
+      "sha256": "65ccf812e683846cc748d6cde6da605e29c8d458caf6e91f86fdbd823ff71f4b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/preflight.json",
+      "bytes": 2862,
+      "sha256": "fe88c8ee600bd367a25436a93acb8cd82d1174fa51938d80560ee35b09cc0195"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/resources-complete.json",
+      "bytes": 333,
+      "sha256": "544299d4b889297a8103f65ea5d98ff0764187aba681b6acc20093c09ca68cd6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/resources-launch.json",
+      "bytes": 1366,
+      "sha256": "265a97c4a9daedb067a6f0bebc546f635abfd49fee6a80c3528ee91442927c95"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/supervise.pid",
+      "bytes": 5,
+      "sha256": "3dd5e1c0f6a7f8cae3ce1e66a88b56e42e04ffa6723b5de957bb6769895c5c80"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/supervise.stdout",
+      "bytes": 4733,
+      "sha256": "1b9447f67dd059c7aab8a9c42b468b9e2e5a759a0ca9b40763242ad621bc49bc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/supervise_nix_build.py",
+      "bytes": 5967,
+      "sha256": "ea9f82dc600c9704549bc33af03b1385ebd8ae27bc9c821a2b9bc816744cf5bf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/wrapper.log",
+      "bytes": 4733,
+      "sha256": "1b9447f67dd059c7aab8a9c42b468b9e2e5a759a0ca9b40763242ad621bc49bc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T163500Z-0020-rev47-first-realization-success-adversarial-review/README.md",
+      "bytes": 1130,
+      "sha256": "609aa57ee3594905dac8e7b8b7dcd988e7a97ab3945782ed59114b206a2beeee"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T163500Z-0020-rev47-first-realization-success-adversarial-review/conclusion.json",
+      "bytes": 839,
+      "sha256": "9ba578969db06a86694a5906ff2eb29bc6693a0e8a671f8a623a160ab741fec5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T163500Z-0020-rev47-first-realization-success-adversarial-review/findings.json",
+      "bytes": 3177,
+      "sha256": "3cb8494bba6749fb77f3761c8ff3b3ebf3459525610fd1e4b97444b2a181951e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T163500Z-0020-rev47-first-realization-success-adversarial-review/review.json",
+      "bytes": 4407,
+      "sha256": "f87a500f86b29c9d27cda3f462ea3638e52fc57953b4f606a34ab1dafc7877ac"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -14773,6 +14883,16 @@
       "path": "tests/provenance/test_optp_stage2_rev46_package_dist_build_configure_header_materialize_131500Z.py",
       "bytes": 27538,
       "sha256": "4cff36df83f25dae2a44b2fb584ce31142ec7fede4586fb1146918dfd2a2b108"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_rev47_first_realization_160000Z.py",
+      "bytes": 5293,
+      "sha256": "108d7438d525b4ee1b4eb51537eb3b329197f31171a940d0c86af74136126cef"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_rev47_first_realization_success_adversarial_review_163500Z.py",
+      "bytes": 1821,
+      "sha256": "3e40aaff9c9404efe44b108b4ae7360bc0bf54644b42ad53f625c8200bd54cc8"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev47_package_dist_build_hs_incl_adversarial_review_154500Z.py",
