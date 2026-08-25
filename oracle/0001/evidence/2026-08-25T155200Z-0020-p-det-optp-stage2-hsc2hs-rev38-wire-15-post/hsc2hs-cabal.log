@@ -1,0 +1,33 @@
+Configuring executable 'hsc2hs' for hsc2hs-0.68.10...
+<no location info>: error: [GHC-82272]
+    module ‘C’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Common’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘CrossCodegen’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘DirectCodegen’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Flags’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘HSCParser’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘ATTParser’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘UtilsCodegen’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Compat.ResponseFile’ cannot be found locally
+
+<no location info>: error: [GHC-82272]
+    module ‘Compat.TempFile’ cannot be found locally
+
+Preprocessing executable 'hsc2hs' for hsc2hs-0.68.10...
+Building executable 'hsc2hs' for hsc2hs-0.68.10...

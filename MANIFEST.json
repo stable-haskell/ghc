@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2499,
+  "file_count": 2511,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 30395,
-      "sha256": "b15d1149d37dd60bc1b345371b92fbc102cf6ed3bebb52fb005e73f2449bcf09"
+      "bytes": 31137,
+      "sha256": "d79b6c89ad067a266f25e2ea16aa6b8feab457b6ee5de586fc08fc155f9acc7b"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -11615,6 +11615,61 @@
       "sha256": "437f1061f52ccf94f1392c176c2fa1f29e1637d93885c6abb881133293ffc2dd"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/README.md",
+      "bytes": 309,
+      "sha256": "8bbcae15e8e3b7d15ca77e6ae7af927d614067f25cd697011dae98442fd76569"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/launch-verification.json",
+      "bytes": 367,
+      "sha256": "928b7710d126d1ef28a075f9de9fc37353b209775e0175d8d91b5d614375f752"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/nix-build.stderr.log",
+      "bytes": 234402,
+      "sha256": "59979766aed92fc160db9b5960657ec0cad4a9ae2a7da6d6235c12f249734ff5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/supervise.stdout",
+      "bytes": 4783,
+      "sha256": "658a03bd3b04d7e164b192fbdd6a8e7ba2ea850bf8f380c64d42af9ea1b17dcc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/supervise_nix_build.py",
+      "bytes": 4859,
+      "sha256": "0d70dac5d5da1b61672e02874ee464977304985c64cf1c8a22eba5aa15933205"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/wrapper.log",
+      "bytes": 4783,
+      "sha256": "658a03bd3b04d7e164b192fbdd6a8e7ba2ea850bf8f380c64d42af9ea1b17dcc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T143500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-wire-14-post/README.md",
+      "bytes": 292,
+      "sha256": "1a466c55f17f98bb402f716a397024810ff48fd988bcaafee9e16f6f4bc2bb52"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T143500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-wire-14-post/base_optp_out_stable.py",
+      "bytes": 120422,
+      "sha256": "30100f5ed3f5e092dd77acfb77f9423204a207d1d2419575f14bd25201866d77"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T143500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-wire-14-post/diagnosis.md",
+      "bytes": 2308,
+      "sha256": "1c159c8f5dab584dfea783059bfad45a93a8ca570be5383b0c50fcf59d040cb0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T143500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-wire-14-post/measurements.json",
+      "bytes": 842,
+      "sha256": "5d7e4e366520010c52d5586572fd62ee5f8c710a4c69face7168a25f36d610f3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T143500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-wire-14-post/wire-14-nix-build.stderr.log",
+      "bytes": 234402,
+      "sha256": "59979766aed92fc160db9b5960657ec0cad4a9ae2a7da6d6235c12f249734ff5"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -11841,8 +11896,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 4869,
-      "sha256": "c517600cdde58a6cb43c88412cf1136f70135b0ae6cb693c873dd1310a1188de"
+      "bytes": 5025,
+      "sha256": "5a6f5df7ce957f51b1365af99086b7f5a3e24b7ec655abcb0dd4e8d466419191"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -12443,6 +12498,11 @@
       "path": "tests/provenance/test_optp_stage2_hsc2hs_isrc_pkgroot_131500Z.py",
       "bytes": 5798,
       "sha256": "bef2492763d05d8618e869100f82078ec254a41d14b745a0551d64854c45e65d"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_hsc2hs_isrc_rel_src_wire14_138000Z.py",
+      "bytes": 6108,
+      "sha256": "66072feba201c45bab180684a9365be24febb66719a0a6727c266a6ad41fbb52"
     },
     {
       "path": "tests/provenance/test_optp_stage2_libffi_c_src_keep_relative_123900Z.py",

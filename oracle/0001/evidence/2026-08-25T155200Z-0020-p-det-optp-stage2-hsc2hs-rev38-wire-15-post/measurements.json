@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "wire15_evidence": "oracle/0001/evidence/2026-08-25T144500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-standing-auth-wire-15",
+  "wire15_incomplete_out": "794y7zb9ichcbkn6q39kadzp8m2p5sm6-ghc-jvm-native-oracle-9.14",
+  "parent_commit": "0be330624f4992de6e7b457eed8267fb73de93b5",
+  "helper_sha256": "dad2c192fa1197d7e4f6f56f6d879e2dcd2eb64cfdfd542e17407ecbd33dad4f",
+  "revision_38_falsified": true,
+  "prior_revision_37_falsified": true,
+  "prior_wire14_incomplete_out": "yjjfbykkhp9kki9b97q5p044s8b1v2wp-ghc-jvm-native-oracle-9.14",
+  "falsifier": "host:hsc2hs configure GHC-82272",
+  "wall_seconds": 2756.0,
+  "exit_code": 1,
+  "supervision_valid": true,
+  "libffi_completed": true,
+  "hpc_bin_completed": true,
+  "optp_argv_captured_on_wire15": false,
+  "hsc2hs_tmp_src_exists": false,
+  "registered_pkg_root": "/nix/store/6qyyjmklz3yi5d4yga0p4a07mp2870i1-source",
+  "adversarial_review_hold": true,
+  "next_helper_edit_forbidden_until": "fresh read-only adversarial review reports"
+}

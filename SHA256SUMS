@@ -26,7 +26,7 @@ b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f  docs/architect
 fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530  docs/operations/RESOURCE-BUDGETS.md
 d463cbf4dec23ef38abbff053a4c4c32cd0e1dae4a59a303a7ac76a2d92608ab  docs/operations/REVIEW-CHECKLIST.md
 7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe  docs/operations/SECURITY-AND-SUPPLY-CHAIN.md
-b15d1149d37dd60bc1b345371b92fbc102cf6ed3bebb52fb005e73f2449bcf09  docs/progress/index.html
+d79b6c89ad067a266f25e2ea16aa6b8feab457b6ee5de586fc08fc155f9acc7b  docs/progress/index.html
 c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/SOURCE-REGISTER.md
 5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3  docs/roadmap/FILE-OWNERSHIP.md
 52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09  docs/roadmap/INTERFACE-MAP.md
@@ -2320,6 +2320,17 @@ f874e6ea5ad513c8aa3326a8fc4340bb6644ffc529b25140e976e0d1b44b17d3  oracle/0001/ev
 14c75b4dd5728b39e12302f281f938ec673565301adf08d6c001395485723b8b  oracle/0001/evidence/2026-08-25T131500Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot/base_optp_out_stable.py
 ebdb3d440815df22a64eac96a802b04908c04cd234f52c30bd58ab0ade618867  oracle/0001/evidence/2026-08-25T131500Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot/diagnosis.md
 437f1061f52ccf94f1392c176c2fa1f29e1637d93885c6abb881133293ffc2dd  oracle/0001/evidence/2026-08-25T131500Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot/measurements.json
+8bbcae15e8e3b7d15ca77e6ae7af927d614067f25cd697011dae98442fd76569  oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/README.md
+928b7710d126d1ef28a075f9de9fc37353b209775e0175d8d91b5d614375f752  oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/launch-verification.json
+59979766aed92fc160db9b5960657ec0cad4a9ae2a7da6d6235c12f249734ff5  oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/nix-build.stderr.log
+658a03bd3b04d7e164b192fbdd6a8e7ba2ea850bf8f380c64d42af9ea1b17dcc  oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/supervise.stdout
+0d70dac5d5da1b61672e02874ee464977304985c64cf1c8a22eba5aa15933205  oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/supervise_nix_build.py
+658a03bd3b04d7e164b192fbdd6a8e7ba2ea850bf8f380c64d42af9ea1b17dcc  oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/wrapper.log
+1a466c55f17f98bb402f716a397024810ff48fd988bcaafee9e16f6f4bc2bb52  oracle/0001/evidence/2026-08-25T143500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-wire-14-post/README.md
+30100f5ed3f5e092dd77acfb77f9423204a207d1d2419575f14bd25201866d77  oracle/0001/evidence/2026-08-25T143500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-wire-14-post/base_optp_out_stable.py
+1c159c8f5dab584dfea783059bfad45a93a8ca570be5383b0c50fcf59d040cb0  oracle/0001/evidence/2026-08-25T143500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-wire-14-post/diagnosis.md
+5d7e4e366520010c52d5586572fd62ee5f8c710a4c69face7168a25f36d610f3  oracle/0001/evidence/2026-08-25T143500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-wire-14-post/measurements.json
+59979766aed92fc160db9b5960657ec0cad4a9ae2a7da6d6235c12f249734ff5  oracle/0001/evidence/2026-08-25T143500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-wire-14-post/wire-14-nix-build.stderr.log
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
@@ -2365,7 +2376,7 @@ c757388bc6b85dc2f12d7ffa36ebb84d4aad31ead4ecd48d63dc531cfd16b7f2  scripts/verify
 bd79094eba840aef029c132e3583ffd74d798b93a95b64cdc804f79acd10ef98  state/goal-state.json
 6161eaa6903b218752661343bb76713b72ad1f16462243cc1782815da572fcba  state/leases.json
 6c6ec57de9f82ef42d82760f144a4571cb16b3cd6de33aaa7aa9fd65e8ab1fa1  tests/docs/__init__.py
-c517600cdde58a6cb43c88412cf1136f70135b0ae6cb693c873dd1310a1188de  tests/docs/test_progress_report.py
+5a6f5df7ce957f51b1365af99086b7f5a3e24b7ec655abcb0dd4e8d466419191  tests/docs/test_progress_report.py
 136e14140bad6f04a638c7c23bb16688760929af8cdb96052171f10df89b6425  tests/foundation/fakes/denylist.py
 08799b2d57db585a11fc56b2938e97dcea96bf23e80e4fd273567b62a596486f  tests/foundation/fakes/env_probe.py
 0cfb2334bfff394416a98835a0ef4b853bfd94715b97118e126288870b708352  tests/foundation/fakes/malformed.py
@@ -2486,6 +2497,7 @@ a300e5f30469cbb8e236ce8bdabf05e2bbed3728264916dfe3bbc32070e96dfb  tests/provenan
 d688282e376ddcaa09ace57af53e65a49e92eb0939084af5010acbf4ea7ee51f  tests/provenance/test_optp_stage2_hpc_bin_app_include_attached_101500Z.py
 873c5c5b725032dfe86c60f03f26a3055e8e691d6e2b757ae5823d91a982f1f1  tests/provenance/test_optp_stage2_hpc_bin_relative_main_abs_103500Z.py
 bef2492763d05d8618e869100f82078ec254a41d14b745a0551d64854c45e65d  tests/provenance/test_optp_stage2_hsc2hs_isrc_pkgroot_131500Z.py
+66072feba201c45bab180684a9365be24febb66719a0a6727c266a6ad41fbb52  tests/provenance/test_optp_stage2_hsc2hs_isrc_rel_src_wire14_138000Z.py
 2afee858632d2b2be483961b84df21e56356eb96e918a0275f2547d878861ba8  tests/provenance/test_optp_stage2_libffi_c_src_keep_relative_123900Z.py
 a6da00def5fcb3da2eafdc17f8bb80a16dfa2b3f80925c57e622cd46c324d273  tests/provenance/test_optp_stage2_libffi_no_out_optp_rsp_semantic.py
 a80fbe78b71f67778e8622ba29a5333164875c80df43de7d88160d647dc205e7  tests/provenance/test_optp_stage2_make_semantic.py
