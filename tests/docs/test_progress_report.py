@@ -80,6 +80,7 @@ class ProgressReportTests(unittest.TestCase):
         self.assertIn("Freeze lifted", self.source)
         self.assertIn("120500Z", self.source)
         self.assertIn("124800Z", self.source)
+        self.assertIn("131500Z", self.source)
         self.assertIn("HSC2HS", self.source)
         self.assertIn("103500Z validated", self.source)
         self.assertIn("14c75b4d", self.source)

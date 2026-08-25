@@ -161,6 +161,18 @@ source. 103500Z `resolve_relative_source_filename` used full `SOURCE_SUFFIXES`
 (including `.c`) on every `no_out_optp` argv. Restrict to `HASKELL_SRC_SUFFIXES`
 so hpc-bin `app/Main.hs` still absolutizes; leave relative C/asm tokens alone.
 
+Revision 37 (131500Z semantic): P-DET-OPTP-HSC2HS-ISRC-PKGROOT.
+124800Z FACT: valid-supervised wire 13 cleared libffi-clib and hpc-bin;
+host:hsc2hs failed configure with GHC-82272 for all `other-modules`
+(`CrossCodegen`, `DirectCodegen`, `Flags`, …) — module-name leftovers, not
+`app/Main.hs`. VERIFIED offline GHC 9.8.4 from production `hsc2hs-tmp` cwd:
+attached `-i/nix/store/…-source/src` resolves modules; bare `-isrc` under
+`cabal_make` absolutize joins `hsc2hs-tmp/src` (missing). `setup-config`
+registers package root `6qyyjmkl…-source` with `hs-source-dirs: src/`.
+When argv also carries separate `-i` + registered `*-source` package root,
+discover `src/` under that root for `-isrc`/`-iapp` shorthands. Emit attached
+`-i{abs}` for separate `-i` + absolute `…/src` or `…/app` (120900Z rsp rule).
+
 Revision 34 (101500Z semantic): P-DET-OPTP-INCLUDE-IAPP-ATTACHED.
 090600Z FACT: wire 9 helper `ef2a80fb…` cleared Cabal-syntax 140/140;
 host:hpc-bin failed configure with GHC-49196 `Can't find app/Main.hs`
@@ -953,6 +965,13 @@ def existing_regular(path: str) -> bool:
     except OSError:
         return False
     return stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode)
+
+
+def existing_directory(path: str) -> bool:
+    try:
+        return os.path.isdir(path)
+    except OSError:
+        return False
 
 
 def resolve_via_finder(mod: str, import_paths: list[str], cwd: str) -> str:
@@ -2154,6 +2173,61 @@ def infer_component_source_root(import_paths: list[str]) -> str | None:
     return next(iter(unique))
 
 
+def discover_hs_source_dir(
+    import_paths: list[str],
+    argv: list[str],
+    cwd_real: str,
+    sub: str,
+) -> str | None:
+    """Absolute hs-source-dirs path for Cabal ``src``/``app`` shorthands.
+
+    131500Z: host:hsc2hs configure passes ``-isrc`` with cwd ``hsc2hs-tmp`` and
+    separate ``-i`` + registered ``*-source`` package root; join ``src/`` there.
+    """
+    if sub not in _COMPONENT_SOURCE_DIR_NAMES:
+        return None
+    local = os.path.realpath(os.path.join(cwd_real, sub))
+    if existing_directory(local):
+        return local
+    hits: list[str] = []
+
+    def consider_base(base: str) -> None:
+        cand = os.path.realpath(os.path.join(base, sub))
+        if existing_directory(cand):
+            hits.append(cand)
+
+    for ip in import_paths:
+        if not ip or not os.path.isabs(ip):
+            continue
+        base = os.path.basename(os.path.normpath(ip))
+        if base == sub:
+            hits.append(os.path.realpath(ip))
+            continue
+        if base.endswith("-source"):
+            consider_base(ip)
+    for arg in argv:
+        if not arg.startswith("-i") or len(arg) <= 2:
+            continue
+        rem = arg[2:]
+        if rem.startswith("="):
+            rem = rem[1:]
+        if not rem or not os.path.isabs(rem):
+            continue
+        if os.path.basename(os.path.normpath(rem)) == sub:
+            hits.append(os.path.realpath(rem))
+        elif os.path.basename(rem).endswith("-source"):
+            consider_base(rem)
+    unique = set(hits)
+    if len(unique) == 1:
+        return next(iter(unique))
+    return None
+
+
+def attached_i_include(abs_dir: str) -> str:
+    """GHC @rsp include path: one attached ``-i{abs}`` token (120900Z)."""
+    return "-i" + abs_dir
+
+
 def resolve_relative_source_filename(
     token: str,
     import_paths: list[str],
@@ -2244,10 +2318,12 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
             return val
         # Attached/separate -isrc/-iapp are -i + dir shorthands, not leading-dash paths.
         if val in _I_INCLUDE_SHORTHAND_DIRS:
+            sub = _I_INCLUDE_SHORTHAND_DIRS[val]
+            discovered = discover_hs_source_dir(import_paths, argv, cwd_real, sub)
+            if discovered is not None:
+                return discovered
             base = component_root if component_root is not None else cwd_real
-            return os.path.realpath(
-                os.path.join(base, _I_INCLUDE_SHORTHAND_DIRS[val])
-            )
+            return os.path.realpath(os.path.join(base, sub))
         # Leading-dash relatives (e.g. other dash-prefixed paths) are not cwd joins.
         if val.startswith("-"):
             return val
@@ -2273,11 +2349,19 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
         for flag in separate:
             if arg == flag and i + 1 < len(argv):
                 nxt = argv[i + 1]
+                resolved = abs_val(nxt)
                 if flag == "-i" and nxt in _I_INCLUDE_SHORTHAND_DIRS:
-                    out.append("-i" + abs_val(nxt))
+                    out.append(attached_i_include(resolved))
+                elif (
+                    flag == "-i"
+                    and os.path.isabs(resolved)
+                    and os.path.basename(os.path.normpath(resolved))
+                    in _COMPONENT_SOURCE_DIR_NAMES
+                ):
+                    out.append(attached_i_include(resolved))
                 else:
                     out.append(arg)
-                    out.append(abs_val(nxt))
+                    out.append(resolved)
                 i += 2
                 matched_sep = True
                 break
@@ -2288,7 +2372,7 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
             if arg.startswith(prefix) and len(arg) > len(prefix):
                 rem = arg[len(prefix) :]
                 if prefix == "-i" and rem in _I_INCLUDE_SHORTHAND_DIRS:
-                    out.append("-i" + abs_val(rem))
+                    out.append(attached_i_include(abs_val(rem)))
                 else:
                     out.append(prefix + abs_val(rem))
                 i += 1

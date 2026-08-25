@@ -1,0 +1,12 @@
+{
+  "wire13_incomplete_out": "w1z4x3mwmdygqn28qxfgwyyj1rxby0sd-ghc-jvm-native-oracle-9.14",
+  "hsc2hs_source_pkg": "/nix/store/6qyyjmklz3yi5d4yga0p4a07mp2870i1-source",
+  "hsc2hs_hs_source_dir": "/nix/store/6qyyjmklz3yi5d4yga0p4a07mp2870i1-source/src",
+  "production_cwd_class": "hsc2hs-tmp",
+  "production_branch_class": "cabal_make",
+  "production_error": "GHC-82272",
+  "base_helper_sha256": "14c75b4dd5728b39e12302f281f938ec673565301adf08d6c001395485723b8b",
+  "live_helper_sha256": "30100f5ed3f5e092dd77acfb77f9423204a207d1d2419575f14bd25201866d77",
+  "offline_ghc_82272_repro": true,
+  "offline_ghc_fix_attached_i_src": true
+}

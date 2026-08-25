@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2483,
+  "file_count": 2494,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 29586,
-      "sha256": "7bb2f16bd2fe04f01c798755280c98ae081b935c4c3fff43e32540c0d4d03e0e"
+      "bytes": 30028,
+      "sha256": "8f62cc4fa0751d3c663e9c215fb323cc2a20d776fc4dfc03c782c656700d598b"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -496,8 +496,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 117231,
-      "sha256": "14c75b4dd5728b39e12302f281f938ec673565301adf08d6c001395485723b8b"
+      "bytes": 120422,
+      "sha256": "30100f5ed3f5e092dd77acfb77f9423204a207d1d2419575f14bd25201866d77"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -11540,6 +11540,61 @@
       "sha256": "14c75b4dd5728b39e12302f281f938ec673565301adf08d6c001395485723b8b"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-25T124800Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative-standing-auth-wire-13/AUTHORIZED",
+      "bytes": 98,
+      "sha256": "e07cf2b8b4ae7ceeb16548388928850f2f0ef7f39fc47aab965dd455da4c3632"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T124800Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative-standing-auth-wire-13/README.md",
+      "bytes": 500,
+      "sha256": "e1bd85e751c5eb99fab1c42dca63b9e6b61ae8ccb5662ebbe5fcd6bfde831144"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T124800Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative-standing-auth-wire-13/diagnosis.md",
+      "bytes": 994,
+      "sha256": "2d0cd67c21908db3163a941f878e06193e56e480a500e29d8a05fd75baa0174e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T124800Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative-standing-auth-wire-13/launch-verification.json",
+      "bytes": 367,
+      "sha256": "51d11a3f1dd5b30fb349b91f3e242c2c91dcb5f76baf221c7f8a2b2421439bb3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T124800Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative-standing-auth-wire-13/measurements.json",
+      "bytes": 773,
+      "sha256": "3b40393ad5aa93dce84729dfab01b95ff7ed8ef871ded1a0a9ba72e31a5d3965"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T124800Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative-standing-auth-wire-13/nix-build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T124800Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative-standing-auth-wire-13/nix-build.stderr.log",
+      "bytes": 234404,
+      "sha256": "2fe3a8eab85842176d944fae15a64696cf77a49b2895f6b09c30c6a85840bf90"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T124800Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative-standing-auth-wire-13/supervise.pid",
+      "bytes": 5,
+      "sha256": "2bc36fae9ef5141016c747a2d2404e03958686a1f123fc36513add3f30fcc3ac"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T124800Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative-standing-auth-wire-13/supervise.stdout",
+      "bytes": 3380,
+      "sha256": "f874e6ea5ad513c8aa3326a8fc4340bb6644ffc529b25140e976e0d1b44b17d3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T124800Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative-standing-auth-wire-13/supervise_nix_build.py",
+      "bytes": 4758,
+      "sha256": "cab523fa9a7f3b31688720f5b92cf002b64e71d7b8926b149843860f47982ebf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T124800Z-0020-p-det-optp-stage2-libffi-c-src-keep-relative-standing-auth-wire-13/wrapper.log",
+      "bytes": 3380,
+      "sha256": "f874e6ea5ad513c8aa3326a8fc4340bb6644ffc529b25140e976e0d1b44b17d3"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -11766,8 +11821,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 4727,
-      "sha256": "7b4222f021d8f346eab6c0baa615c3aded746fa43f8ff517b05d5e3bd215209c"
+      "bytes": 4773,
+      "sha256": "ba57edd918f26788e7539abf53c6416b564b5805c57b8d22eb4198c26d9aa2fd"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
