@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "43b81b80b972fb9043364660068668ec5e232522",
+  "reviewed_failure_evidence": "oracle/0001/evidence/2026-08-26T032000Z-0020-rev42-first-realization-standing-auth",
+  "authorizing_review": "oracle/0001/evidence/2026-08-26T031500Z-0020-rev42-check-rebuild-preflight-hold-adversarial-review",
+  "prior_rev42_review": "oracle/0001/evidence/2026-08-26T021500Z-0020-rev42-out-includes-stable-adversarial-review",
+  "p0_count": 1,
+  "p1_count": 4,
+  "findings": [
+    {
+      "id": "REV42-FAIL-ADV-P0-01",
+      "severity": "P0",
+      "label": "FACT",
+      "title": "Rev42 first realization failed at stage2 ghc-internal HsCpp header delivery",
+      "detail": "FACT: 032000Z done_exit=1 wall≈1291.6s; stage2 host:ghc-internal-9.1400.0 HsCpp clang fatal errors HsBaseConfig.h/EventConfig.h file not found. FACT: configure created those headers under build/include in preserved incomplete out (.cache/forensics/rev42-first-032000Z/qr3aa9a41-incomplete); independent reviewer confirmed HsBaseConfig.h present. FACT: Rev42 out qr3aa9a41… exists on disk but nix-store --check-validity rc=1 not valid. INFERENCE: Rev42 stabilize likely diverted HsCpp -I from real build/include to empty SHADOW. Blocks valid out, AC6, check-rebuild, wire20.",
+      "evidence_refs": [
+        "oracle/0001/evidence/2026-08-26T032000Z-0020-rev42-first-realization-standing-auth/{conclusion.json,measurements.json,ghc-internal-build.log,nix-build.stderr.log}",
+        ".cache/forensics/rev42-first-032000Z/qr3aa9a41-incomplete/stage2/build/host/aarch64-apple-darwin/ghc-internal-9.1400.0/build/include/HsBaseConfig.h"
+      ],
+      "blocks_fix_permitted": false,
+      "blocks_retry": true,
+      "blocks_check_rebuild": true,
+      "blocks_wire20": true
+    },
+    {
+      "id": "REV42-FAIL-ADV-P1-01",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "include_dir stabilize creates SHADOW without materializing configure-generated headers",
+      "detail": "FACT: nix/optp_out_stable.py stabilize_out_rooted_includes_and_outdirs rewrite_include_path calls map_path(role=include_dir) for non-autogen $out -I paths; map_path mkdirs shadow but only role=autogen invokes materialize_include_tree. FACT: 021500Z README noted build-tree -I uses include_dir without store artifact copy. INFERENCE: configure-generated build/include headers (HsBaseConfig.h, EventConfig.h) are not delivered to SHADOW, matching HsCpp failure symptom. Bounded fix target for Rev43.",
+      "evidence_refs": [
+        "nix/optp_out_stable.py:stabilize_out_rooted_includes_and_outdirs",
+        "nix/optp_out_stable.py:materialize_include_tree",
+        "oracle/0001/evidence/2026-08-26T021500Z-0020-rev42-out-includes-stable-adversarial-review/README.md"
+      ],
+      "blocks_fix_permitted": false,
+      "blocks_retry": true,
+      "blocks_check_rebuild": true,
+      "blocks_wire20": true
+    },
+    {
+      "id": "REV42-FAIL-ADV-P1-02",
+      "severity": "P1",
+      "label": "FACT+INFERENCE",
+      "title": "Dummy flags-fp micro-suite did not cover ghc-internal HsCpp build/include class",
+      "detail": "FACT: 020000Z suite and 021500Z review scoped Dummy library --make with $out -optP flags-fp equalization. FACT: 032000Z conclusion and 021500Z residual risks note ghc-internal HsCpp include delivery not covered. INFERENCE: production failure is a scope gap in pre-production characterization, not merely random nondeterminism.",
+      "evidence_refs": [
+        "tests/provenance/test_optp_stage2_out_includes_stable_020000Z.py",
+        "oracle/0001/evidence/2026-08-26T021500Z-0020-rev42-out-includes-stable-adversarial-review/residual_risks",
+        "oracle/0001/evidence/2026-08-26T032000Z-0020-rev42-first-realization-standing-auth/conclusion.json"
+      ],
+      "blocks_fix_permitted": false,
+      "blocks_retry": true,
+      "blocks_check_rebuild": false,
+      "blocks_wire20": true
+    },
+    {
+      "id": "REV42-FAIL-ADV-P1-03",
+      "severity": "P1",
+      "label": "INFERENCE",
+      "title": "Rev42 causal link not FACT-closed without ghc-internal compile argv",
+      "detail": "FACT: 032000Z evidence lacks captured wrap-ghc argv for ghc-internal HsCpp showing rewritten -I tokens. INFERENCE: code path + symptom + forensics headers + empty SHADOW marker strongly support Rev42 as cause. INFERENCE: other causes (plain Cabal misconfig, unrelated clang failure) less likely given configure success and header presence under real build/include. Characterization should capture argv or equivalent before closing to FACT.",
+      "evidence_refs": [
+        "oracle/0001/evidence/2026-08-26T032000Z-0020-rev42-first-realization-standing-auth/measurements.json",
+        "oracle/0001/evidence/2026-08-26T032000Z-0020-rev42-first-realization-standing-auth/README.md"
+      ],
+      "blocks_fix_permitted": false,
+      "blocks_retry": false,
+      "blocks_check_rebuild": false,
+      "blocks_wire20": false
+    },
+    {
+      "id": "REV42-FAIL-ADV-P1-04",
+      "severity": "P1",
+      "label": "FACT+INFERENCE",
+      "title": "50-commit gate unpaid; wire-19 ABI-src residual still blocks wire20/AC6",
+      "detail": "FACT: 031500Z recorded REVIEW REQUIRED since review-296; not discharged. FACT: wire-19 hold census ABI-src ~31.47% unaddressed by Rev42 flags-fp includes fix. INFERENCE: even after HsCpp header remediation, production may still diverge on ABI-src or other members. wire20_permitted must remain false; AC6 false.",
+      "evidence_refs": [
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md remaining uncertainty",
+        "oracle/0001/evidence/2026-08-26T031500Z-0020-rev42-check-rebuild-preflight-hold-adversarial-review/findings.json"
+      ],
+      "blocks_fix_permitted": false,
+      "blocks_retry": false,
+      "blocks_check_rebuild": false,
+      "blocks_wire20": true
+    }
+  ],
+  "confirmations": [
+    {
+      "id": "C-supervision-hygiene",
+      "label": "FACT",
+      "title": "032000Z supervision and evidence hygiene acceptable",
+      "detail": "launch-verification ok; caps wall 14400/no-output 3600/max-jobs 1/cores 4/substitute false; no --check/--rebuild; not wire 20; incomplete out preserved; process cleanup recorded."
+    },
+    {
+      "id": "C-failure-class",
+      "label": "FACT",
+      "title": "Failure class stage2_host_ghc_internal_hscpp_missing_generated_headers is accurate",
+      "detail": "HsCpp clang errors name HsBaseConfig.h/EventConfig.h; configure log shows headers created under build/include; ghc-internal package first-run failure in stage2."
+    },
+    {
+      "id": "C-rev42-out-state",
+      "label": "FACT",
+      "title": "Rev42 out still invalid after 032000Z",
+      "detail": "Independent nix-store --check-validity rc=1; path exists on disk as incomplete build tree; check-rebuild not permitted."
+    },
+    {
+      "id": "C-helper-unchanged",
+      "label": "FACT",
+      "title": "Helper still Rev42 8bfec1bb… at review HEAD",
+      "detail": "nix/optp_out_stable.py SHA-256 matches 032000Z measurements and prior reviews."
+    }
+  ],
+  "verdict_summary": "failure_accepted=true; fix_permitted=true (bounded Rev43 include_dir materialization + characterization); retry_permitted=false; first_realization_retry_permitted=false; check_rebuild_permitted=false; wire20_permitted=false; ac6=false; goal_complete=false; 1 P0 / 4 P1."
+}

@@ -1,0 +1,170 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T033500Z-0020-rev42-first-realization-failure-adversarial-review",
+  "review_question": "032000Z Rev42 first realization FAILED at stage2 ghc-internal HsCpp missing HsBaseConfig.h/EventConfig.h while headers exist under build/include: supervision hygiene; failure class labeling; fix_permitted for bounded HsCpp/generated-header remediation; retry/check-rebuild/wire20 gates; P0/P1.",
+  "base_commit": "43b81b80b972fb9043364660068668ec5e232522",
+  "failure_evidence": "oracle/0001/evidence/2026-08-26T032000Z-0020-rev42-first-realization-standing-auth",
+  "authorizing_review": "oracle/0001/evidence/2026-08-26T031500Z-0020-rev42-check-rebuild-preflight-hold-adversarial-review",
+  "prior_rev42_review": "oracle/0001/evidence/2026-08-26T021500Z-0020-rev42-out-includes-stable-adversarial-review",
+  "helper_path": "nix/optp_out_stable.py",
+  "helper_revision": 42,
+  "helper_sha256": "8bfec1bbdfad7630e993472b25e328809180770e846c480ea179e6f7c3604ba3",
+  "rev42_drv": "/nix/store/jcw89klg9mpvn1zmaip55ln5kb2x6850-ghc-jvm-native-oracle-9.14.drv",
+  "rev42_out": "/nix/store/qr3aa9a41iaycbj4ggrjfsmjy00n1mad-ghc-jvm-native-oracle-9.14",
+  "required_reading_completed": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "oracle/0001/evidence/2026-08-26T032000Z-0020-rev42-first-realization-standing-auth/{README.md,conclusion.json,measurements.json,wrapper.log,launch-verification.json}",
+    "oracle/0001/evidence/2026-08-26T032000Z-0020-rev42-first-realization-standing-auth/nix-build.stderr.log (HsBaseConfig/ghc-internal region)",
+    "oracle/0001/evidence/2026-08-26T031500Z-0020-rev42-check-rebuild-preflight-hold-adversarial-review/review.json",
+    "oracle/0001/evidence/2026-08-26T021500Z-0020-rev42-out-includes-stable-adversarial-review/review.json",
+    "nix/optp_out_stable.py (stabilize_out_rooted_includes_and_outdirs, materialize_include_tree, read-only)"
+  ],
+  "independent_checks_this_review": {
+    "head": "43b81b80b972fb9043364660068668ec5e232522",
+    "head_is_94a2248_or_descendant_with_032000Z": true,
+    "032000Z_commit": "94a224883477867b460b530958bc06013370b7a2",
+    "helper_sha256": "8bfec1bbdfad7630e993472b25e328809180770e846c480ea179e6f7c3604ba3",
+    "helper_sha_matches_032000Z": true,
+    "nix_path_info_derivation_offline": "/nix/store/jcw89klg9mpvn1zmaip55ln5kb2x6850-ghc-jvm-native-oracle-9.14.drv",
+    "nix_store_q_outputs": "/nix/store/qr3aa9a41iaycbj4ggrjfsmjy00n1mad-ghc-jvm-native-oracle-9.14",
+    "rev42_drv_exists_on_disk": true,
+    "rev42_out_exists_on_disk": true,
+    "rev42_out_check_validity_rc": 1,
+    "rev42_out_check_validity_stderr": "error: path '/nix/store/qr3aa9a41iaycbj4ggrjfsmjy00n1mad-ghc-jvm-native-oracle-9.14' is not valid",
+    "rev42_out_valid": false,
+    "forensics_hsbaseconfig_present": true,
+    "forensics_shadow_marker_empty_libffi": true,
+    "wire18_out": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14",
+    "wire18_out_valid": true,
+    "032000Z_wall_seconds": 1291.6,
+    "032000Z_done_exit": 1,
+    "032000Z_no_check": true,
+    "032000Z_wire20_started": false,
+    "032000Z_launch_verification_ok": true,
+    "full_native_ghc_build_run": false,
+    "standing_auth_attempt_run": false,
+    "authorized_created": false,
+    "wire20_started": false,
+    "nix_build_launched": false
+  },
+  "adversarial_answers": [
+    {
+      "q": 1,
+      "question": "Is supervision/evidence hygiene acceptable (launch verification, caps, no --check, not wire 20)?",
+      "label": "FACT",
+      "answer": "Yes. FACT: launch-verification.json ok=true with supervisor/child PIDs and heartbeat; wrapper.log shows wall cap 14400s, no-output 3600s, --max-jobs 1, --cores 4, substitute false, no --check/--rebuild; measurements.json done_exit=1 wall≈1291.6s; checking_outputs_token_seen=false; wire20_started=false; not_wire_20=true; incomplete out preserved at .cache/forensics/rev42-first-032000Z/qr3aa9a41-incomplete; process cleanup recorded. Hygiene acceptable for triage."
+    },
+    {
+      "q": 2,
+      "question": "Is the failure class correctly labeled? How strongly is Rev42 causal vs other causes (INFERENCE vs FACT)?",
+      "label": "FACT+INFERENCE",
+      "answer": "Failure class stage2_host_ghc_internal_hscpp_missing_generated_headers is correct. FACT: clang HsCpp fatal errors for HsBaseConfig.h/EventConfig.h; configure created those headers under build/include in the incomplete out (forensics + log); out not valid. FACT: Rev42 stabilize maps non-autogen $out -I (include_dir role) to relative SHADOW paths via map_path without materialize_include_tree (only autogen role materializes); empty .p-det-optp-out-stable under stage2 libffi-clib source. FACT: no OptPOutStableError in log. INFERENCE (strong, not argv-proven): Rev42 redirected HsCpp include search to SHADOW trees lacking configure-generated headers. Dummy flags-fp micro-suite did not cover this class (021500Z residual risk). Causal Rev42 link is strong INFERENCE, not FACT without captured ghc-internal compile argv."
+    },
+    {
+      "q": 3,
+      "question": "May fix_permitted become true for bounded Rev42 remediation targeting HsCpp/generated-header delivery?",
+      "label": "DECISION",
+      "answer": "Yes. fix_permitted=true for a bounded next revision (Rev43) that materializes configure-generated build/include headers into SHADOW for include_dir paths (or equivalent bounded delivery) with mandatory characterization tests covering ghc-internal/HsCpp build/include before any production retry. Code FACT identifies the mechanistic gap (include_dir empty shadow vs autogen materialize). Does not authorize production build, wire 20, or oracle weakening."
+    },
+    {
+      "q": 4,
+      "question": "May another standing-auth attempt / check-rebuild be launched?",
+      "label": "DECISION",
+      "answer": "No. retry_permitted=false; first_realization_retry_permitted=false; check_rebuild_permitted=false. First realization failed; out still invalid. Deferred 021500Z check-rebuild remains unusable until a valid out exists. Another supervised attempt requires bounded fix + passing characterization + fresh review authorization. Default standing-auth discipline: do not relaunch from this package alone."
+    },
+    {
+      "q": 5,
+      "question": "Must wire20_permitted remain false?",
+      "label": "DECISION",
+      "answer": "Yes. wire20_permitted=false. Production Rev42 first realization failed; AC6 false; wire-19 ABI-src residual open; no successful valid out or check-rebuild triage."
+    },
+    {
+      "q": 6,
+      "question": "P0/P1 findings?",
+      "label": "FACT",
+      "answer": "1 P0 (production failure blocks valid out/AC6/check-rebuild/wire20). 4 P1 (include_dir materialization code gap; micro-suite scope gap; argv isolation incomplete; 50-commit gate carry-forward; ABI-src residual). See findings.json."
+    }
+  ],
+  "verdict": {
+    "failure_accepted": true,
+    "fix_permitted": true,
+    "fix_permitted_scope": "bounded Rev43 materialize configure-generated build/include headers for include_dir/HsCpp delivery with mandatory characterization before production retry",
+    "retry_permitted": false,
+    "first_realization_retry_permitted": false,
+    "check_rebuild_permitted": false,
+    "deferred_021500Z_check_rebuild_still_unused": true,
+    "wire20_permitted": false,
+    "ac6": false,
+    "goal_complete": false,
+    "recipe_edit_authorized_by_this_review": false,
+    "standing_auth_first_realization_executed_by_this_review": false,
+    "standing_auth_retry_executed_by_this_review": false,
+    "wire20_started_by_this_review": false,
+    "text": "032000Z first realization failure accepted. Supervision hygiene acceptable. fix_permitted=true for bounded Rev43 remediation materializing configure-generated build/include headers into SHADOW on the include_dir path, with mandatory characterization tests before any production retry. retry_permitted=false; first_realization_retry_permitted=false; check_rebuild_permitted=false until fix+tests+fresh review. Deferred 021500Z check-rebuild unused. wire20_permitted=false. AC6 false. Goal 0020 incomplete. Do not launch wire 20 or another standing-auth build from this review alone. No push."
+  },
+  "failure_accepted": true,
+  "fix_permitted": true,
+  "retry_permitted": false,
+  "first_realization_retry_permitted": false,
+  "check_rebuild_permitted": false,
+  "wire20_permitted": false,
+  "ac6": false,
+  "goal_complete": false,
+  "p0_count": 1,
+  "p1_count": 4,
+  "findings": [
+    {
+      "id": "REV42-FAIL-ADV-P0-01",
+      "severity": "P0",
+      "summary": "Rev42 first realization failed: stage2 ghc-internal HsCpp missing configure-generated headers; out qr3aa9a41… invalid; blocks AC6, check-rebuild, wire20"
+    },
+    {
+      "id": "REV42-FAIL-ADV-P1-01",
+      "severity": "P1",
+      "summary": "FACT: stabilize include_dir maps $out build/include -I to SHADOW without materialize_include_tree (autogen only materializes)"
+    },
+    {
+      "id": "REV42-FAIL-ADV-P1-02",
+      "severity": "P1",
+      "summary": "020000Z/021500Z Dummy micro-suite did not cover ghc-internal HsCpp build/include configure-header delivery"
+    },
+    {
+      "id": "REV42-FAIL-ADV-P1-03",
+      "severity": "P1",
+      "summary": "Rev42 causal link is strong INFERENCE only; ghc-internal compile argv not captured in 032000Z evidence"
+    },
+    {
+      "id": "REV42-FAIL-ADV-P1-04",
+      "severity": "P1",
+      "summary": "50-commit REVIEW REQUIRED carry-forward; wire-19 ABI-src residual unaddressed; wire20 blocked"
+    }
+  ],
+  "residual_risks": [
+    "Bounded fix may need distinct handling for build/include vs autogen vs outdir copy-back.",
+    "ABI-src (~31%) may still diverge after HsCpp header fix clears.",
+    "Production retry remains heavy under resource hard caps; preserve incomplete outputs on failure.",
+    "Argv capture from forensics/logs may still be needed to close INFERENCE to FACT for ghc-internal."
+  ],
+  "wire20_blocked_missing_prerequisite": "Bounded include_dir materialization fix, characterization pass, successful supervised first realization with valid out, completed check-rebuild triage, ABI-src addressed or accepted; AC6 false.",
+  "findings_path": "findings.json",
+  "constraints_honored": {
+    "recipe_semantics_read_only": true,
+    "nix_untouched_by_this_review": true,
+    "live_helper_untouched_by_this_review": true,
+    "test_optp_out_stable_untouched": true,
+    "oracle_expected_untouched": true,
+    "accepted_adr_untouched": true,
+    "wrote_only_this_review_dir_and_new_characterization_test": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "no_standing_auth_attempt": true,
+    "no_authorized_file": true,
+    "no_nix_build": true,
+    "no_oracle_or_ac_weakening": true,
+    "no_llm_attribution": true
+  }
+}
