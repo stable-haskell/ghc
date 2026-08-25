@@ -136,6 +136,19 @@ read-only nix store source dir (`w_ok=0`). VERIFIED: H2010 install argv
 (`--abi-hash` not `--make`, `-XHaskell2010`, module leftovers) must use
 `library_make_shadow_root` like `h2010_library_make`, not `identify_source_dirs`.
 
+Revision 35 (103500Z semantic): P-DET-OPTP-HPC-BIN-RELATIVE-MAIN-ABS.
+101800Z FACT: wire 10 helper `2ac2acc0…` (101500Z) held Cabal-syntax
+140/140; host:hpc-bin still failed configure with identical GHC-49196
+`Can't find app/Main.hs`. VERIFIED: production shadow under
+`hpc-tmp/.p-det-optp-out-stable/…`; offline GHC 9.8.4 from `hpc-tmp`
+with bare `app/Main.hs` reproduces the exact error; absolutizing to
+`$source/app/Main.hs` finds Main. 101500Z only runs under `$out` -optP
+shadow (`absolutize_non_optp_path_args`); the failing configure check is
+`no_out_optp` (no `$out` -optP) with cwd=`hpc-tmp` and a relative
+main-is path token. Resolve `app`/`src` shorthands and relative
+`hs-source-dirs/main-is` filenames against the component source root
+inferred from absolute `-i` paths.
+
 Revision 34 (101500Z semantic): P-DET-OPTP-INCLUDE-IAPP-ATTACHED.
 090600Z FACT: wire 9 helper `ef2a80fb…` cleared Cabal-syntax 140/140;
 host:hpc-bin failed configure with GHC-49196 `Can't find app/Main.hs`
@@ -406,6 +419,7 @@ _I_INCLUDE_SHORTHAND_DIRS = {
     "app": "app",
     "-iapp": "app",
 }
+_COMPONENT_SOURCE_DIR_NAMES = frozenset({"app", "src"})
 
 QUERY_PASSTHROUGH_TOKENS = frozenset(
     {
@@ -2079,6 +2093,92 @@ def approved_shadow_relative_optp(
     return rel
 
 
+def argv_import_paths(argv: list[str]) -> list[str]:
+    """Collect `-i` DIR values from argv without GHC importPaths reset semantics."""
+    paths: list[str] = []
+    i = 0
+    n = len(argv)
+    while i < n:
+        arg = argv[i]
+        if arg == "-i":
+            if i + 1 < n and not argv[i + 1].startswith("-"):
+                paths.append(argv[i + 1])
+                i += 2
+                continue
+            i += 1
+            continue
+        if arg.startswith("-i") and len(arg) > 2:
+            rem = arg[2:]
+            if rem.startswith("nteractive") or rem.startswith("nclude"):
+                i += 1
+                continue
+            if rem.startswith("="):
+                rem = rem[1:]
+            if rem:
+                paths.append(rem)
+            i += 1
+            continue
+        i += 1
+    return paths
+
+
+def infer_component_source_root(import_paths: list[str]) -> str | None:
+    """Parent of absolute Cabal hs-source-dirs (-i …/app, …/src). Fail closed."""
+    parents: list[str] = []
+    for ip in import_paths:
+        if not ip or ip == ".":
+            continue
+        if not os.path.isabs(ip):
+            continue
+        base = os.path.basename(os.path.normpath(ip))
+        if base not in _COMPONENT_SOURCE_DIR_NAMES:
+            continue
+        parents.append(os.path.realpath(os.path.dirname(ip)))
+    if not parents:
+        return None
+    unique = set(parents)
+    if len(unique) != 1:
+        return None
+    return next(iter(unique))
+
+
+def resolve_relative_source_filename(
+    token: str,
+    import_paths: list[str],
+    cwd_real: str,
+    component_root: str | None,
+) -> str:
+    """Absolutize bare relative main-is / hs-source paths when missing under cwd."""
+    if not is_source_filename(token) or os.path.isabs(token) or token.startswith("-"):
+        return token
+    if "/" not in token and os.sep not in token:
+        return token
+    local = os.path.realpath(os.path.join(cwd_real, token))
+    if existing_regular(local):
+        return local
+    roots: list[str] = []
+    if component_root is not None:
+        roots.append(component_root)
+    for ip in import_paths:
+        if not ip or ip == ".":
+            continue
+        if os.path.isabs(ip):
+            roots.append(os.path.realpath(os.path.dirname(ip)))
+    seen: set[str] = set()
+    hits: list[str] = []
+    for root in roots:
+        if root in seen:
+            continue
+        seen.add(root)
+        cand = os.path.realpath(os.path.join(root, token))
+        if existing_regular(cand):
+            hits.append(cand)
+    unique = set(hits)
+    if len(unique) == 1:
+        return next(iter(unique))
+    return token
+
+
 def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
     """Absolutize relative path-valued flags against cwd; leave -optP alone.
 
@@ -2086,6 +2186,8 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
     -i/-I/-odir-style values still resolve from the original package cwd.
     """
     cwd_real = os.path.realpath(cwd)
+    import_paths = argv_import_paths(argv)
+    component_root = infer_component_source_root(import_paths)
     attached = (
         "-i",
         "-I",
@@ -2122,8 +2224,9 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
             return val
         # Attached/separate -isrc/-iapp are -i + dir shorthands, not leading-dash paths.
         if val in _I_INCLUDE_SHORTHAND_DIRS:
+            base = component_root if component_root is not None else cwd_real
             return os.path.realpath(
-                os.path.join(cwd_real, _I_INCLUDE_SHORTHAND_DIRS[val])
+                os.path.join(base, _I_INCLUDE_SHORTHAND_DIRS[val])
             )
         # Leading-dash relatives (e.g. other dash-prefixed paths) are not cwd joins.
         if val.startswith("-"):
@@ -2181,7 +2284,11 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
                 out.append(arg)
             i += 1
             continue
-        out.append(arg)
+        out.append(
+            resolve_relative_source_filename(
+                arg, import_paths, cwd_real, component_root
+            )
+        )
         i += 1
     return out
 
@@ -2630,12 +2737,12 @@ def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
             source_dirs
             and os.path.realpath(source_dirs[0]) != cwd_real
         )
-        if shadow_exec:
+        if shadow_exec or branch == "cabal_make":
             rewritten = absolutize_non_optp_path_args(rewritten, cwd)
     else:
         branch, order = "no_out_optp", 0
         h2010_probe_trace_record_branch(branch, order)
-        rewritten = expanded
+        rewritten = absolutize_non_optp_path_args(expanded, cwd)
         exec_cwd = None
     added = [a for a in rewritten if a not in expanded]
     if any(a == "-I." or a.startswith("-iquote") for a in added):

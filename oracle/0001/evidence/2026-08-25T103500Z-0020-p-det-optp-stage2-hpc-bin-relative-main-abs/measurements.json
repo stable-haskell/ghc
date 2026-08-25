@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "parent_commit": "7e3c39d978bfff63664e7f9f09c6be5220c44b10",
+  "wire_evidence": "2026-08-25T101800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-10",
+  "base_helper_sha256": "2ac2acc0c74578dc9e30db6df68ff01e189ae92db27ce58ae69a7e36d4c0157b",
+  "live_helper_sha256": "a8dcd96fe22657a9830e39fc63be8f9864ad471a0dacb734057a1d665e81e291",
+  "hpc_bin_source_store": "an5jpyihbmgih4hyh0n0kjlvmfamvsmv-source",
+  "production_cwd_class": "hpc-tmp",
+  "production_branch_class": "no_out_optp",
+  "offline_exact_error_reproduced": true,
+  "101500Z_root_cause": "absolutize gated off no_out_optp; bare app/Main.hs not rewritten"
+}

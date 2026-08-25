@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "parent_commit": "7e3c39d978bfff63664e7f9f09c6be5220c44b10",
+  "wire_exit": 1,
+  "wall_seconds": 1755.3,
+  "helper_sha256": "2ac2acc0c74578dc9e30db6df68ff01e189ae92db27ce58ae69a7e36d4c0157b",
+  "incomplete_out": "47n1h5fqpswj12kmbg8c11399iw6zdxb-ghc-jvm-native-oracle-9.14",
+  "drv": "iahbx2g0y2j9ydmarzygmqg7km6zdxb-ghc-jvm-native-oracle-9.14.drv",
+  "cabal_syntax_140_140": true,
+  "hpc_bin_log_sha256": "1d983faa4658d94ea7c6304c17c2eb734641955b7579370ef2c49e2335fd5db0",
+  "hpc_bin_log_excerpt": "Can't find app/Main.hs",
+  "optp_capture_lines": 0,
+  "production_cwd_class": "hpc-tmp",
+  "production_branch_class": "no_out_optp",
+  "101500Z_falsified": true,
+  "next_fix_evidence": "2026-08-25T103500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs",
+  "recorded_at": "2026-08-25T01:42:45Z"
+}

@@ -20,7 +20,7 @@ EV = ROOT / (
 )
 BASE = EV / "base_optp_out_stable.py"
 BASE_SHA = "ef2a80fb9eed1c117238bc7dfdf8bb172332581a27697e3e5c2c5b8818ea5c33"
-LIVE_SHA = "2ac2acc0c74578dc9e30db6df68ff01e189ae92db27ce58ae69a7e36d4c0157b"
+LIVE_SHA = "a8dcd96fe22657a9830e39fc63be8f9864ad471a0dacb734057a1d665e81e291"
 CWD = "/nix/store/an5jpyihbmgih4hyh0n0kjlvmfamvsmv-source"
 GHC = "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc"
 
