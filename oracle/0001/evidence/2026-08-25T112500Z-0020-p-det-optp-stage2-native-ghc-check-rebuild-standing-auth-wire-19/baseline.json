@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-08-25T112425Z",
+  "parent_commit": "bedccea01bddfea601e5c35c28101835618177b6",
+  "nix_version": "2.35.2",
+  "prefer_form": "nix build .#native-ghc --check",
+  "prefer_form_supported": false,
+  "prefer_form_error": "error: unrecognised flag '--check'",
+  "selected_form": "nix-build DRV --check",
+  "selected_argv": [
+    "nix-build",
+    "/nix/store/4wma2186y8iigv06dwscv0a2xld4587n-ghc-jvm-native-oracle-9.14.drv",
+    "--check",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "-o",
+    ".cache/native-ghc-standing-auth-wire-19-check"
+  ],
+  "modern_alias_documented_not_used": "nix build .#native-ghc --rebuild",
+  "wire18_out": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14",
+  "drv": "/nix/store/4wma2186y8iigv06dwscv0a2xld4587n-ghc-jvm-native-oracle-9.14.drv",
+  "flake_native_ghc_drvPath": "/nix/store/4wma2186y8iigv06dwscv0a2xld4587n-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_nix_output_hash": "sha256:1ppavbj533acx7bawvfyk6nsxqa5jxxxmgi3f60a65prxpdzhz5k",
+  "baseline_binary_sha256_ghc": "d48ea7725e436d3e66f6854d10206024fc43154f0c406e8cb9bfef31fa2c8a7f",
+  "wire18_out_preserved": true,
+  "gc_forbidden": true,
+  "offline_probe": {
+    "drv": "/nix/store/pf9gdf3c18n66w3w5rrdrah9z0hxnjp5-jvm-ghc-w19-check-probe.drv",
+    "stderr_token": "checking outputs of",
+    "original_out_survived": true,
+    "conclusion": "nix-build DRV --check performs a real check rebuild"
+  }
+}

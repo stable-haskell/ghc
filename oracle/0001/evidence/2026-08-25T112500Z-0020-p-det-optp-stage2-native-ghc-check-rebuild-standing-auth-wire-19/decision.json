@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-native-ghc-check-rebuild-wire-19",
+  "goal_id": "0020",
+  "wire": 19,
+  "wire_label": "check_rebuild",
+  "parent_commit": "bedccea01bddfea601e5c35c28101835618177b6",
+  "prior_evidence": "2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18",
+  "drv": "/nix/store/4wma2186y8iigv06dwscv0a2xld4587n-ghc-jvm-native-oracle-9.14.drv",
+  "nix_mode": "nix-build-drv-check",
+  "prefer_nix_build_check_supported": false,
+  "rebuild_flag_used": false,
+  "semantic_change": false,
+  "status": "running",
+  "launch_verification_ok": true,
+  "result": null,
+  "baseline": {
+    "nix_output_hash": "sha256:1ppavbj533acx7bawvfyk6nsxqa5jxxxmgi3f60a65prxpdzhz5k",
+    "binary_sha256_ghc": "d48ea7725e436d3e66f6854d10206024fc43154f0c406e8cb9bfef31fa2c8a7f",
+    "out": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14"
+  }
+}

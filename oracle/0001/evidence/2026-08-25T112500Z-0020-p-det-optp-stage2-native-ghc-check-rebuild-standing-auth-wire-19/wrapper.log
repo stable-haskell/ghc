@@ -1,0 +1,8 @@
+2026-08-25T11:28:07Z standing-auth-wire-19 supervisor_pid=41988 wall=14400s no_output=3600s prior_evidence=2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18 parent_commit=baaf0ba helper=84af39af label=semantic_rev41 launch=foreground_cursor_task network=offline argv=nix-build /nix/store/4wma2186y8iigv06dwscv0a2xld4587n-ghc-jvm-native-oracle-9.14.drv --check --max-jobs 1 --cores 4 --option substitute false -o /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-wire-19-check
+2026-08-25T11:28:07Z child_started pid=42051 pgid=42051
+2026-08-25T11:29:07Z heartbeat wall=60s silent=60s log_bytes=31268 supervisor_pid=41988 child_pid=42051
+2026-08-25T11:30:07Z heartbeat wall=120s silent=120s log_bytes=39456 supervisor_pid=41988 child_pid=42051
+2026-08-25T11:31:07Z heartbeat wall=180s silent=180s log_bytes=47600 supervisor_pid=41988 child_pid=42051
+2026-08-25T11:32:07Z heartbeat wall=240s silent=240s log_bytes=59278 supervisor_pid=41988 child_pid=42051
+2026-08-25T11:33:07Z heartbeat wall=300s silent=300s log_bytes=59578 supervisor_pid=41988 child_pid=42051
+2026-08-25T11:34:07Z heartbeat wall=360s silent=360s log_bytes=60220 supervisor_pid=41988 child_pid=42051
