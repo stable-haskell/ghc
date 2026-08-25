@@ -1,0 +1,164 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-review-346-window-reassessment",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "50be06020d09df1267c07a301415f018ee351d44",
+  "final_commit": "e5587841a1d23b1775a9126b87c3a7fe19e42611",
+  "prior_review_tag": "review-296",
+  "prior_review_commit": "50be06020d09df1267c07a301415f018ee351d44",
+  "status": "completed",
+  "summary": "VERDICT: 56 commits since review-296; feature work MUST stop until operator places review-346 tag. Window: wire 18 one Rev41 success; wire 19 proved nondeterminism (flags-fp 68.53%); Rev42 Dummy stabilization accepted; 030000Z check-rebuild preflight hold correct; 032000Z first realization failed with acceptable supervision (ghc-internal HsCpp headers); 033500Z permits bounded Rev43 design. No snapshot-unsafe critical/high unresolved. test_optp_out_stable.py byte-identical to 870c296. make check passes; make ready hits REVIEW REQUIRED. Goal 0020 completion still blocked.",
+  "checks": {
+    "commits_since_review_296": 56,
+    "make_review_status": "REVIEW REQUIRED (>=50)",
+    "make_validate": "pass",
+    "make_check": "pass",
+    "make_ready": "pass through check; fails review-status (expected)",
+    "attribution_co_authored_cursoragent_clean": true,
+    "live_optp_helper_sha256": "8bfec1bbdfad7630e993472b25e328809180770e846c480ea179e6f7c3604ba3",
+    "test_optp_out_stable_sha256": "4d4eed15f07118e1ad6c55a156ddaf6187d9fb7c9e79f65637cbce5ba6139a09",
+    "test_optp_out_stable_byte_identical_to_870c296": true,
+    "rev42_drv": "/nix/store/jcw89klg9mpvn1zmaip55ln5kb2x6850-ghc-jvm-native-oracle-9.14.drv",
+    "rev42_out": "/nix/store/qr3aa9a41iaycbj4ggrjfsmjy00n1mad-ghc-jvm-native-oracle-9.14",
+    "rev42_out_valid": false,
+    "rev42_out_check_validity_rc": 1,
+    "wire18_out": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14",
+    "wire18_out_valid": true,
+    "032000Z_launch_verification_ok": true,
+    "032000Z_done_exit": 1,
+    "032000Z_incomplete_out_preserved": ".cache/forensics/rev42-first-032000Z/qr3aa9a41-incomplete",
+    "032000Z_incomplete_out_disk_approx": "3.0G",
+    "032000Z_process_cleanup": "no leftover nix-build/supervise",
+    "032000Z_forensics_hsbaseconfig_present": true,
+    "030000Z_hold_no_launch_accepted": true,
+    "033500Z_fix_permitted": true,
+    "033500Z_p0_count": 1,
+    "033500Z_p1_count": 4,
+    "capture_wire_at_head": false,
+    "semantic_wiring_no_capture_attr": true,
+    "oracle_expected_unmodified_in_window": true,
+    "accepted_adr_unmodified_in_window": true
+  },
+  "findings": [
+    {
+      "id": "F346-H1",
+      "severity": "high",
+      "kind": "fact",
+      "text": "make review-status: 56 commits since review-296 on 50be060; AGENTS.md 50-commit gate triggered. Feature work must stop until this reassessment completes and review-346 tag placed by operator."
+    },
+    {
+      "id": "F346-H2",
+      "severity": "high",
+      "kind": "fact",
+      "text": "032000Z Rev42 first realization failed (done exit=1, wall≈1291.6s): stage2 ghc-internal HsCpp missing HsBaseConfig.h/EventConfig.h in SHADOW while headers exist under build/include in preserved incomplete out. Rev42 out qr3aa9a41… exists but nix-store --check-validity rc=1. Accepted falsifier; blocks AC6, check-rebuild, wire20; does NOT block review-346 tag."
+    },
+    {
+      "id": "F346-H3",
+      "severity": "high",
+      "kind": "carry-forward",
+      "text": "Wire-19 ABI-src residual (~31.47%) and AC6 false remain open after Rev42 Dummy flags-fp fix. wire20_permitted must stay false until valid Rev42+ out, check-rebuild triage, and fresh reviews."
+    },
+    {
+      "id": "F346-M1",
+      "severity": "medium",
+      "kind": "fact",
+      "text": "030000Z HOLD_NO_LAUNCH correct: 021500Z permitted exactly one check-rebuild; Rev42 out invalid; launching would have been first realization outside permission. 031500Z accepted hold and authorized one supervised first realization."
+    },
+    {
+      "id": "F346-M2",
+      "severity": "medium",
+      "kind": "fact",
+      "text": "Rev42 Dummy micro-suite (020000Z/021500Z) equalized flags-fp includes; production ghc-internal HsCpp build/include class not covered. 033500Z mechanistic gap: include_dir SHADOW mkdir without materialize_include_tree (autogen-only materializes)."
+    },
+    {
+      "id": "F346-M3",
+      "severity": "medium",
+      "kind": "decision",
+      "text": "033500Z Rev43 design direction sound: bounded materialize configure-generated build/include headers into SHADOW on include_dir path with mandatory characterization before production retry. Discharged for Phase 2 design after review-346 tag; does not authorize standing-auth builds."
+    },
+    {
+      "id": "F346-M4",
+      "severity": "medium",
+      "kind": "fact",
+      "text": "032000Z supervision hygiene acceptable: launch-verification.json ok=true with heartbeat; caps respected (--max-jobs 1, --cores 4, substitute false, no --check); incomplete out preserved (~3GB forensics); process cleanup verified."
+    },
+    {
+      "id": "F346-L1",
+      "severity": "low",
+      "kind": "fact",
+      "text": "56 commits since review-296: Moritz-only attribution on integration commits; git log message scan for co-authored/cursoragent clean."
+    },
+    {
+      "id": "F346-L2",
+      "severity": "low",
+      "kind": "fact",
+      "text": "tests/provenance/test_optp_out_stable.py SHA-256 4d4eed15… byte-identical to 870c296; Rev42 policy preserved. New characterization tests added for wire-19/Rev42 arc without editing protected baseline file."
+    },
+    {
+      "id": "F346-L3",
+      "severity": "low",
+      "kind": "carry-forward",
+      "text": "Goal 0020: no accepted native compiler manifest; artifacts/native-ghc/manifest.json absent; Goal 0001 blocked. AC6 false."
+    }
+  ],
+  "architecture": {
+    "optp_branching": "Wire 18 (Rev41): one valid supervised semantic realization (1jsdhs6s…). Wire 19: check-rebuild proved nondeterminism (vpfkzw57… vs 1jsdhs6s…); census flags-fp 7790 (68.53%) / ABI-src 3577 (31.47%). 014500Z named Dummy flags-fp cause ($out -I + outdir-family). Rev42 stabilize_out_rooted_includes_and_outdirs with copy-back equalizes Dummy micro; production failed at include_dir without header materialization.",
+    "rev42_stabilize_copy_back": "Rev42 helper 8bfec1bb… accepted for Dummy scope (021500Z). Production first realization (032000Z) falsified ghc-internal HsCpp delivery. Rev43 bounded fix targets include_dir materialization only; hsc2hs/no_out_optp unchanged.",
+    "gate_discipline": "030000Z hold correct (check needs valid out). 031500Z authorized first realization. 032000Z failure triaged in 033500Z. 50-commit gate unpaid at 56 commits; discharging via this review is the permitted unblock mechanism."
+  },
+  "security": {
+    "path_containment": "Rev42 stabilize raises OptPOutStableError on paths escaping $out. SHADOW trees per-cwd; forensics preserved under .cache/forensics with configure headers verified present.",
+    "launch_verification_integrity": "032000Z launch-verification.json ok=true with supervisor/child PIDs and heartbeat; no hand-promoted note fields observed in window supervised runs. Prior wire-11 breach remediated before review-296 tag.",
+    "evidence_tampering_risks": "Incomplete out forensics independently verified (HsBaseConfig.h present). Launch-verification audit tests in make check block ok=true without heartbeat/done footer cross-check."
+  },
+  "resources": {
+    "review_gate": "56 commits triggers stop; no further feature builds or standing-auth wires until review-346 tag.",
+    "032000Z_disk": "Incomplete out ~3.0G under .cache/forensics/rev42-first-032000Z/qr3aa9a41-incomplete; disk delta ~3.2M 1k-blocks during run; within investigation retention.",
+    "supervision_caps": "032000Z wall≈1291.6s under 14400s cap; no-output cap 3600s not breached; peak_nproc 1; process cleanup verified.",
+    "wire_budget": "Wire 19 + census + Rev42 arc consumed supervised host time without Goal completion; retry/wire20 remain gated."
+  },
+  "033500Z_p0_p1_resolution": {
+    "p0_discharged_for_tag": true,
+    "p0_blocks_retry_wire20_ac6": true,
+    "p1_carry_forward_informs_rev43": true,
+    "p1_block_rev43_design_after_tag": false,
+    "summary": "033500Z P0 (production failure) is an accepted falsifier recorded in 032000Z/033500Z evidence; it blocks retry, wire20, and AC6 until bounded fix+tests+fresh review, but does NOT block review-346 tag or Rev43 design authorization after tag. 033500Z P1 items (include_dir materialization gap, micro-suite scope gap, inference-only causal link, 50-commit carry-forward, ABI-src residual) are discharged as accepted carry-forward that INFORM Rev43 scope; they do not block rev43_design_permitted_after_tag."
+  },
+  "operator_decisions_required": [
+    {
+      "id": "OD-346-TAG",
+      "text": "Authorize placement of annotated git tag review-346 on HEAD (or post-evidence integration commit) to lift 50-commit feature freeze."
+    },
+    {
+      "id": "OD-REV43-PHASE2",
+      "text": "After tag: bounded Rev43 design (characterization tests + helper implementation) permitted; no standing-auth production build until Rev43 implementation passes tests and receives fresh adversarial review."
+    }
+  ],
+  "verdict": {
+    "may_place_review_346_tag": true,
+    "tag_placement_requires_operator_authorization": true,
+    "may_resume_feature_work_after_tag": true,
+    "rev43_design_permitted_after_tag": true,
+    "fix_permitted": true,
+    "retry_permitted": false,
+    "first_realization_permitted": false,
+    "check_rebuild_permitted": false,
+    "wire20_permitted": false,
+    "goal_0020_may_complete": false,
+    "p0_count_window": 1,
+    "p1_count_window_carry_forward": 5,
+    "high_findings_count": 3,
+    "next_permitted_work": "Integrate this reassessment evidence; operator places review-346 when authorized. After tag: bounded Rev43 design (tests + nix/optp_out_stable.py include_dir materialization) MAY proceed without production build. Documentation, audit tests, and diagnosis MAY continue. No standing-auth first realization, check-rebuild, or wire 20 until Rev43 implementation passes characterization and fresh review authorizes one supervised attempt. No push.",
+    "must_not": [
+      "place review-346 tag without operator authorization",
+      "launch standing-auth production build before Rev43 fix+tests+fresh review",
+      "mark 032000Z as success or Rev42 out valid",
+      "mark wire20_permitted true",
+      "weaken launch-verification audit or oracle expectations",
+      "edit tests/provenance/test_optp_out_stable.py for Rev43 (use new characterization tests)",
+      "push"
+    ]
+  },
+  "children_active": false
+}
