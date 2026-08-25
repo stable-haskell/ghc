@@ -26,7 +26,7 @@ b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f  docs/architect
 fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530  docs/operations/RESOURCE-BUDGETS.md
 d463cbf4dec23ef38abbff053a4c4c32cd0e1dae4a59a303a7ac76a2d92608ab  docs/operations/REVIEW-CHECKLIST.md
 7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe  docs/operations/SECURITY-AND-SUPPLY-CHAIN.md
-64e247a782ae7065b4f5ddc7d94049cc87defce19e00c1e8becbebeb5dae1724  docs/progress/index.html
+73566d912148056a5dc5bb3b69f9da07737f4ecdf76b474777360498e88ae574  docs/progress/index.html
 c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/SOURCE-REGISTER.md
 5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3  docs/roadmap/FILE-OWNERSHIP.md
 52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09  docs/roadmap/INTERFACE-MAP.md
@@ -2275,7 +2275,18 @@ a8dcd96fe22657a9830e39fc63be8f9864ad471a0dacb734057a1d665e81e291  oracle/0001/ev
 716abc9eb1669b1474d44846f08f7a4e6796163409cbb96e11ac5214cc774088  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/AUTHORIZED
 47e167f1718904a066f80bfd97fb2a77db81df73ba07d03cabeb1eda165e8798  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/README.md
 7f0b179a3f77c78fabe519be01c3955841814720213f38bd686cbe35cabb9e03  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/attribution-scan.md
+5116ab8aa42d02c31128c8087272d17a557842ce2f4a48b9717ec4406b413a16  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/diagnosis.md
+81d5655d58e21a7a53769402a799e8cf449986ce930884ca60d620fedac7a2d3  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/diagnostic-untrusted-README.md
+3e9d2526aa381cef2aec93dc7f310cd895276eb0d06708c32cde37a572d1415f  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/launch-verification.json
+dbfe3aad4bb27f40c474287898c16c0673d455e1396ae3404bb686efb074b088  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/measurements.json
+dc24b522bec594f262c0b54259558da70005cc22327f18a72d7b234a2aba3cfc  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/nix-build.stderr.log
+a034d3048034661726851eea7ff3c0a4d0ed77b97b7912e84e6da9a6bae29bdc  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/supervise.pid
+f2be7684f41893690b3c994822bf4d6056e01377fee5d12896acac71e10377de  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/supervise.stdout
 09a8caf8015337a742606a319e1046c56f9b7a33a5197ad2f3c31c96c93ba437  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/supervise_nix_build.py
+f2be7684f41893690b3c994822bf4d6056e01377fee5d12896acac71e10377de  oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/wrapper.log
+8d81edd86aea7934239c690e95bcf066db1746036c363d3421dc2385071d736a  oracle/0001/evidence/2026-08-25T114700Z-0020-review-246-window-reassessment/README.md
+f7502950935bf4f1aae5450d0cd7530c41dcdb399c4687c9033dc56bd4ba1f4c  oracle/0001/evidence/2026-08-25T114700Z-0020-review-246-window-reassessment/attribution-assessment.md
+939b0032a3cc6d29d31e928aedfaf9b22b0855dee7aa2a2b72b938bc2430d26a  oracle/0001/evidence/2026-08-25T114700Z-0020-review-246-window-reassessment/report.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
@@ -2321,7 +2332,7 @@ e3afc8880b05d79d0f845c586179a0827737f16958cf0eb41229d613910c7d09  scripts/verify
 bd79094eba840aef029c132e3583ffd74d798b93a95b64cdc804f79acd10ef98  state/goal-state.json
 6161eaa6903b218752661343bb76713b72ad1f16462243cc1782815da572fcba  state/leases.json
 6c6ec57de9f82ef42d82760f144a4571cb16b3cd6de33aaa7aa9fd65e8ab1fa1  tests/docs/__init__.py
-32ad0a9e6583254e9e0c0b88d39bec44b943f3e97f4a2b62b27a0c4a980f589b  tests/docs/test_progress_report.py
+18e663eef57bf5d1ceb07cc2649f8a2738439793a7736b00aca6c63d500d74d9  tests/docs/test_progress_report.py
 136e14140bad6f04a638c7c23bb16688760929af8cdb96052171f10df89b6425  tests/foundation/fakes/denylist.py
 08799b2d57db585a11fc56b2938e97dcea96bf23e80e4fd273567b62a596486f  tests/foundation/fakes/env_probe.py
 0cfb2334bfff394416a98835a0ef4b853bfd94715b97118e126288870b708352  tests/foundation/fakes/malformed.py
@@ -2450,3 +2461,4 @@ b550f6b3542b6d95434ef1b765cc25c4fbfc8954629364fe773cd6c2c345565f  tests/provenan
 43cb3b54fc09a2a54c483419046043b46bd9a12a6c8bb3b6a54ababdf2ce69d7  tests/provenance/test_stage1_codesign_repair.py
 d2a4de41874d223c0f1c00b00bb04556e6d021fbdd5fa9160a99a8d8478de9f1  tests/provenance/test_stage1_fwrite_ifacedynflags.py
 e1fd0886aaf13435667d27ce6e4806a6bcf3f653f8c54f7639fe1067f18fe14f  tests/provenance/test_stage1_index_units_inject.py
+c28773f9a2473d81bce6509a2242a2bbfb85860fca3127ed8762f83121219b29  tests/provenance/test_supervisor_launch_verification.py

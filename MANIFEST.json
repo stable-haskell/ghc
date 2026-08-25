@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2452,
+  "file_count": 2464,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 29275,
-      "sha256": "64e247a782ae7065b4f5ddc7d94049cc87defce19e00c1e8becbebeb5dae1724"
+      "bytes": 29290,
+      "sha256": "73566d912148056a5dc5bb3b69f9da07737f4ecdf76b474777360498e88ae574"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -11390,9 +11390,64 @@
       "sha256": "7f0b179a3f77c78fabe519be01c3955841814720213f38bd686cbe35cabb9e03"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/diagnosis.md",
+      "bytes": 1966,
+      "sha256": "5116ab8aa42d02c31128c8087272d17a557842ce2f4a48b9717ec4406b413a16"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/diagnostic-untrusted-README.md",
+      "bytes": 290,
+      "sha256": "81d5655d58e21a7a53769402a799e8cf449986ce930884ca60d620fedac7a2d3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/launch-verification.json",
+      "bytes": 270,
+      "sha256": "3e9d2526aa381cef2aec93dc7f310cd895276eb0d06708c32cde37a572d1415f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/measurements.json",
+      "bytes": 720,
+      "sha256": "dbfe3aad4bb27f40c474287898c16c0673d455e1396ae3404bb686efb074b088"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/nix-build.stderr.log",
+      "bytes": 123305,
+      "sha256": "dc24b522bec594f262c0b54259558da70005cc22327f18a72d7b234a2aba3cfc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/supervise.pid",
+      "bytes": 5,
+      "sha256": "a034d3048034661726851eea7ff3c0a4d0ed77b97b7912e84e6da9a6bae29bdc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/supervise.stdout",
+      "bytes": 469,
+      "sha256": "f2be7684f41893690b3c994822bf4d6056e01377fee5d12896acac71e10377de"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/supervise_nix_build.py",
       "bytes": 4645,
       "sha256": "09a8caf8015337a742606a319e1046c56f9b7a33a5197ad2f3c31c96c93ba437"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11/wrapper.log",
+      "bytes": 469,
+      "sha256": "f2be7684f41893690b3c994822bf4d6056e01377fee5d12896acac71e10377de"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T114700Z-0020-review-246-window-reassessment/README.md",
+      "bytes": 503,
+      "sha256": "8d81edd86aea7934239c690e95bcf066db1746036c363d3421dc2385071d736a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T114700Z-0020-review-246-window-reassessment/attribution-assessment.md",
+      "bytes": 425,
+      "sha256": "f7502950935bf4f1aae5450d0cd7530c41dcdb399c4687c9033dc56bd4ba1f4c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T114700Z-0020-review-246-window-reassessment/report.json",
+      "bytes": 6072,
+      "sha256": "939b0032a3cc6d29d31e928aedfaf9b22b0855dee7aa2a2b72b938bc2430d26a"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -11621,8 +11676,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 4550,
-      "sha256": "32ad0a9e6583254e9e0c0b88d39bec44b943f3e97f4a2b62b27a0c4a980f589b"
+      "bytes": 4533,
+      "sha256": "18e663eef57bf5d1ceb07cc2649f8a2738439793a7736b00aca6c63d500d74d9"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -12263,6 +12318,11 @@
       "path": "tests/provenance/test_stage1_index_units_inject.py",
       "bytes": 10098,
       "sha256": "e1fd0886aaf13435667d27ce6e4806a6bcf3f653f8c54f7639fe1067f18fe14f"
+    },
+    {
+      "path": "tests/provenance/test_supervisor_launch_verification.py",
+      "bytes": 3711,
+      "sha256": "c28773f9a2473d81bce6509a2242a2bbfb85860fca3127ed8762f83121219b29"
     }
   ]
 }
