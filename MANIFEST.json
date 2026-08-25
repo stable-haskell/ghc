@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2864,
+  "file_count": 2883,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 45577,
-      "sha256": "dfb7be6fff4c6f4f8b460a4d934cf2fa9b719af1c6c286f5f4fe8c7551f8ae89"
+      "bytes": 46447,
+      "sha256": "a7ec8442b772cc46b6379a94046e49a14ac26f41d2d157486350cf06410ddee6"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 16574,
-      "sha256": "b166b8cc56e60b938e6933d22966bf990d7d3842c293ed2474d50a656a98b909"
+      "bytes": 16867,
+      "sha256": "6dc8be0e981b959b749f4feda53d6a076b5313b70934ac5f2dc67635a377fc48"
     },
     {
       "path": "goals/INDEX.md",
@@ -496,8 +496,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 147101,
-      "sha256": "d0919f64ecab63599c5f574532e37aa8f39e6638243bf89d0b1978dcb5a77cf3"
+      "bytes": 148040,
+      "sha256": "a962967f282eb5de1b08289e44c5368fc3818c8d66d310171de02ceba1c7e5e9"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -13305,6 +13305,91 @@
       "sha256": "88fb95f3cf6222b323746874cc30ae98ee86e819a65bf9acd823b82ecb99294f"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/AUTHORIZED",
+      "bytes": 335,
+      "sha256": "c001c7f0a8d0d50f09bd4c563ed16aa3bcd8d3cc5f49da6432b0dd4c5aed59b9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/README.md",
+      "bytes": 1676,
+      "sha256": "e72d05df693c01d05095b69944dd39ace7eed7ed0837949780fcf2e04a7a569c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/conclusion.json",
+      "bytes": 935,
+      "sha256": "d6f179d1bd0d53cd0f6ec9f7f2c46017e3d11bedd60715749b58cdfa2e257283"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/launch-command.json",
+      "bytes": 1291,
+      "sha256": "61b40cd4db396386571a1fccf8b2435c386c02f3e2efa1dc66fdc09edea1da2f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/launch-verification-complete.json",
+      "bytes": 273,
+      "sha256": "8f6627829f7dc63527b499978539399af44242feac50ac360bf342217a56bae1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/launch-verification.json",
+      "bytes": 367,
+      "sha256": "2fb7a23b4af16acdd7eb5ce7c9cb9a612bf5f12a11a607e502af21799c8aacf1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/measurements.json",
+      "bytes": 2732,
+      "sha256": "a1073a0231b5efdbbfad5bbce0ffdc513fdba1195ef02870afe3a6ecdf289ec7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/nix-build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/nix-build.stderr.log",
+      "bytes": 148450,
+      "sha256": "0c8282f7e17fc2716829d3e8867064a8e9b04512df7a5327500155b1bd6d3324"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/preflight.json",
+      "bytes": 2605,
+      "sha256": "d3e86146484ca61219a8667a87350c4e43cb6a155251e24f5a2eadb68aa18386"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/supervise.pid",
+      "bytes": 5,
+      "sha256": "bc1e3c99ebffa7a2b64cf337d9140c1eb4a4c4f0e24c23489ccb986432d4313d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/supervise.stdout",
+      "bytes": 3099,
+      "sha256": "9fd43ddce464039814bb0b7a298fb6100b70668ea4fed0dbc1d3ae20c62a8596"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/supervise_nix_build.py",
+      "bytes": 5966,
+      "sha256": "6677e29094faf187ce97061506af65c74b32b6cbae3fac991bda9dde24d543e1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth/wrapper.log",
+      "bytes": 3099,
+      "sha256": "9fd43ddce464039814bb0b7a298fb6100b70668ea4fed0dbc1d3ae20c62a8596"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T073500Z-0020-rev43-first-realization-failure-adversarial-review/README.md",
+      "bytes": 796,
+      "sha256": "6ab6769d1ddfa6db064c2fb155f8bea5dbdb10da49c7bd01afe52a835d1b9039"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T073500Z-0020-rev43-first-realization-failure-adversarial-review/findings.json",
+      "bytes": 1140,
+      "sha256": "3fd3703e44d94c3a149913bfc21d5ecc64ab25da09565d9c655d7f9c8a5d08e6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T073500Z-0020-rev43-first-realization-failure-adversarial-review/review.json",
+      "bytes": 7567,
+      "sha256": "643195b8c7f8b6bb71a77715d230adde0f5ab80e29eabc72d33eebdf487d437f"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -14218,6 +14303,16 @@
       "path": "tests/provenance/test_optp_stage2_rev43_build_include_materialize_060000Z.py",
       "bytes": 21665,
       "sha256": "3e248b2f2079dd52003414e2af1b9e199cdf554cbbeb396fe40911c787c210cd"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_rev43_first_realization_070000Z.py",
+      "bytes": 3338,
+      "sha256": "1bd76aeea25b7722d8b586741c7bdffb5c9120c3922fbcdda5e46d892ddeb508"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_rev43_first_realization_failure_adversarial_review_073500Z.py",
+      "bytes": 1670,
+      "sha256": "016007c919982dd206749e8433dc3d1e19accdf22249979c13f9b68877e2c5c9"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rts_unique_rsp_shadow_mkdir_race_070800Z.py",
