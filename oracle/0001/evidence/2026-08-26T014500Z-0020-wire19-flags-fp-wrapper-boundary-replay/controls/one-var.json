@@ -20,7 +20,7 @@
     "id": "C4_object_determinism_on",
     "variable": "-fobject-determinism",
     "present": true,
-    "flags_fingerprint": "49025fcc9c0dd0f036179d44cb414c78",
+    "flags_fingerprint": "73a19ce4e9bd33f60fb74c97cc6df8df",
     "rc": 0,
     "matched_wire19": []
   },
@@ -28,7 +28,7 @@
     "id": "C4_object_determinism_off",
     "variable": "-fobject-determinism",
     "present": false,
-    "flags_fingerprint": "d88db6a4e9581ba7869b35604578a11f",
+    "flags_fingerprint": "b9d5207940612b33229787826f6cbbf0",
     "rc": 0,
     "matched_wire19": []
   },

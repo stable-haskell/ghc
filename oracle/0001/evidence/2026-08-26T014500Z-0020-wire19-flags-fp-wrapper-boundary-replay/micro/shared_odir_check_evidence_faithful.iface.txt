@@ -6,12 +6,12 @@ Way: Wanted ,
      got    
 interface Dummy [self-recomp] 9140
   ABI hash: d2b641185edec55bf9e5db6bee9551d3
-  interface hash: 6ce59f33ef6cb92a018c98d642ce2086
+  interface hash: 2841d193adba08632b1c1584f7d6419a
   export avails hash: 93b885adfe0da089cdf634904fd59f71
   orphan-like hash: 8cd14c27f8c630e9d035cb723f81381d
 Self-Recomp
   src hash: 0d3ca1a441a7aed9ba761273f5408e3f
-  flags: fingerprint: d07658544c80b742c8224e8f3fefb895
+  flags: fingerprint: 2bf43524eea7df2c055850f77d3e0c4c
          main-is: Nothing
          safe-mode: none
          lang: Just Haskell2010
@@ -22,21 +22,21 @@ Self-Recomp
                 ImplicitStagePersistence]
          cpp-options:
            includes:
-             /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/odir-shared/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/odir-shared/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/global-autogen/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build
+             /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-7gile1y8/odir-shared/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-7gile1y8/odir-shared/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/global-autogen/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build
            opts:
              -U__PIC__-D__PIC__
            signature:
              (2a0fe3ec4b97ad2b112ed91b949a031a) []
          js-options:
            includes:
-             /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/odir-shared/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/odir-shared/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/global-autogen/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build
+             /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-7gile1y8/odir-shared/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-7gile1y8/odir-shared/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/global-autogen/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build
            opts:
              -U__PIC__-D__PIC__
            signature:
              (00000000000000000000000000000000) []
          cmm-options:
            includes:
-             /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/odir-shared/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/odir-shared/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/global-autogen/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build
+             /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-7gile1y8/odir-shared/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-7gile1y8/odir-shared/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/global-autogen/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build
            opts:
              -U__PIC__-D__PIC__
            signature:

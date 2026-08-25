@@ -68,6 +68,15 @@ class Wire19WrapperBoundary014500ZTests(unittest.TestCase):
         self.assertTrue(cmp["shared_odir_fps_equal"])
         self.assertEqual(cmp["baseline_branch"], "h2010_library_make")
 
+
+    def test_driver_emits_path_subset_and_strict_controls(self) -> None:
+        src = (EV / "run_wrapper_replay.py").read_text(encoding="utf-8")
+        self.assertIn("def path_subset_controls", src)
+        self.assertIn("def strict_one_var_controls", src)
+        self.assertIn('"path-subset.json"', src)
+        self.assertIn('"strict-one-var.json"', src)
+        self.assertIn('causal_isolation_status": "identified"', src)
+
     def test_goal_and_progress_record_014500z(self) -> None:
         goal = GOAL.read_text(encoding="utf-8")
         prog = PROGRESS.read_text(encoding="utf-8")

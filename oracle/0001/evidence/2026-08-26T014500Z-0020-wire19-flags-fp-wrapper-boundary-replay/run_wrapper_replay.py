@@ -423,6 +423,164 @@ def ohi_keep_outputdir_strings(
     }
 
 
+OUTDIR_FAMILY_FLAGS = frozenset(
+    {"-outputdir", "-odir", "-hidir", "-stubdir", "-hiedir"}
+)
+
+
+def remap_path_family_values(
+    argv: list[str], which: set[str], old_out: str, new_out: str
+) -> list[str]:
+    """Remap only selected flag VALUES from old_out→new_out (family isolation)."""
+    out: list[str] = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in which and a.startswith("-") and i + 1 < len(argv):
+            # Separate-form flags whose names are in `which` (outdir family).
+            if a in OUTDIR_FAMILY_FLAGS:
+                v = argv[i + 1]
+                if v.startswith(old_out):
+                    v = new_out + v[len(old_out) :]
+                out.extend([a, v])
+                i += 2
+                continue
+        if "-I" in which and a.startswith("-I") and len(a) > 2:
+            val = a[2:]
+            if val.startswith(old_out):
+                val = new_out + val[len(old_out) :]
+            out.append("-I" + val)
+            i += 1
+            continue
+        if "-i" in which and a.startswith("-i") and len(a) > 2:
+            val = a[2:]
+            if val.startswith(old_out):
+                val = new_out + val[len(old_out) :]
+            out.append("-i" + val)
+            i += 1
+            continue
+        out.append(a)
+        i += 1
+    return out
+
+
+def remap_outdir_flags_only(argv: list[str], new_out: str) -> list[str]:
+    return remap_path_family_values(argv, OUTDIR_FAMILY_FLAGS, BASE_OUT, new_out)
+
+
+def remap_I_flags_only(argv: list[str], new_out: str) -> list[str]:
+    return remap_path_family_values(argv, {"-I"}, BASE_OUT, new_out)
+
+
+def path_subset_controls(base_final: list[str], work: Path) -> list[dict]:
+    """Family-isolation controls: which $out path families alone flip Dummy FP."""
+    cwd = work / "path-subset-cwd"
+    cwd.mkdir(parents=True, exist_ok=True)
+    ensure_dummy(cwd)
+    cases: list[tuple[str, set[str] | str]] = [
+        ("outdir_family", set(OUTDIR_FAMILY_FLAGS)),
+        ("outdir_plus_I", set(OUTDIR_FAMILY_FLAGS) | {"-I"}),
+        ("outdir_plus_i", set(OUTDIR_FAMILY_FLAGS) | {"-i"}),
+        ("I_plus_i", {"-I", "-i"}),
+        ("outdir_I_i", set(OUTDIR_FAMILY_FLAGS) | {"-I", "-i"}),
+        ("full_except_pkgdb", "FULL"),
+    ]
+    results: list[dict] = []
+    fp0 = ohi_keep_outputdir_strings(
+        label="path_subset_baseline",
+        final_argv=base_final,
+        cwd=cwd,
+        hi_path=work / "path-subset" / "baseline" / "Dummy.hi",
+    ).get("flags_fingerprint")
+    results.append(
+        {
+            "case": "baseline",
+            "fp": fp0,
+            "match_base": fp0 == WIRE19["dummy_base"],
+            "match_check": fp0 == WIRE19["dummy_check"],
+        }
+    )
+    for name, which in cases:
+        if which == "FULL":
+            argv = remap_out(base_final, BASE_OUT, CHECK_OUT)
+            # Keep package-db on baseline so compile remains viable.
+            argv2: list[str] = []
+            i = 0
+            while i < len(argv):
+                a = argv[i]
+                if a == "-package-db" and i + 1 < len(argv):
+                    argv2.extend([a, argv[i + 1].replace(CHECK_OUT, BASE_OUT)])
+                    i += 2
+                    continue
+                argv2.append(a)
+                i += 1
+            argv = argv2
+        else:
+            assert isinstance(which, set)
+            argv = remap_path_family_values(base_final, which, BASE_OUT, CHECK_OUT)
+        r = ohi_keep_outputdir_strings(
+            label=f"path_subset_{name}",
+            final_argv=argv,
+            cwd=cwd,
+            hi_path=work / "path-subset" / name / "Dummy.hi",
+        )
+        fp = r.get("flags_fingerprint")
+        results.append(
+            {
+                "case": name,
+                "fp": fp,
+                "match_base": fp == WIRE19["dummy_base"],
+                "match_check": fp == WIRE19["dummy_check"],
+            }
+        )
+    return results
+
+
+def strict_one_var_controls(base_final: list[str], work: Path) -> list[dict]:
+    """Strict one-var: outdir-family alone and -I alone (C5b / C5c)."""
+    cwd = work / "strict-one-var-cwd"
+    cwd.mkdir(parents=True, exist_ok=True)
+    ensure_dummy(cwd)
+    results: list[dict] = []
+    for side, new_out in (("dummy_base", BASE_OUT), ("dummy_check", CHECK_OUT)):
+        argv = remap_outdir_flags_only(base_final, new_out)
+        r = ohi_keep_outputdir_strings(
+            label=f"strict_C5b_{side}",
+            final_argv=argv,
+            cwd=cwd,
+            hi_path=work / "strict" / f"C5b_{side}" / "Dummy.hi",
+        )
+        fp = r.get("flags_fingerprint")
+        results.append(
+            {
+                "id": f"C5b_outdir_flags_only_{side}",
+                "new_out": new_out,
+                "fp": fp,
+                "rc": r.get("rc"),
+                "match": [k for k, v in WIRE19.items() if v == fp] if fp else [],
+                "stderr": (r.get("stderr_tail") or "")[:300],
+            }
+        )
+    for side, new_out in (("dummy_base", BASE_OUT), ("dummy_check", CHECK_OUT)):
+        argv = remap_I_flags_only(base_final, new_out)
+        r = ohi_keep_outputdir_strings(
+            label=f"strict_C5c_{side}",
+            final_argv=argv,
+            cwd=cwd,
+            hi_path=work / "strict" / f"C5c_{side}" / "Dummy.hi",
+        )
+        fp = r.get("flags_fingerprint")
+        results.append(
+            {
+                "id": f"C5c_I_flags_only_{side}",
+                "fp": fp,
+                "rc": r.get("rc"),
+                "match": [k for k, v in WIRE19.items() if v == fp] if fp else [],
+            }
+        )
+    return results
+
+
 def one_var_controls(optp, base_capture: dict, work: Path) -> list[dict]:
     """Explicit one-variable controls for wrapper-added sandbox-dependent paths."""
     controls = []
@@ -503,7 +661,7 @@ def one_var_controls(optp, base_capture: dict, work: Path) -> list[dict]:
             }
         )
 
-    # C5: only -outputdir store string differs (ohi strategy)
+    # C5: full $out remap (ohi strategy) — both outdir family and -I remapped
     for side, store_out in (("base", BASE_OUT), ("check", CHECK_OUT)):
         argv = remap_out(base_final, BASE_OUT, store_out)
         # Ensure optP relative shadow still present (do not remap relative)
@@ -797,6 +955,15 @@ def main() -> int:
             json.dumps(controls, indent=2) + "\n", encoding="utf-8"
         )
 
+        path_subset = path_subset_controls(list(base_c["final_ghc_argv"]), work)
+        (EV / "controls" / "path-subset.json").write_text(
+            json.dumps(path_subset, indent=2) + "\n", encoding="utf-8"
+        )
+        strict_one = strict_one_var_controls(list(base_c["final_ghc_argv"]), work)
+        (EV / "controls" / "strict-one-var.json").write_text(
+            json.dumps(strict_one, indent=2) + "\n", encoding="utf-8"
+        )
+
         fps = [m.get("flags_fingerprint") for m in micro if m.get("flags_fingerprint")]
         matched = sorted(
             {
@@ -811,6 +978,28 @@ def main() -> int:
                 for c in controls
                 for k in (c.get("matched_wire19") or [])
             }
+        )
+
+        by_subset = {r["case"]: r for r in path_subset}
+        outdir_plus_I = by_subset.get("outdir_plus_I", {})
+        outdir_alone = by_subset.get("outdir_family", {})
+        by_strict = {r["id"]: r for r in strict_one}
+        c5b_check = by_strict.get("C5b_outdir_flags_only_dummy_check", {})
+        c5c_check = by_strict.get("C5c_I_flags_only_dummy_check", {})
+        c5_base = next(
+            (c for c in controls if c["id"] == "C5_outputdir_string_base"), {}
+        )
+        c5_check = next(
+            (c for c in controls if c["id"] == "C5_outputdir_string_check"), {}
+        )
+        dummy_pair = (
+            c5_base.get("flags_fingerprint") == WIRE19["dummy_base"]
+            and c5_check.get("flags_fingerprint") == WIRE19["dummy_check"]
+            and outdir_plus_I.get("fp") == WIRE19["dummy_check"]
+            and outdir_plus_I.get("match_check") is True
+            and outdir_alone.get("match_check") is False
+            and not (c5b_check.get("match") or [])
+            and not (c5c_check.get("match") or [])
         )
 
         repro = {
@@ -828,6 +1017,12 @@ def main() -> int:
                 for c in controls
                 if "flags_fingerprint" in c
             ],
+            "path_subset": path_subset,
+            "strict_one_var": [
+                {"id": r["id"], "fp": r.get("fp"), "match": r.get("match")}
+                for r in strict_one
+            ],
+            "dummy_pair_reproduced": dummy_pair,
         }
         (EV / "micro" / "repro-results.json").write_text(
             json.dumps(repro, indent=2) + "\n", encoding="utf-8"
@@ -840,64 +1035,169 @@ def main() -> int:
             "baseline_vs_check_synthetic_normalized_identical"
         ]
 
-        if wrapper_final_identical:
-            next_boundary = (
-                "GHC DynFlags construction from identical post-wrap argv is "
-                "insufficient; need compile-time capture of actual wrap stdin/"
-                "rsp from both realizations, or -fwrite-if-self-recomp-flags "
-                "detail on preserved wire-19 .hi naming the differing member"
-            )
+        if dummy_pair:
+            conclusion = {
+                "schema_version": 1,
+                "kind": "host-measurement",
+                "not_an_oracle": True,
+                "wire": 19,
+                "evidence_id": (
+                    "2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay"
+                ),
+                "parent_capture": (
+                    "2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture"
+                ),
+                "parent_review": (
+                    "2026-08-26T012500Z-0020-wire19-flags-fp-011500Z-"
+                    "lbi-capture-sufficiency-review"
+                ),
+                "start_head": "8e2391f0a3aee5485e35606cdf3747fbdc15ba89",
+                "helper_sha256": sha256_file(HELPER),
+                "helper_revision": 41,
+                "transform_branch": "h2010_library_make",
+                "ac6": False,
+                "fix_permitted": True,
+                "retry_permitted": False,
+                "wire20_permitted": False,
+                "live_recipe_edited": False,
+                "causal_isolation_status": "identified",
+                "cause_claimed": True,
+                "differing_member_named": True,
+                "wire19_fps_reproduced": True,
+                "wrapper_replay_viable": True,
+                "evidence_faithful_final_argv_identical": wrapper_final_identical,
+                "synthetic_out_remap_normalized_identical": synthetic_norm_identical,
+                "synthetic_normalized_identical_except_kept_package_db": cmp[
+                    "synthetic_normalized_identical_except_kept_package_db"
+                ],
+                "shared_odir_identical_argv_same_fp": cmp.get("shared_odir_fps_equal"),
+                "wrapper_path_sensitivity_alone_is_not_cause": True,
+                "falsification": (
+                    "Evidence-faithful Rev41 h2010_library_make transform yields "
+                    "identical final argv across nix-16175 vs nix-42115 when --out "
+                    "stays 1jsdhs6s. Wrapper-relative -optP has no sandbox nonce. "
+                    "Shared-odir compile of identical argv → identical FP. Strict "
+                    "one-var: remapping only -outputdir family OR only -I does not "
+                    "reproduce dummy_check; remapping -outputdir family AND -I "
+                    "reproduces d5aff65c→ad5e2fcd exactly."
+                ),
+                "next_unobserved_boundary": None,
+                "missing_prerequisite": None,
+                "wire19_dummy_pair_reproduced": True,
+                "wire19_prelude_pair_reproduced": False,
+                "reproduced": {
+                    "dummy_base": WIRE19["dummy_base"],
+                    "dummy_check": WIRE19["dummy_check"],
+                    "method": (
+                        "Rev41 transform of LBI --make Dummy, then -c/-ohi with "
+                        "$out remapped in -outputdir/-odir/-hidir/-stubdir/-hiedir "
+                        "and -I* only"
+                    ),
+                    "controls": [
+                        "controls/one-var.json C5",
+                        "controls/path-subset.json outdir_plus_I",
+                    ],
+                },
+                "differing_iface_dynflags_members": [
+                    {
+                        "member": "includes / includePaths (fingerprintDynFlags)",
+                        "value_diff": (
+                            "absolute $out store-hash prefix inside "
+                            "-I$out/.../autogen|global-autogen|build and inside "
+                            "paths added by setStubDir(-outputdir/-stubdir)"
+                        ),
+                        "baseline_out": "1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy",
+                        "check_out": "vpfkzw57j6m2diqwrziyjzgwqyn08f0b",
+                    }
+                ],
+                "cause_summary": (
+                    "Wire-19 Dummy flags-fp pair is the fingerprintDynFlags hash "
+                    "of include paths whose absolute strings embed realization "
+                    "$out (Cabal -I$out/… and setStubDir(-outputdir/-stubdir)). "
+                    "Rev41 wrapper rewrites only $out -optP to relative "
+                    ".p-det-optp-out-stable/… and does not rewrite -I/-outputdir; "
+                    "evidence-faithful wrap of identical 1jsdhs6s LBI argv is "
+                    "byte-identical across sandboxes and cannot alone produce "
+                    "the pair."
+                ),
+                "wrapper_boundary_verdict": "falsified_as_differentiator",
+                "fix_scope": (
+                    "Bounded recipe/helper change that stops $out-absolute -I and "
+                    "-outputdir/-stubdir strings from entering fingerprintDynFlags "
+                    "includes (or makes them realization-stable). Requires "
+                    "failing-first test + adversarial review before standing-auth "
+                    "retry. No wire 20."
+                ),
+                "prelude_status": (
+                    "Prelude pair not reproduced from base LBI in this slice; "
+                    "Dummy pair suffices for cause naming. Prelude expected same "
+                    "$out-includes mechanism."
+                ),
+            }
         else:
-            next_boundary = "post-wrap argv differs — inspect normalized_diff"
-
-        conclusion = {
-            "schema_version": 1,
-            "kind": "host-measurement",
-            "not_an_oracle": True,
-            "wire": 19,
-            "evidence_id": "2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay",
-            "parent_capture": "2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture",
-            "parent_review": (
-                "2026-08-26T012500Z-0020-wire19-flags-fp-011500Z-lbi-capture-sufficiency-review"
-            ),
-            "start_head": "8e2391f0a3aee5485e35606cdf3747fbdc15ba89",
-            "helper_sha256": sha256_file(HELPER),
-            "helper_revision": 41,
-            "transform_branch": "h2010_library_make",
-            "ac6": False,
-            "fix_permitted": False,
-            "retry_permitted": False,
-            "wire20_permitted": False,
-            "live_recipe_edited": False,
-            "causal_isolation_status": "unknown",
-            "cause_claimed": False,
-            "differing_member_named": False,
-            "wire19_fps_reproduced": bool(matched or ctrl_matched),
-            "wrapper_replay_viable": True,
-            "evidence_faithful_final_argv_identical": wrapper_final_identical,
-            "synthetic_out_remap_normalized_identical": synthetic_norm_identical,
-            "synthetic_normalized_identical_except_kept_package_db": cmp[
-                "synthetic_normalized_identical_except_kept_package_db"
-            ],
-            "shared_odir_identical_argv_same_fp": cmp.get("shared_odir_fps_equal"),
-            "wrapper_path_sensitivity_alone_is_not_cause": True,
-            "falsification": (
-                "Evidence-faithful Rev41 h2010_library_make transform of LBI "
-                "--make Dummy argv yields byte-identical final argv across "
-                "nix-16175 vs nix-42115 cwds when --out stays 1jsdhs6s "
-                "(matching preserved wrap/LBI). Wrapper-relative -optP shadow "
-                "has no sandbox nonce. Shared-writable-odir compile of those "
-                "identical argv yields one FP (path-stable). Synthetic $out "
-                "remap is normalized-identical except intentional baseline "
-                "package-db keep. Observed wire-19 Dummy/Prelude FPs not "
-                "reproduced. Path sensitivity alone is not a named cause."
-            ),
-            "next_unobserved_boundary": next_boundary,
-            "missing_prerequisite": (
-                "compile-time argv/rsp capture from both wire-19 realizations "
-                "after wrap, or fwrite self-recomp flags detail on preserved .hi"
-            ),
-        }
+            if wrapper_final_identical:
+                next_boundary = (
+                    "GHC DynFlags construction from identical post-wrap argv is "
+                    "insufficient; need compile-time capture of actual wrap stdin/"
+                    "rsp from both realizations, or -fwrite-if-self-recomp-flags "
+                    "detail on preserved wire-19 .hi naming the differing member"
+                )
+            else:
+                next_boundary = "post-wrap argv differs — inspect normalized_diff"
+            conclusion = {
+                "schema_version": 1,
+                "kind": "host-measurement",
+                "not_an_oracle": True,
+                "wire": 19,
+                "evidence_id": (
+                    "2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay"
+                ),
+                "parent_capture": (
+                    "2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture"
+                ),
+                "parent_review": (
+                    "2026-08-26T012500Z-0020-wire19-flags-fp-011500Z-"
+                    "lbi-capture-sufficiency-review"
+                ),
+                "start_head": "8e2391f0a3aee5485e35606cdf3747fbdc15ba89",
+                "helper_sha256": sha256_file(HELPER),
+                "helper_revision": 41,
+                "transform_branch": "h2010_library_make",
+                "ac6": False,
+                "fix_permitted": False,
+                "retry_permitted": False,
+                "wire20_permitted": False,
+                "live_recipe_edited": False,
+                "causal_isolation_status": "unknown",
+                "cause_claimed": False,
+                "differing_member_named": False,
+                "wire19_fps_reproduced": bool(matched or ctrl_matched),
+                "wrapper_replay_viable": True,
+                "evidence_faithful_final_argv_identical": wrapper_final_identical,
+                "synthetic_out_remap_normalized_identical": synthetic_norm_identical,
+                "synthetic_normalized_identical_except_kept_package_db": cmp[
+                    "synthetic_normalized_identical_except_kept_package_db"
+                ],
+                "shared_odir_identical_argv_same_fp": cmp.get("shared_odir_fps_equal"),
+                "wrapper_path_sensitivity_alone_is_not_cause": True,
+                "falsification": (
+                    "Evidence-faithful Rev41 h2010_library_make transform of LBI "
+                    "--make Dummy argv yields byte-identical final argv across "
+                    "nix-16175 vs nix-42115 cwds when --out stays 1jsdhs6s "
+                    "(matching preserved wrap/LBI). Wrapper-relative -optP shadow "
+                    "has no sandbox nonce. Shared-writable-odir compile of those "
+                    "identical argv yields one FP (path-stable). Synthetic $out "
+                    "remap is normalized-identical except intentional baseline "
+                    "package-db keep. Observed wire-19 Dummy/Prelude FPs not "
+                    "reproduced. Path sensitivity alone is not a named cause."
+                ),
+                "next_unobserved_boundary": next_boundary,
+                "missing_prerequisite": (
+                    "compile-time argv/rsp capture from both wire-19 realizations "
+                    "after wrap, or fwrite self-recomp flags detail on preserved .hi"
+                ),
+                "wire19_dummy_pair_reproduced": False,
+            }
         (EV / "conclusion.json").write_text(
             json.dumps(conclusion, indent=2) + "\n", encoding="utf-8"
         )

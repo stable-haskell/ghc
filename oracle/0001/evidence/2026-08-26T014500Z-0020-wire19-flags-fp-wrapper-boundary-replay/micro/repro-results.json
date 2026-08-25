@@ -10,51 +10,51 @@
       "label": "shared_odir_baseline",
       "rc": 0,
       "timeout": false,
-      "wall_s": 0.616,
-      "flags_fingerprint": "d07658544c80b742c8224e8f3fefb895",
+      "wall_s": 0.682,
+      "flags_fingerprint": "2bf43524eea7df2c055850f77d3e0c4c",
       "stderr_tail": "",
       "cmd_len": 37,
-      "writable_odir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/odir-shared",
+      "writable_odir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-7gile1y8/odir-shared",
       "matched_wire19": []
     },
     {
       "label": "shared_odir_check_evidence_faithful",
       "rc": 0,
       "timeout": false,
-      "wall_s": 0.277,
-      "flags_fingerprint": "d07658544c80b742c8224e8f3fefb895",
+      "wall_s": 0.308,
+      "flags_fingerprint": "2bf43524eea7df2c055850f77d3e0c4c",
       "stderr_tail": "",
       "cmd_len": 37,
-      "writable_odir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/odir-shared",
+      "writable_odir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-7gile1y8/odir-shared",
       "matched_wire19": []
     },
     {
       "label": "writable_odir_baseline",
       "rc": 0,
       "timeout": false,
-      "wall_s": 0.207,
-      "flags_fingerprint": "3e802a3d88772aad2f6abf26f5381e45",
+      "wall_s": 0.213,
+      "flags_fingerprint": "1969a2552219af3a5557d9a86e3fd269",
       "stderr_tail": "",
       "cmd_len": 37,
-      "writable_odir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/odir-baseline",
+      "writable_odir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-7gile1y8/odir-baseline",
       "matched_wire19": []
     },
     {
       "label": "writable_odir_check_evidence_faithful",
       "rc": 0,
       "timeout": false,
-      "wall_s": 0.247,
-      "flags_fingerprint": "ccaf2f063f8d937c34e0f66d47de8592",
+      "wall_s": 0.214,
+      "flags_fingerprint": "0c6c67b84ac7d662dfd7da6db8478c4e",
       "stderr_tail": "",
       "cmd_len": 37,
-      "writable_odir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/odir-check_evidence_faithful",
+      "writable_odir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-7gile1y8/odir-check_evidence_faithful",
       "matched_wire19": []
     },
     {
       "label": "ohi_keep_outputdir_baseline",
       "rc": 0,
       "timeout": false,
-      "wall_s": 0.166,
+      "wall_s": 0.18,
       "flags_fingerprint": "d5aff65cbc0bec99e0c427408e493e15",
       "stderr_tail": "",
       "matched_wire19": [
@@ -66,8 +66,8 @@
       "label": "ohi_keep_outputdir_synthetic_check",
       "rc": 0,
       "timeout": false,
-      "wall_s": 0.225,
-      "flags_fingerprint": "c467ea0cb324a866c5569efd8778ff76",
+      "wall_s": 0.251,
+      "flags_fingerprint": "3c478fdc15fb247e684daa74ad215fd6",
       "stderr_tail": "",
       "matched_wire19": [],
       "note": "kept store -outputdir strings; -c Dummy.hs + -ohi/-o to temp"
@@ -76,25 +76,26 @@
   "any_wire19_match": true,
   "matched_wire19": [
     "dummy_base",
+    "dummy_base",
     "dummy_check"
   ],
   "fingerprints_seen": [
-    "d07658544c80b742c8224e8f3fefb895",
-    "d07658544c80b742c8224e8f3fefb895",
-    "3e802a3d88772aad2f6abf26f5381e45",
-    "ccaf2f063f8d937c34e0f66d47de8592",
+    "2bf43524eea7df2c055850f77d3e0c4c",
+    "2bf43524eea7df2c055850f77d3e0c4c",
+    "1969a2552219af3a5557d9a86e3fd269",
+    "0c6c67b84ac7d662dfd7da6db8478c4e",
     "d5aff65cbc0bec99e0c427408e493e15",
-    "c467ea0cb324a866c5569efd8778ff76"
+    "3c478fdc15fb247e684daa74ad215fd6"
   ],
   "controls_summary": [
     {
       "id": "C4_object_determinism_on",
-      "fp": "49025fcc9c0dd0f036179d44cb414c78",
+      "fp": "73a19ce4e9bd33f60fb74c97cc6df8df",
       "matched": []
     },
     {
       "id": "C4_object_determinism_off",
-      "fp": "d88db6a4e9581ba7869b35604578a11f",
+      "fp": "b9d5207940612b33229787826f6cbbf0",
       "matched": []
     },
     {
@@ -112,5 +113,75 @@
       ]
     }
   ],
-  "cause": "includes via -I$out + setStubDir(outputdir)"
+  "path_subset": [
+    {
+      "case": "baseline",
+      "fp": "d5aff65cbc0bec99e0c427408e493e15",
+      "match_base": true,
+      "match_check": false
+    },
+    {
+      "case": "outdir_family",
+      "fp": "bb55f6959297714d2d9d1db9288c68bb",
+      "match_base": false,
+      "match_check": false
+    },
+    {
+      "case": "outdir_plus_I",
+      "fp": "ad5e2fcd4a885e8dd6d8f3d6b5661d54",
+      "match_base": false,
+      "match_check": true
+    },
+    {
+      "case": "outdir_plus_i",
+      "fp": "bb55f6959297714d2d9d1db9288c68bb",
+      "match_base": false,
+      "match_check": false
+    },
+    {
+      "case": "I_plus_i",
+      "fp": "294ea9b1d39700fc942ed66a02946c8d",
+      "match_base": false,
+      "match_check": false
+    },
+    {
+      "case": "outdir_I_i",
+      "fp": "ad5e2fcd4a885e8dd6d8f3d6b5661d54",
+      "match_base": false,
+      "match_check": true
+    },
+    {
+      "case": "full_except_pkgdb",
+      "fp": "ad5e2fcd4a885e8dd6d8f3d6b5661d54",
+      "match_base": false,
+      "match_check": true
+    }
+  ],
+  "strict_one_var": [
+    {
+      "id": "C5b_outdir_flags_only_dummy_base",
+      "fp": "d5aff65cbc0bec99e0c427408e493e15",
+      "match": [
+        "dummy_base"
+      ]
+    },
+    {
+      "id": "C5b_outdir_flags_only_dummy_check",
+      "fp": "bb55f6959297714d2d9d1db9288c68bb",
+      "match": []
+    },
+    {
+      "id": "C5c_I_flags_only_dummy_base",
+      "fp": "d5aff65cbc0bec99e0c427408e493e15",
+      "match": [
+        "dummy_base"
+      ]
+    },
+    {
+      "id": "C5c_I_flags_only_dummy_check",
+      "fp": "294ea9b1d39700fc942ed66a02946c8d",
+      "match": []
+    }
+  ],
+  "dummy_pair_reproduced": true
 }
