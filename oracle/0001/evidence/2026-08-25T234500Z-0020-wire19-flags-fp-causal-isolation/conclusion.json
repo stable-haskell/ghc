@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "wire": 19,
+  "evidence_id": "2026-08-25T234500Z-0020-wire19-flags-fp-causal-isolation",
+  "parent_review": "2026-08-25T231000Z-0020-wire19-hold-census-fix-sufficiency-review",
+  "start_head": "9370d56646ea39adce60d59a33143de4fe9dbf85",
+  "ac6": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "live_recipe_edited": false,
+  "causal_isolation_status": "unknown",
+  "cause_claimed": false,
+  "algorithm_traced": {
+    "ghc_9_14_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "module": "GHC.Iface.Recomp.Flags.fingerprintDynFlags",
+    "ghc_9_8_4_counterpart": "sources/GHC.Iface.Recomp.Flags.hs.9.8.4"
+  },
+  "wire19_samples": "forensics/sample-fingerprints.json",
+  "setup_config": "forensics/setup-config-ghc-prim.json",
+  "micro": "micro/results.json",
+  "falsified_as_hashed_cause": [
+    "setup-config sandbox package source path",
+    "setup-config -ghcversion-file sandbox path",
+    "setup-config -optc-ffile-prefix-map sandbox path",
+    "-i importPaths (micro)",
+    "-ghcversion-file (micro)",
+    "-optc-ffile-prefix-map (micro)"
+  ],
+  "proven_can_change_flags_fp": [
+    "-I / includePaths (micro)",
+    "-optP-D (micro)",
+    "-outputdir absolute path via setStubDir include (micro)",
+    "-fobject-determinism (micro)"
+  ],
+  "not_reproduced": [
+    "wire-19 Dummy baseline/check fingerprints",
+    "wire-19 Prelude baseline/check fingerprints"
+  ],
+  "hypothesis_unproven": "Compile-time absolute stub/-outputdir or other hashed include/opt_P member differed between realizations despite nonce-normalized setup-config identity.",
+  "next": "fresh_cleared_context_review_of_causal_isolation_sufficiency"
+}

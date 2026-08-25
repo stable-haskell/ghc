@@ -1,0 +1,16 @@
+{
+  "path": "stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/setup-config",
+  "sha256_base": "241cc447ebf3cc6f21c335af56a874773f81412875fe8a4bcc950b11273f7ce7",
+  "sha256_check": "f2ae19e304327c251a781f3ca10d0dcef1ac73cbcd0625d8cea84b0c8bd956d9",
+  "byte_len": 92178,
+  "diff_bytes": 60,
+  "only_string_diffs": [
+    "package source sandbox path",
+    "-optc-ffile-prefix-map sandbox",
+    "-ghcversion-file sandbox"
+  ],
+  "nonce_base": "nix-16175-779025566",
+  "nonce_check": "nix-42115-324110903",
+  "after_nonce_normalization": "identical",
+  "embeds_registered_out_1jsdhs6s_both": true
+}

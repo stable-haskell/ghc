@@ -1,0 +1,59 @@
+[
+  {
+    "path": "lib/aarch64-apple-darwin/ghc-prim-0.13.1/Dummy.hi",
+    "baseline": {
+      "ABI hash": "d2b641185edec55bf9e5db6bee9551d3",
+      "interface hash": "9ccf4664db9c93e1610047b85df1059a",
+      "src hash": "0d3ca1a441a7aed9ba761273f5408e3f",
+      "flags fingerprint": "d5aff65cbc0bec99e0c427408e493e15",
+      "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+      "detailed_flags": false
+    },
+    "check": {
+      "ABI hash": "d2b641185edec55bf9e5db6bee9551d3",
+      "interface hash": "33fb14e51a0864df6a418de81f69afd8",
+      "src hash": "0d3ca1a441a7aed9ba761273f5408e3f",
+      "flags fingerprint": "ad5e2fcd4a885e8dd6d8f3d6b5661d54",
+      "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+      "detailed_flags": false
+    }
+  },
+  {
+    "path": "lib/aarch64-apple-darwin/base-4.22.0.0/Prelude.hi",
+    "baseline": {
+      "ABI hash": "a6a4bc16907072e3734a0dac8c24457c",
+      "interface hash": "39dd44f591786aa6d18f08047b5d6d5b",
+      "src hash": "1ebe3d21de3244c3a422072b6cda77c0",
+      "flags fingerprint": "11e6bb7c86da9fed04626ab302a0245e",
+      "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+      "detailed_flags": false
+    },
+    "check": {
+      "ABI hash": "a6a4bc16907072e3734a0dac8c24457c",
+      "interface hash": "9ee6eafb28ea200ed07275aa3615a9ec",
+      "src hash": "1ebe3d21de3244c3a422072b6cda77c0",
+      "flags fingerprint": "91ff9e96205421c0e1ca88b0584a1f6e",
+      "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+      "detailed_flags": false
+    }
+  },
+  {
+    "path": "stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/Dummy.hi",
+    "baseline": {
+      "ABI hash": "d2b641185edec55bf9e5db6bee9551d3",
+      "interface hash": "9ccf4664db9c93e1610047b85df1059a",
+      "src hash": "0d3ca1a441a7aed9ba761273f5408e3f",
+      "flags fingerprint": "d5aff65cbc0bec99e0c427408e493e15",
+      "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+      "detailed_flags": false
+    },
+    "check": {
+      "ABI hash": "d2b641185edec55bf9e5db6bee9551d3",
+      "interface hash": "33fb14e51a0864df6a418de81f69afd8",
+      "src hash": "0d3ca1a441a7aed9ba761273f5408e3f",
+      "flags fingerprint": "ad5e2fcd4a885e8dd6d8f3d6b5661d54",
+      "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+      "detailed_flags": false
+    }
+  }
+]
