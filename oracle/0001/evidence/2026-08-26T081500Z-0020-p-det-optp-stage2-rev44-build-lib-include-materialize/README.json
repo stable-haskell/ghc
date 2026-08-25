@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T081500Z-0020-p-det-optp-stage2-rev44-build-lib-include-materialize",
+  "parent_characterization": "2026-08-26T080000Z-0020-rev44-build-lib-include-causal-characterization",
+  "parent_review": "2026-08-26T073500Z-0020-rev43-first-realization-failure-adversarial-review",
+  "helper_revision": 44,
+  "helper_sha256": "a962967f282eb5de1b08289e44c5368fc3818c8d66d310171de02ceba1c7e5e9",
+  "prior_helper_revision": 43,
+  "prior_helper_sha256": "d0919f64ecab63599c5f574532e37aa8f39e6638243bf89d0b1978dcb5a77cf3",
+  "change_summary": "Add _is_build_lib_include_suffix; materialize include_dir for .../build/lib/include alongside .../build/include",
+  "tests_added": [
+    "tests/provenance/test_optp_stage2_rev44_build_lib_include_characterization_080000Z.py",
+    "tests/provenance/test_optp_stage2_rev44_build_lib_include_materialize_080000Z.py"
+  ],
+  "dummy_flags_fp_regression": "preserved",
+  "build_include_regression": "preserved",
+  "hsc2hs_no_out_optp_regression": "preserved",
+  "wire20_permitted": false,
+  "production_build_launched": false,
+  "recorded_at_utc": "2026-08-25T183000Z"
+}
