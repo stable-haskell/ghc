@@ -128,6 +128,14 @@ cross-store exec_cwd runs absolutize; `-isrc`/`src` must become one attached
 `-i{abs}` token, not separate `-i` + path. Absolutize before @rsp when
 shadow exec_cwd is selected via source_dirs.
 
+Revision 33 (085500Z semantic): P-DET-OPTP-H2010-ABI-HASH-INSTALL-SHADOW.
+122900Z FACT: wire 8 helper `8e49b028…` cleared include-isrc; Cabal-syntax
+install `--abi-hash` reached H2010 ord=1 falsifier with
+`identify_source_dirs` → `materialize_one` `dest_root_not_writable` on
+read-only nix store source dir (`w_ok=0`). VERIFIED: H2010 install argv
+(`--abi-hash` not `--make`, `-XHaskell2010`, module leftovers) must use
+`library_make_shadow_root` like `h2010_library_make`, not `identify_source_dirs`.
+
 Revision 12: P-DET-OPTP-STAGE2-BASE-INSTALL-ABI-HASH. Bounded library install
 --abi-hash cwd-only shadow for captured base install argv class (--abi-hash
 -fbuilding-cabal-package -XNoImplicitPrelude, no --make, no -no-hs-main, $out
@@ -1422,7 +1430,9 @@ def resolve_transform_branch(expanded: list[str], out: str) -> tuple[str, int]:
         return "h2010_library_make", 4
     if is_cabal_library_abi_hash_install_optp_probe(expanded, out):
         return "abi_hash_install", 5
-    return "identify_source_dirs", 6
+    if is_cabal_library_abi_hash_haskell2010_install_optp_probe(expanded, out):
+        return "h2010_abi_hash_install", 6
+    return "identify_source_dirs", 7
 
 
 def collect_dir_flag_candidates(
@@ -2395,6 +2405,53 @@ def is_cabal_library_make_haskell2010_optp_probe(expanded: list[str], out: str) 
     return True
 
 
+def is_cabal_library_abi_hash_haskell2010_install_optp_probe(
+    expanded: list[str], out: str
+) -> bool:
+    """True for 122900Z-verified Cabal-syntax host library install --abi-hash class.
+
+    FACT (122900Z wire 8): modes=--abi-hash leftover=140 rsp=0 n=215;
+    -fbuilding-cabal-package -XHaskell2010 (no -XNoImplicitPrelude);
+    -hide-all-packages -optP-include $out macros; -outputdir/-odir;
+    identify_source_dirs → materialize_one dest_root_not_writable on read-only
+    nix store source dir. Distinct from abi_hash_install (-XNoImplicitPrelude).
+    """
+    if "--abi-hash" not in expanded:
+        return False
+    if "--make" in expanded:
+        return False
+    if "-fbuilding-cabal-package" not in expanded:
+        return False
+    if "-XHaskell2010" not in expanded:
+        return False
+    if "-XNoImplicitPrelude" in expanded:
+        return False
+    if "-no-hs-main" in expanded:
+        return False
+    if "-hide-all-packages" not in expanded:
+        return False
+    if "-optP-include" not in expanded:
+        return False
+    if not collect_out_optp_files(expanded, out):
+        return False
+    if (
+        expanded_flag_path(expanded, "outputdir") is None
+        and expanded_flag_path(expanded, "odir") is None
+    ):
+        return False
+    if cabal_library_module_leftover_count(expanded) < 1:
+        return False
+    for forbidden in ("-c", "-E", "-M", "-S", "-C", "--interactive", "--info"):
+        if forbidden in expanded:
+            return False
+    other_query = [
+        tok for tok in expanded if tok in QUERY_PASSTHROUGH_TOKENS and tok != "--abi-hash"
+    ]
+    if other_query:
+        return False
+    return True
+
+
 def is_cabal_library_abi_hash_install_optp_probe(expanded: list[str], out: str) -> bool:
     """True for captured Cabal library install --abi-hash argv with $out -optP.
 
@@ -2537,8 +2594,14 @@ def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
             cwd_real = os.path.realpath(cwd)
             source_dirs = [cwd_real]
             cwd_lookup = True
+        elif is_cabal_library_abi_hash_haskell2010_install_optp_probe(expanded, out):
+            branch, order = "h2010_abi_hash_install", 6
+            h2010_probe_trace_record_branch(branch, order)
+            shadow_root = library_make_shadow_root(cwd, expanded, out, roots)
+            source_dirs = [shadow_root]
+            cwd_lookup = True
         else:
-            branch, order = "identify_source_dirs", 6
+            branch, order = "identify_source_dirs", 7
             h2010_probe_trace_record_branch(branch, order)
             source_dirs, cwd_lookup = identify_source_dirs(expanded, cwd, out)
         rewritten, exec_cwd = rewrite_optp_argv(
