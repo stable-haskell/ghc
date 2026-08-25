@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T070000Z-0020-rev43-first-realization-standing-auth",
+  "label": "rev43_first_realization_standing_auth",
+  "not_wire_20": true,
+  "authorizing_review": "2026-08-26T063000Z-0020-rev43-build-include-materialize-adversarial-review",
+  "standing_operator_authorization": "AGENTS.md rule 14",
+  "head_at_launch": "b79e710",
+  "helper_sha256": "d0919f64ecab63599c5f574532e37aa8f39e6638243bf89d0b1978dcb5a77cf3",
+  "rev43_drv": "/nix/store/0apd2s2z0qfp3dp9f5jfpmfas95972a8-ghc-jvm-native-oracle-9.14.drv",
+  "rev43_out": "/nix/store/1rx48znvjikffx7m7vax0fzi9zh3sck6-ghc-jvm-native-oracle-9.14",
+  "supervise": {
+    "done_exit": 1,
+    "stop_reason": null,
+    "wall_seconds": 1372.3,
+    "log_bytes": 148450,
+    "peak_nproc": 1,
+    "child_pid": 42803,
+    "supervisor_pid": 42802
+  },
+  "nix_mode": "first_realization_nix-build_drv_no_check",
+  "checking_outputs_token_seen": false,
+  "rev43_out_valid_after": false,
+  "rev43_out_exists_on_disk_after": true,
+  "ghc_internal_completed": true,
+  "incomplete_out_preserved": ".cache/forensics/rev43-first-070000Z/1rx48znv-incomplete",
+  "incomplete_out_preserve_note": "cp -R with permission denied on some shadow symlink targets; 3.2G preserved",
+  "disk_available_1k_blocks_after": 1523925216,
+  "process_cleanup": "no leftover nix-build/supervise after done",
+  "launch_verification_ok": true,
+  "launch_verification_complete_reason": "supervisor_not_alive",
+  "failure": {
+    "stage": "stage2",
+    "package": "host:time-1.15",
+    "symptom": "clang failed in Haskell C pre-processor; fatal error HsTimeConfig.h file not found",
+    "headers_present_under_build_lib_include": true,
+    "headers_paths": [
+      "stage2/build/host/aarch64-apple-darwin/time-1.15/build/lib/include/HsTimeConfig.h"
+    ],
+    "build_include_dir_absent": true,
+    "prior_package_ghc_internal_succeeded": true,
+    "ghc_internal_headers_under_build_include": [
+      "stage2/build/host/aarch64-apple-darwin/ghc-internal-9.1400.0/build/include/HsBaseConfig.h",
+      "stage2/build/host/aarch64-apple-darwin/ghc-internal-9.1400.0/build/include/EventConfig.h"
+    ],
+    "optp_out_stable_error_seen": false,
+    "hypothesis_label": "INFERENCE",
+    "hypothesis": "Rev43 materializes only suffix .../build/include. time-1.15 configure writes HsTimeConfig.h under build/lib/include; HsCpp search may be redirected to SHADOW without materializing that path. Not proven without captured compile argv."
+  },
+  "check_rebuild_launched": false,
+  "wire20_started": false,
+  "wire20_permitted": false,
+  "fix_edited": false,
+  "another_build_launched": false,
+  "recorded_at_utc": "2026-08-25T17:56:00Z"
+}

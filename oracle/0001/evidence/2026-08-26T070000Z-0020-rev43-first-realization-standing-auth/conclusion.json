@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T070000Z-0020-rev43-first-realization-standing-auth",
+  "outcome": "FAIL",
+  "done_exit": 1,
+  "wall_seconds": 1372.3,
+  "rev43_out_valid": false,
+  "first_realization_succeeded": false,
+  "ghc_internal_completed": true,
+  "check_rebuild_permitted_now": false,
+  "wire20_permitted": false,
+  "wire20_started": false,
+  "fix_edited": false,
+  "retry_launched": false,
+  "standing_auth_attempt_consumed": true,
+  "fresh_review_requested": true,
+  "failure_class": "stage2_host_time_hscpp_missing_generated_headers_build_lib_include",
+  "reason": "Rev43 cleared ghc-internal HsCpp (build/include materialization). Stage2 then failed on host:time-1.15 HsCpp missing HsTimeConfig.h while configure created it under build/lib/include (not build/include). INFERENCE: Rev43 suffix scope insufficient for time package header layout."
+}

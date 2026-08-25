@@ -1,0 +1,13 @@
+{
+  "ok": false,
+  "supervisor_pid": 42802,
+  "supervisor_comm": null,
+  "nix_child_pid": null,
+  "nix_ppid": null,
+  "heartbeat_seen": true,
+  "wrapper_bytes": 3099,
+  "stderr_bytes": 148450,
+  "min_wait_s": 0.0,
+  "mode": "complete",
+  "reason": "supervisor_not_alive"
+}
