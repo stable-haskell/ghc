@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2709,
+  "file_count": 2746,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 38146,
-      "sha256": "3562460963d954a789bfe4250eeb8e6260d42044e05a489d66b482cd64b0f205"
+      "bytes": 38488,
+      "sha256": "bc3d0c0f8a704219c02937de08995f8507da7883f11002ea69e2678569c52625"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 13126,
-      "sha256": "9959309ee243fa782cb2d247d1a2e05b8445d8118f203c4282e654194da548fd"
+      "bytes": 12958,
+      "sha256": "62440f01f1ed8f88646cde6707d4d2aaf9f1784fa070fe6dec2b3b7a9b3c3ca6"
     },
     {
       "path": "goals/INDEX.md",
@@ -12600,6 +12600,186 @@
       "sha256": "34de6343192a00e2f9139baa1e9975aba4126fcd883a44a97d2bf4e2b8309f03"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/README.md",
+      "bytes": 3309,
+      "sha256": "061c0ba52e2a83d74936902a824dbd568070f6411dc61e91e4d662f9d8d4ebf9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/SHA256SUMS",
+      "bytes": 3436,
+      "sha256": "ab93b49ed0c952b40346ac6b4dc6b4ef8f8ae4c0ab30a96829af093c12994fef"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/baseline/base.argv.txt",
+      "bytes": 2099,
+      "sha256": "82d3d5ce6e3c24eaf9d1ca628cc3ad9f29cfde2136d06f59b5dc2fa431730e6b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/baseline/base.iface-fields.json",
+      "bytes": 2843,
+      "sha256": "2b79deab1a4ec0dc80bc315cbbd70c7245c0e3dfdbb89f6807308bbf589d15e6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/baseline/base.meta.txt",
+      "bytes": 299,
+      "sha256": "3c118379d0f6bc03632976cfaf8e09bc744494b40f326d6994df3f4b3cfa1b47"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/baseline/base.modules.txt",
+      "bytes": 3844,
+      "sha256": "2b6e7e8ecfc5427bd3c3861af4ee2544ab27d4a2107ba9a1c54859dc63930d9a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/baseline/base.odir.txt",
+      "bytes": 130,
+      "sha256": "49664d6640a4aca7ca17bdb45c50f8dde60c11952a16b3112a5d6cd92d46ab21"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/baseline/base.summary.txt",
+      "bytes": 368,
+      "sha256": "d85a70424f739ecb3b96ca7ae6e7a901106b356653bdf07d06874a7b3daeb28a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/baseline/ghc-prim.argv.txt",
+      "bytes": 2075,
+      "sha256": "0481c6e9a475d49b1258adc916ae588644c958c479642b106593ad2c3cab3381"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/baseline/ghc-prim.iface-fields.json",
+      "bytes": 2796,
+      "sha256": "b40fbfeaeb0419086bf8e7b3e30b1267a4a44186fd39985e8d7528dbfb63b680"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/baseline/ghc-prim.meta.txt",
+      "bytes": 307,
+      "sha256": "cc00d7b62aed4092114b3e45b0ee24bfcef3743d62865fc3e1a8e0df6d192ccb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/baseline/ghc-prim.modules.txt",
+      "bytes": 6,
+      "sha256": "5ae954c71c0282ab25ad8d290ac2b6a3d310b8190f15f7ab57d4e21a18dc222c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/baseline/ghc-prim.odir.txt",
+      "bytes": 132,
+      "sha256": "1813df25167691fb22cd3064e4514a513bacd0473f76b3a74fcb224ce758a094"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/baseline/ghc-prim.summary.txt",
+      "bytes": 370,
+      "sha256": "146b36de89c10ad1b55016d1e35a10303f5f17b4be330710552507af270050e8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/check/base.argv.txt",
+      "bytes": 2099,
+      "sha256": "82d3d5ce6e3c24eaf9d1ca628cc3ad9f29cfde2136d06f59b5dc2fa431730e6b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/check/base.iface-fields.json",
+      "bytes": 2843,
+      "sha256": "2b79deab1a4ec0dc80bc315cbbd70c7245c0e3dfdbb89f6807308bbf589d15e6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/check/base.meta.txt",
+      "bytes": 296,
+      "sha256": "89c4e28773485f3a34d23383a611b313b261b2a12061d708d0f50f49a5e90b86"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/check/base.modules.txt",
+      "bytes": 3844,
+      "sha256": "2b6e7e8ecfc5427bd3c3861af4ee2544ab27d4a2107ba9a1c54859dc63930d9a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/check/base.odir.txt",
+      "bytes": 130,
+      "sha256": "49664d6640a4aca7ca17bdb45c50f8dde60c11952a16b3112a5d6cd92d46ab21"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/check/base.summary.txt",
+      "bytes": 368,
+      "sha256": "d85a70424f739ecb3b96ca7ae6e7a901106b356653bdf07d06874a7b3daeb28a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/check/ghc-prim.argv.txt",
+      "bytes": 2075,
+      "sha256": "0481c6e9a475d49b1258adc916ae588644c958c479642b106593ad2c3cab3381"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/check/ghc-prim.iface-fields.json",
+      "bytes": 2796,
+      "sha256": "b40fbfeaeb0419086bf8e7b3e30b1267a4a44186fd39985e8d7528dbfb63b680"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/check/ghc-prim.meta.txt",
+      "bytes": 304,
+      "sha256": "9cf4dcfeb98d7b56a992579c1246c2be0c8de107015f96fed0bfcbebf53f5e3d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/check/ghc-prim.modules.txt",
+      "bytes": 6,
+      "sha256": "5ae954c71c0282ab25ad8d290ac2b6a3d310b8190f15f7ab57d4e21a18dc222c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/check/ghc-prim.odir.txt",
+      "bytes": 132,
+      "sha256": "1813df25167691fb22cd3064e4514a513bacd0473f76b3a74fcb224ce758a094"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/check/ghc-prim.summary.txt",
+      "bytes": 370,
+      "sha256": "146b36de89c10ad1b55016d1e35a10303f5f17b4be330710552507af270050e8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/causal-isolation.md",
+      "bytes": 725,
+      "sha256": "e4bc6efaf589dec31f960507cde7e64b8ed36c6eb532e21ca85b50b2f29660ec"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/conclusion.json",
+      "bytes": 1387,
+      "sha256": "ef1c7bac88ce08b121365ce6c9f104015261b6497c80e67f1917fa1e511303c5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/forensics/setup-replay-viability.json",
+      "bytes": 760,
+      "sha256": "03e115ec3b534bccfd422166dcad9ac6d569b4b6fe0742ce5eb60f11415027ab"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/forensics/tooling-inventory.json",
+      "bytes": 3081,
+      "sha256": "0bbedcef2aebf14b86bd8fd62547178815c41d0a28533207efe5528848ca99e3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/helper/RenderLbiArgv.hs",
+      "bytes": 3344,
+      "sha256": "b3dc08570db2ef719dfa6a3e88385bbd0cfe5832916112f2521eaf6da785e518"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/micro/dummy_from_lbi_argv-ohi.iface.txt",
+      "bytes": 5300,
+      "sha256": "a14af19d6df2006dbcfc670250b475e06a50bf30a2fdd05fbb54f1ec40eea3a0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/micro/dummy_from_lbi_argv.iface.txt",
+      "bytes": 5114,
+      "sha256": "f0f6e32b19f1cb5ed822c51ecf5d5b520f583ea0fd8e23be931f789666404912"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/micro/repro-results.json",
+      "bytes": 15582,
+      "sha256": "c940a5ee81c5e60a6d384a8d94e95af434af17cbece671f4ee4395ce247b1c85"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/run_repro.py",
+      "bytes": 14237,
+      "sha256": "cfa4b188f36529aa6f3709d8573a9b39971f0307e4aeea9de4f95d515c0e38b2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/sources/Cabal.ShowBuildInfo.hs",
+      "bytes": 7943,
+      "sha256": "fea64891f987cb75b2cf50d670f3ac48032453b10723a06c53bac0d28216e249"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -13498,6 +13678,11 @@
       "path": "tests/provenance/test_optp_stage2_wire19_flags_fp_isolation_sufficiency_235500Z.py",
       "bytes": 1820,
       "sha256": "e89bfd750ad14731afd7336ddc0924e42f7114059a88837360abd1527ddc9014"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_wire19_flags_fp_lbi_argv_capture_011500Z.py",
+      "bytes": 2038,
+      "sha256": "6a3a9f5bdb4af089f61bedcb6da34e8740e341b33624c3f2c2ad768218a65c38"
     },
     {
       "path": "tests/provenance/test_optp_stage2_wire19_flags_fp_optp_include_001500Z.py",
