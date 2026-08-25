@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-hsc2hs-bare-i-reset-174500Z",
+  "goal_id": "0020",
+  "revision": 40,
+  "parent_commit": "3001dbca",
+  "helper_sha256": "88f790350c9b4ee656cfcc3bf97adc563088035077338cbee89a6bfda5032c70",
+  "discover_change": false,
+  "oracle_expectation_change": false,
+  "optpHsc2hsDiagBuild": false,
+  "next_wire": 17,
+  "wire_label": "semantic"
+}

@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-hsc2hs-bare-i-reset-wire-17",
+  "goal_id": "0020",
+  "wire": 17,
+  "wire_label": "semantic",
+  "revision": 40,
+  "helper_sha256_prefix": "88f79035",
+  "prior_evidence": "2026-08-25T174500Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset",
+  "optpHsc2hsDiagBuild": false,
+  "discover_change": false,
+  "argv": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--offline"
+  ],
+  "wall_s": 14400,
+  "no_output_s": 3600,
+  "rebuild": false
+}

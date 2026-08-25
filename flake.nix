@@ -57,8 +57,8 @@
             inherit ghc-src cabal-src hsc2hs-src hackage-security-src hpc-bin-src cabalInstall317;
             ghcSrcRev = ghc-src.rev;
             bootstrapGhc = pkgs.haskell.compiler.ghc984;
-            # 162700Z diagnostic wire 16 only (not semantic validation).
-            optpHsc2hsDiagBuild = true;
+            # Semantic path: hsc2hs OptP diag off (wire 16 was diagnostic-only).
+            optpHsc2hsDiagBuild = false;
           };
           ghc-hackage-offline-tarballs = (pkgs.callPackage ./nix/native-ghc.nix {
             inherit ghc-src cabal-src hsc2hs-src hackage-security-src hpc-bin-src cabalInstall317;

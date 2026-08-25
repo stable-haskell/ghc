@@ -170,6 +170,15 @@ source_dirs, exec_cwd, rsp hashes, ordered `-i` classification, GHC rc;
 preserve rewritten rsp on failure). Off by default. No discover / bare-`-i`
 semantic change.
 
+Revision 40 (174500Z semantic): P-DET-OPTP-BARE-I-RESET.
+162700Z/170000Z FACT: production hsc2hs argv is bare `-i` then attached
+`-isrc/` under `h2010_library_make` with `exec_cwd=hsc2hs-tmp`. Prior
+`absolutize_non_optp_path_args` treated bare `-i` as separate and consumed
+`-isrc/`, leaving a relative import path → GHC-82272. Bare `-i` is GHC
+import-path reset when alone or followed by a flag; attached `-iPATH`
+unchanged; separate `-i` DIR only when the next token is not dash-prefixed.
+No discover heuristic change.
+
 Revision 38 (138000Z semantic): P-DET-OPTP-HSC2HS-ISRC-REL-SRC — production-
 falsified on wire 15; see 161600Z. Prior 143500Z argv narrative superseded.
 
@@ -2308,6 +2317,10 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
 
     Used when exec_cwd switches to an approved shadow root so Cabal's relative
     -i/-I/-odir-style values still resolve from the original package cwd.
+
+    Bare ``-i`` is GHC import-path reset when alone or followed by a flag
+    (wire 16: must not consume ``-isrc/``). Separate ``-i`` DIR only when the
+    next token is present and not dash-prefixed. Attached ``-iPATH`` unchanged.
     """
     cwd_real = os.path.realpath(cwd)
     import_paths = argv_import_paths(argv)
@@ -2326,6 +2339,11 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
         "-package-env",
         "-ghcversion-file",
     )
+    # Bare ``-i`` is GHC import-path reset when alone or followed by a flag
+    # (Cabal ``ghcOptSourcePathClear``). It is NOT in ``separate``: consuming
+    # the next token ate production ``-isrc/`` (wire 16). Separate ``-i`` DIR
+    # (next token not dash-prefixed) is handled explicitly below. Attached
+    # ``-iPATH`` stays in ``attached``.
     separate = {
         "-package-db",
         "-package-env",
@@ -2335,7 +2353,6 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
         "-stubdir",
         "-outputdir",
         "-dumpdir",
-        "-i",
         "-I",
         "-L",
     }
@@ -2375,16 +2392,17 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
             out.append(arg)
             i += 1
             continue
-        matched_sep = False
-        for flag in separate:
-            if arg == flag and i + 1 < len(argv):
+        if arg == "-i":
+            # GHC/Cabal: bare ``-i`` resets import paths and does not take the
+            # following flag as a value. Separate ``-i`` DIR only when DIR is
+            # present and not dash-prefixed (matches argv_import_paths).
+            if i + 1 < len(argv) and not argv[i + 1].startswith("-"):
                 nxt = argv[i + 1]
                 resolved = abs_val(nxt)
-                if flag == "-i" and nxt in _I_INCLUDE_SHORTHAND_DIRS:
+                if nxt in _I_INCLUDE_SHORTHAND_DIRS:
                     out.append(attached_i_include(resolved))
                 elif (
-                    flag == "-i"
-                    and os.path.isabs(resolved)
+                    os.path.isabs(resolved)
                     and os.path.basename(os.path.normpath(resolved))
                     in _COMPONENT_SOURCE_DIR_NAMES
                 ):
@@ -2392,6 +2410,18 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
                 else:
                     out.append(arg)
                     out.append(resolved)
+                i += 2
+            else:
+                out.append(arg)
+                i += 1
+            continue
+        matched_sep = False
+        for flag in separate:
+            if arg == flag and i + 1 < len(argv):
+                nxt = argv[i + 1]
+                resolved = abs_val(nxt)
+                out.append(arg)
+                out.append(resolved)
                 i += 2
                 matched_sep = True
                 break

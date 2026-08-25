@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""170000Z: characterize wire-16 Cabal bare -i + -isrc/ absolutize seam.
+"""170000Z/174500Z: wire-16 bare -i reset + -isrc/ absolutize (fixed).
 
-Wire 16 FACT: production expanded argv is bare ``-i`` then attached
-``-isrc/`` (trailing slash), ``-no-link``, initial_cwd = package *-source,
-branch h2010_library_make → exec_cwd = hsc2hs-tmp. Live
-``absolutize_non_optp_path_args`` leaves relative ``-isrc/``, so GHC looks
-under hsc2hs-tmp/src (absent) → GHC-82272.
+Wire 16 FACT: production argv is bare ``-i`` then attached ``-isrc/``
+(trailing slash), ``-no-link``, ``h2010_library_make`` → ``exec_cwd`` =
+hsc2hs-tmp. Pre-fix helper consumed ``-isrc/`` as a separate ``-i`` value
+and left it relative → GHC-82272.
 
-Characterization asserts current broken live behavior. Fail-first
-``expectedFailure`` records the post-fix contract; do not flip until the
-bare-``-i`` fix slice lands. No discover / semantic fix in this file.
+Post-fix: bare ``-i`` is GHC import-path reset when followed by a flag
+(or alone); attached ``-isrc/`` absolutizes against package cwd. Separate
+``-i`` DIR (non-dash next token) and unrelated separate-value flags retained.
 """
 from __future__ import annotations
 
@@ -40,7 +39,7 @@ JSON_SHA = (
 RSP_SHA = (
     "5cf6f2297cc1620a8f0280fd64704a6c02f7c348bc56f031f6bd33617c753ee9"
 )
-HELPER_SHA_PREFIX = "304a7447"
+HELPER_SHA_PREFIX = "88f79035"
 
 
 def _sha256(path: Path) -> str:
@@ -48,7 +47,7 @@ def _sha256(path: Path) -> str:
 
 
 def _load():
-    spec = importlib.util.spec_from_file_location("optp_wire16_char", LIVE)
+    spec = importlib.util.spec_from_file_location("optp_wire16_bare_i", LIVE)
     mod = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(mod)
@@ -74,103 +73,31 @@ class Wire16CaptureIntegrityTests(unittest.TestCase):
         self.assertEqual(data["ghc_returncode"], 1)
         self.assertTrue(data["initial_cwd"].endswith("-source"))
         self.assertTrue(data["exec_cwd"].endswith("hsc2hs-tmp"))
-        self.assertEqual(len(data["source_dirs"]), 1)
-        self.assertTrue(data["source_dirs"][0].endswith("hsc2hs-tmp"))
         i_seq = data["expanded_input_argv"]
         idx = i_seq.index("-i")
         self.assertEqual(i_seq[idx + 1], "-isrc/")
         self.assertIn("-no-link", i_seq)
-        self.assertNotIn("-no-hs-main", i_seq)
-        classified = data["i_classification"]
-        self.assertEqual(classified[0]["kind"], "bare_reset")
-        self.assertEqual(classified[1]["kind"], "attached")
-        self.assertEqual(classified[1]["token"], "-isrc/")
         rsp_lines = CAP_RSP.read_text(encoding="utf-8").splitlines()
-        self.assertIn("-i", rsp_lines)
         self.assertIn("-isrc/", rsp_lines)
+
+
+class BareICabalShapeFixedTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.m = _load()
+        self.helper_sha = _sha256(LIVE)
         self.assertTrue(
-            any(x.endswith("/src/Main.hs") for x in rsp_lines)
+            self.helper_sha.startswith(HELPER_SHA_PREFIX),
+            msg=self.helper_sha,
         )
-        self.assertIn("C", rsp_lines)
 
-
-class BareICabalShapeCharacterizationTests(unittest.TestCase):
-    """Live helper still exhibits the wire-16 production seam."""
-
-    def setUp(self) -> None:
-        self.m = _load()
-        self.assertTrue(_sha256(LIVE).startswith(HELPER_SHA_PREFIX))
-
-    def test_bare_i_plus_isrc_slash_leaves_relative(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            pkg = Path(td) / "aaaa-source"
-            src = pkg / "src"
-            src.mkdir(parents=True)
-            (src / "Main.hs").write_text("module Main where\n", encoding="utf-8")
-            (src / "C.hs").write_text("module C where\n", encoding="utf-8")
-            tmp = Path(td) / "hsc2hs-tmp"
-            tmp.mkdir()
-            autogen = Path(td) / "autogen"
-            autogen.mkdir()
-            cwd = os.path.realpath(str(pkg))
-            argv = [
-                "-i",
-                "-isrc/",
-                "-i" + os.path.realpath(str(tmp)),
-                "-i" + os.path.realpath(str(autogen)),
-                "-no-link",
-                "src/Main.hs",
-                "C",
-            ]
-            out = self.m.absolutize_non_optp_path_args(argv, cwd)
-            self.assertEqual(_i_tokens(out)[:2], ["-i", "-isrc/"])
-            self.assertIn("C", out)
-            main = [a for a in out if a.endswith("Main.hs")]
-            self.assertEqual(len(main), 1)
-            self.assertTrue(os.path.isabs(main[0]))
-
-    def test_bare_i_plus_isrc_no_slash_accidentally_absolutizes(self) -> None:
-        """161600Z offline used -isrc; shorthand path masks the consume bug."""
-        with tempfile.TemporaryDirectory() as td:
-            pkg = Path(td) / "bbbb-source"
-            src = pkg / "src"
-            src.mkdir(parents=True)
-            cwd = os.path.realpath(str(pkg))
-            out = self.m.absolutize_non_optp_path_args(
-                ["-i", "-isrc", "-no-link", "Main"], cwd
-            )
-            self.assertEqual(
-                _i_tokens(out),
-                ["-i" + os.path.realpath(str(src))],
-            )
-
-    def test_without_bare_i_isrc_slash_absolutizes(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            pkg = Path(td) / "cccc-source"
-            src = pkg / "src"
-            src.mkdir(parents=True)
-            cwd = os.path.realpath(str(pkg))
-            out = self.m.absolutize_non_optp_path_args(
-                ["-isrc/", "-no-link", "Main"], cwd
-            )
-            self.assertEqual(
-                _i_tokens(out),
-                ["-i" + os.path.realpath(str(src))],
-            )
-
-
-class BareICabalShapeFailFirstTests(unittest.TestCase):
-    """Desired contract after the bare-i fix slice (not applied yet)."""
-
-    def setUp(self) -> None:
-        self.m = _load()
-
-    @unittest.expectedFailure
-    def test_desired_bare_reset_then_absolutize_isrc_slash(self) -> None:
+    def test_bare_reset_then_absolutize_isrc_slash(self) -> None:
+        """Former expectedFailure — wire-16 production shape."""
         with tempfile.TemporaryDirectory() as td:
             pkg = Path(td) / "dddd-source"
             src = pkg / "src"
             src.mkdir(parents=True)
+            (src / "Main.hs").write_text("module Main where\n", encoding="utf-8")
+            (src / "C.hs").write_text("module C where\n", encoding="utf-8")
             tmp = Path(td) / "hsc2hs-tmp"
             tmp.mkdir()
             cwd = os.path.realpath(str(pkg))
@@ -190,6 +117,110 @@ class BareICabalShapeFailFirstTests(unittest.TestCase):
             self.assertEqual(toks[1], "-i" + os.path.realpath(str(src)))
             self.assertEqual(toks[2], "-i" + os.path.realpath(str(tmp)))
             self.assertNotIn("-isrc/", out)
+            self.assertIn("C", out)
+
+    def test_bare_reset_then_attached_isrc_no_slash(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td) / "bbbb-source"
+            src = pkg / "src"
+            src.mkdir(parents=True)
+            cwd = os.path.realpath(str(pkg))
+            out = self.m.absolutize_non_optp_path_args(
+                ["-i", "-isrc", "-no-link", "Main"], cwd
+            )
+            self.assertEqual(
+                _i_tokens(out),
+                ["-i", "-i" + os.path.realpath(str(src))],
+            )
+
+    def test_attached_isrc_slash_without_bare_reset(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td) / "cccc-source"
+            src = pkg / "src"
+            src.mkdir(parents=True)
+            cwd = os.path.realpath(str(pkg))
+            out = self.m.absolutize_non_optp_path_args(
+                ["-isrc/", "-no-link", "Main"], cwd
+            )
+            self.assertEqual(
+                _i_tokens(out),
+                ["-i" + os.path.realpath(str(src))],
+            )
+
+    def test_bare_reset_alone_at_end(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cwd = os.path.realpath(td)
+            out = self.m.absolutize_non_optp_path_args(["--make", "-i"], cwd)
+            self.assertEqual(out, ["--make", "-i"])
+
+    def test_bare_reset_before_unrelated_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cwd = os.path.realpath(td)
+            out = self.m.absolutize_non_optp_path_args(
+                ["-i", "-O", "-no-link"], cwd
+            )
+            self.assertEqual(out, ["-i", "-O", "-no-link"])
+
+    def test_separate_i_value_still_consumes_non_dash(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td) / "eeee-source"
+            src = pkg / "src"
+            src.mkdir(parents=True)
+            cwd = os.path.realpath(str(pkg))
+            rel = "src"
+            out = self.m.absolutize_non_optp_path_args(
+                ["-i", rel, "-no-link"], cwd
+            )
+            self.assertEqual(
+                _i_tokens(out),
+                ["-i" + os.path.realpath(str(src))],
+            )
+
+    def test_unrelated_separate_odir_still_consumes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td) / "ffff-source"
+            src = pkg / "src"
+            src.mkdir(parents=True)
+            build = pkg / "build"
+            build.mkdir()
+            cwd = os.path.realpath(str(pkg))
+            out = self.m.absolutize_non_optp_path_args(
+                ["-i", "-isrc/", "-odir", "build", "-no-link"], cwd
+            )
+            self.assertEqual(out[0], "-i")
+            self.assertTrue(out[1].startswith("-i") and out[1].endswith("/src"))
+            self.assertEqual(out[2], "-odir")
+            self.assertEqual(out[3], os.path.realpath(str(build)))
+
+    def test_ordering_bare_then_multiple_attached(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td) / "gggg-source"
+            src = pkg / "src"
+            src.mkdir(parents=True)
+            tmp = Path(td) / "tmp"
+            auto = Path(td) / "autogen"
+            tmp.mkdir()
+            auto.mkdir()
+            cwd = os.path.realpath(str(pkg))
+            out = self.m.absolutize_non_optp_path_args(
+                [
+                    "-i",
+                    "-isrc/",
+                    "-i" + os.path.realpath(str(tmp)),
+                    "-i" + os.path.realpath(str(auto)),
+                    "-no-link",
+                ],
+                cwd,
+            )
+            self.assertEqual(
+                _i_tokens(out),
+                [
+                    "-i",
+                    "-i" + os.path.realpath(str(src)),
+                    "-i" + os.path.realpath(str(tmp)),
+                    "-i" + os.path.realpath(str(auto)),
+                ],
+            )
 
 
 if __name__ == "__main__":
