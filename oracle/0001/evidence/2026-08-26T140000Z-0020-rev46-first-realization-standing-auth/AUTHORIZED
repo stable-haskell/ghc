@@ -1,0 +1,7 @@
+AUTHORIZED
+standing_operator_auth AGENTS.md rule 14
+134500Z fix_accepted Rev46 first_realization
+head=fb5b4d4
+helper=645e0eef
+not_wire_20=true
+exact_argv=nix-build /nix/store/wqy6rcffa1rj0bih51y93mlf82iwhfgw-ghc-jvm-native-oracle-9.14.drv --max-jobs 1 --cores 4 --option substitute false -o .cache/native-ghc-standing-auth-rev46-first
