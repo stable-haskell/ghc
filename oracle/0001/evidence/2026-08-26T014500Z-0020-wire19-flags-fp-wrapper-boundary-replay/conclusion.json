@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "wire": 19,
+  "evidence_id": "2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay",
+  "parent_capture": "2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture",
+  "parent_review": "2026-08-26T012500Z-0020-wire19-flags-fp-011500Z-lbi-capture-sufficiency-review",
+  "start_head": "8e2391f0a3aee5485e35606cdf3747fbdc15ba89",
+  "helper_sha256": "84af39af0657d51e4e7986b744e811a91ccda0c1f18e8c97ba30ec276bd05b4c",
+  "helper_revision": 41,
+  "transform_branch": "h2010_library_make",
+  "ac6": false,
+  "fix_permitted": true,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "live_recipe_edited": false,
+  "causal_isolation_status": "identified",
+  "cause_claimed": true,
+  "differing_member_named": true,
+  "wire19_fps_reproduced": true,
+  "wrapper_replay_viable": true,
+  "evidence_faithful_final_argv_identical": true,
+  "synthetic_out_remap_normalized_identical": false,
+  "synthetic_normalized_identical_except_kept_package_db": true,
+  "shared_odir_identical_argv_same_fp": true,
+  "wrapper_path_sensitivity_alone_is_not_cause": true,
+  "falsification": "Evidence-faithful Rev41 h2010_library_make transform yields identical final argv across nix-16175 vs nix-42115 when --out stays 1jsdhs6s. Wrapper-relative -optP has no sandbox nonce. Shared-odir compile of identical argv \u2192 identical FP. Strict one-var: remapping only -outputdir family OR only -I does not reproduce dummy_check; remapping -outputdir family AND -I reproduces d5aff65c\u2192ad5e2fcd exactly.",
+  "next_unobserved_boundary": null,
+  "missing_prerequisite": null,
+  "wire19_dummy_pair_reproduced": true,
+  "wire19_prelude_pair_reproduced": false,
+  "reproduced": {
+    "dummy_base": "d5aff65cbc0bec99e0c427408e493e15",
+    "dummy_check": "ad5e2fcd4a885e8dd6d8f3d6b5661d54",
+    "method": "Rev41 transform of LBI --make Dummy, then -c/-ohi with $out remapped in -outputdir/-odir/-hidir/-stubdir/-hiedir and -I* only",
+    "controls": [
+      "controls/one-var.json C5",
+      "controls/path-subset.json outdir_plus_I"
+    ]
+  },
+  "differing_iface_dynflags_members": [
+    {
+      "member": "includes / includePaths (fingerprintDynFlags)",
+      "value_diff": "absolute $out store-hash prefix inside -I$out/.../autogen|global-autogen|build and inside paths added by setStubDir(-outputdir/-stubdir)",
+      "baseline_out": "1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy",
+      "check_out": "vpfkzw57j6m2diqwrziyjzgwqyn08f0b"
+    }
+  ],
+  "cause_summary": "Wire-19 Dummy flags-fp pair is the fingerprintDynFlags hash of include paths whose absolute strings embed realization $out (Cabal -I$out/\u2026 and setStubDir(-outputdir/-stubdir)). Rev41 wrapper rewrites only $out -optP to relative .p-det-optp-out-stable/\u2026 and does not rewrite -I/-outputdir; evidence-faithful wrap of identical 1jsdhs6s LBI argv is byte-identical across sandboxes and cannot alone produce the pair.",
+  "wrapper_boundary_verdict": "falsified_as_differentiator",
+  "fix_scope": "Bounded recipe/helper change that stops $out-absolute -I and -outputdir/-stubdir strings from entering fingerprintDynFlags includes (or makes them realization-stable). Requires failing-first test + adversarial review before standing-auth retry. No wire 20.",
+  "prelude_status": "Prelude pair not reproduced from base LBI in this slice; Dummy pair suffices for cause naming. Prelude expected same $out-includes mechanism."
+}

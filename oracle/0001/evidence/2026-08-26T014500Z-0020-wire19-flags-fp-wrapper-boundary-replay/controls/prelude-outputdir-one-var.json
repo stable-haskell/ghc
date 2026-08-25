@@ -1,0 +1,16 @@
+[
+  {
+    "side": "prelude_base",
+    "rc": 0,
+    "fp": "c59e5d9cec61ada823ddfa194a4f2f80",
+    "match": [],
+    "stderr": ""
+  },
+  {
+    "side": "prelude_check",
+    "rc": 0,
+    "fp": "2ac05cb736f1132c87fb2a23b2ddecdf",
+    "match": [],
+    "stderr": ""
+  }
+]

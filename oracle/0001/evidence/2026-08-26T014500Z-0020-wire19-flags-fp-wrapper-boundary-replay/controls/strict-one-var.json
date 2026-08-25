@@ -1,0 +1,34 @@
+[
+  {
+    "id": "C5b_outdir_flags_only_dummy_base",
+    "new_out": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14",
+    "fp": "d5aff65cbc0bec99e0c427408e493e15",
+    "rc": 0,
+    "match": [
+      "dummy_base"
+    ],
+    "stderr": ""
+  },
+  {
+    "id": "C5b_outdir_flags_only_dummy_check",
+    "new_out": "/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14",
+    "fp": "bb55f6959297714d2d9d1db9288c68bb",
+    "rc": 0,
+    "match": [],
+    "stderr": ""
+  },
+  {
+    "id": "C5c_I_flags_only_dummy_base",
+    "fp": "d5aff65cbc0bec99e0c427408e493e15",
+    "rc": 0,
+    "match": [
+      "dummy_base"
+    ]
+  },
+  {
+    "id": "C5c_I_flags_only_dummy_check",
+    "fp": "294ea9b1d39700fc942ed66a02946c8d",
+    "rc": 0,
+    "match": []
+  }
+]

@@ -1,0 +1,46 @@
+{
+  "drv": "/nix/store/4wma2186y8iigv06dwscv0a2xld4587n-ghc-jvm-native-oracle-9.14.drv",
+  "helper_revision": 41,
+  "helper_label": "semantic_rev41",
+  "helper_sha256": "84af39af0657d51e4e7986b744e811a91ccda0c1f18e8c97ba30ec276bd05b4c",
+  "helper_commit_wire18_19": "baaf0ba",
+  "wrap_script_template": "exec \"{python}\" \"{helper}\" --real-ghc \"{real_ghc}\" --out \"{out}\" -- \"$@\"",
+  "wrap_script_baseline": [
+    "#!/nix/store/szpwxfkbnw35ayiav64w8vxipsf6viwl-bash-5.3p15/bin/sh",
+    "# SPDX-License-Identifier: Apache-2.0",
+    "exec \"/nix/store/kmq6qdcg0yq6r4awf02dgq003n42r6zk-python3-3.14.7/bin/python3.14\" \"/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/optp_out_stable.py\" --real-ghc \"/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc\" --out \"/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14\" -- \"$@\""
+  ],
+  "wrap_script_check_preserved": [
+    "#!/nix/store/szpwxfkbnw35ayiav64w8vxipsf6viwl-bash-5.3p15/bin/sh",
+    "# SPDX-License-Identifier: Apache-2.0",
+    "exec \"/nix/store/kmq6qdcg0yq6r4awf02dgq003n42r6zk-python3-3.14.7/bin/python3.14\" \"/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/optp_out_stable.py\" --real-ghc \"/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc\" --out \"/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14\" -- \"$@\""
+  ],
+  "wrap_scripts_byte_identical": true,
+  "cabal_wrapper": "nix/cabal-e1-storedir-wrapper.py",
+  "optp_helper": "nix/optp_out_stable.py",
+  "env_inputs": {
+    "out": "Nix $out (materialize_host_farm / wrap --out)",
+    "GHC_JVM_OPTP_HELPER": "pinned helper src copied into $out/e4-host-ghc/bin/",
+    "cwd": "Cabal package working dir = $NIX_BUILD_TOP/source/libraries/<pkg>",
+    "NIX_BUILD_TOP": "sandbox root nix-NNNNN-..."
+  },
+  "sandbox_roots": {
+    "baseline_wire18": "/nix/var/nix/builds/nix-16175-779025566",
+    "check_wire19": "/nix/var/nix/builds/nix-42115-324110903"
+  },
+  "ordinary_haskell_module_branch": "h2010_library_make",
+  "branch_predicate": "--make + -fbuilding-cabal-package + -XHaskell2010 + -hide-all-packages + -optP-include $out macros + outputdir/odir + module leftovers >= 1",
+  "wrapper_rewrites": [
+    "prepend -fobject-determinism",
+    "shadow $out -optP files under cwd/.p-det-optp-out-stable/ as relative -optP",
+    "may absolutize non-optP relatives when exec_cwd switches (not observed here)"
+  ],
+  "not_rewritten_by_wrapper": [
+    "-outputdir/-odir/-hidir/-stubdir absolute $out paths",
+    "-I$out/... absolute paths",
+    "-i$out/... absolute paths",
+    "-package-db absolute $out path"
+  ],
+  "evidence_faithful_check_lbi_out": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14",
+  "note_check_wrap_points_at_baseline_out": true
+}

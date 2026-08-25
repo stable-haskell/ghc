@@ -1,0 +1,57 @@
+[
+  {
+    "id": "C0_identity",
+    "variable": "none",
+    "final_argv_equal": true,
+    "wrapper_added_tokens": [
+      "-fobject-determinism",
+      "-optP.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h"
+    ]
+  },
+  {
+    "id": "C1_optP_rewrite",
+    "variable": "optP_include_path_string",
+    "pre_transform": "-optP/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+    "post_transform": "-optP.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+    "became_relative_shadow": true,
+    "sandbox_nonce_in_post": false
+  },
+  {
+    "id": "C4_object_determinism_on",
+    "variable": "-fobject-determinism",
+    "present": true,
+    "flags_fingerprint": "49025fcc9c0dd0f036179d44cb414c78",
+    "rc": 0,
+    "matched_wire19": []
+  },
+  {
+    "id": "C4_object_determinism_off",
+    "variable": "-fobject-determinism",
+    "present": false,
+    "flags_fingerprint": "d88db6a4e9581ba7869b35604578a11f",
+    "rc": 0,
+    "matched_wire19": []
+  },
+  {
+    "id": "C5_outputdir_string_base",
+    "variable": "-outputdir absolute store path",
+    "outputdir": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build",
+    "flags_fingerprint": "d5aff65cbc0bec99e0c427408e493e15",
+    "rc": 0,
+    "matched_wire19": [
+      "dummy_base"
+    ],
+    "stderr_tail": ""
+  },
+  {
+    "id": "C5_outputdir_string_check",
+    "variable": "-outputdir absolute store path",
+    "outputdir": "/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build",
+    "flags_fingerprint": "ad5e2fcd4a885e8dd6d8f3d6b5661d54",
+    "rc": 0,
+    "matched_wire19": [
+      "dummy_check"
+    ],
+    "stderr_tail": ""
+  }
+]

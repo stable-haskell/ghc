@@ -1,0 +1,116 @@
+{
+  "wire19": {
+    "dummy_base": "d5aff65cbc0bec99e0c427408e493e15",
+    "dummy_check": "ad5e2fcd4a885e8dd6d8f3d6b5661d54",
+    "prelude_base": "11e6bb7c86da9fed04626ab302a0245e",
+    "prelude_check": "91ff9e96205421c0e1ca88b0584a1f6e"
+  },
+  "micro": [
+    {
+      "label": "shared_odir_baseline",
+      "rc": 0,
+      "timeout": false,
+      "wall_s": 0.616,
+      "flags_fingerprint": "d07658544c80b742c8224e8f3fefb895",
+      "stderr_tail": "",
+      "cmd_len": 37,
+      "writable_odir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/odir-shared",
+      "matched_wire19": []
+    },
+    {
+      "label": "shared_odir_check_evidence_faithful",
+      "rc": 0,
+      "timeout": false,
+      "wall_s": 0.277,
+      "flags_fingerprint": "d07658544c80b742c8224e8f3fefb895",
+      "stderr_tail": "",
+      "cmd_len": 37,
+      "writable_odir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/odir-shared",
+      "matched_wire19": []
+    },
+    {
+      "label": "writable_odir_baseline",
+      "rc": 0,
+      "timeout": false,
+      "wall_s": 0.207,
+      "flags_fingerprint": "3e802a3d88772aad2f6abf26f5381e45",
+      "stderr_tail": "",
+      "cmd_len": 37,
+      "writable_odir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/odir-baseline",
+      "matched_wire19": []
+    },
+    {
+      "label": "writable_odir_check_evidence_faithful",
+      "rc": 0,
+      "timeout": false,
+      "wall_s": 0.247,
+      "flags_fingerprint": "ccaf2f063f8d937c34e0f66d47de8592",
+      "stderr_tail": "",
+      "cmd_len": 37,
+      "writable_odir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/odir-check_evidence_faithful",
+      "matched_wire19": []
+    },
+    {
+      "label": "ohi_keep_outputdir_baseline",
+      "rc": 0,
+      "timeout": false,
+      "wall_s": 0.166,
+      "flags_fingerprint": "d5aff65cbc0bec99e0c427408e493e15",
+      "stderr_tail": "",
+      "matched_wire19": [
+        "dummy_base"
+      ],
+      "note": "kept store -outputdir strings; -c Dummy.hs + -ohi/-o to temp"
+    },
+    {
+      "label": "ohi_keep_outputdir_synthetic_check",
+      "rc": 0,
+      "timeout": false,
+      "wall_s": 0.225,
+      "flags_fingerprint": "c467ea0cb324a866c5569efd8778ff76",
+      "stderr_tail": "",
+      "matched_wire19": [],
+      "note": "kept store -outputdir strings; -c Dummy.hs + -ohi/-o to temp"
+    }
+  ],
+  "any_wire19_match": true,
+  "matched_wire19": [
+    "dummy_base",
+    "dummy_check"
+  ],
+  "fingerprints_seen": [
+    "d07658544c80b742c8224e8f3fefb895",
+    "d07658544c80b742c8224e8f3fefb895",
+    "3e802a3d88772aad2f6abf26f5381e45",
+    "ccaf2f063f8d937c34e0f66d47de8592",
+    "d5aff65cbc0bec99e0c427408e493e15",
+    "c467ea0cb324a866c5569efd8778ff76"
+  ],
+  "controls_summary": [
+    {
+      "id": "C4_object_determinism_on",
+      "fp": "49025fcc9c0dd0f036179d44cb414c78",
+      "matched": []
+    },
+    {
+      "id": "C4_object_determinism_off",
+      "fp": "d88db6a4e9581ba7869b35604578a11f",
+      "matched": []
+    },
+    {
+      "id": "C5_outputdir_string_base",
+      "fp": "d5aff65cbc0bec99e0c427408e493e15",
+      "matched": [
+        "dummy_base"
+      ]
+    },
+    {
+      "id": "C5_outputdir_string_check",
+      "fp": "ad5e2fcd4a885e8dd6d8f3d6b5661d54",
+      "matched": [
+        "dummy_check"
+      ]
+    }
+  ],
+  "cause": "includes via -I$out + setStubDir(outputdir)"
+}

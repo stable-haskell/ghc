@@ -1,0 +1,59 @@
+{
+  "label": "check_synthetic_out_remap",
+  "out": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/temp-check-out",
+  "sandbox": "/nix/var/nix/builds/nix-42115-324110903",
+  "cwd": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/check_synthetic_out_remap/nix_var_nix_builds_nix-42115-324110903/source/libraries/ghc-prim",
+  "branch": "h2010_library_make",
+  "branch_order": 4,
+  "exec_cwd": null,
+  "source_dirs": [
+    "/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/check_synthetic_out_remap/nix_var_nix_builds_nix-42115-324110903/source/libraries/ghc-prim"
+  ],
+  "created_shadows": [
+    "/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/check_synthetic_out_remap/nix_var_nix_builds_nix-42115-324110903/source/libraries/ghc-prim/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h"
+  ],
+  "passthrough": false,
+  "iface_fields_final": {
+    "optP_include_paths": [
+      "-optP.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h"
+    ],
+    "optP_other": [],
+    "include_I": [
+      "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/temp-check-out/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen",
+      "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/temp-check-out/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/global-autogen",
+      "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/temp-check-out/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build"
+    ],
+    "outputdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/temp-check-out/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build",
+    "odir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/temp-check-out/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build",
+    "hidir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/temp-check-out/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build",
+    "stubdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/temp-check-out/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build",
+    "import_i": [
+      "",
+      ".",
+      "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/temp-check-out/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build",
+      "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/temp-check-out/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen",
+      "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/temp-check-out/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/global-autogen"
+    ],
+    "package_db": [
+      "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d"
+    ],
+    "this_unit_id": "ghc-prim-0.13.1",
+    "language": "-XHaskell2010",
+    "object_determinism": true,
+    "other_flags": [
+      "--make",
+      "Dummy",
+      "-fbuilding-cabal-package",
+      "-O",
+      "-hiedir",
+      "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-014500Z-22dsvyji/temp-check-out/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/extra-compilation-artifacts/hie",
+      "-hide-all-packages",
+      "-Wmissing-home-modules",
+      "-no-user-package-db",
+      "-package-id",
+      "ghc-internal-9.1400.0"
+    ]
+  },
+  "wall_s": 0.0066,
+  "helper_sha256": "84af39af0657d51e4e7986b744e811a91ccda0c1f18e8c97ba30ec276bd05b4c"
+}

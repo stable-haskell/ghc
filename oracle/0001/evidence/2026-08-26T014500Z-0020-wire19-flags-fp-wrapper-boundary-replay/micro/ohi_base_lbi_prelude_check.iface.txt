@@ -1,0 +1,100 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Prelude [self-recomp] 9140
+  ABI hash: a3d9caceb3312cd8304dcb2c05cf1e1f
+  interface hash: f52ed95d154812f939af333ed84314c7
+  export avails hash: 93b885adfe0da089cdf634904fd59f71
+  orphan-like hash: eaa727c183e429cad42325c1ee8cf78d
+Self-Recomp
+  src hash: bb06a1299055ddf085e7aac83d680812
+  flags: fingerprint: 2ac05cb736f1132c87fb2a23b2ddecdf
+         main-is: Nothing
+         safe-mode: none
+         lang: Just Haskell2010
+         exts: [MonomorphismRestriction, DeepSubsumption, RelaxedPolyRec,
+                ForeignFunctionInterface, DoAndIfThenElse, EmptyDataDecls,
+                PatternGuards, DatatypeContexts, TraditionalRecordSyntax,
+                StarIsType, CUSKs, FieldSelectors, ListTuplePuns,
+                ImplicitStagePersistence]
+         cpp-options:
+           includes:
+             /nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/autogen/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/global-autogen/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (1d289e9bc3083941cc772fe4cf1ec648) []
+         js-options:
+           includes:
+             /nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/autogen/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/global-autogen/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (00000000000000000000000000000000) []
+         cmm-options:
+           includes:
+             /nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/autogen/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build/global-autogen/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/build
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (00000000000000000000000000000000) []
+         paths: hc
+         prof: Nothing
+         ticky:
+         codegen:
+           Opt_OmitYields
+           Opt_ObjectDeterminism
+         fat-iface: False
+         debug-level: 0
+         caller-cc-filters: []
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: []
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+defaults:
+direct module dependencies:
+boot module dependencies:
+direct package dependencies:
+plugin package dependencies:
+orphans:
+family instance modules:
+fd3a6413e9e3ee3931643d43a6afc294
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+ec320200615570c12a4839ebd3486ea2
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+435658ca64c5737218170e14b154f9b1
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Prelude"#]
+1bdb8f31e0977152c941b7ac8b0b2cdc
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+663c4df12a6627526f67f6afcf4966c9
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "base-4.22.0.0"#]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: safe-inferred
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

@@ -1,0 +1,34 @@
+{
+  "baseline_vs_check_evidence_faithful_final_identical": true,
+  "baseline_vs_check_evidence_faithful_normalized_identical": true,
+  "baseline_vs_check_synthetic_normalized_identical": false,
+  "baseline_branch": "h2010_library_make",
+  "check_evidence_faithful_branch": "h2010_library_make",
+  "check_synthetic_branch": "h2010_library_make",
+  "normalized_diff_baseline_synthetic": [
+    {
+      "i": 31,
+      "base": "$OUT/cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d",
+      "syn": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d"
+    }
+  ],
+  "wrapper_added_on_baseline": [
+    "-fobject-determinism",
+    "-optP.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h"
+  ],
+  "optP_post_baseline": [
+    "-optP.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h"
+  ],
+  "optP_post_check_ef": [
+    "-optP.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h"
+  ],
+  "optP_post_check_syn": [
+    "-optP.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h"
+  ],
+  "shared_odir_fps_equal": true,
+  "shared_odir_fps": [
+    "d07658544c80b742c8224e8f3fefb895",
+    "d07658544c80b742c8224e8f3fefb895"
+  ],
+  "synthetic_normalized_identical_except_kept_package_db": true
+}
