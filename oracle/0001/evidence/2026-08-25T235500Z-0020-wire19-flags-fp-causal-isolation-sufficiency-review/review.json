@@ -1,0 +1,100 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "wire_reviewed": 19,
+  "review_question": "Is the 234500Z causal-isolation evidence sufficient to permit a fix proposal (fix_permitted=true)?",
+  "base_commit": "cdf32b713dc1ff297116b48cd1bb356769c39125",
+  "isolation_commit": "7605d01492ef551c6c8e60968cfcf9be949a751e",
+  "prior_review": "oracle/0001/evidence/2026-08-25T231000Z-0020-wire19-hold-census-fix-sufficiency-review",
+  "reviewed_evidence": "oracle/0001/evidence/2026-08-25T234500Z-0020-wire19-flags-fp-causal-isolation",
+  "wire19_root": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19",
+  "required_reading_completed": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "oracle/0001/evidence/2026-08-25T231000Z-0020-wire19-hold-census-fix-sufficiency-review/{README.md,review.json,findings.json}",
+    "oracle/0001/evidence/2026-08-25T234500Z-0020-wire19-flags-fp-causal-isolation/{README.md,conclusion.json,causal-isolation.md,forensics/*,micro/results.json,sources/*}",
+    "docs/progress/index.html current gate"
+  ],
+  "verdict": "algorithm_and_micro_insufficient_cause_still_unknown",
+  "verdict_text": "234500Z traces fingerprintDynFlags, falsifies setup-config nonce-only diffs as hashed cause, and proves which DynFlags members can change the flags FP in micro-compiles. Observed wire-19 Dummy/Prelude fingerprints are not reproduced. cause_claimed remains false and causal_isolation_status remains unknown. fix_permitted must stay false. No Goal/ADR exception allows a fix proposal without falsifiable isolation of the wire-19 input.",
+  "ac6": false,
+  "ac6_claim": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "semantic_recipe_edit_authorized": false,
+  "live_recipe_fix_proposed_by_this_review": false,
+  "census_done": true,
+  "algorithm_traced": true,
+  "cause_claimed": false,
+  "causal_isolation_status": "unknown",
+  "goal_or_adr_exception_for_unknown_cause": false,
+  "ac6_rejections": {
+    "lc_uuid_codesig_only_sufficient": false,
+    "sandbox_nonce_optp_sufficient": false,
+    "explicitly_recorded": true
+  },
+  "must_be_true_before_fix_proposal": [
+    {
+      "id": "hi_population_census_rates",
+      "text": "Census of .hi semantic classes with rates (flags-fp-only vs ABI/src vs other), including Paths_* and stage1 cabal-store disposition.",
+      "status": true,
+      "evidence": "231000Z review; forensics/census-hold/"
+    },
+    {
+      "id": "falsifiable_flags_fp_causal_isolation",
+      "text": "Falsifiable isolation of the build input that changes flags fingerprint between two realizations of drv 4wma2186.",
+      "status": false,
+      "evidence": "234500Z conclusion.json causal_isolation_status=unknown; cause_claimed=false; micro matched_wire19_*=false; causal-isolation.md UNKNOWN"
+    },
+    {
+      "id": "explicit_ac6_rejections_uuid_and_nonce_optp",
+      "text": "Explicit written rejection that LC_UUID/codesig-only or sandbox-nonce OptP remediation alone would satisfy AC6 on this evidence.",
+      "status": true,
+      "evidence": "234500Z causal-isolation.md / README AC6 rejections; prior census-hold / 231000Z"
+    },
+    {
+      "id": "no_version_error_as_equality",
+      "text": "No reliance on cabal-store identical-show-iface claims without a matching-compiler parse (W19-ADV-P0-01).",
+      "status": true,
+      "evidence": "231000Z confirmation; unchanged by 234500Z"
+    },
+    {
+      "id": "coordinator_fix_permitted_after_above",
+      "text": "Coordinator sets fix_permitted only after the above; this review leaves fix_permitted false.",
+      "status": false,
+      "evidence": "blocked by falsifiable_flags_fp_causal_isolation=false"
+    }
+  ],
+  "independent_checks_this_review": {
+    "head_matches_claimed": true,
+    "head": "cdf32b713dc1ff297116b48cd1bb356769c39125",
+    "isolation_commit_ancestor_of_head": true,
+    "isolation_commit": "7605d01492ef551c6c8e60968cfcf9be949a751e",
+    "evidence_234500z_sha256sums_ok": true,
+    "conclusion_self_reports_unknown": true,
+    "wire19_targets_match_sample_fingerprints": true,
+    "micro_fps_matching_wire19_targets": [],
+    "micro_analysis_matched_wire19_all_false": true,
+    "setup_config_nonce_norm_identical": true,
+    "progress_gate_isolation_hold_fix_permitted_false": true,
+    "goal_or_adr_exception_search": "none_found"
+  },
+  "drv": "/nix/store/4wma2186y8iigv06dwscv0a2xld4587n-ghc-jvm-native-oracle-9.14.drv",
+  "p0_count": 1,
+  "p1_count": 1,
+  "findings_path": "findings.json",
+  "constraints_honored": {
+    "recipe_semantics_read_only": true,
+    "wrote_only_this_review_dir": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "no_standing_auth_retry": true,
+    "no_live_recipe_fix_proposed": true,
+    "no_oracle_or_ac_weakening": true,
+    "no_llm_attribution": true
+  }
+}

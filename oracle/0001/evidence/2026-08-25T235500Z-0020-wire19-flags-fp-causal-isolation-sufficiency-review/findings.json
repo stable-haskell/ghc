@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "cdf32b713dc1ff297116b48cd1bb356769c39125",
+  "reviewed_evidence": "oracle/0001/evidence/2026-08-25T234500Z-0020-wire19-flags-fp-causal-isolation",
+  "prior_review": "oracle/0001/evidence/2026-08-25T231000Z-0020-wire19-hold-census-fix-sufficiency-review",
+  "p0_count": 1,
+  "p1_count": 1,
+  "findings": [
+    {
+      "id": "W19-ISO-ADV-P0-01",
+      "severity": "P0",
+      "label": "INFERENCE",
+      "title": "Wire-19 flags-fp causal input still UNKNOWN; fix_permitted must remain false",
+      "detail": "FACT: 234500Z traces GHC 9.14 fingerprintDynFlags / IfaceDynFlags (and 9.8.4 counterpart), extracts Dummy/Prelude wire-19 flags fingerprints, falsifies setup-config sandbox-nonce-only string diffs as the hashed cause, and micro-proves that -I / -optP-D / distinct absolute -outputdir / -fobject-determinism can change the flags FP while -ghcversion-file / -optc-ffile-prefix-map / -i do not. FACT: conclusion.json sets cause_claimed=false and causal_isolation_status=unknown; micro analysis matched_wire19_dummy/prelude_{base,check}=false; no micro FP equals any wire-19 target. FACT: wire-19 .hi lack -fwrite-if-self-recomp-flags detail, so the differing IfaceDynFlags member on the two 4wma2186 realizations is not reconstructible from on-disk interfaces alone. INFERENCE: 220000Z must_be_true item #2 (falsifiable isolation of the build input that changes flags fingerprint across the two realizations) remains unmet. Capability proofs and candidate falsifiers are characterization, not isolation. No Goal 0020 text or accepted ADR documents an exception allowing fix_permitted while the causal input is unknown. Therefore coordinator must keep fix_permitted=false; 234500Z does not authorize a fix proposal or any recipe edit.",
+      "evidence_refs": [
+        "oracle/0001/evidence/2026-08-25T234500Z-0020-wire19-flags-fp-causal-isolation/conclusion.json",
+        "oracle/0001/evidence/2026-08-25T234500Z-0020-wire19-flags-fp-causal-isolation/causal-isolation.md",
+        "oracle/0001/evidence/2026-08-25T234500Z-0020-wire19-flags-fp-causal-isolation/micro/results.json",
+        "oracle/0001/evidence/2026-08-25T234500Z-0020-wire19-flags-fp-causal-isolation/forensics/sample-fingerprints.json",
+        "oracle/0001/evidence/2026-08-25T220000Z-0020-wire19-check-rebuild-adversarial-review/README.md",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md"
+      ],
+      "continues": [
+        "W19-ADV-P0-02",
+        "W19-HOLD-ADV-P0-01"
+      ]
+    },
+    {
+      "id": "W19-ISO-ADV-P1-01",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "Micro -optP-include path sensitivity inconclusive; do not treat as wire-19 isolation",
+      "detail": "FACT: micro analysis records optP_include_F1_F2_differ=false and optP_include_F_differs_from_control=true with note that path sensitivity of -optP-include is inconclusive in the argv form used. This does not claim or refute a wire-19 cause; it is a boundary gap in the micro matrix. INFERENCE: even if later closed, it would still need a match to observed wire-19 fingerprints before counting as falsifiable isolation.",
+      "evidence_refs": [
+        "oracle/0001/evidence/2026-08-25T234500Z-0020-wire19-flags-fp-causal-isolation/micro/results.json"
+      ]
+    }
+  ],
+  "confirmations": [
+    {
+      "id": "C-head-and-isolation-commit",
+      "label": "FACT",
+      "title": "HEAD and isolation commit match claimed context",
+      "detail": "git rev-parse HEAD = cdf32b713dc1ff297116b48cd1bb356769c39125; isolation commit 7605d01492ef551c6c8e60968cfcf9be949a751e is an ancestor of HEAD; recent log shows hash-update then isolation record."
+    },
+    {
+      "id": "C-234500z-integrity",
+      "label": "FACT",
+      "title": "234500Z SHA256SUMS verify; conclusion self-reports UNKNOWN",
+      "detail": "shasum -a 256 -c SHA256SUMS: all listed files OK. conclusion.json: cause_claimed=false, causal_isolation_status=unknown, fix_permitted=false, ac6=false, retry_permitted=false, wire20_permitted=false, live_recipe_edited=false."
+    },
+    {
+      "id": "C-algorithm-sources",
+      "label": "FACT",
+      "title": "fingerprintDynFlags algorithm sources present and consistent with README",
+      "detail": "sources/GHC.Iface.Recomp.Flags.hs.9.14 defines fingerprintDynFlags building IfaceCppOptions from flattenIncludes/normalise + opt_P_signature (and js/cmm counterparts). README field order matches. 9.8.4 counterpart and IfaceDynFlags sources present."
+    },
+    {
+      "id": "C-setup-config-nonce-falsified",
+      "label": "FACT",
+      "title": "Setup-config nonce-only diffs falsified as hashed flags-fp cause",
+      "detail": "forensics/setup-config-ghc-prim.json: 60-byte / three-string diffs only; after_nonce_normalization=identical; embeds_registered_out_1jsdhs6s_both=true. Micro: ghcversion and prefix-map FPs equal control."
+    },
+    {
+      "id": "C-micro-capability-not-reproduction",
+      "label": "FACT",
+      "title": "Micro proves capability set; does not reproduce wire-19 FPs",
+      "detail": "analysis.repeatability_A1_A2_equal=true; include_E1_E2_differ / optP_D_G1_G2_differ / outputdir_absolute_path_changes_fp / object-determinism differ as claimed; all matched_wire19_*=false; independent check: no micro flags_fingerprint equals Dummy/Prelude base or check targets."
+    },
+    {
+      "id": "C-progress-gate",
+      "label": "FACT",
+      "title": "Progress page current gate matches isolation hold",
+      "detail": "docs/progress/index.html: current gate 234500Z flags-fp cause still unknown; journey current step is review of causal-isolation sufficiency; badges include fix_permitted false / no retry."
+    },
+    {
+      "id": "C-no-exception",
+      "label": "FACT",
+      "title": "No Goal/ADR exception for fix proposal without isolated cause",
+      "detail": "Goal 0020 remaining uncertainty explicitly keeps causal flags-fp input UNKNOWN and fix_permitted false. Search of goal text and docs/adr/ found no exception authorizing fix_permitted while causal isolation is unknown. 220000Z/231000Z gate language unchanged in force."
+    },
+    {
+      "id": "C-overclaim-guard",
+      "label": "FACT",
+      "title": "234500Z artifacts correctly leave fix_permitted false",
+      "detail": "README, causal-isolation.md, and conclusion.json all leave cause UNKNOWN / fix_permitted false and call for this sufficiency review. No overclaim that micro capability proofs authorize a recipe edit was found in those artifacts."
+    }
+  ],
+  "gates": {
+    "ac6": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "census_done": true,
+    "algorithm_traced": true,
+    "cause_claimed": false,
+    "causal_isolation_status": "unknown"
+  },
+  "must_be_true_before_fix_proposal_status": {
+    "hi_population_census_rates": true,
+    "falsifiable_flags_fp_causal_isolation": false,
+    "explicit_ac6_rejections_uuid_and_nonce_optp": true,
+    "no_version_error_as_equality": true,
+    "coordinator_fix_permitted_after_above": false
+  }
+}
