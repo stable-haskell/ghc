@@ -1,0 +1,60 @@
+ghc-jvm-native-oracle> Installing   Cabal-syntax-3.17.0.0 (lib)
+ghc-jvm-native-oracle> Completed    Cabal-syntax-3.17.0.0 (lib)
+ghc-jvm-native-oracle> Installing   haskeline-0.8.3.0 (lib)
+ghc-jvm-native-oracle> Completed    haskeline-0.8.3.0 (lib)
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> Failed to build exe:hsc2hs from host:hsc2hs-0.68.10-hsc2hs.
+ghc-jvm-native-oracle> Build log (
+ghc-jvm-native-oracle> /nix/store/vf3s0kqnmcq5gq8wyhx5n40bivz274w8-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/hsc2hs-0.68.10-hsc2hs
+ghc-jvm-native-oracle> ):
+ghc-jvm-native-oracle> Configuring executable 'hsc2hs' for hsc2hs-0.68.10...
+ghc-jvm-native-oracle> <no location info>: error: [GHC-82272]
+ghc-jvm-native-oracle>     module ‘C’ cannot be found locally
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> <no location info>: error: [GHC-82272]
+ghc-jvm-native-oracle>     module ‘Common’ cannot be found locally
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> <no location info>: error: [GHC-82272]
+ghc-jvm-native-oracle>     module ‘CrossCodegen’ cannot be found locally
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> <no location info>: error: [GHC-82272]
+ghc-jvm-native-oracle>     module ‘DirectCodegen’ cannot be found locally
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> <no location info>: error: [GHC-82272]
+ghc-jvm-native-oracle>     module ‘Flags’ cannot be found locally
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> <no location info>: error: [GHC-82272]
+ghc-jvm-native-oracle>     module ‘HSCParser’ cannot be found locally
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> <no location info>: error: [GHC-82272]
+ghc-jvm-native-oracle>     module ‘ATTParser’ cannot be found locally
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> <no location info>: error: [GHC-82272]
+ghc-jvm-native-oracle>     module ‘UtilsCodegen’ cannot be found locally
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> <no location info>: error: [GHC-82272]
+ghc-jvm-native-oracle>     module ‘Compat.ResponseFile’ cannot be found locally
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> <no location info>: error: [GHC-82272]
+ghc-jvm-native-oracle>     module ‘Compat.TempFile’ cannot be found locally
+ghc-jvm-native-oracle> 
+ghc-jvm-native-oracle> OptPHsc2hsDiag v1 path=/nix/store/vf3s0kqnmcq5gq8wyhx5n40bivz274w8-ghc-jvm-native-oracle-9.14/hsc2hs-diag/hsc2hs-diag-35497-1787645792323796000-9e6b9f27.json
+ghc-jvm-native-oracle> Preprocessing executable 'hsc2hs' for hsc2hs-0.68.10...
+ghc-jvm-native-oracle> Building executable 'hsc2hs' for hsc2hs-0.68.10...
+ghc-jvm-native-oracle> Error: [Cabal-7125]
+ghc-jvm-native-oracle> Failed to build exe:hsc2hs from host:hsc2hs-0.68.10-hsc2hs. See the build log above for details.
+ghc-jvm-native-oracle> make: *** [Makefile:728: stage2] Error 1
+error: Cannot build '/nix/store/s8w3641p61paanr68pp6ira8myan5gzq-ghc-jvm-native-oracle-9.14.drv'.
+       Reason: builder failed with exit code 2.
+       Output paths:
+         /nix/store/vf3s0kqnmcq5gq8wyhx5n40bivz274w8-ghc-jvm-native-oracle-9.14
+       Last 25 log lines:
+       >
+       > <no location info>: error: [GHC-82272]
+       >     module ‘Flags’ cannot be found locally
+       >
+       > <no location info>: error: [GHC-82272]
+       >     module ‘HSCParser’ cannot be found locally
+       >
+       > <no location info>: error: [GHC-82272]
+       >     module ‘ATTParser’ cannot be found locally

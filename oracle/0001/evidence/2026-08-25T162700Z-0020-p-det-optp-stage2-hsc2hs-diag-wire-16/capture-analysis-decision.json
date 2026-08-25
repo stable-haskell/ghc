@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-hsc2hs-diag-wire-16-capture-analysis",
+  "goal_id": "0020",
+  "role": "diagnostic-capture-analysis",
+  "semantic_validation": false,
+  "parent_commit": "737c3a7",
+  "helper_sha256_prefix": "304a7447",
+  "incomplete_out": "/nix/store/vf3s0kqnmcq5gq8wyhx5n40bivz274w8-ghc-jvm-native-oracle-9.14",
+  "supervision": {
+    "exit": 1,
+    "wall_s": 2254.3,
+    "label": "diagnostic_not_semantic"
+  },
+  "capture": {
+    "json": "captured/hsc2hs-diag-35497-1787645792323796000-9e6b9f27.json",
+    "json_sha256": "6c7dc6cb587096eccebab249f48041dad558ca7caa6821546ae0c0ff6fd86ccd",
+    "rsp_fail": "captured/hsc2hs-diag-35497-1787645792318236000-57b1e365.rsp.fail",
+    "rsp_fail_sha256": "5cf6f2297cc1620a8f0280fd64704a6c02f7c348bc56f031f6bd33617c753ee9",
+    "orig_rsp_sha256": "ab6d87fbe8c7fe005e7359de1285f06be330e2830b279914c371482adc0b3a62"
+  },
+  "trace": {
+    "initial_cwd": "/nix/store/6qyyjmklz3yi5d4yga0p4a07mp2870i1-source",
+    "branch": "h2010_library_make",
+    "order": 4,
+    "source_dirs": ["hsc2hs-tmp_only"],
+    "exec_cwd": "hsc2hs-tmp",
+    "i_sequence": ["bare_reset_-i", "attached_-isrc/", "attached_-i_tmp", "attached_-i_autogen", "attached_-i_global_autogen"],
+    "module_build_flag": "-no-link",
+    "ghc_returncode": 1,
+    "ghc_82272_modules": [
+      "C",
+      "Common",
+      "CrossCodegen",
+      "DirectCodegen",
+      "Flags",
+      "HSCParser",
+      "ATTParser",
+      "UtilsCodegen",
+      "Compat.ResponseFile",
+      "Compat.TempFile"
+    ]
+  },
+  "verified_cause": {
+    "summary": "bare_-i_consumes_-isrc/_leaving_relative_import_under_hsc2hs-tmp_exec_cwd",
+    "discover_revision_claimed": false,
+    "bare_i_consume_claimed": true,
+    "production_token": "-isrc/",
+    "161600Z_offline_used": "-isrc",
+    "161600Z_offline_missed_trailing_slash": true
+  },
+  "decision": {
+    "no_wire_17_this_slice": true,
+    "no_discover_rev39": true,
+    "no_bare_i_fix_until_characterization_tests": true,
+    "next_slice": "bare_i_cabal_rendered_isrc_slash_absolutize_fix_with_fail_first_tests"
+  }
+}

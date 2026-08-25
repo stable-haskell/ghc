@@ -30,3 +30,19 @@ redacted.
 Standing-auth supervised `nix build .#native-ghc` with
 `optpHsc2hsDiagBuild = true` in flake. Label: **diagnostic**, not a Rev39
 semantic claim. Heartbeat ≥60s + `scripts/verify_supervisor_launch.py`.
+
+## Result (post-run)
+
+| Item | Value |
+|------|--------|
+| Supervision | `done exit=1` wall≈2254s (`supervise.stdout`) |
+| Incomplete out | `vf3s0kqnmcq5gq8wyhx5n40bivz274w8-ghc-jvm-native-oracle-9.14` |
+| Capture | `captured/` — JSON + `.rsp.fail` (hashes in `CAPTURE-ANALYSIS.md`) |
+| Analysis | `CAPTURE-ANALYSIS.md` + `capture-analysis-decision.json` |
+| GHC | GHC-82272 on bare modules (`hsc2hs-ghc-82272-excerpt.txt`) |
+
+**Verified cause (smallest):** bare `-i` consumes following `-isrc/`; relative
+`-isrc/` survives under `h2010_library_make` `exec_cwd=hsc2hs-tmp` → missing
+`src/`. Not a discover revision. Characterization tests:
+`tests/provenance/test_optp_stage2_hsc2hs_wire16_bare_i_isrc_slash_170000Z.py`.
+No wire 17 / no bare-`-i` fix in this analysis slice.

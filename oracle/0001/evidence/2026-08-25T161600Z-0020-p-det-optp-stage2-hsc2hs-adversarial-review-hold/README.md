@@ -58,6 +58,19 @@ then processing attached `-isrc`.
 - **Do not** claim this bug causes production GHC-82272.
 - **Do not** fold this into another `discover_hs_source_dir` revision.
 
+### Errata (wire 16 capture — 170000Z)
+
+**Superseded** by
+`2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/CAPTURE-ANALYSIS.md`
+without erasing the pre-trace hold above.
+
+Production token is attached **`-isrc/`** (trailing slash). Offline 161600Z
+Cabal-shape check used **`-isrc`** (no slash), which still hits the
+`-isrc` shorthand map when consumed and therefore did not reproduce the
+production failure. With the exact capture, bare-`-i` consume of `-isrc/`
+plus `h2010_library_make` `exec_cwd=hsc2hs-tmp` is the **smallest verified
+cause** of the observed GHC-82272. Discover revisions remain non-causal.
+
 ## Package-only diagnostic attempt (161600Z)
 
 First attempt: preserved package-only hsc2hs Cabal/Setup replay with high

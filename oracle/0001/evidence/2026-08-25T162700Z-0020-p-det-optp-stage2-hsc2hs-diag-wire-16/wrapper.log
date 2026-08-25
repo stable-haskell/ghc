@@ -1,0 +1,40 @@
+2026-08-25T07:39:19Z diagnostic-wire-16 supervisor_pid=37742 wall=14400s no_output=3600s prior_evidence=2026-08-25T161600Z-0020-p-det-optp-stage2-hsc2hs-adversarial-review-hold parent_commit=737c3a7 helper=304a7447 label=diagnostic_not_semantic launch=foreground_cursor_task network=offline argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-diagnostic-wire-16
+2026-08-25T07:39:19Z child_started pid=37743 pgid=37743
+2026-08-25T07:40:19Z heartbeat wall=60s silent=60s log_bytes=23410 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:41:19Z heartbeat wall=120s silent=120s log_bytes=48592 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:42:19Z heartbeat wall=180s silent=180s log_bytes=59246 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:43:19Z heartbeat wall=240s silent=240s log_bytes=68712 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:44:19Z heartbeat wall=300s silent=300s log_bytes=82545 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:45:19Z heartbeat wall=360s silent=360s log_bytes=83029 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:46:19Z heartbeat wall=420s silent=420s log_bytes=84277 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:47:19Z heartbeat wall=480s silent=480s log_bytes=84277 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:48:19Z heartbeat wall=540s silent=540s log_bytes=84277 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:49:19Z heartbeat wall=600s silent=600s log_bytes=84277 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:50:19Z heartbeat wall=660s silent=660s log_bytes=84277 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:51:19Z heartbeat wall=720s silent=720s log_bytes=84277 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:52:19Z heartbeat wall=780s silent=780s log_bytes=84277 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:53:19Z heartbeat wall=840s silent=840s log_bytes=99421 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:54:19Z heartbeat wall=900s silent=900s log_bytes=123758 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:55:19Z heartbeat wall=960s silent=960s log_bytes=132815 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:56:19Z heartbeat wall=1020s silent=1020s log_bytes=132815 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:57:19Z heartbeat wall=1080s silent=1080s log_bytes=157020 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:58:19Z heartbeat wall=1140s silent=1140s log_bytes=165641 supervisor_pid=37742 child_pid=37743
+2026-08-25T07:59:19Z heartbeat wall=1200s silent=1200s log_bytes=170121 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:00:19Z heartbeat wall=1260s silent=1260s log_bytes=173430 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:01:19Z heartbeat wall=1320s silent=1320s log_bytes=176105 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:02:19Z heartbeat wall=1380s silent=1380s log_bytes=177560 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:03:19Z heartbeat wall=1440s silent=1440s log_bytes=182820 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:04:19Z heartbeat wall=1500s silent=1500s log_bytes=191714 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:05:19Z heartbeat wall=1560s silent=1560s log_bytes=194057 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:06:19Z heartbeat wall=1620s silent=1620s log_bytes=196203 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:07:19Z heartbeat wall=1680s silent=1680s log_bytes=196203 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:08:19Z heartbeat wall=1740s silent=1740s log_bytes=196203 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:09:19Z heartbeat wall=1800s silent=1800s log_bytes=198781 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:10:19Z heartbeat wall=1860s silent=1860s log_bytes=204428 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:11:19Z heartbeat wall=1920s silent=1920s log_bytes=210975 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:12:19Z heartbeat wall=1980s silent=1980s log_bytes=215238 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:13:19Z heartbeat wall=2040s silent=2040s log_bytes=216981 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:14:19Z heartbeat wall=2100s silent=2100s log_bytes=219192 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:15:19Z heartbeat wall=2160s silent=2160s log_bytes=222464 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:16:19Z heartbeat wall=2220s silent=2220s log_bytes=229665 supervisor_pid=37742 child_pid=37743
+2026-08-25T08:16:54Z done exit=1 stop=None wall=2254.3s log_bytes=234689 peak_nproc=1 child_pid=37743 supervisor_pid=37742

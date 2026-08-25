@@ -13,5 +13,10 @@
   "wire": 16,
   "wire_label": "diagnostic",
   "flake_optpHsc2hsDiagBuild": true,
-  "adversarial_hold_until_trace": true
+  "adversarial_hold_until_trace": true,
+  "capture_analysis": "CAPTURE-ANALYSIS.md",
+  "capture_analysis_decision": "capture-analysis-decision.json",
+  "verified_cause_recorded": true,
+  "wire_17_started": false,
+  "bare_i_fix_applied": false
 }

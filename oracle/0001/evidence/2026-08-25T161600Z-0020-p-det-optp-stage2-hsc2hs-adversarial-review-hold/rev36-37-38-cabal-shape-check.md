@@ -25,3 +25,10 @@ bare `-i` is consumed with `-isrc` (independent parser bug; not claimed as
 GHC-82272 cause).
 
 Class: **REPLAY / characterization**, not production capture.
+
+### Errata (wire 16)
+
+Production capture uses `-isrc/` (trailing slash). On that token, consume does
+**not** hit `_I_INCLUDE_SHORTHAND_DIRS`, so relative `-isrc/` survives. This
+offline check’s `-isrc` (no slash) therefore **missed** the production seam.
+See wire-16 `CAPTURE-ANALYSIS.md`.
