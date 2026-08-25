@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "4df5ab8b0e7cb4574454d54ea9440d3a92a89553",
+  "reviewed_evidence": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv",
+  "prior_review": "oracle/0001/evidence/2026-08-25T235500Z-0020-wire19-flags-fp-causal-isolation-sufficiency-review",
+  "p0_count": 1,
+  "p1_count": 1,
+  "findings": [
+    {
+      "id": "W19-CAUSE-ADV-P0-01",
+      "severity": "P0",
+      "label": "INFERENCE",
+      "title": "001500Z does not identify wire-19 causal input; fix/retry/wire20 remain forbidden",
+      "detail": "FACT: 001500Z conclusion.json reports cause_claimed=false, causal_isolation_status=unknown, wire19_fps_reproduced=false, exact_argv_recovered=false, p1_closed=true, fix_permitted=false. FACT: micro/results.json analysis has p1_cabal_form_path_only_same_content_differs=true and any_wire19_match=false with matched_wire19 dummy/prelude base/check all empty; independent scan finds zero micro flags_fingerprint equal to wire-19 Dummy/Prelude targets. FACT: candidate-argv.json exact_full_argv_recoverable=false; missing rsp/argv, fwrite detail, and live sandbox trees. FACT: Goal 0020 remaining uncertainty and docs/adr/ contain no exception authorizing fix_permitted while causal isolation is unknown; progress gate still holds fix_permitted false. INFERENCE: Closing W19-ISO-ADV-P1-01 (Cabal path-string hashing) is characterization progress, not falsifiable isolation of the mutable input between 1jsdhs6s… and vpfkzw57… realizations of drv 4wma2186. 220000Z must_be_true item #2 remains unmet. Coordinator must keep fix_permitted=false, retry_permitted=false, and wire20_permitted=false. Standing-auth retry is not unlocked without a tested bounded fix.",
+      "evidence_refs": [
+        "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/conclusion.json",
+        "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/results.json",
+        "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/forensics/candidate-argv.json",
+        "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/causal-isolation.md",
+        "oracle/0001/evidence/2026-08-25T235500Z-0020-wire19-flags-fp-causal-isolation-sufficiency-review/findings.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "docs/progress/index.html"
+      ],
+      "continues": [
+        "W19-ISO-ADV-P0-01",
+        "W19-ADV-P0-02",
+        "W19-HOLD-ADV-P0-01"
+      ]
+    },
+    {
+      "id": "W19-CAUSE-ADV-P1-01",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "P1 closed correctly; do not conflate path-sensitivity proof with causal naming",
+      "detail": "FACT: Cabal form [-optP-include, -optP<path>] path-only identical-content yields distinct flags fingerprints (P1a 62f46840… ≠ P1b dd265a28…); bare-path form P1d==P1e explains 234500Z F1==F2 as argv artifact. FACT: 001500Z correctly labels this p1_closed=true while leaving cause UNKNOWN and wire19_fps_reproduced=false. INFERENCE: Any later claim that 'optP-include path sensitivity is the wire-19 cause' still requires reproduction of observed Dummy/Prelude fingerprints or recovery of the exact compile argv — neither present in 001500Z.",
+      "evidence_refs": [
+        "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/results.json",
+        "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/README.md",
+        "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/sources/Cabal.Program.GHC.optP-include.hs"
+      ]
+    }
+  ],
+  "confirmations": [
+    {
+      "id": "C-head-and-evidence-commit",
+      "label": "FACT",
+      "title": "HEAD and 001500Z evidence commit match claimed context",
+      "detail": "git rev-parse HEAD = 4df5ab8b0e7cb4574454d54ea9440d3a92a89553; evidence commit 4bcbf7d is an ancestor of HEAD (merge-base --is-ancestor exit 0)."
+    },
+    {
+      "id": "C-001500z-integrity",
+      "label": "FACT",
+      "title": "001500Z SHA256SUMS verify; conclusion self-reports UNKNOWN",
+      "detail": "shasum -a 256 -c SHA256SUMS: all listed files OK. conclusion.json fields match expected: cause_claimed=false, causal_isolation_status=unknown, wire19_fps_reproduced=false, exact_argv_recovered=false, p1_closed=true, fix_permitted=false."
+    },
+    {
+      "id": "C-micro-no-wire19-match",
+      "label": "FACT",
+      "title": "Micro P1 path proof; zero wire-19 FP reproduction",
+      "detail": "analysis.p1_cabal_form_path_only_same_content_differs=true; any_wire19_match=false; matched_wire19 all empty; independent intersection of case flags_fingerprint with wire19_targets is empty."
+    },
+    {
+      "id": "C-progress-gate",
+      "label": "FACT",
+      "title": "Progress page current gate matches 001500Z hold pending this review",
+      "detail": "docs/progress/index.html: current gate 001500Z — P1 closed; cause still unknown; journey current step is review whether 001500Z identifies the cause; badges include fix_permitted false / no retry yet."
+    },
+    {
+      "id": "C-no-exception",
+      "label": "FACT",
+      "title": "No Goal/ADR exception for fix while cause unknown",
+      "detail": "Goal 0020 remaining uncertainty explicitly keeps causal flags-fp input UNKNOWN and fix_permitted false; next step is this review before any fix/wire20/retry. Search of docs/adr/ found no fix_permitted / unknown-cause exception."
+    },
+    {
+      "id": "C-overclaim-guard",
+      "label": "FACT",
+      "title": "001500Z artifacts correctly leave cause UNKNOWN and fix_permitted false",
+      "detail": "README, causal-isolation.md, and conclusion.json all leave cause UNKNOWN / fix_permitted false and request this cleared-context review. No overclaim that P1 closure authorizes a recipe edit was found."
+    }
+  ],
+  "gates": {
+    "ac6": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "census_done": true,
+    "algorithm_traced": true,
+    "cause_claimed": false,
+    "causal_isolation_status": "unknown",
+    "p1_closed": true
+  },
+  "must_be_true_before_fix_proposal_status": {
+    "hi_population_census_rates": true,
+    "falsifiable_flags_fp_causal_isolation": false,
+    "explicit_ac6_rejections_uuid_and_nonce_optp": true,
+    "no_version_error_as_equality": true,
+    "coordinator_fix_permitted_after_above": false
+  }
+}
