@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 44219,
-      "sha256": "d5c8036b48bfc0e4237f063bad89563da29baa3b59fe61037963bce601432267"
+      "bytes": 45577,
+      "sha256": "dfb7be6fff4c6f4f8b460a4d934cf2fa9b719af1c6c286f5f4fe8c7551f8ae89"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 15296,
-      "sha256": "ff423549c6422b6d677a47b4545dfbda258f783bffa0923501719a523f2d3c3d"
+      "bytes": 16574,
+      "sha256": "b166b8cc56e60b938e6933d22966bf990d7d3842c293ed2474d50a656a98b909"
     },
     {
       "path": "goals/INDEX.md",
