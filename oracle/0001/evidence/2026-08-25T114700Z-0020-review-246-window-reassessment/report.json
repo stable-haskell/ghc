@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-review-246-window-reassessment",
+  "goal_id": "0020",
+  "role": "adversarial-reviewer",
+  "base_commit": "489eeceea5a8067b5234ed7486f2d41233669a46",
+  "final_commit": "c7b6c19599e9d241847cb8ffca9933bcaafb8820",
+  "prior_review_tag": "review-246",
+  "prior_review_commit": "489eeceea5a8067b5234ed7486f2d41233669a46",
+  "subject_wire11_breach": "oracle/0001/evidence/2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11",
+  "subject_103500Z": "oracle/0001/evidence/2026-08-25T103500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs",
+  "status": "completed",
+  "summary": "VERDICT: 51 commits since review-246; feature work MUST stop until operator places review-296 tag. Wire 11 infrastructure-invalid (supervision breach + hand-promoted launch-verification). 103500Z semantic committed (c7b6c19) but unevaluated. Live recipe semantic-only (no capture attr). make check passes; make ready correctly hits REVIEW REQUIRED. Goal 0020 completion still blocked.",
+  "checks": {
+    "commits_since_review_246": 51,
+    "make_review_status": "REVIEW REQUIRED (>=50)",
+    "make_validate": "pass",
+    "make_check": "pass",
+    "live_optp_helper_sha256": "a8dcd96fe22657a9830e39fc63be8f9864ad471a0dacb734057a1d665e81e291",
+    "capture_wire_at_head": false,
+    "wire11_semantically_valid": false,
+    "wire11_supervision_valid": false,
+    "103500Z_production_evaluated": false,
+    "hpc_bin_gate_evaluated_after_103500Z": false
+  },
+  "findings": [
+    {
+      "id": "F296-H1",
+      "severity": "high",
+      "kind": "fact",
+      "text": "make review-status: 51 commits since review-246 on 489eece; AGENTS.md 50-commit gate triggered. Feature work must stop until this reassessment completes and review-296 tag placed by operator."
+    },
+    {
+      "id": "F296-H2",
+      "severity": "high",
+      "kind": "fact",
+      "text": "Wire 11 (111800Z): supervisor 95229 and nix child 95231 gone; wrapper/supervise.stdout 469 bytes (launch+child_started only); no heartbeat or done footer. launch-verification.json was hand-promoted ok=true with forbidden note field. Infrastructure-invalid; not semantic evidence."
+    },
+    {
+      "id": "F296-H3",
+      "severity": "high",
+      "kind": "inference",
+      "text": "Orphan nix stderr from wire 11 (libffi-clib ar/prep_cif.o) must not be used to evaluate 103500Z hpc-bin relative main-is fix. 103500Z remains offline-verified only."
+    },
+    {
+      "id": "F296-M1",
+      "severity": "medium",
+      "kind": "fact",
+      "text": "103500Z (c7b6c19): absolutize no_out_optp app/Main.hs + component source root from -i paths. Wire 10 falsified 101500Z. No valid supervised production wire since commit."
+    },
+    {
+      "id": "F296-M2",
+      "severity": "medium",
+      "kind": "fact",
+      "text": "Live flake.nix and nix/native-ghc.nix: no optpCaptureBuild / GHC_JVM_OPTP_CAPTURE / native-ghc-capture attr. Semantic wiring confirmed at HEAD."
+    },
+    {
+      "id": "F296-M3",
+      "severity": "medium",
+      "kind": "decision",
+      "text": "Launch-verification audit hardened: forbidden extra keys, heartbeat/done-footer cross-check against logs, regression tests. Prevents hand-promotion of ok=true without supervision proof."
+    },
+    {
+      "id": "F296-L1",
+      "severity": "low",
+      "kind": "fact",
+      "text": "51 commits since review-246: Moritz-only attribution discipline maintained on integration commits in window."
+    },
+    {
+      "id": "F296-L2",
+      "severity": "low",
+      "kind": "carry-forward",
+      "text": "Goal 0020: no accepted native compiler manifest; Goal 0001 blocked. AC6/F13 carry-forward unchanged."
+    }
+  ],
+  "architecture": {
+    "optp_branching": "Bounded probes (configure_optp_only, cabal_make, no_out_optp, h2010_*) remain fail-closed. 103500Z extends no_out_optp absolutize only; no broadened query passthrough.",
+    "supervision": "Foreground supervised launch with heartbeat+footer is mandatory for wire validity. Background shell launch is out of contract.",
+    "semantic_wiring": "Confirmed semantic-only at HEAD; capture remains evidence-slice only."
+  },
+  "security": {
+    "launch_verification_tampering": "Hand-edited launch-verification.json with note field and false heartbeat_seen blocked by audit schema.",
+    "oracle_integrity": "Wire 11 nix log classified untrusted/diagnostic only."
+  },
+  "resources": {
+    "review_gate": "51 commits triggers stop; no further feature builds or wires until review-296 tag.",
+    "wire_budget": "Wire 11 orphan build consumed host time without valid evidence; do not retry without fixed supervision."
+  },
+  "operator_decisions_required": [
+    {
+      "id": "OD-296-TAG",
+      "text": "Authorize placement of annotated git tag review-296 on HEAD (or post-evidence integration commit) to lift 50-commit feature freeze."
+    },
+    {
+      "id": "OD-WIRE-SUPERVISION",
+      "text": "Before any retry of 103500Z: foreground supervised launch only; min-wait heartbeat verification; audit launch-verification.json before treating wire as launched."
+    }
+  ],
+  "verdict": {
+    "may_place_review_296_tag": true,
+    "tag_placement_requires_operator_authorization": true,
+    "may_resume_feature_work_after_tag": true,
+    "may_wire_semantic": false,
+    "may_wire_until_tag": false,
+    "may_claim_103500Z_production_validated": false,
+    "may_claim_wire11_valid": false,
+    "goal_0020_may_complete": false,
+    "next_permitted_work": "Integrate this reassessment and wire-11 breach evidence; operator places review-296 when authorized. Documentation, audit tests, and diagnosis MAY continue. No semantic wires, no capture builds, no helper changes until tag.",
+    "must_not": [
+      "place review-296 tag without operator authorization",
+      "mark wire 11 semantically valid",
+      "use wire 11 nix log as 103500Z outcome",
+      "hand-promote launch-verification.json",
+      "background unsupervised nix build as wire",
+      "weaken launch-verification audit",
+      "push"
+    ]
+  },
+  "children_active": false
+}

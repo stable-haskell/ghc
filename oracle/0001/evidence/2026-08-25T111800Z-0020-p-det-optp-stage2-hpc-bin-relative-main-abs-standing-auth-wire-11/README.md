@@ -1,8 +1,14 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# H2010 standing-auth semantic wire 11 (111800Z)
+# H2010 standing-auth semantic wire 11 (111800Z) — **infrastructure-invalid**
 
-Eleventh attempt. Helper from 103500Z (`a8dcd96f…`).
+**Not semantically valid.** Supervision breach: supervisor and nix child
+vanished; logs contain only launch + `child_started` (469 bytes); no heartbeat
+or `done` footer. A hand-edited `launch-verification.json` with `ok: true` was
+invalid and is replaced by an audited `ok: false` record.
 
-Prior evidence: `2026-08-25T103500Z-…-hpc-bin-relative-main-abs`. Parent commit TBD at launch.
+`nix-build.stderr.log` is preserved **only** as an untrusted diagnostic from an
+orphan build (libffi-clib `ar` failure); it does not evaluate 103500Z.
 
-Semantic path only: `.#native-ghc` (no capture attr on live flake).
+Parent: `c7b6c19`. Intended helper: `a8dcd96f…`. Semantic `.#native-ghc` only.
+
+See `diagnosis.md`, `measurements.json`.

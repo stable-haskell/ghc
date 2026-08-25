@@ -1,0 +1,13 @@
+{
+  "ok": false,
+  "reason": "forbidden_keys:note",
+  "supervisor_pid": 95229,
+  "supervisor_comm": null,
+  "nix_child_pid": null,
+  "nix_ppid": null,
+  "heartbeat_seen": false,
+  "wrapper_bytes": 469,
+  "stderr_bytes": 123305,
+  "min_wait_s": 0.0,
+  "mode": "launch"
+}

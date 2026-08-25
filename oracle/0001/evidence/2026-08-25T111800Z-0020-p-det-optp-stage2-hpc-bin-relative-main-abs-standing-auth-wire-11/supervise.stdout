@@ -1,0 +1,2 @@
+2026-08-25T01:53:38Z standing-auth-wire-11 supervisor_pid=95229 wall=14400s no_output=3600s prior_evidence=2026-08-25T103500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs parent_commit=pending helper=a8dcd96f launch=foreground_cursor_task network=offline argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-wire-11
+2026-08-25T01:53:38Z child_started pid=95231 pgid=95231

@@ -18,7 +18,10 @@ foundation-tests: ## Run Goal 0000 unit tests for manifests, later leases/runner
 progress-report-check: ## Validate the Goal 0020 HTML progress report
 	@$(PYTHON) -m unittest tests.docs.test_progress_report -v
 
-check: validate source-verify foundation-tests progress-report-check ## Run all currently available checks
+supervisor-launch-check: ## Audit standing-auth launch-verification evidence rules
+	@$(PYTHON) -m unittest tests.provenance.test_supervisor_launch_verification -v
+
+check: validate source-verify foundation-tests progress-report-check supervisor-launch-check ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
 
 ready: check review-status resources ## Verify the scaffold is ready for the next goal
