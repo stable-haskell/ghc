@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "parent_commit": "968331929e5e14cdf05c5b8242406d772cde64b4",
+  "review_tag": "review-296",
+  "wire_class": "valid_supervised_failure",
+  "semantically_valid_supervision": true,
+  "infrastructure_invalid": false,
+  "wire_exit": 1,
+  "wall_seconds": 832.7,
+  "helper_sha256": "a8dcd96fe22657a9830e39fc63be8f9864ad471a0dacb734057a1d665e81e291",
+  "drv": "y1rarskz29hr0yqrxw97ry4m7sy97a6l-ghc-jvm-native-oracle-9.14.drv",
+  "incomplete_out": "3zm5xh74snmz7k1l092cnwm2kdb8k8gr-ghc-jvm-native-oracle-9.14",
+  "supervisor_pid": 47669,
+  "nix_child_pid": 47671,
+  "cabal_syntax_completed": true,
+  "libffi_clib_failed": true,
+  "libffi_failure": "ar missing prep_cif.o after deprecated ffi_java_* warnings",
+  "hpc_bin_reached": false,
+  "103500Z_production_evaluated": false,
+  "recorded_at": "2026-08-25T03:26:42Z"
+}

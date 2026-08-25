@@ -1,0 +1,16 @@
+2026-08-25T03:12:49Z standing-auth-wire-12 supervisor_pid=47669 wall=14400s no_output=3600s prior_evidence=2026-08-25T111800Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-11 parent_commit=50be060 helper=a8dcd96f launch=foreground_cursor_task network=offline argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --offline --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-wire-12
+2026-08-25T03:12:49Z child_started pid=47671 pgid=47671
+2026-08-25T03:13:49Z heartbeat wall=60s silent=60s log_bytes=24432 supervisor_pid=47669 child_pid=47671
+2026-08-25T03:14:49Z heartbeat wall=120s silent=120s log_bytes=48700 supervisor_pid=47669 child_pid=47671
+2026-08-25T03:15:49Z heartbeat wall=180s silent=180s log_bytes=59246 supervisor_pid=47669 child_pid=47671
+2026-08-25T03:16:49Z heartbeat wall=240s silent=240s log_bytes=77259 supervisor_pid=47669 child_pid=47671
+2026-08-25T03:17:49Z heartbeat wall=300s silent=300s log_bytes=83028 supervisor_pid=47669 child_pid=47671
+2026-08-25T03:18:49Z heartbeat wall=360s silent=360s log_bytes=83351 supervisor_pid=47669 child_pid=47671
+2026-08-25T03:19:49Z heartbeat wall=420s silent=420s log_bytes=84276 supervisor_pid=47669 child_pid=47671
+2026-08-25T03:20:49Z heartbeat wall=480s silent=480s log_bytes=84276 supervisor_pid=47669 child_pid=47671
+2026-08-25T03:21:49Z heartbeat wall=540s silent=540s log_bytes=84276 supervisor_pid=47669 child_pid=47671
+2026-08-25T03:22:49Z heartbeat wall=600s silent=600s log_bytes=84276 supervisor_pid=47669 child_pid=47671
+2026-08-25T03:23:49Z heartbeat wall=660s silent=660s log_bytes=84276 supervisor_pid=47669 child_pid=47671
+2026-08-25T03:24:49Z heartbeat wall=720s silent=720s log_bytes=84276 supervisor_pid=47669 child_pid=47671
+2026-08-25T03:25:49Z heartbeat wall=780s silent=780s log_bytes=91854 supervisor_pid=47669 child_pid=47671
+2026-08-25T03:26:42Z done exit=1 stop=None wall=832.7s log_bytes=123342 peak_nproc=1 child_pid=47671 supervisor_pid=47669

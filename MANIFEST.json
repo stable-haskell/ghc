@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2464,
+  "file_count": 2475,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 29290,
-      "sha256": "73566d912148056a5dc5bb3b69f9da07737f4ecdf76b474777360498e88ae574"
+      "bytes": 29306,
+      "sha256": "fcd7a6cad0beeaaa5e6262ce96b78a8c953d8455308036009d1631e983285bfb"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -11450,6 +11450,61 @@
       "sha256": "939b0032a3cc6d29d31e928aedfaf9b22b0855dee7aa2a2b72b938bc2430d26a"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/AUTHORIZED",
+      "bytes": 98,
+      "sha256": "3bb917650de3f47204e64ec9fea0509336d760573177e11fd340a149fb1fcbd4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/README.md",
+      "bytes": 601,
+      "sha256": "0958ae3f5ce5f98f4a7230690247f93b31b5de7499062a2162795994a6409c3f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/diagnosis.md",
+      "bytes": 1335,
+      "sha256": "583dc933619790a41228634806b9a6fc2a719ba2c7c02fc666d1e136f274aaf3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/launch-verification.json",
+      "bytes": 367,
+      "sha256": "1d054676ec18ac467e8a8b4847b6a11bc54b735bcf0d7542074f3f42fdb5d92c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/measurements.json",
+      "bytes": 838,
+      "sha256": "ac1d725ff8e0191414d5900d64bce28301d4a135ad03ee6cb4598008123cc3b9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/nix-build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/nix-build.stderr.log",
+      "bytes": 123342,
+      "sha256": "870af5e7a4d69beee9f8e14ed481f1ad19f38237178bdf83a8f9e3ea909c916d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/supervise.pid",
+      "bytes": 5,
+      "sha256": "173a890c21848ce557f7cf389b92c84b7cd14f758e12cc4eb1e52a57bdd6dd75"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/supervise.stdout",
+      "bytes": 1989,
+      "sha256": "0cc307cf51fc795b3851e6bea7785be9a9884ed5f749aabd57d0b6cf29053d13"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/supervise_nix_build.py",
+      "bytes": 4779,
+      "sha256": "e0eedc98921364b50308fd1a30091d582a96fa725721dec563324b86e55fac68"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12/wrapper.log",
+      "bytes": 1989,
+      "sha256": "0cc307cf51fc795b3851e6bea7785be9a9884ed5f749aabd57d0b6cf29053d13"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -11676,8 +11731,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 4533,
-      "sha256": "18e663eef57bf5d1ceb07cc2649f8a2738439793a7736b00aca6c63d500d74d9"
+      "bytes": 4639,
+      "sha256": "504d60e3bbfb21c534096b0a03bf82b918c53f8331e3efc63cb5967a88e773c1"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
