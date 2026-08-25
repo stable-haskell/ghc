@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2792,
+  "file_count": 2797,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 39704,
-      "sha256": "5a2701d409a7e676868839ad7b2eb5d9d47f6eab39369c1ca229a71f0c82df30"
+      "bytes": 40189,
+      "sha256": "833183ef15eb8c5d7e7fcbb5b7806dba56101de057887d1c39f045d22f8974dd"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 13350,
-      "sha256": "0b7707b1f1f92b5403bf9157aac3440bbba0e93ff8b673abfe4f3cef23227916"
+      "bytes": 13365,
+      "sha256": "6e3e9bbfcf7c3e6b773e0d42d9a54aecfb294edcb06268834e1e93b48e693830"
     },
     {
       "path": "goals/INDEX.md",
@@ -12801,13 +12801,13 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/README.md",
-      "bytes": 1644,
-      "sha256": "52e7ab60dc392d351762f8b96b79acf766f56763e3f868a7cb0594f206bfa154"
+      "bytes": 2101,
+      "sha256": "1da0111a71a18c7157df4d72e02598ded05caceded49c069f24602fea503a910"
     },
     {
       "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/SHA256SUMS",
       "bytes": 4056,
-      "sha256": "c138836f5468845f5a9febfb2afa87e518f5cdeb7781a350b8f369e581f7f433"
+      "sha256": "dc6f37a9dcceade172163b7249920526402b2c7e75fda7b8b7169f8b255bc71c"
     },
     {
       "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/captures/baseline.expanded.argv.txt",
@@ -12998,6 +12998,26 @@
       "path": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/run_wrapper_replay.py",
       "bytes": 32547,
       "sha256": "74a938d3a786caf482031e55a0d6be185baaea72b8b23598b2260e1d4c2d1856"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T015500Z-0020-wire19-flags-fp-014500Z-cause-identification-review/README.md",
+      "bytes": 3605,
+      "sha256": "6cc3295659ab1ff45279714057f3b702cd05c60d368df48ea40f6232cb3da447"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T015500Z-0020-wire19-flags-fp-014500Z-cause-identification-review/SHA256SUMS",
+      "bytes": 240,
+      "sha256": "4dc66077b32d46c592dc4cc5edf8dce256a398ca88e1305b862678d38079338d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T015500Z-0020-wire19-flags-fp-014500Z-cause-identification-review/findings.json",
+      "bytes": 5922,
+      "sha256": "8e2bf7be0dca62b8182a1f8a50afca13c411ef4a7af445e75107b79d2dab70b0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T015500Z-0020-wire19-flags-fp-014500Z-cause-identification-review/review.json",
+      "bytes": 9369,
+      "sha256": "c6cebbd81b17b040d3883b12d537078ba3ff48406bdb7c0773102bbc6892e0f6"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -13888,6 +13908,11 @@
       "path": "tests/provenance/test_optp_stage2_wire19_flags_fp_001500Z_cause_id_review_002500Z.py",
       "bytes": 1662,
       "sha256": "05270befe558185a891e853a603dfcd237609b2a4a1016b3c53f952e5fa36b81"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_wire19_flags_fp_014500Z_cause_id_review_015500Z.py",
+      "bytes": 1625,
+      "sha256": "1dfbaa79b08f28faf48d20f41671d1f39268703431b0b9298983ccf7877ff6dd"
     },
     {
       "path": "tests/provenance/test_optp_stage2_wire19_flags_fp_causal_isolation_234500Z.py",
