@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2376,
+  "file_count": 2400,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 28459,
-      "sha256": "04a2047269087d6f515442f402b88ff1a312536b89deacb78fad2cc32ac69f4c"
+      "bytes": 28621,
+      "sha256": "1d0cd95bebb9004c1ea1f0f8f0098cb2fb1d1ca50f5d65e57dd495b0e764930e"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -496,8 +496,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 111633,
-      "sha256": "ef2a80fb9eed1c117238bc7dfdf8bb172332581a27697e3e5c2c5b8818ea5c33"
+      "bytes": 112301,
+      "sha256": "2ac2acc0c74578dc9e30db6df68ff01e189ae92db27ce58ae69a7e36d4c0157b"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -11045,6 +11045,116 @@
       "sha256": "8e49b028d10595fe9f91bda06b0fdba9a389988567e90a38aca8d2327f2819fe"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/AUTHORIZED",
+      "bytes": 68,
+      "sha256": "c2b3b3c5b07c77c208fac97eb0f930b8981d6d2cdf49a7e548ebadf6a79c8c9d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/README.md",
+      "bytes": 359,
+      "sha256": "a3651bbbf3ddd99d391abddde696a985e51095b59a5be3b245f07a9fbada12d6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/capture.drv.path",
+      "bytes": 64,
+      "sha256": "f862462c01c7a0a6da440fe59d38c39677383ee6fdf1b36ba6392a78d54b8b25"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/captured/jxbgprfwdfxapc8q7mc1vb8xs18n0ysw-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0",
+      "bytes": 7988,
+      "sha256": "cf547c87c46aebe2999a1268d5e4c0a920754cf8f2c078728feb72e560fb18a5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/diagnosis.md",
+      "bytes": 1535,
+      "sha256": "e4b6d307249f1adc2719cba8f6b440cbedb077dd4387500e852575e526dca14c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/launch-verification.json",
+      "bytes": 345,
+      "sha256": "9db41b8915b4a87ec84270acc6e7874690f77568665d33d599069f3f20047d4f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/live_optp_out_stable.py",
+      "bytes": 108982,
+      "sha256": "8e49b028d10595fe9f91bda06b0fdba9a389988567e90a38aca8d2327f2819fe"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/measurements.json",
+      "bytes": 849,
+      "sha256": "32d80cb3f8df7b71d31cc7a31167a3e45d56f603ef0fab35a5d4f538b8514fcf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/nix-build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/nix-build.stderr.log",
+      "bytes": 237294,
+      "sha256": "91edf328c611ef17898cad0b5e0fcfa9b30a290f7a301ac2dd3a6e2ad0c04992"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/prev_flake.nix",
+      "bytes": 3312,
+      "sha256": "da4f6fc3a797ef47bb9794912830adf201d9d2dbbca3ebc6b1193ddb74d077b2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/prev_native_ghc.nix",
+      "bytes": 5854,
+      "sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/supervise.pid",
+      "bytes": 4,
+      "sha256": "ba6d3b2e12a6de2426d151b13f552326edce715923e5ef4124e2a6096797a843"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/supervise.stdout",
+      "bytes": 3391,
+      "sha256": "37ea51a3393bca4dac341491a11efd18bb27c4202c5de5cee192280f64141d1e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/supervise_nix_build.py",
+      "bytes": 4720,
+      "sha256": "dbb0af6f2442730c8c4e3a9ec01c98cc8969f1fa8681f2fa74a59c636c0e881c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/wired_flake.nix",
+      "bytes": 3645,
+      "sha256": "123143dfcb55aeca3614068ebfb8baaa748dd65d9a76d6e625a1107cb55b0c49"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/wired_native_ghc.nix",
+      "bytes": 6224,
+      "sha256": "c6bc1b7ef242ede22ff6e74b75abfe1a852ac6a65ff84018adae1ee12b0c361e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-24T122900Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-8/wrapper.log",
+      "bytes": 3391,
+      "sha256": "37ea51a3393bca4dac341491a11efd18bb27c4202c5de5cee192280f64141d1e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T085500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-abi-hash-install-shadow/README.md",
+      "bytes": 547,
+      "sha256": "7ccfffab0e37493b573e3515eb2211e4aea66b6d663b795359310c513315bd50"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T085500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-abi-hash-install-shadow/base_optp_out_stable.py",
+      "bytes": 108982,
+      "sha256": "8e49b028d10595fe9f91bda06b0fdba9a389988567e90a38aca8d2327f2819fe"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T085500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-abi-hash-install-shadow/measurements.json",
+      "bytes": 504,
+      "sha256": "a0cceb3d1dff03d663177543c6c36ee46091dbebaca422e4948fd35faf82836f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T085500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-abi-hash-install-shadow/proposed_optp_out_stable.py",
+      "bytes": 111633,
+      "sha256": "ef2a80fb9eed1c117238bc7dfdf8bb172332581a27697e3e5c2c5b8818ea5c33"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -11271,8 +11381,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 4109,
-      "sha256": "365fcdfa0717a7d9b0f0e6858469b6012778d4f2937f89cf8255363f052a2b41"
+      "bytes": 4202,
+      "sha256": "fd761e66be3ad455b7a89eeca5b54b878c0214e23cce9bcf6df1ac4434643092"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -11635,6 +11745,11 @@
       "sha256": "7a6843664f60fd5390f5adb7c0c0e4fb1ce8c26e9cc5f550a730fbad258791ee"
     },
     {
+      "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_abi_hash_install_shadow_085500Z.py",
+      "bytes": 8316,
+      "sha256": "92e50c1be49f763ad0c9383dd750fff9933e186fb4ba1e2838ffcf82b4e502b5"
+    },
+    {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_capture_resume_043100Z.py",
       "bytes": 2446,
       "sha256": "534d69e2212def81842c84adb3819b03f98e4a2b1bb2e949f883b2edd018e5d6"
@@ -11733,6 +11848,11 @@
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_standing_auth_wire_113200Z.py",
       "bytes": 1558,
       "sha256": "33354becf41622c34b8735d8f8aa331b121055235ba0a85c4c7c0b49a127c09a"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_cabal_syntax_h2010_standing_auth_wire_122900Z.py",
+      "bytes": 1682,
+      "sha256": "7b461fd1785334b18bede808adb8201072d9abdd02af4bb050f23699e4589dfb"
     },
     {
       "path": "tests/provenance/test_optp_stage2_cabal_syntax_haskell2010_probe_trace_proposal.py",

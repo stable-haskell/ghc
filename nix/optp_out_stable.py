@@ -136,6 +136,15 @@ read-only nix store source dir (`w_ok=0`). VERIFIED: H2010 install argv
 (`--abi-hash` not `--make`, `-XHaskell2010`, module leftovers) must use
 `library_make_shadow_root` like `h2010_library_make`, not `identify_source_dirs`.
 
+Revision 34 (101500Z semantic): P-DET-OPTP-INCLUDE-IAPP-ATTACHED.
+090600Z FACT: wire 9 helper `ef2a80fb…` cleared Cabal-syntax 140/140;
+host:hpc-bin failed configure with GHC-49196 `Can't find app/Main.hs`
+(4-line log; no OptP traces). VERIFIED: production source
+`an5jpyih…-source` has `app/Main.hs`; offline GHC 9.8.4 separate
+`-i /abs/app` in @rsp is compile-target not include-path; attached
+`-i/abs/app` finds Main. Cabal `-i`+`app` / `-iapp` must become one
+attached `-i{abs}` token like 120900Z `src`/`-isrc`.
+
 Revision 12: P-DET-OPTP-STAGE2-BASE-INSTALL-ABI-HASH. Bounded library install
 --abi-hash cwd-only shadow for captured base install argv class (--abi-hash
 -fbuilding-cabal-package -XNoImplicitPrelude, no --make, no -no-hs-main, $out
@@ -391,6 +400,13 @@ MODE_NOARG_FLAGS = frozenset(
 # hiVersion only and never preprocesses or emits .hi/.o (proved).
 # Do not add --info, -E, -M, --version, --help, or other --print-*
 # without a new source-backed review.
+_I_INCLUDE_SHORTHAND_DIRS = {
+    "src": "src",
+    "-isrc": "src",
+    "app": "app",
+    "-iapp": "app",
+}
+
 QUERY_PASSTHROUGH_TOKENS = frozenset(
     {
         "--numeric-version",
@@ -2104,9 +2120,11 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
         # GHC -package-env=- / separate -package-env - mean empty env, not cwd paths.
         if val in ("-", "=-"):
             return val
-        # Attached/separate -isrc is -i + src, not a leading-dash relative path.
-        if val == "-isrc":
-            return os.path.realpath(os.path.join(cwd_real, "src"))
+        # Attached/separate -isrc/-iapp are -i + dir shorthands, not leading-dash paths.
+        if val in _I_INCLUDE_SHORTHAND_DIRS:
+            return os.path.realpath(
+                os.path.join(cwd_real, _I_INCLUDE_SHORTHAND_DIRS[val])
+            )
         # Leading-dash relatives (e.g. other dash-prefixed paths) are not cwd joins.
         if val.startswith("-"):
             return val
@@ -2132,8 +2150,8 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
         for flag in separate:
             if arg == flag and i + 1 < len(argv):
                 nxt = argv[i + 1]
-                if flag == "-i" and nxt in ("-isrc", "src"):
-                    out.append("-i" + abs_val("-isrc" if nxt == "-isrc" else nxt))
+                if flag == "-i" and nxt in _I_INCLUDE_SHORTHAND_DIRS:
+                    out.append("-i" + abs_val(nxt))
                 else:
                     out.append(arg)
                     out.append(abs_val(nxt))
@@ -2146,8 +2164,8 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
         for prefix in attached:
             if arg.startswith(prefix) and len(arg) > len(prefix):
                 rem = arg[len(prefix) :]
-                if prefix == "-i" and rem in ("src", "-isrc"):
-                    out.append("-i" + abs_val("-isrc" if rem == "-isrc" else rem))
+                if prefix == "-i" and rem in _I_INCLUDE_SHORTHAND_DIRS:
+                    out.append("-i" + abs_val(rem))
                 else:
                     out.append(prefix + abs_val(rem))
                 i += 1

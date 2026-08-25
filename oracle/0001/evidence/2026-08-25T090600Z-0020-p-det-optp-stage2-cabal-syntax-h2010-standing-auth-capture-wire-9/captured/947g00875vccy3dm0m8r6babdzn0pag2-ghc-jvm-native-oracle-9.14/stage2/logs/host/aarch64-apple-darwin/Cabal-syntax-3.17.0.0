@@ -1,0 +1,144 @@
+Configuring library for Cabal-syntax-3.17.0.0...
+[  1 of 140] Compiling Distribution.Compat.Binary
+[  2 of 140] Compiling Distribution.Compat.Exception
+[  3 of 140] Compiling Distribution.Compat.Newtype
+[  4 of 140] Compiling Distribution.Compat.Semigroup
+[  5 of 140] Compiling Distribution.PackageDescription.Utils
+[  6 of 140] Compiling Distribution.Utils.Base62
+[  7 of 140] Compiling Distribution.Utils.MD5
+[  8 of 140] Compiling Distribution.Utils.String
+[  9 of 140] Compiling Distribution.Utils.Structured
+[ 10 of 140] Compiling Distribution.Compat.NonEmptySet
+[ 11 of 140] Compiling Distribution.Compat.Prelude
+[ 12 of 140] Compiling Distribution.Utils.ShortText
+[ 13 of 140] Compiling Distribution.Utils.Generic
+[ 14 of 140] Compiling Distribution.Types.Condition
+[ 15 of 140] Compiling Distribution.Parsec.Source
+[ 16 of 140] Compiling Distribution.Parsec.Position
+[ 17 of 140] Compiling Distribution.Parsec.Warning
+[ 18 of 140] Compiling Distribution.Parsec.FieldLineStream
+[ 19 of 140] Compiling Distribution.Parsec.Error
+[ 20 of 140] Compiling Distribution.PackageDescription.Quirks
+[ 21 of 140] Compiling Distribution.Fields.LexerMonad
+[ 22 of 140] Compiling Distribution.Fields.Lexer
+[ 23 of 140] Compiling Distribution.Compat.Parsing
+[ 24 of 140] Compiling Distribution.Compat.DList
+[ 25 of 140] Compiling Distribution.Compat.Lens
+[ 26 of 140] Compiling Distribution.Types.CondTree
+[ 27 of 140] Compiling Distribution.Compat.CharParsing
+[ 28 of 140] Compiling Distribution.CabalSpecVersion
+[ 29 of 140] Compiling Distribution.SPDX.LicenseListVersion
+[ 30 of 140] Compiling Distribution.Pretty
+[ 31 of 140] Compiling Distribution.Fields.Field
+[ 32 of 140] Compiling Distribution.Fields.Parser
+[ 33 of 140] Compiling Distribution.Fields.Pretty
+[ 34 of 140] Compiling Distribution.Parsec
+[ 35 of 140] Compiling Distribution.Types.Version
+[ 36 of 140] Compiling Distribution.Types.VersionRange.Internal
+[ 37 of 140] Compiling Distribution.Types.VersionInterval.Legacy
+[ 38 of 140] Compiling Distribution.Types.VersionInterval
+[ 39 of 140] Compiling Distribution.Types.VersionRange
+[ 40 of 140] Compiling Distribution.Types.SourceRepo
+[ 41 of 140] Compiling Distribution.Types.SourceRepo.Lens
+[ 42 of 140] Compiling Distribution.Types.PkgconfigVersion
+[ 43 of 140] Compiling Distribution.Types.PkgconfigVersionRange
+[ 44 of 140] Compiling Distribution.Types.PkgconfigName
+[ 45 of 140] Compiling Distribution.Types.PkgconfigDependency
+[ 46 of 140] Compiling Distribution.Types.PackageName
+[ 47 of 140] Compiling Distribution.Types.UnqualComponentName
+[ 48 of 140] Compiling Distribution.Types.LibraryVisibility
+[ 49 of 140] Compiling Distribution.Types.LibraryName
+[ 50 of 140] Compiling Distribution.Types.MungedPackageName
+[ 51 of 140] Compiling Distribution.Types.MissingDependencyReason
+[ 52 of 140] Compiling Distribution.Types.DependencySatisfaction
+[ 53 of 140] Compiling Distribution.Types.ForeignLibType
+[ 54 of 140] Compiling Distribution.Types.ForeignLibOption
+[ 55 of 140] Compiling Distribution.Types.Flag
+[ 56 of 140] Compiling Distribution.Types.ExecutableScope
+[ 57 of 140] Compiling Distribution.Types.ComponentName
+[ 58 of 140] Compiling Distribution.Types.ComponentId
+[ 59 of 140] Compiling Distribution.Types.BuildType
+[ 60 of 140] Compiling Distribution.Types.AbiHash
+[ 61 of 140] Compiling Distribution.Text
+[ 62 of 140] Compiling Distribution.System
+[ 63 of 140] Compiling Distribution.SPDX.LicenseReference
+[ 64 of 140] Compiling Distribution.SPDX.LicenseId
+[ 65 of 140] Compiling Distribution.SPDX.LicenseExceptionId
+[ 66 of 140] Compiling Distribution.SPDX.LicenseExpression
+[ 67 of 140] Compiling Distribution.SPDX.License
+[ 68 of 140] Compiling Distribution.SPDX
+[ 69 of 140] Compiling Distribution.ModuleName
+[ 70 of 140] Compiling Distribution.Utils.Path
+[ 71 of 140] Compiling Distribution.Types.ExtraSource
+[ 72 of 140] Compiling Distribution.Types.ModuleRenaming
+[ 73 of 140] Compiling Distribution.Types.IncludeRenaming
+[ 74 of 140] Compiling Distribution.Types.Mixin
+[ 75 of 140] Compiling Distribution.Types.ModuleReexport
+[ 76 of 140] Compiling Distribution.Compat.Graph
+[ 77 of 140] Compiling Distribution.Version
+[ 78 of 140] Compiling Distribution.Types.TestType
+[ 79 of 140] Compiling Distribution.Types.TestSuiteInterface
+[ 80 of 140] Compiling Distribution.Types.PackageId
+[ 81 of 140] Compiling Distribution.Types.UnitId
+[ 82 of 140] Compiling Distribution.Types.Module
+[ 83 of 140] Compiling Distribution.Backpack
+[ 84 of 140] Compiling Distribution.Types.ExposedModule
+[ 85 of 140] Compiling Distribution.Types.PackageVersionConstraint
+[ 86 of 140] Compiling Distribution.Types.PackageId.Lens
+[ 87 of 140] Compiling Distribution.Types.MungedPackageId
+[ 88 of 140] Compiling Distribution.Types.LegacyExeDependency
+[ 89 of 140] Compiling Distribution.Types.ExeDependency
+[ 90 of 140] Compiling Distribution.Types.Dependency
+[ 91 of 140] Compiling Distribution.Types.SetupBuildInfo
+[ 92 of 140] Compiling Distribution.Types.SetupBuildInfo.Lens
+[ 93 of 140] Compiling Distribution.Types.MissingDependency
+[ 94 of 140] Compiling Distribution.Types.DependencyMap
+[ 95 of 140] Compiling Distribution.Types.BenchmarkType
+[ 96 of 140] Compiling Distribution.Types.BenchmarkInterface
+[ 97 of 140] Compiling Distribution.Package
+[ 98 of 140] Compiling Distribution.Types.AbiDependency
+[ 99 of 140] Compiling Distribution.License
+[100 of 140] Compiling Distribution.Types.InstalledPackageInfo
+[101 of 140] Compiling Distribution.Types.InstalledPackageInfo.Lens
+[102 of 140] Compiling Distribution.Fields.ParseResult
+[103 of 140] Compiling Distribution.Fields
+[104 of 140] Compiling Language.Haskell.Extension
+[105 of 140] Compiling Distribution.Compiler
+[106 of 140] Compiling Distribution.Types.ConfVar
+[107 of 140] Compiling Distribution.Fields.ConfVar
+[108 of 140] Compiling Distribution.Types.BuildInfo
+[109 of 140] Compiling Distribution.Types.HookedBuildInfo
+[110 of 140] Compiling Distribution.Types.BuildInfo.Lens
+[111 of 140] Compiling Distribution.Types.TestSuite
+[112 of 140] Compiling Distribution.Types.TestSuite.Lens
+[113 of 140] Compiling Distribution.Types.Library
+[114 of 140] Compiling Distribution.Types.Library.Lens
+[115 of 140] Compiling Distribution.Types.ForeignLib
+[116 of 140] Compiling Distribution.Types.ForeignLib.Lens
+[117 of 140] Compiling Distribution.Types.Executable
+[118 of 140] Compiling Distribution.Types.Executable.Lens
+[119 of 140] Compiling Distribution.Types.Benchmark
+[120 of 140] Compiling Distribution.Types.Component
+[121 of 140] Compiling Distribution.Types.ComponentRequestedSpec
+[122 of 140] Compiling Distribution.Types.PackageDescription
+[123 of 140] Compiling Distribution.Types.GenericPackageDescription
+[124 of 140] Compiling Distribution.Types.GenericPackageDescription.Lens
+[125 of 140] Compiling Distribution.Types.Benchmark.Lens
+[126 of 140] Compiling Distribution.Types.PackageDescription.Lens
+[127 of 140] Compiling Distribution.Types.Lens
+[128 of 140] Compiling Distribution.PackageDescription
+[129 of 140] Compiling Distribution.PackageDescription.Configuration
+[130 of 140] Compiling Distribution.FieldGrammar.Newtypes
+[131 of 140] Compiling Distribution.FieldGrammar.Class
+[132 of 140] Compiling Distribution.FieldGrammar.Pretty
+[133 of 140] Compiling Distribution.FieldGrammar.Parsec
+[134 of 140] Compiling Distribution.FieldGrammar
+[135 of 140] Compiling Distribution.PackageDescription.FieldGrammar
+[136 of 140] Compiling Distribution.PackageDescription.PrettyPrint
+[137 of 140] Compiling Distribution.PackageDescription.Parsec
+[138 of 140] Compiling Distribution.FieldGrammar.FieldDescrs
+[139 of 140] Compiling Distribution.Types.InstalledPackageInfo.FieldGrammar
+[140 of 140] Compiling Distribution.InstalledPackageInfo
+Preprocessing library for Cabal-syntax-3.17.0.0...
+Building library for Cabal-syntax-3.17.0.0...
+Installing library in /nix/store/947g00875vccy3dm0m8r6babdzn0pag2-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/Cabal-syntax-3.17.0.0

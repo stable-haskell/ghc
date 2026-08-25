@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "parent_commit": "1089d6278ce928bbe5c86a365b18f08c82bceb6e",
+  "wired_helper_sha256": "ef2a80fb9eed1c117238bc7dfdf8bb172332581a27697e3e5c2c5b8818ea5c33",
+  "capture_drv": "22pdyflpr10ninn32bmkf14k68464qqd-ghc-jvm-native-oracle-9.14.drv",
+  "capture_incomplete_out": "947g00875vccy3dm0m8r6babdzn0pag2-ghc-jvm-native-oracle-9.14",
+  "attempt": {
+    "supervise_exit": 1,
+    "stop_reason": null,
+    "wall_s": 1613.7,
+    "log_bytes": 232401,
+    "supervisor_pid": 86932,
+    "nix_child_pid": 86938,
+    "launch_verified": true
+  },
+  "failure_class": "downstream_hpc_main_hs_missing",
+  "085500Z_fix_verified_in_production": true,
+  "cabal_syntax_completed": true,
+  "include_isrc_not_a_module_error": false,
+  "dest_root_not_writable_error": false,
+  "h2010_falsifier_evaluated": true,
+  "recipe_restored": true,
+  "infrastructure_valid": true
+}

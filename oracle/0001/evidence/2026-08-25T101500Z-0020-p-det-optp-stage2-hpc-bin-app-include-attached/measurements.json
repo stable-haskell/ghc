@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "parent_commit": "1089d6278ce928bbe5c86a365b18f08c82bceb6e",
+  "wire_evidence": "2026-08-25T090600Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-9",
+  "base_helper_sha256": "ef2a80fb9eed1c117238bc7dfdf8bb172332581a27697e3e5c2c5b8818ea5c33",
+  "live_helper_sha256": "2ac2acc0c74578dc9e30db6df68ff01e189ae92db27ce58ae69a7e36d4c0157b",
+  "hpc_bin_source_store": "an5jpyihbmgih4hyh0n0kjlvmfamvsmv-source",
+  "app_main_hs_present": true,
+  "offline_ghc_separate_i_app_fails": true,
+  "offline_ghc_attached_i_app_succeeds": true,
+  "production_argv_class": "separate -i app after cross-store absolutize"
+}

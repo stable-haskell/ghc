@@ -317,8 +317,8 @@
       <li class="active">Status · active</li>
       <li>Branch · master</li>
       <li>Profile · stable-ghc-9.14</li>
-      <li>Updated · 2026-08-23 16:25 KST</li>
-      <li>Technical HEAD · def2b07</li>
+      <li>Updated · 2026-08-25 10:15 KST</li>
+      <li>Technical HEAD · 1089d62</li>
     </ul>
   </header>
 
@@ -344,13 +344,13 @@
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: H2010 abi-hash install shadow (085500Z) — wire 9 running</h3>
-          <p>122900Z wire 8: valid supervision; helper <code>8e49b028…</code>; 120900Z held (140/140 compile+install). Install <code>--abi-hash</code> reached H2010 ord=1: <code>identify_source_dirs</code> → <code>dest_root_not_writable</code> on read-only store source dir. Live helper <code>ef2a80fb…</code>.</p>
+          <h3>Current gate: hpc-bin `-iapp` attached include (101500Z) — wire 10 running</h3>
+          <p>090600Z wire 9: valid supervision; helper <code>ef2a80fb…</code>; 085500Z held (Cabal-syntax 140/140). host <code>hpc-bin</code> failed GHC-49196 <code>Can't find app/Main.hs</code> — separate <code>-i</code>+<code>app</code> after absolutize. Live helper <code>2ac2acc0…</code>.</p>
         </div>
-        <span class="badge">ABI-HASH SHADOW · WIRE 9</span>
+        <span class="badge">HPC-BIN IAPP · WIRE 10</span>
       </div>
       <p class="muted" style="margin-top:1rem">
-        063400Z rts race (base <code>2c780da1…</code>, fix <code>e7282a3d…</code>); 073400Z package-env fixed in 081200Z (<code>b8c58f6f…</code>); 092800Z offline fix in <code>11071dc8…</code>; 094800Z in <code>77d5aae8…</code>; 095500Z infrastructure-invalid; 100800Z valid supervised wire; 101500Z in <code>0c23b738…</code>; 102900Z wire 6; 103000Z separate split falsified on wire 7 (<code>2208328d…</code>); 113200Z wire 7; 120900Z attached <code>-i&#123;abs&#125;</code> in <code>8e49b028…</code>; 122900Z wire 8 H2010 ord=1 <code>dest_root_not_writable</code>; 085500Z <code>h2010_abi_hash_install</code> in live <code>ef2a80fb…</code>.
+        063400Z rts race (base <code>2c780da1…</code>, fix <code>e7282a3d…</code>); 073400Z package-env fixed in 081200Z (<code>b8c58f6f…</code>); 082400Z dash-relative <code>-isrc</code>; 092800Z offline fix in <code>11071dc8…</code>; 094800Z in <code>77d5aae8…</code>; 095500Z infrastructure-invalid; 100800Z valid supervised wire; 101500Z in <code>0c23b738…</code>; 102900Z wire 6; 103000Z separate split falsified on wire 7 (<code>2208328d…</code>); 113200Z wire 7; 120900Z attached <code>-i&#123;abs&#125;</code> in <code>8e49b028…</code>; 122900Z wire 8 H2010 ord=1 <code>dest_root_not_writable</code>; 085500Z <code>h2010_abi_hash_install</code> in <code>ef2a80fb…</code>; 090600Z wire 9 Cabal-syntax held, hpc-bin <code>app/Main.hs</code>; 101500Z <code>-iapp</code> attached in live <code>2ac2acc0…</code>.
       </p>
     </section>
 
@@ -362,7 +362,7 @@
         <li class="done"><span class="state">done</span><h3>Find nondeterminism</h3><p>Diff interface files and prove that absolute <code>-optP</code> paths changed GHC interface fingerprints.</p></li>
         <li class="done"><span class="state">done</span><h3>Stabilize early stages</h3><p>Fix configure queries and the base install <code>--abi-hash</code> path without broadening wrapper behavior.</p></li>
         <li class="done"><span class="state">done</span><h3>Cross stage2 host libffi</h3><p>104000Z wire: stage2-host <code>libffi-clib</code> rsp gate passed under <code>594d9b63…</code> (no <code>OptPOutStableError</code>).</p></li>
-        <li class="current"><span class="state">current</span><h3>Resolve stage2 host Cabal-syntax H2010</h3><p>122900Z wire 8: 120900Z held; install <code>--abi-hash</code> falsifier <code>dest_root_not_writable</code>. 085500Z <code>h2010_abi_hash_install</code> in live (<code>ef2a80fb…</code>). Wire 9 supervised.</p></li>
+        <li class="current"><span class="state">current</span><h3>Resolve stage2 host Cabal-syntax H2010</h3><p>090600Z wire 9: 085500Z held; downstream hpc-bin <code>app/Main.hs</code>. 101500Z <code>-iapp</code> attached in live (<code>2ac2acc0…</code>). Wire 10 supervised.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Finish native GHC</h3><p>Complete one supervised offline build from the pinned source and record all resource evidence.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Prove reproducibility</h3><p>Repeat or substitute the same derivation and match the output or binary hash.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Bind and review</h3><p>Commit the manifest, verify the binary bytes, pass provenance gates, and complete a fresh final review.</p></li>
@@ -386,7 +386,7 @@
         <article class="note"><span class="tag">Evidence</span><h3>Capture-on Cabal-syntax log differs from capture-off</h3><p>044400Z <code>f9275305…</code> (12 lines) vs 104000Z <code>9bf3ccec…</code> (4 lines): ord=1 <code>OptPShadowRelTrace</code> site/gate only with capture enabled.</p></article>
         <article class="note"><span class="tag">Semantics</span><h3>Cross-store cwd needs shadow exec base</h3><p>060700Z: cabal-src cwd vs <code>$out</code> shadow embeds store hash in <code>relpath</code>; fix keeps five gates and switches <code>exec_cwd</code> to approved shadow root.</p></article>
         <article class="note"><span class="tag">Semantics</span><h3>Cross-store exec_cwd must not break -ghcversion-file=/abs</h3><p>090500Z: GHC saw <code>…/=/nix/…/ghcversion.h</code>. 094800Z: attached remainder <code>=/abs</code> was joined to exec_cwd; live strips leading <code>=</code> before absolute paths.</p></article>
-        <article class="note"><span class="tag">Semantics</span><h3>Cross-store exec_cwd must not break -i dash relatives</h3><p>082400Z: GHC saw <code>…/-isrc</code> after package-env fix. 092800Z: separate <code>-i -isrc</code> was joined to exec_cwd; live preserves leading-dash values; attached <code>-isrc</code> still maps to <code>src</code>.</p></article>
+        <article class="note"><span class="tag">Semantics</span><h3>Cross-store exec_cwd must not break Cabal <code>-i</code> shorthands</h3><p>120900Z: <code>-isrc</code> must become attached <code>-i&#123;abs&#125;/src</code>. 101500Z: hpc-bin needs the same for <code>app</code>/<code>-iapp</code>; separate <code>-i /abs/app</code> is a compile target on GHC 9.8.4.</p></article>
         <article class="note"><span class="tag">Semantics</span><h3>Cross-store exec_cwd must not break package-env sentinels</h3><p>073400Z: GHC saw <code>…/Cabal-syntax/=-</code> after cross-store absolutize. 081200Z: attached <code>-package-env=-</code> suffix <code>=-</code> was joined to exec_cwd; live preserves <code>-</code> and <code>=-</code>.</p></article>
         <article class="note"><span class="tag">Concurrency</span><h3>Shared rts cwd can trip shadow mkdir</h3><p>063400Z: concurrent host:rts flavours share <code>source/rts</code>; <code>unique_rsp_path</code> raised <code>FileExistsError</code>. 070800Z: verified empty-shadow rmdir race; live <code>e7282a3d…</code> stops rmdir and retries.</p></article>
         <article class="note"><span class="tag">Confinement</span><h3>The “security” review is narrow and concrete</h3><p>It checks path traversal, symlink escape, cross-root writes, response-file binding, and cleanup before any relaxation of <code>..</code> or shadow-root guards.</p></article>
@@ -464,8 +464,8 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next hypothesis</span>
-        <p class="step">Under AGENTS.md item 14: wire 9 with foreground-supervised launch and helper <code>ef2a80fb…</code>. No <code>--rebuild</code>.</p>
-        <p>Preserve <code>vylqy83…</code>, <code>dg6z8sa…</code>, <code>w5dazzd4…</code>, <code>9nf1byv…</code>, <code>yada0jx…</code>, <code>4kanp7za…</code>, <code>jxbgprf…</code>, and prior incomplete outs.</p>
+        <p class="step">Under AGENTS.md item 14: wire 10 with foreground-supervised launch and helper <code>2ac2acc0…</code>. No <code>--rebuild</code>.</p>
+        <p>Preserve <code>vylqy83…</code>, <code>dg6z8sa…</code>, <code>w5dazzd4…</code>, <code>9nf1byv…</code>, <code>yada0jx…</code>, <code>4kanp7za…</code>, <code>jxbgprf…</code>, <code>947g008…</code>, and prior incomplete outs.</p>
         <div class="guardrails" aria-label="Next-step guardrails">
           <span class="badge">standing auth (AGENTS-14)</span><span class="badge">offline</span><span class="badge">no capture on semantic path</span><span class="badge">no --rebuild</span><span class="badge">no E6/E7</span><span class="badge">no push</span>
         </div>
