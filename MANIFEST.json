@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2568,
+  "file_count": 2614,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 33377,
-      "sha256": "3f0a4c62088711fdd555946ef4451773609dd2ffb52dfffc817f5565245cf5d3"
+      "bytes": 34130,
+      "sha256": "713f5b912af3341a0b8820f8e7e5be96684eb0560dae536f2c10ae0b74981de8"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 13060,
-      "sha256": "288434e25defb77b541ee60c4ee1126085c05bed7a63f65a0eb95dd54c20f55a"
+      "bytes": 13336,
+      "sha256": "2ab06e52fbaddf18accecf54d7f24b76b2ae53f86f8d4f710917df2085d07977"
     },
     {
       "path": "goals/INDEX.md",
@@ -11495,6 +11495,231 @@
       "sha256": "f2be7684f41893690b3c994822bf4d6056e01377fee5d12896acac71e10377de"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/CHECK-SEMANTICS.md",
+      "bytes": 2704,
+      "sha256": "93ea2c4ae4627666e0b5629d5856fea9c2457d9d5147782a3614f03b47b4d42f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/IDENTITIES.txt",
+      "bytes": 599,
+      "sha256": "9ba2249cfb59ca11757c8c1b0bfdc3ec5fdf865f4c0d345487794d6d4b7cadbd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/README.md",
+      "bytes": 2317,
+      "sha256": "bfca7ac7fef2a69b31bd7b15f102a11a33f60b9b65661952f0326bdda86d2755"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/SHA256SUMS",
+      "bytes": 5163,
+      "sha256": "aefc36555eda6f51fb19b15c243df77d6e153db52912d5bd7fb53eb807fd8b70"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/baseline.json",
+      "bytes": 1515,
+      "sha256": "b2ca2863abf0928cd5cdde10a4e5b9616b405314a0216239f0b96a78931b4f31"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/comparison.json",
+      "bytes": 13105,
+      "sha256": "6e95aa2259e27a2d3dc9fce91b7a30f0343f43054ace2cf185b6818ec085369b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/decision.json",
+      "bytes": 2521,
+      "sha256": "ff13ddb3bfbee6d5ea30f117a8a716095979a89c342cfae98a1eadc79fb6f35d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/changed-files.txt",
+      "bytes": 1220319,
+      "sha256": "da52e5424bac1a6753715ae064b3a319cb57c9d2c796475a53c4ac597adafece"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/comparison.json",
+      "bytes": 13105,
+      "sha256": "6e95aa2259e27a2d3dc9fce91b7a30f0343f43054ace2cf185b6818ec085369b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/embedded-paths.json",
+      "bytes": 8312,
+      "sha256": "0ac45e5433fc36f555874afcc3cfa97df37a9d5f7f4e496e105ad8e768c23fae"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/ghc-info.json",
+      "bytes": 4420,
+      "sha256": "109ca3bc95836e7bbb5214ac28ded51d11434130dbb763b2cc4e72073d5f70a7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/hi-header.json",
+      "bytes": 9523,
+      "sha256": "e76c7b814cba25f5c1178de7d16e5090a6528a8350b63b6c4e9df00ca0ab94a6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/identities.json",
+      "bytes": 1742,
+      "sha256": "2e3120538638263f406e05bd77b026856abe20f87d68cbc4932316be0fe27b26"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/inventory.json",
+      "bytes": 24542,
+      "sha256": "2602f41d44cd44ac018ba7244e81d80b2006b4b3e5100d21909d494e1bdee311"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/mach-o.json",
+      "bytes": 2002,
+      "sha256": "ee8a61f4f104b34145df9e89a6ceec8103233e0f97530136a29374268b13ff96"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/measurements.json",
+      "bytes": 3297,
+      "sha256": "700eb1f1d296ca39497e42a170467e7d474a92f269028de77d049655f61b670e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/object-sample.json",
+      "bytes": 172,
+      "sha256": "55f054aaca1ed962849f95a05c4a7cca37e9e6e1461e869ce52a37bbfa0f3b0d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/package-conf-sample.json",
+      "bytes": 3547,
+      "sha256": "2463c362777eaa865a2e86990f2f04ee91a761f12aea2f08999d6dba4781a1ab"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/preserve-check.txt",
+      "bytes": 304,
+      "sha256": "557f870ad505cd994b60fb01bcc1a3742bd3926a2f9a3af18e350a09c63076c7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.check.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.orig.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_Configure.hi.check.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_Configure.hi.orig.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_ConfiguredComponent.hi.check.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_ConfiguredComponent.hi.orig.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+      "bytes": 39591,
+      "sha256": "016d67e8aa0b7817aabaa27259894526f6d3ccfdccadc7427058fb6fcf8aadf9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+      "bytes": 39591,
+      "sha256": "59b1ea7b02f40e35331138b51b0f831872cd86e29a72636527449a6a00f1ddb7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/show-iface/lib_aarch64-apple-darwin_base-4.22.0.0_Prelude.hi.check.txt",
+      "bytes": 11997,
+      "sha256": "1d1355a4686671b43bb22544299374932d88b3575825ec42b007ae53c85808ce"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/show-iface/lib_aarch64-apple-darwin_base-4.22.0.0_Prelude.hi.orig.txt",
+      "bytes": 11997,
+      "sha256": "a2ad1eb2ab14c9c4e84f7304bd279ef4e56117257c6a42c6bcc332b5ef997826"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/show-iface/lib_aarch64-apple-darwin_ghc-bignum-1.4_Dummy.hi.check.txt",
+      "bytes": 2228,
+      "sha256": "fa59927d4567ca35e9d162896574e4d28493f39a3d1072f2b45526153ba5400a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/show-iface/lib_aarch64-apple-darwin_ghc-bignum-1.4_Dummy.hi.orig.txt",
+      "bytes": 2228,
+      "sha256": "d9f91471cc95501185cafa26a59b749dc3444a7480da592100472e802c9f6c99"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/show-iface/lib_aarch64-apple-darwin_ghc-prim-0.13.1_Dummy.hi.check.txt",
+      "bytes": 2220,
+      "sha256": "e471d19737d90487c4e1496bde5ca22fb55451f3f6d2425ab9e9c6db738486d0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/show-iface/lib_aarch64-apple-darwin_ghc-prim-0.13.1_Dummy.hi.orig.txt",
+      "bytes": 2220,
+      "sha256": "2c0737e832095da929300f8583fcc9b524318511d775b98ca701d5dfbbb0a304"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt",
+      "bytes": 39202,
+      "sha256": "36d2f9a1ef753256f5cacb7cdea443b3d07bb410e9d85545f2099bfd47f729b8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt",
+      "bytes": 39202,
+      "sha256": "19fc0729276b67b2c6925b2df4986c099cdede603ceeeadac8dd51b59d6b8a05"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/summary.json",
+      "bytes": 2233,
+      "sha256": "01f7f97238515bf701f9ab7653a35036cfb1d197e46183e2e5107048d8eb8cdc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/launch-verification.json",
+      "bytes": 1157,
+      "sha256": "e2fd685cd18a10a86930fd91b02f485ce254152ab37ea69440ef83a29b1886e8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/nix-build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/nix-build.stderr.log",
+      "bytes": 205182,
+      "sha256": "39d068c8436b775455f8c486726a9301c3f32c9548046cc3ad8877655e13acac"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/root-cause.md",
+      "bytes": 3562,
+      "sha256": "0e210a8f2848da9984d3d122ca2e81d469c39f3250a8caedd6919734d789319a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/run_forensics.py",
+      "bytes": 23077,
+      "sha256": "ac5244b24c28ef3e6fda92165a87337ed96559d2e21a1b1100b9230ee84121bc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/supervise.pid",
+      "bytes": 5,
+      "sha256": "f770e754f62b6aab795b6ffd09763a5311147b239d9f7b4226bcf53e268ba5ad"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/supervise.stdout",
+      "bytes": 5236,
+      "sha256": "968fd4212d3ad8eaefa843265f0819806d9deb27d08e39a190ba7a87129f4fc7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/supervise_nix_build.py",
+      "bytes": 5156,
+      "sha256": "97e9ba88f38d22f4f5c241a250c6c3bb04ed0ce22b66d75719f004e7ca4e1da0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/wrapper.log",
+      "bytes": 5236,
+      "sha256": "968fd4212d3ad8eaefa843265f0819806d9deb27d08e39a190ba7a87129f4fc7"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-25T114700Z-0020-review-246-window-reassessment/README.md",
       "bytes": 503,
       "sha256": "8d81edd86aea7934239c690e95bcf066db1746036c363d3421dc2385071d736a"
@@ -12161,8 +12386,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 5887,
-      "sha256": "c0f83517b5d84a1775cac4cc4750bbee13dfb9891617feacbc6dc29e3648b6e2"
+      "bytes": 6046,
+      "sha256": "a430f2800510b93ba84d8ac399d8091325cceeadc21870d1bf9229e4554eb6a2"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -12808,6 +13033,11 @@
       "path": "tests/provenance/test_optp_stage2_rts_unique_rsp_shadow_mkdir_race_070800Z.py",
       "bytes": 9246,
       "sha256": "31367b5f30bdd110737efc8404fe70814c927187bb99f108feae3b3813e7d400"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_wire19_check_rebuild_forensics_112500Z.py",
+      "bytes": 5296,
+      "sha256": "c6d642f7ea4d54e5dec5b37b5b0f4abc3c365b8f80b8ae73aebea75a89b29942"
     },
     {
       "path": "tests/provenance/test_patch_cabal_projects.py",
