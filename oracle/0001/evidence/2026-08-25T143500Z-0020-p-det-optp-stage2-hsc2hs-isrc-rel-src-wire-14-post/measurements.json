@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "wire14_evidence": "oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14",
+  "wire14_incomplete_out": "yjjfbykkhp9kki9b97q5p044s8b1v2wp-ghc-jvm-native-oracle-9.14",
+  "revision_37_falsified": true,
+  "production_cwd": "hsc2hs-tmp",
+  "production_branch": "cabal_make",
+  "production_input_i_shape": "isrc_plus_relative_source_src_plus_autogen",
+  "production_rel_src_example": "../../../../../../../../../6qyyjmklz3yi5d4yga0p4a07mp2870i1-source/src",
+  "production_rel_src_realpath": "/nix/store/6qyyjmklz3yi5d4yga0p4a07mp2870i1-source/src",
+  "revision_37_discover_on_production_argv": null,
+  "base_helper_sha256": "30100f5ed3f5e092dd77acfb77f9423204a207d1d2419575f14bd25201866d77",
+  "hsc2hs_source_pkg": "/nix/store/6qyyjmklz3yi5d4yga0p4a07mp2870i1-source"
+}

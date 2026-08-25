@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2494,
+  "file_count": 2499,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 30028,
-      "sha256": "8f62cc4fa0751d3c663e9c215fb323cc2a20d776fc4dfc03c782c656700d598b"
+      "bytes": 30395,
+      "sha256": "b15d1149d37dd60bc1b345371b92fbc102cf6ed3bebb52fb005e73f2449bcf09"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -496,8 +496,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 120422,
-      "sha256": "30100f5ed3f5e092dd77acfb77f9423204a207d1d2419575f14bd25201866d77"
+      "bytes": 120852,
+      "sha256": "dad2c192fa1197d7e4f6f56f6d879e2dcd2eb64cfdfd542e17407ecbd33dad4f"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -11595,6 +11595,26 @@
       "sha256": "f874e6ea5ad513c8aa3326a8fc4340bb6644ffc529b25140e976e0d1b44b17d3"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-25T131500Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot/README.md",
+      "bytes": 376,
+      "sha256": "079498b541354700fa75ce21e56699e723915dcc022a8cd24b19df3b303fe2d6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T131500Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot/base_optp_out_stable.py",
+      "bytes": 117231,
+      "sha256": "14c75b4dd5728b39e12302f281f938ec673565301adf08d6c001395485723b8b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T131500Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot/diagnosis.md",
+      "bytes": 1952,
+      "sha256": "ebdb3d440815df22a64eac96a802b04908c04cd234f52c30bd58ab0ade618867"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T131500Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot/measurements.json",
+      "bytes": 633,
+      "sha256": "437f1061f52ccf94f1392c176c2fa1f29e1637d93885c6abb881133293ffc2dd"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -11821,8 +11841,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 4773,
-      "sha256": "ba57edd918f26788e7539abf53c6416b564b5805c57b8d22eb4198c26d9aa2fd"
+      "bytes": 4869,
+      "sha256": "c517600cdde58a6cb43c88412cf1136f70135b0ae6cb693c873dd1310a1188de"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -12418,6 +12438,11 @@
       "path": "tests/provenance/test_optp_stage2_hpc_bin_relative_main_abs_103500Z.py",
       "bytes": 5880,
       "sha256": "873c5c5b725032dfe86c60f03f26a3055e8e691d6e2b757ae5823d91a982f1f1"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_hsc2hs_isrc_pkgroot_131500Z.py",
+      "bytes": 5798,
+      "sha256": "bef2492763d05d8618e869100f82078ec254a41d14b745a0551d64854c45e65d"
     },
     {
       "path": "tests/provenance/test_optp_stage2_libffi_c_src_keep_relative_123900Z.py",

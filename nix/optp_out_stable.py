@@ -161,17 +161,17 @@ source. 103500Z `resolve_relative_source_filename` used full `SOURCE_SUFFIXES`
 (including `.c`) on every `no_out_optp` argv. Restrict to `HASKELL_SRC_SUFFIXES`
 so hpc-bin `app/Main.hs` still absolutizes; leave relative C/asm tokens alone.
 
-Revision 37 (131500Z semantic): P-DET-OPTP-HSC2HS-ISRC-PKGROOT.
-124800Z FACT: valid-supervised wire 13 cleared libffi-clib and hpc-bin;
-host:hsc2hs failed configure with GHC-82272 for all `other-modules`
-(`CrossCodegen`, `DirectCodegen`, `Flags`, …) — module-name leftovers, not
-`app/Main.hs`. VERIFIED offline GHC 9.8.4 from production `hsc2hs-tmp` cwd:
-attached `-i/nix/store/…-source/src` resolves modules; bare `-isrc` under
-`cabal_make` absolutize joins `hsc2hs-tmp/src` (missing). `setup-config`
-registers package root `6qyyjmkl…-source` with `hs-source-dirs: src/`.
-When argv also carries separate `-i` + registered `*-source` package root,
-discover `src/` under that root for `-isrc`/`-iapp` shorthands. Emit attached
-`-i{abs}` for separate `-i` + absolute `…/src` or `…/app` (120900Z rsp rule).
+Revision 38 (138000Z semantic): P-DET-OPTP-HSC2HS-ISRC-REL-SRC.
+131800Z FACT: valid-supervised wire 14 falsified Revision 37 — same
+GHC-82272 on `host:hsc2hs`. VERIFIED from incomplete out `yjjfbykk…`:
+production configure argv is `-isrc` + separate `-i` + relative
+`…/nix/store/*-source/src` (realpath from `hsc2hs-tmp` cwd) + `-i` autogen,
+not separate `-i` + bare `*-source` package root (131500Z synthetic). Revision
+37 `discover_hs_source_dir` ignored relative `-i` import paths. Resolve
+relative import paths from cwd for `src`/`app` dirs and `*-source` roots.
+
+Revision 37 (131500Z semantic): P-DET-OPTP-HSC2HS-ISRC-PKGROOT — production-
+falsified on wire 14; see Revision 38.
 
 Revision 34 (101500Z semantic): P-DET-OPTP-INCLUDE-IAPP-ATTACHED.
 090600Z FACT: wire 9 helper `ef2a80fb…` cleared Cabal-syntax 140/140;
@@ -2181,8 +2181,10 @@ def discover_hs_source_dir(
 ) -> str | None:
     """Absolute hs-source-dirs path for Cabal ``src``/``app`` shorthands.
 
-    131500Z: host:hsc2hs configure passes ``-isrc`` with cwd ``hsc2hs-tmp`` and
-    separate ``-i`` + registered ``*-source`` package root; join ``src/`` there.
+    138000Z: host:hsc2hs configure passes ``-isrc`` with cwd ``hsc2hs-tmp`` and
+    separate ``-i`` + relative ``…/nix/store/*-source/src`` (not bare
+    ``*-source`` root). Resolve relative import paths from cwd as well as
+    absolute ``-i`` tokens.
     """
     if sub not in _COMPONENT_SOURCE_DIR_NAMES:
         return None
@@ -2196,15 +2198,28 @@ def discover_hs_source_dir(
         if existing_directory(cand):
             hits.append(cand)
 
-    for ip in import_paths:
-        if not ip or not os.path.isabs(ip):
-            continue
-        base = os.path.basename(os.path.normpath(ip))
+    def consider_import_path(ip: str) -> None:
+        if not ip or ip in _I_INCLUDE_SHORTHAND_DIRS:
+            return
+        if os.path.isabs(ip):
+            base = os.path.basename(os.path.normpath(ip))
+            if base == sub:
+                hits.append(os.path.realpath(ip))
+                return
+            if base.endswith("-source"):
+                consider_base(ip)
+            return
+        cand = os.path.realpath(os.path.join(cwd_real, ip))
+        if not existing_directory(cand):
+            return
+        base = os.path.basename(os.path.normpath(cand))
         if base == sub:
-            hits.append(os.path.realpath(ip))
-            continue
-        if base.endswith("-source"):
-            consider_base(ip)
+            hits.append(cand)
+        elif base.endswith("-source"):
+            consider_base(cand)
+
+    for ip in import_paths:
+        consider_import_path(ip)
     for arg in argv:
         if not arg.startswith("-i") or len(arg) <= 2:
             continue
