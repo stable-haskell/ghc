@@ -1,0 +1,24 @@
+2026-08-25T16:07:20Z rev42-first-realization-standing-auth supervisor_pid=58020 wall=14400s no_output=3600s prior_evidence=2026-08-26T031500Z-0020-rev42-check-rebuild-preflight-hold-adversarial-review parent_commit=8ade149 helper=8bfec1bb label=rev42_first_realization not_wire_20=true launch=foreground_cursor_task network=offline_substitute_false argv=nix-build /nix/store/jcw89klg9mpvn1zmaip55ln5kb2x6850-ghc-jvm-native-oracle-9.14.drv --max-jobs 1 --cores 4 --option substitute false -o /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev42-first
+2026-08-25T16:07:20Z child_started pid=58021 pgid=58021
+2026-08-25T16:08:20Z heartbeat wall=60s silent=60s log_bytes=28448 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:09:20Z heartbeat wall=120s silent=120s log_bytes=38406 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:10:20Z heartbeat wall=180s silent=180s log_bytes=41470 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:11:20Z heartbeat wall=240s silent=240s log_bytes=58022 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:12:20Z heartbeat wall=300s silent=300s log_bytes=59690 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:13:20Z heartbeat wall=360s silent=360s log_bytes=60524 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:14:20Z heartbeat wall=420s silent=420s log_bytes=60524 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:15:20Z heartbeat wall=480s silent=480s log_bytes=60524 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:16:20Z heartbeat wall=540s silent=540s log_bytes=60524 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:17:20Z heartbeat wall=600s silent=600s log_bytes=60524 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:18:20Z heartbeat wall=660s silent=660s log_bytes=60524 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:19:20Z heartbeat wall=720s silent=720s log_bytes=60524 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:20:20Z heartbeat wall=780s silent=780s log_bytes=71389 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:21:20Z heartbeat wall=840s silent=840s log_bytes=89902 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:22:20Z heartbeat wall=900s silent=900s log_bytes=95033 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:23:20Z heartbeat wall=960s silent=960s log_bytes=96671 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:24:20Z heartbeat wall=1020s silent=1020s log_bytes=118719 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:25:20Z heartbeat wall=1080s silent=1080s log_bytes=124207 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:26:20Z heartbeat wall=1140s silent=1140s log_bytes=126650 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:27:20Z heartbeat wall=1200s silent=1200s log_bytes=136436 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:28:20Z heartbeat wall=1260s silent=1260s log_bytes=138720 supervisor_pid=58020 child_pid=58021
+2026-08-25T16:28:51Z done exit=1 stop=None wall=1291.6s log_bytes=147862 peak_nproc=1 child_pid=58021 supervisor_pid=58020

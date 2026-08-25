@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T032000Z-0020-rev42-first-realization-standing-auth",
+  "label": "rev42_first_realization_standing_auth",
+  "not_wire_20": true,
+  "authorizing_review": "2026-08-26T031500Z-0020-rev42-check-rebuild-preflight-hold-adversarial-review",
+  "head_at_launch": "8ade149",
+  "helper_sha256": "8bfec1bbdfad7630e993472b25e328809180770e846c480ea179e6f7c3604ba3",
+  "rev42_drv": "/nix/store/jcw89klg9mpvn1zmaip55ln5kb2x6850-ghc-jvm-native-oracle-9.14.drv",
+  "rev42_out": "/nix/store/qr3aa9a41iaycbj4ggrjfsmjy00n1mad-ghc-jvm-native-oracle-9.14",
+  "supervise": {
+    "done_exit": 1,
+    "stop_reason": null,
+    "wall_seconds": 1291.6,
+    "log_bytes": 147862,
+    "peak_nproc": 1,
+    "child_pid": 58021,
+    "supervisor_pid": 58020
+  },
+  "nix_mode": "first_realization_nix-build_drv_no_check",
+  "checking_outputs_token_seen": false,
+  "rev42_out_valid_after": false,
+  "rev42_out_exists_on_disk_after": true,
+  "incomplete_out_preserved": ".cache/forensics/rev42-first-032000Z/qr3aa9a41-incomplete",
+  "disk_available_1k_blocks_before": 1529383040,
+  "disk_available_1k_blocks_after": 1526173196,
+  "disk_delta_available_1k_blocks": -3209844,
+  "process_cleanup": "no leftover nix-build/supervise after done",
+  "launch_verification_ok": true,
+  "launch_verification_complete_reason": "supervisor_not_alive",
+  "failure": {
+    "stage": "stage2",
+    "package": "host:ghc-internal-9.1400.0",
+    "symptom": "clang failed in Haskell C pre-processor; fatal error HsBaseConfig.h / EventConfig.h file not found",
+    "headers_present_under_build_include": true,
+    "headers_paths": [
+      "stage2/build/host/aarch64-apple-darwin/ghc-internal-9.1400.0/build/include/HsBaseConfig.h",
+      "stage2/build/host/aarch64-apple-darwin/ghc-internal-9.1400.0/build/include/EventConfig.h"
+    ],
+    "shadow_marker_seen": "stage2/src/libffi-clib-3.5.2/.p-det-optp-out-stable (empty dir)",
+    "optp_out_stable_error_seen": false,
+    "hypothesis_label": "INFERENCE",
+    "hypothesis": "Rev42 $out-rooted -I/outdir stabilize may have redirected HsCpp include search away from configure-generated build/include headers without materializing HsBaseConfig.h/EventConfig.h into the SHADOW tree. Not proven without captured compile argv; Dummy flags-fp micro-suite did not cover ghc-internal HsCpp include delivery."
+  },
+  "check_rebuild_launched": false,
+  "wire20_started": false,
+  "wire20_permitted": false,
+  "fix_edited": false,
+  "another_build_launched": false,
+  "recorded_at_utc": "2026-08-25T16:36:35Z"
+}

@@ -1,0 +1,2 @@
+Filesystem      1K-blocks       Used  Available Use% Mounted on
+/dev/disk3s1s1 3902614160 2373231120 1529383040  61% /

@@ -1,0 +1,219 @@
+Configuring library for ghc-internal-9.1400.0...
+src/GHC/Internal/Foreign/C/Error.hs:91:10: error:
+     fatal error: 'HsBaseConfig.h' file not found
+       91 | #include "HsBaseConfig.h"
+          |          ^~~~~~~~~~~~~~~~
+   |
+91 | #include "HsBaseConfig.h"
+   |          ^
+
+1 error generated.
+src/GHC/Internal/Foreign/C/Types.hs:105:10: error:
+     fatal error: 'HsBaseConfig.h' file not found
+      105 | #include "HsBaseConfig.h"
+          |          ^~~~~~~~~~~~~~~~
+    |
+105 | #include "HsBaseConfig.h"
+    |          ^
+
+1 error generated.
+src/GHC/Internal/Foreign/Ptr.hs:77:10: error:
+     fatal error: 'HsBaseConfig.h' file not found
+       77 | #include "HsBaseConfig.h"
+          |          ^~~~~~~~~~~~~~~~
+   |
+77 | #include "HsBaseConfig.h"
+   |          ^
+
+1 error generated.
+src/GHC/Internal/Foreign/Storable.hs:38:10: error:
+     fatal error: 'HsBaseConfig.h' file not found
+       38 | #include "HsBaseConfig.h"
+          |          ^~~~~~~~~~~~~~~~
+   |
+38 | #include "HsBaseConfig.h"
+   |          ^
+
+1 error generated.
+src/GHC/Internal/Fingerprint.hs:40:10: error:
+     fatal error: 'HsBaseConfig.h' file not found
+       40 | #include "HsBaseConfig.h"
+          |          ^~~~~~~~~~~~~~~~
+   |
+40 | #include "HsBaseConfig.h"
+   |          ^
+
+1 error generated.
+src/GHC/Internal/IO/Encoding/Iconv.hs:32:10: error:
+     fatal error: 'HsBaseConfig.h' file not found
+       32 | #include "HsBaseConfig.h"
+          |          ^~~~~~~~~~~~~~~~
+   |
+32 | #include "HsBaseConfig.h"
+   |          ^
+
+1 error generated.
+src/GHC/Internal/IO/Handle/Lock.hs:14:10: error:
+     fatal error: 'HsBaseConfig.h' file not found
+       14 | #include "HsBaseConfig.h"
+          |          ^~~~~~~~~~~~~~~~
+   |
+14 | #include "HsBaseConfig.h"
+   |          ^
+
+1 error generated.
+src/GHC/Internal/Stack/Decode.hs:12:14: warning: [GHC-53692] [-Wdeprecated-flags]
+    -XTypeInType is deprecated: use -XDataKinds and -XPolyKinds instead
+   |
+12 | {-# LANGUAGE TypeInType #-}
+   |              ^^^^^^^^^^
+
+src/GHC/Internal/TopHandler.hs:37:10: error:
+     fatal error: 'HsBaseConfig.h' file not found
+       37 | #include "HsBaseConfig.h"
+          |          ^~~~~~~~~~~~~~~~
+   |
+37 | #include "HsBaseConfig.h"
+   |          ^
+
+1 error generated.
+src/GHC/Internal/System/Environment.hs:67:10: error:
+     fatal error: 'HsBaseConfig.h' file not found
+       67 | #include "HsBaseConfig.h"
+          |          ^~~~~~~~~~~~~~~~
+   |
+67 | #include "HsBaseConfig.h"
+   |          ^
+
+1 error generated.
+src/GHC/Internal/System/Posix/Internals.hs:36:10: error:
+     fatal error: 'HsBaseConfig.h' file not found
+       36 | #include "HsBaseConfig.h"
+          |          ^~~~~~~~~~~~~~~~
+   |
+36 | #include "HsBaseConfig.h"
+   |          ^
+
+1 error generated.
+src/GHC/Internal/System/Posix/Types.hs:21:10: error:
+     fatal error: 'HsBaseConfig.h' file not found
+       21 | #include "HsBaseConfig.h"
+          |          ^~~~~~~~~~~~~~~~
+   |
+21 | #include "HsBaseConfig.h"
+   |          ^
+
+1 error generated.
+src/GHC/Internal/Event/Control.hs:30:10: error:
+     fatal error: 'EventConfig.h' file not found
+       30 | #include "EventConfig.h"
+          |          ^~~~~~~~~~~~~~~
+   |
+30 | #include "EventConfig.h"
+   |          ^
+
+1 error generated.
+src/GHC/Internal/Event/Manager.hs:56:10: error:
+     fatal error: 'EventConfig.h' file not found
+       56 | #include "EventConfig.h"
+          |          ^~~~~~~~~~~~~~~
+   |
+56 | #include "EventConfig.h"
+   |          ^
+
+1 error generated.
+src/GHC/Internal/Event/TimerManager.hs:46:10: error:
+     fatal error: 'EventConfig.h' file not found
+       46 | #include "EventConfig.h"
+          |          ^~~~~~~~~~~~~~~
+   |
+46 | #include "EventConfig.h"
+   |          ^
+
+1 error generated.
+src/GHC/Internal/Event/Control.hs:1:1: error:
+    `clang' failed in phase `Haskell C pre-processor'. (Exit code: 1)
+  |
+1 | {-# LANGUAGE Unsafe #-}
+  | ^
+
+src/GHC/Internal/Event/Manager.hs:1:1: error:
+    `clang' failed in phase `Haskell C pre-processor'. (Exit code: 1)
+  |
+1 | {-# LANGUAGE BangPatterns #-}
+  | ^
+
+src/GHC/Internal/Event/TimerManager.hs:1:1: error:
+    `clang' failed in phase `Haskell C pre-processor'. (Exit code: 1)
+  |
+1 | {-# LANGUAGE CPP #-}
+  | ^
+
+src/GHC/Internal/Fingerprint.hs:1:1: error:
+    `clang' failed in phase `Haskell C pre-processor'. (Exit code: 1)
+  |
+1 | {-# LANGUAGE CPP               #-}
+  | ^
+
+src/GHC/Internal/Foreign/C/Error.hs:1:1: error:
+    `clang' failed in phase `Haskell C pre-processor'. (Exit code: 1)
+  |
+1 | {-# LANGUAGE Trustworthy #-}
+  | ^
+
+src/GHC/Internal/Foreign/C/Types.hs:1:1: error:
+    `clang' failed in phase `Haskell C pre-processor'. (Exit code: 1)
+  |
+1 | {-# LANGUAGE CPP #-}
+  | ^
+
+src/GHC/Internal/Foreign/Ptr.hs:1:1: error:
+    `clang' failed in phase `Haskell C pre-processor'. (Exit code: 1)
+  |
+1 | {-# LANGUAGE CPP #-}
+  | ^
+
+src/GHC/Internal/Foreign/Storable.hs:1:1: error:
+    `clang' failed in phase `Haskell C pre-processor'. (Exit code: 1)
+  |
+1 | {-# LANGUAGE Trustworthy #-}
+  | ^
+
+src/GHC/Internal/IO/Encoding/Iconv.hs:1:1: error:
+    `clang' failed in phase `Haskell C pre-processor'. (Exit code: 1)
+  |
+1 | {-# LANGUAGE Trustworthy #-}
+  | ^
+
+src/GHC/Internal/IO/Handle/Lock.hs:1:1: error:
+    `clang' failed in phase `Haskell C pre-processor'. (Exit code: 1)
+  |
+1 | {-# LANGUAGE CPP #-}
+  | ^
+
+src/GHC/Internal/System/Environment.hs:1:1: error:
+    `clang' failed in phase `Haskell C pre-processor'. (Exit code: 1)
+  |
+1 | {-# LANGUAGE Trustworthy #-}
+  | ^
+
+src/GHC/Internal/System/Posix/Internals.hs:1:1: error:
+    `clang' failed in phase `Haskell C pre-processor'. (Exit code: 1)
+  |
+1 | {-# LANGUAGE Trustworthy #-}
+  | ^
+
+src/GHC/Internal/System/Posix/Types.hs:1:1: error:
+    `clang' failed in phase `Haskell C pre-processor'. (Exit code: 1)
+  |
+1 | {-# LANGUAGE CPP #-}
+  | ^
+
+src/GHC/Internal/TopHandler.hs:1:1: error:
+    `clang' failed in phase `Haskell C pre-processor'. (Exit code: 1)
+  |
+1 | {-# LANGUAGE CPP #-}
+  | ^
+
+Preprocessing library for ghc-internal-9.1400.0...
+Building library for ghc-internal-9.1400.0...
