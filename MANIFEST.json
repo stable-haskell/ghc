@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2555,
+  "file_count": 2568,
   "files": [
     {
       "path": ".envrc",
@@ -11355,6 +11355,66 @@
       "sha256": "d9aed044dc909467a189ac381bd37db7a706643be42e6cc49cb1e3252b9a7dd1"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/ARTIFACT-CHECKS.md",
+      "bytes": 2500,
+      "sha256": "12c5c7b6c89e745c5c2606ce7a778db77662677acc6fdf9ee3e3cf487781374a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/README.md",
+      "bytes": 2112,
+      "sha256": "deb6375bb88ab9da8e731f91a3ed42c5277bc92b5b9e7070e653165b53d25eb3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/decision.json",
+      "bytes": 2015,
+      "sha256": "dfb18668e5aab8a7e9188c159a220fa289ba606eb5b55d30641219c769ca86eb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/launch-verification-complete.json",
+      "bytes": 273,
+      "sha256": "c4261570814bede860592e7791b6bdbfbb5cd7a104a6098bc541256e1536d116"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/launch-verification.json",
+      "bytes": 367,
+      "sha256": "14a64f76ee55f9ab0faf54655fec47c8956d4d31af73f2b15c99f230d5f5f679"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/measurements.json",
+      "bytes": 2686,
+      "sha256": "3e14a4c1959032797d965e6a7d7c4c2aa6c45b5ea9c64a518167212a5894b081"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/nix-build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/nix-build.stderr.log",
+      "bytes": 278379,
+      "sha256": "5fdabc786682e263a6a5c62738b1c3d0d70eb1b31c1326ce03d7185fd7c134c7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/supervise.pid",
+      "bytes": 5,
+      "sha256": "1112c0794b8e9aaeef71266ba8db9d5ccf8a81d167fc4ff30966de745a91be50"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/supervise.stdout",
+      "bytes": 3963,
+      "sha256": "a81def3bd30943a651051cbe3f716397cec0b10bd050bcdd65218756b65cf6ed"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/supervise_nix_build.py",
+      "bytes": 5032,
+      "sha256": "6a83d5886d46ab8cea9b6817a621cbc7b9ee85c7718a794873c90ac845a9400c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/wrapper.log",
+      "bytes": 3963,
+      "sha256": "a81def3bd30943a651051cbe3f716397cec0b10bd050bcdd65218756b65cf6ed"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-25T103500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs/README.md",
       "bytes": 854,
       "sha256": "2bf7e25a145e9398d655e055b4b00f8a9e9015b4d7fab8ee2fc42c96d0accdf0"
@@ -12723,6 +12783,11 @@
       "path": "tests/provenance/test_optp_stage2_hsc2hs_wire17_cbits_rsp_readonly_cwd_175000Z.py",
       "bytes": 12840,
       "sha256": "324f62bff00cdc8f9283943099228452aa23ac565ec25e35f173c04ca8531c19"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_hsc2hs_wire18_success_record_110000Z.py",
+      "bytes": 4664,
+      "sha256": "446dddc22161c436bb9cc8184b11fe3920474998b155bb6fc63d19130d9101bd"
     },
     {
       "path": "tests/provenance/test_optp_stage2_libffi_c_src_keep_relative_123900Z.py",

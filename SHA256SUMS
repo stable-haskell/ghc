@@ -2268,6 +2268,18 @@ c0d4ed11bbfcbad33ce0722783c322e5e8e2829e3c362cf8b4b91802fa8b7a37  oracle/0001/ev
 c6bc1b7ef242ede22ff6e74b75abfe1a852ac6a65ff84018adae1ee12b0c361e  oracle/0001/evidence/2026-08-25T101800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-10/wired_native_ghc.nix
 2ac2acc0c74578dc9e30db6df68ff01e189ae92db27ce58ae69a7e36d4c0157b  oracle/0001/evidence/2026-08-25T101800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-10/wired_optp_out_stable.py
 d9aed044dc909467a189ac381bd37db7a706643be42e6cc49cb1e3252b9a7dd1  oracle/0001/evidence/2026-08-25T101800Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-10/wrapper.log
+12c5c7b6c89e745c5c2606ce7a778db77662677acc6fdf9ee3e3cf487781374a  oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/ARTIFACT-CHECKS.md
+deb6375bb88ab9da8e731f91a3ed42c5277bc92b5b9e7070e653165b53d25eb3  oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/README.md
+dfb18668e5aab8a7e9188c159a220fa289ba606eb5b55d30641219c769ca86eb  oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/decision.json
+c4261570814bede860592e7791b6bdbfbb5cd7a104a6098bc541256e1536d116  oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/launch-verification-complete.json
+14a64f76ee55f9ab0faf54655fec47c8956d4d31af73f2b15c99f230d5f5f679  oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/launch-verification.json
+3e14a4c1959032797d965e6a7d7c4c2aa6c45b5ea9c64a518167212a5894b081  oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/measurements.json
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/nix-build.log
+5fdabc786682e263a6a5c62738b1c3d0d70eb1b31c1326ce03d7185fd7c134c7  oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/nix-build.stderr.log
+1112c0794b8e9aaeef71266ba8db9d5ccf8a81d167fc4ff30966de745a91be50  oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/supervise.pid
+a81def3bd30943a651051cbe3f716397cec0b10bd050bcdd65218756b65cf6ed  oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/supervise.stdout
+6a83d5886d46ab8cea9b6817a621cbc7b9ee85c7718a794873c90ac845a9400c  oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/supervise_nix_build.py
+a81def3bd30943a651051cbe3f716397cec0b10bd050bcdd65218756b65cf6ed  oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/wrapper.log
 2bf7e25a145e9398d655e055b4b00f8a9e9015b4d7fab8ee2fc42c96d0accdf0  oracle/0001/evidence/2026-08-25T103500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs/README.md
 2ac2acc0c74578dc9e30db6df68ff01e189ae92db27ce58ae69a7e36d4c0157b  oracle/0001/evidence/2026-08-25T103500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs/base_optp_out_stable.py
 ecab32b73a224a6234471679635ff7ee58e5d3b532a12b188f58d1272e76ea24  oracle/0001/evidence/2026-08-25T103500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs/measurements.json
@@ -2542,6 +2554,7 @@ bef2492763d05d8618e869100f82078ec254a41d14b745a0551d64854c45e65d  tests/provenan
 66072feba201c45bab180684a9365be24febb66719a0a6727c266a6ad41fbb52  tests/provenance/test_optp_stage2_hsc2hs_isrc_rel_src_wire14_138000Z.py
 f7ffff1b0176f541ba1456d016afc1ace6ef5e6731e63d90b2e4bdc0dacf52ad  tests/provenance/test_optp_stage2_hsc2hs_wire16_bare_i_isrc_slash_170000Z.py
 324f62bff00cdc8f9283943099228452aa23ac565ec25e35f173c04ca8531c19  tests/provenance/test_optp_stage2_hsc2hs_wire17_cbits_rsp_readonly_cwd_175000Z.py
+446dddc22161c436bb9cc8184b11fe3920474998b155bb6fc63d19130d9101bd  tests/provenance/test_optp_stage2_hsc2hs_wire18_success_record_110000Z.py
 2afee858632d2b2be483961b84df21e56356eb96e918a0275f2547d878861ba8  tests/provenance/test_optp_stage2_libffi_c_src_keep_relative_123900Z.py
 a6da00def5fcb3da2eafdc17f8bb80a16dfa2b3f80925c57e622cd46c324d273  tests/provenance/test_optp_stage2_libffi_no_out_optp_rsp_semantic.py
 a80fbe78b71f67778e8622ba29a5333164875c80df43de7d88160d647dc205e7  tests/provenance/test_optp_stage2_make_semantic.py
