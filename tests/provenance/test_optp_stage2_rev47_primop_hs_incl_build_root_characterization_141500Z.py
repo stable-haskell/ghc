@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,19 +23,31 @@ OUT = "/nix/store/8a2v95l9vc5r8qx9cms4kw9d3c654df6-ghc-jvm-native-oracle-9.14"
 GHC_BUILD_REL = "stage2/build/host/aarch64-apple-darwin/ghc-9.14/build"
 DIR_BUILD_REL = "stage2/build/host/aarch64-apple-darwin/directory-1.3.10.0/build"
 SHADOW = ".p-det-optp-out-stable"
+REV46_HEAD = "6dd6635"
 HEADER_SHA = (
     "8637973883d8c8288c3926ea77536a7a7ca5209aeccd0f076f05e2e1779857d8"
 )
 
 
-def _load_helper() -> object:
-    path = ROOT / "nix/optp_out_stable.py"
+def _load_path(path: Path) -> object:
     spec = importlib.util.spec_from_file_location("optp", path)
     if spec is None or spec.loader is None:
         raise AssertionError(path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def _load_rev46(tmp: Path) -> object:
+    proc = subprocess.run(
+        ["git", "show", f"{REV46_HEAD}:nix/optp_out_stable.py"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+    )
+    path = tmp / "optp_out_stable_rev46.py"
+    path.write_bytes(proc.stdout)
+    return _load_path(path)
 
 
 def _replay(mod: object, pkg_rel: str) -> dict:
@@ -67,7 +80,6 @@ class Rev47PrimopHsInclBuildRootCharacterization141500ZTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         if not FORENSICS.is_dir():
             raise unittest.SkipTest("140000Z forensics not preserved")
-        cls.mod = _load_helper()
 
     def test_141500Z_measurements_topology_and_named_only_unsafe(self) -> None:
         m = json.loads((EV / "measurements.json").read_text(encoding="utf-8"))
@@ -81,14 +93,18 @@ class Rev47PrimopHsInclBuildRootCharacterization141500ZTests(unittest.TestCase):
         )
 
     def test_rev46_replay_ghc_shadow_empty_hs_incl(self) -> None:
-        ghc = _replay(self.mod, GHC_BUILD_REL)
+        with tempfile.TemporaryDirectory(prefix="rev47-char-") as td:
+            rev46 = _load_rev46(Path(td))
+            ghc = _replay(rev46, GHC_BUILD_REL)
         self.assertIn(OUT, ghc["pre_i"])
         self.assertIn("ghc-9.14/build", ghc["pre_i"])
         self.assertTrue(ghc["post_i"].startswith(SHADOW))
         self.assertEqual(ghc["shadow_files"], [])
 
     def test_rev46_replay_directory_shadow_has_hsdirectoryconfig(self) -> None:
-        d = _replay(self.mod, DIR_BUILD_REL)
+        with tempfile.TemporaryDirectory(prefix="rev47-char-") as td:
+            rev46 = _load_rev46(Path(td))
+            d = _replay(rev46, DIR_BUILD_REL)
         self.assertIn("HsDirectoryConfig.h", d["shadow_files"])
         hsd = FORENSICS / DIR_BUILD_REL / "HsDirectoryConfig.h"
         self.assertEqual(
