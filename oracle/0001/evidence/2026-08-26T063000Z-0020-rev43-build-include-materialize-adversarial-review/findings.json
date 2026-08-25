@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "e5587841a1d23b1775a9126b87c3a7fe19e42611",
+  "authorizing_review": "oracle/0001/evidence/2026-08-26T050000Z-0020-review-346-window-reassessment",
+  "prior_failure_review": "oracle/0001/evidence/2026-08-26T033500Z-0020-rev42-first-realization-failure-adversarial-review",
+  "reviewed_fix_helper_sha256": "d0919f64ecab63599c5f574532e37aa8f39e6638243bf89d0b1978dcb5a77cf3",
+  "prior_helper_sha256": "8bfec1bbdfad7630e993472b25e328809180770e846c480ea179e6f7c3604ba3",
+  "p0_count": 0,
+  "p1_count": 2,
+  "findings": [
+    {
+      "id": "REV43-ADV-P1-01",
+      "severity": "P1",
+      "label": "carry-forward",
+      "title": "Wire-19 ABI-src residual still blocks wire20/AC6",
+      "detail": "FACT: wire-19 hold census ABI-src ~31.47% unaddressed by Rev42 flags-fp or Rev43 build/include materialization. INFERENCE: production may still diverge on ABI-src after ghc-internal HsCpp header class clears. wire20_permitted must remain false; AC6 false.",
+      "evidence_refs": [
+        "oracle/0001/evidence/2026-08-26T031500Z-0020-rev42-check-rebuild-preflight-hold-adversarial-review/findings.json",
+        "oracle/0001/evidence/2026-08-26T050000Z-0020-review-346-window-reassessment/report.json"
+      ],
+      "blocks_fix_accepted": false,
+      "blocks_retry": false,
+      "blocks_first_realization": false,
+      "blocks_check_rebuild": false,
+      "blocks_wire20": true,
+      "blocks_ac6": true
+    },
+    {
+      "id": "REV43-ADV-P1-02",
+      "severity": "P1",
+      "label": "carry-forward",
+      "title": "Rev43 not production-validated until authorized supervised first realization",
+      "detail": "FACT: 060000Z micro/characterization suites pass (21/21 at review time). FACT: 032000Z Rev42 out qr3aa9a41… still invalid (nix-store --check-validity rc=1). INFERENCE: ghc-internal HsCpp failure class not re-evaluated on host until operator authorizes one supervised Rev43 first-realization attempt with fresh AUTHORIZED and launch verification.",
+      "evidence_refs": [
+        "tests/provenance/test_optp_stage2_rev43_build_include_materialize_060000Z.py",
+        "tests/provenance/test_optp_stage2_rev43_build_include_characterization_060000Z.py",
+        "oracle/0001/evidence/2026-08-26T032000Z-0020-rev42-first-realization-standing-auth/measurements.json"
+      ],
+      "blocks_fix_accepted": false,
+      "blocks_retry": false,
+      "blocks_first_realization": false,
+      "blocks_check_rebuild": true,
+      "blocks_wire20": true,
+      "blocks_ac6": true
+    }
+  ],
+  "closures": [
+    {
+      "id": "REV42-FAIL-ADV-P1-03",
+      "prior_label": "INFERENCE",
+      "status": "closed_fact",
+      "title": "Rev42 causal link for include_dir empty SHADOW now FACT-closed",
+      "detail": "FACT: 060000Z characterization loads Rev42 helper from e558784 git show and reproduces empty include_dir SHADOW on preserved 032000Z forensics build/include paths (HsBaseConfig.h/EventConfig.h absent in SHADOW). FACT: Rev43 helper materializes exact header bytes into rewritten -I SHADOW; pre/post -I argv differ from source path; clang -E succeeds. Closes 033500Z INFERENCE-only causal link for bounded include_dir delivery without live ghc-internal compile argv capture.",
+      "evidence_refs": [
+        "tests/provenance/test_optp_stage2_rev43_build_include_characterization_060000Z.py",
+        ".cache/forensics/rev42-first-032000Z/qr3aa9a41-incomplete/stage2/build/host/aarch64-apple-darwin/ghc-internal-9.1400.0/build/include/HsBaseConfig.h",
+        "oracle/0001/evidence/2026-08-26T033500Z-0020-rev42-first-realization-failure-adversarial-review/findings.json"
+      ],
+      "blocks_retry": false,
+      "blocks_wire20": false
+    },
+    {
+      "id": "REV42-FAIL-ADV-P1-01",
+      "prior_label": "FACT",
+      "status": "addressed",
+      "title": "include_dir SHADOW without materialize_include_tree remediated in Rev43",
+      "detail": "FACT: nix/optp_out_stable.py Rev43 map_path include_dir branch calls materialize_include_tree when _is_build_include_suffix matches .../build/include. FACT: 060000Z suite verifies exact header byte delivery, non-object filter, bounded scope (no nested subdirs, no broad $out copy).",
+      "evidence_refs": [
+        "nix/optp_out_stable.py:map_path",
+        "nix/optp_out_stable.py:_is_build_include_suffix",
+        "tests/provenance/test_optp_stage2_rev43_build_include_materialize_060000Z.py"
+      ],
+      "blocks_retry": false,
+      "blocks_wire20": false
+    }
+  ],
+  "carry_forward": [
+    {
+      "id": "ABI-src",
+      "status": "open",
+      "detail": "Wire-19 ABI-src ~31.47% residual; not addressed by Rev43."
+    },
+    {
+      "id": "AC6",
+      "status": "false",
+      "detail": "Goal 0020 AC6 remains false; no valid Rev43 out; wire20 blocked."
+    }
+  ],
+  "confirmations": [
+    {
+      "id": "C-rev43-helper",
+      "label": "FACT",
+      "title": "Live helper is Rev43 d0919f64…",
+      "detail": "SHA-256 matches 060000Z characterization pin; prior Rev42 8bfec1bb… superseded for include_dir build/include path."
+    },
+    {
+      "id": "C-dummy-fp-preserved",
+      "label": "FACT",
+      "title": "Rev42 Dummy two-out flags-fp equalization preserved",
+      "detail": "test_dummy_two_output_flags_fingerprint_remains_equal passes under live wire-18 GHC when store paths available."
+    },
+    {
+      "id": "C-test-optp-unchanged",
+      "label": "FACT",
+      "title": "test_optp_out_stable.py byte-identical to 870c296",
+      "detail": "Protected baseline file unmodified; new characterization tests added separately per 050000Z discipline."
+    },
+    {
+      "id": "C-no-production-build",
+      "label": "FACT",
+      "title": "No production build launched by this review",
+      "detail": "Read-only adversarial review; no AUTHORIZED, no nix-build, no wire 20."
+    }
+  ],
+  "verdict_summary": "fix_accepted=true; retry_permitted=false; first_realization_permitted=false; check_rebuild_permitted=false; wire20_permitted=false; production_build_permitted=false; ac6=false; goal_complete=false; 0 P0 / 2 P1 carry-forward; REV42-FAIL-ADV-P1-03 closed_fact; REV42-FAIL-ADV-P1-01 addressed."
+}

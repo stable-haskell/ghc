@@ -179,6 +179,14 @@ import-path reset when alone or followed by a flag; attached `-iPATH`
 unchanged; separate `-i` DIR only when the next token is not dash-prefixed.
 No discover heuristic change.
 
+Revision 43 (060000Z semantic): P-DET-OPTP-BUILD-INCLUDE-MATERIALIZE.
+032000Z FACT: ghc-internal HsCpp failed with HsBaseConfig.h/EventConfig.h not
+found after Rev42 redirected ``-I$out/.../build/include`` to an empty SHADOW
+tree (configure-generated headers present under real build/include). Bounded
+fix: for ``include_dir`` paths whose $out suffix is ``.../build/include``,
+invoke ``materialize_include_tree`` (same non-object filter as autogen).
+Autogen/global-autogen and outdir copy-back unchanged; no broad $out copy.
+
 Revision 42 (020000Z semantic): P-DET-OPTP-OUT-INCLUDES-STABLE.
 Historical label retained: P-DET-OPTP-STAGE2-CONFIGURE (configure_optp_only
 branch unchanged; string kept for LiveRecipeWiredTests identity pin).
@@ -2907,6 +2915,11 @@ def _is_autogen_include_suffix(suffix: str) -> bool:
     return bool(parts) and parts[-1] in ("autogen", "global-autogen")
 
 
+def _is_build_include_suffix(suffix: str) -> bool:
+    parts = [p for p in suffix.split("/") if p]
+    return len(parts) >= 2 and parts[-2] == "build" and parts[-1] == "include"
+
+
 def materialize_include_tree(
     abs_dir: str,
     out: str,
@@ -2992,8 +3005,9 @@ def stabilize_out_rooted_includes_and_outdirs(
     """Rewrite $out-rooted -I and outdir-family to relative SHADOW paths.
 
     Returns (new_argv, copyback_pairs, exec_cwd_override). Non-$out paths
-    stay unchanged. Autogen/global-autogen include dirs are materialized;
-    build-tree -I maps onto the shadow outdir without copying store .hi/.o.
+    stay unchanged. Autogen/global-autogen and ``.../build/include`` include dirs
+    are materialized; other build-tree -I maps onto the shadow outdir without
+    copying store .hi/.o.
     """
     cwd_real = os.path.realpath(cwd)
 
@@ -3072,6 +3086,8 @@ def stabilize_out_rooted_includes_and_outdirs(
                 seen_copy.add(pair)
                 copyback.append(pair)
         elif role == "autogen":
+            materialize_include_tree(abs_path, out, rel_base, roots, created)
+        elif role == "include_dir" and _is_build_include_suffix(suffix):
             materialize_include_tree(abs_path, out, rel_base, roots, created)
         path_map[key] = rel
         return rel

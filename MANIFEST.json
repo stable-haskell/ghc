@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 5978,
-      "sha256": "3599e60f5146c45ecf2b8d3070036e857b5f6fa718517f0cc6bfae10b2b4c3d3"
+      "bytes": 6273,
+      "sha256": "b7b9f45e0ceb56a57393316c747c9a0d21b6d2c7252b0582ef588bbdb9f9d149"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 43543,
-      "sha256": "66e4e147ea8913139c3947ab6cc2af08dc5bb531bb5b0fc6c1aeaa6bd42e5acd"
+      "bytes": 44219,
+      "sha256": "d5c8036b48bfc0e4237f063bad89563da29baa3b59fe61037963bce601432267"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 15337,
-      "sha256": "510e3c400f183f3286e7335fea481fe20e0f54c42520efb14b8242286717f28a"
+      "bytes": 15296,
+      "sha256": "ff423549c6422b6d677a47b4545dfbda258f783bffa0923501719a523f2d3c3d"
     },
     {
       "path": "goals/INDEX.md",
@@ -496,8 +496,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 146208,
-      "sha256": "8bfec1bbdfad7630e993472b25e328809180770e846c480ea179e6f7c3604ba3"
+      "bytes": 147101,
+      "sha256": "d0919f64ecab63599c5f574532e37aa8f39e6638243bf89d0b1978dcb5a77cf3"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -13491,8 +13491,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 7001,
-      "sha256": "4aabd2253b2893eee9892bf4eac6d4c88696661c430351f04e75d5cdda4646b7"
+      "bytes": 7240,
+      "sha256": "00da7c4d0d1c0f8b35aba8b137ab2096854f30343b5266e9adb3f0d33065ad8b"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",

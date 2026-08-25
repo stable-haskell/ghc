@@ -1,0 +1,178 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T063000Z-0020-rev43-build-include-materialize-adversarial-review",
+  "review_question": "Does tested Rev43 correctly materialize configure-generated headers under $out/.../build/include into include_dir SHADOW trees (bounded P-DET-OPTP-BUILD-INCLUDE-MATERIALIZE), close REV42-FAIL-ADV-P1-03 to FACT via 060000Z forensics characterization, address REV42-FAIL-ADV-P1-01, preserve Rev42 Dummy flags-fp equalization and hsc2hs/no_out_optp scope, and may retry/first-realization/check-rebuild/wire20/production_build become true?",
+  "base_commit": "e5587841a1d23b1775a9126b87c3a7fe19e42611",
+  "base_label": "post-review-346 integration commit (Rev43 design after 050000Z tag)",
+  "fix_evidence": "060000Z characterization + materialize tests; live helper d0919f64…",
+  "authorizing_review": "oracle/0001/evidence/2026-08-26T050000Z-0020-review-346-window-reassessment",
+  "prior_failure_review": "oracle/0001/evidence/2026-08-26T033500Z-0020-rev42-first-realization-failure-adversarial-review",
+  "prior_rev42_review": "oracle/0001/evidence/2026-08-26T021500Z-0020-rev42-out-includes-stable-adversarial-review",
+  "failure_evidence": "oracle/0001/evidence/2026-08-26T032000Z-0020-rev42-first-realization-standing-auth",
+  "helper_path": "nix/optp_out_stable.py",
+  "helper_revision": 43,
+  "helper_sha256": "d0919f64ecab63599c5f574532e37aa8f39e6638243bf89d0b1978dcb5a77cf3",
+  "prior_helper_revision": 42,
+  "prior_helper_sha256": "8bfec1bbdfad7630e993472b25e328809180770e846c480ea179e6f7c3604ba3",
+  "test_optp_out_stable_sha256_vs_870c296": "4d4eed15f07118e1ad6c55a156ddaf6187d9fb7c9e79f65637cbce5ba6139a09",
+  "test_optp_out_stable_unmodified_vs_870c296": true,
+  "required_reading_completed": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "oracle/0001/evidence/2026-08-26T050000Z-0020-review-346-window-reassessment/report.json",
+    "oracle/0001/evidence/2026-08-26T033500Z-0020-rev42-first-realization-failure-adversarial-review/{review.json,findings.json}",
+    "oracle/0001/evidence/2026-08-26T032000Z-0020-rev42-first-realization-standing-auth/{measurements.json,conclusion.json}",
+    "nix/optp_out_stable.py (_is_build_include_suffix, include_dir materialize_include_tree branch)",
+    "tests/provenance/test_optp_stage2_rev43_build_include_materialize_060000Z.py",
+    "tests/provenance/test_optp_stage2_rev43_build_include_characterization_060000Z.py"
+  ],
+  "independent_checks_this_review": {
+    "base_commit": "e5587841a1d23b1775a9126b87c3a7fe19e42611",
+    "helper_sha256": "d0919f64ecab63599c5f574532e37aa8f39e6638243bf89d0b1978dcb5a77cf3",
+    "prior_helper_sha256": "8bfec1bbdfad7630e993472b25e328809180770e846c480ea179e6f7c3604ba3",
+    "helper_revision_delta": "42→43",
+    "test_optp_out_stable_byte_identical_to_870c296": true,
+    "rev42_out": "/nix/store/qr3aa9a41iaycbj4ggrjfsmjy00n1mad-ghc-jvm-native-oracle-9.14",
+    "rev42_out_valid": false,
+    "rev42_out_check_validity_rc": 1,
+    "032000Z_forensics_hsbaseconfig_present": true,
+    "032000Z_forensics_eventconfig_present": true,
+    "unittest_materialize_060000Z_ran": true,
+    "unittest_materialize_060000Z_result": "16/16 OK",
+    "unittest_characterization_060000Z_ran": true,
+    "unittest_characterization_060000Z_result": "5/5 OK including P1-03 pre/post -I argv closure",
+    "rev42_shadow_empty_include_dir_reproduced": true,
+    "rev43_shadow_materializes_exact_header_bytes": true,
+    "dummy_two_out_flags_fp_equalization_preserved": true,
+    "no_out_optp_hsc2hs_not_stabilized": true,
+    "nested_build_include_subdirs_not_copied": true,
+    "hi_o_not_imported_as_include_headers": true,
+    "full_native_ghc_build_run": false,
+    "standing_auth_attempt_run": false,
+    "authorized_created": false,
+    "wire20_started": false,
+    "nix_build_launched": false,
+    "production_build_launched": false
+  },
+  "adversarial_answers": [
+    {
+      "q": 1,
+      "question": "Does Rev43 bounded build/include materialization correctly deliver configure-generated headers to include_dir SHADOW?",
+      "label": "FACT",
+      "answer": "Yes. FACT: _is_build_include_suffix gates materialize_include_tree to .../build/include only; autogen/global-autogen unchanged. FACT: 060000Z suite copies HsBaseConfig.h/EventConfig.h/HsIntegerGmp.h with exact bytes; rejects nested subdirs, .hi/.o junk, stale-byte conflicts; preserves autogen vs include_dir distinct shadows; RO source cwd + @rsp paths work. FACT: clang -E preprocessing succeeds through Rev43 shadow include."
+    },
+    {
+      "q": 2,
+      "question": "Is REV42-FAIL-ADV-P1-03 closed from INFERENCE to FACT?",
+      "label": "FACT",
+      "answer": "Yes. FACT: characterization test loads Rev42 helper from e558784 git show, reproduces empty include_dir SHADOW on 032000Z forensics paths, then shows Rev43 materializes same headers with pre/post -I argv delta. 033500Z INFERENCE-only causal link is now FACT-closed for the bounded include_dir delivery class without requiring live ghc-internal compile argv capture."
+    },
+    {
+      "q": 3,
+      "question": "Is REV42-FAIL-ADV-P1-01 addressed?",
+      "label": "FACT",
+      "answer": "Yes. FACT: Rev43 map_path include_dir branch invokes materialize_include_tree when suffix matches .../build/include; mechanistic gap identified in 033500Z is remediated within bounded scope."
+    },
+    {
+      "q": 4,
+      "question": "Are Rev42 Dummy flags-fp and out-of-scope paths preserved?",
+      "label": "FACT",
+      "answer": "Yes. FACT: Dummy two-output flags-fp equalization test passes under live GHC; non-$out -I unchanged; no_out_optp -odir/-I remain absolute under $out; copy-back still delivers outdir artifacts."
+    },
+    {
+      "q": 5,
+      "question": "May retry_permitted, first_realization_permitted, check_rebuild_permitted, wire20_permitted, or production_build_permitted become true?",
+      "label": "DECISION",
+      "answer": "No from this review alone. fix_accepted=true accepts bounded Rev43 for Goal 0020 standing-auth consideration, but Rev42 out remains invalid; production failure class not re-evaluated on host; ABI-src residual open; AC6 false. Operator must authorize one supervised Rev43 first-realization attempt in a separate step with fresh AUTHORIZED + launch verification. retry_permitted=false; first_realization_permitted=false; check_rebuild_permitted=false; wire20_permitted=false; production_build_permitted=false."
+    },
+    {
+      "q": 6,
+      "question": "P0/P1 findings and carry-forward?",
+      "label": "FACT",
+      "answer": "0 P0. 2 P1 carry-forward (ABI-src residual; production not yet re-validated). Closures: REV42-FAIL-ADV-P1-03 FACT-closed; REV42-FAIL-ADV-P1-01 addressed. AC6 carry-forward false. See findings.json."
+    }
+  ],
+  "verdict": {
+    "fix_accepted": true,
+    "retry_permitted": false,
+    "first_realization_permitted": false,
+    "check_rebuild_permitted": false,
+    "wire20_permitted": false,
+    "production_build_permitted": false,
+    "ac6": false,
+    "goal_complete": false,
+    "tests_pass": [
+      "tests/provenance/test_optp_stage2_rev43_build_include_materialize_060000Z.py",
+      "tests/provenance/test_optp_stage2_rev43_build_include_characterization_060000Z.py",
+      "tests/provenance/test_optp_stage2_rev43_build_include_adversarial_review_063000Z.py"
+    ],
+    "tests_pass_summary": "21/21 characterization OK at review time (16 materialize + 5 characterization); adversarial contract test added",
+    "recipe_edit_authorized_by_this_review": false,
+    "standing_auth_first_realization_executed_by_this_review": false,
+    "standing_auth_retry_executed_by_this_review": false,
+    "wire20_started_by_this_review": false,
+    "text": "Rev43 bounded build/include materialization accepted. P1-03 FACT-closed via 060000Z forensics characterization; P1-01 addressed. Dummy flags-fp equalization and hsc2hs/no_out_optp scope preserved. fix_accepted=true. retry_permitted=false; first_realization_permitted=false; check_rebuild_permitted=false; wire20_permitted=false; production_build_permitted=false until operator authorizes one supervised Rev43 first-realization attempt with fresh AUTHORIZED. AC6 false. Goal 0020 incomplete. Do not launch production build or wire 20 from this review alone. No push."
+  },
+  "fix_accepted": true,
+  "retry_permitted": false,
+  "first_realization_permitted": false,
+  "check_rebuild_permitted": false,
+  "wire20_permitted": false,
+  "production_build_permitted": false,
+  "ac6": false,
+  "goal_complete": false,
+  "p0_count": 0,
+  "p1_count": 2,
+  "findings": [
+    {
+      "id": "REV43-ADV-P1-01",
+      "severity": "P1",
+      "summary": "Wire-19 ABI-src residual (~31.47%) still blocks wire20/AC6 after Rev43 build/include fix"
+    },
+    {
+      "id": "REV43-ADV-P1-02",
+      "severity": "P1",
+      "summary": "Rev43 not production-validated until authorized supervised first-realization retry"
+    }
+  ],
+  "closures": [
+    {
+      "id": "REV42-FAIL-ADV-P1-03",
+      "status": "closed_fact",
+      "method": "060000Z forensics characterization (Rev42 empty SHADOW vs Rev43 materialized headers on 032000Z paths)"
+    },
+    {
+      "id": "REV42-FAIL-ADV-P1-01",
+      "status": "addressed",
+      "method": "Rev43 include_dir .../build/include materialize_include_tree"
+    }
+  ],
+  "residual_risks": [
+    "ABI-src (~31%) may still diverge after HsCpp header delivery clears.",
+    "Production may expose argv classes beyond Dummy/ghc-internal build/include not covered by 060000Z suite.",
+    "Rev42 out qr3aa9a41… remains invalid; check-rebuild still unusable until valid Rev43 out exists.",
+    "Stale-destination byte conflict raises OptPOutStableError; monitor on production retry."
+  ],
+  "wire20_blocked_missing_prerequisite": "Authorized supervised Rev43 first realization with valid out, check-rebuild triage, ABI-src addressed or accepted, AC6 false.",
+  "findings_path": "findings.json",
+  "constraints_honored": {
+    "recipe_semantics_read_only": true,
+    "nix_untouched_by_this_review": true,
+    "live_helper_untouched_by_this_review": true,
+    "test_optp_out_stable_untouched": true,
+    "oracle_expected_untouched": true,
+    "accepted_adr_untouched": true,
+    "wrote_only_this_review_dir_and_new_adversarial_test": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "no_standing_auth_attempt": true,
+    "no_authorized_file": true,
+    "no_nix_build": true,
+    "no_production_build": true,
+    "no_oracle_or_ac_weakening": true,
+    "no_llm_attribution": true
+  }
+}
