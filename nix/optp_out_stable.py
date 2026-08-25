@@ -161,17 +161,20 @@ source. 103500Z `resolve_relative_source_filename` used full `SOURCE_SUFFIXES`
 (including `.c`) on every `no_out_optp` argv. Restrict to `HASKELL_SRC_SUFFIXES`
 so hpc-bin `app/Main.hs` still absolutizes; leave relative C/asm tokens alone.
 
-Revision 38 (138000Z semantic): P-DET-OPTP-HSC2HS-ISRC-REL-SRC.
-131800Z FACT: valid-supervised wire 14 falsified Revision 37 — same
-GHC-82272 on `host:hsc2hs`. VERIFIED from incomplete out `yjjfbykk…`:
-production configure argv is `-isrc` + separate `-i` + relative
-`…/nix/store/*-source/src` (realpath from `hsc2hs-tmp` cwd) + `-i` autogen,
-not separate `-i` + bare `*-source` package root (131500Z synthetic). Revision
-37 `discover_hs_source_dir` ignored relative `-i` import paths. Resolve
-relative import paths from cwd for `src`/`app` dirs and `*-source` roots.
+Revision 39 (162700Z diagnostic only): P-DET-OPTP-HSC2HS-DIAG.
+161600Z adversarial review: Rev37/38 were semantic no-ops on Cabal-rendered
+source-backed `-i` shape; exact production OptP trace still uncaptured;
+package-only Cabal replay unavailable. Opt-in `GHC_JVM_OPTP_HSC2HS_DIAG=1`
+records hsc2hs-only invocation traces (cwd, expanded in/out, branch/order,
+source_dirs, exec_cwd, rsp hashes, ordered `-i` classification, GHC rc;
+preserve rewritten rsp on failure). Off by default. No discover / bare-`-i`
+semantic change.
+
+Revision 38 (138000Z semantic): P-DET-OPTP-HSC2HS-ISRC-REL-SRC — production-
+falsified on wire 15; see 161600Z. Prior 143500Z argv narrative superseded.
 
 Revision 37 (131500Z semantic): P-DET-OPTP-HSC2HS-ISRC-PKGROOT — production-
-falsified on wire 14; see Revision 38.
+falsified on wire 14; 131500Z production claims superseded by 161600Z.
 
 Revision 34 (101500Z semantic): P-DET-OPTP-INCLUDE-IAPP-ATTACHED.
 090600Z FACT: wire 9 helper `ef2a80fb…` cleared Cabal-syntax 140/140;
@@ -232,10 +235,13 @@ guessTargetId, and Finder source_exts. Fail closed when ambiguous.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import secrets
 import stat
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 SHADOW_DIRNAME = ".p-det-optp-out-stable"
@@ -526,6 +532,15 @@ PATH_TRACE_PREFIX = "OptPPathTrace v1"
 H2010_PROBE_TRACE_PREFIX = "OptPH2010ProbeTrace v1"
 LIBFFI_TRACE_PREFIX = "OptPLibffiTrace v1"
 SHADOW_REL_TRACE_PREFIX = "OptPShadowRelTrace v1"
+HSC2HS_DIAG_PREFIX = "OptPHsc2hsDiag v1"
+HSC2HS_DIAG_SCHEMA = "OptPHsc2hsDiag v1"
+HSC2HS_DIAG_ENV = "GHC_JVM_OPTP_HSC2HS_DIAG"
+HSC2HS_DIAG_DIR_ENV = "GHC_JVM_OPTP_HSC2HS_DIAG_DIR"
+HSC2HS_PATH_MARKER = "hsc2hs"
+HSC2HS_CABAL_NAME = "hsc2hs.cabal"
+MAX_HSC2HS_DIAG_ARGV_TOKENS = 512
+MAX_HSC2HS_DIAG_ARGV_BYTES = 65536
+MAX_HSC2HS_DIAG_RECORD_BYTES = 262144
 LIBFFI_CWD_MARKER = "/libffi-clib"
 DIR_TRACE_FLAGS = ("outputdir", "odir", "hidir", "hiedir", "stubdir")
 MAX_V2_SHAPE_BYTES = 4096
@@ -3406,6 +3421,239 @@ def error_code(exc: BaseException) -> str:
     return "other"
 
 
+def hsc2hs_diag_enabled() -> bool:
+    """Opt-in diagnostic only. Off unless exactly \"1\". No semantic effect."""
+    return os.environ.get(HSC2HS_DIAG_ENV) == "1"
+
+
+def is_hsc2hs_invocation(cwd: str, expanded: list[str]) -> bool:
+    """Narrow gate: hsc2hs package tree or argv paths, not all GHC calls."""
+    cwd_n = posix(os.path.normpath(cwd)).lower()
+    if HSC2HS_PATH_MARKER in cwd_n:
+        return True
+    if os.path.isfile(os.path.join(cwd, HSC2HS_CABAL_NAME)):
+        return True
+    for arg in expanded:
+        if HSC2HS_PATH_MARKER in posix(arg).lower():
+            return True
+    return False
+
+
+def redact_diag_token(tok: str) -> str:
+    if looks_secret(tok):
+        return "<redacted>"
+    return tok
+
+
+def classify_i_tokens(argv: list[str]) -> list[dict[str, str]]:
+    """Ordered bare-reset vs attached/separate ``-i`` classification (Cabal sense).
+
+    Bare ``-i`` followed by a dash-prefixed token is a reset (does not consume
+    the next flag). Diagnostic only — does not change absolutize_non_optp_path_args.
+    """
+    out: list[dict[str, str]] = []
+    i = 0
+    n = len(argv)
+    while i < n:
+        arg = argv[i]
+        if arg == "-i":
+            if i + 1 < n and not argv[i + 1].startswith("-"):
+                out.append(
+                    {
+                        "kind": "separate_value",
+                        "token": "-i",
+                        "value": redact_diag_token(argv[i + 1]),
+                    }
+                )
+                i += 2
+            else:
+                out.append({"kind": "bare_reset", "token": "-i"})
+                i += 1
+            continue
+        if arg.startswith("-i") and len(arg) > 2:
+            out.append({"kind": "attached", "token": redact_diag_token(arg)})
+            i += 1
+            continue
+        i += 1
+    return out
+
+
+def sanitize_diag_argv(argv: list[str]) -> list[str]:
+    toks = [redact_diag_token(a) for a in argv]
+    if len(toks) > MAX_HSC2HS_DIAG_ARGV_TOKENS:
+        toks = toks[:MAX_HSC2HS_DIAG_ARGV_TOKENS] + ["<truncated-tokens>"]
+    if (
+        len(json.dumps(toks, ensure_ascii=True, separators=(",", ":")).encode("utf-8"))
+        > MAX_HSC2HS_DIAG_ARGV_BYTES
+    ):
+        kept: list[str] = []
+        for t in toks:
+            trial = kept + [t]
+            encoded = json.dumps(
+                trial + ["<truncated-bytes>"], ensure_ascii=True, separators=(",", ":")
+            ).encode("utf-8")
+            if len(encoded) > MAX_HSC2HS_DIAG_ARGV_BYTES:
+                break
+            kept.append(t)
+        toks = kept + ["<truncated-bytes>"]
+    return toks
+
+
+def sha256_file(path: str) -> str | None:
+    try:
+        h = hashlib.sha256()
+        with open(path, "rb") as fh:
+            while True:
+                chunk = fh.read(1024 * 1024)
+                if not chunk:
+                    break
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
+def hsc2hs_diag_dir(cwd: str, out: str) -> str:
+    env = os.environ.get(HSC2HS_DIAG_DIR_ENV, "").strip()
+    if env:
+        return env
+    if out:
+        return os.path.join(out, "hsc2hs-diag")
+    return os.path.join(cwd, SHADOW_DIRNAME, "hsc2hs-diag")
+
+
+def hsc2hs_diag_unique_stem() -> str:
+    return (
+        "hsc2hs-diag-"
+        + str(os.getpid())
+        + "-"
+        + str(time.time_ns())
+        + "-"
+        + secrets.token_hex(4)
+    )
+
+
+def orig_rsp_paths(user: list[str]) -> list[str]:
+    paths: list[str] = []
+    for arg in user:
+        if arg.startswith("@") and not arg.startswith("@@") and len(arg) > 1:
+            paths.append(arg[1:])
+    return paths
+
+
+def rewritten_rsp_paths(created: list[str]) -> list[str]:
+    return [p for p in created if is_unique_rsp_path(p)]
+
+
+def write_hsc2hs_diag_record(record: dict, dest_dir: str) -> str | None:
+    try:
+        os.makedirs(dest_dir, exist_ok=True)
+    except OSError:
+        return None
+    stem = hsc2hs_diag_unique_stem()
+    path = os.path.join(dest_dir, stem + ".json")
+    body = json.dumps(record, ensure_ascii=True, indent=2, sort_keys=True) + "\n"
+    raw = body.encode("utf-8")
+    if len(raw) > MAX_HSC2HS_DIAG_RECORD_BYTES:
+        record = dict(record)
+        record["truncated"] = True
+        record["expanded_input_argv"] = sanitize_diag_argv(
+            list(record.get("expanded_input_argv") or [])
+        )[:32]
+        record["transformed_output_argv"] = sanitize_diag_argv(
+            list(record.get("transformed_output_argv") or [])
+        )[:32]
+        body = json.dumps(record, ensure_ascii=True, indent=2, sort_keys=True) + "\n"
+        raw = body.encode("utf-8")[:MAX_HSC2HS_DIAG_RECORD_BYTES]
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        try:
+            os.write(fd, raw)
+        finally:
+            os.close(fd)
+    except FileExistsError:
+        path = os.path.join(dest_dir, hsc2hs_diag_unique_stem() + ".json")
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            try:
+                os.write(fd, raw)
+            finally:
+                os.close(fd)
+        except OSError:
+            return None
+    except OSError:
+        return None
+    return path
+
+
+def preserve_rewritten_rsp_on_failure(
+    created: list[str], dest_dir: str, ghc_rc: int
+) -> str | None:
+    if ghc_rc == 0:
+        return None
+    rsps = rewritten_rsp_paths(created)
+    if not rsps:
+        return None
+    src = rsps[-1]
+    try:
+        os.makedirs(dest_dir, exist_ok=True)
+    except OSError:
+        return None
+    dest = os.path.join(dest_dir, hsc2hs_diag_unique_stem() + ".rsp.fail")
+    try:
+        with open(src, "rb") as rf, open(dest, "xb") as wf:
+            while True:
+                chunk = rf.read(1024 * 1024)
+                if not chunk:
+                    break
+                wf.write(chunk)
+        return dest
+    except OSError:
+        return None
+
+
+def emit_hsc2hs_diag(
+    *,
+    initial_cwd: str,
+    out: str,
+    user: list[str],
+    expanded: list[str],
+    branch: str,
+    order: int,
+    source_dirs: list[str],
+    transformed: list[str],
+    exec_cwd: str | None,
+    created: list[str],
+    ghc_rc: int,
+) -> None:
+    if not hsc2hs_diag_enabled():
+        return
+    if not is_hsc2hs_invocation(initial_cwd, expanded):
+        return
+    dest_dir = hsc2hs_diag_dir(initial_cwd, out)
+    preserved = preserve_rewritten_rsp_on_failure(created, dest_dir, ghc_rc)
+    orig_hashes = [sha256_file(p) for p in orig_rsp_paths(user)]
+    rew_hashes = [sha256_file(p) for p in rewritten_rsp_paths(created)]
+    record = {
+        "schema": HSC2HS_DIAG_SCHEMA,
+        "initial_cwd": initial_cwd,
+        "expanded_input_argv": sanitize_diag_argv(expanded),
+        "branch": branch,
+        "order": order,
+        "source_dirs": [redact_diag_token(s) for s in source_dirs],
+        "transformed_output_argv": sanitize_diag_argv(transformed),
+        "exec_cwd": exec_cwd,
+        "orig_rsp_sha256": orig_hashes[0] if orig_hashes else None,
+        "rewritten_rsp_sha256": rew_hashes[-1] if rew_hashes else None,
+        "i_classification": classify_i_tokens(expanded),
+        "ghc_returncode": ghc_rc,
+        "rewritten_rsp_preserved": preserved,
+    }
+    path = write_hsc2hs_diag_record(record, dest_dir)
+    if path is not None:
+        print(HSC2HS_DIAG_PREFIX + " path=" + path, file=sys.stderr)
+
+
 def capture_on_error_enabled() -> bool:
     return os.environ.get("GHC_JVM_OPTP_CAPTURE") == "1"
 
@@ -3524,6 +3772,14 @@ def main(argv: list[str] | None = None) -> int:
         if h2010_probe_trace_enabled():
             h2010_probe_trace_reset()
         had = argv_had_response_file(user)
+        expanded_for_diag: list[str] = []
+        branch_name = "unknown"
+        branch_order = -1
+        try:
+            expanded_for_diag = expand_response(user)
+            branch_name, branch_order = resolve_transform_branch(expanded_for_diag, out)
+        except OptPOutStableError:
+            expanded_for_diag = list(user)
         ghc_args, source_dirs, exec_cwd = ghc_argv_after_transform(
             user, out, cwd, had_response_file=had, created=created
         )
@@ -3535,6 +3791,23 @@ def main(argv: list[str] | None = None) -> int:
         run_cwd = exec_cwd if exec_cwd is not None else cwd
         proc = subprocess.run([real_ghc, *ghc_args], cwd=run_cwd)
         rc = proc.returncode
+        try:
+            emit_hsc2hs_diag(
+                initial_cwd=cwd,
+                out=out,
+                user=user,
+                expanded=expanded_for_diag,
+                branch=branch_name,
+                order=branch_order,
+                source_dirs=source_dirs,
+                transformed=ghc_args,
+                exec_cwd=exec_cwd,
+                created=created,
+                ghc_rc=rc,
+            )
+        except Exception:
+            if hsc2hs_diag_enabled():
+                print(HSC2HS_DIAG_PREFIX + " err=diag-failed", file=sys.stderr)
         if libffi_active:
             libffi_trace_record_exit(rc)
             libffi_trace_emit_argv_capture(user)
@@ -3542,6 +3815,30 @@ def main(argv: list[str] | None = None) -> int:
             libffi_trace_flush()
     except OptPOutStableError as exc:
         print("OptPOutStableError", file=sys.stderr)
+        if hsc2hs_diag_enabled() and parsed:
+            try:
+                expanded_err = list(user)
+                branch_err, order_err = "error", -1
+                try:
+                    expanded_err = expand_response(user)
+                    branch_err, order_err = resolve_transform_branch(expanded_err, out)
+                except OptPOutStableError:
+                    pass
+                emit_hsc2hs_diag(
+                    initial_cwd=cwd,
+                    out=out or "",
+                    user=user,
+                    expanded=expanded_err,
+                    branch=branch_err,
+                    order=order_err,
+                    source_dirs=[],
+                    transformed=[],
+                    exec_cwd=None,
+                    created=created,
+                    ghc_rc=2,
+                )
+            except Exception:
+                print(HSC2HS_DIAG_PREFIX + " err=diag-failed", file=sys.stderr)
         if libffi_trace_enabled() and parsed and is_libffi_invocation_cwd(cwd):
             libffi_trace_record_exit(2, exc)
             libffi_trace_emit_argv_capture(user, exc)

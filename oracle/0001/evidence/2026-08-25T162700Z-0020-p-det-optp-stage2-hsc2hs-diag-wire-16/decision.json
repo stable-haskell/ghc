@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-hsc2hs-diag-162700Z",
+  "goal_id": "0020",
+  "parent_review": "2026-08-25T161600Z-0020-p-det-optp-stage2-hsc2hs-adversarial-review-hold",
+  "diagnostic_only": true,
+  "semantic_validation": false,
+  "source_discovery_change": false,
+  "bare_i_fix": false,
+  "env": "GHC_JVM_OPTP_HSC2HS_DIAG",
+  "dir_env": "GHC_JVM_OPTP_HSC2HS_DIAG_DIR",
+  "schema": "OptPHsc2hsDiag v1",
+  "wire": 16,
+  "wire_label": "diagnostic",
+  "flake_optpHsc2hsDiagBuild": true,
+  "adversarial_hold_until_trace": true
+}

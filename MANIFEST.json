@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2522,
+  "file_count": 2526,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 31614,
-      "sha256": "0774df6edd20b724c677188366d6253eff2867305736a0d37ebcedc9210fe584"
+      "bytes": 31303,
+      "sha256": "e47fd475d3f5c111441a5080c82e5c0b934ebe4019ae72bd83917bcd3736e8bd"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -201,8 +201,8 @@
     },
     {
       "path": "flake.nix",
-      "bytes": 3312,
-      "sha256": "da4f6fc3a797ef47bb9794912830adf201d9d2dbbca3ebc6b1193ddb74d077b2"
+      "bytes": 3425,
+      "sha256": "cd424b7f5f992bf66789809ff341f4a62d343215cbe85937d890ab4498e1f702"
     },
     {
       "path": "goal-prompts/0000-repository-foundation-and-pins.goal",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 13298,
-      "sha256": "62a62455ec0819645c822539c8788cd26d6e5cacbb1dc65c4aad90022207763f"
+      "bytes": 13325,
+      "sha256": "c5206b24268f64659f078af7564439b3a7703ee3c7a37e5f7d45471ed8d01a96"
     },
     {
       "path": "goals/INDEX.md",
@@ -491,13 +491,13 @@
     },
     {
       "path": "nix/native-ghc.nix",
-      "bytes": 5854,
-      "sha256": "33b3e1f482e2e9bb12953707b972c7140ebcceb1b1848b2c8f30ee347ede56ae"
+      "bytes": 6300,
+      "sha256": "95e2718ef7ac9244800f468d820a0967f2cf1331ca95679d34997dddf7b2e144"
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 120852,
-      "sha256": "dad2c192fa1197d7e4f6f56f6d879e2dcd2eb64cfdfd542e17407ecbd33dad4f"
+      "bytes": 130623,
+      "sha256": "304a744784628d8ca52b3ef3367bd82919391bbbb27f1bcc147a30d460911e93"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -11725,6 +11725,26 @@
       "sha256": "c027ac359710a3353504432a5c6c45ddeb17c5d504119637de95fd360765ce90"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-25T161600Z-0020-p-det-optp-stage2-hsc2hs-adversarial-review-hold/README.md",
+      "bytes": 4735,
+      "sha256": "59021ee41e033e22fd0f043c2e6aad8f44769131f52f36a54a8e459e4fd88e59"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T161600Z-0020-p-det-optp-stage2-hsc2hs-adversarial-review-hold/decision.json",
+      "bytes": 1304,
+      "sha256": "368c1c3a430c4b4b8531b25711b176d67b57fcbca2063cc3079f426022df78c6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T161600Z-0020-p-det-optp-stage2-hsc2hs-adversarial-review-hold/package-only-replay.md",
+      "bytes": 1546,
+      "sha256": "b99a5d1f6baaf382892e1fcd6c0914e72587e4163707e07c372d25ef95879c0d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T161600Z-0020-p-det-optp-stage2-hsc2hs-adversarial-review-hold/rev36-37-38-cabal-shape-check.md",
+      "bytes": 805,
+      "sha256": "ed1e202a19a3c81b0fb77cb18931317664d020267c694c95c41e9e9205c9a517"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -11951,8 +11971,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 5125,
-      "sha256": "6676b09cdf32666090102e82934d20c8a9d9c6430f321303b80c2379018609f1"
+      "bytes": 5207,
+      "sha256": "a06a6b5ec4cb03ad958248f2ff4078f5bb11ae64042eb10fa050699cb9e7d6d5"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",

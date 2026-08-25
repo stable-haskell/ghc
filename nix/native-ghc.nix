@@ -27,6 +27,9 @@
 # host or build hc-pkg. Build GHC 9.8.4 is untouched.
 # P-DET-THREADS E5: THREADS=1 and enableParallelBuilding = false.
 # Upstream package-wide -j remains. Do not add E6-E7.
+# P-DET-OPTP-HSC2HS-DIAG (162700Z): optpHsc2hsDiagBuild exports
+# GHC_JVM_OPTP_HSC2HS_DIAG=1 and a writable $out/hsc2hs-diag dir. Diagnostic
+# only; off by default. No source-discovery / bare-i semantic change.
 {
   lib,
   stdenv,
@@ -47,6 +50,7 @@
   gmp,
   ncurses,
   zlib,
+  optpHsc2hsDiagBuild ? false,
 }:
 
 assert builtins.match "[0-9a-f]{40}" ghcSrcRev != null;
@@ -106,6 +110,11 @@ stdenv.mkDerivation {
     export HOME="$TMPDIR"
     export CABAL_DIR="$TMPDIR/cabal-home"
     export GIT_COMMIT_ID=${ghcSrcRev}
+    ${lib.optionalString optpHsc2hsDiagBuild ''
+      export GHC_JVM_OPTP_HSC2HS_DIAG=1
+      export GHC_JVM_OPTP_HSC2HS_DIAG_DIR="$out/hsc2hs-diag"
+      mkdir -p "$GHC_JVM_OPTP_HSC2HS_DIAG_DIR"
+    ''}
     mkdir -p "$CABAL_DIR" _build/cabal/bin _build/packages/hackage.haskell.org
     # P-DET-STOREDIR E1: nonce-free Cabal store under $out. Symlink the
     # Makefile STORE_DIR so GHC1/STAGE1_PATH still resolve.
