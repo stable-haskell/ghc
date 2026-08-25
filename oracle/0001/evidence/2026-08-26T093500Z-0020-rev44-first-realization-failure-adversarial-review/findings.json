@@ -1,0 +1,26 @@
+[
+  {
+    "id": "REV44-FAIL-ADV-P0-01",
+    "severity": "P0",
+    "summary": "Rev44 first realization failed; out wgnl1s17… invalid",
+    "detail": "done exit=1 wall≈1423.7s; nix-store --check-validity rc=1."
+  },
+  {
+    "id": "REV44-FAIL-ADV-P1-01",
+    "severity": "P1",
+    "summary": "CTimespec C Compiler HsTime.h missing; source lib/include class distinct from build/lib/include",
+    "detail": "HsTime.h at stage2/src/time-1.15/lib/include/HsTime.h; HsTimeConfig.h at build/lib/include. Module 15 CTimespec C Compiler phase, not HsCpp."
+  },
+  {
+    "id": "REV44-FAIL-ADV-P1-02",
+    "severity": "P1",
+    "summary": "Rev44 suite did not cover FFI C Compiler source lib/include",
+    "detail": "080000Z/084500Z bounded to $out build/lib/include configure-generated headers."
+  },
+  {
+    "id": "REV44-FAIL-ADV-P1-03",
+    "severity": "P1",
+    "summary": "Wire-19 ABI-src residual carry-forward",
+    "detail": "Unchanged."
+  }
+]

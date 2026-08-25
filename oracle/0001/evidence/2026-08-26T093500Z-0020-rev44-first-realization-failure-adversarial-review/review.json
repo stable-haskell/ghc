@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T093500Z-0020-rev44-first-realization-failure-adversarial-review",
+  "review_question": "090000Z Rev44 first realization FAILED at CTimespec C Compiler missing HsTime.h after HsTimeConfig cleared: supervision; partial Rev44 success; distinct failure class; fix_permitted scope; retry/check-rebuild/wire20 gates.",
+  "failure_evidence": "oracle/0001/evidence/2026-08-26T090000Z-0020-rev44-first-realization-standing-auth",
+  "authorizing_review": "2026-08-26T084500Z-0020-rev44-build-lib-include-materialize-adversarial-review",
+  "helper_path": "nix/optp_out_stable.py",
+  "helper_revision": 44,
+  "helper_sha256": "a962967f282eb5de1b08289e44c5368fc3818c8d66d310171de02ceba1c7e5e9",
+  "rev44_drv": "/nix/store/rmfri7zwcnvrxrx6pnf3ffxzzvyzqlvq-ghc-jvm-native-oracle-9.14.drv",
+  "rev44_out": "/nix/store/wgnl1s172sr9z76ihy86ddj5m2axsk4x-ghc-jvm-native-oracle-9.14",
+  "independent_checks_this_review": {
+    "090000Z_wall_seconds": 1423.7,
+    "090000Z_done_exit": 1,
+    "090000Z_launch_verification_ok": true,
+    "090000Z_no_check": true,
+    "ghc_internal_completed": true,
+    "time_modules_before_failure": 14,
+    "hstimeconfig_present_build_lib_include": true,
+    "hstime_present_source_lib_include": true,
+    "failure_phase": "C Compiler",
+    "failure_module": "Data.Time.Clock.Internal.CTimespec",
+    "standing_auth_attempt_consumed": true,
+    "production_build_launched": true,
+    "second_build_launched": false,
+    "wire20_started": false
+  },
+  "adversarial_answers": [
+    {
+      "q": 1,
+      "question": "Is supervision hygiene acceptable?",
+      "label": "FACT",
+      "answer": "Yes. launch-verification ok=true; caps respected; not_wire_20; incomplete out preserved (~3.2G); process cleanup verified; standing operator authorization recorded."
+    },
+    {
+      "q": 2,
+      "question": "Did Rev44 partially succeed? Is the next failure class isolated?",
+      "label": "FACT+INFERENCE",
+      "answer": "Yes partial success beyond Rev43. FACT: ghc-internal Completed; time modules 1–14 compiled with shadow paths; HsTimeConfig.h under build/lib/include in out; Rev43 failed at HsCpp HsTimeConfig on module SystemTime. FACT: module 15 CTimespec failed C Compiler HsTime.h not found; HsTime.h present at stage2/src/time-1.15/lib/include/HsTime.h (static package header, not $out build/lib/include). Failure class stage2_host_time_c_compiler_missing_hstime_header_source_lib_include is correct and DISTINCT from build/lib/include materialization. INFERENCE: FFI C compile -I may not receive source lib/include; not argv-proven."
+    },
+    {
+      "q": 3,
+      "question": "May fix_permitted become true for bounded remediation?",
+      "label": "DECISION",
+      "answer": "Yes. fix_permitted=true for bounded next revision addressing source package lib/include delivery for FFI C Compiler (distinct from Rev44 build/lib/include suffix) with mandatory CTimespec/HsTime.h characterization before production retry. Does not authorize broadening Rev44 suffix rules to arbitrary source trees."
+    },
+    {
+      "q": 4,
+      "question": "May another standing-auth attempt / check-rebuild be launched?",
+      "label": "DECISION",
+      "answer": "No. standing_auth_attempt_consumed=true. retry_permitted=false; first_realization_retry_permitted=false; check_rebuild_permitted=false. Another attempt requires bounded fix + characterization + fresh review + operator authorization."
+    },
+    {
+      "q": 5,
+      "question": "Must wire20_permitted remain false?",
+      "label": "DECISION",
+      "answer": "Yes. wire20_permitted=false. Production Rev44 first realization failed; AC6 false."
+    },
+    {
+      "q": 6,
+      "question": "P0/P1 findings?",
+      "label": "FACT",
+      "answer": "1 P0. 3 P1 (source lib/include C Compiler class; micro-suite gap; ABI-src residual). See findings.json."
+    }
+  ],
+  "verdict": {
+    "failure_accepted": true,
+    "rev44_partial_success": true,
+    "hstimeconfig_class_production_cleared": true,
+    "next_failure_class_isolated": true,
+    "fix_permitted": true,
+    "fix_permitted_scope": "bounded source package lib/include delivery for FFI C Compiler (HsTime.h class); not another build/lib/include suffix extension",
+    "retry_permitted": false,
+    "first_realization_retry_permitted": false,
+    "check_rebuild_permitted": false,
+    "standing_auth_attempt_consumed": true,
+    "wire20_permitted": false,
+    "ac6": false,
+    "goal_complete": false,
+    "text": "090000Z Rev44 failure accepted. Partial success: HsTimeConfig/build/lib/include cleared; modules 1–14 compiled. Next class: CTimespec C Compiler missing HsTime.h from source lib/include. fix_permitted=true for bounded distinct remediation. standing_auth_attempt_consumed=true. retry/check-rebuild/wire20 false. AC6 false. No production build from this review. No push."
+  },
+  "failure_accepted": true,
+  "rev44_partial_success": true,
+  "fix_permitted": true,
+  "retry_permitted": false,
+  "first_realization_retry_permitted": false,
+  "check_rebuild_permitted": false,
+  "standing_auth_attempt_consumed": true,
+  "wire20_permitted": false,
+  "ac6": false,
+  "goal_complete": false,
+  "p0_count": 1,
+  "p1_count": 3,
+  "findings": [
+    {
+      "id": "REV44-FAIL-ADV-P0-01",
+      "severity": "P0",
+      "summary": "Rev44 first realization failed; out wgnl1s17… invalid; AC6/check-rebuild/wire20 blocked"
+    },
+    {
+      "id": "REV44-FAIL-ADV-P1-01",
+      "severity": "P1",
+      "summary": "CTimespec C Compiler cannot find HsTime.h; static header in source lib/include not Rev44 build/lib/include class"
+    },
+    {
+      "id": "REV44-FAIL-ADV-P1-02",
+      "severity": "P1",
+      "summary": "084500Z/080000Z characterization did not cover FFI C Compiler source lib/include"
+    },
+    {
+      "id": "REV44-FAIL-ADV-P1-03",
+      "severity": "P1",
+      "summary": "Wire-19 ABI-src residual still blocks wire20/AC6"
+    }
+  ],
+  "closures": [
+    {
+      "id": "REV43-FAIL-ADV-P1-01",
+      "status": "production_verified_closed",
+      "method": "090000Z time modules 1–14; HsTimeConfig.h under build/lib/include; past Rev43 SystemTime HsCpp failure"
+    },
+    {
+      "id": "REV44-ADV-P1-02",
+      "status": "production_partial",
+      "method": "090000Z progressed to module 15 before new class"
+    }
+  ],
+  "constraints_honored": {
+    "no_second_build": true,
+    "no_check_rebuild": true,
+    "no_wire_20": true,
+    "no_push": true,
+    "forensics_all_three_trees_preserved": true
+  }
+}
