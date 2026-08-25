@@ -11651,8 +11651,8 @@
     },
     {
       "path": "scripts/verify_supervisor_launch.py",
-      "bytes": 8155,
-      "sha256": "e3afc8880b05d79d0f845c586179a0827737f16958cf0eb41229d613910c7d09"
+      "bytes": 8153,
+      "sha256": "c757388bc6b85dc2f12d7ffa36ebb84d4aad31ead4ecd48d63dc531cfd16b7f2"
     },
     {
       "path": "sources/manifest.json",

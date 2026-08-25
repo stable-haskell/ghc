@@ -235,7 +235,7 @@ def main() -> int:
         _emit(result, args.output)
         return 0 if result.get("ok") else 1
 
-    result = assess_launch_evidence(ev, mode=args.mode, min_wait_s=args.min_wait_s)
+    result = assess_launch_evidence(ev, mode=args.mode, min_wait_s=args.min_wait)
     _emit(result, args.output)
     return 0 if result.get("ok") else 1
 
