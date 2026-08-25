@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "3e0badf4900593fb337ad3710b6f4906bd0a2e10",
+  "reviewed_evidence": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/census-hold",
+  "prior_review": "oracle/0001/evidence/2026-08-25T220000Z-0020-wire19-check-rebuild-adversarial-review",
+  "p0_count": 1,
+  "p1_count": 0,
+  "findings": [
+    {
+      "id": "W19-HOLD-ADV-P0-01",
+      "severity": "P0",
+      "label": "INFERENCE",
+      "title": "Causal flags-fingerprint input still UNKNOWN; fix_permitted must remain false",
+      "detail": "FACT: hold census completes population rates (7790/11367 flags_fingerprint_class; 3577/11367 abi_or_src_changed; Paths_* 23/23 abi_or_src; parse_ok 11367/11367 with matching compilers) and explicitly rejects UUID/codesig-only and sandbox-nonce OptP as AC6-sufficient. FACT: causal-isolation.md and conclusion.json set causal_isolation.status=unknown; candidates either falsified as present (nonce OptP), falsified as differing (lib/settings), or not isolable from this pair alone (THREADS=1 both sides; SOURCE_DATE_EPOCH absent). INFERENCE: 220000Z must_be_true item #2 is unmet. No Goal 0020 text or accepted ADR documents an exception allowing fix_permitted while the causal input is unknown. Therefore coordinator must keep fix_permitted=false; census does not authorize a fix proposal or any recipe edit.",
+      "evidence_refs": [
+        "forensics/census-hold/causal-isolation.md",
+        "forensics/census-hold/conclusion.json",
+        "forensics/census-hold/README.md",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "oracle/0001/evidence/2026-08-25T220000Z-0020-wire19-check-rebuild-adversarial-review/findings.json"
+      ],
+      "continues": "W19-ADV-P0-02"
+    }
+  ],
+  "confirmations": [
+    {
+      "id": "C-P0-01-corrected",
+      "label": "FACT",
+      "title": "W19-ADV-P0-01 corrected: matching-compiler parse; no version-error-as-equality",
+      "detail": "Census states version-mismatch/parse-failure show-iface text is never treated as parsed equality; 1256 alternate-compiler retries recovered; final parse_ok 11367/11367. Independent ndjson recount: parse_fail=0; semantic_equality_claimable_on_parse_fail=0. Cabal-store Backpack ComponentsGraph.hi parses with ghc-9.8.4 and nonempty fields_orig/fields_check; primary flags_fingerprint_class. root-cause.md fact 7 records the prior methodological falsehood as corrected. primary raw_only_layout=0."
+    },
+    {
+      "id": "C-hi-census-rates",
+      "label": "FACT",
+      "title": "Population .hi census rates verified",
+      "detail": "Claimed rates match hi-census-summary.json, conclusion.json, and independent ndjson recount: flags_fingerprint_class 7790 (68.53%); abi_or_src_changed 3577 (31.47%); interface_hash_only 0; raw_only_layout 0; offset-13 5418/11367 (47.7%). Paths_* 23/23 abi_or_src. Addresses 220000Z P1-01 sample-bias overclaim."
+    },
+    {
+      "id": "C-ac6-rejections",
+      "label": "FACT",
+      "title": "UUID/codesig-only and sandbox-nonce OptP explicitly rejected as AC6-sufficient",
+      "detail": "Recorded in census-hold README, causal-isolation.md, conclusion.json ac6_rejections, macho-exec-census.json rejection.lc_uuid_codesig_only_sufficient_for_ac6=false, decision.json hold_census.ac6_rejections, Goal remaining uncertainty, and progress gate/census cards."
+    },
+    {
+      "id": "C-macho-object-p1-03",
+      "label": "FACT",
+      "title": "Mach-O exec and .o census address W19-ADV-P1-03",
+      "detail": "35 differing executables classified: 17 uuid_and_or_codesig_only (bin/ghc included), 14 size_differs, 4 payload_or_codegen. 1665 .o: 1631 payload_or_codegen, 34 size_differs, 0 uuid-only. bin/ghc uuid/codesig-only must not be generalized; object majority is payload/codegen."
+    },
+    {
+      "id": "C-label-reconcile-p1-04",
+      "label": "FACT",
+      "title": "Label reconcile addresses W19-ADV-P1-04 without rewriting raw logs",
+      "detail": "label-reconcile.json binds drv 4wma2186, launch 901ae02, helper 84af39af; documents baaf0ba vs bedccea as both ancestors of launch; raw_logs_not_rewritten=true. git merge-base --is-ancestor confirms both ancestry claims."
+    },
+    {
+      "id": "C-progress-p1-02",
+      "label": "FACT",
+      "title": "Progress Historical class card no longer presents nonce-OptP as current wire-19 root cause",
+      "detail": "docs/progress/index.html card tagged 'Historical class' states early absolute -optP cabal_macros fingerprint class is Not the wire-19 class (zero sandbox nonces). Current gate and census cards keep cause unknown and fix_permitted false."
+    },
+    {
+      "id": "C-overclaim-guard",
+      "label": "FACT",
+      "title": "Census artifacts correctly leave fix_permitted false",
+      "detail": "census-hold README, conclusion.json, decision.json next.fix_decision_permitted=false, and Goal remaining uncertainty all leave fix_permitted false and call for this sufficiency review. No overclaim that census alone authorizes a recipe edit was found in those artifacts."
+    }
+  ],
+  "gates": {
+    "ac6": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "census_done": true,
+    "causal_isolation_status": "unknown"
+  },
+  "must_be_true_before_fix_proposal_status": {
+    "hi_population_census_rates": true,
+    "falsifiable_flags_fp_causal_isolation": false,
+    "explicit_ac6_rejections_uuid_and_nonce_optp": true,
+    "no_version_error_as_equality": true,
+    "coordinator_fix_permitted_after_above": false
+  }
+}

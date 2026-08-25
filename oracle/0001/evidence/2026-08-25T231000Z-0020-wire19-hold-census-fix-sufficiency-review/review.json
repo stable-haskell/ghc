@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "wire_reviewed": 19,
+  "review_question": "Are hold census and causal isolation sufficient to permit a fix proposal (fix_permitted=true)?",
+  "base_commit": "3e0badf4900593fb337ad3710b6f4906bd0a2e10",
+  "census_commit": "9f2e480b1cbc3a0133361bc79ca92c16262f1659",
+  "prior_review": "oracle/0001/evidence/2026-08-25T220000Z-0020-wire19-check-rebuild-adversarial-review",
+  "reviewed_evidence": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/forensics/census-hold",
+  "wire19_root": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19",
+  "required_reading_completed": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "oracle/0001/evidence/2026-08-25T220000Z-0020-wire19-check-rebuild-adversarial-review/{README.md,findings.json,review.json}",
+    "wire-19 README.md, root-cause.md, decision.json",
+    "forensics/census-hold/ (entire)",
+    "docs/progress/index.html gate + Historical class card"
+  ],
+  "verdict": "census_done_causal_unknown_insufficient_for_fix_proposal",
+  "verdict_text": "Hold census satisfies characterization obligations from 220000Z except falsifiable causal isolation. fix_permitted remains false. Census alone does not authorize a recipe edit or even a coordinator fix proposal.",
+  "ac6": false,
+  "ac6_claim": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "semantic_recipe_edit_authorized": false,
+  "live_recipe_fix_proposed_by_this_review": false,
+  "census_done": true,
+  "causal_isolation_status": "unknown",
+  "goal_or_adr_exception_for_unknown_cause": false,
+  "w19_adv_p0_01_corrected": true,
+  "ac6_rejections": {
+    "lc_uuid_codesig_only_sufficient": false,
+    "sandbox_nonce_optp_sufficient": false,
+    "explicitly_recorded": true
+  },
+  "prior_p1_disposition": {
+    "W19-ADV-P1-01_sample_bias_rates": "addressed_by_population_census",
+    "W19-ADV-P1-02_progress_class_conflation": "addressed_historical_class_card",
+    "W19-ADV-P1-03_macho_object_uncategorized": "addressed_by_macho_and_object_census",
+    "W19-ADV-P1-04_parent_commit_labels": "addressed_by_label_reconcile_raw_logs_preserved",
+    "W19-ADV-P1-05_package_conf_secondary": "still_hypothesis_not_blocking_this_gate"
+  },
+  "must_be_true_before_fix_proposal": [
+    {
+      "id": "hi_population_census_rates",
+      "text": "Census of .hi semantic classes with rates (flags-fp-only vs ABI/src vs other), including Paths_* and stage1 cabal-store disposition.",
+      "status": true,
+      "evidence": "forensics/census-hold/hi-census-summary.json; independent ndjson recount"
+    },
+    {
+      "id": "falsifiable_flags_fp_causal_isolation",
+      "text": "Falsifiable isolation of the build input that changes flags fingerprint between two realizations of drv 4wma2186.",
+      "status": false,
+      "evidence": "forensics/census-hold/causal-isolation.md status UNKNOWN"
+    },
+    {
+      "id": "explicit_ac6_rejections_uuid_and_nonce_optp",
+      "text": "Explicit written rejection that LC_UUID/codesig-only or sandbox-nonce OptP remediation alone would satisfy AC6 on this evidence.",
+      "status": true,
+      "evidence": "census-hold README, causal-isolation.md, conclusion.json, macho rejection, decision.json hold_census"
+    },
+    {
+      "id": "no_version_error_as_equality",
+      "text": "No reliance on cabal-store identical-show-iface claims without a matching-compiler parse (W19-ADV-P0-01).",
+      "status": true,
+      "evidence": "11367/11367 parse_ok; retry recovered 1256; root-cause.md fact 7"
+    },
+    {
+      "id": "coordinator_fix_permitted_after_above",
+      "text": "Coordinator sets fix_permitted only after the above; this review leaves fix_permitted false.",
+      "status": false,
+      "evidence": "blocked by falsifiable_flags_fp_causal_isolation=false"
+    }
+  ],
+  "independent_checks_this_review": {
+    "head_matches_claimed": true,
+    "census_sha256sums_ok": true,
+    "ndjson_recount": {
+      "n": 11367,
+      "parse_fail": 0,
+      "flags_fingerprint_class": 7790,
+      "abi_or_src_changed": 3577,
+      "interface_hash_only": 0,
+      "raw_only_layout": 0,
+      "paths_star": 23,
+      "paths_star_abi_or_src": 23,
+      "semantic_equality_claimable_on_parse_fail": 0
+    },
+    "label_ancestry_baaf0ba_and_bedccea_of_901ae02": true,
+    "progress_historical_class_card_not_wire19_root_cause": true
+  },
+  "drv": "/nix/store/4wma2186y8iigv06dwscv0a2xld4587n-ghc-jvm-native-oracle-9.14.drv",
+  "p0_count": 1,
+  "p1_count": 0,
+  "findings_path": "findings.json",
+  "constraints_honored": {
+    "recipe_semantics_read_only": true,
+    "wrote_only_this_review_dir": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "no_standing_auth_retry": true,
+    "no_live_recipe_fix_proposed": true,
+    "no_oracle_or_ac_weakening": true,
+    "no_llm_attribution": true
+  }
+}
