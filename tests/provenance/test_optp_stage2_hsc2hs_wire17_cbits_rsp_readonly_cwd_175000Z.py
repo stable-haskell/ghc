@@ -30,7 +30,7 @@ EV = ROOT / (
 )
 PKG_SOURCE = Path("/nix/store/6qyyjmklz3yi5d4yga0p4a07mp2870i1-source")
 LIVE_SHA = (
-    "84af39af0657d51e4e7986b744e811a91ccda0c1f18e8c97ba30ec276bd05b4c"
+    "8bfec1bbdfad7630e993472b25e328809180770e846c480ea179e6f7c3604ba3"
 )
 MSG = "response file shadow root not writable"
 SHADOW = ".p-det-optp-out-stable"

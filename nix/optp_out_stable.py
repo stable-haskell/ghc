@@ -179,6 +179,15 @@ import-path reset when alone or followed by a flag; attached `-iPATH`
 unchanged; separate `-i` DIR only when the next token is not dash-prefixed.
 No discover heuristic change.
 
+Revision 42 (020000Z semantic): P-DET-OPTP-OUT-INCLUDES-STABLE.
+Historical label retained: P-DET-OPTP-STAGE2-CONFIGURE (configure_optp_only
+branch unchanged; string kept for LiveRecipeWiredTests identity pin).
+Bounded rewrite of realization-$out Cabal -I and -outputdir/-odir/-hidir/-stubdir
+/-hiedir into relative SHADOW_DIRNAME paths (with autogen/global-autogen
+materialize + outdir copy-back) so fingerprintDynFlags includes are
+realization-independent. Ordinary Haskell library --make with $out -optP only;
+no_out_optp / hsc2hs Cc unchanged. No -I. / -iquote .
+
 Revision 41 (175100Z semantic): P-DET-OPTP-NO-OUT-RSP-OUTPUTDIR.
 174600Z/175000Z FACT: wire 17 cleared GHC-82272 then failed Cabal Cc of
 `cbits/utils.c` (`no_out_optp`, `@rsp`, empty `source_dirs`, read-only
@@ -682,6 +691,22 @@ class OptPOutStableError(Exception):
     """Fail closed. Messages must not include secrets or env dumps."""
 
 
+OUTDIR_FAMILY_FLAGS = frozenset(
+    {"-outputdir", "-odir", "-hidir", "-stubdir", "-hiedir"}
+)
+COPYBACK_ARTIFACT_SUFFIXES = (
+    ".hi",
+    ".o",
+    ".dyn_hi",
+    ".dyn_o",
+    ".p_hi",
+    ".p_o",
+    ".hie",
+    ".hc",
+    ".c",
+)
+
+
 class TransformResult:
     def __init__(
         self,
@@ -691,6 +716,7 @@ class TransformResult:
         cwd_lookup: bool = False,
         passthrough: bool = False,
         exec_cwd: str | None = None,
+        copyback: list[tuple[str, str]] | None = None,
     ) -> None:
         self.argv = argv
         self.created = created if created is not None else []
@@ -700,6 +726,8 @@ class TransformResult:
         # When set, GHC must run with this cwd so approved-shadow relative
         # strings (cross-store fallback) resolve. None => process cwd.
         self.exec_cwd = exec_cwd
+        # (shadow_outdir, real_outdir) pairs for post-GHC artifact delivery.
+        self.copyback = copyback if copyback is not None else []
 
 
 def posix(p: str) -> str:
@@ -2395,6 +2423,10 @@ def absolutize_non_optp_path_args(argv: list[str], cwd: str) -> list[str]:
     def abs_val(val: str) -> str:
         if val == "" or val.startswith("/") or "\x00" in val:
             return val
+        # Realization-stable relative shadow tokens must stay relative for
+        # fingerprintDynFlags (Revision 42); do not re-join against cwd/$out.
+        if val == SHADOW_DIRNAME or val.startswith(SHADOW_DIRNAME + "/"):
+            return val
         # GHC -package-env=- / separate -package-env - mean empty env, not cwd paths.
         if val in ("-", "=-"):
             return val
@@ -2869,6 +2901,234 @@ def is_pure_query_passthrough(expanded: list[str]) -> bool:
     return seen_query
 
 
+
+def _is_autogen_include_suffix(suffix: str) -> bool:
+    parts = [p for p in suffix.split("/") if p]
+    return bool(parts) and parts[-1] in ("autogen", "global-autogen")
+
+
+def materialize_include_tree(
+    abs_dir: str,
+    out: str,
+    dest_root: str,
+    roots: list[str],
+    created: list[str],
+) -> str:
+    """Copy regular non-object files from an $out include dir into SHADOW."""
+    suffix = out_relative_suffix(abs_dir, out)
+    if suffix is None:
+        raise OptPOutStableError("include path escapes $out")
+    if not is_under_any(os.path.realpath(dest_root), roots):
+        raise OptPOutStableError("include shadow dest_root not writable")
+    dest = Path(dest_root) / SHADOW_DIRNAME / Path(*suffix.split("/"))
+    dest.mkdir(parents=True, exist_ok=True)
+    created.append(str(dest))
+    src_root = Path(abs_dir)
+    if src_root.is_dir():
+        for src in sorted(src_root.iterdir()):
+            if not src.is_file() or src.is_symlink():
+                continue
+            if src.suffix in {".hi", ".o", ".dyn_hi", ".dyn_o", ".p_hi", ".p_o", ".a"}:
+                continue
+            atomic_copy(src, dest / src.name)
+            created.append(str(dest / src.name))
+    return hashed_rel(suffix)
+
+
+def overwrite_copy(src: Path, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(
+        prefix=".tmp.",
+        suffix="." + dest.name,
+        dir=str(dest.parent),
+    )
+    os.close(fd)
+    tmp_path = Path(tmp)
+    try:
+        tmp_path.write_bytes(src.read_bytes())
+        os.replace(tmp_path, dest)
+    except Exception:
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def copy_back_output_artifacts(copyback: list[tuple[str, str]]) -> None:
+    """Deliver compiler artifacts from shadow outdirs to requested real trees."""
+    for shadow, real in copyback:
+        if not shadow or not real:
+            continue
+        if os.path.realpath(shadow) == os.path.realpath(real):
+            continue
+        if not os.path.isdir(shadow):
+            continue
+        Path(real).mkdir(parents=True, exist_ok=True)
+        for dirpath, _dirnames, filenames in os.walk(shadow):
+            rel = os.path.relpath(dirpath, shadow)
+            if SHADOW_DIRNAME in Path(rel).parts:
+                continue
+            for name in filenames:
+                if not (
+                    name.endswith(COPYBACK_ARTIFACT_SUFFIXES)
+                    or name.endswith("_stub.h")
+                    or name.endswith("_stub.c")
+                ):
+                    continue
+                src = Path(dirpath) / name
+                dest = Path(real) / name if rel == "." else Path(real) / rel / name
+                overwrite_copy(src, dest)
+
+
+def stabilize_out_rooted_includes_and_outdirs(
+    argv: list[str],
+    out: str,
+    cwd: str,
+    source_dirs: list[str],
+    roots: list[str],
+    created: list[str],
+) -> tuple[list[str], list[tuple[str, str]], str | None]:
+    """Rewrite $out-rooted -I and outdir-family to relative SHADOW paths.
+
+    Returns (new_argv, copyback_pairs, exec_cwd_override). Non-$out paths
+    stay unchanged. Autogen/global-autogen include dirs are materialized;
+    build-tree -I maps onto the shadow outdir without copying store .hi/.o.
+    """
+    cwd_real = os.path.realpath(cwd)
+
+    def under_out(path: str) -> str | None:
+        if not path or not path.startswith("/"):
+            return None
+        return out_relative_suffix(path, out)
+
+    has_target = False
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in OUTDIR_FAMILY_FLAGS and i + 1 < len(argv):
+            if under_out(argv[i + 1]) is not None:
+                has_target = True
+                break
+            i += 2
+            continue
+        if a == "-I" and i + 1 < len(argv):
+            if under_out(argv[i + 1]) is not None:
+                has_target = True
+                break
+            i += 2
+            continue
+        if a.startswith("-I") and len(a) > 2 and under_out(a[2:]) is not None:
+            has_target = True
+            break
+        i += 1
+    if not has_target:
+        return list(argv), [], None
+
+    rel_base = cwd_real
+    if not (
+        os.path.isdir(cwd_real)
+        and is_under_any(cwd_real, roots)
+        and os.access(cwd_real, os.W_OK)
+    ):
+        rel_base_opt: str | None = None
+        for sd in source_dirs:
+            sd_real = os.path.realpath(sd)
+            if (
+                os.path.isdir(sd_real)
+                and is_under_any(sd_real, roots)
+                and os.access(sd_real, os.W_OK)
+            ):
+                rel_base_opt = sd_real
+                break
+        if rel_base_opt is None:
+            for root in roots:
+                if os.path.isdir(root) and os.access(root, os.W_OK):
+                    rel_base_opt = os.path.realpath(root)
+                    break
+        if rel_base_opt is None:
+            raise OptPOutStableError("no writable shadow base for out includes")
+        rel_base = rel_base_opt
+
+    path_map: dict[str, str] = {}
+    copyback: list[tuple[str, str]] = []
+    seen_copy: set[tuple[str, str]] = set()
+
+    def map_path(abs_path: str, *, role: str) -> str:
+        """role: outdir | autogen | include_dir"""
+        key = posix(os.path.normpath(abs_path))
+        if key in path_map:
+            return path_map[key]
+        suffix = under_out(abs_path)
+        if suffix is None:
+            raise OptPOutStableError("stabilize path escapes $out")
+        rel = hashed_rel(suffix)
+        shadow_abs = str(Path(rel_base) / Path(*rel.split("/")))
+        Path(shadow_abs).mkdir(parents=True, exist_ok=True)
+        created.append(shadow_abs)
+        if role == "outdir":
+            pair = (shadow_abs, abs_path)
+            if pair not in seen_copy:
+                seen_copy.add(pair)
+                copyback.append(pair)
+        elif role == "autogen":
+            materialize_include_tree(abs_path, out, rel_base, roots, created)
+        path_map[key] = rel
+        return rel
+
+    # Register outdir-family first so -I$out/.../build can alias the same shadow.
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in OUTDIR_FAMILY_FLAGS and i + 1 < len(argv):
+            v = argv[i + 1]
+            if under_out(v) is not None:
+                map_path(v, role="outdir")
+            i += 2
+            continue
+        i += 1
+
+    def rewrite_include_path(v: str) -> str:
+        suf = under_out(v)
+        if suf is None:
+            return v
+        if _is_autogen_include_suffix(suf):
+            return map_path(v, role="autogen")
+        # Build-tree / other $out include: map onto shadow (often outdir).
+        return map_path(v, role="include_dir")
+
+    new: list[str] = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in OUTDIR_FAMILY_FLAGS and i + 1 < len(argv):
+            v = argv[i + 1]
+            if under_out(v) is not None:
+                new.extend([a, map_path(v, role="outdir")])
+            else:
+                new.extend([a, v])
+            i += 2
+            continue
+        if a == "-I" and i + 1 < len(argv):
+            new.extend(["-I", rewrite_include_path(argv[i + 1])])
+            i += 2
+            continue
+        if a.startswith("-I") and len(a) > 2:
+            new.append("-I" + rewrite_include_path(a[2:]))
+            i += 1
+            continue
+        new.append(a)
+        i += 1
+
+    if any(a == "-I." or a.startswith("-iquote") for a in new if a not in argv):
+        raise OptPOutStableError("refusing to add include search path")
+
+    exec_cwd: str | None = None
+    if os.path.realpath(rel_base) != cwd_real:
+        exec_cwd = rel_base
+    return new, copyback, exec_cwd
+
+
 def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
     expanded = expand_response(argv)
     h2010_probe_trace_record_predicate(expanded, out, argv)
@@ -2938,11 +3198,19 @@ def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
         )
         if shadow_exec or branch == "cabal_make":
             rewritten = absolutize_non_optp_path_args(rewritten, cwd)
+        # After absolutize: keep includes/outdir as relative SHADOW tokens so
+        # fingerprintDynFlags never sees realization-$out absolute strings.
+        rewritten, copyback, exec_cwd2 = stabilize_out_rooted_includes_and_outdirs(
+            rewritten, out, cwd, source_dirs, roots, created
+        )
+        if exec_cwd2 is not None:
+            exec_cwd = exec_cwd2
     else:
         branch, order = "no_out_optp", 0
         h2010_probe_trace_record_branch(branch, order)
         rewritten = absolutize_non_optp_path_args(expanded, cwd)
         exec_cwd = None
+        copyback = []
     added = [a for a in rewritten if a not in expanded]
     if any(a == "-I." or a.startswith("-iquote") for a in added):
         raise OptPOutStableError("refusing to add include search path")
@@ -2953,6 +3221,7 @@ def transform(argv: list[str], out: str, cwd: str) -> TransformResult:
         cwd_lookup=cwd_lookup,
         passthrough=False,
         exec_cwd=exec_cwd,
+        copyback=copyback,
     )
 
 
@@ -3199,6 +3468,7 @@ def ghc_argv_after_transform(
     created: list[str] | None = None,
 ) -> tuple[list[str], list[str], str | None]:
     result = transform(user_argv, out, cwd)
+    ghc_argv_after_transform.last_copyback = list(result.copyback)  # type: ignore[attr-defined]
     if created is not None:
         created.extend(result.created)
     if result.passthrough:
@@ -3916,6 +4186,14 @@ def main(argv: list[str] | None = None) -> int:
         run_cwd = exec_cwd if exec_cwd is not None else cwd
         proc = subprocess.run([real_ghc, *ghc_args], cwd=run_cwd)
         rc = proc.returncode
+        try:
+            copy_back_output_artifacts(
+                getattr(ghc_argv_after_transform, "last_copyback", [])
+            )
+        except OptPOutStableError:
+            raise
+        except OSError as exc:
+            raise OptPOutStableError("output copy-back failed") from exc
         try:
             emit_hsc2hs_diag(
                 initial_cwd=cwd,

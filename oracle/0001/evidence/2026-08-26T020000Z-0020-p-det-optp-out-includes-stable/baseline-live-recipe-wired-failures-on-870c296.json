@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "parent_head": "870c296384e5853b920868c875b00b1ed149a5b7",
+  "test_module": "tests.provenance.test_optp_out_stable.LiveRecipeWiredTests",
+  "policy": "Do not edit existing test_optp_out_stable.py to clear failures without operator approval.",
+  "findings": [
+    {
+      "id": "BASELINE-LIVE-SHA-PIN",
+      "assertion": "assertEqual(_sha256(HELPER), CONFIGURE_HELPER_SHA) with INSTALL_ABI_HASH_HELPER_SHA=de900dd4…",
+      "on_870c296": "FAIL",
+      "detail": "Live helper at 870c296 was 84af39af… (Rev41); pin still de900dd4… (Rev12 install-abi proposed). Pre-existing."
+    },
+    {
+      "id": "BASELINE-STAGE2-CONFIGURE-STRING",
+      "assertion": "assertIn(\"P-DET-OPTP-STAGE2-CONFIGURE\", live)",
+      "on_870c296": "FAIL",
+      "detail": "String absent from live helper docstring at 870c296. Rev42 retains the historical label in the docstring without changing configure_optp_only semantics so this assertion can pass."
+    },
+    {
+      "id": "BASELINE-CWIRE-AUTHORIZED",
+      "assertion": "assertFalse((cwire / \"AUTHORIZED\").exists()) for 2026-08-22T380000Z-…-stage2-configure-wire",
+      "on_870c296": "FAIL",
+      "detail": "AUTHORIZED is tracked in git since 74a45b5 (aborted STAGE2-CONFIGURE preflight). Present at 870c296. Pre-existing baseline failure; evidence not deleted or altered."
+    }
+  ],
+  "rev42_response": {
+    "test_optp_out_stable_py": "reverted to 870c296 bytes; no Rev42 edits",
+    "install_abi_proposed": "restored to 870c296 de900dd4… historical proposed",
+    "new_tests": "tests/provenance/test_optp_stage2_out_includes_stable_020000Z.py only",
+    "helper_docstring": "historical P-DET-OPTP-STAGE2-CONFIGURE label retained"
+  }
+}

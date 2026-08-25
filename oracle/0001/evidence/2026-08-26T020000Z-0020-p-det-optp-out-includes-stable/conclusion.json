@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T020000Z-0020-p-det-optp-out-includes-stable",
+  "parent_review": "2026-08-26T015500Z-0020-wire19-flags-fp-014500Z-cause-identification-review",
+  "helper_revision": 42,
+  "helper_sha256": "8bfec1bbdfad7630e993472b25e328809180770e846c480ea179e6f7c3604ba3",
+  "live_recipe_edited": true,
+  "fix_implemented": true,
+  "fix_scope": "Revision 42 stabilize_out_rooted_includes_and_outdirs: rewrite $out-rooted -I and -outputdir family to relative .p-det-optp-out-stable paths with autogen materialize + outdir copy-back",
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "ac6": false,
+  "tests": "tests.provenance.test_optp_stage2_out_includes_stable_020000Z",
+  "dummy_fps_equal_across_two_realization_outs": true,
+  "hsc2hs_no_out_not_regressed": true,
+  "p1_02_hygiene_closed": true,
+  "prelude_status": "Not re-matched to historical wire-19 Prelude pair; Dummy equality is the acceptance criterion. Module-specific LBI flags may prevent direct historical Prelude FP matching without a full package rebuild."
+}
