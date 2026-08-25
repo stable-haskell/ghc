@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2746,
+  "file_count": 2751,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 38488,
-      "sha256": "bc3d0c0f8a704219c02937de08995f8507da7883f11002ea69e2678569c52625"
+      "bytes": 38957,
+      "sha256": "ace8bd551dd71ee7be7dfb8aa405939cb844507435e07f710bbca1a7556a6e8f"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12958,
-      "sha256": "62440f01f1ed8f88646cde6707d4d2aaf9f1784fa070fe6dec2b3b7a9b3c3ca6"
+      "bytes": 12858,
+      "sha256": "afbb6e79d18107e61d8955769ffd4ea666d11191532bc9e2ae585a72a658fbec"
     },
     {
       "path": "goals/INDEX.md",
@@ -12780,6 +12780,26 @@
       "sha256": "fea64891f987cb75b2cf50d670f3ac48032453b10723a06c53bac0d28216e249"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-26T012500Z-0020-wire19-flags-fp-011500Z-lbi-capture-sufficiency-review/README.md",
+      "bytes": 5766,
+      "sha256": "8ed870c30153e7ebe7a89c26134043ed066084c7d614e6f26c4c4dc26927627a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T012500Z-0020-wire19-flags-fp-011500Z-lbi-capture-sufficiency-review/SHA256SUMS",
+      "bytes": 234,
+      "sha256": "8aed950a72b51d9de06de38b7fd5a4170c00c605bd58931441234bea6bed4788"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T012500Z-0020-wire19-flags-fp-011500Z-lbi-capture-sufficiency-review/findings.json",
+      "bytes": 8137,
+      "sha256": "10a4529329cfe55933ce247d5d1cb3345cdf166295af88a015a149ba4b5a6ced"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T012500Z-0020-wire19-flags-fp-011500Z-lbi-capture-sufficiency-review/review.json",
+      "bytes": 6727,
+      "sha256": "65ccf4770207f72d23b60c46ebe7fdd6212f068a17ea576c0bab687ca96dd7c5"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -13683,6 +13703,11 @@
       "path": "tests/provenance/test_optp_stage2_wire19_flags_fp_lbi_argv_capture_011500Z.py",
       "bytes": 2038,
       "sha256": "6a3a9f5bdb4af089f61bedcb6da34e8740e341b33624c3f2c2ad768218a65c38"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_wire19_flags_fp_lbi_capture_sufficiency_012500Z.py",
+      "bytes": 1403,
+      "sha256": "e0de00e4829ef3a1bc48b2171d569554a045a60f617bb57237ebf774b25ae5c6"
     },
     {
       "path": "tests/provenance/test_optp_stage2_wire19_flags_fp_optp_include_001500Z.py",
