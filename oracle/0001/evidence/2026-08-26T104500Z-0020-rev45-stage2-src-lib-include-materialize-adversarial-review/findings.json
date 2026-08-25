@@ -1,0 +1,20 @@
+[
+  {
+    "id": "REV45-ADV-P1-01",
+    "severity": "P1",
+    "summary": "Wire-19 ABI-src residual (~31.47%) still blocks wire20/AC6",
+    "detail": "Carry-forward unchanged by Rev45 bounded stage2/src lib/include materialization."
+  },
+  {
+    "id": "REV45-ADV-P1-02",
+    "severity": "P1",
+    "summary": "Rev45 not production-validated until authorized supervised first-realization retry",
+    "detail": "Characterization and adversarial review only; no nix-build launched."
+  },
+  {
+    "id": "REV45-ADV-P1-03",
+    "severity": "P1",
+    "summary": "090000Z C Compiler -I argv not captured verbatim in production log",
+    "detail": "100000Z argv replay closes INFERENCE to FACT; production retry still required for AC6."
+  }
+]

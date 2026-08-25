@@ -1,0 +1,145 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T104500Z-0020-rev45-stage2-src-lib-include-materialize-adversarial-review",
+  "review_question": "Rev45 bounded stage2/src lib/include materialization: path containment, suffix filtering, concurrency, HsTime.h C Compiler class, Rev44 build/lib/include preservation, Dummy fingerprints, unchanged old tests, first-realization retry gate.",
+  "base_commit": "pending_integration",
+  "fix_evidence": "2026-08-26T101500Z-0020-p-det-optp-stage2-rev45-stage2-src-lib-include-materialize",
+  "characterization_evidence": "2026-08-26T100000Z-0020-rev45-stage2-src-lib-include-causal-characterization",
+  "prior_review": "2026-08-26T093500Z-0020-rev44-first-realization-failure-adversarial-review",
+  "helper_path": "nix/optp_out_stable.py",
+  "helper_revision": 45,
+  "helper_sha256": "74777d73626516bf86945754e534a147c57b997cca29b25baf20a772a6c25d6d",
+  "prior_helper_sha256": "a962967f282eb5de1b08289e44c5368fc3818c8d66d310171de02ceba1c7e5e9",
+  "predicate_correction": {
+    "reason": "Initial integration used len(parts) >= 5, which accepted stage2/src/a/b/lib/include; corrected to len(parts) == 5 before any build.",
+    "superseded_helper_sha256": "a11acc25cfd469d5d52909305a0d806204e54cd9ae36d1931c011ce6be6fbaaa",
+    "negative_test": "test_stage2_src_nested_package_path_not_materialized"
+  },
+  "independent_checks_this_review": {
+    "helper_sha256": "74777d73626516bf86945754e534a147c57b997cca29b25baf20a772a6c25d6d",
+    "suffix_stage2_src_lib_include_exact_five_parts": true,
+    "suffix_build_include_preserved": true,
+    "suffix_build_lib_include_preserved": true,
+    "foo_lib_include_not_materialized": true,
+    "stage2_build_lib_include_not_materialized": true,
+    "stage2_src_nested_package_path_not_materialized": true,
+    "rev44_replay_stage2_src_lib_include_empty": true,
+    "rev45_materializes_hstime_byte_exact": true,
+    "bounded_c_compile_succeeds": true,
+    "build_lib_include_hstimeconfig_still_materializes": true,
+    "build_include_hsbase_still_materializes": true,
+    "dummy_two_output_fp_equal": true,
+    "hsc2hs_no_out_optp_unchanged": true,
+    "nested_headers_not_copied": true,
+    "hi_o_not_copied": true,
+    "stale_idempotent_and_conflict_raises": true,
+    "readonly_cwd_shadow_base": true,
+    "rsp_preserves_materialization": true,
+    "concurrent_no_collision": true,
+    "copyback_preserved": true,
+    "100000Z_causal_label_fact": true,
+    "test_optp_out_stable_unmodified": true,
+    "production_build_launched": false,
+    "wire20_started": false
+  },
+  "adversarial_answers": [
+    {
+      "q": 1,
+      "question": "Is Rev45 bounded to exact stage2/src/<package>/lib/include only?",
+      "label": "FACT",
+      "answer": "Yes after predicate correction. _is_stage2_src_lib_include_suffix requires exactly five suffix parts: stage2/src/<package>/lib/include (len(parts)==5). Tests falsify stage2/src/a/b/lib/include, foo/lib/include, and stage2/build/host/.../lib/include."
+    },
+    {
+      "q": 2,
+      "question": "Does Rev45 fix the 090000Z CTimespec C Compiler HsTime.h class without regressing Rev44 build/lib/include?",
+      "label": "FACT",
+      "answer": "Yes. Rev44 replay leaves stage2/src lib/include shadow empty; Rev45 materializes HsTime.h byte-exact from forensics (sha256 0d81dce4…). build/lib/include HsTimeConfig and build/include HsBaseConfig materialization preserved. Bounded clang -E with dual -I shadows succeeds."
+    },
+    {
+      "q": 3,
+      "question": "Are path containment, concurrency, stale refresh, rsp, copy-back, autogen, hsc2hs/no_out safe?",
+      "label": "FACT",
+      "answer": "Yes. 100800Z materialize suite covers nested package-path rejection, nested header rejection, .hi/.o filter, stale idempotent/conflict, RO cwd, rsp, concurrent workers, copyback, and no_out_optp non-stabilization. No broad $out copy introduced."
+    },
+    {
+      "q": 4,
+      "question": "Does Dummy two-output flags fingerprint remain stable?",
+      "label": "FACT",
+      "answer": "Yes. test_dummy_two_output_flags_fingerprint_remains_equal passes on Rev45 helper; wire-19 check FP not reproduced."
+    },
+    {
+      "q": 5,
+      "question": "May fix_accepted / first_realization_permitted become true?",
+      "label": "DECISION",
+      "answer": "fix_accepted=true for bounded Rev45 with corrected len(parts)==5 predicate. first_realization_permitted=false from this review alone — operator must authorize exactly one supervised Rev45 first-realization attempt after integration (standing-auth discipline). retry_permitted=false; check_rebuild_permitted=false until valid out; wire20_permitted=false."
+    },
+    {
+      "q": 6,
+      "question": "P0/P1 findings?",
+      "label": "FACT",
+      "answer": "0 P0. 3 P1 (ABI-src residual; production not yet re-validated; argv not captured verbatim in 090000Z log). Initial len>=5 predicate gap caught and corrected pre-build. REV44-FAIL-ADV-P1-01 addressed by Rev45 design+tests. See findings.json."
+    }
+  ],
+  "verdict": {
+    "fix_accepted": true,
+    "retry_permitted": false,
+    "first_realization_permitted": false,
+    "check_rebuild_permitted": false,
+    "wire20_permitted": false,
+    "production_build_permitted": false,
+    "operator_may_authorize_one_rev45_first_realization": true,
+    "ac6": false,
+    "goal_complete": false,
+    "text": "Rev45 bounded stage2/src/<package>/lib/include materialization accepted with len(parts)==5 predicate. 100000Z causal characterization FACT-closed. Path containment and Dummy FP preserved. fix_accepted=true. first_realization_permitted=false until operator authorizes one supervised Rev45 attempt. retry/check-rebuild/wire20 false. AC6 false. No production build from this review. No push."
+  },
+  "fix_accepted": true,
+  "retry_permitted": false,
+  "first_realization_permitted": false,
+  "check_rebuild_permitted": false,
+  "wire20_permitted": false,
+  "production_build_permitted": false,
+  "ac6": false,
+  "goal_complete": false,
+  "p0_count": 0,
+  "p1_count": 3,
+  "findings": [
+    {
+      "id": "REV45-ADV-P1-01",
+      "severity": "P1",
+      "summary": "Wire-19 ABI-src residual still blocks wire20/AC6"
+    },
+    {
+      "id": "REV45-ADV-P1-02",
+      "severity": "P1",
+      "summary": "Rev45 not production-validated until authorized supervised first-realization retry"
+    },
+    {
+      "id": "REV45-ADV-P1-03",
+      "severity": "P1",
+      "summary": "090000Z C Compiler -I argv not captured verbatim in production log"
+    }
+  ],
+  "closures": [
+    {
+      "id": "REV44-FAIL-ADV-P1-01",
+      "status": "design_addressed",
+      "method": "Rev45 stage2/src lib/include materialization + 100800Z C compile characterization"
+    },
+    {
+      "id": "REV44-FAIL-ADV-P1-02",
+      "status": "closed",
+      "method": "100000Z/100800Z characterization covers FFI C Compiler source lib/include class"
+    }
+  ],
+  "constraints_honored": {
+    "no_production_build": true,
+    "no_check_rebuild": true,
+    "no_wire_20": true,
+    "no_push": true,
+    "forensics_all_three_trees_preserved": true,
+    "test_optp_out_stable_untouched": true
+  }
+}
