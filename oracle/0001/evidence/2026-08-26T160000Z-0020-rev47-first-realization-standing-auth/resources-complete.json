@@ -1,0 +1,13 @@
+{
+  "recorded_at_utc": "2026-08-25T231800Z",
+  "supervisor_pid": 92901,
+  "supervisor_alive_at_complete": false,
+  "log_bytes": 205215,
+  "stderr_bytes": 205144,
+  "wrapper_bytes": 4733,
+  "physical_memory_bytes": 34359738368,
+  "filesystem_free_kb": 1494081152,
+  "processes": [],
+  "out_valid": true,
+  "out_link_resolves": true
+}

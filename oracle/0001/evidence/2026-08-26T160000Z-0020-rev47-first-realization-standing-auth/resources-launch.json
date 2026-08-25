@@ -1,0 +1,14 @@
+{
+  "recorded_at_utc": "2026-08-25T22:31:09Z",
+  "supervisor_pid": 92901,
+  "log_bytes": 0,
+  "stderr_bytes": 29569,
+  "wrapper_bytes": 732,
+  "physical_memory_bytes": 34359738368,
+  "filesystem_free_kb": 1494081152,
+  "processes": [
+    "92883 /bin/zsh -c snap=$(command cat <&3); builtin unsetopt aliases 2>/dev/null; builtin unalias -m '*' 2>/dev/null || true; builtin eval \"$snap\" && { builtin unsetopt nounset 2>/dev/null || true; builtin eval \"${__CURSOR_SANDBOX_ENV_RESTORE:-}\" 2>/dev/null; builtin export PWD=\"$(builtin pwd)\"; builtin setopt aliases 2>/dev/null; alias sudo='sudo -A'; builtin eval \"$1\" < /dev/null; }; COMMAND_EXIT_CODE=$?; dump_zsh_state >&4; builtin exit $COMMAND_EXIT_CODE -- cd /Users/angerman/Projects/zw3rk/jvm-ghc && python3 oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/supervise_nix_build.py",
+    "92901 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/supervise_nix_build.py",
+    "92903 nix-build /nix/store/4q5aj1ps08fs65r8pgq6d52lf8jsgjzc-ghc-jvm-native-oracle-9.14.drv --max-jobs 1 --cores 4 --option substitute false -o /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev47-first"
+  ]
+}

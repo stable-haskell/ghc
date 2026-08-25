@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-rev47-first-realization-standing-auth",
+  "goal_id": "0020",
+  "revision": 47,
+  "helper_sha256_prefix": "799e680d",
+  "helper_sha256": "799e680d719969ffcfbc979e075cfb0ffe11d5a5e554bc4e8237b2cf209d97d6",
+  "parent_commit": "b144bc4",
+  "prior_evidence": "2026-08-26T154500Z-0020-rev47-package-dist-build-hs-incl-adversarial-review",
+  "rebuild": false,
+  "status": "completed_success",
+  "classification": "one_successful_realization",
+  "goal_0020_complete": false,
+  "reproducibility_proof": false,
+  "ac6": false,
+  "artifacts_native_ghc_manifest_rebound": false,
+  "result": {
+    "exit": 0,
+    "wall_s": 2241.7,
+    "stop_reason": null,
+    "out": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14",
+    "out_basename": "rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14",
+    "drv": "/nix/store/4q5aj1ps08fs65r8pgq6d52lf8jsgjzc-ghc-jvm-native-oracle-9.14.drv",
+    "drv_basename": "4q5aj1ps08fs65r8pgq6d52lf8jsgjzc-ghc-jvm-native-oracle-9.14.drv",
+    "nix_output_hash": "sha256:172nmfw9l2s3sz7yl1ana46s8zvb4slrj3s2hc2pl9qj9dqjrpxw",
+    "binary_sha256_ghc": "87f81d5627f8af89a2e0fb6a9a35b8302440b73095496ec3558d6d20edafa10c",
+    "primop_hs_incl_falsifier": "met",
+    "compile_smoke_ok": true
+  },
+  "supervision": {
+    "launch_verification_ok": true,
+    "done_exit_0": true,
+    "post_completion_ok_false_reason": "supervisor_not_alive",
+    "post_completion_invalidates_launch": false
+  },
+  "next_reproducibility_criterion": "Exactly one supervised offline same-drv nix-build --check after 163500Z success review authorizes it; must match nix_output_hash and/or binary_sha256; full artifact/.hi compare protocol on mismatch. Not wire 20. Not AC6 until reproducibility proven.",
+  "documents": [
+    "README.md",
+    "ARTIFACT-CHECKS.md",
+    "measurements.json",
+    "conclusion.json",
+    "launch-verification.json",
+    "launch-verification-complete.json"
+  ]
+}
