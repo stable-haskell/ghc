@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "review_id": "2026-08-26T163500Z-0020-rev47-first-realization-success-adversarial-review",
+  "p0_count": 0,
+  "p1_count": 3,
+  "findings": [
+    {
+      "id": "REV47-SUCCESS-ADV-P1-01",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "Compile smoke requires explicit stage2 host package.conf.d",
+      "detail": "Bare $out/bin/ghc cannot resolve Prelude; smoke passes only with -package-db cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d. Documented in measurements.json; does not invalidate build success.",
+      "blocks_success_acceptance": false,
+      "blocks_check_rebuild": false,
+      "blocks_wire20": false
+    },
+    {
+      "id": "REV47-SUCCESS-ADV-P1-02",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "100 stderr warning lines preserved",
+      "detail": "configure.ac AC_TRY_RUN obsolete; cabal index-state warnings; libffi CFLAGS; package description warnings. No fatal errors; not hidden.",
+      "blocks_success_acceptance": false,
+      "blocks_check_rebuild": false,
+      "blocks_wire20": false
+    },
+    {
+      "id": "REV47-SUCCESS-ADV-P1-03",
+      "severity": "P1",
+      "label": "FACT+INFERENCE",
+      "title": "make oracle-smoke fails fail-closed until manifest bind",
+      "detail": "artifacts/native-ghc/manifest.json not rebound to rrrvffhf…; oracle-smoke compile_exit 1 on bound manifest path. Intentional until reproducibility proof and deliberate bind.",
+      "blocks_success_acceptance": false,
+      "blocks_check_rebuild": false,
+      "blocks_wire20": true
+    }
+  ],
+  "confirmations": [
+    {
+      "id": "C-success-supervision",
+      "label": "FACT",
+      "title": "Valid supervised first realization",
+      "detail": "launch-verification ok=true; done exit=0 wall=2241.7s; no checking-outputs token; post-complete supervisor_not_alive expected."
+    },
+    {
+      "id": "C-store-identity",
+      "label": "FACT",
+      "title": "Out valid; drv binding exact; link resolves",
+      "detail": "nix-store --check-validity pass; deriver 4q5aj1ps…; out-link .cache/native-ghc-standing-auth-rev47-first → rrrvffhf…; 44 refs / 1 referrer."
+    },
+    {
+      "id": "C-production-clearance",
+      "label": "FACT",
+      "title": "Primop .hs-incl and prior classes cleared in production log",
+      "detail": "Completed ghc-9.14, ghc-bin, haddock; 20 *.hs-incl on disk; zero primop-missing/OptPOutStableError/builder-failed tokens."
+    },
+    {
+      "id": "C-check-rebuild-not-wire20",
+      "label": "INFERENCE",
+      "title": "Check-rebuild is wire-19-shaped reproducibility probe, distinct from wire 20",
+      "detail": "Wire 19 on Rev41 drv proved nondeterminism with full compare protocol. Rev47 check-rebuild uses same shape but is NOT wire 20; wire20_permitted remains false until check-rebuild triage."
+    }
+  ],
+  "verdict_summary": "success_accepted=true; first_realization_succeeded=true; check_rebuild_permitted=true (exactly one same-drv --check); check_rebuild_is_wire20=false; wire20_permitted=false; retry_permitted=false; ac6=false; goal_complete=false; 0 P0 / 3 P1."
+}

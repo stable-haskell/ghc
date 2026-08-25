@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T163500Z-0020-rev47-first-realization-success-adversarial-review",
+  "success_accepted": true,
+  "first_realization_succeeded": true,
+  "check_rebuild_permitted": true,
+  "check_rebuild_is_wire20": false,
+  "wire20_permitted": false,
+  "retry_permitted": false,
+  "ac6": false,
+  "goal_complete": false,
+  "next_permitted_action": "operator_authorized_supervised_rev47_same_drv_check_rebuild_only",
+  "helper_sha256": "799e680d719969ffcfbc979e075cfb0ffe11d5a5e554bc4e8237b2cf209d97d6",
+  "baseline_out": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14",
+  "baseline_drv": "/nix/store/4q5aj1ps08fs65r8pgq6d52lf8jsgjzc-ghc-jvm-native-oracle-9.14.drv",
+  "recorded_at_utc": "2026-08-25T232000Z"
+}
