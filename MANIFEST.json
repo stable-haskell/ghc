@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2673,
+  "file_count": 2704,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 37074,
-      "sha256": "dd8c5af5b8a3a0cf17f0443672cd9b0c817383053d3881f860d441dc1d79874b"
+      "bytes": 37670,
+      "sha256": "e52d851426d5fbfa79d9ded97cbe46f5f9d11b7dec22351dd2f5d3b689748121"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 13179,
-      "sha256": "01b7f19871c48d21488c270c4e54d028a998a84875c5007733791dc7d48d8e9b"
+      "bytes": 13369,
+      "sha256": "27c0c46e1e36bceddf01b273c0d9181108914238a27f5dc4b53af427df1d2839"
     },
     {
       "path": "goals/INDEX.md",
@@ -12430,6 +12430,156 @@
       "sha256": "5c10123a208d7bdfd3733847d95e36b93424b5e2c6bb8153939d0e731d394ad4"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/README.md",
+      "bytes": 3218,
+      "sha256": "d04f39b79af5fd19832ed501d30928344a601191047fb7f9027fb77e4ea5ff3f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/SHA256SUMS",
+      "bytes": 3107,
+      "sha256": "f79e9101a6ed76a321c2fc26009a55925c7927b4a5c4584ca0ecef530065bafe"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/causal-isolation.md",
+      "bytes": 1153,
+      "sha256": "0f44f55116ed178e8dbb778f4869777f367d1f28553f02a25d42e6725717404a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/conclusion.json",
+      "bytes": 2045,
+      "sha256": "2255e0ab7021f62b799e83018eeb9bae48ec4e2e67e9c9162615c1675d054933"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/forensics/candidate-argv.json",
+      "bytes": 1949,
+      "sha256": "c7e1988dec5ce72a606825c9bdf3f40bfbcc321de98c3afbc88da1365926922d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/forensics/tree-inventory.json",
+      "bytes": 3683,
+      "sha256": "fdc49f6eb743d0dc460ffbaf1f8ba506d0bf76fcfd0a4f32985e481cc2f5e21e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_optP_only_out_base.iface.txt",
+      "bytes": 3193,
+      "sha256": "6bb9bfa073600d111bae90141244f599d7ec96748a13ef9a7f39e824ff9d318d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_optP_only_out_check.iface.txt",
+      "bytes": 3193,
+      "sha256": "266a99a716d1967236d256eea7cb07dd53a2c85c65d636464b2449f3f386782d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_optP_only_sandbox_base.iface.txt",
+      "bytes": 3193,
+      "sha256": "5d57176e96dcaafe03112e1af34b24d2150e0f72264ba75fb8a68f882c90c92e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_optP_only_sandbox_check.iface.txt",
+      "bytes": 3193,
+      "sha256": "feef2ec07e7218eef5f1451a570ecfde235a411a7d70d9949e17597527a04101"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_out_base_stage2_optP_macros_and_I_build.iface.txt",
+      "bytes": 3613,
+      "sha256": "0bf3f4b6672be798c265262dd04d634f4ffbc4d6793adca377f707430e74a479"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_out_check_stage2_optP_macros_and_I_build.iface.txt",
+      "bytes": 3616,
+      "sha256": "96f28af5d3235442af6f01e0cfd1e38d1fe2d2e2b12aaa8fb132ae1525f85bf7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_outputdir_embed_nonce_base.iface.txt",
+      "bytes": 3481,
+      "sha256": "9d01c1a433cf7bb03d03871c0e3fe5da8cbeec6676fda4d7388ea4e2531e1f34"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_outputdir_embed_nonce_check.iface.txt",
+      "bytes": 3481,
+      "sha256": "ec18db2e7ee4addc453be5416ccfaf0ca368098583ad2426569e975df5f80ab2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_preserved_macros_base.iface.txt",
+      "bytes": 3193,
+      "sha256": "6bb9bfa073600d111bae90141244f599d7ec96748a13ef9a7f39e824ff9d318d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_preserved_macros_check.iface.txt",
+      "bytes": 3193,
+      "sha256": "7c81472c7875a94d5aa08084d0149aa47a2b283fc4113c6ef685f0e940b95fd0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_sandbox_base_optP_macros_and_I_build.iface.txt",
+      "bytes": 3553,
+      "sha256": "c25d78b387442715af6a7164128ff50c13a65e1ba2435c29d489343a1459da21"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_sandbox_check_optP_macros_and_I_build.iface.txt",
+      "bytes": 3556,
+      "sha256": "b60d3d5c255eb7023730f658232db906c286447220493562f3c53b9329ae76e6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/P1a_cabal_optP_include_pathA_same_content.iface.txt",
+      "bytes": 3193,
+      "sha256": "2479680a4bb80386baeaedd2e97fb5bfdc64dcf4951826eabb7c52b3c7a8cb1d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/P1b_cabal_optP_include_pathB_same_content.iface.txt",
+      "bytes": 3193,
+      "sha256": "e61193f85b847c69a06bf565fb9eea9dad1263dc1dec62e61eb5482154f9ab51"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/P1c_cabal_optP_include_pathA_diff_content.iface.txt",
+      "bytes": 3193,
+      "sha256": "08b14eeaea9c8aae13f92f8680868826b1dc0f49289de6bb71736832db7c3fb9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/P1ctrl_no_optP_include.iface.txt",
+      "bytes": 3193,
+      "sha256": "469a4e61684cee33173b11ff26e728ef5affb248b2b9f3fcb1d70dd9c35d5eef"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/P1d_broken_optP_include_bare_pathA.iface.txt",
+      "bytes": 3193,
+      "sha256": "40ee65923c38db371eb0b2f2db1fbc0389b0e9b833ab8c858eb75223411b4bdd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/P1e_broken_optP_include_bare_pathB.iface.txt",
+      "bytes": 3193,
+      "sha256": "40ee65923c38db371eb0b2f2db1fbc0389b0e9b833ab8c858eb75223411b4bdd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/results.json",
+      "bytes": 19962,
+      "sha256": "ac6090d8da224b00ef3ccb0a934047638cbfeaa56afdf9565d54fce32a46797c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/run_isolation.py",
+      "bytes": 23886,
+      "sha256": "9ae1779a34ac8715043700f439fd3769e73f38a41eb6d10db6804a327d362112"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/sources/Cabal.Program.GHC.optP-include.hs",
+      "bytes": 596,
+      "sha256": "edb5e1b6bebf53a048f89ec40e94daa9af24f9cca14edc9a0d961e440a90877f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/sources/GHC.Driver.Session.addOptP.hs",
+      "bytes": 1217,
+      "sha256": "7a1d4670178c6c9e8b1fa1e55ff999748b82bd5186932eca841ca8d250016c75"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/sources/GHC.Driver.Session.opt_P_signature.hs",
+      "bytes": 1567,
+      "sha256": "53dc7337d96e046f2a6ccb1e4946e6abc473f5715656ddd097b167977adc5739"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/sources/GHC.Utils.Fingerprint.fingerprintStrings.hs",
+      "bytes": 367,
+      "sha256": "b221021cc0ead89a0c3e20ec6fc3fe5553edeb79930b9734df8334529d8cf9c1"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -13323,6 +13473,11 @@
       "path": "tests/provenance/test_optp_stage2_wire19_flags_fp_isolation_sufficiency_235500Z.py",
       "bytes": 1820,
       "sha256": "e89bfd750ad14731afd7336ddc0924e42f7114059a88837360abd1527ddc9014"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_wire19_flags_fp_optp_include_001500Z.py",
+      "bytes": 2302,
+      "sha256": "93d4340019fc1d5ce6ff2f2a9c00b5b64768241d02ea745a06093595ff137991"
     },
     {
       "path": "tests/provenance/test_optp_stage2_wire19_hold_census_230000Z.py",
