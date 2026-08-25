@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 49219,
-      "sha256": "029e4ecd6ce401d55662c59eb25b8ddd7e4d9eb65e92f78180e0546c6716f933"
+      "bytes": 49825,
+      "sha256": "e03adbec7859e956116f4833c81435fe319c75241ed88fd9e8b40a3a138b4af2"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 19783,
-      "sha256": "3de8ca7d01573e0c40b2de030088f2ffe0789bdda140f16403790a5495c93b94"
+      "bytes": 20428,
+      "sha256": "4c4a429209dc6d0a59064ffde604446722dbe78c568e977c5ef4d06a88050d11"
     },
     {
       "path": "goals/INDEX.md",
@@ -496,8 +496,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 149021,
-      "sha256": "74777d73626516bf86945754e534a147c57b997cca29b25baf20a772a6c25d6d"
+      "bytes": 151656,
+      "sha256": "645e0eefe03a22df75d8ef6583b1a8ef55dd98fefcae49edb7ff1daff15d2da1"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -14601,8 +14601,8 @@
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev46_build_root_configure_header_characterization_120000Z.py",
-      "bytes": 5877,
-      "sha256": "c49833c8e517911c2afd37909b0ff3015d1375dc332239bc0d285e37fe539627"
+      "bytes": 6347,
+      "sha256": "d3e15a14c86e5a8dc22f1059184c7855e4ee4a8def98d640d85d8d280d962e94"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rts_unique_rsp_shadow_mkdir_race_070800Z.py",
