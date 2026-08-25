@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "wire": 19,
+  "evidence_id": "2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv",
+  "parent_isolation": "2026-08-25T234500Z-0020-wire19-flags-fp-causal-isolation",
+  "parent_review": "2026-08-25T235500Z-0020-wire19-flags-fp-causal-isolation-sufficiency-review",
+  "start_head": "cefbbe76ff631d9411b0b2038b1f9e00b463fe82",
+  "ac6": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "live_recipe_edited": false,
+  "causal_isolation_status": "unknown",
+  "cause_claimed": false,
+  "p1_closed": true,
+  "p1_finding_id": "W19-ISO-ADV-P1-01",
+  "p1_result": "cabal_optP_include_path_string_hashed_path_only_changes_fp",
+  "exact_argv_recovered": false,
+  "wire19_fps_reproduced": false,
+  "micro": "micro/results.json",
+  "inventory": "forensics/tree-inventory.json",
+  "candidate_argv": "forensics/candidate-argv.json",
+  "falsified": [
+    "claim that -optP-include path sensitivity is absent (234500Z F1==F2 was bare-path argv artifact)"
+  ],
+  "proven": [
+    "Cabal [-optP-include,-optP<path>] path-only identical-content changes flags FP",
+    "bare -optP-include path does not put path into opt_P (explains 234500Z F1==F2)",
+    "reconstructed sandbox/out macros path strings change FP",
+    "nonce-embedded absolute -outputdir changes FP"
+  ],
+  "not_reproduced": [
+    "wire-19 Dummy baseline/check fingerprints",
+    "wire-19 Prelude baseline/check fingerprints"
+  ],
+  "missing_for_exact_isolation": [
+    "preserved ghc response-file / full argv for Dummy and Prelude",
+    "-fwrite-if-self-recomp-flags detail on wire-19 .hi",
+    "live sandbox trees at compile time",
+    "complete DynFlags (lang/exts/codegen) matching production Dummy/Prelude"
+  ],
+  "hypothesis_unproven": "Compile-time absolute Cabal -optP cabal_macros path and/or stub/-outputdir include differed by sandbox root between the two realizations.",
+  "next": "fresh_cleared_context_review_of_whether_cause_is_identified"
+}

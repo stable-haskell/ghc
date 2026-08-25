@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "kind": "reconstruction",
+  "label": "FACT_and_INFERENCE",
+  "cabal_optP_include_form": [
+    "-optP-include",
+    "-optP<absolute-or-unix-path>"
+  ],
+  "cabal_source": "sources/Cabal.Program.GHC.optP-include.hs",
+  "opt_P_signature_hashes": "fingerprintStrings of toolSettings_opt_P list (path strings, not file contents)",
+  "sandbox_roots": {
+    "baseline_wire18": "/nix/var/nix/builds/nix-16175-779025566",
+    "check_wire19": "/nix/var/nix/builds/nix-42115-324110903",
+    "evidence": [
+      "setup-config only-string diffs",
+      "wire-18/19 nix-build.stderr.log cabal --builddir lines"
+    ]
+  },
+  "reconstructed_macros_path_template": "{sandbox}/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+  "reconstructed_build_outdir_template": "{sandbox}/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build",
+  "preserved_macros_paths": {
+    "baseline": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+    "check": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/wire-19/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+    "content_identical": true
+  },
+  "exact_full_argv_recoverable": false,
+  "reason_exact_argv_missing": [
+    "no preserved ghc response-file argv for Dummy/Prelude",
+    "no -fwrite-if-self-recomp-flags detail on wire-19 .hi",
+    "sandbox trees gone; only nonce strings survive in setup-config/logs",
+    "exact -I / -optP / -outputdir list for Dummy/Prelude not in setup-config strings",
+    "working directory of the ghc process not recorded"
+  ],
+  "micro_matched_wire19": {
+    "dummy_base": [],
+    "dummy_check": [],
+    "prelude_base": [],
+    "prelude_check": []
+  },
+  "cause_claimed": false
+}

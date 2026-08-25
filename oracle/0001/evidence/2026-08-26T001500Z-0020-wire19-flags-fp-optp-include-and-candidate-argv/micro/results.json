@@ -1,0 +1,352 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "wire": 19,
+  "evidence_id": "2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv",
+  "parent_isolation": "2026-08-25T234500Z-0020-wire19-flags-fp-causal-isolation",
+  "parent_review": "2026-08-25T235500Z-0020-wire19-flags-fp-causal-isolation-sufficiency-review",
+  "compiler_9_14": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "timeout_s": 60,
+  "network": "disabled",
+  "live_recipe_edited": false,
+  "wire19_targets": {
+    "dummy_base": "d5aff65cbc0bec99e0c427408e493e15",
+    "dummy_check": "ad5e2fcd4a885e8dd6d8f3d6b5661d54",
+    "prelude_base": "11e6bb7c86da9fed04626ab302a0245e",
+    "prelude_check": "91ff9e96205421c0e1ca88b0584a1f6e"
+  },
+  "cases": [
+    {
+      "label": "P1a_cabal_optP_include_pathA_same_content",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.744,
+      "compile_stderr_tail": "",
+      "hi_exists": true,
+      "flags_fingerprint": "62f46840f41bb1affe32c9c24929c24b",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "966b27c8429570b816e2acf77ea5533c",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+      ],
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/P1a_cabal_optP_include_pathA_same_content.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+    },
+    {
+      "label": "P1b_cabal_optP_include_pathB_same_content",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.212,
+      "compile_stderr_tail": "",
+      "hi_exists": true,
+      "flags_fingerprint": "dd265a285e98adc72d0265d168e27fa9",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "2e16eda5349ef5e071bb40fd3ad86665",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+      ],
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/P1b_cabal_optP_include_pathB_same_content.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+    },
+    {
+      "label": "P1c_cabal_optP_include_pathA_diff_content",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.17,
+      "compile_stderr_tail": "",
+      "hi_exists": true,
+      "flags_fingerprint": "690176defc18fc1b1adb91be03bb3c1b",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "58f172eda809868f24c6bf14414f1d20",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+      ],
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/P1c_cabal_optP_include_pathA_diff_content.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+    },
+    {
+      "label": "P1d_broken_optP_include_bare_pathA",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.17,
+      "compile_stderr_tail": "Warning: the following files would be used as linker inputs, but linking is not being done: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/macrosA/cabal_macros.h\n",
+      "hi_exists": true,
+      "flags_fingerprint": "dfbd309fcc8b2d4a2643213d9a0f29be",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "8108c1f68a9d1d9546f9035563f4a901",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+      ],
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/P1d_broken_optP_include_bare_pathA.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+    },
+    {
+      "label": "P1e_broken_optP_include_bare_pathB",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.155,
+      "compile_stderr_tail": "Warning: the following files would be used as linker inputs, but linking is not being done: /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/macrosB/cabal_macros.h\n",
+      "hi_exists": true,
+      "flags_fingerprint": "dfbd309fcc8b2d4a2643213d9a0f29be",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "8108c1f68a9d1d9546f9035563f4a901",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+      ],
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/P1e_broken_optP_include_bare_pathB.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+    },
+    {
+      "label": "P1ctrl_no_optP_include",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.175,
+      "compile_stderr_tail": "",
+      "hi_exists": true,
+      "flags_fingerprint": "b9bdbd16c131c3dec41961b1a3c06249",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "00000000000000000000000000000000",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+      ],
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/P1ctrl_no_optP_include.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+    },
+    {
+      "label": "C_sandbox_base_optP_macros_and_I_build",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.151,
+      "compile_stderr_tail": "",
+      "hi_exists": true,
+      "flags_fingerprint": "60bb3cd02470608442dc32896bf4dfaf",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "4892340803e6c022f85416831d494de8",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-sandbox_base/nix/var/nix/builds/nix-16175-779025566/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build"
+      ],
+      "intended_macros_path": "/nix/var/nix/builds/nix-16175-779025566/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+      "intended_build_prefix": "/nix/var/nix/builds/nix-16175-779025566/source/_build/stage2",
+      "note": "opt_P path strings use reconstructed absolute paths; -outputdir is a local real directory (sandbox paths not creatable). Stub include therefore reflects real_out, not the sandbox builddir.",
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_sandbox_base_optP_macros_and_I_build.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-sandbox_base"
+    },
+    {
+      "label": "C_sandbox_check_optP_macros_and_I_build",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.151,
+      "compile_stderr_tail": "",
+      "hi_exists": true,
+      "flags_fingerprint": "f3308fb12e425235ac97be1f01cbf414",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "5fcf6b748d288f3bc3219f87b2a53610",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-sandbox_check/nix/var/nix/builds/nix-42115-324110903/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build"
+      ],
+      "intended_macros_path": "/nix/var/nix/builds/nix-42115-324110903/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+      "intended_build_prefix": "/nix/var/nix/builds/nix-42115-324110903/source/_build/stage2",
+      "note": "opt_P path strings use reconstructed absolute paths; -outputdir is a local real directory (sandbox paths not creatable). Stub include therefore reflects real_out, not the sandbox builddir.",
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_sandbox_check_optP_macros_and_I_build.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-sandbox_check"
+    },
+    {
+      "label": "C_out_base_stage2_optP_macros_and_I_build",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.185,
+      "compile_stderr_tail": "",
+      "hi_exists": true,
+      "flags_fingerprint": "32a0246367761831f6f6c42012e9990d",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "5122c11e6ce84aa04472bb316a0dce0a",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-out_base_stage2/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build"
+      ],
+      "intended_macros_path": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+      "intended_build_prefix": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2",
+      "note": "opt_P path strings use reconstructed absolute paths; -outputdir is a local real directory (sandbox paths not creatable). Stub include therefore reflects real_out, not the sandbox builddir.",
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_out_base_stage2_optP_macros_and_I_build.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-out_base_stage2"
+    },
+    {
+      "label": "C_out_check_stage2_optP_macros_and_I_build",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.164,
+      "compile_stderr_tail": "",
+      "hi_exists": true,
+      "flags_fingerprint": "d8bcb7ef9229a18f10ff036f8e13dfd3",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "4751784ac5c5219aa63b37200426746c",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-out_check_stage2/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build"
+      ],
+      "intended_macros_path": "/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+      "intended_build_prefix": "/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2",
+      "note": "opt_P path strings use reconstructed absolute paths; -outputdir is a local real directory (sandbox paths not creatable). Stub include therefore reflects real_out, not the sandbox builddir.",
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_out_check_stage2_optP_macros_and_I_build.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-out_check_stage2"
+    },
+    {
+      "label": "C_optP_only_sandbox_base",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.154,
+      "compile_stderr_tail": "",
+      "hi_exists": true,
+      "flags_fingerprint": "343abadbb74185200a6d94126348bfc4",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "4892340803e6c022f85416831d494de8",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+      ],
+      "intended_macros_path": "/nix/var/nix/builds/nix-16175-779025566/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_optP_only_sandbox_base.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+    },
+    {
+      "label": "C_optP_only_sandbox_check",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.155,
+      "compile_stderr_tail": "",
+      "hi_exists": true,
+      "flags_fingerprint": "bdb697e85fe1405f8d3285033f085018",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "5fcf6b748d288f3bc3219f87b2a53610",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+      ],
+      "intended_macros_path": "/nix/var/nix/builds/nix-42115-324110903/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_optP_only_sandbox_check.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+    },
+    {
+      "label": "C_optP_only_out_base",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.171,
+      "compile_stderr_tail": "",
+      "hi_exists": true,
+      "flags_fingerprint": "f606d63a83909a2a7cc7d63913121cdd",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "5122c11e6ce84aa04472bb316a0dce0a",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+      ],
+      "intended_macros_path": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_optP_only_out_base.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+    },
+    {
+      "label": "C_optP_only_out_check",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.171,
+      "compile_stderr_tail": "",
+      "hi_exists": true,
+      "flags_fingerprint": "bdd054a13c885acd3d5ddddf65bc4b61",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "4751784ac5c5219aa63b37200426746c",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+      ],
+      "intended_macros_path": "/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_optP_only_out_check.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+    },
+    {
+      "label": "C_preserved_macros_base",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.157,
+      "compile_stderr_tail": "",
+      "hi_exists": true,
+      "flags_fingerprint": "f606d63a83909a2a7cc7d63913121cdd",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "5122c11e6ce84aa04472bb316a0dce0a",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+      ],
+      "intended_macros_path": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_preserved_macros_base.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+    },
+    {
+      "label": "C_preserved_macros_check",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.159,
+      "compile_stderr_tail": "",
+      "hi_exists": true,
+      "flags_fingerprint": "803e9072cbc5570593c3b11c0241bf14",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "cee85945834153860be886e35f512785",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+      ],
+      "intended_macros_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/wire-19/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build/autogen/cabal_macros.h",
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_preserved_macros_check.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/out-shared"
+    },
+    {
+      "label": "C_outputdir_embed_nonce_base",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.189,
+      "compile_stderr_tail": "",
+      "hi_exists": true,
+      "flags_fingerprint": "e45b575381268121df2a61400599c5c9",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "00000000000000000000000000000000",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/sandbox-sim/nix-16175-779025566/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build"
+      ],
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_outputdir_embed_nonce_base.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/sandbox-sim/nix-16175-779025566/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build"
+    },
+    {
+      "label": "C_outputdir_embed_nonce_check",
+      "compile_rc": 0,
+      "compile_timeout": false,
+      "compile_wall_s": 0.182,
+      "compile_stderr_tail": "",
+      "hi_exists": true,
+      "flags_fingerprint": "f27c443e3546a44ca2b1f7e3a3634dd4",
+      "has_detailed_flags": true,
+      "cpp_sig_fp": "00000000000000000000000000000000",
+      "cpp_includes": [
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/sandbox-sim/nix-42115-324110903/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build"
+      ],
+      "iface_dump": "oracle/0001/evidence/2026-08-26T001500Z-0020-wire19-flags-fp-optp-include-and-candidate-argv/micro/C_outputdir_embed_nonce_check.iface.txt",
+      "outdir": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/sandbox-sim/nix-42115-324110903/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build"
+    }
+  ],
+  "analysis": {
+    "p1_cabal_form_path_only_same_content_differs": true,
+    "p1_cabal_form_content_change_differs": true,
+    "p1_broken_bare_path_form_equal_across_paths": true,
+    "p1_broken_bare_path_differs_from_control": true,
+    "p1_verdict": "Cabal argv form [-optP-include, -optP<path>] hashes the path string into opt_P_signature via fingerprintStrings; path-only changes with identical file content change flags fingerprint. The 234500Z F1/F2 bare-path form did not put distinct paths into opt_P (inconclusive).",
+    "fp_P1a": "62f46840f41bb1affe32c9c24929c24b",
+    "fp_P1b": "dd265a285e98adc72d0265d168e27fa9",
+    "fp_P1c": "690176defc18fc1b1adb91be03bb3c1b",
+    "fp_P1d": "dfbd309fcc8b2d4a2643213d9a0f29be",
+    "fp_P1e": "dfbd309fcc8b2d4a2643213d9a0f29be",
+    "fp_P1ctrl": "b9bdbd16c131c3dec41961b1a3c06249",
+    "preserved_macros_base_vs_check_paths_differ": true,
+    "fp_preserved_macros_base": "f606d63a83909a2a7cc7d63913121cdd",
+    "fp_preserved_macros_check": "803e9072cbc5570593c3b11c0241bf14",
+    "preserved_macros_fps_differ": true,
+    "outputdir_nonce_embed_fps_differ": true,
+    "matched_wire19": {
+      "dummy_base": [],
+      "dummy_check": [],
+      "prelude_base": [],
+      "prelude_check": []
+    },
+    "any_wire19_match": false
+  }
+}

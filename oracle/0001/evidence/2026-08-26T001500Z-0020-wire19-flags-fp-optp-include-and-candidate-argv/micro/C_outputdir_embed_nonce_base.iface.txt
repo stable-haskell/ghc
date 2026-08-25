@@ -1,0 +1,88 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Dummy [self-recomp] 9140
+  ABI hash: 69253a32d7b7e8e28fceba398bf8586e
+  interface hash: 89e13ac46930f48b063f2d6782a3aedb
+  export avails hash: 93b885adfe0da089cdf634904fd59f71
+  orphan-like hash: 8cd14c27f8c630e9d035cb723f81381d
+Self-Recomp
+  src hash: ce000f1f2ec65c64f39db391661f62ae
+  flags: fingerprint: e45b575381268121df2a61400599c5c9
+         main-is: Nothing
+         safe-mode: none
+         lang: Nothing
+         exts: [MonomorphismRestriction, RelaxedPolyRec,
+                ForeignFunctionInterface, ScopedTypeVariables, BangPatterns,
+                NamedFieldPuns, GADTSyntax, DoAndIfThenElse, ConstraintKinds,
+                PolyKinds, InstanceSigs, StandaloneDeriving, DeriveDataTypeable,
+                DeriveFunctor, DeriveTraversable, DeriveFoldable, DeriveGeneric,
+                DeriveLift, TypeSynonymInstances, FlexibleContexts,
+                FlexibleInstances, ConstrainedClassMethods, MultiParamTypeClasses,
+                ExistentialQuantification, EmptyDataDecls, KindSignatures,
+                GeneralizedNewtypeDeriving, PostfixOperators, TupleSections,
+                PatternGuards, RankNTypes, TypeOperators, ExplicitForAll,
+                TraditionalRecordSyntax, BinaryLiterals, HexFloatLiterals,
+                EmptyCase, NamedWildCards, TypeApplications, EmptyDataDeriving,
+                NumericUnderscores, StarIsType, ImportQualifiedPost,
+                StandaloneKindSignatures, FieldSelectors, ListTuplePuns,
+                ImplicitStagePersistence]
+         cpp-options:
+           includes:
+             /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/sandbox-sim/nix-16175-779025566/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (00000000000000000000000000000000) []
+         js-options:
+           includes:
+             /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/sandbox-sim/nix-16175-779025566/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (00000000000000000000000000000000) []
+         cmm-options:
+           includes:
+             /var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/w19-001500Z-26tb28l2/sandbox-sim/nix-16175-779025566/source/_build/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/build
+           opts:
+             -U__PIC__-D__PIC__
+           signature:
+             (00000000000000000000000000000000) []
+         paths: hc
+         prof: Nothing
+         ticky:
+         codegen:
+           Opt_OmitYields
+         fat-iface: False
+         debug-level: 0
+         caller-cc-filters: []
+  opt hash: 3b47163d50aa7c7ab50dabe1ce1cd755
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: []
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+defaults:
+direct module dependencies:
+boot module dependencies:
+direct package dependencies:
+plugin package dependencies:
+orphans:
+family instance modules:
+4937253cc0ba71fa9cb6fee97c0aedaf
+  $trModule :: GHC.Internal.Types.Module
+  []
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

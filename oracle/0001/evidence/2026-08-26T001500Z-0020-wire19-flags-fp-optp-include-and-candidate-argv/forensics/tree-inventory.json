@@ -1,0 +1,63 @@
+{
+  "trees": {
+    "baseline": {
+      "root": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14",
+      "ghc_prim_setup_config": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/setup-config",
+      "base_setup_config": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/setup-config",
+      "ghc_prim_cabal_macros_sha256": "b6923b24e05304a0301f5b4eb97d54cc98d16f70217adf65aed4b9004a158c80",
+      "base_cabal_macros_sha256": "89e561487524ea1d8079c175586689e84bcc84e15475d66c0ca7f2fc4e9c9bd9",
+      "ghc_prim_build_entries": [
+        "Dummy.hi",
+        "Dummy.o",
+        "HSghc-prim-0.13.1.o",
+        "autogen",
+        "libHSghc-prim-0.13.1.a"
+      ],
+      "base_build_has_Prelude_hi": true,
+      "rsp_or_args_files_under_stage2": [],
+      "setup_config_only_strings_vs_other": [
+        "A/nix/var/nix/builds/nix-16175-779025566/source/libraries/ghc-prim",
+        "E-optc-ffile-prefix-map=/nix/var/nix/builds/nix-16175-779025566=/build",
+        "X-ghcversion-file=/nix/var/nix/builds/nix-16175-779025566/source/rts/include/ghcversion.h"
+      ],
+      "embeds_out_1jsdhs6s_in_setup_config": true,
+      "embeds_out_vpfkzw57_in_setup_config": false
+    },
+    "check": {
+      "root": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/wire-19/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14",
+      "ghc_prim_setup_config": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/wire-19/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/ghc-prim-0.13.1/setup-config",
+      "base_setup_config": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/wire-19/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/base-4.22.0.0/setup-config",
+      "ghc_prim_cabal_macros_sha256": "b6923b24e05304a0301f5b4eb97d54cc98d16f70217adf65aed4b9004a158c80",
+      "base_cabal_macros_sha256": "89e561487524ea1d8079c175586689e84bcc84e15475d66c0ca7f2fc4e9c9bd9",
+      "ghc_prim_build_entries": [
+        "Dummy.hi",
+        "Dummy.o",
+        "HSghc-prim-0.13.1.o",
+        "autogen",
+        "libHSghc-prim-0.13.1.a"
+      ],
+      "base_build_has_Prelude_hi": true,
+      "rsp_or_args_files_under_stage2": [],
+      "setup_config_only_strings_vs_other": [
+        "A/nix/var/nix/builds/nix-42115-324110903/source/libraries/ghc-prim",
+        "E-optc-ffile-prefix-map=/nix/var/nix/builds/nix-42115-324110903=/build",
+        "X-ghcversion-file=/nix/var/nix/builds/nix-42115-324110903/source/rts/include/ghcversion.h"
+      ],
+      "embeds_out_1jsdhs6s_in_setup_config": true,
+      "embeds_out_vpfkzw57_in_setup_config": false
+    }
+  },
+  "cabal_macros_ghc_prim_byte_identical": true,
+  "sandbox_root_baseline_from_setup_config_and_logs": "/nix/var/nix/builds/nix-16175-779025566",
+  "sandbox_root_check_from_setup_config_and_logs": "/nix/var/nix/builds/nix-42115-324110903",
+  "cabal_builddir_suffix": "/source/_build/stage2",
+  "reconstructed_builddir_baseline": "/nix/var/nix/builds/nix-16175-779025566/source/_build/stage2",
+  "reconstructed_builddir_check": "/nix/var/nix/builds/nix-42115-324110903/source/_build/stage2",
+  "missing": [
+    "no preserved ghc response-file argv for Dummy/Prelude",
+    "no -fwrite-if-self-recomp-flags detail on wire-19 .hi",
+    "sandbox trees gone; only nonce strings survive in setup-config/logs",
+    "exact -I / -optP / -outputdir list for Dummy/Prelude not in setup-config strings",
+    "working directory of the ghc process not recorded"
+  ]
+}

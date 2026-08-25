@@ -344,8 +344,8 @@
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: 235500Z — isolation insufficient for a fix</h3>
-          <p>Cleared-context review of 234500Z: algorithm traced and micro capability proven, but observed wire-19 Dummy/Prelude FPs were not reproduced. Cause remains <strong>unknown</strong>. <code>fix_permitted</code> false. Continue falsifiable isolation. AC6 false; no recipe edit.</p>
+          <h3>Current gate: 001500Z — P1 closed; cause still unknown</h3>
+          <p>Cabal <code>-optP-include</code>/<code>-optP&lt;path&gt;</code> path-only changes flags FP. Candidate sandbox/out argv reconstructed; exact ghc argv not recoverable; wire-19 Dummy/Prelude FPs not reproduced. <code>fix_permitted</code> false. Fresh review of whether cause is identified next. AC6 false; no recipe edit.</p>
         </div>
         <span class="badge">ISOLATION HOLD</span>
       </div>
@@ -371,7 +371,8 @@
         <li class="done"><span class="state">done</span><h3>Review whether census permits a fix proposal</h3><p>231000Z: census done but cause unknown → <code>fix_permitted</code> remains false.</p></li>
         <li class="done"><span class="state">done</span><h3>Isolate flags-fingerprint causal input</h3><p>234500Z: algorithm + micro falsifiers; cause still <strong>unknown</strong>; wire-19 FPs not reproduced.</p></li>
         <li class="done"><span class="state">done</span><h3>Review causal-isolation sufficiency</h3><p>235500Z: algorithm+micro ≠ isolation; <code>fix_permitted</code> remains false; no Goal/ADR exception.</p></li>
-        <li class="current"><span class="state">current</span><h3>Reproduce / name the wire-19 flags-fp input</h3><p>Falsifiable isolation that matches observed Dummy/Prelude FPs across the two <code>4wma2186…</code> realizations.</p></li>
+        <li class="done"><span class="state">done</span><h3>Close optP-include P1 + reconstruct candidate argv</h3><p>001500Z: Cabal path-only hashed; exact argv missing; wire-19 FPs not reproduced.</p></li>
+        <li class="current"><span class="state">current</span><h3>Review whether 001500Z identifies the cause</h3><p>Fresh cleared-context review: is the causal input named, and is fix/retry permitted?</p></li>
         <li class="pending"><span class="state">pending</span><h3>Prove reproducibility</h3><p>After a reviewed bounded fix (if any), repeat or substitute the same derivation and match the output or binary hash.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Bind and review</h3><p>Commit the manifest, verify the binary bytes, pass provenance gates, and complete a fresh final review.</p></li>
       </ol>
@@ -406,6 +407,7 @@
         <article class="note"><span class="tag">Review</span><h3>231000Z: census ≠ fix authorization</h3><p>On <code>3e0badf</code>: characterization obligations largely met; falsifiable flags-fp causal isolation still false. <code>fix_permitted</code> remains false. No wire 20 / no retry.</p></article>
         <article class="note"><span class="tag">Isolation</span><h3>234500Z: algorithm + micro; cause unknown</h3><p>Nonce-only setup-config diffs falsified as hashed cause. Micro: <code>-I</code>/<code>-optP-D</code>/<code>-outputdir</code>/<code>-fobject-determinism</code> change FP; ghcversion/prefix-map/<code>-i</code> do not. Wire-19 Dummy/Prelude FPs not reproduced. <code>fix_permitted</code> false.</p></article>
         <article class="note"><span class="tag">Review</span><h3>235500Z: isolation insufficient</h3><p>Capability proofs and candidate falsifiers are characterization, not isolation. <code>W19-ISO-ADV-P0-01</code>: cause UNKNOWN → <code>fix_permitted</code> false. No Goal/ADR exception. No wire 20 / no retry.</p></article>
+        <article class="note"><span class="tag">Isolation</span><h3>001500Z: P1 closed; FPs unmatched</h3><p>Cabal <code>-optP-include</code>/<code>-optP&lt;path&gt;</code> path strings are hashed; 234500Z F1==F2 was bare-path argv. Sandbox/out candidates change FP but do not match Dummy/Prelude targets. Exact argv not recoverable. <code>fix_permitted</code> false.</p></article>
         <article class="note"><span class="tag">Classification</span><h3>hsc2hs C sources are not the Haskell <code>-i</code> class</h3><p>After Main, Cabal compiles <code>cbits/utils.c</code> with <code>-c</code> / <code>no_out_optp</code>. Libffi had a writable <code>$out</code> cwd; hsc2hs uses the read-only package store source, so pre-Rev41 <code>writable_rsp_root</code> failed closed.</p></article>
         <article class="note"><span class="tag">Semantics</span><h3>Cross-store exec_cwd must not break package-env sentinels</h3><p>073400Z: GHC saw <code>…/Cabal-syntax/=-</code> after cross-store absolutize. 081200Z: attached <code>-package-env=-</code> suffix <code>=-</code> was joined to exec_cwd; live preserves <code>-</code> and <code>=-</code>.</p></article>
         <article class="note"><span class="tag">Concurrency</span><h3>Shared rts cwd can trip shadow mkdir</h3><p>063400Z: concurrent host:rts flavours share <code>source/rts</code>; <code>unique_rsp_path</code> raised <code>FileExistsError</code>. 070800Z: verified empty-shadow rmdir race; live <code>e7282a3d…</code> stops rmdir and retries.</p></article>
@@ -484,10 +486,10 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next required action</span>
-        <p class="step">Continue falsifiable isolation until the build input that changes flags fingerprints between the two <code>4wma2186…</code> realizations is reproduced and named. 235500Z keeps <code>fix_permitted</code> false. Do not edit the recipe. No wire 20 / no retry. AC6 false.</p>
+        <p class="step">Fresh cleared-context review of 001500Z: P1 closed (Cabal <code>-optP-include</code> path strings hashed); candidate argv reconstructed; wire-19 FPs not reproduced — cause still <strong>unknown</strong>. Do not edit the recipe. No wire 20 / no retry. AC6 false.</p>
         <p>Goal 0020 remains active. No semantic change. No push.</p>
         <div class="guardrails" aria-label="Next-step guardrails">
-          <span class="badge">isolation hold</span><span class="badge">235500Z</span><span class="badge">cause unknown</span><span class="badge">fix_permitted false</span><span class="badge">no retry yet</span><span class="badge">no push</span>
+          <span class="badge">isolation hold</span><span class="badge">001500Z</span><span class="badge">cause unknown</span><span class="badge">fix_permitted false</span><span class="badge">no retry yet</span><span class="badge">no push</span>
         </div>
       </div>
       <p class="muted" style="margin-top:1rem">
