@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2847,
+  "file_count": 2852,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 43480,
-      "sha256": "c0e99f6794b2539da10790b035c7005e26ae9d4d5e4be8859100a171aa46d06e"
+      "bytes": 43543,
+      "sha256": "66e4e147ea8913139c3947ab6cc2af08dc5bb531bb5b0fc6c1aeaa6bd42e5acd"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -13245,6 +13245,26 @@
       "sha256": "0f81afb690432e4fbdfde5e82a295eec3a347ca6b390e0614ea13c3df7b4390e"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-26T033500Z-0020-rev42-first-realization-failure-adversarial-review/README.md",
+      "bytes": 2724,
+      "sha256": "dbbf205228df8f5df68a18920f04a854997f31f6a7a6303be93f86f809545e75"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T033500Z-0020-rev42-first-realization-failure-adversarial-review/SHA256SUMS",
+      "bytes": 240,
+      "sha256": "e54099f7b4bb5664c934ecd87e825b28ffa5ba22d3b09dac4a3e837878ce75dd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T033500Z-0020-rev42-first-realization-failure-adversarial-review/findings.json",
+      "bytes": 7421,
+      "sha256": "342c9549861b800e76836ece6298c22124ee84a4dae1e8b9de6649ce0191c2ad"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T033500Z-0020-rev42-first-realization-failure-adversarial-review/review.json",
+      "bytes": 10932,
+      "sha256": "f515ea91e26d9a06c8c80bd061c336e2d1cbe18d64035be3bbe0993009c70494"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -14128,6 +14148,11 @@
       "path": "tests/provenance/test_optp_stage2_rev42_first_realization_032000Z.py",
       "bytes": 2773,
       "sha256": "f85aa8688f4ad305ef33ed2c1888604889b94fd7365913e636ac49fc5b73c211"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_rev42_first_realization_failure_adversarial_review_033500Z.py",
+      "bytes": 4123,
+      "sha256": "90e1977990df0be827d066d3cf7f62ceb3ea2fe1c683fa6fa043c72792d5cc14"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev42_out_includes_stable_adversarial_review_021500Z.py",
