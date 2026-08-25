@@ -13,6 +13,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,6 +44,7 @@ SHADOW = ".p-det-optp-out-stable"
 REV45_SHA = (
     "74777d73626516bf86945754e534a147c57b997cca29b25baf20a772a6c25d6d"
 )
+REV45_HEAD = "8c01773"
 HEADER_SHA = (
     "8637973883d8c8288c3926ea77536a7a7ca5209aeccd0f076f05e2e1779857d8"
 )
@@ -75,6 +77,18 @@ def _i_val(argv: list[str]) -> str:
     raise AssertionError("no -I in argv")
 
 
+def _load_rev45(tmp: Path) -> object:
+    proc = subprocess.run(
+        ["git", "show", f"{REV45_HEAD}:nix/optp_out_stable.py"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+    )
+    path = tmp / "optp_out_stable_rev45.py"
+    path.write_bytes(proc.stdout)
+    return _load_path(path)
+
+
 class Rev46BuildRootConfigureHeaderCharacterization120000ZTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -94,6 +108,7 @@ class Rev46BuildRootConfigureHeaderCharacterization120000ZTests(unittest.TestCas
         suffix = BUILD_ROOT_REL
         self.assertFalse(self.mod._is_build_include_suffix(suffix))
         self.assertFalse(self.mod._is_materialize_include_suffix(suffix))
+        self.assertTrue(self.mod._is_stage2_package_dist_build_suffix(suffix))
         include_suffix = f"{OUT}/stage2/build/host/aarch64-apple-darwin/ghc-internal-9.1400.0/build/include"
         rel = self.mod.out_relative_suffix(include_suffix, OUT)
         assert rel is not None
@@ -101,12 +116,13 @@ class Rev46BuildRootConfigureHeaderCharacterization120000ZTests(unittest.TestCas
 
     def test_rev45_transformed_i_shadow_lacks_hsdirectoryconfig(self) -> None:
         with tempfile.TemporaryDirectory(prefix="rev46-char-") as td:
+            rev45 = _load_rev45(Path(td))
             cwd = os.path.join(td, "cwd")
             os.makedirs(cwd)
             inc = f"{OUT}/{BUILD_ROOT_REL}"
             outdir = inc
             argv = _stabilize(
-                self.mod,
+                rev45,
                 ["--make", "M", "-outputdir", outdir, "-I", inc],
                 OUT,
                 cwd,
