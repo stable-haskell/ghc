@@ -149,6 +149,18 @@ main-is path token. Resolve `app`/`src` shorthands and relative
 `hs-source-dirs/main-is` filenames against the component source root
 inferred from absolute `-i` paths.
 
+Revision 36 (123900Z semantic): P-DET-OPTP-LIBFFI-C-SRC-KEEP-RELATIVE.
+120500Z FACT: valid-supervised wire 12 failed host:libffi-clib with
+`ar: …/build/src/prep_cif.o: No such file` while Mach-O objects existed under
+`stage2/src/libffi-clib-3.5.2/src/*.o` (including `java_raw_api.o`). Package log
+shows the same `ffi_java_*` deprecated warnings as successful 104000Z/wire-10
+libffi logs (`2 warnings generated.`) — incidental, not causal. VERIFIED offline
+GHC 9.8.4: relative `src/prep_cif.c` + `-odir build/src` places objects under
+`-odir`; absolute `.c` path causes GHC to ignore `-odir` and write beside the
+source. 103500Z `resolve_relative_source_filename` used full `SOURCE_SUFFIXES`
+(including `.c`) on every `no_out_optp` argv. Restrict to `HASKELL_SRC_SUFFIXES`
+so hpc-bin `app/Main.hs` still absolutizes; leave relative C/asm tokens alone.
+
 Revision 34 (101500Z semantic): P-DET-OPTP-INCLUDE-IAPP-ATTACHED.
 090600Z FACT: wire 9 helper `ef2a80fb…` cleared Cabal-syntax 140/140;
 host:hpc-bin failed configure with GHC-49196 `Can't find app/Main.hs`
@@ -2148,8 +2160,16 @@ def resolve_relative_source_filename(
     cwd_real: str,
     component_root: str | None,
 ) -> str:
-    """Absolutize bare relative main-is / hs-source paths when missing under cwd."""
-    if not is_source_filename(token) or os.path.isabs(token) or token.startswith("-"):
+    """Absolutize bare relative Haskell main-is / hs-source paths when missing under cwd.
+
+    C/asm tokens stay relative: GHC 9.8.4 ignores `-odir` for absolute `.c` inputs
+    and writes `.o` beside the source (120500Z libffi-clib prep_cif.o).
+    """
+    if (
+        not is_haskell_src_filename(token)
+        or os.path.isabs(token)
+        or token.startswith("-")
+    ):
         return token
     if "/" not in token and os.sep not in token:
         return token

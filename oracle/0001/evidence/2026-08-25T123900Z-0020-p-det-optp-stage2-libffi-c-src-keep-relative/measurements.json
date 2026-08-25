@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-p-det-optp-stage2-libffi-c-src-keep-relative",
+  "parent_wire": "2026-08-25T120500Z-0020-p-det-optp-stage2-hpc-bin-relative-main-abs-standing-auth-wire-12",
+  "base_helper_sha256": "a8dcd96fe22657a9830e39fc63be8f9864ad471a0dacb734057a1d665e81e291",
+  "proposed_helper_sha256": "14c75b4dd5728b39e12302f281f938ec673565301adf08d6c001395485723b8b",
+  "ffi_java_warnings_causal": false,
+  "ffi_java_warnings_incidental": true,
+  "causal_mechanism": "GHC 9.8.4 ignores -odir when C source path is absolute; writes .o beside source",
+  "fix": "resolve_relative_source_filename uses HASKELL_SRC_SUFFIXES only",
+  "incomplete_out_preserved": "3zm5xh74snmz7k1l092cnwm2kdb8k8gr-ghc-jvm-native-oracle-9.14",
+  "recorded_at": "2026-08-25T03:39:00Z"
+}

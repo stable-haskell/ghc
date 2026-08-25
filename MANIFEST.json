@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 5442,
-      "sha256": "3be0cea901adfd5370cfe364f31ed97dc4353c06db3afff2ba8fbdaff0deebbd"
+      "bytes": 5511,
+      "sha256": "605820251b6e40a6f3314f05e6607fb86aa4c63778d1bbe7aea346aeec964ca1"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 29306,
-      "sha256": "fcd7a6cad0beeaaa5e6262ce96b78a8c953d8455308036009d1631e983285bfb"
+      "bytes": 29815,
+      "sha256": "8a2ba88898f6e1a018d1a35ee4ffa30cb4d592774e4222a617c817080c2a2092"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -496,8 +496,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 116168,
-      "sha256": "a8dcd96fe22657a9830e39fc63be8f9864ad471a0dacb734057a1d665e81e291"
+      "bytes": 117231,
+      "sha256": "14c75b4dd5728b39e12302f281f938ec673565301adf08d6c001395485723b8b"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -11731,8 +11731,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 4639,
-      "sha256": "504d60e3bbfb21c534096b0a03bf82b918c53f8331e3efc63cb5967a88e773c1"
+      "bytes": 4672,
+      "sha256": "f23563deb6551d574e14215952c90abe9268c2939bc02f3dc7949c2d47e13f46"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
