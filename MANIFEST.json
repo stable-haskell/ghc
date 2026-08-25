@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 2633,
+  "file_count": 2638,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 35455,
-      "sha256": "ba2394d6b17c28bfa0c09fe544e981482847c2c9bbcad3353d9958bb428d0677"
+      "bytes": 35934,
+      "sha256": "192a86258ab203863bdf17e4f2385a4a78f98a62b4e9be0ffc37063dd7fd521f"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -441,8 +441,8 @@
     },
     {
       "path": "goals/0020-native-ghc-reproducible-oracle-provenance.md",
-      "bytes": 12948,
-      "sha256": "b270973e581a7e1fd413de865fb18893a873183d54ed1e7986a30a732a8e8718"
+      "bytes": 12793,
+      "sha256": "886e895ba31b9ca2b6e3959d68d46580ced5b1f95199ea10c0b6c25b3e5d3c71"
     },
     {
       "path": "goals/INDEX.md",
@@ -12245,6 +12245,26 @@
       "sha256": "3726b92e62c35d5bb9db35d8669e4e3654c161cc9dab69f5fec1cb4aab2ec792"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-25T231000Z-0020-wire19-hold-census-fix-sufficiency-review/README.md",
+      "bytes": 4163,
+      "sha256": "0616729c7235fbbe6f41658ff09dcf41da4ab67d827110844c50162e7ec2acb4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T231000Z-0020-wire19-hold-census-fix-sufficiency-review/SHA256SUMS",
+      "bytes": 234,
+      "sha256": "d333be5e524921c8191291052dfe3554d22e667307a34dba8a7a0d2f16194681"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T231000Z-0020-wire19-hold-census-fix-sufficiency-review/findings.json",
+      "bytes": 5667,
+      "sha256": "1ea837c51f68df3ddbef7ab161a960cfd00cfc8719e4e285aa54125e056353ea"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-25T231000Z-0020-wire19-hold-census-fix-sufficiency-review/review.json",
+      "bytes": 5079,
+      "sha256": "5d8028bdb83ebd1ca1b283c28e9a52dbda254d556c43e35ba2ced8001af84f6f"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -12471,8 +12491,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 6344,
-      "sha256": "2c6c6186c52bb9dcb0c35e844302aa62b4859b452fb8d947f3f31875afb2cd7f"
+      "bytes": 6419,
+      "sha256": "eb91caeb4ca166882d1863eb291ddbcb11601e9f94adbcc3c0a593796d0be32c"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -13133,6 +13153,11 @@
       "path": "tests/provenance/test_optp_stage2_wire19_hold_census_230000Z.py",
       "bytes": 3080,
       "sha256": "743d6d0bca80e79262a96823bb3cbf9d2b917923e700ba827c16f5f646a8058b"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_wire19_hold_census_fix_sufficiency_231000Z.py",
+      "bytes": 1504,
+      "sha256": "52c3e2cf08204ed5e175e157210d03c0b258c93ae38b75f7e8114ff1514f1131"
     },
     {
       "path": "tests/provenance/test_patch_cabal_projects.py",
