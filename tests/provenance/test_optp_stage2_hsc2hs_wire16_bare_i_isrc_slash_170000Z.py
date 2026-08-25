@@ -39,7 +39,7 @@ JSON_SHA = (
 RSP_SHA = (
     "5cf6f2297cc1620a8f0280fd64704a6c02f7c348bc56f031f6bd33617c753ee9"
 )
-HELPER_SHA_PREFIX = "88f79035"
+HELPER_SHA_PREFIX = "84af39af"
 
 
 def _sha256(path: Path) -> str:

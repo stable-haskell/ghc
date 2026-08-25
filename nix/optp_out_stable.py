@@ -179,6 +179,16 @@ import-path reset when alone or followed by a flag; attached `-iPATH`
 unchanged; separate `-i` DIR only when the next token is not dash-prefixed.
 No discover heuristic change.
 
+Revision 41 (175100Z semantic): P-DET-OPTP-NO-OUT-RSP-OUTPUTDIR.
+174600Z/175000Z FACT: wire 17 cleared GHC-82272 then failed Cabal Cc of
+`cbits/utils.c` (`no_out_optp`, `@rsp`, empty `source_dirs`, read-only
+package cwd) at `writable_rsp_root` → `response file shadow root not
+writable`. Prefer writable cwd (libffi); else first writable absolute
+`-outputdir`/`-odir` under roots (same candidates as
+`library_make_shadow_root`). When the chosen rsp root is not process cwd,
+emit a confined absolute `@` token so GHC keeps package cwd (relative
+`.c` + `-odir` placement). Do not write into the Nix source store.
+
 Revision 38 (138000Z semantic): P-DET-OPTP-HSC2HS-ISRC-REL-SRC — production-
 falsified on wire 15; see 161600Z. Prior 143500Z argv narrative superseded.
 
@@ -1976,6 +1986,31 @@ def cwd_local_rsp_relative_fail_gate(
     return "ok"
 
 
+def cwd_local_rsp_absolute_fail_gate(
+    dest_real: str,
+    shadow_parent_real: str,
+    roots: list[str],
+) -> str:
+    """Gate for no_out_optp absolute @rsp under an output-derived shadow root.
+
+    Used when process cwd is not writable and rsp materializes under a
+    confined writable `-outputdir`/`-odir` (Revision 41). Absolute tokens
+    keep GHC's process cwd on the package source so relative `.c` inputs
+    still honor `-odir`.
+    """
+    dest_norm = os.path.realpath(dest_real)
+    parent_norm = os.path.realpath(shadow_parent_real)
+    if not is_unique_rsp_path(dest_real):
+        return "dest_not_unique_rsp"
+    if not dest_under_cwd_local_shadow(dest_norm, parent_norm):
+        return "dest_not_under_cwd_local_shadow"
+    if not is_under_any(parent_norm, roots):
+        return "shadow_parent_not_under_roots"
+    if not is_under_any(dest_norm, roots):
+        return "dest_not_under_roots"
+    return "ok"
+
+
 def cwd_local_rsp_relative_optp(
     dest_real: str,
     cwd_real: str,
@@ -2957,11 +2992,22 @@ def argv_had_response_file(argv: list[str]) -> bool:
     return any(a.startswith("@") and not a.startswith("@@") for a in argv)
 
 
-def writable_rsp_root(source_dirs: list[str], cwd: str, roots: list[str]) -> str:
+def writable_rsp_root(
+    source_dirs: list[str],
+    cwd: str,
+    roots: list[str],
+    expanded: list[str] | None = None,
+) -> str:
     """Writable directory for per-invocation ghc.*.rsp under SHADOW_DIRNAME.
 
     FACT (890000Z): library_make_shadow_root selects writable shadow_root while
     process cwd may be read-only; unique_rsp_path(cwd) fails closed.
+
+    FACT (174600Z wire 17): empty source_dirs + read-only package cwd + `@rsp`
+    Cabal Cc of `cbits/utils.c` raised here. Prefer writable approved
+    source_dirs, then writable cwd (libffi), else first writable absolute
+    `-outputdir`/`-odir` under roots — same dir-flag candidates as
+    library_make_shadow_root. Never write into a read-only Nix source store.
     """
     cwd_real = os.path.realpath(cwd)
     for sd in source_dirs:
@@ -2978,6 +3024,18 @@ def writable_rsp_root(source_dirs: list[str], cwd: str, roots: list[str]) -> str
         and os.access(cwd_real, os.W_OK)
     ):
         return cwd_real
+    if expanded is not None:
+        for flag_name in ("outputdir", "odir"):
+            val = expanded_flag_path(expanded, flag_name)
+            if val is None:
+                continue
+            p = os.path.realpath(val)
+            if (
+                os.path.isdir(p)
+                and is_under_any(p, roots)
+                and os.access(p, os.W_OK)
+            ):
+                return p
     raise OptPOutStableError("response file shadow root not writable")
 
 
@@ -3054,6 +3112,9 @@ def approved_shadow_relative_at_token(
     Shares approved_shadow_relative_optp confinement (shadow subtree, roots,
     store-hash-free rel, realpath join bind) and requires byte identity with the
     expected_dest_real path from unique_rsp_path + atomic_write_text.
+
+    Empty source_dirs may also accept a confined absolute `@` token when the
+    rsp lives under an output-derived shadow root (Revision 41).
     """
     if not is_rsp_at_token(at_token):
         raise OptPOutStableError("rewritten response file would be forwarded")
@@ -3066,6 +3127,21 @@ def approved_shadow_relative_at_token(
         raise OptPOutStableError("rewritten response file would be forwarded") from exc
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
         raise OptPOutStableError("rewritten response file would be forwarded")
+    body = at_token[1:]
+    if os.path.isabs(body):
+        if source_dirs:
+            raise OptPOutStableError("rewritten response file would be forwarded")
+        if os.path.realpath(body) != dest_norm:
+            raise OptPOutStableError("rewritten response file would be forwarded")
+        if at_token != "@" + posix(dest_norm):
+            raise OptPOutStableError("rewritten response file would be forwarded")
+        shadow_dir = os.path.dirname(dest_norm)
+        if os.path.basename(shadow_dir) != SHADOW_DIRNAME:
+            raise OptPOutStableError("rewritten response file would be forwarded")
+        shadow_parent = os.path.dirname(shadow_dir)
+        if cwd_local_rsp_absolute_fail_gate(dest_norm, shadow_parent, roots) != "ok":
+            raise OptPOutStableError("rewritten response file would be forwarded")
+        return posix(dest_norm)
     rel = rsp_relative_optp(dest_norm, cwd_real, source_dirs, roots)
     if at_token != "@" + rel:
         raise OptPOutStableError("rewritten response file would be forwarded")
@@ -3138,12 +3214,15 @@ def ghc_argv_after_transform(
         argv_out = absolutize_non_optp_path_args(result.argv, cwd)
     if had_response_file:
         roots = writable_roots(cwd, out)
-        rsp_root = writable_rsp_root(result.source_dirs, cwd, roots)
+        rsp_root = writable_rsp_root(
+            result.source_dirs, cwd, roots, expanded=argv_out
+        )
         rsp = unique_rsp_path(rsp_root)
         atomic_write_text(rsp, escape_args(argv_out))
         if created is not None:
             created.append(str(rsp))
         cwd_real = os.path.realpath(cwd)
+        rsp_root_real = os.path.realpath(rsp_root)
         rel_base = os.path.realpath(exec_cwd) if exec_cwd else cwd_real
         if exec_cwd is None and result.source_dirs:
             # Cross-store may appear only on the rsp path (no $out -optP).
@@ -3159,7 +3238,18 @@ def ghc_argv_after_transform(
                     branch="cross_store_exec_cwd",
                 )
         branch, _order = resolve_transform_branch(expand_response(user_argv), out)
-        if result.source_dirs:
+        # Output-derived rsp root with empty source_dirs: absolute @ keeps
+        # process cwd on the package source (relative .c + -odir).
+        use_abs_at = (
+            not result.source_dirs
+            and rsp_root_real != cwd_real
+            and exec_cwd is None
+        )
+        if use_abs_at:
+            gate = cwd_local_rsp_absolute_fail_gate(
+                str(rsp), rsp_root_real, roots
+            )
+        elif result.source_dirs:
             gate = approved_shadow_relative_fail_gate(
                 str(rsp), rel_base, result.source_dirs, roots
             )
@@ -3169,12 +3259,17 @@ def ghc_argv_after_transform(
             site="ghc_argv_after_transform_rsp",
             gate=gate,
             source_dirs_n=len(result.source_dirs),
-            branch=branch,
+            branch=("no_out_optp_abs_rsp" if use_abs_at else branch),
         )
-        rel = rsp_relative_optp(
-            str(rsp), rel_base, result.source_dirs, roots
-        )
-        at_token = "@" + rel
+        if use_abs_at:
+            if gate != "ok":
+                raise OptPOutStableError("shadow relative path escapes cwd")
+            at_token = "@" + posix(os.path.realpath(str(rsp)))
+        else:
+            rel = rsp_relative_optp(
+                str(rsp), rel_base, result.source_dirs, roots
+            )
+            at_token = "@" + rel
         approved_shadow_relative_at_token(
             at_token, str(rsp), rel_base, result.source_dirs, roots
         )

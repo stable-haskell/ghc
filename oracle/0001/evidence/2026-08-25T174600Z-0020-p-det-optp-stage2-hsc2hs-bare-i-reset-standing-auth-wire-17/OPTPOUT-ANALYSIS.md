@@ -87,10 +87,17 @@ falls to `identify_source_dirs` → `source dir is not writable`.
 | FACT | Phase is Cabal C-source compile of `cbits/utils.c` |
 | FACT | Production log token is only `OptPOutStableError` |
 | VERIFIED | Live helper raises `response file shadow root not writable` on Cc `@rsp` + `no_out_optp` + read-only package cwd |
-| DECISION | No semantic fix / no wire 18 until a fix proposal records this seam |
+| DECISION (174600Z) | No semantic fix / no wire 18 until a fix proposal records this seam |
 
 Distinct from wire-16 (`-isrc/` under `exec_cwd=hsc2hs-tmp`) and from
 libffi `cwd_local_rsp` (writable `$out` cwd).
+
+## Follow-up (175100Z Revision 41)
+
+Helper `84af39af…`: empty `source_dirs` `@rsp` falls back to writable absolute
+`-odir`/`-outputdir` under roots; confined absolute `@` when cwd is read-only
+(relative `.c` kept). Writable cwd still wins (libffi). Characterization green.
+Semantic wire 18 is the next production falsifier.
 
 ## Provenance
 
