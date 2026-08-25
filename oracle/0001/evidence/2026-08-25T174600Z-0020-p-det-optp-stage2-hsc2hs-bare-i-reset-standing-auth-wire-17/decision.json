@@ -6,21 +6,34 @@
   "wire_label": "semantic",
   "revision": 40,
   "helper_sha256_prefix": "88f79035",
+  "helper_sha256": "88f790350c9b4ee656cfcc3bf97adc563088035077338cbee89a6bfda5032c70",
+  "parent_commit": "d104038",
   "prior_evidence": "2026-08-25T174500Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset",
   "optpHsc2hsDiagBuild": false,
-  "discover_change": false,
-  "argv": [
-    "nix",
-    "build",
-    ".#native-ghc",
-    "-L",
-    "--max-jobs",
-    "1",
-    "--cores",
-    "4",
-    "--offline"
-  ],
-  "wall_s": 14400,
-  "no_output_s": 3600,
+  "result": {
+    "exit": 1,
+    "wall_s": 1453.6,
+    "incomplete_out": "/nix/store/i1dm2znyr29jpsdz9yldp8a6x0v1lrk6-ghc-jvm-native-oracle-9.14",
+    "drv": "/nix/store/35dffsaddzw4h32hb8gq2bp1xb1kqnz1-ghc-jvm-native-oracle-9.14.drv",
+    "ghc_82272_cleared": true,
+    "modules_compiled": 12,
+    "new_gate": "OptPOutStableError",
+    "cabal_error": "Cabal-7125",
+    "utils_o_absent": true,
+    "hsc2hs_binary_absent": true
+  },
+  "analysis": {
+    "document": "OPTPOUT-ANALYSIS.md",
+    "production_exc_message_captured": false,
+    "production_stderr_token": "OptPOutStableError",
+    "phase": "cabal_c_sources_cbits_utils_c",
+    "verified_offline_message": "response file shadow root not writable",
+    "helper_site": "writable_rsp_root",
+    "branch_class": "no_out_optp",
+    "cwd_class": "read_only_package_store_source",
+    "argv_class": "c_compile_rsp",
+    "wire18_started": false,
+    "semantic_fix_applied": false
+  },
   "rebuild": false
 }

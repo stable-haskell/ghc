@@ -1,0 +1,22 @@
+Configuring executable 'hsc2hs' for hsc2hs-0.68.10...
+[ 1 of 12] Compiling ATTParser
+[ 2 of 12] Compiling Compat.ResponseFile
+[ 3 of 12] Compiling Compat.TempFile
+[ 4 of 12] Compiling Common
+[ 5 of 12] Compiling Flags
+[ 6 of 12] Compiling HSCParser
+[ 7 of 12] Compiling C
+[ 8 of 12] Compiling CrossCodegen
+/nix/store/6qyyjmklz3yi5d4yga0p4a07mp2870i1-source/src/CrossCodegen.hs:31:34: warning: [GHC-38856] [-Wunused-imports]
+    The import of ‘foldl'’ from module ‘Data.Foldable’ is redundant
+   |
+31 | import Data.Foldable (concatMap, foldl')
+   |                                  ^^^^^^
+
+[ 9 of 12] Compiling Paths_hsc2hs
+[10 of 12] Compiling UtilsCodegen
+[11 of 12] Compiling DirectCodegen
+[12 of 12] Compiling Main
+OptPOutStableError
+Preprocessing executable 'hsc2hs' for hsc2hs-0.68.10...
+Building executable 'hsc2hs' for hsc2hs-0.68.10...

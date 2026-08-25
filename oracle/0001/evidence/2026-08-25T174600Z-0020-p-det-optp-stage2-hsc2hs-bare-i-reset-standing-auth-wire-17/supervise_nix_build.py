@@ -99,7 +99,7 @@ def main() -> int:
     header = (
         f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} standing-auth-wire-17 "
         f"supervisor_pid={os.getpid()} wall={WALL}s no_output={NO_OUTPUT}s "
-        f"prior_evidence={PRIOR.name} parent_commit=PENDING helper=88f79035 "
+        f"prior_evidence={PRIOR.name} parent_commit=d104038 helper=88f79035 "
         f"label=semantic_rev40 launch=foreground_cursor_task network=offline "
         f"argv={' '.join(ARGV)}\n"
     )
