@@ -188,6 +188,16 @@ paths whose $out suffix is ``stage2/src/<package>/lib/include``, invoke
 ``materialize_include_tree`` (same non-object filter). Still no broad
 ``**/lib/include`` or arbitrary $out tree copy.
 
+Revision 46 (120000Z semantic): P-DET-OPTP-STAGE2-PACKAGE-DIST-BUILD-CONFIGURE.
+110000Z FACT: host:directory-1.3.10.0 HsCpp failed with HsDirectoryConfig.h not
+found after Rev45 redirected ``-I$out/stage2/build/<role>/<platform>/<pkg>/build``
+to an empty SHADOW tree (configure header at real package dist ``build/`` root;
+Rev43 ``build/include`` class distinct). Bounded fix: for ``include_dir`` paths
+whose $out suffix is exactly six parts
+``stage2/build/<host|build>/<platform>/<package>/build``, invoke
+``materialize_package_dist_build_configure_headers`` (top-level regular ``.h``
+only). Still no arbitrary $out tree copy.
+
 Revision 44 (080000Z semantic): P-DET-OPTP-BUILD-LIB-INCLUDE-MATERIALIZE.
 070000Z FACT: time-1.15 HsCpp failed with HsTimeConfig.h not found after Rev43
 redirected ``-I$out/.../build/lib/include`` to an empty SHADOW tree (configure-
@@ -2958,6 +2968,21 @@ def _is_stage2_src_lib_include_suffix(suffix: str) -> bool:
     )
 
 
+_STAGE2_PACKAGE_DIST_BUILD_ROLES = frozenset({"host", "build"})
+
+
+def _is_stage2_package_dist_build_suffix(suffix: str) -> bool:
+    """Exact ``stage2/build/<role>/<platform>/<package>/build`` (six parts)."""
+    parts = [p for p in suffix.split("/") if p]
+    return (
+        len(parts) == 6
+        and parts[0] == "stage2"
+        and parts[1] == "build"
+        and parts[2] in _STAGE2_PACKAGE_DIST_BUILD_ROLES
+        and parts[-1] == "build"
+    )
+
+
 def _is_materialize_include_suffix(suffix: str) -> bool:
     return (
         _is_build_include_suffix(suffix)
@@ -2988,6 +3013,34 @@ def materialize_include_tree(
             if not src.is_file() or src.is_symlink():
                 continue
             if src.suffix in {".hi", ".o", ".dyn_hi", ".dyn_o", ".p_hi", ".p_o", ".a"}:
+                continue
+            atomic_copy(src, dest / src.name)
+            created.append(str(dest / src.name))
+    return hashed_rel(suffix)
+
+
+def materialize_package_dist_build_configure_headers(
+    abs_dir: str,
+    out: str,
+    dest_root: str,
+    roots: list[str],
+    created: list[str],
+) -> str:
+    """Copy top-level regular ``.h`` configure headers from package dist build/."""
+    suffix = out_relative_suffix(abs_dir, out)
+    if suffix is None:
+        raise OptPOutStableError("include path escapes $out")
+    if not is_under_any(os.path.realpath(dest_root), roots):
+        raise OptPOutStableError("include shadow dest_root not writable")
+    dest = Path(dest_root) / SHADOW_DIRNAME / Path(*suffix.split("/"))
+    dest.mkdir(parents=True, exist_ok=True)
+    created.append(str(dest))
+    src_root = Path(abs_dir)
+    if src_root.is_dir():
+        for src in sorted(src_root.iterdir()):
+            if not src.is_file() or src.is_symlink():
+                continue
+            if src.suffix != ".h":
                 continue
             atomic_copy(src, dest / src.name)
             created.append(str(dest / src.name))
@@ -3051,9 +3104,11 @@ def stabilize_out_rooted_includes_and_outdirs(
     """Rewrite $out-rooted -I and outdir-family to relative SHADOW paths.
 
     Returns (new_argv, copyback_pairs, exec_cwd_override). Non-$out paths
-    stay unchanged.     Autogen/global-autogen, ``.../build/include``, ``.../build/lib/include``, and
-    ``stage2/src/<package>/lib/include`` include dirs are materialized; other
-    build-tree -I maps onto the shadow outdir without copying store .hi/.o.
+    stay unchanged.     Autogen/global-autogen, ``.../build/include``, ``.../build/lib/include``,
+    ``stage2/src/<package>/lib/include``, and exact six-part
+    ``stage2/build/<role>/<platform>/<package>/build`` include dirs are
+    materialized; other build-tree -I maps onto the shadow outdir without copying
+    store .hi/.o.
     """
     cwd_real = os.path.realpath(cwd)
 
@@ -3117,11 +3172,15 @@ def stabilize_out_rooted_includes_and_outdirs(
     def map_path(abs_path: str, *, role: str) -> str:
         """role: outdir | autogen | include_dir"""
         key = posix(os.path.normpath(abs_path))
-        if key in path_map:
-            return path_map[key]
         suffix = under_out(abs_path)
         if suffix is None:
             raise OptPOutStableError("stabilize path escapes $out")
+        if key in path_map:
+            if role == "include_dir" and _is_stage2_package_dist_build_suffix(suffix):
+                materialize_package_dist_build_configure_headers(
+                    abs_path, out, rel_base, roots, created
+                )
+            return path_map[key]
         rel = hashed_rel(suffix)
         shadow_abs = str(Path(rel_base) / Path(*rel.split("/")))
         Path(shadow_abs).mkdir(parents=True, exist_ok=True)
@@ -3133,6 +3192,10 @@ def stabilize_out_rooted_includes_and_outdirs(
                 copyback.append(pair)
         elif role == "autogen":
             materialize_include_tree(abs_path, out, rel_base, roots, created)
+        elif role == "include_dir" and _is_stage2_package_dist_build_suffix(suffix):
+            materialize_package_dist_build_configure_headers(
+                abs_path, out, rel_base, roots, created
+            )
         elif role == "include_dir" and _is_materialize_include_suffix(suffix):
             materialize_include_tree(abs_path, out, rel_base, roots, created)
         path_map[key] = rel
