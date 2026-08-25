@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T100000Z-0020-rev45-stage2-src-lib-include-causal-characterization",
+  "parent_failure": "2026-08-26T090000Z-0020-rev44-first-realization-standing-auth",
+  "parent_review": "2026-08-26T093500Z-0020-rev44-first-realization-failure-adversarial-review",
+  "head": "5a12502",
+  "helper_rev44_sha256": "a962967f282eb5de1b08289e44c5368fc3818c8d66d310171de02ceba1c7e5e9",
+  "rev44_out": "/nix/store/wgnl1s172sr9z76ihy86ddj5m2axsk4x-ghc-jvm-native-oracle-9.14",
+  "forensics": ".cache/forensics/rev44-first-090000Z/wgnl1s17-incomplete",
+  "forensics_prior_preserved": [
+    ".cache/forensics/rev42-first-032000Z/qr3aa9a41-incomplete",
+    ".cache/forensics/rev43-first-070000Z/1rx48znv-incomplete"
+  ],
+  "causal_characterization_label": "FACT",
+  "argv_reconstruction": {
+    "package": "host:time-1.15",
+    "module": "Data.Time.Clock.Internal.CTimespec",
+    "phase": "C Compiler",
+    "pre_i_source_absolute": "/nix/store/wgnl1s172sr9z76ihy86ddj5m2axsk4x-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/include",
+    "pre_i_build_lib_absolute": "/nix/store/wgnl1s172sr9z76ihy86ddj5m2axsk4x-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/time-1.15/build/lib/include",
+    "post_i_source_rev44_relative": ".p-det-optp-out-stable/stage2/src/time-1.15/lib/include",
+    "post_i_build_lib_rev44_relative": ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/lib/include",
+    "outputdir_absolute": "/nix/store/wgnl1s172sr9z76ihy86ddj5m2axsk4x-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/time-1.15/build",
+    "method": "replayed stabilize_out_rooted_includes_and_outdirs with Rev44 helper and preserved $out store path"
+  },
+  "facts": {
+    "hstime_under_real_out_stage2_src_lib_include": true,
+    "hstime_sha256": "0d81dce4b10e23e9b075410b62fef871fac66b68976c98f913a3dfede37404bf",
+    "hstime_bytes": 558,
+    "hstimeconfig_under_real_out_build_lib_include": true,
+    "hstimeconfig_sha256": "5a0d40697e45123ca2744afde15b9370e746b9db6bb18304ea6054ea15c285af",
+    "hstimeconfig_bytes": 5861,
+    "rev44_shadow_stage2_src_lib_include_empty": true,
+    "rev44_shadow_build_lib_include_materialized": true,
+    "rev44_shadow_hstimeconfig_present": true,
+    "rev44_shadow_hstime_absent": true,
+    "time_modules_1_through_14_compiled_in_090000Z_log": true,
+    "ctimespec_c_compiler_failed_hstime_not_found": true,
+    "optp_out_stable_error_seen": false
+  },
+  "inference_closed": {
+    "prior_label": "INFERENCE",
+    "closed_to": "FACT",
+    "method": "090000Z forensics + Rev44 argv replay on preserved $out paths"
+  },
+  "fix_scope": "bounded $out/stage2/src/<package>/lib/include materialization alongside existing build/include and build/lib/include",
+  "wire20_permitted": false,
+  "build_launched": false,
+  "recorded_at_utc": "2026-08-25T192500Z"
+}
