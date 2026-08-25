@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T073500Z-0020-rev43-first-realization-failure-adversarial-review",
+  "review_question": "070000Z Rev43 first realization FAILED at stage2 time-1.15 HsCpp missing HsTimeConfig.h while ghc-internal succeeded: supervision hygiene; partial Rev43 success; failure class; fix_permitted for bounded build/lib/include extension; retry/check-rebuild/wire20 gates; P0/P1.",
+  "base_commit": "b79e710d0eed5e218e96aa140f360be026e947ca",
+  "failure_evidence": "oracle/0001/evidence/2026-08-26T070000Z-0020-rev43-first-realization-standing-auth",
+  "authorizing_review": "oracle/0001/evidence/2026-08-26T063000Z-0020-rev43-build-include-materialize-adversarial-review",
+  "prior_rev43_review": "oracle/0001/evidence/2026-08-26T063000Z-0020-rev43-build-include-materialize-adversarial-review",
+  "helper_path": "nix/optp_out_stable.py",
+  "helper_revision": 43,
+  "helper_sha256": "d0919f64ecab63599c5f574532e37aa8f39e6638243bf89d0b1978dcb5a77cf3",
+  "rev43_drv": "/nix/store/0apd2s2z0qfp3dp9f5jfpmfas95972a8-ghc-jvm-native-oracle-9.14.drv",
+  "rev43_out": "/nix/store/1rx48znvjikffx7m7vax0fzi9zh3sck6-ghc-jvm-native-oracle-9.14",
+  "independent_checks_this_review": {
+    "head": "b79e710d0eed5e218e96aa140f360be026e947ca",
+    "helper_sha256": "d0919f64ecab63599c5f574532e37aa8f39e6638243bf89d0b1978dcb5a77cf3",
+    "nix_path_info_derivation_offline": "/nix/store/0apd2s2z0qfp3dp9f5jfpmfas95972a8-ghc-jvm-native-oracle-9.14.drv",
+    "nix_store_q_outputs": "/nix/store/1rx48znvjikffx7m7vax0fzi9zh3sck6-ghc-jvm-native-oracle-9.14",
+    "rev43_out_exists_on_disk": true,
+    "rev43_out_check_validity_rc": 1,
+    "rev43_out_valid": false,
+    "forensics_hstimeconfig_present_build_lib_include": true,
+    "forensics_ghc_internal_build_include_headers": true,
+    "070000Z_wall_seconds": 1372.3,
+    "070000Z_done_exit": 1,
+    "070000Z_no_check": true,
+    "070000Z_wire20_started": false,
+    "070000Z_launch_verification_ok": true,
+    "ghc_internal_completed_in_log": true,
+    "standing_auth_attempt_consumed": true,
+    "full_native_ghc_build_run": false,
+    "standing_auth_attempt_run": true,
+    "authorized_created": true,
+    "wire20_started": false,
+    "nix_build_launched": true,
+    "second_build_launched": false
+  },
+  "adversarial_answers": [
+    {
+      "q": 1,
+      "question": "Is supervision/evidence hygiene acceptable?",
+      "label": "FACT",
+      "answer": "Yes. launch-verification.json ok=true with heartbeat; caps wall 14400/no-output 3600/max-jobs 1/cores 4/substitute false; no --check/--rebuild; not_wire_20=true; incomplete out preserved (~3.2G); process cleanup verified; standing operator authorization recorded in AUTHORIZED referencing AGENTS.md rule 14."
+    },
+    {
+      "q": 2,
+      "question": "Did Rev43 partially succeed? Is failure class correct?",
+      "label": "FACT+INFERENCE",
+      "answer": "Yes partial success. FACT: ghc-internal Completed in log; HsBaseConfig.h/EventConfig.h under build/include in forensics. FACT: time-1.15 failed HsCpp HsTimeConfig.h not found; configure wrote HsTimeConfig.h under build/lib/include; build/include absent for time. Failure class stage2_host_time_hscpp_missing_generated_headers_build_lib_include is correct. INFERENCE: Rev43 build/include-only suffix insufficient for time layout; strong but not argv-proven."
+    },
+    {
+      "q": 3,
+      "question": "May fix_permitted become true for bounded remediation?",
+      "label": "DECISION",
+      "answer": "Yes. fix_permitted=true for bounded Rev44 (or Rev43 extension) materializing configure-generated headers for include_dir paths with suffix build/lib/include (and/or generalized bounded include-tree materialization for known HsCpp header layouts) with mandatory characterization covering time-1.15 before any production retry. Does not authorize wire 20 or oracle weakening."
+    },
+    {
+      "q": 4,
+      "question": "May another standing-auth attempt / check-rebuild be launched?",
+      "label": "DECISION",
+      "answer": "No. standing_auth_attempt_consumed=true for the authorized Rev43 first realization. retry_permitted=false; first_realization_retry_permitted=false; check_rebuild_permitted=false. Out invalid. Another supervised attempt requires bounded fix + passing characterization + fresh review + operator authorization. No --check until valid out exists."
+    },
+    {
+      "q": 5,
+      "question": "Must wire20_permitted remain false?",
+      "label": "DECISION",
+      "answer": "Yes. wire20_permitted=false. Production Rev43 first realization failed; AC6 false; ABI-src residual open."
+    },
+    {
+      "q": 6,
+      "question": "P0/P1 findings?",
+      "label": "FACT",
+      "answer": "1 P0 (production failure blocks valid out/AC6). 3 P1 (build/lib/include scope gap; micro-suite layout gap; ABI-src residual). See findings.json."
+    }
+  ],
+  "verdict": {
+    "failure_accepted": true,
+    "rev43_partial_success": true,
+    "fix_permitted": true,
+    "fix_permitted_scope": "bounded materialization for build/lib/include (and/or generalized bounded include_dir header delivery) with mandatory time-1.15 characterization before production retry",
+    "retry_permitted": false,
+    "first_realization_retry_permitted": false,
+    "check_rebuild_permitted": false,
+    "standing_auth_attempt_consumed": true,
+    "wire20_permitted": false,
+    "ac6": false,
+    "goal_complete": false,
+    "text": "070000Z Rev43 first realization failure accepted. ghc-internal HsCpp cleared (Rev43 build/include fix verified). time-1.15 failed on HsTimeConfig.h under build/lib/include. fix_permitted=true for bounded next revision extending include_dir materialization. standing_auth_attempt_consumed=true. retry_permitted=false; check_rebuild_permitted=false; wire20_permitted=false. AC6 false. Do not launch wire 20 or another build from this review alone. No push."
+  },
+  "failure_accepted": true,
+  "rev43_partial_success": true,
+  "fix_permitted": true,
+  "retry_permitted": false,
+  "first_realization_retry_permitted": false,
+  "check_rebuild_permitted": false,
+  "standing_auth_attempt_consumed": true,
+  "wire20_permitted": false,
+  "ac6": false,
+  "goal_complete": false,
+  "p0_count": 1,
+  "p1_count": 3,
+  "findings": [
+    {
+      "id": "REV43-FAIL-ADV-P0-01",
+      "severity": "P0",
+      "summary": "Rev43 first realization failed; out 1rx48znv… invalid; AC6/check-rebuild/wire20 blocked"
+    },
+    {
+      "id": "REV43-FAIL-ADV-P1-01",
+      "severity": "P1",
+      "summary": "Rev43 build/include suffix insufficient; time-1.15 uses build/lib/include for HsTimeConfig.h"
+    },
+    {
+      "id": "REV43-FAIL-ADV-P1-02",
+      "severity": "P1",
+      "summary": "060000Z/063000Z characterization did not cover time-1.15 HsCpp header layout"
+    },
+    {
+      "id": "REV43-FAIL-ADV-P1-03",
+      "severity": "P1",
+      "summary": "Wire-19 ABI-src residual (~31.47%) still blocks wire20/AC6 after partial Rev43 success"
+    }
+  ],
+  "closures": [
+    {
+      "id": "REV42-FAIL-ADV-P1-03",
+      "status": "production_verified_closed",
+      "method": "070000Z ghc-internal Completed; build/include headers present in forensics"
+    }
+  ],
+  "constraints_honored": {
+    "recipe_semantics_read_only": true,
+    "nix_untouched_by_this_review": true,
+    "live_helper_untouched_by_this_review": true,
+    "test_optp_out_stable_untouched": true,
+    "no_second_build": true,
+    "no_check_rebuild": true,
+    "no_wire_20": true,
+    "no_push": true
+  }
+}

@@ -1,0 +1,26 @@
+[
+  {
+    "id": "REV43-FAIL-ADV-P0-01",
+    "severity": "P0",
+    "summary": "Rev43 first realization failed; out 1rx48znv… invalid; AC6/check-rebuild/wire20 blocked",
+    "detail": "070000Z done exit=1 wall≈1372.3s; nix-store --check-validity rc=1; no check-rebuild launched."
+  },
+  {
+    "id": "REV43-FAIL-ADV-P1-01",
+    "severity": "P1",
+    "summary": "Rev43 build/include suffix insufficient; time-1.15 uses build/lib/include for HsTimeConfig.h",
+    "detail": "Forensics: HsTimeConfig.h at stage2/build/host/.../time-1.15/build/lib/include/; build/include absent. Rev43 materialize_include_tree triggers on .../build/include suffix only."
+  },
+  {
+    "id": "REV43-FAIL-ADV-P1-02",
+    "severity": "P1",
+    "summary": "060000Z/063000Z characterization did not cover time-1.15 HsCpp header layout",
+    "detail": "ghc-internal build/include covered; time build/lib/include not in suite."
+  },
+  {
+    "id": "REV43-FAIL-ADV-P1-03",
+    "severity": "P1",
+    "summary": "Wire-19 ABI-src residual (~31.47%) still blocks wire20/AC6",
+    "detail": "Carry-forward from 063000Z; unchanged by partial Rev43 production progress."
+  }
+]
