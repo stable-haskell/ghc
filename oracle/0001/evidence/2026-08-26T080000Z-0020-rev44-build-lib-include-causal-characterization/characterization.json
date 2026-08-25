@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T080000Z-0020-rev44-build-lib-include-causal-characterization",
+  "parent_failure": "2026-08-26T070000Z-0020-rev43-first-realization-standing-auth",
+  "parent_review": "2026-08-26T073500Z-0020-rev43-first-realization-failure-adversarial-review",
+  "head": "e477b50",
+  "helper_rev43_sha256": "d0919f64ecab63599c5f574532e37aa8f39e6638243bf89d0b1978dcb5a77cf3",
+  "rev43_out": "/nix/store/1rx48znvjikffx7m7vax0fzi9zh3sck6-ghc-jvm-native-oracle-9.14",
+  "forensics": ".cache/forensics/rev43-first-070000Z/1rx48znv-incomplete",
+  "forensics_rev42_preserved": ".cache/forensics/rev42-first-032000Z/qr3aa9a41-incomplete",
+  "causal_characterization_label": "FACT",
+  "argv_reconstruction": {
+    "package": "host:time-1.15",
+    "pre_i_absolute": "/nix/store/1rx48znvjikffx7m7vax0fzi9zh3sck6-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/time-1.15/build/lib/include",
+    "post_i_rev43_relative": ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/lib/include",
+    "outputdir_absolute": "/nix/store/1rx48znvjikffx7m7vax0fzi9zh3sck6-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/time-1.15/build",
+    "method": "replayed stabilize_out_rooted_includes_and_outdirs with Rev43 helper at e477b50 and $out store path"
+  },
+  "facts": {
+    "hstimeconfig_under_real_out_build_lib_include": true,
+    "hstimeconfig_sha256": "5a0d40697e45123ca2744afde15b9370e746b9db6bb18304ea6054ea15c285af",
+    "hstimeconfig_bytes": 5861,
+    "rev43_shadow_build_lib_include_empty": true,
+    "ghc_internal_completed_in_070000Z_log": true,
+    "hsbaseconfig_under_real_out_build_include": true,
+    "rev43_shadow_build_include_materialized": true,
+    "rev43_materialized_ghi_headers": [
+      "HsBaseConfig.h",
+      "EventConfig.h",
+      "HsIntegerGmp.h"
+    ],
+    "time_build_include_dir_absent": true,
+    "optp_out_stable_error_seen": false
+  },
+  "inference_closed": {
+    "prior_label": "INFERENCE",
+    "closed_to": "FACT",
+    "method": "070000Z forensics + Rev43 argv replay on preserved $out paths"
+  },
+  "fix_scope": "bounded .../build/lib/include materialization alongside existing .../build/include",
+  "wire20_permitted": false,
+  "build_launched": false,
+  "recorded_at_utc": "2026-08-25T182500Z"
+}
