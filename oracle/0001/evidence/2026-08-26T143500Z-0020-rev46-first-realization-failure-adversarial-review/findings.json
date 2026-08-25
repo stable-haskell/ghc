@@ -1,0 +1,26 @@
+[
+  {
+    "id": "REV46-FAIL-ADV-P0-01",
+    "severity": "P0",
+    "summary": "Rev46 first realization failed; out 8a2v95l9… invalid",
+    "detail": "done exit=1 wall≈1604.5s; nix-store path exists but output not valid."
+  },
+  {
+    "id": "REV46-FAIL-ADV-P1-01",
+    "severity": "P1",
+    "summary": "host:ghc-9.14 HsCpp missing primop .hs-incl; same six-part build/ topology as Rev46",
+    "detail": "primop-vector-uniques.hs-incl, primop-data-decl.hs-incl, primop-vector-tys-exports.hs-incl at real stage2/build/host/.../ghc-9.14/build/; Rev46 materializes .h only."
+  },
+  {
+    "id": "REV46-FAIL-ADV-P1-02",
+    "severity": "P1",
+    "summary": "Named-only three primop files unsafe; 20 top-level .hs-incl on disk",
+    "detail": "141500Z characterization; bounded Rev47 must extend filter not hardcode primop names."
+  },
+  {
+    "id": "REV46-FAIL-ADV-P1-03",
+    "severity": "P1",
+    "summary": "Wire-19 ABI-src residual carry-forward",
+    "detail": "Unchanged."
+  }
+]

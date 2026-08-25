@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T141500Z-0020-rev47-primop-hs-incl-build-root-causal-characterization",
+  "prior_evidence": "2026-08-26T140000Z-0020-rev46-first-realization-standing-auth",
+  "helper_sha256": "645e0eefe03a22df75d8ef6583b1a8ef55dd98fefcae49edb7ff1daff15d2da1",
+  "out": "/nix/store/8a2v95l9vc5r8qx9cms4kw9d3c654df6-ghc-jvm-native-oracle-9.14",
+  "forensics": ".cache/forensics/rev46-first-140000Z/8a2v95l9-incomplete",
+  "shared_build_root_rel": "stage2/build/host/aarch64-apple-darwin/ghc-9.14/build",
+  "is_stage2_package_dist_build_suffix": true,
+  "topology_argv": {
+    "pre_i": "$out/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build",
+    "post_i": ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build",
+    "outputdir": "$out/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build"
+  },
+  "directory_control": {
+    "rel": "stage2/build/host/aarch64-apple-darwin/directory-1.3.10.0/build",
+    "rev46_shadow_has_hsdirectoryconfig": true,
+    "hsdirectoryconfig_sha256": "8637973883d8c8288c3926ea77536a7a7ca5209aeccd0f076f05e2e1779857d8"
+  },
+  "rev46_shadow_has_hs_incl": false,
+  "rev46_materializer_filter": "top_level_regular_dot_h_only",
+  "top_level_hs_incl_count_real": 20,
+  "missing_at_failure": {
+    "primop-vector-uniques.hs-incl": {
+      "bytes": 2354,
+      "sha256": "fecedaed773d5f2a57852a2eaeb46003bcba01990aefa3690b08209e83250287"
+    },
+    "primop-data-decl.hs-incl": {
+      "bytes": 17201,
+      "sha256": "d9490cec4846bc28f4cf91cef6a1ea0a14a38048bb21a9af1310560af553ff54"
+    },
+    "primop-vector-tys-exports.hs-incl": {
+      "bytes": 1274,
+      "sha256": "fcd058ec6dd84ff9e5f055330d963f343fe4a6bf19eccfe2ee94f91a862247cf"
+    }
+  },
+  "named_only_three_unsafe": true,
+  "bounded_rev47_scope": "extend_same_six_part_topology_materializer_to_top_level_regular_dot_hs_incl",
+  "recorded_at_utc": "2026-08-25T220000Z"
+}
