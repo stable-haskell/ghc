@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T131500Z-0020-p-det-optp-stage2-rev46-package-dist-build-configure-header-materialize",
+  "prior_evidence": "2026-08-26T120000Z-0020-rev46-build-root-configure-header-causal-characterization",
+  "authorizing_review": "2026-08-26T113500Z-0020-rev45-first-realization-failure-adversarial-review",
+  "helper_sha256": "645e0eefe03a22df75d8ef6583b1a8ef55dd98fefcae49edb7ff1daff15d2da1",
+  "prior_helper_sha256": "74777d73626516bf86945754e534a147c57b997cca29b25baf20a772a6c25d6d",
+  "topology_predicate": {
+    "suffix_parts": 6,
+    "pattern": "stage2/build/<host|build>/<platform>/<package>/build",
+    "roles": ["host", "build"],
+    "not_matched": [
+      "build/include",
+      "build/lib/include",
+      "stage2/src/<package>/lib/include",
+      "stage2/src/<package>/build",
+      "extra_nested_segments",
+      "non_host_build_roles"
+    ]
+  },
+  "materializer": "materialize_package_dist_build_configure_headers",
+  "materializer_filter": "top_level_regular_dot_h_only",
+  "outdir_include_alias_materialize": true,
+  "forensics_header_sha256": "8637973883d8c8288c3926ea77536a7a7ca5209aeccd0f076f05e2e1779857d8",
+  "production_build_launched": false,
+  "recorded_at_utc": "2026-08-25T210500Z"
+}
