@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "not_an_oracle": true,
+  "changed_conf": 32,
+  "samples": [
+    {
+      "path": "cabal-store/stage1/build/aarch64-apple-darwin/package.conf.d/happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1.conf",
+      "only_orig_lines_head": [
+        "abi:                  5a8e5b423e756a3f1e38fe9d1d660c03"
+      ],
+      "only_check_lines_head": [
+        "abi:                  f2946b9cb90e5f681dd48236557dc972"
+      ],
+      "n_only_orig": 1,
+      "n_only_check": 1
+    },
+    {
+      "path": "cabal-store/stage1/build/aarch64-apple-darwin/package.conf.d/happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803.conf",
+      "only_orig_lines_head": [
+        "abi:                  9376d2db42482ed18d484bde95e95b67"
+      ],
+      "only_check_lines_head": [
+        "abi:                  ec7cdff3fb597b9446a17f2be395acf3"
+      ],
+      "n_only_orig": 1,
+      "n_only_check": 1
+    },
+    {
+      "path": "cabal-store/stage1/build/aarch64-apple-darwin/package.conf.d/happy-lib-2.1.7-l-tabular-f6c6d9a86b8355bdf59d404cbe4d5e009aa6276ebc2be4bb59fce274c0e56478.conf",
+      "only_orig_lines_head": [
+        "abi:                  01fdfa201c2f02b954ae6bfd137243ff"
+      ],
+      "only_check_lines_head": [
+        "abi:                  2ffae13cdfd59b2f324c929d87597186"
+      ],
+      "n_only_orig": 1,
+      "n_only_check": 1
+    },
+    {
+      "path": "cabal-store/stage2/build/aarch64-apple-darwin/package.conf.d/happy-lib-2.1.5-l-backend-glr-c59ba8169e77ce8461f2aec13f46cdea4b626386ba0505ea281e74b27f65a08d.conf",
+      "only_orig_lines_head": [
+        "abi:                  f06cf05591cb5e16812d6506f8c0571e"
+      ],
+      "only_check_lines_head": [
+        "abi:                  f7a1666e031852c9cdb845b045e53572"
+      ],
+      "n_only_orig": 1,
+      "n_only_check": 1
+    },
+    {
+      "path": "cabal-store/stage2/build/aarch64-apple-darwin/package.conf.d/happy-lib-2.1.5-l-backend-lalr-23bc1ffa0bf41a7f975d1e8c28805e734e8bb56941a04803615f6f50b944d1f4.conf",
+      "only_orig_lines_head": [
+        "abi:                  61753b61728c17f926cc5771a9871d99"
+      ],
+      "only_check_lines_head": [
+        "abi:                  13ec33f3265f9d0171fee2e8dbe8d854"
+      ],
+      "n_only_orig": 1,
+      "n_only_check": 1
+    },
+    {
+      "path": "cabal-store/stage2/build/aarch64-apple-darwin/package.conf.d/happy-lib-2.1.5-l-tabular-36d62379aac9a71120ab39f08ec8543f5dd085242be5ef7006298d034dac050a.conf",
+      "only_orig_lines_head": [
+        "abi:                  69d4a92626f6d1cdad3a735c088c2011"
+      ],
+      "only_check_lines_head": [
+        "abi:                  5ab0d58cd7c5b107c258df4c440e9788"
+      ],
+      "n_only_orig": 1,
+      "n_only_check": 1
+    },
+    {
+      "path": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/Cabal-3.17.0.1.conf",
+      "only_orig_lines_head": [
+        "abi:                  58e4ca4c6a22e60fd3ba56ce1f0fe77e"
+      ],
+      "only_check_lines_head": [
+        "abi:                  b9a758e828690063d2c50d8fd967104a"
+      ],
+      "n_only_orig": 1,
+      "n_only_check": 1
+    },
+    {
+      "path": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/Cabal-syntax-3.17.0.0.conf",
+      "only_orig_lines_head": [
+        "abi:                  9e56becbba8f351bc490c16b7d85638f"
+      ],
+      "only_check_lines_head": [
+        "abi:                  b851ec36d8e68d41d3215d629f39854b"
+      ],
+      "n_only_orig": 1,
+      "n_only_check": 1
+    }
+  ]
+}

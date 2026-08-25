@@ -1,0 +1,818 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Paths_haddock_api [self-recomp] 9140
+  ABI hash: 2cdb8615a6ef396183d1105ab9671327
+  interface hash: 049a80805fb70292a436153c171fa28c
+  export avails hash: 4b73fdae994fd7e0371c00c763638e20
+  orphan-like hash: 31427dcccd228f16c90eaac199127c6f
+Self-Recomp
+  src hash: f55cf5a6aa20e6277b4e0212c2ea22ec
+  flags: fingerprint: 3d64a9adb90419d0e5952ea766fc2fbc
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 6f822c925311592eb184fbd12f3ace13
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import  -/  Control.Exception 6ff1f858122111983499d40a4b26838f,
+           import  -/  Data.Version 48d3ff1c9505a1f3947eabcc09ffcec5,
+           import  -/  Prelude a6a4bc16907072e3734a0dac8c24457c,
+           import  -/  System.Environment 79c5343cf309f8430f6b9ac6e76d5bf8,
+           import  -/  GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,
+           import  -/  GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,
+           import  -/  GHC.Internal.Data.Version 095ffd3c8799449fd4ac2870504f3365,
+           import  -/  GHC.Internal.IO 190677b40dea2a5a6da34d2ccbf60f8c,
+           import  -/  GHC.Internal.IO.Exception bdddbf3a3bddfcfdf6cd351a98de4f3a,
+           import  -/  GHC.Internal.System.Environment f928417fa7f65a577f72a3d2735d4402,
+           import  -/  GHC.Internal.Types 7d23df6381a0a43ffe5f6133a5611290,
+           addDependentFile ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/cabal_macros.h" 6b483b977b3ca709d3fd1238ac98669b]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  getBinDir
+  getDataDir
+  getDataFileName
+  getDynLibDir
+  getLibDir
+  getLibexecDir
+  getSysconfDir
+  version
+defaults:
+direct module dependencies:
+boot module dependencies:
+direct package dependencies: (normal, base-4.22.0.0)
+plugin package dependencies:
+trusted package dependencies: base-4.22.0.0
+orphans: GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext
+family instance modules: GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Data.Version GHC.Internal.Generics
+                         GHC.Internal.IO.Exception
+e3db644eae6109c27a82919aa41f05ae
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+bdfd8ec575a67bb7c9c81dce794ffc0d
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+aa10e5a2c29c4318632d4640c89cd2b2
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Paths_haddock_api"#]
+b57d944f9816370d18614528d1fd3767
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+d9daf6e034f5579deb824a71a00b7f65
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "haddock-api-2.33.0"#]
+b5303aa41f2b94c07c8dd55c7dc3f16b
+  getBinDir :: GHC.Internal.Types.IO GHC.Internal.IO.FilePath
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              getBinDir1
+                `cast`
+              (Sym (GHC.Internal.Types.N:IO <GHC.Internal.IO.FilePath>_R))]
+d4224099ee860b3b06430f5435525154
+  getBinDir1 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (eta['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                    GHC.Internal.Prim.RealWorld)[OneShot] ->
+              GHC.Internal.Prim.catch#
+                @GHC.Internal.Types.LiftedRep
+                @'GHC.Internal.Types.Lifted
+                @GHC.Internal.IO.FilePath
+                @GHC.Internal.Exception.Type.SomeException
+                getBinDir6
+                getBinDir2
+                eta]
+eea735bf0e476176f1c6cd2b19b92863
+  getBinDir2 ::
+    GHC.Internal.Exception.Type.SomeException
+    -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1P(SP(SP(SL),L,L,L,L,L),L,L)><L>,
+   Unfolding: Core: <vanilla>
+              \ (e1['GHC.Internal.Types.Many] :: GHC.Internal.Exception.Type.SomeException)[OneShot]
+                (eta1['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                     GHC.Internal.Prim.RealWorld)[OneShot] ->
+              case e1 of wild { GHC.Internal.Exception.Type.SomeException e2 $dException1 $dIP e3 ->
+              case GHC.Internal.Data.Typeable.Internal.sameTypeRep
+                     @(*)
+                     @(*)
+                     @e2
+                     @GHC.Internal.IO.Exception.IOException
+                     (GHC.Internal.Data.Typeable.Internal.typeRep#
+                        @(*)
+                        @e2
+                        (GHC.Internal.Exception.Type.$p1Exception @e2 $dException1))
+                     GHC.Internal.IO.Exception.$fExceptionIOException4 of wild1 {
+                GHC.Internal.Types.False
+                -> GHC.Internal.Prim.raiseIO#
+                     @'GHC.Internal.Types.Lifted
+                     @GHC.Internal.Types.LiftedRep
+                     @GHC.Internal.Exception.Type.SomeException
+                     @GHC.Internal.IO.FilePath
+                     wild
+                     eta1
+                GHC.Internal.Types.True
+                -> GHC.Internal.Prim.catch#
+                     @GHC.Internal.Types.LiftedRep
+                     @'GHC.Internal.Types.Lifted
+                     @GHC.Internal.IO.FilePath
+                     @GHC.Internal.Exception.Type.SomeException
+                     getBinDir3
+                     (GHC.Internal.IO.catch2 @GHC.Internal.IO.FilePath wild)
+                     eta1 } }]
+2dd56511335af1dbd61f7ec2e35ee3ed
+  getBinDir3 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [TagSig: <TagTuple[TagDunno]>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                  GHC.Internal.Prim.RealWorld)[OneShot] ->
+              (# s, getBinDir4 #)]
+d19933c26b7972dc278c3051f731cdf1
+  getBinDir4 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# getBinDir5]
+9c9a63293477ec8acc63961e8a2ddaaa
+  getBinDir5 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/bin"#]
+62a3365dcda69462467b6906c86c1ddb
+  getBinDir6 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.Base.String #)
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              GHC.Internal.System.Environment.getEnv1 getBinDir7]
+b3f7b1c75a6d970e24f9b8dd43f92413
+  getBinDir7 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# getBinDir8]
+5f1146fcef1dbc0317e537457ba5180f
+  getBinDir8 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "haddock_api_bindir"#]
+c2413e07302cea77026b9f5ccef3752e
+  getDataDir :: GHC.Internal.Types.IO GHC.Internal.IO.FilePath
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              getDataDir1
+                `cast`
+              (Sym (GHC.Internal.Types.N:IO <GHC.Internal.IO.FilePath>_R))]
+f85740948fca4baa13884eeffe365c80
+  getDataDir1 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (eta['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                    GHC.Internal.Prim.RealWorld)[OneShot] ->
+              GHC.Internal.Prim.catch#
+                @GHC.Internal.Types.LiftedRep
+                @'GHC.Internal.Types.Lifted
+                @GHC.Internal.IO.FilePath
+                @GHC.Internal.Exception.Type.SomeException
+                getDataDir6
+                getDataDir2
+                eta]
+afa5b83ed051bc3e4771bf79f4934c51
+  getDataDir2 ::
+    GHC.Internal.Exception.Type.SomeException
+    -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1P(SP(SP(SL),L,L,L,L,L),L,L)><L>,
+   Unfolding: Core: <vanilla>
+              \ (e1['GHC.Internal.Types.Many] :: GHC.Internal.Exception.Type.SomeException)[OneShot]
+                (eta1['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                     GHC.Internal.Prim.RealWorld)[OneShot] ->
+              case e1 of wild { GHC.Internal.Exception.Type.SomeException e2 $dException1 $dIP e3 ->
+              case GHC.Internal.Data.Typeable.Internal.sameTypeRep
+                     @(*)
+                     @(*)
+                     @e2
+                     @GHC.Internal.IO.Exception.IOException
+                     (GHC.Internal.Data.Typeable.Internal.typeRep#
+                        @(*)
+                        @e2
+                        (GHC.Internal.Exception.Type.$p1Exception @e2 $dException1))
+                     GHC.Internal.IO.Exception.$fExceptionIOException4 of wild1 {
+                GHC.Internal.Types.False
+                -> GHC.Internal.Prim.raiseIO#
+                     @'GHC.Internal.Types.Lifted
+                     @GHC.Internal.Types.LiftedRep
+                     @GHC.Internal.Exception.Type.SomeException
+                     @GHC.Internal.IO.FilePath
+                     wild
+                     eta1
+                GHC.Internal.Types.True
+                -> GHC.Internal.Prim.catch#
+                     @GHC.Internal.Types.LiftedRep
+                     @'GHC.Internal.Types.Lifted
+                     @GHC.Internal.IO.FilePath
+                     @GHC.Internal.Exception.Type.SomeException
+                     getDataDir3
+                     (GHC.Internal.IO.catch2 @GHC.Internal.IO.FilePath wild)
+                     eta1 } }]
+f240e49e10b040705307f18c0b5ed6cb
+  getDataDir3 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [TagSig: <TagTuple[TagDunno]>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                  GHC.Internal.Prim.RealWorld)[OneShot] ->
+              (# s, getDataDir4 #)]
+aca89044d930192c2934ba6c627316d6
+  getDataDir4 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# getDataDir5]
+9a1d104cf978c970c1af61f42e26d15b
+  getDataDir5 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/haddock-api-2.33.0/share"#]
+c85190c89275a80ca57f3caf32f47f76
+  getDataDir6 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.Base.String #)
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              GHC.Internal.System.Environment.getEnv1 getDataDir7]
+2e16da7a3da27702faf8bfec87456f3d
+  getDataDir7 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# getDataDir8]
+890d23197bb950af97d13efa72f8f4ca
+  getDataDir8 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "haddock_api_datadir"#]
+3e81e2efb6d7885e96867a56e5866901
+  getDataFileName ::
+    GHC.Internal.IO.FilePath
+    -> GHC.Internal.Types.IO GHC.Internal.IO.FilePath
+  [TagSig: <TagTuple[TagDunno]>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <ML><L>, CPR: 1,
+   Unfolding: Core: <vanilla>
+              getDataFileName1
+                `cast`
+              (<GHC.Internal.IO.FilePath>_R
+               %<'GHC.Internal.Types.Many>_N ->_R Sym (GHC.Internal.Types.N:IO
+                                                           <GHC.Internal.IO.FilePath>_R))]
+888e1eaff07caa4107f1053dfa5fd915
+  getDataFileName1 ::
+    GHC.Internal.IO.FilePath
+    -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [TagSig: <TagTuple[TagDunno]>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <ML><L>, CPR: 1,
+   Unfolding: Core: <vanilla>
+              \ (name['GHC.Internal.Types.Many] :: GHC.Internal.IO.FilePath)
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                  GHC.Internal.Prim.RealWorld)[OneShot] ->
+              case GHC.Internal.Prim.catch#
+                     @GHC.Internal.Types.LiftedRep
+                     @'GHC.Internal.Types.Lifted
+                     @GHC.Internal.IO.FilePath
+                     @GHC.Internal.Exception.Type.SomeException
+                     getDataDir6
+                     getDataDir2
+                     s of ds1 { (#,#) ipv ipv1 ->
+              (# ipv,
+                 case ipv1 of wild {
+                   [] -> name
+                   : ds ds2
+                   -> case ds of wild1 { GHC.Internal.Types.C# ds3 ->
+                      let {
+                        fail :: (# #) -> GHC.Internal.IO.FilePath
+                          JoinPoint(1) [Arity: 1, Strictness: <A>]
+                        = \ (ds4['GHC.Internal.Types.Many] :: (# #))[OneShot] ->
+                          case name of wild2 {
+                            [] -> wild
+                            : ipv2 ipv3
+                            -> case getDataFileName_lastChar
+                                      wild1
+                                      ds2 of wild3 { GHC.Internal.Types.C# x ->
+                               case x of wild4 {
+                                 DEFAULT
+                                 -> GHC.Internal.Base.++
+                                      @GHC.Internal.Types.Char
+                                      wild
+                                      (GHC.Internal.Types.:
+                                         @GHC.Internal.Types.Char
+                                         pathSeparator
+                                         wild2)
+                                 '/'#
+                                 -> GHC.Internal.Base.++ @GHC.Internal.Types.Char wild wild2 } } }
+                      } in
+                      case ds3 of ds4 {
+                        DEFAULT -> fail GHC.Internal.Types.(##)
+                        '.'#
+                        -> case ds2 of wild2 {
+                             [] -> name
+                             : ipv2 ipv3 -> fail GHC.Internal.Types.(##) } } } } #) }]
+a6f6a104a89e628b1b6856301e8cd444
+  getDataFileName_lastChar ::
+    GHC.Internal.Types.Char
+    -> [GHC.Internal.Types.Char] -> GHC.Internal.Types.Char
+  StrWork([~, !])
+  [HasNoCafRefs, TagSig: <TagDunno>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <ML><1L>]
+cdab56d1cdf1ec7617a5a158d7d27adf
+  getDynLibDir :: GHC.Internal.Types.IO GHC.Internal.IO.FilePath
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              getDynLibDir1
+                `cast`
+              (Sym (GHC.Internal.Types.N:IO <GHC.Internal.IO.FilePath>_R))]
+1c668d06936cbf2cc80736be537c55a6
+  getDynLibDir1 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (eta['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                    GHC.Internal.Prim.RealWorld)[OneShot] ->
+              GHC.Internal.Prim.catch#
+                @GHC.Internal.Types.LiftedRep
+                @'GHC.Internal.Types.Lifted
+                @GHC.Internal.IO.FilePath
+                @GHC.Internal.Exception.Type.SomeException
+                getDynLibDir6
+                getDynLibDir2
+                eta]
+356c41ce94df620500a763f7dbb21153
+  getDynLibDir2 ::
+    GHC.Internal.Exception.Type.SomeException
+    -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1P(SP(SP(SL),L,L,L,L,L),L,L)><L>,
+   Unfolding: Core: <vanilla>
+              \ (e1['GHC.Internal.Types.Many] :: GHC.Internal.Exception.Type.SomeException)[OneShot]
+                (eta1['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                     GHC.Internal.Prim.RealWorld)[OneShot] ->
+              case e1 of wild { GHC.Internal.Exception.Type.SomeException e2 $dException1 $dIP e3 ->
+              case GHC.Internal.Data.Typeable.Internal.sameTypeRep
+                     @(*)
+                     @(*)
+                     @e2
+                     @GHC.Internal.IO.Exception.IOException
+                     (GHC.Internal.Data.Typeable.Internal.typeRep#
+                        @(*)
+                        @e2
+                        (GHC.Internal.Exception.Type.$p1Exception @e2 $dException1))
+                     GHC.Internal.IO.Exception.$fExceptionIOException4 of wild1 {
+                GHC.Internal.Types.False
+                -> GHC.Internal.Prim.raiseIO#
+                     @'GHC.Internal.Types.Lifted
+                     @GHC.Internal.Types.LiftedRep
+                     @GHC.Internal.Exception.Type.SomeException
+                     @GHC.Internal.IO.FilePath
+                     wild
+                     eta1
+                GHC.Internal.Types.True
+                -> GHC.Internal.Prim.catch#
+                     @GHC.Internal.Types.LiftedRep
+                     @'GHC.Internal.Types.Lifted
+                     @GHC.Internal.IO.FilePath
+                     @GHC.Internal.Exception.Type.SomeException
+                     getDynLibDir3
+                     (GHC.Internal.IO.catch2 @GHC.Internal.IO.FilePath wild)
+                     eta1 } }]
+655d0841c63cc609f3390b451ffa50ad
+  getDynLibDir3 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [TagSig: <TagTuple[TagDunno]>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                  GHC.Internal.Prim.RealWorld)[OneShot] ->
+              (# s, getDynLibDir4 #)]
+49598b262e4ffb4da265b74bf9f8c23a
+  getDynLibDir4 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# getDynLibDir5]
+39f1339ea9dae6ecd71180a20854c015
+  getDynLibDir5 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib"#]
+0dbf3b6620d1abc37235f179a2b08bb7
+  getDynLibDir6 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.Base.String #)
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              GHC.Internal.System.Environment.getEnv1 getDynLibDir7]
+6993adf42b39630939e863dc076a19e9
+  getDynLibDir7 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# getDynLibDir8]
+bf97cefb99d332a29229e8d783d54042
+  getDynLibDir8 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "haddock_api_dynlibdir"#]
+a951de2dd2e57c53eb700f1c683fcd74
+  getLibDir :: GHC.Internal.Types.IO GHC.Internal.IO.FilePath
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              getLibDir1
+                `cast`
+              (Sym (GHC.Internal.Types.N:IO <GHC.Internal.IO.FilePath>_R))]
+c3fa8418cd62d6e569286b831af62fc3
+  getLibDir1 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (eta['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                    GHC.Internal.Prim.RealWorld)[OneShot] ->
+              GHC.Internal.Prim.catch#
+                @GHC.Internal.Types.LiftedRep
+                @'GHC.Internal.Types.Lifted
+                @GHC.Internal.IO.FilePath
+                @GHC.Internal.Exception.Type.SomeException
+                getLibDir6
+                getLibDir2
+                eta]
+a00e79d1448a71406618eff146177b4f
+  getLibDir2 ::
+    GHC.Internal.Exception.Type.SomeException
+    -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1P(SP(SP(SL),L,L,L,L,L),L,L)><L>,
+   Unfolding: Core: <vanilla>
+              \ (e1['GHC.Internal.Types.Many] :: GHC.Internal.Exception.Type.SomeException)[OneShot]
+                (eta1['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                     GHC.Internal.Prim.RealWorld)[OneShot] ->
+              case e1 of wild { GHC.Internal.Exception.Type.SomeException e2 $dException1 $dIP e3 ->
+              case GHC.Internal.Data.Typeable.Internal.sameTypeRep
+                     @(*)
+                     @(*)
+                     @e2
+                     @GHC.Internal.IO.Exception.IOException
+                     (GHC.Internal.Data.Typeable.Internal.typeRep#
+                        @(*)
+                        @e2
+                        (GHC.Internal.Exception.Type.$p1Exception @e2 $dException1))
+                     GHC.Internal.IO.Exception.$fExceptionIOException4 of wild1 {
+                GHC.Internal.Types.False
+                -> GHC.Internal.Prim.raiseIO#
+                     @'GHC.Internal.Types.Lifted
+                     @GHC.Internal.Types.LiftedRep
+                     @GHC.Internal.Exception.Type.SomeException
+                     @GHC.Internal.IO.FilePath
+                     wild
+                     eta1
+                GHC.Internal.Types.True
+                -> GHC.Internal.Prim.catch#
+                     @GHC.Internal.Types.LiftedRep
+                     @'GHC.Internal.Types.Lifted
+                     @GHC.Internal.IO.FilePath
+                     @GHC.Internal.Exception.Type.SomeException
+                     getLibDir3
+                     (GHC.Internal.IO.catch2 @GHC.Internal.IO.FilePath wild)
+                     eta1 } }]
+14025fae44bb7e375c783c5e50ff70fe
+  getLibDir3 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [TagSig: <TagTuple[TagDunno]>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                  GHC.Internal.Prim.RealWorld)[OneShot] ->
+              (# s, getLibDir4 #)]
+b33d8c0e7e5b796dd7b11f316cfaa480
+  getLibDir4 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# getLibDir5]
+18271c7f185447cff719bc1f08fdc16b
+  getLibDir5 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/haddock-api-2.33.0"#]
+5eddafdb81691be10952877555b449ae
+  getLibDir6 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.Base.String #)
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              GHC.Internal.System.Environment.getEnv1 getLibDir7]
+fb400da4f48865467362518e2b35d655
+  getLibDir7 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# getLibDir8]
+1d0951d08524d43287cbcd93189e6207
+  getLibDir8 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "haddock_api_libdir"#]
+cb5fca6cb353f606553aa6a64f235520
+  getLibexecDir :: GHC.Internal.Types.IO GHC.Internal.IO.FilePath
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              getLibexecDir1
+                `cast`
+              (Sym (GHC.Internal.Types.N:IO <GHC.Internal.IO.FilePath>_R))]
+bebc972f8aa093c57cc87b9c807bcf32
+  getLibexecDir1 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (eta['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                    GHC.Internal.Prim.RealWorld)[OneShot] ->
+              GHC.Internal.Prim.catch#
+                @GHC.Internal.Types.LiftedRep
+                @'GHC.Internal.Types.Lifted
+                @GHC.Internal.IO.FilePath
+                @GHC.Internal.Exception.Type.SomeException
+                getLibexecDir6
+                getLibexecDir2
+                eta]
+2ff82515f6e238a739a2a186756409fb
+  getLibexecDir2 ::
+    GHC.Internal.Exception.Type.SomeException
+    -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1P(SP(SP(SL),L,L,L,L,L),L,L)><L>,
+   Unfolding: Core: <vanilla>
+              \ (e1['GHC.Internal.Types.Many] :: GHC.Internal.Exception.Type.SomeException)[OneShot]
+                (eta1['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                     GHC.Internal.Prim.RealWorld)[OneShot] ->
+              case e1 of wild { GHC.Internal.Exception.Type.SomeException e2 $dException1 $dIP e3 ->
+              case GHC.Internal.Data.Typeable.Internal.sameTypeRep
+                     @(*)
+                     @(*)
+                     @e2
+                     @GHC.Internal.IO.Exception.IOException
+                     (GHC.Internal.Data.Typeable.Internal.typeRep#
+                        @(*)
+                        @e2
+                        (GHC.Internal.Exception.Type.$p1Exception @e2 $dException1))
+                     GHC.Internal.IO.Exception.$fExceptionIOException4 of wild1 {
+                GHC.Internal.Types.False
+                -> GHC.Internal.Prim.raiseIO#
+                     @'GHC.Internal.Types.Lifted
+                     @GHC.Internal.Types.LiftedRep
+                     @GHC.Internal.Exception.Type.SomeException
+                     @GHC.Internal.IO.FilePath
+                     wild
+                     eta1
+                GHC.Internal.Types.True
+                -> GHC.Internal.Prim.catch#
+                     @GHC.Internal.Types.LiftedRep
+                     @'GHC.Internal.Types.Lifted
+                     @GHC.Internal.IO.FilePath
+                     @GHC.Internal.Exception.Type.SomeException
+                     getLibexecDir3
+                     (GHC.Internal.IO.catch2 @GHC.Internal.IO.FilePath wild)
+                     eta1 } }]
+4a71341f51d318e7917976ce529c65fc
+  getLibexecDir3 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [TagSig: <TagTuple[TagDunno]>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                  GHC.Internal.Prim.RealWorld)[OneShot] ->
+              (# s, getLibexecDir4 #)]
+76e2d5610be7d6fd815191b7b6db0376
+  getLibexecDir4 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# getLibexecDir5]
+91b51975e83330c1eec22f15e7b58d6d
+  getLibexecDir5 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/haddock-api-2.33.0/libexec"#]
+2076412d5efda94392df17eabace3369
+  getLibexecDir6 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.Base.String #)
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              GHC.Internal.System.Environment.getEnv1 getLibexecDir7]
+1cea0adc8f6d1d247bf18dd0ddb6464c
+  getLibexecDir7 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# getLibexecDir8]
+51a9a69f5613a471c67b59983a44d4cc
+  getLibexecDir8 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "haddock_api_libexecdir"#]
+04a8d6e7072cb81f7d1954c0565ee89d
+  getSysconfDir :: GHC.Internal.Types.IO GHC.Internal.IO.FilePath
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              getSysconfDir1
+                `cast`
+              (Sym (GHC.Internal.Types.N:IO <GHC.Internal.IO.FilePath>_R))]
+d75476ef08f720fe2d93c7855e1c1810
+  getSysconfDir1 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (eta['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                    GHC.Internal.Prim.RealWorld)[OneShot] ->
+              GHC.Internal.Prim.catch#
+                @GHC.Internal.Types.LiftedRep
+                @'GHC.Internal.Types.Lifted
+                @GHC.Internal.IO.FilePath
+                @GHC.Internal.Exception.Type.SomeException
+                getSysconfDir6
+                getSysconfDir2
+                eta]
+a03934b40ee36d72a5f8ed9a2e352a7a
+  getSysconfDir2 ::
+    GHC.Internal.Exception.Type.SomeException
+    -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1P(SP(SP(SL),L,L,L,L,L),L,L)><L>,
+   Unfolding: Core: <vanilla>
+              \ (e1['GHC.Internal.Types.Many] :: GHC.Internal.Exception.Type.SomeException)[OneShot]
+                (eta1['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                     GHC.Internal.Prim.RealWorld)[OneShot] ->
+              case e1 of wild { GHC.Internal.Exception.Type.SomeException e2 $dException1 $dIP e3 ->
+              case GHC.Internal.Data.Typeable.Internal.sameTypeRep
+                     @(*)
+                     @(*)
+                     @e2
+                     @GHC.Internal.IO.Exception.IOException
+                     (GHC.Internal.Data.Typeable.Internal.typeRep#
+                        @(*)
+                        @e2
+                        (GHC.Internal.Exception.Type.$p1Exception @e2 $dException1))
+                     GHC.Internal.IO.Exception.$fExceptionIOException4 of wild1 {
+                GHC.Internal.Types.False
+                -> GHC.Internal.Prim.raiseIO#
+                     @'GHC.Internal.Types.Lifted
+                     @GHC.Internal.Types.LiftedRep
+                     @GHC.Internal.Exception.Type.SomeException
+                     @GHC.Internal.IO.FilePath
+                     wild
+                     eta1
+                GHC.Internal.Types.True
+                -> GHC.Internal.Prim.catch#
+                     @GHC.Internal.Types.LiftedRep
+                     @'GHC.Internal.Types.Lifted
+                     @GHC.Internal.IO.FilePath
+                     @GHC.Internal.Exception.Type.SomeException
+                     getSysconfDir3
+                     (GHC.Internal.IO.catch2 @GHC.Internal.IO.FilePath wild)
+                     eta1 } }]
+5d84aa824318b05de03faf76bbd7f32f
+  getSysconfDir3 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.FilePath #)
+  [TagSig: <TagTuple[TagDunno]>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                  GHC.Internal.Prim.RealWorld)[OneShot] ->
+              (# s, getSysconfDir4 #)]
+1c91a2a725f729da95f85d5dd3080d42
+  getSysconfDir4 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# getSysconfDir5]
+a8bfd91b5a87f18998c9fe2b5c645c7d
+  getSysconfDir5 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/etc"#]
+d93f5062a288f45ab29b2d1bc3cc3a30
+  getSysconfDir6 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.Base.String #)
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              GHC.Internal.System.Environment.getEnv1 getSysconfDir7]
+ee7c50810e804497a7f9d4191611205b
+  getSysconfDir7 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# getSysconfDir8]
+4c425e8c2366336e5cddc11bf28de945
+  getSysconfDir8 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "haddock_api_sysconfdir"#]
+e6b316edd8108b5618334b0c02c0ad7f
+  pathSeparator :: GHC.Internal.Types.Char
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.C#],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.C# '/'#]
+72a820572cc2731a98891e8c70aa473a
+  version :: GHC.Internal.Data.Version.Version
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Data.Version.Version],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Version.Version
+                version1
+                (GHC.Internal.Types.[] @GHC.Internal.Base.String)]
+2fd8b8b40b14d4cc815bc06db20b7c4a
+  version1 :: [GHC.Internal.Types.Int]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.: @GHC.Internal.Types.Int version6 version2]
+aa34ceb9a18ba726037377ef2e290e2a
+  version2 :: [GHC.Internal.Types.Int]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.: @GHC.Internal.Types.Int version5 version3]
+b5da378f6b699a5db25b0d2d0aa10d7e
+  version3 :: [GHC.Internal.Types.Int]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.:
+                @GHC.Internal.Types.Int
+                version4
+                (GHC.Internal.Types.[] @GHC.Internal.Types.Int)]
+d38230d1c1f3c88cc97b3cb29253e437
+  version4 :: GHC.Internal.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.I# 0#]
+cae214ea261549ce92cca42b69023b1c
+  version5 :: GHC.Internal.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.I# 33#]
+078f088ad525a10e99da4a757c7cdb9e
+  version6 :: GHC.Internal.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.I# 2#]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: safe-inferred
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

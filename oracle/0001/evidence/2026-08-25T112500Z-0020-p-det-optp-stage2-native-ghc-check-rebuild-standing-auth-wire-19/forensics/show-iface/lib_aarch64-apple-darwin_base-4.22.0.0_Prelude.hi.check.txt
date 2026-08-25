@@ -1,0 +1,232 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Prelude [self-recomp] 9140
+  ABI hash: a6a4bc16907072e3734a0dac8c24457c
+  interface hash: 9ee6eafb28ea200ed07275aa3615a9ec
+  export avails hash: 9d177f845db623a7251678da1a110d93
+  orphan-like hash: 1c8b418c2c9162ea335c7567a1a697e3
+Self-Recomp
+  src hash: 1ebe3d21de3244c3a422072b6cda77c0
+  flags: fingerprint: 91ff9e96205421c0e1ca88b0584a1f6e
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import  -/  GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,
+           import  -/  GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,
+           import  -/  GHC.Internal.Control.Monad e73ac5723400f4325b8a4deb33f97573,
+           import  -/  GHC.Internal.Control.Monad.Fail 4125df43232f897f7e2c4fbb531f01aa,
+           import  -/  GHC.Internal.Data.Either 517e1929eeb09588c9c460c7e3f69a26,
+           import  -/  GHC.Internal.Data.Foldable 069f7be8b2993eae597dc8e76eecbe7c,
+           import  -/  GHC.Internal.Data.Functor 912785e31315686bf71eb7d9f9857771,
+           import  -/  GHC.Internal.Data.List a0baf2df6d0d1e504df19a340ac8cda1,
+           import  -/  GHC.Internal.Data.Maybe 60eb1fdc6b978240c8891f77ed3595b8,
+           import  -/  GHC.Internal.Data.OldList 12c7d3cf7c7be1c8c489938c1a5be7c8,
+           import  -/  GHC.Internal.Data.Traversable 4419ab200650975fc6dd2472812ac848,
+           import  -/  GHC.Internal.Data.Tuple 32ef902323f27bd3a818756b08678f9f,
+           import  -/  GHC.Internal.Enum 6323ea901671eec282a600ae58258771,
+           import  -/  GHC.Internal.Err 4ee2f121d3110d3e532b10b0c938ae9a,
+           import  -/  GHC.Internal.Float e5379b3ba37ae88c4ac7526a0022abd5,
+           import  -/  GHC.Internal.IO 190677b40dea2a5a6da34d2ccbf60f8c,
+           import  -/  GHC.Internal.IO.Exception bdddbf3a3bddfcfdf6cd351a98de4f3a,
+           import  -/  GHC.Internal.List ba3a8101a191f4b23648fd42a654af69,
+           import  -/  GHC.Internal.Num 52a15cc6290a9f52be9108ca5ea13d6e,
+           import  -/  GHC.Internal.Read f83e4542d68332db6f1ead2b0ecafa90,
+           import  -/  GHC.Internal.Real db735ff2933c937dc48d6dde9e84ee33,
+           import  -/  GHC.Internal.Show 51b982e0695b71fba4fc32de1325e79e,
+           import  -/  GHC.Internal.System.IO 0801bff68a595c56e65e475086ce5cc8,
+           import  -/  GHC.Internal.System.IO.Error aaf0f9a96e0bd483c08142e314578d38,
+           import  -/  GHC.Internal.Text.ParserCombinators.ReadP a91d4bc15a2e816d674e862a0933f6bb,
+           import  -/  GHC.Internal.Text.Read d004211853adcfa658032e52bc92ce41,
+           import  -/  GHC.Internal.Types 7d23df6381a0a43ffe5f6133a5611290]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  GHC.Internal.Base.$
+  GHC.Internal.Base.$!
+  GHC.Internal.Base.++
+  GHC.Internal.Base..
+  GHC.Internal.Base.=<<
+  GHC.Internal.Base.asTypeOf
+  GHC.Internal.Base.const
+  GHC.Internal.Base.flip
+  GHC.Internal.Base.id
+  GHC.Internal.Base.map
+  GHC.Internal.Base.otherwise
+  GHC.Internal.Base.until
+  GHC.Internal.Classes.&&
+  GHC.Internal.Classes.not
+  GHC.Internal.Classes.||
+  GHC.Internal.Data.Either.either
+  GHC.Internal.Data.Foldable.all
+  GHC.Internal.Data.Foldable.and
+  GHC.Internal.Data.Foldable.any
+  GHC.Internal.Data.Foldable.concat
+  GHC.Internal.Data.Foldable.concatMap
+  GHC.Internal.Data.Foldable.mapM_
+  GHC.Internal.Data.Foldable.notElem
+  GHC.Internal.Data.Foldable.or
+  GHC.Internal.Data.Foldable.sequence_
+  GHC.Internal.Data.Functor.<$>
+  GHC.Internal.Data.Maybe.maybe
+  GHC.Internal.Data.OldList.lines
+  GHC.Internal.Data.OldList.unlines
+  GHC.Internal.Data.OldList.unwords
+  GHC.Internal.Data.OldList.words
+  GHC.Internal.Data.Tuple.curry
+  GHC.Internal.Data.Tuple.fst
+  GHC.Internal.Data.Tuple.snd
+  GHC.Internal.Data.Tuple.uncurry
+  GHC.Internal.Err.error
+  GHC.Internal.Err.errorWithoutStackTrace
+  GHC.Internal.Err.undefined
+  GHC.Internal.IO.Exception.ioError
+  GHC.Internal.IO.Exception.userError
+  GHC.Internal.List.!!
+  GHC.Internal.List.break
+  GHC.Internal.List.cycle
+  GHC.Internal.List.drop
+  GHC.Internal.List.dropWhile
+  GHC.Internal.List.filter
+  GHC.Internal.List.head
+  GHC.Internal.List.init
+  GHC.Internal.List.iterate
+  GHC.Internal.List.last
+  GHC.Internal.List.lookup
+  GHC.Internal.List.repeat
+  GHC.Internal.List.replicate
+  GHC.Internal.List.reverse
+  GHC.Internal.List.scanl
+  GHC.Internal.List.scanl1
+  GHC.Internal.List.scanr
+  GHC.Internal.List.scanr1
+  GHC.Internal.List.span
+  GHC.Internal.List.splitAt
+  GHC.Internal.List.tail
+  GHC.Internal.List.take
+  GHC.Internal.List.takeWhile
+  GHC.Internal.List.unzip
+  GHC.Internal.List.unzip3
+  GHC.Internal.List.zip
+  GHC.Internal.List.zip3
+  GHC.Internal.List.zipWith
+  GHC.Internal.List.zipWith3
+  GHC.Internal.Num.subtract
+  GHC.Internal.Read.lex
+  GHC.Internal.Read.readParen
+  GHC.Internal.Real.^
+  GHC.Internal.Real.^^
+  GHC.Internal.Real.even
+  GHC.Internal.Real.fromIntegral
+  GHC.Internal.Real.gcd
+  GHC.Internal.Real.lcm
+  GHC.Internal.Real.odd
+  GHC.Internal.Real.realToFrac
+  GHC.Internal.Show.showChar
+  GHC.Internal.Show.showParen
+  GHC.Internal.Show.showString
+  GHC.Internal.Show.shows
+  GHC.Internal.System.IO.appendFile
+  GHC.Internal.System.IO.getChar
+  GHC.Internal.System.IO.getContents
+  GHC.Internal.System.IO.getLine
+  GHC.Internal.System.IO.interact
+  GHC.Internal.System.IO.print
+  GHC.Internal.System.IO.putChar
+  GHC.Internal.System.IO.putStr
+  GHC.Internal.System.IO.putStrLn
+  GHC.Internal.System.IO.readFile
+  GHC.Internal.System.IO.readIO
+  GHC.Internal.System.IO.readLn
+  GHC.Internal.System.IO.writeFile
+  GHC.Internal.Text.Read.read
+  GHC.Internal.Text.Read.reads
+  GHC.Internal.Prim.seq
+  GHC.Internal.Base.Applicative{GHC.Internal.Base.*> GHC.Internal.Base.<* GHC.Internal.Base.<*> GHC.Internal.Base.liftA2 GHC.Internal.Base.pure}
+  GHC.Internal.Base.Functor{GHC.Internal.Base.<$ GHC.Internal.Base.fmap}
+  GHC.Internal.Base.Monad{GHC.Internal.Base.>> GHC.Internal.Base.>>= GHC.Internal.Base.return}
+  GHC.Internal.Base.Monoid{GHC.Internal.Base.mappend GHC.Internal.Base.mconcat GHC.Internal.Base.mempty}
+  GHC.Internal.Base.Semigroup{GHC.Internal.Base.<>}
+  GHC.Internal.Classes.Eq{GHC.Internal.Classes./= GHC.Internal.Classes.==}
+  GHC.Internal.Classes.Ord{GHC.Internal.Classes.< GHC.Internal.Classes.<= GHC.Internal.Classes.> GHC.Internal.Classes.>= GHC.Internal.Classes.compare GHC.Internal.Classes.max GHC.Internal.Classes.min}
+  GHC.Internal.Control.Monad.Fail.MonadFail{GHC.Internal.Control.Monad.Fail.fail}
+  GHC.Internal.Data.Either.Either{GHC.Internal.Data.Either.Left GHC.Internal.Data.Either.Right}
+  GHC.Internal.Data.Foldable.Foldable{GHC.Internal.Data.Foldable.elem GHC.Internal.Data.Foldable.foldMap GHC.Internal.Data.Foldable.foldl GHC.Internal.Data.Foldable.foldl' GHC.Internal.Data.Foldable.foldl1 GHC.Internal.Data.Foldable.foldr GHC.Internal.Data.Foldable.foldr1 GHC.Internal.Data.Foldable.length GHC.Internal.Data.Foldable.maximum GHC.Internal.Data.Foldable.minimum GHC.Internal.Data.Foldable.null GHC.Internal.Data.Foldable.product GHC.Internal.Data.Foldable.sum}
+  GHC.Internal.Data.Traversable.Traversable{GHC.Internal.Data.Traversable.mapM GHC.Internal.Data.Traversable.sequence GHC.Internal.Data.Traversable.sequenceA GHC.Internal.Data.Traversable.traverse}
+  GHC.Internal.Enum.Bounded{GHC.Internal.Enum.maxBound GHC.Internal.Enum.minBound}
+  GHC.Internal.Enum.Enum{GHC.Internal.Enum.enumFrom GHC.Internal.Enum.enumFromThen GHC.Internal.Enum.enumFromThenTo GHC.Internal.Enum.enumFromTo GHC.Internal.Enum.fromEnum GHC.Internal.Enum.pred GHC.Internal.Enum.succ GHC.Internal.Enum.toEnum}
+  GHC.Internal.Float.Floating{GHC.Internal.Float.** GHC.Internal.Float.acos GHC.Internal.Float.acosh GHC.Internal.Float.asin GHC.Internal.Float.asinh GHC.Internal.Float.atan GHC.Internal.Float.atanh GHC.Internal.Float.cos GHC.Internal.Float.cosh GHC.Internal.Float.exp GHC.Internal.Float.log GHC.Internal.Float.logBase GHC.Internal.Float.pi GHC.Internal.Float.sin GHC.Internal.Float.sinh GHC.Internal.Float.sqrt GHC.Internal.Float.tan GHC.Internal.Float.tanh}
+  GHC.Internal.Float.RealFloat{GHC.Internal.Float.atan2 GHC.Internal.Float.decodeFloat GHC.Internal.Float.encodeFloat GHC.Internal.Float.exponent GHC.Internal.Float.floatDigits GHC.Internal.Float.floatRadix GHC.Internal.Float.floatRange GHC.Internal.Float.isDenormalized GHC.Internal.Float.isIEEE GHC.Internal.Float.isInfinite GHC.Internal.Float.isNaN GHC.Internal.Float.isNegativeZero GHC.Internal.Float.scaleFloat GHC.Internal.Float.significand}
+  GHC.Internal.IO.FilePath
+  GHC.Internal.IO.Exception.IOError
+  GHC.Internal.Num.Num{GHC.Internal.Num.* GHC.Internal.Num.+ GHC.Internal.Num.- GHC.Internal.Num.abs GHC.Internal.Num.fromInteger GHC.Internal.Num.negate GHC.Internal.Num.signum}
+  GHC.Internal.Read.Read{GHC.Internal.Read.readList GHC.Internal.Read.readsPrec}
+  GHC.Internal.Real.Fractional{GHC.Internal.Real./ GHC.Internal.Real.fromRational GHC.Internal.Real.recip}
+  GHC.Internal.Real.Integral{GHC.Internal.Real.div GHC.Internal.Real.divMod GHC.Internal.Real.mod GHC.Internal.Real.quot GHC.Internal.Real.quotRem GHC.Internal.Real.rem GHC.Internal.Real.toInteger}
+  GHC.Internal.Real.Rational
+  GHC.Internal.Real.Real{GHC.Internal.Real.toRational}
+  GHC.Internal.Real.RealFrac{GHC.Internal.Real.ceiling GHC.Internal.Real.floor GHC.Internal.Real.properFraction GHC.Internal.Real.round GHC.Internal.Real.truncate}
+  GHC.Internal.Show.Show{GHC.Internal.Show.show GHC.Internal.Show.showList GHC.Internal.Show.showsPrec}
+  GHC.Internal.Show.ShowS
+  GHC.Internal.Text.ParserCombinators.ReadP.ReadS
+  GHC.Internal.Types.IO
+  GHC.Internal.Types.Ordering{GHC.Internal.Types.EQ GHC.Internal.Types.GT GHC.Internal.Types.LT}
+  GHC.Internal.Base.String
+  GHC.Internal.Bignum.Integer.Integer
+  GHC.Internal.Maybe.Maybe{GHC.Internal.Maybe.Just GHC.Internal.Maybe.Nothing}
+  GHC.Internal.Types.Bool{GHC.Internal.Types.False GHC.Internal.Types.True}
+  GHC.Internal.Types.Char
+  GHC.Internal.Types.Double
+  GHC.Internal.Types.Float
+  GHC.Internal.Types.Int
+  GHC.Internal.Types.Word
+  GHC.Internal.Types.~
+defaults:
+direct module dependencies:
+boot module dependencies:
+direct package dependencies: (normal, ghc-internal-9.1400.0)
+plugin package dependencies:
+orphans: GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext
+family instance modules: GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Generics GHC.Internal.IO.Exception
+fd3a6413e9e3ee3931643d43a6afc294
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+ec320200615570c12a4839ebd3486ea2
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+435658ca64c5737218170e14b154f9b1
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Prelude"#]
+1bdb8f31e0977152c941b7ac8b0b2cdc
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+663c4df12a6627526f67f6afcf4966c9
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "base-4.22.0.0"#]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: trustworthy
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

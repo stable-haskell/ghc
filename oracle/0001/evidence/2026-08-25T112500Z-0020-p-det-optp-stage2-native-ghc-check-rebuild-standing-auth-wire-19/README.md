@@ -1,20 +1,46 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Standing-auth wire 19 (112500Z) — check-rebuild of wire-18 drv
+# Standing-auth wire 19 (112500Z) — check-rebuild result + comparison
 
-Goal 0020 reproducibility probe for drv `4wma2186…` / out `1jsdhs6s…`.
-**No semantic change.** Preserve wire-18 store path; no GC.
+Goal 0020 reproducibility probe for drv `4wma2186…`.
+**No semantic change. No wire 20. No AC6. No fix decision.**
 
 | Field | Value |
 |-------|--------|
-| Parent | `bedccea` |
-| Mode | `nix-build DRV --check` (see `CHECK-SEMANTICS.md`) |
-| Prefer `nix build --check` | **unsupported** on Nix 2.35.2 |
-| Profile | stable-ghc-9.14 / offline substitutes / `--max-jobs 1` / `--cores 4` |
-| Caps | wall 14400 / no-output 3600 |
-| Out-link | `.cache/native-ghc-standing-auth-wire-19-check` |
-| Baseline out hash | `sha256:1ppavbj5…` |
+| Parent (launch) | `901ae02` (evidence parent `bedccea`) |
+| Mode | `nix-build DRV --check` (real check rebuild) |
+| Drv | `/nix/store/4wma2186y8iigv06dwscv0a2xld4587n-ghc-jvm-native-oracle-9.14.drv` |
+| Supervise | `done exit=1` wall ≈2562.4s |
+| Baseline out | `/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14` |
+| Baseline NAR | `sha256:1ppavbj533acx7bawvfyk6nsxqa5jxxxmgi3f60a65prxpdzhz5k` |
 | Baseline `bin/ghc` | `d48ea772…` |
+| Check out (invalid) | `/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14` |
+| Check NAR base32 | `095gbjndijkvk5vjvyjiwk9rd8xpzc1ka113gxb7wplhmchrrwq6` |
+| Check `bin/ghc` | `c6627d615a0cdee86373f956d0b584198e6d210d29c6731fccc1d32ac37eb60f` |
+| Preserved copy | `.cache/forensics/wire-19/vpfkzw57…` (gitignored) |
 
-`AUTHORIZED` is local-only. Launch verification `ok: true` (heartbeat +
-`checking outputs of …drv…` token; wire-18 out preserved). Status: running
-until `done` footer.
+## Outcome (FACT)
+
+Nix proved nondeterminism:
+
+```text
+error: derivation '…4wma2186….drv' may not be deterministic: output "…1jsdhs6s…" differs
+```
+
+Valid supervised check rebuild (token `checking outputs of '…4wma2186….drv'…`);
+substitutions disabled; offline; `--max-jobs 1` / `--cores 4`; no `--rebuild`.
+Wire-18 out remains valid under `.cache/native-ghc-standing-auth-wire-18`.
+
+## Comparison summary (FACT)
+
+See `comparison.json`, `forensics/`, `IDENTITIES.txt`, `root-cause.md`.
+
+- File lists equal (22080 each). Content differs in **13556** paths.
+- Dominant class: **11367 `.hi`**, then 1665 `.o`, 154 `.hi-boot`, 22 `.a`, `bin/ghc`, …
+- `bin/ghc`: equal length; **only** LC_UUID (16B) + adhoc LC_CODE_SIGNATURE differ (1053B); **no** other payload bytes; unique printable ASCII strings identical; **zero** `/nix/var/nix/builds/` nonces.
+- Sample `Dummy.hi` / `Prelude.hi`: ABI equal; **flags fingerprint** and **interface hash** differ; first binary diff often at offset **13**.
+- `lib/settings` identical; mtimes/modes match; check `bin/ghc` was **not** executed.
+
+## Next
+
+Fresh cleared-context read-only adversarial review **before** any fix decision.
+Standing-auth retries exist but **no retry is permitted yet**.

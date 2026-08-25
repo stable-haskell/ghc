@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "not_an_oracle": true,
+  "facts": {
+    "same_drv": "/nix/store/4wma2186y8iigv06dwscv0a2xld4587n-ghc-jvm-native-oracle-9.14.drv",
+    "baseline_out": "/nix/store/1jsdhs6s2wzq7ip8j4qc8ka66ahh39vy-ghc-jvm-native-oracle-9.14",
+    "baseline_nar": "sha256:1ppavbj533acx7bawvfyk6nsxqa5jxxxmgi3f60a65prxpdzhz5k",
+    "baseline_ghc": "d48ea7725e436d3e66f6854d10206024fc43154f0c406e8cb9bfef31fa2c8a7f",
+    "check_out": "/nix/store/vpfkzw57j6m2diqwrziyjzgwqyn08f0b-ghc-jvm-native-oracle-9.14",
+    "check_nar_base32": "095gbjndijkvk5vjvyjiwk9rd8xpzc1ka113gxb7wplhmchrrwq6",
+    "check_nar_sri": "sha256-BvOcIauQXn5WfyMENQP7t6OW0+RR+i13mXvK2KxcryQ=",
+    "check_ghc": "c6627d615a0cdee86373f956d0b584198e6d210d29c6731fccc1d32ac37eb60f",
+    "check_valid_in_nix_db": false,
+    "supervise_exit": 1,
+    "wall_s": 2562.4,
+    "nix_proved_nondeterminism": true,
+    "file_list_equal": true,
+    "content_changed": 13556,
+    "bin_ghc_diff_only_uuid_and_codesig": true,
+    "bin_ghc_total_diff_bytes": 1069,
+    "sandbox_nonce_in_bin_ghc": false,
+    "lib_settings_identical": true,
+    "mtime_mode_identical": true,
+    "hi_changed": 11367,
+    "hi_first_diff_offset_13_count": 5418,
+    "dummy_abi_equal_flags_fp_differ": true
+  },
+  "hypotheses": {
+    "H1_hi_flags_fingerprint_class": "Most .hi byte diffs (esp. first-diff offset 13) are the established flags-fingerprint / interface-hash class; ABI often matches. Causal input to flags fingerprint on this Rev41 tree is not yet isolated.",
+    "H2_uuid_is_effect_or_linker": "bin/ghc LC_UUID difference is Mach-O linker nondeterminism (or effect of linking distinct .o inputs); not independently proven as root cause of the .hi class.",
+    "H3_object_code_feeds_archives": "1665 differing .o and 22 .a likely propagate into lib/ and binaries; relationship to flags fingerprint vs independent codegen nondeterminism is unproven.",
+    "H4_package_conf_secondary": "32 differing .conf files may embed unit/path hashes derived from differing builds; secondary to .hi/.o class unless proven otherwise."
+  },
+  "non_claims": [
+    "AC6 not satisfied",
+    "No fix decision",
+    "No wire 20",
+    "No semantic recipe change",
+    "check bin/ghc was not executed"
+  ]
+}

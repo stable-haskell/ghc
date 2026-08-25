@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "check_ghc_executed": false,
+  "byte_len_equal": true,
+  "byte_len": 160999632,
+  "byte_delta": 0,
+  "first_diff_offset": 1864,
+  "original": {
+    "sha256": "d48ea7725e436d3e66f6854d10206024fc43154f0c406e8cb9bfef31fa2c8a7f",
+    "lc_uuid": "298A9E4C-8BF4-3590-A11F-191714090971",
+    "cdhash": "7eec34481addcd3a25ea99e51bb8071146d772d7"
+  },
+  "rebuild": {
+    "sha256": "c6627d615a0cdee86373f956d0b584198e6d210d29c6731fccc1d32ac37eb60f",
+    "lc_uuid": "DDE1F169-542F-3AC8-B43E-62EF21FB24F6",
+    "cdhash": "21d42fe9695423294d3d59319422df3879384946"
+  },
+  "diff_regions": [
+    {
+      "offset": 1864,
+      "size": 16
+    },
+    {
+      "offset": 159751568,
+      "size": 32
+    },
+    {
+      "offset": 160453328,
+      "size": 150
+    },
+    {
+      "offset": 160453479,
+      "size": 105
+    },
+    {
+      "offset": 160458960,
+      "size": 32
+    },
+    {
+      "offset": 160459152,
+      "size": 35
+    },
+    {
+      "offset": 160459188,
+      "size": 27
+    },
+    {
+      "offset": 160459216,
+      "size": 160
+    },
+    {
+      "offset": 160463376,
+      "size": 160
+    },
+    {
+      "offset": 160463568,
+      "size": 64
+    },
+    {
+      "offset": 160464016,
+      "size": 32
+    },
+    {
+      "offset": 160464080,
+      "size": 32
+    },
+    {
+      "offset": 160468112,
+      "size": 64
+    },
+    {
+      "offset": 160468432,
+      "size": 128
+    },
+    {
+      "offset": 160468784,
+      "size": 32
+    }
+  ],
+  "total_diff_bytes": 1069,
+  "uuid_region": {
+    "offset": 1864,
+    "size": 16,
+    "bytes_differ": 16
+  },
+  "code_signature": {
+    "dataoff": 159751440,
+    "datasize": 1248192,
+    "diff_bytes": 1053
+  },
+  "payload_outside_uuid_and_codesig_diff_bytes": 0,
+  "fact": "bin/ghc byte differences are entirely LC_UUID (16) plus LC_CODE_SIGNATURE payload; no other payload bytes differ. Unique printable ASCII strings (>=8) are identical.",
+  "unique_ascii_strings_differ": false
+}
