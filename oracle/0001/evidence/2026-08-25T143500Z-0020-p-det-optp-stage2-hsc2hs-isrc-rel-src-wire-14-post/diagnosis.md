@@ -25,7 +25,12 @@ Foreground launch; heartbeats through 2340s; `done exit=1` footer;
 
 Revision 37 is **production-falsified**.
 
-## Production wrapper argv (recovered)
+## Production wrapper argv (HISTORICAL — 143500Z recovery; SUPERSEDED)
+
+> **Errata (161600Z adversarial review):** The table below is the **wire-14
+> post-run reconstruction** used to design Revision 38. It mixed CAPTURED path
+> facts with REPLAY/synthetic argv. **Exact production expanded argv remains
+> uncaptured.** Keep for provenance.
 
 | Field | Value |
 |-------|--------|
@@ -41,18 +46,28 @@ Revision 37 is **production-falsified**.
 | Rev 37 rewritten `-isrc` | attached `-i{hsc2hs-tmp}/src` (missing) |
 | GHC error | GHC-82272 module leftovers |
 
-Recovery sources: wire-14 incomplete out paths, `cache/config` / `setup-config`
-strings, wrapper replay (`fake-ghc` capture), `relpath` from production
-`hsc2hs-tmp`, error-class matrix (82272 vs compile-target).
+Recovery sources (as recorded then): wire-14 incomplete out paths,
+`cache/config` / `setup-config` strings, wrapper replay (`fake-ghc` capture),
+`relpath` from production `hsc2hs-tmp`, error-class matrix.
 
-## Why Revision 37 had no production effect
+### Superseding notes (161600Z FACT)
 
-`discover_hs_source_dir` only considered **absolute** `import_paths` and
-attached `-i` argv tokens. Cabal passes the registered source tree as a
-**relative** separate `-i` path from `hsc2hs-tmp` cwd. `discover` never ran;
-`-isrc` still absolutized to missing `hsc2hs-tmp/src`.
+| Topic | Correction |
+|-------|------------|
+| Initial GHC cwd | Cabal sets cwd to **local package source root** (`mbWorkDirLBI` / `ghcInvocation`), not `hsc2hs-tmp` |
+| Cabal `-i` render | bare `-i` reset + attached `-isrc`/`-i<build>`/`-i<autogen>` — not the separate relative `*-source/src` token sequence assumed here |
+| Tests | Rev37/38 tests manufactured separate `-i` values and `-no-hs-main`; production module build uses `-no-link` |
+| Rev37/38 on Cabal shape | identical relevant output to Rev36 → **semantic no-ops** on that shape |
+| Why Rev37 looked like a miss | Prior narrative (“relative import path not discovered”) is **invalid as production causal claim**; hold until exact production trace |
 
-## Remediation (Revision 38)
+## Why Revision 37 had no production effect (HISTORICAL narrative; SUPERSEDED)
 
-Resolve relative `-i` import paths from cwd in `discover_hs_source_dir`
-(`src`/`app` basename or `*-source` root + subdir).
+Original claim: `discover_hs_source_dir` ignored relative `-i` paths from
+`hsc2hs-tmp`. That explained the manufactured test gap, not Cabal’s verified
+source-backed render. Wire 14 still **FACT**-falsified Revision 37
+(same GHC-82272).
+
+## Remediation attempted (Revision 38) — production-falsified
+
+Relative-import discover in `discover_hs_source_dir`. Wired and falsified on
+wire 15. **No further source-discovery fix** until 161600Z hold clears.

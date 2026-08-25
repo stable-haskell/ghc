@@ -19,7 +19,11 @@ Configure executable `hsc2hs` (stage2 only; stage1 used stock GHC 9.8.4):
 
 (all `other-modules` listed; not `app/Main.hs` / hpc-bin shape).
 
-## Production argv shape (VERIFIED offline)
+## Production argv shape (HISTORICAL — 131500Z claim; SUPERSEDED)
+
+> **Errata (161600Z adversarial review):** The table below records the
+> **original 131500Z offline hypothesis**. It is **not** production-verified.
+> Keep for provenance. See superseding notes after the table.
 
 | Field | Value |
 |-------|--------|
@@ -34,15 +38,26 @@ Configure executable `hsc2hs` (stage2 only; stage1 used stock GHC 9.8.4):
 
 Stage1 configure on the same incomplete out succeeded (no OptP wrapper).
 
-## Mechanism (VERIFIED)
+### Superseding notes (161600Z FACT)
+
+| Topic | Correction |
+|-------|------------|
+| Initial GHC cwd | Cabal `ghcInvocation` / `mbWorkDirLBI` → **package source root**, not `hsc2hs-tmp` |
+| Cabal `-i` render | bare `-i` (reset) then attached `-isrc` / `-i<build>` / `-i<autogen>` — **not** separate `-i` + bare `*-source` root |
+| Module-build flag | production uses **`-no-link`**; `-no-hs-main` was test-manufactured |
+| Exact production argv | still **uncaptured** |
+| Revision 37 | production-falsified on wire 14; on Cabal-rendered source-backed shape Rev36/37/38 emit the same relevant `-i` output (**semantic no-op**) |
+
+## Mechanism (HISTORICAL — 131500Z; SUPERSEDED as production causal claim)
 
 103500Z / 120900Z `absolutize_non_optp_path_args` joins `-isrc` against
-process cwd (`hsc2hs-tmp`). Unlike hpc-bin, there is no `app/Main.hs` token;
-Cabal passes module-name leftovers only. Package sources live under the
-registered `*-source` tree, not under `hsc2hs-tmp/src/`.
+process cwd. The 131500Z write-up assumed cwd class `hsc2hs-tmp` and a
+separate `-i` + `*-source` root shape. That manufactured shape is **not**
+Cabal’s `renderGhcOptions` source-path rendering. Failure FACT (GHC-82272)
+stands; the cwd/`-i` mechanism claim does not.
 
-## Remediation (Revision 37)
+## Remediation attempted (Revision 37) — production-falsified
 
-`discover_hs_source_dir`: when `src/`/`app/` shorthand target is missing under
-cwd, join under absolute `-i` package roots ending in `-source` (or absolute
-`…/src`). Emit attached `-i{abs}` for separate `-i` + absolute `…/src|app`.
+`discover_hs_source_dir` over absolute `-i` `*-source` roots. Wired and
+falsified on wire 14. **Do not** treat as the open fix path; see 161600Z
+adversarial hold.

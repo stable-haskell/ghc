@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "run_id": "0020-hsc2hs-adversarial-review-161600Z",
+  "goal_id": "0020",
+  "role": "adversarial-review-record",
+  "parent_commit": "6037babf078649157ab5625f9f928baa257a9f07",
+  "helper_sha256_rev38": "dad2c192fa1197d7e4f6f56f6d879e2dcd2eb64cfdfd542e17407ecbd33dad4f",
+  "verdict": {
+    "no_source_discovery_fix": true,
+    "no_wire_16": true,
+    "adversarial_hold_until": "exact_production_trace",
+    "rev37_rev38_semantic_noop_on_cabal_rendered_shape": true,
+    "bare_i_consume_bug_independent": true,
+    "bare_i_consume_bug_claimed_cause_of_82272": false
+  },
+  "cabal_rendered_shape": {
+    "initial_cwd": "package_source_root_via_mbWorkDirLBI_ghcInvocation",
+    "i_sequence": ["bare_-i_reset", "attached_-isrc", "attached_-i_build_target", "attached_-i_autogen"],
+    "module_build_flag": "-no-link",
+    "not_test_tokens": ["-no-hs-main", "separate_-i_values"]
+  },
+  "package_only_replay": {
+    "attempted": true,
+    "achieved": false,
+    "full_native_build": false,
+    "blocker": "incomplete_out_copy_permission_and_missing_stage2_project_context"
+  },
+  "next_diagnostic": [
+    "retry_package_only_preserved_hsc2hs_cabal_setup_replay_high_verbosity_for_GHC_response_file_arguments",
+    "else_opt_in_hsc2hs_only_diagnostic_capture_fields_as_specified"
+  ]
+}

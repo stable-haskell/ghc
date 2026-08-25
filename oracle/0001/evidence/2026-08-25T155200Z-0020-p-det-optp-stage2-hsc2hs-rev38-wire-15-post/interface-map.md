@@ -70,10 +70,12 @@ nix build .#native-ghc  (offline, supervised)
 | 131500Z shape B (`-isrc` + bare absolute `*-source` root) | Produced different offline error class; production-falsified as the Rev 37 hypothesis |
 | Unit-test-only argv without production `hsc2hs-tmp` depth | Insufficient for gate claims |
 
-## Open questions for adversarial review (not answered here)
+## Open questions — answered by 161600Z adversarial review
 
-1. Wire 15 did **not** capture production wrapper input or rewritten argv. Was PRIOR `-i` shape actually present, or did Cabal emit a different form under Rev 38?
-2. Marker proves the wrapper ran and shadowed `cabal_macros.h`, but does **not** prove which branch rewrote `-isrc` or whether `discover_hs_source_dir` returned non-null in-process.
-3. Why does offline REPLAY of PRIOR shape succeed under Rev 38 while production still yields the same GHC-82272 class?
-4. Is the failure still `-i`/`-isrc` resolution, or a distinct configure-probe / response-file / leftover-token class with the same error code?
-5. Should the next step be capture-on diagnostic wire, Cabal/GHC invocation forensics, ADR, or a narrowed experiment — not a third unstructured helper edit?
+See `../2026-08-25T161600Z-0020-p-det-optp-stage2-hsc2hs-adversarial-review-hold/`.
+
+1. PRIOR separate/`hsc2hs-tmp` argv shape is **not** Cabal’s verified render; exact production argv still uncaptured.
+2. Marker proves wrapper activity only; no branch/argv proof.
+3. On Cabal-rendered source-backed shape, Rev36/37/38 are identical → Rev37/38 were semantic no-ops on that shape.
+4. GHC-82272 cause remains **unknown** without production trace; independent bare `-i` consume bug must not be claimed as the cause.
+5. Next: package-only high-verbosity Cabal rsp logging (attempted, not achieved) or opt-in hsc2hs-only diagnostic capture. **No** source-discovery Revision 39 / wire 16.
