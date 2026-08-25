@@ -179,6 +179,15 @@ import-path reset when alone or followed by a flag; attached `-iPATH`
 unchanged; separate `-i` DIR only when the next token is not dash-prefixed.
 No discover heuristic change.
 
+Revision 45 (100000Z semantic): P-DET-OPTP-STAGE2-SRC-LIB-INCLUDE-MATERIALIZE.
+090000Z FACT: time-1.15 CTimespec C Compiler failed with HsTime.h not found after
+Rev44 redirected ``-I$out/stage2/src/<pkg>/lib/include`` to an empty SHADOW tree
+(static package header present under real source lib/include; Rev44
+build/lib/include materialization succeeded). Bounded fix: for ``include_dir``
+paths whose $out suffix is ``stage2/src/<package>/lib/include``, invoke
+``materialize_include_tree`` (same non-object filter). Still no broad
+``**/lib/include`` or arbitrary $out tree copy.
+
 Revision 44 (080000Z semantic): P-DET-OPTP-BUILD-LIB-INCLUDE-MATERIALIZE.
 070000Z FACT: time-1.15 HsCpp failed with HsTimeConfig.h not found after Rev43
 redirected ``-I$out/.../build/lib/include`` to an empty SHADOW tree (configure-
@@ -2938,8 +2947,23 @@ def _is_build_lib_include_suffix(suffix: str) -> bool:
     )
 
 
+def _is_stage2_src_lib_include_suffix(suffix: str) -> bool:
+    parts = [p for p in suffix.split("/") if p]
+    return (
+        len(parts) == 5
+        and parts[0] == "stage2"
+        and parts[1] == "src"
+        and parts[-2] == "lib"
+        and parts[-1] == "include"
+    )
+
+
 def _is_materialize_include_suffix(suffix: str) -> bool:
-    return _is_build_include_suffix(suffix) or _is_build_lib_include_suffix(suffix)
+    return (
+        _is_build_include_suffix(suffix)
+        or _is_build_lib_include_suffix(suffix)
+        or _is_stage2_src_lib_include_suffix(suffix)
+    )
 
 
 def materialize_include_tree(
@@ -3027,9 +3051,9 @@ def stabilize_out_rooted_includes_and_outdirs(
     """Rewrite $out-rooted -I and outdir-family to relative SHADOW paths.
 
     Returns (new_argv, copyback_pairs, exec_cwd_override). Non-$out paths
-    stay unchanged. Autogen/global-autogen, ``.../build/include``, and
-    ``.../build/lib/include`` include dirs are materialized; other build-tree
-    -I maps onto the shadow outdir without copying store .hi/.o.
+    stay unchanged.     Autogen/global-autogen, ``.../build/include``, ``.../build/lib/include``, and
+    ``stage2/src/<package>/lib/include`` include dirs are materialized; other
+    build-tree -I maps onto the shadow outdir without copying store .hi/.o.
     """
     cwd_real = os.path.realpath(cwd)
 
