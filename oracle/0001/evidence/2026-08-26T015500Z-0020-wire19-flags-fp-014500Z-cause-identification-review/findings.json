@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "cee3899a6b667ce8e841f6460948284aa3134eb1",
+  "reviewed_evidence": "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay",
+  "prior_review": "oracle/0001/evidence/2026-08-26T012500Z-0020-wire19-flags-fp-011500Z-lbi-capture-sufficiency-review",
+  "p0_count": 0,
+  "p1_count": 2,
+  "findings": [
+    {
+      "id": "W19-014500Z-ADV-P1-01",
+      "severity": "P1",
+      "label": "INFERENCE",
+      "title": "setStubDir naming is mechanism inference; do not narrow a fix to only -I or only outdir",
+      "detail": "FACT: iface dumps show fingerprintDynFlags includes embedding realization $out under build/autogen/global-autogen paths; remapping -outputdir family alone yields bb55f695… (no Dummy check match); remapping -I alone yields 294ea9b1… (no Dummy check match); remapping both yields ad5e2fcd… (Dummy check). FACT: Cabal LBI argv carries both -I$out/… and -outputdir/-odir/-hidir/-stubdir absolute $out paths that the Rev41 wrapper does not rewrite. INFERENCE: attributing the outdir-shaped include entries specifically to GHC setStubDir(-outputdir/-stubdir) is mechanism knowledge, not a call-site observation in 014500Z. Design constraint: a bounded fix must address both Cabal -I$out and outdir/stubdir → includes paths (or otherwise keep includes realization-stable). Treating either family alone as sufficient would be falsified by these controls. This does not block design authorization.",
+      "evidence_refs": [
+        "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/conclusion.json",
+        "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/controls/path-subset.json",
+        "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/controls/strict-one-var.json",
+        "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/micro/ctrl_odir_string_base.iface.txt",
+        "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/micro/ctrl_odir_string_check.iface.txt",
+        "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/captures/baseline.final.argv.txt",
+        "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/forensics/wrapper-chain.json"
+      ],
+      "blocks_fix_design": false,
+      "blocks_retry": true,
+      "blocks_wire20": true
+    },
+    {
+      "id": "W19-014500Z-ADV-P1-02",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "Committed run_wrapper_replay.py does not regenerate path-subset/strict-one-var and still templates cause UNKNOWN",
+      "detail": "FACT: committed run_wrapper_replay.py one_var_controls implements C4/C5 only; C5 uses full remap_out of $out (reproducing Dummy pair) but does not write controls/path-subset.json or controls/strict-one-var.json. FACT: the script's conclusion template still sets fix_permitted=false, cause_claimed=false, causal_isolation_status=unknown, while the committed conclusion.json claims cause identified / fix_permitted=true. FACT: path-subset.json and strict-one-var.json are present, hashed in SHA256SUMS, and internally consistent with iface FPs. INFERENCE: family-isolation controls were produced outside the committed driver (or by an uncommitted script revision). Hygiene: before relying on re-running this evidence package, restore/regenerate the path-subset and strict-one-var producer or document the exact command that wrote those JSONs. Does not overturn the committed control results or Dummy cause naming.",
+      "evidence_refs": [
+        "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/run_wrapper_replay.py",
+        "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/controls/path-subset.json",
+        "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/controls/strict-one-var.json",
+        "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/controls/one-var.json",
+        "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/conclusion.json",
+        "oracle/0001/evidence/2026-08-26T014500Z-0020-wire19-flags-fp-wrapper-boundary-replay/SHA256SUMS"
+      ],
+      "blocks_fix_design": false,
+      "blocks_retry": false,
+      "blocks_wire20": true
+    }
+  ],
+  "confirmations": [
+    {
+      "id": "C-dummy-fps",
+      "label": "FACT",
+      "title": "Dummy wire-19 pair reproduced",
+      "detail": "d5aff65cbc0bec99e0c427408e493e15 and ad5e2fcd4a885e8dd6d8f3d6b5661d54 matched by C5 and outdir_plus_I controls with iface evidence."
+    },
+    {
+      "id": "C-wrapper-falsified",
+      "label": "FACT",
+      "title": "Evidence-faithful Rev41 final argv identical across sandboxes",
+      "detail": "baseline.final.argv.txt byte-identical to check_evidence_faithful.final.argv.txt; wrap scripts byte-identical; -optP relative without sandbox nonce."
+    },
+    {
+      "id": "C-permissions-correct",
+      "label": "FACT",
+      "title": "retry_permitted and wire20_permitted remain false; AC6 false",
+      "detail": "conclusion.json and Goal 0020 / progress gate agree: design next; no standing-auth retry / no wire 20 until failing-first fix."
+    },
+    {
+      "id": "C-prelude-status",
+      "label": "FACT",
+      "title": "Prelude pair unreproduced does not revoke Dummy naming",
+      "detail": "wire19_prelude_pair_reproduced=false; Dummy pair + named includes meet the bar for Dummy cause identification and bounded design permission."
+    }
+  ],
+  "verdict_summary": "Keep fix_permitted=true for bounded includes/$out design; no recipe edit here; retry/wire20 remain false; 0 P0, 2 P1 non-blocking for design."
+}

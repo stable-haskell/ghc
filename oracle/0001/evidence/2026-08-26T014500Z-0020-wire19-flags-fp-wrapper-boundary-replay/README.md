@@ -37,3 +37,12 @@ relative `.p-det-optp-out-stable/…`. Evidence-faithful wrap of identical
 
 `fix_permitted` true for a **bounded** includes-path stabilization only after
 failing-first tests. `retry_permitted` / `wire20_permitted` false until a tested fix.
+
+## Hygiene (015500Z P1-02)
+
+`controls/path-subset.json` and `controls/strict-one-var.json` were produced by
+bounded supplemental one-var scripts during the 014500Z session (not by the
+committed `run_wrapper_replay.py` C4/C5 path). Results are hashed in
+`SHA256SUMS` and independently rechecked in the 015500Z review. Re-running
+only `run_wrapper_replay.py` regenerates C4/C5 / shared-odir / evidence-faithful
+argv captures, not the family-isolation JSONs.
