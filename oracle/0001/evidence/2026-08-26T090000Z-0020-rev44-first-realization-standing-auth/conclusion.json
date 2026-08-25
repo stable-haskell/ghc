@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T090000Z-0020-rev44-first-realization-standing-auth",
+  "outcome": "FAIL",
+  "done_exit": 1,
+  "wall_seconds": 1423.7,
+  "rev44_out_valid": false,
+  "first_realization_succeeded": false,
+  "ghc_internal_completed": true,
+  "hstimeconfig_class_cleared": true,
+  "check_rebuild_permitted_now": false,
+  "wire20_permitted": false,
+  "wire20_started": false,
+  "fix_edited": false,
+  "retry_launched": false,
+  "standing_auth_attempt_consumed": true,
+  "fresh_review_requested": true,
+  "failure_class": "stage2_host_time_c_compiler_missing_hstime_header_source_lib_include",
+  "reason": "Rev44 cleared HsTimeConfig.h HsCpp (modules 1–14 compiled). Failed CTimespec C Compiler: HsTime.h not found. Static header present under stage2/src/time-1.15/lib/include/HsTime.h; configure-generated HsTimeConfig.h under build/lib/include. INFERENCE: distinct source lib/include delivery class for FFI C compile."
+}
