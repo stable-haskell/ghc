@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "wire_reviewed": 19,
+  "review_question": "Does the 011500Z LBI argv capture evidence identify the wire-19 flags-fingerprint causal input (reproduce at least one observed Dummy/Prelude FP and name the differing member/value), and does it permit fix_permitted / retry_permitted / wire20?",
+  "base_commit": "20b453733a6a87980abd92cb45ffc0e3c5f350c4",
+  "evidence_commit": "d3951360dc945cca63af140e266cb20e36778aac",
+  "prior_review": "oracle/0001/evidence/2026-08-26T002500Z-0020-wire19-flags-fp-001500Z-cause-identification-review",
+  "reviewed_evidence": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture",
+  "wire19_root": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19",
+  "required_reading_completed": [
+    "AGENTS.md",
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+    "oracle/0001/evidence/2026-08-26T002500Z-0020-wire19-flags-fp-001500Z-cause-identification-review/{README.md,review.json}",
+    "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/{README.md,conclusion.json,causal-isolation.md,captures/**,micro/repro-results.json,forensics/*}",
+    "docs/progress/index.html current gate"
+  ],
+  "verdict": "lbi_recovered_but_cause_still_unknown_fix_retry_wire20_forbidden",
+  "verdict_text": "011500Z recovers Cabal LBI-rendered ghc-prim/base argv, but baseline and check argv are byte-identical (both embed out 1jsdhs6s paths), Dummy -ohi repro FP 819089a1 does not match any wire-19 Dummy/Prelude target, and no differing hashed member/value is named. LBI recovery is not compile-time causal identification. cause_claimed remains false and causal_isolation_status remains unknown. fix_permitted, retry_permitted, and wire20_permitted must stay false. No Goal/ADR exception allows a fix while the causal input is unknown.",
+  "ac6": false,
+  "ac6_claim": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "semantic_recipe_edit_authorized": false,
+  "live_recipe_fix_proposed_by_this_review": false,
+  "census_done": true,
+  "algorithm_traced": true,
+  "cause_claimed": false,
+  "causal_isolation_status": "unknown",
+  "p1_closed": true,
+  "lbi_argv_recovered": true,
+  "lbi_recovery_equals_causal_identification": false,
+  "baseline_check_lbi_argv_identical": true,
+  "exact_argv_is_compile_time": false,
+  "wire19_fps_reproduced": false,
+  "differing_member_named": false,
+  "goal_or_adr_exception_for_unknown_cause": false,
+  "ac6_rejections": {
+    "lc_uuid_codesig_only_sufficient": false,
+    "sandbox_nonce_optp_sufficient": false,
+    "explicitly_recorded": true
+  },
+  "must_be_true_before_fix_proposal": [
+    {
+      "id": "hi_population_census_rates",
+      "text": "Census of .hi semantic classes with rates (flags-fp-only vs ABI/src vs other), including Paths_* and stage1 cabal-store disposition.",
+      "status": true,
+      "evidence": "231000Z review; forensics/census-hold/"
+    },
+    {
+      "id": "falsifiable_flags_fp_causal_isolation",
+      "text": "Falsifiable isolation of the build input that changes flags fingerprint between two realizations of drv 4wma2186.",
+      "status": false,
+      "evidence": "011500Z conclusion.json causal_isolation_status=unknown; cause_claimed=false; wire19_fps_reproduced=false; differing_member_named=false; baseline_check_lbi_argv_identical=true; micro any_wire19_match=false; ohi FP 819089a1 != wire-19 targets"
+    },
+    {
+      "id": "explicit_ac6_rejections_uuid_and_nonce_optp",
+      "text": "Explicit written rejection that LC_UUID/codesig-only or sandbox-nonce OptP remediation alone would satisfy AC6 on this evidence.",
+      "status": true,
+      "evidence": "prior 234500Z/231000Z/001500Z; unchanged by 011500Z"
+    },
+    {
+      "id": "no_version_error_as_equality",
+      "text": "No reliance on cabal-store identical-show-iface claims without a matching-compiler parse (W19-ADV-P0-01).",
+      "status": true,
+      "evidence": "231000Z confirmation; unchanged by 011500Z"
+    },
+    {
+      "id": "coordinator_fix_permitted_after_above",
+      "text": "Coordinator sets fix_permitted only after the above; this review leaves fix_permitted false.",
+      "status": false,
+      "evidence": "blocked by falsifiable_flags_fp_causal_isolation=false"
+    }
+  ],
+  "independent_checks_this_review": {
+    "head_matches_claimed": true,
+    "head": "20b453733a6a87980abd92cb45ffc0e3c5f350c4",
+    "evidence_commit_ancestor_of_head": true,
+    "evidence_commit": "d3951360dc945cca63af140e266cb20e36778aac",
+    "evidence_011500z_sha256sums_ok": true,
+    "sha256sums_file_count": 35,
+    "conclusion_self_reports": {
+      "lbi_argv_recovered": true,
+      "baseline_check_lbi_argv_identical": true,
+      "wire19_fps_reproduced": false,
+      "cause_claimed": false,
+      "differing_member_named": false,
+      "exact_argv_is_compile_time": false,
+      "fix_permitted": false,
+      "retry_permitted": false,
+      "wire20_permitted": false,
+      "ac6": false
+    },
+    "conclusion_self_reports_match_expected": true,
+    "cmp_baseline_check_ghc_prim_argv_identical": true,
+    "cmp_baseline_check_base_argv_identical": true,
+    "ghc_prim_argv_sha256": "0481c6e9a475d49b1258adc916ae588644c958c479642b106593ad2c3cab3381",
+    "base_argv_sha256": "82d3d5ce6e3c24eaf9d1ca628cc3ad9f29cfde2136d06f59b5dc2fa431730e6b",
+    "check_argv_contains_vpfkzw57": false,
+    "micro_any_wire19_match": false,
+    "micro_matched_wire19_all_empty": true,
+    "reproduced_ohi_fp": "819089a15d9213726f8fe1d840a606ef",
+    "reproduced_ohi_fp_equals_any_wire19_target": false,
+    "wire19_targets": {
+      "dummy_base": "d5aff65cbc0bec99e0c427408e493e15",
+      "dummy_check": "ad5e2fcd4a885e8dd6d8f3d6b5661d54",
+      "prelude_base": "11e6bb7c86da9fed04626ab302a0245e",
+      "prelude_check": "91ff9e96205421c0e1ca88b0584a1f6e"
+    },
+    "setup_config_sha256_differs_baseline_vs_check": true,
+    "setup_config_diff_names_flags_fp_member": false,
+    "progress_gate_011500z_lbi_no_fp_match_fix_permitted_false": true,
+    "goal_or_adr_exception_search": "none_found"
+  },
+  "drv": "/nix/store/4wma2186y8iigv06dwscv0a2xld4587n-ghc-jvm-native-oracle-9.14.drv",
+  "p0_count": 1,
+  "p1_count": 1,
+  "findings_path": "findings.json",
+  "constraints_honored": {
+    "recipe_semantics_read_only": true,
+    "wrote_only_this_review_dir": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "no_standing_auth_retry": true,
+    "no_live_recipe_fix_proposed": true,
+    "no_oracle_or_ac_weakening": true,
+    "no_llm_attribution": true
+  }
+}

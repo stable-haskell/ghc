@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "20b453733a6a87980abd92cb45ffc0e3c5f350c4",
+  "reviewed_evidence": "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture",
+  "prior_review": "oracle/0001/evidence/2026-08-26T002500Z-0020-wire19-flags-fp-001500Z-cause-identification-review",
+  "p0_count": 1,
+  "p1_count": 1,
+  "findings": [
+    {
+      "id": "W19-LBI-ADV-P0-01",
+      "severity": "P0",
+      "label": "INFERENCE",
+      "title": "011500Z LBI recovery does not identify wire-19 causal input; fix/retry/wire20 remain forbidden",
+      "detail": "FACT: 011500Z conclusion.json reports lbi_argv_recovered=true, baseline_check_lbi_argv_identical=true, wire19_fps_reproduced=false, cause_claimed=false, differing_member_named=false, exact_argv_is_compile_time=false, fix_permitted=false. FACT: independent cmp shows baseline≡check ghc-prim.argv.txt (SHA-256 0481c6e9…) and base.argv.txt (SHA-256 82d3d5ce…); both embed only 1jsdhs6s… paths with no vpfkzw57…. FACT: micro/repro-results.json any_wire19_match=false; matched_wire19 Dummy/Prelude base/check empty; ohi strategy flags_fingerprint 819089a15d9213726f8fe1d840a606ef confirmed in dummy_from_lbi_argv-ohi.iface.txt and equals none of wire-19 targets d5aff65c…/ad5e2fcd…/11e6bb7c…/91ff9e96…. FACT: 011500Z SHA256SUMS 35/35 OK; HEAD 20b4537 includes d395136. FACT: Goal 0020 remaining uncertainty and docs/adr/ contain no exception authorizing fix_permitted without reproduced FP + named cause; progress gate holds fix_permitted false pending this review. INFERENCE: Recovering argv from preserved setup-config LBI is not falsifiable isolation of the mutable compile-time DynFlags input between 1jsdhs6s… and vpfkzw57… realizations of drv 4wma2186. 220000Z must_be_true item #2 remains unmet. Coordinator must keep fix_permitted=false, retry_permitted=false, and wire20_permitted=false. Standing-auth retry is not unlocked without a tested bounded fix.",
+      "evidence_refs": [
+        "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/conclusion.json",
+        "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/micro/repro-results.json",
+        "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/micro/dummy_from_lbi_argv-ohi.iface.txt",
+        "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/baseline/ghc-prim.argv.txt",
+        "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/check/ghc-prim.argv.txt",
+        "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/baseline/base.argv.txt",
+        "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/captures/check/base.argv.txt",
+        "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/causal-isolation.md",
+        "oracle/0001/evidence/2026-08-26T002500Z-0020-wire19-flags-fp-001500Z-cause-identification-review/findings.json",
+        "goals/0020-native-ghc-reproducible-oracle-provenance.md",
+        "docs/progress/index.html"
+      ],
+      "continues": [
+        "W19-CAUSE-ADV-P0-01",
+        "W19-ISO-ADV-P0-01",
+        "W19-ADV-P0-02",
+        "W19-HOLD-ADV-P0-01"
+      ]
+    },
+    {
+      "id": "W19-LBI-ADV-P1-01",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "LBI argv recovered correctly; do not conflate LBI recovery with compile-time causal naming",
+      "detail": "FACT: Cabal-3.17.0.1 componentGhcOptions+renderGhcOptions recovers ordered library argv (ghc-prim 32 args; base 35 args) from preserved setup-config; Setup direct replay not viable (no Setup exe / no out-tree sources). FACT: setup-config SHA-256 differs baseline vs check (ghc-prim 241cc447… vs f2ae19e3…; base 3686f36b… vs c6dc81dd…) yet rendered argv is byte-identical — so even bytes that differ in setup-config are not surfaced as a flags-fp-hashed member difference by LBI render. FACT: 011500Z correctly labels lbi_argv_recovered=true while leaving cause UNKNOWN, wire19_fps_reproduced=false, differing_member_named=false, and exact_argv_is_compile_time=false. INFERENCE: Any later claim that 'LBI argv is the wire-19 cause' still requires reproduction of at least one observed Dummy/Prelude fingerprint and naming of the differing member/value — neither present in 011500Z.",
+      "evidence_refs": [
+        "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/README.md",
+        "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/conclusion.json",
+        "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/forensics/tooling-inventory.json",
+        "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/forensics/setup-replay-viability.json",
+        "oracle/0001/evidence/2026-08-26T011500Z-0020-wire19-flags-fp-lbi-argv-capture/micro/repro-results.json"
+      ]
+    }
+  ],
+  "confirmations": [
+    {
+      "id": "C-head-and-evidence-commit",
+      "label": "FACT",
+      "title": "HEAD and 011500Z evidence commit match claimed context",
+      "detail": "git rev-parse HEAD = 20b453733a6a87980abd92cb45ffc0e3c5f350c4; evidence commit d3951360dc945cca63af140e266cb20e36778aac is an ancestor of HEAD (merge-base --is-ancestor exit 0)."
+    },
+    {
+      "id": "C-011500z-integrity",
+      "label": "FACT",
+      "title": "011500Z SHA256SUMS verify; conclusion self-reports UNKNOWN",
+      "detail": "sha256sum -c SHA256SUMS: 35/35 listed files OK. conclusion.json fields match expected: lbi_argv_recovered=true, baseline_check_lbi_argv_identical=true, wire19_fps_reproduced=false, cause_claimed=false, differing_member_named=false, fix_permitted=false."
+    },
+    {
+      "id": "C-argv-baseline-equals-check",
+      "label": "FACT",
+      "title": "baseline vs check ghc-prim and base argv are byte-identical",
+      "detail": "cmp -s captures/baseline/{ghc-prim,base}.argv.txt captures/check/{ghc-prim,base}.argv.txt both succeed; SHA-256 ghc-prim 0481c6e9… and base 82d3d5ce… match across sides; check argv contains no vpfkzw57 path."
+    },
+    {
+      "id": "C-micro-no-wire19-match",
+      "label": "FACT",
+      "title": "Micro LBI repro; zero wire-19 FP reproduction",
+      "detail": "any_wire19_match=false; matched_wire19 all empty; reproduced ohi FP 819089a15d9213726f8fe1d840a606ef ≠ Dummy/Prelude wire-19 targets; writable-outdir FP 05bcb696… also unmatched."
+    },
+    {
+      "id": "C-progress-gate",
+      "label": "FACT",
+      "title": "Progress page current gate matches 011500Z hold pending this review",
+      "detail": "docs/progress/index.html: current gate 011500Z — LBI argv recovered; still no FP match; journey current step is Review 011500Z capture sufficiency; badges include fix_permitted false / no retry yet."
+    },
+    {
+      "id": "C-no-exception",
+      "label": "FACT",
+      "title": "No Goal/ADR exception for fix without reproduced FP + named cause",
+      "detail": "Goal 0020 remaining uncertainty explicitly keeps causal flags-fp input UNKNOWN and fix_permitted false; next permitted step is this review before any fix/wire20/retry. Search of docs/adr/ found no fix_permitted / unknown-cause exception."
+    },
+    {
+      "id": "C-overclaim-guard",
+      "label": "FACT",
+      "title": "011500Z artifacts correctly leave cause UNKNOWN and fix_permitted false",
+      "detail": "README, causal-isolation.md, and conclusion.json all leave cause UNKNOWN / fix_permitted false, distinguish LBI recovery from compile-time argv, and request this cleared-context review. No overclaim that LBI recovery authorizes a recipe edit was found."
+    }
+  ],
+  "distinction": {
+    "lbi_argv_recovered_from_setup_config": true,
+    "compile_time_causal_input_identified": false,
+    "note": "Preserved LBI render recovers an ordered argv that is identical on both realizations and fails to reproduce observed wire-19 fingerprints; that is recovery without isolation."
+  }
+}
