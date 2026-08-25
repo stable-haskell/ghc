@@ -1,0 +1,14 @@
+[
+  {
+    "id": "REV44-ADV-P1-01",
+    "severity": "P1",
+    "summary": "Wire-19 ABI-src residual (~31.47%) still blocks wire20/AC6",
+    "detail": "Carry-forward unchanged by Rev44 bounded include materialization."
+  },
+  {
+    "id": "REV44-ADV-P1-02",
+    "severity": "P1",
+    "summary": "Rev44 not production-validated until authorized supervised first-realization retry",
+    "detail": "Characterization and adversarial review only; no nix-build launched."
+  }
+]

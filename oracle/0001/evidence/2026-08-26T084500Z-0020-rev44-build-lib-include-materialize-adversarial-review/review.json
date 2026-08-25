@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T084500Z-0020-rev44-build-lib-include-materialize-adversarial-review",
+  "review_question": "Rev44 bounded build/lib/include materialization: path containment, suffix filtering, concurrency, both generated-header layouts, Dummy fingerprints, unchanged old tests, first-realization retry gate.",
+  "base_commit": "pending_integration",
+  "fix_evidence": "2026-08-26T081500Z-0020-p-det-optp-stage2-rev44-build-lib-include-materialize",
+  "characterization_evidence": "2026-08-26T080000Z-0020-rev44-build-lib-include-causal-characterization",
+  "prior_review": "2026-08-26T073500Z-0020-rev43-first-realization-failure-adversarial-review",
+  "helper_path": "nix/optp_out_stable.py",
+  "helper_revision": 44,
+  "helper_sha256": "a962967f282eb5de1b08289e44c5368fc3818c8d66d310171de02ceba1c7e5e9",
+  "prior_helper_sha256": "d0919f64ecab63599c5f574532e37aa8f39e6638243bf89d0b1978dcb5a77cf3",
+  "independent_checks_this_review": {
+    "helper_sha256": "a962967f282eb5de1b08289e44c5368fc3818c8d66d310171de02ceba1c7e5e9",
+    "suffix_build_include_only": true,
+    "suffix_build_lib_include_only": true,
+    "foo_include_not_materialized": true,
+    "wider_out_tree_not_materialized": true,
+    "rev43_replay_build_lib_include_empty": true,
+    "rev44_materializes_hstimeconfig_byte_exact": true,
+    "build_include_hsbase_still_materializes": true,
+    "dummy_two_output_fp_equal": true,
+    "hsc2hs_no_out_optp_unchanged": true,
+    "nested_headers_not_copied": true,
+    "hi_o_not_copied": true,
+    "stale_idempotent_and_conflict_raises": true,
+    "readonly_cwd_shadow_base": true,
+    "rsp_preserves_materialization": true,
+    "concurrent_no_collision": true,
+    "copyback_preserved": true,
+    "080000Z_causal_label_fact": true,
+    "test_optp_out_stable_unmodified": true,
+    "production_build_launched": false,
+    "wire20_started": false
+  },
+  "adversarial_answers": [
+    {
+      "q": 1,
+      "question": "Is Rev44 bounded to exact build/include and build/lib/include only?",
+      "label": "FACT",
+      "answer": "Yes. _is_materialize_include_suffix gates materialize_include_tree to _is_build_include_suffix OR _is_build_lib_include_suffix. Tests falsify foo/include and custom/.../include wide trees."
+    },
+    {
+      "q": 2,
+      "question": "Does Rev44 fix the 070000Z time HsCpp class without regressing ghc-internal build/include?",
+      "label": "FACT",
+      "answer": "Yes. Rev43 replay leaves build/lib/include shadow empty; Rev44 materializes HsTimeConfig.h byte-exact from forensics. build/include HsBaseConfig materialization preserved. Bounded CPP -E succeeds with materialized header."
+    },
+    {
+      "q": 3,
+      "question": "Are path containment, concurrency, stale refresh, rsp, copy-back, autogen, hsc2hs/no_out safe?",
+      "label": "FACT",
+      "answer": "Yes. 080000Z materialize suite covers nested rejection, .hi/.o filter, stale idempotent/conflict, RO cwd, rsp, concurrent workers, copyback, and no_out_optp non-stabilization. No broad $out copy introduced."
+    },
+    {
+      "q": 4,
+      "question": "Does Dummy two-output flags fingerprint remain stable?",
+      "label": "FACT",
+      "answer": "Yes. test_dummy_two_output_flags_fingerprint_remains_equal passes on Rev44 helper; wire-19 check FP not reproduced."
+    },
+    {
+      "q": 5,
+      "question": "May fix_accepted / first_realization_permitted become true?",
+      "label": "DECISION",
+      "answer": "fix_accepted=true for bounded Rev44. first_realization_permitted=false from this review alone — operator must authorize exactly one supervised Rev44 first-realization attempt after integration (standing-auth discipline). retry_permitted=false; check_rebuild_permitted=false until valid out; wire20_permitted=false."
+    },
+    {
+      "q": 6,
+      "question": "P0/P1 findings?",
+      "label": "FACT",
+      "answer": "0 P0. 2 P1 carry-forward (ABI-src residual; production not yet re-validated). REV43-FAIL-ADV-P1-01 addressed by Rev44 design+tests. See findings.json."
+    }
+  ],
+  "verdict": {
+    "fix_accepted": true,
+    "retry_permitted": false,
+    "first_realization_permitted": false,
+    "check_rebuild_permitted": false,
+    "wire20_permitted": false,
+    "production_build_permitted": false,
+    "operator_may_authorize_one_rev44_first_realization": true,
+    "ac6": false,
+    "goal_complete": false,
+    "text": "Rev44 bounded build/lib/include materialization accepted. 080000Z causal characterization FACT-closed. Path containment and Dummy FP preserved. fix_accepted=true. first_realization_permitted=false until operator authorizes one supervised Rev44 attempt. retry/check-rebuild/wire20 false. AC6 false. No production build from this review. No push."
+  },
+  "fix_accepted": true,
+  "retry_permitted": false,
+  "first_realization_permitted": false,
+  "check_rebuild_permitted": false,
+  "wire20_permitted": false,
+  "production_build_permitted": false,
+  "ac6": false,
+  "goal_complete": false,
+  "p0_count": 0,
+  "p1_count": 2,
+  "findings": [
+    {
+      "id": "REV44-ADV-P1-01",
+      "severity": "P1",
+      "summary": "Wire-19 ABI-src residual (~31.47%) still blocks wire20/AC6"
+    },
+    {
+      "id": "REV44-ADV-P1-02",
+      "severity": "P1",
+      "summary": "Rev44 not production-validated until authorized supervised first-realization retry"
+    }
+  ],
+  "closures": [
+    {
+      "id": "REV43-FAIL-ADV-P1-01",
+      "status": "addressed",
+      "method": "Rev44 build/lib/include materialize_include_tree + 080000Z characterization"
+    },
+    {
+      "id": "REV43-FAIL-ADV-P1-02",
+      "status": "addressed",
+      "method": "080000Z/081500Z time-1.15 HsCpp characterization suite"
+    }
+  ],
+  "constraints_honored": {
+    "test_optp_out_stable_untouched": true,
+    "existing_tests_unweakened": true,
+    "no_production_build": true,
+    "no_wire_20": true,
+    "no_check_rebuild": true,
+    "no_push": true,
+    "forensics_both_trees_preserved": true
+  }
+}
