@@ -58,8 +58,10 @@ class LiveAttributionProbeStimulusDesignTests(unittest.TestCase):
 
     def test_pinned_drv_path_required_before_execution(self) -> None:
         stim = self.contract["stimulus_derivation"]
-        self.assertIsNone(stim["pinned_drv_path"])
-        self.assertIsNone(stim["pinned_drv_token"])
+        self.assertIsNotNone(stim["pinned_drv_path"])
+        self.assertIsNotNone(stim["pinned_drv_token"])
+        self.assertIn(stim["pinned_drv_token"], stim["pinned_drv_path"])
+        self.assertTrue(str(stim["pinned_drv_path"]).endswith("-d9c-attribution-probe-stimulus.drv"))
 
     def test_sidecar_includes_builder_window_classification(self) -> None:
         required = set(self.contract["required_sidecar_fields"])

@@ -67,6 +67,7 @@
           }).passthru.hackageTarballs;
           cabal-install-317 = cabalInstall317;
           cabal-317-bootstrap-sources = cabalInstall317.passthru.bootstrapSources;
+          d9c-attribution-probe-stimulus = pkgs.callPackage ./nix/d9c-attribution-probe-stimulus.nix { };
         });
 
       devShells = forAllSystems (system:

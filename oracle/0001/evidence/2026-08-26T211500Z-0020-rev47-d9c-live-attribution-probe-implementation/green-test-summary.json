@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T211500Z-0020-rev47-d9c-live-attribution-probe-implementation",
+  "revision": "p1-audit3-remediation",
+  "recorded_at_utc": "2026-08-26T14:30:00Z",
+  "command": "make d9c-attribution-probe-check",
+  "capture": {
+    "pipefail": true,
+    "exit_status": 0
+  },
+  "design_tests": 19,
+  "implementation_tests": 17,
+  "p1_regression_tests": 8,
+  "p1_audit2_regression_tests": 8,
+  "p1_audit3_regression_tests": 9,
+  "recipe_tests": 5,
+  "combined": {
+    "total": 66,
+    "pass": 66,
+    "fail_or_error": 0
+  },
+  "probe_execution_permitted": false,
+  "live_readiness_claimed": false,
+  "d9c_impl_p1_06_closed": false,
+  "commit_gate": "commit-clearance-review-corrected-v3.json",
+  "raw_output_path": "p1-audit3-regression-green-test-output.txt"
+}

@@ -54,8 +54,10 @@ class LiveAttributionProbeDesignTests(unittest.TestCase):
         )
 
     def test_authorized_gate_required(self) -> None:
-        self.assertEqual(self.contract["authorized_gate"]["marker_file"], "AUTHORIZED")
-        self.assertFalse(self.contract["authorized_gate"]["agents_rule_14_applies"])
+        gate = self.contract["authorized_gate"]
+        self.assertEqual(gate["marker_file"], "AUTHORIZED")
+        self.assertEqual(gate["companion_record"], "authorized.json")
+        self.assertFalse(gate["agents_rule_14_applies"])
 
     def test_sidecar_schema_fields_present(self) -> None:
         required = set(self.contract["required_sidecar_fields"])

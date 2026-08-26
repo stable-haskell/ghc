@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T211500Z-0020-rev47-d9c-live-attribution-probe-implementation",
+  "recorded_at_utc": "2026-08-26T13:00:00Z",
+  "command": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.provenance.test_d9c_live_attribution_probe_p1_regressions -v",
+  "capture": {
+    "pipefail": true,
+    "exit_status": 1,
+    "note": "ImportError before ProbeAttributionRecordingObserver existed"
+  },
+  "raw_output_path": "p1-regression-red-test-output.txt"
+}

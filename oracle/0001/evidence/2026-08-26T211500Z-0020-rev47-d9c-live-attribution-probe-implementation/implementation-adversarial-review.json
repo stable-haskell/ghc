@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "review_id": "211500Z-impl-gate",
+  "recorded_at_utc": "2026-08-26T12:15:00Z",
+  "scope": "D9c live Darwin attribution probe implementation slice (post a5d9f72 design commit)",
+  "baseline_commit": "a5d9f7291ecf4e865dd9d4698e9e70643b2d07a5",
+  "implementation_permitted": true,
+  "probe_execution_permitted": false,
+  "nix_build_permitted": false,
+  "live_probe_permitted": false,
+  "rev47_build_permitted": false,
+  "wire20_permitted": false,
+  "retry_permitted": false,
+  "push_permitted": false,
+  "commit_permitted": false,
+  "d9c_impl_p1_06_closed": false,
+  "planning_gap_closed": true,
+  "protected_paths": [
+    "oracle/0001/src/**",
+    "oracle/0001/expected/**",
+    "nix/native-ghc.nix",
+    "tests/provenance/test_optp_out_stable.py",
+    "tests/provenance/test_d9c_bounded_sampler_design.py",
+    "113500Z design evidence artifacts except probe-contract.json pin fields"
+  ],
+  "permitted_paths": [
+    "scripts/d9c_live_attribution_probe.py",
+    "nix/d9c-attribution-probe-stimulus.nix",
+    "flake.nix d9c-attribution-probe-stimulus package wiring only",
+    "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/probe-contract.json pin fields only",
+    "tests/provenance/test_d9c_live_attribution_probe_design.py",
+    "tests/provenance/test_d9c_live_attribution_probe_stimulus_design.py",
+    "tests/provenance/test_d9c_live_attribution_probe_impl.py",
+    "tests/provenance/test_d9c_attribution_probe_stimulus_recipe.py",
+    "Makefile check wiring",
+    "docs/progress/index.html",
+    "211500Z implementation evidence package"
+  ],
+  "implementation_scope": {
+    "module": "scripts/d9c_live_attribution_probe.py",
+    "stimulus": "nix/d9c-attribution-probe-stimulus.nix sleep-45 runCommand",
+    "pin_method": "nix eval drvPath only; no nix build",
+    "tests": "TDD unit/characterization; no live nix build or probe execution in tests",
+    "make_check": "wire green design tests + impl tests after ModuleNotFoundError closure"
+  },
+  "findings": {
+    "p0": 0,
+    "p1_open": ["D9C-PROBE-P1-02", "D9C-PROBE-P1-03", "D9C-IMPL-P1-06"]
+  },
+  "summary": "implementation_permitted true for bounded helper module, stimulus nix recipe, drv pin via eval-only, and failing-first test closure. probe_execution, nix build, Rev47, wire20, retry, and push forbidden. D9C-IMPL-P1-06 remains open until authorized live probe succeeds."
+}

@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "review_id": "211500Z-commit-clearance",
+  "recorded_at_utc": "2026-08-26T12:45:00Z",
+  "scope": "Commit-clearance read-only adversarial review of staged 211500Z implementation slice",
+  "baseline_commit": "a5d9f7291ecf4e865dd9d4698e9e70643b2d07a5",
+  "supersedes_for_commit_gate": "implementation-review.json",
+  "prior_reviews_preserved": [
+    "implementation-adversarial-review.json",
+    "implementation-review.json"
+  ],
+  "commit_permitted": false,
+  "rejected": true,
+  "rejection_reason": "Coordinator code audit found five P1 commit blockers in pre-fix implementation",
+  "superseded_by": "commit-clearance-review-corrected.json",
+  "probe_execution_permitted": false,
+  "nix_build_permitted": false,
+  "live_probe_permitted": false,
+  "rev47_build_permitted": false,
+  "wire20_permitted": false,
+  "retry_permitted": false,
+  "push_permitted": false,
+  "d9c_impl_p1_06_closed": false,
+  "p1_03_implementation_closed": false,
+  "findings": {
+    "p0": 0,
+    "p1_commit_blockers": 5,
+    "p1_open_post_commit": ["D9C-PROBE-P1-02", "D9C-IMPL-P1-06"]
+  },
+  "p1_blockers_found": [
+    "missing ProbeAttributionRecordingObserver wired through run_supervised_d9c_check",
+    "preflight path-info nonzero treated as absence",
+    "parse_drv_token missing base32 validation and token/path mismatch check",
+    "AUTHORIZED gate did not require empty marker and authorized.json",
+    "first-poll UNAVAILABLE race not characterized; probe_success falsely implied"
+  ],
+  "summary": "REJECTED. Prior commit_permitted true retracted. See commit-clearance-review-corrected.json after P1 regression fixes.",
+  "audit": {
+    "design_test_pin_transition": {
+      "file": "tests/provenance/test_d9c_live_attribution_probe_stimulus_design.py",
+      "method": "test_pinned_drv_path_required_before_execution",
+      "lines_changed": 6,
+      "from": "assertIsNone pinned_drv_path/token (pre-implementation red state)",
+      "to": "assertIsNotNone + token-in-path + drv suffix (post-pin required state)",
+      "operator_approved_probe_test_correction": true,
+      "consistent_with_probe_contract_pin": true
+    },
+    "autonomous_continuation": "User authorized necessary probe-test corrections and autonomous continuation from a5d9f72; six-line pin transition is the sole design-test edit and matches contract pin fields.",
+    "permitted_paths": [
+      "scripts/d9c_live_attribution_probe.py",
+      "nix/d9c-attribution-probe-stimulus.nix",
+      "flake.nix (d9c-attribution-probe-stimulus wiring only)",
+      "113500Z/probe-contract.json pin fields",
+      "113500Z artifact-hashes.json + SHA256SUMS (reconciled for pin)",
+      "211500Z implementation evidence package",
+      "tests/provenance/test_d9c_live_attribution_probe_stimulus_design.py",
+      "tests/provenance/test_d9c_live_attribution_probe_impl.py",
+      "tests/provenance/test_d9c_attribution_probe_stimulus_recipe.py",
+      "Makefile d9c-attribution-probe-check",
+      "docs/progress/index.html",
+      "MANIFEST.json",
+      "SHA256SUMS"
+    ],
+    "protected_paths_untouched": [
+      "nix/native-ghc.nix",
+      "oracle/0001/src",
+      "oracle/0001/expected",
+      "tests/provenance/test_d9c_bounded_sampler_design.py",
+      "tests/provenance/test_optp_out_stable.py",
+      "113500Z design evidence except probe-contract pin + hash reconciliation"
+    ],
+    "no_nix_build_no_live_probe": {
+      "tests_use_mocks_only": true,
+      "run_supervised_injected_in_tests": true,
+      "preflight_runner_injected_in_tests": true,
+      "recipe_test_uses_eval_only": "nix eval --raw .#d9c-attribution-probe-stimulus.drvPath",
+      "no_nix_build_invocation_in_staged_tests": true
+    },
+    "drvpath_eval_provenance": {
+      "pinned_drv_path": "/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv",
+      "pinned_drv_token": "gskyp8xbzsc827h12b4knl9rkbvr89w6",
+      "pin_method": "nix eval drvPath only at implementation time; recorded in probe-contract.json and verified by recipe test",
+      "build_not_executed": true
+    },
+    "output_absent_preflight": {
+      "function": "preflight_probe_output_absent",
+      "hold_output_present": true,
+      "hold_preflight_inconclusive": true,
+      "impl_tests_cover_both": true
+    },
+    "authorized_fail_closed": {
+      "marker": "AUTHORIZED",
+      "hold_no_launch_without_marker": true,
+      "impl_test": "test_preflight_launch_hold_without_authorized"
+    },
+    "exact_offline_argv": {
+      "offline_flag": true,
+      "substitute_false": true,
+      "pinned_drv_in_argv": true,
+      "rev47_drv_excluded": true
+    },
+    "sidecar_completeness": {
+      "required_fields_from_contract": true,
+      "build_attribution_probe_sidecar_validates_missing": true,
+      "impl_test": "test_sidecar_includes_all_required_fields"
+    },
+    "makefile_check_wiring": {
+      "target": "d9c-attribution-probe-check",
+      "in_make_check": true,
+      "test_count": 41
+    },
+    "evidence_hashes": {
+      "211500Z_reconciled": true,
+      "113500Z_reconciled_for_probe_contract_pin": true,
+      "root_manifest_regenerated": true,
+      "self_reference_excluded": ["SHA256SUMS", "artifact-hashes.json"]
+    },
+    "open_p1_status": {
+      "D9C-PROBE-P1-02": "open_blocks_live_execution — AUTHORIZED gate; not closed by this commit",
+      "D9C-IMPL-P1-06": "open_blocks_launch — live drv-token association unvalidated; explicitly not closed"
+    }
+  },
+  "green_tests_expected": {
+    "total": 41,
+    "pass": 41,
+    "exit_code": 0
+  }
+}

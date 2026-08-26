@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "review_id": "211500Z-commit-clearance-corrected-v2",
+  "recorded_at_utc": "2026-08-26T14:00:00Z",
+  "scope": "Commit-clearance after second P1 audit remediation (211500Z audit-2)",
+  "baseline_commit": "a5d9f7291ecf4e865dd9d4698e9e70643b2d07a5",
+  "supersedes": "commit-clearance-review-corrected.json",
+  "prior_reviews_preserved": [
+    "implementation-adversarial-review.json",
+    "implementation-review.json",
+    "commit-clearance-review.json",
+    "commit-clearance-review-corrected.json"
+  ],
+  "commit_permitted": false,
+  "rejected": true,
+  "rejection_reason": "Coordinator audit-3 found six evidence-integrity blockers",
+  "superseded_by": "commit-clearance-review-corrected-v3.json",
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false,
+  "nix_build_permitted": false,
+  "rev47_build_permitted": false,
+  "wire20_permitted": false,
+  "retry_permitted": false,
+  "push_permitted": false,
+  "d9c_impl_p1_06_closed": false,
+  "findings": {
+    "p0": 0,
+    "p1_commit_blockers": 6,
+    "p1_open_post_commit": ["D9C-PROBE-P1-02", "D9C-IMPL-P1-06"]
+  },
+  "p1_audit3_blockers_found": [
+    "derive_probe_outcome used wrong supervisor stop reasons and wrong precedence",
+    "external_signal_safety_verified inferred from cancel-plan intersection",
+    "probe artifacts omitted on failure paths",
+    "execution review accepted stale generic true JSON",
+    "multiple nix-store outputs accepted; loose argv false check"
+  ],
+  "summary": "REJECTED third false clearance. See commit-clearance-review-corrected-v3.json after audit-3 remediation."
+}

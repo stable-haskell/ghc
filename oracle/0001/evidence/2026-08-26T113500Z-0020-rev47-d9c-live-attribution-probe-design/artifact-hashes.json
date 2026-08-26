@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "evidence_id": "2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design",
-  "revision": "coordinator-correction-rev2-final",
-  "recorded_at_utc": "2026-08-26T12:00:00Z",
+  "revision": "p1-audit3-remediation",
+  "recorded_at_utc": "2026-08-26T14:30:00Z",
   "files": {
     "README.md": "a6f0baa74eb242c858a9e5f6bf98c70e23ebe3e33200c006a47902d33dd9e5ef",
     "commit-consistency-review.json": "47c9a60679c33684f0f5ca5a99ed9c815172ed549b16de96cde45f4f32678aff",
@@ -11,7 +11,7 @@
     "findings.json": "c52825bd296c0cb11f88c073a76cb5097d419f1232f08ec308ad6ce5e10e971c",
     "live-attribution-probe-design.md": "d92bb89289ecfa3015ab4b02947f9354151d6978b823a86559a9b9eb27635d8f",
     "minimum-implementation-proposal.md": "d67a1351d4927b63cf4a82f09c37cac268e7ce91d718d1e787bb74cad28722ff",
-    "probe-contract.json": "90e148469fb4d0a0691625807f02691413d5c3e5bf4d05e5bb461b71e00a5160",
+    "probe-contract.json": "c0d957185a9e9e5125430478a348867b896a746dc691683fd71dd5849b2ae314",
     "red-test-output.txt": "c9791481f4924bf6d55afbef6e4f75158db32bf03c2764e9a51a7072ef53fc1c",
     "red-test-summary.json": "cdc6966e1f0e3fbb95dfaa7ae819b45ad234a2b88992fc4dfe827990a6ffc1fd",
     "review.json": "0be2785f021bb12812577ae8aab29da2bd907b7a6648d5287f9cacfa57dcdcda"

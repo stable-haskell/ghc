@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "review_id": "211500Z-commit-clearance-corrected",
+  "recorded_at_utc": "2026-08-26T13:00:00Z",
+  "scope": "Commit-clearance after P1 regression remediation (211500Z audit)",
+  "baseline_commit": "a5d9f7291ecf4e865dd9d4698e9e70643b2d07a5",
+  "supersedes": "commit-clearance-review.json",
+  "prior_reviews_preserved": [
+    "implementation-adversarial-review.json",
+    "implementation-review.json",
+    "commit-clearance-review.json"
+  ],
+  "commit_permitted": false,
+  "rejected": true,
+  "rejection_reason": "Coordinator independent code audit found seven additional P1 commit blockers",
+  "superseded_by": "commit-clearance-review-corrected-v2.json",
+  "probe_execution_permitted": false,
+  "nix_build_permitted": false,
+  "live_probe_permitted": false,
+  "rev47_build_permitted": false,
+  "wire20_permitted": false,
+  "retry_permitted": false,
+  "push_permitted": false,
+  "d9c_impl_p1_06_closed": false,
+  "p1_03_code_helpers_remediated": true,
+  "p1_03_execution_still_blocked": true,
+  "probe_success_guaranteed": false,
+  "findings": {
+    "p0": 0,
+    "p1_commit_blockers": 7,
+    "p1_open_post_commit": ["D9C-PROBE-P1-02", "D9C-IMPL-P1-06"]
+  },
+  "p1_audit2_blockers_found": [
+    "observer worst-state initialized to UNAVAILABLE blocked all-OK success",
+    "output-absent allowlist too broad; missed Darwin is not valid wording",
+    "missing execution review probe_execution_permitted gate",
+    "default client_cleanup true and outcome probe-complete",
+    "missing bounded-discovery-trace.json and process-shape-snapshot.json",
+    "external_builder count included daemon itself",
+    "execution preflight omitted resource/closure/sandbox/concurrency/env checks"
+  ],
+  "summary": "REJECTED second false clearance. See commit-clearance-review-corrected-v2.json after audit-2 remediation."
+}

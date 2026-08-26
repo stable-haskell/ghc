@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T211500Z-0020-rev47-d9c-live-attribution-probe-implementation",
+  "revision": "p1-audit3-remediation",
+  "recorded_at_utc": "2026-08-26T14:30:00Z",
+  "files": {
+    "README.md": "a306e4fc0fbf63aec490b5579b74965d269626fa60620d1ac00986b48cb1510d",
+    "commit-clearance-review-corrected-v2.json": "9df939b47c06780a4d77d5111392b284b2d6b02a42a53e20473e2be380e34c79",
+    "commit-clearance-review-corrected-v3.json": "02056eadd1a37e463fbdb8c4d6cee382b6d1066917b7a4daf19cd6e89f532df4",
+    "commit-clearance-review-corrected.json": "1547d7c2ca7b1eb2cfd2bf4a014edf604f3f7f747347e35b3f58d156a9e5083d",
+    "commit-clearance-review.json": "9434a5cb2958369e700507ae1c0e72d0a4c3a3b3037b60156f2cf07886139607",
+    "green-test-output.txt": "956b6a20b5ff80bd25f36caa3e5769042ce65fc6cdfabbdefc8cf89f2b4d9eb7",
+    "green-test-summary.json": "49691f6583cf45216b45c25392c6c19987902392fe497c0adef84bdafc4dec60",
+    "implementation-adversarial-review.json": "3d46266e5d7a00e0d26dea4dae122ecd0dd3f2a32d2e0007d21f2d822e0e2e86",
+    "implementation-review.json": "2db598f6cd581af2456878f9dff4b4dec4d5371b06bb61b4d1a8e08988ef3f24",
+    "p1-audit2-regression-green-test-output.txt": "456c5cc118b9cda84e9987302a9461a9cd8e9e3e65e1436667cfca0e193c985d",
+    "p1-audit2-regression-red-test-output.txt": "ea436c9a6c76ca8d6ef29dd8af63e48c444a32e69ba352ad5f9804d3c8208cd7",
+    "p1-audit2-regression-red-test-summary.json": "a984f3befdea9ccc1ee1c02489c32ac0ccc133aca45553a8316075494f7f1a3d",
+    "p1-audit3-regression-green-test-output.txt": "956b6a20b5ff80bd25f36caa3e5769042ce65fc6cdfabbdefc8cf89f2b4d9eb7",
+    "p1-audit3-regression-red-test-output.txt": "99102f0864f6bc1325723ba2df4e2e87b49bd1c24b6d73c1d553e74ea80657db",
+    "p1-audit3-regression-red-test-summary.json": "0c2b4e7af46c4186dd96d5c23131618bade550b02ba9830e961d490e43f278ad",
+    "p1-regression-green-test-output.txt": "dd2b9a2743083bf442d64697b403a8ee85ffb07135d9dc2ca8e62a890dcbb40d",
+    "p1-regression-red-test-output.txt": "5ea7a4b1ec2e142f4363fd675c729e3fa06a65e14961ffeae18ab576eb0f4df2",
+    "p1-regression-red-test-summary.json": "023c19f3bc86c57a0ea1f0928407f72c92a03e0879dc0b9ec4ded6772dbfde71"
+  }
+}

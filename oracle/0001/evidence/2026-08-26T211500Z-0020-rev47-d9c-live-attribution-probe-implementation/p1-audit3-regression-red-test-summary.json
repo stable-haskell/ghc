@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T211500Z-0020-rev47-d9c-live-attribution-probe-implementation",
+  "revision": "p1-audit3-red",
+  "recorded_at_utc": "2026-08-26T14:25:00Z",
+  "command": "python3 -m unittest tests.provenance.test_d9c_live_attribution_probe_p1_audit3_regressions",
+  "exit_status": 1,
+  "failure": "ImportError: probe_contract_hash not defined (pre-fix)",
+  "raw_output_path": "p1-audit3-regression-red-test-output.txt"
+}

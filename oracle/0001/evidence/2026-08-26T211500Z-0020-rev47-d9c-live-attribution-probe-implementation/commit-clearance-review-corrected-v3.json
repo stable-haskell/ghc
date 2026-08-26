@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "review_id": "211500Z-commit-clearance-corrected-v3",
+  "recorded_at_utc": "2026-08-26T14:30:00Z",
+  "scope": "Commit-clearance after audit-3 evidence-integrity remediation (211500Z)",
+  "baseline_commit": "a5d9f7291ecf4e865dd9d4698e9e70643b2d07a5",
+  "supersedes": "commit-clearance-review-corrected-v2.json",
+  "prior_reviews_preserved": [
+    "implementation-adversarial-review.json",
+    "implementation-review.json",
+    "commit-clearance-review.json",
+    "commit-clearance-review-corrected.json",
+    "commit-clearance-review-corrected-v2.json"
+  ],
+  "commit_permitted": true,
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false,
+  "live_readiness_claimed": false,
+  "nix_build_permitted": false,
+  "rev47_build_permitted": false,
+  "wire20_permitted": false,
+  "retry_permitted": false,
+  "push_permitted": false,
+  "d9c_impl_p1_06_closed": false,
+  "findings": {
+    "p0": 0,
+    "p1_commit_blockers": 0,
+    "p1_open_post_commit": ["D9C-PROBE-P1-02", "D9C-IMPL-P1-06"]
+  },
+  "p1_audit3_regressions_remediated": [
+    "derive_probe_outcome uses exact supervisor stop reasons and attribution stops before builder-failure",
+    "external_signal_safety_verified never inferred from cancel-plan intersection",
+    "bounded-discovery-trace.json and process-shape-snapshot.json always emitted with unavailable payloads",
+    "execution review bound to drv token, contract hash, evidence id, commit, and false permission flags",
+    "exactly one nix-store output path required",
+    "adjacent --option substitute false argv structure enforced"
+  ],
+  "red_green_evidence": {
+    "p1_audit3_regression_red": "p1-audit3-regression-red-test-output.txt",
+    "p1_audit3_regression_green": "p1-audit3-regression-green-test-output.txt",
+    "p1_audit2_red_summary": "p1-audit2-regression-red-test-summary.json",
+    "combined_green_exit_code": 0,
+    "combined_green_total": 66
+  },
+  "summary": "Third false clearance superseded. Six audit-3 evidence-integrity blockers remediated. commit_permitted true for code+tests+evidence integration. Live execution not ready; requires bound execution review and live teardown proof."
+}
