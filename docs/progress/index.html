@@ -317,8 +317,8 @@
       <li class="active">Status · active</li>
       <li>Branch · master</li>
       <li>Profile · stable-ghc-9.14</li>
-      <li>Updated · 2026-08-26 16:25 KST</li>
-      <li>Evidence base HEAD · 496fb0e</li>
+      <li>Updated · 2026-08-26 17:32 KST</li>
+      <li>Evidence integration · cfb4ab7</li>
       <li>Technical integration · 87b01a6 (<code>review-396</code>)</li>
     </ul>
   </header>
@@ -340,15 +340,15 @@
       <div class="status-grid">
         <article class="stat"><span class="label">Source pin</span><strong>2c2ebfa8…</strong><small>Stable Haskell <code>stable-ghc-9.14</code>; unchanged.</small></article>
         <article class="stat"><span class="label">Goal history</span><strong>206 technical commits</strong><small>From Goal 0020 activation through technical integration <code>87b01a6</code> (<code>review-396</code>).</small></article>
-        <article class="stat"><span class="label">Review window</span><strong>1 commit</strong><small>Since <code>review-396</code> on <code>87b01a6</code>. Freeze lifted at <code>review-346</code>; gate reset.</small></article>
+        <article class="stat"><span class="label">Review window</span><strong>3 commits</strong><small>Since <code>review-396</code> on <code>87b01a6</code>, including this report refresh. Freeze lifted at <code>review-346</code>; gate reset.</small></article>
         <article class="stat"><span class="label">Final artifact</span><strong>Not yet</strong><small>No accepted native compiler binary or provenance manifest exists.</small></article>
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: D9b evidence accepted — D9c concept held; experimental supervision discarded</h3>
-          <p><code>071100Z</code> evidence-only integration candidate: <code>integration=false</code>, <code>integration_candidate=true</code>, <code>launch=false</code>, <code>fix=false</code>, <code>retry=false</code>, <code>wire20=false</code>. D9b capture/post-run evidence accepted (<code>042300Z</code>, <code>053000Z</code>). D9c diagnostic concept held in oracle evidence only (<code>054000Z</code> launch-contract). Experimental supervision code from <code>055000Z</code>–<code>065000Z</code> episode <strong>discarded</strong>; <code>agent_supervisor.py</code> restored to HEAD. Prior review findings remain <strong>open</strong> held history. <strong>Request one fresh evidence-only integration review. No build/live proof/launch/commit.</strong></p>
+          <h3>Current gate: D9b evidence integrated — D9c concept held; no launch permitted</h3>
+          <p><code>cfb4ab7</code> integrates the reviewed evidence only. D9b capture/post-run evidence is accepted (<code>042300Z</code>, <code>053000Z</code>). D9c remains a held diagnostic concept (<code>054000Z</code>). The unsafe experimental supervision code from <code>055000Z</code>–<code>065000Z</code> was discarded; <code>agent_supervisor.py</code> remains at its reviewed baseline. Open D9c supervision findings still block live proof, launch, fix, retry, and Wire 20.</p>
         </div>
-        <span class="badge">EVIDENCE CANDIDATE</span>
+        <span class="badge">EVIDENCE INTEGRATED</span>
       </div>
       <p class="muted" style="margin-top:1rem">
         063400Z rts race (base <code>2c780da1…</code>, fix <code>e7282a3d…</code>); 073400Z package-env fixed in 081200Z (<code>b8c58f6f…</code>); 082400Z dash-relative <code>-isrc</code>; 092800Z offline fix in <code>11071dc8…</code>; 094800Z in <code>77d5aae8…</code>; 095500Z infrastructure-invalid; 100800Z valid supervised wire; 101500Z in <code>2ac2acc0…</code>; 102900Z wire 6; 103000Z separate split falsified on wire 7 (<code>2208328d…</code>); 113200Z wire 7; 120900Z attached <code>-i&#123;abs&#125;</code> in <code>8e49b028…</code>; 122900Z wire 8 H2010 ord=1 <code>dest_root_not_writable</code>; 085500Z <code>h2010_abi_hash_install</code> in <code>ef2a80fb…</code>; 090600Z wire 9 Cabal-syntax held, hpc-bin <code>app/Main.hs</code>; 101800Z wire 10 falsified 101500Z; 103500Z relative main-is abs in <code>a8dcd96f…</code>; 111800Z wire 11 infrastructure-invalid; 114700Z review-246 reassessment (51 commits, freeze); <code>review-296</code> on <code>50be060</code> lifts freeze; 120500Z wire 12 valid supervision, libffi-clib fail, 103500Z unevaluated; 123900Z C keep-relative <code>14c75b4d…</code>; 124800Z wire 13 libffi+hpc-bin held, hsc2hs fail; 131500Z Revision 37 production-falsified wire 14; 138000Z relative <code>-source/src</code> discover (Revision 38); 144500Z wire 15 production-falsified Revision 38;         155200Z hold opened; 161600Z adversarial review result + errata; 162700Z hsc2hs diagnostic capture + wire 16; 170000Z wire 16 capture analysis — bare-<code>-i</code> consumes <code>-isrc/</code>; 174500Z Revision 40 bare-<code>-i</code> reset; 174600Z semantic wire 17 (<code>i1dm2zny…</code>) — GHC-82272 cleared, OptPOutStableError on <code>cbits/utils.c</code> Cc <code>@rsp</code> (<code>response file shadow root not writable</code>);         175100Z Revision 41 <code>writable_rsp_root</code> <code>-odir</code> fallback + confined absolute <code>@</code> (<code>84af39af…</code>); 102400Z semantic wire 18 success — out <code>1jsdhs6s…</code> / drv <code>4wma2186…</code> / exit 0 (one realization; not AC6);         112500Z wire 19 check-rebuild — Nix proved nondeterminism (<code>vpfkzw57…</code> vs <code>1jsdhs6s…</code>; 13556 file diffs; <code>bin/ghc</code> UUID+codesig only); 220000Z adversarial review hold — fix/retry/wire20 forbidden until <code>.hi</code> census and causal isolation.
@@ -432,7 +432,8 @@
         <li class="done"><span class="state">done</span><h3>Integration commit 49 + review-396</h3><p><code>87b01a6</code>: mismatch triage evidence + D9b design/tests; tag resets review window.</p></li>
         <li class="done"><span class="state">done</span><h3>D9b post-run (042300Z)</h3><p>Capture OK via Cabal logs; path/hash chain validated. Does not explain Rev47 check drift.</p></li>
         <li class="done"><span class="state">done</span><h3>D9b post-run adversarial review (053000Z)</h3><p>P0 none; P1-01 narrows resource claims; D9c design drafted.</p></li>
-        <li class="current"><span class="state">now</span><h3>Evidence-only integration candidate (071100Z)</h3><p>D9b accepted; D9c concept held; experimental supervision discarded; supervisor at HEAD. Fresh evidence-only integration review required.</p></li>
+        <li class="done"><span class="state">done</span><h3>Evidence-only integration (<code>cfb4ab7</code>)</h3><p>D9b accepted and committed; D9c concept held; experimental supervision discarded; supervisor unchanged.</p></li>
+        <li class="current"><span class="state">now</span><h3>Resolve the D9c supervision contract</h3><p>Close the held process-tree, no-output-cap, and failed-output preservation findings before any live proof or launch.</p></li>
         <li class="done"><span class="state">done</span><h3>Design bounded includes/$out fix</h3><p>Address both Cabal <code>-I$out</code> and outdir/stubdir→includes. Failing-first tests. Implemented as Revision 42.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Prove reproducibility</h3><p>After a reviewed bounded fix (if any), repeat or substitute the same derivation and match the output or binary hash.</p></li>
         <li class="pending"><span class="state">pending</span><h3>Bind and review</h3><p>Commit the manifest, verify the binary bytes, pass provenance gates, and complete a fresh final review.</p></li>
@@ -508,6 +509,7 @@
       <div class="section-head"><span class="section-number">05 / 06</span><h2>Commit trail</h2></div>
       <p class="muted">Selected decision points since <code>review-196</code>. The collapsible list contains the complete workstream.</p>
       <div class="commit-list">
+        <div class="commit"><code>cfb4ab7</code><span>Integrate the accepted D9b capture and preserve the discarded D9c supervision episode as held evidence.</span><span class="kind">evidence</span></div>
         <div class="commit"><code>1bc406a</code><span>Wire the base install <code>--abi-hash</code> semantic fix and complete that stage.</span><span class="kind">fix</span></div>
         <div class="commit"><code>4dd2cad</code><span>Record and revert the falsified first Cabal-syntax writable-shadow wire.</span><span class="kind">falsifier</span></div>
         <div class="commit"><code>8bb2671</code><span>Capture the exact H2010 decision path for stage2-host Cabal-syntax.</span><span class="kind">evidence</span></div>
@@ -565,10 +567,10 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next required action</span>
-        <p class="step"><code>071100Z</code>: Evidence-only integration candidate — <code>integration=false</code>, <code>integration_candidate=true</code>, <code>launch=false</code>, <code>fix=false</code>, <code>retry=false</code>, <code>wire20=false</code>. D9b evidence accepted (<code>042300Z</code> capture + <code>053000Z</code> review). D9c concept held evidence-only (<code>054000Z</code>). Experimental supervision from <code>055000Z</code>–<code>065000Z</code> <strong>discarded</strong>; supervisor restored to HEAD. Prior findings <strong>open</strong> held history. <strong>Request one fresh evidence-only integration review; no build/live proof/launch/commit.</strong></p>
+        <p class="step">Design the smallest safe D9c supervision contract from the reviewed baseline. It must attribute the complete Nix build process tree on Darwin, enforce Goal 0020's 1200-second no-output hard cap, and preserve check-failure output without unsafe daemon signaling. Add failing-first characterization tests and obtain a fresh read-only adversarial review before any live proof or launch.</p>
         <p>Evidence: <code>2026-08-26T071100Z-0020-rev47-d9c-evidence-only-integration-candidate</code>, <code>2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth</code>, <code>2026-08-26T053000Z-0020-rev47-d9b-post-run-adversarial-review</code>, held history <code>054000Z</code>–<code>065000Z</code>.</p>
         <div class="guardrails" aria-label="Next-step guardrails">
-          <span class="badge">review-396</span><span class="badge">d9b accepted</span><span class="badge">d9c concept held</span><span class="badge">supervision discarded</span><span class="badge">evidence candidate</span><span class="badge">findings open</span><span class="badge">no live proof</span><span class="badge">no launch</span><span class="badge">no further build</span><span class="badge">fix forbidden</span><span class="badge">no retry</span><span class="badge">no wire20 yet</span><span class="badge">no push</span>
+          <span class="badge">review-396</span><span class="badge">d9b integrated</span><span class="badge">d9c concept held</span><span class="badge">supervision discarded</span><span class="badge">findings open</span><span class="badge">tests first</span><span class="badge">fresh review required</span><span class="badge">no live proof</span><span class="badge">no launch</span><span class="badge">no further build</span><span class="badge">fix forbidden</span><span class="badge">no retry</span><span class="badge">no wire20 yet</span><span class="badge">no push</span>
         </div>
       </div>
       <p class="muted" style="margin-top:1rem">
