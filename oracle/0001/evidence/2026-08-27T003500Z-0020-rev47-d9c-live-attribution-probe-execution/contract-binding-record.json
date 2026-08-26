@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_probe_contract_binding_record",
+  "evidence_id": "2026-08-27T003500Z-0020-rev47-d9c-live-attribution-probe-execution",
+  "binding_integration_commit": "27d4a3be019f4ce16afeada7e56916a15bf1fd72",
+  "contract_path": "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/probe-contract.json",
+  "contract_sha256": "69ec5809e433a18e596506caaeeefa5a9c8b6204b175c5890c114a3ecced04d7",
+  "required_execution_evidence_id": "2026-08-27T003500Z-0020-rev47-d9c-live-attribution-probe-execution",
+  "pinned_drv_token": "gskyp8xbzsc827h12b4knl9rkbvr89w6",
+  "pinned_drv_path": "/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv",
+  "execution_gate_commits": {
+    "implementation_baseline_commit": "a5d9f7291ecf4e865dd9d4698e9e70643b2d07a5",
+    "integrated_implementation_commit": "277ae6c467ed2a1c2e3cfe95dff4a3e243616e5b",
+    "integrated_preflight_implementation_commit": "4f8d801ded975c7c1b7871de3659c2ca239c578a"
+  },
+  "hash_verification_command": "shasum -a 256 oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/probe-contract.json",
+  "note": "Contract hash is raw file bytes SHA256 per probe_contract_hash()."
+}

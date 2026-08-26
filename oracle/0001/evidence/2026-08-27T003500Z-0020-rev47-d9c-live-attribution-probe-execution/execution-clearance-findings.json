@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "review_id": "003500Z-execution-clearance-findings",
+  "head_commit": "27d4a3be019f4ce16afeada7e56916a15bf1fd72",
+  "contract_sha256_verified": "69ec5809e433a18e596506caaeeefa5a9c8b6204b175c5890c114a3ecced04d7",
+  "contract_path": "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/probe-contract.json",
+  "p0": [
+    {
+      "id": "P0-01",
+      "title": "Attribution observer runs multiple blocking ps subprocesses before wall/no-output enforcement",
+      "detail": "Each supervisor poll with process_cap_metric=complete_tree invokes ProbeAttributionRecordingObserver, which synchronously calls sample_ps_rows_bounded (comm scan, client identity, pgid scan, per-candidate identity queries, topology scan) and observe_nix_build_tree_bounded. subprocess.check_output in _ps has no timeout. Wall/no-output caps are only checked in run_supervised after each poll returns, so a single poll can exceed the 180s contract wall.",
+      "sources": [
+        "scripts/agent_supervisor.py:193-221 run_supervised poll loop checks wall_seconds/no_output_seconds after process_cap_observer returns",
+        "scripts/d9c_live_attribution_probe.py:201-295 ProbeAttributionRecordingObserver.__call__",
+        "scripts/nix_tree_attribution.py:207-208 _ps uses subprocess.check_output without timeout",
+        "scripts/nix_tree_attribution.py:337-570 sample_ps_rows_bounded issues ps -ax, ps -p client, ps -g, per-candidate ps -p, ps -ax topology",
+        "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/probe-contract.json caps.wall_seconds=180"
+      ]
+    },
+    {
+      "id": "P0-02",
+      "title": "Termination does not prove daemon-owned builder tree disappeared",
+      "detail": "Supervisor termination signals only the client numeric PGID/PID via terminate_process_group(proc.pid). wait_process_group_gone checks only the leader PID with ps -p. Sidecar fields client_cleanup and external_signal_safety_verified remain null in live paths; cancel_plan proof_required text admits live teardown observation is still required.",
+      "sources": [
+        "scripts/agent_supervisor.py:53-65 _kill_one tries killpg then kill with 0.2s between TERM and KILL",
+        "scripts/agent_supervisor.py:73-94 process_group_alive/wait_process_group_gone check only leader pid",
+        "scripts/agent_supervisor.py:201-231 terminate_process_group(proc.pid) on cap stops",
+        "scripts/d9c_live_attribution_probe.py:270-287 cancel_plan proof_required",
+        "scripts/d9c_live_attribution_probe.py:1043 external_signal_safety_verified passed through unchanged (defaults null)"
+      ]
+    },
+    {
+      "id": "P0-03",
+      "title": "killpg/kill + leader-only wait is not stable-identity safe",
+      "detail": "_kill_one attempts os.killpg then os.kill on the same numeric id without stable identity revalidation. wait_process_group_gone treats leader disappearance as group gone, so surviving group members or PID/PGID reuse can be missed.",
+      "sources": [
+        "scripts/agent_supervisor.py:53-59 _kill_one",
+        "scripts/agent_supervisor.py:87-94 wait_process_group_gone",
+        "scripts/nix_tree_attribution.py:503-512 identity revalidation exists for attribution but is not used by supervisor teardown"
+      ]
+    }
+  ],
+  "p1": [
+    {
+      "id": "P1-01",
+      "title": "verify_execution_review ignores binding integration commit / code-tree identity",
+      "sources": [
+        "scripts/d9c_live_attribution_probe.py:486-545 verify_execution_review checks contract fields only",
+        "oracle/0001/evidence/2026-08-27T003500Z-0020-rev47-d9c-live-attribution-probe-execution/proposed-execution-review.json binding_integration_commit not verified at runtime"
+      ]
+    },
+    {
+      "id": "P1-02",
+      "title": "PATH tools not pinned; HOME and NIX_PATH remain in launch env",
+      "sources": [
+        "scripts/agent_env.py:37-49 KEEP includes HOME and NIX_PATH",
+        "scripts/d9c_probe_execution_preflight.py:33 REQUIRED_ENV_KEYS only requires PATH",
+        "scripts/d9c_probe_execution_preflight.py:45-46 sanitize_probe_launch_env delegates to sanitize_env"
+      ]
+    },
+    {
+      "id": "P1-03",
+      "title": "Incomplete cross-poll identity coverage",
+      "sources": [
+        "scripts/nix_tree_attribution.py:503-512 identity revalidation only on nix candidates with priors",
+        "scripts/agent_supervisor.py:73-94 teardown does not revalidate identities"
+      ]
+    },
+    {
+      "id": "P1-04",
+      "title": "Resource telemetry/enforcement incomplete",
+      "sources": [
+        "scripts/d9c_probe_execution_preflight.py:126-168 check_probe_resources vm_stat/disk only at preflight entry"
+      ]
+    },
+    {
+      "id": "P1-05",
+      "title": "Heavy-job exclusion non-atomic",
+      "sources": [
+        "scripts/d9c_probe_execution_preflight.py:297-320 check_probe_no_concurrent_heavy_job single ps snapshot",
+        "scripts/d9c_live_attribution_probe.py:796-833 sequential hook evaluation without lock"
+      ]
+    },
+    {
+      "id": "P1-06",
+      "title": "Output-absence proof race",
+      "sources": [
+        "scripts/d9c_live_attribution_probe.py:557-625 preflight_probe_output_absent nix path-info snapshot",
+        "scripts/d9c_live_attribution_probe.py:1092-1110 launch proceeds after single absent check"
+      ]
+    },
+    {
+      "id": "P1-07",
+      "title": "Daemon sandbox not independently attested at execution time",
+      "sources": [
+        "scripts/d9c_probe_execution_preflight.py:170-195 check_probe_sandbox_config nix show-config only",
+        "scripts/d9c_live_attribution_probe.py:201-295 live attribution polls do not re-attest sandbox"
+      ]
+    },
+    {
+      "id": "P1-08",
+      "title": "Artifacts not preserved on all exception/signal paths",
+      "sources": [
+        "scripts/d9c_live_attribution_probe.py:1101-1110 preflight-hold writes sidecar",
+        "scripts/d9c_live_attribution_probe.py:1129-1177 success path writes sidecar; uncaught exceptions before write lack guarantee"
+      ]
+    },
+    {
+      "id": "P1-09",
+      "title": "Current tree dirty at review time",
+      "detail": "Staged clearance-evidence slice present; working tree not clean at operator review."
+    }
+  ],
+  "p2": [
+    {
+      "id": "P2-01",
+      "title": "Binding tests mutated the real fixed evidence tree",
+      "detail": "Prior binding tests directly used the real oracle/0001/evidence tree and could remove the fixed directory with rmdir() during missing-path cases; they also created temporary children in the real evidence root. This was interruption/concurrency unsafe. Remediated in the clearance slice by patching ORACLE_0001_EVIDENCE_ROOT to isolated TemporaryDirectory roots.",
+      "sources": [
+        "HEAD 27d4a3b tests/provenance/test_d9c_live_attribution_probe_execution_review_binding.py: direct ORACLE_0001_EVIDENCE_ROOT use; backup rename and rmdir during missing-path cases; temporary children in real evidence root",
+        "staged tests/provenance/test_d9c_live_attribution_probe_execution_review_binding.py: _patched_oracle_evidence_root remediation"
+      ],
+      "remediated_in_clearance_slice": true
+    },
+    {
+      "id": "P2-02",
+      "title": "Post-run manifests absent by design",
+      "detail": "003500Z is an immutable denied-clearance record only; no live probe.stdout/stderr/sidecar because live probe forbidden and this directory will not receive live artifacts."
+    }
+  ]
+}

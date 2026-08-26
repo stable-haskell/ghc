@@ -19,7 +19,6 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from d9c_live_attribution_probe import (  # noqa: E402
     HOLD_EXECUTION_REVIEW,
-    ORACLE_0001_EVIDENCE_ROOT,
     ProbePreflightHold,
     load_probe_contract,
     preflight_probe_execution,
@@ -54,16 +53,31 @@ def _execution_evidence_id(contract: dict[str, object]) -> str:
     return str(gate["required_execution_evidence_id"])
 
 
-def _execution_evidence_dir(contract: dict[str, object]) -> Path:
-    return ORACLE_0001_EVIDENCE_ROOT / _execution_evidence_id(contract)
+def _execution_evidence_dir_at(root: Path, contract: dict[str, object]) -> Path:
+    return root / _execution_evidence_id(contract)
 
 
 @contextmanager
-def _temporary_execution_evidence_dir(contract: dict[str, object]):
-    evidence = _execution_evidence_dir(contract)
+def _patched_oracle_evidence_root():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        with mock.patch(
+            "d9c_live_attribution_probe.ORACLE_0001_EVIDENCE_ROOT",
+            root,
+        ):
+            yield root
+
+
+@contextmanager
+def _temporary_execution_evidence_dir(
+    contract: dict[str, object],
+    *,
+    root: Path,
+):
+    evidence = _execution_evidence_dir_at(root, contract)
     created = False
     if not evidence.is_dir():
-        evidence.mkdir(parents=True, exist_ok=True)
+        evidence.mkdir(parents=True)
         created = True
     try:
         yield evidence
@@ -206,64 +220,66 @@ class D9cExecutionReviewBindingTests(unittest.TestCase):
         self.assertTrue(ok, detail)
 
     def test_validate_probe_evidence_directory_rejects_missing_path(self) -> None:
-        missing = ORACLE_0001_EVIDENCE_ROOT / _execution_evidence_id(self.contract)
-        if missing.is_dir():
-            missing.rmdir()
-        ok, detail = validate_probe_evidence_directory(missing, self.contract)
+        with _patched_oracle_evidence_root() as root:
+            missing = _execution_evidence_dir_at(root, self.contract)
+            ok, detail = validate_probe_evidence_directory(missing, self.contract)
         self.assertFalse(ok)
         self.assertIn("does not exist", detail)
 
     def test_validate_probe_evidence_directory_rejects_outside_oracle(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            ok, detail = validate_probe_evidence_directory(Path(tmp), self.contract)
+        with _patched_oracle_evidence_root():
+            with tempfile.TemporaryDirectory() as tmp:
+                ok, detail = validate_probe_evidence_directory(Path(tmp), self.contract)
         self.assertFalse(ok)
         self.assertIn("oracle/0001/evidence", detail)
 
     def test_validate_probe_evidence_directory_rejects_evidence_root(self) -> None:
-        ok, detail = validate_probe_evidence_directory(
-            ORACLE_0001_EVIDENCE_ROOT,
-            self.contract,
-        )
+        with _patched_oracle_evidence_root() as root:
+            ok, detail = validate_probe_evidence_directory(root, self.contract)
         self.assertFalse(ok)
         self.assertIn("evidence root directory", detail)
 
     def test_validate_probe_evidence_directory_rejects_nested_child(self) -> None:
-        with _temporary_execution_evidence_dir(self.contract) as evidence:
-            nested = evidence / "nested"
-            nested.mkdir()
-            try:
-                ok, detail = validate_probe_evidence_directory(nested, self.contract)
-            finally:
-                nested.rmdir()
+        with _patched_oracle_evidence_root() as root:
+            with _temporary_execution_evidence_dir(self.contract, root=root) as evidence:
+                nested = evidence / "nested"
+                nested.mkdir()
+                try:
+                    ok, detail = validate_probe_evidence_directory(nested, self.contract)
+                finally:
+                    nested.rmdir()
         self.assertFalse(ok)
         self.assertIn("direct child", detail)
 
     def test_validate_probe_evidence_directory_rejects_mismatched_basename(self) -> None:
-        wrong = ORACLE_0001_EVIDENCE_ROOT / "2026-08-27T999999Z-wrong-evidence-id"
-        wrong.mkdir(parents=True, exist_ok=True)
-        try:
-            ok, detail = validate_probe_evidence_directory(wrong, self.contract)
-        finally:
-            wrong.rmdir()
+        with _patched_oracle_evidence_root() as root:
+            wrong = root / "2026-08-27T999999Z-wrong-evidence-id"
+            wrong.mkdir(parents=True, exist_ok=True)
+            try:
+                ok, detail = validate_probe_evidence_directory(wrong, self.contract)
+            finally:
+                wrong.rmdir()
         self.assertFalse(ok)
         self.assertIn("required_execution_evidence_id", detail)
 
     def test_validate_probe_evidence_directory_rejects_symlink_escape(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            outside = Path(tmp) / "outside"
-            outside.mkdir()
-            link = ORACLE_0001_EVIDENCE_ROOT / "symlink-escape-probe-test"
-            link.symlink_to(outside)
-            try:
-                ok, detail = validate_probe_evidence_directory(link, self.contract)
-            finally:
-                link.unlink()
+        with _patched_oracle_evidence_root() as root:
+            with tempfile.TemporaryDirectory() as tmp:
+                outside = Path(tmp) / "outside"
+                outside.mkdir()
+                link = root / "symlink-escape-probe-test"
+                link.symlink_to(outside)
+                try:
+                    ok, detail = validate_probe_evidence_directory(link, self.contract)
+                finally:
+                    link.unlink()
         self.assertFalse(ok)
         self.assertIn("oracle/0001/evidence", detail)
 
     def test_validate_probe_evidence_directory_accepts_exact_allowed_child(self) -> None:
-        with _temporary_execution_evidence_dir(self.contract) as evidence:
-            ok, detail = validate_probe_evidence_directory(evidence, self.contract)
+        with _patched_oracle_evidence_root() as root:
+            with _temporary_execution_evidence_dir(self.contract, root=root) as evidence:
+                ok, detail = validate_probe_evidence_directory(evidence, self.contract)
         self.assertTrue(ok, detail)
 
     def test_cli_requires_evidence_dir_argument(self) -> None:
@@ -272,24 +288,25 @@ class D9cExecutionReviewBindingTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 2)
 
     def test_cli_rejects_contract_override(self) -> None:
-        with self.assertRaises(SystemExit) as ctx:
-            run_probe_cli(
-                [
-                    "--evidence-dir",
-                    str(_execution_evidence_dir(self.contract)),
-                    "--contract",
-                    str(CONTRACT_PATH),
-                ]
-            )
-        self.assertEqual(ctx.exception.code, 2)
+        with _patched_oracle_evidence_root() as root:
+            with _temporary_execution_evidence_dir(self.contract, root=root) as evidence:
+                with self.assertRaises(SystemExit) as ctx:
+                    run_probe_cli(
+                        [
+                            "--evidence-dir",
+                            str(evidence),
+                            "--contract",
+                            str(CONTRACT_PATH),
+                        ]
+                    )
+                self.assertEqual(ctx.exception.code, 2)
 
     def test_cli_rejects_missing_evidence_directory(self) -> None:
-        missing = _execution_evidence_dir(self.contract)
-        if missing.is_dir():
-            missing.rmdir()
-        with self.assertRaises(SystemExit) as ctx:
-            run_probe_cli(["--evidence-dir", str(missing)])
-        self.assertEqual(ctx.exception.code, 2)
+        with _patched_oracle_evidence_root() as root:
+            missing = _execution_evidence_dir_at(root, self.contract)
+            with self.assertRaises(SystemExit) as ctx:
+                run_probe_cli(["--evidence-dir", str(missing)])
+            self.assertEqual(ctx.exception.code, 2)
 
     def test_cli_validates_before_probe_call(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -301,19 +318,23 @@ class D9cExecutionReviewBindingTests(unittest.TestCase):
                 supervised.assert_not_called()
 
     def test_cli_never_creates_permission_files(self) -> None:
-        with _temporary_execution_evidence_dir(self.contract) as evidence:
-            before = {p.name for p in evidence.iterdir()}
-            with mock.patch(
-                "d9c_live_attribution_probe.run_supervised_attribution_probe",
-                side_effect=ProbePreflightHold(HOLD_EXECUTION_REVIEW, "missing review"),
-            ):
-                code = run_probe_cli(["--evidence-dir", str(evidence)])
-            self.assertEqual(code, 2)
-            after = {p.name for p in evidence.iterdir()}
-            self.assertEqual(before, after)
-            self.assertFalse((evidence / "AUTHORIZED").exists())
-            self.assertFalse((evidence / "authorized.json").exists())
-            self.assertFalse((evidence / "execution-review.json").exists())
+        with _patched_oracle_evidence_root() as root:
+            with _temporary_execution_evidence_dir(self.contract, root=root) as evidence:
+                before = {p.name for p in evidence.iterdir()}
+                with mock.patch(
+                    "d9c_live_attribution_probe.run_supervised_attribution_probe",
+                    side_effect=ProbePreflightHold(
+                        HOLD_EXECUTION_REVIEW,
+                        "missing review",
+                    ),
+                ):
+                    code = run_probe_cli(["--evidence-dir", str(evidence)])
+                self.assertEqual(code, 2)
+                after = {p.name for p in evidence.iterdir()}
+                self.assertEqual(before, after)
+                self.assertFalse((evidence / "AUTHORIZED").exists())
+                self.assertFalse((evidence / "authorized.json").exists())
+                self.assertFalse((evidence / "execution-review.json").exists())
 
     def test_makefile_run_target_requires_evidence_dir(self) -> None:
         result = subprocess.run(

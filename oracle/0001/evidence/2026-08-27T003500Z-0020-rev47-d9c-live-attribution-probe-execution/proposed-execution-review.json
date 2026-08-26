@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "proposed_operator_execution_review",
+  "probe_execution_permitted": false,
+  "pinned_drv_token": "gskyp8xbzsc827h12b4knl9rkbvr89w6",
+  "evidence_id": "2026-08-27T003500Z-0020-rev47-d9c-live-attribution-probe-execution",
+  "contract_hash": "69ec5809e433a18e596506caaeeefa5a9c8b6204b175c5890c114a3ecced04d7",
+  "baseline_commit": "a5d9f7291ecf4e865dd9d4698e9e70643b2d07a5",
+  "implementation_commit": "277ae6c467ed2a1c2e3cfe95dff4a3e243616e5b",
+  "preflight_implementation_commit": "4f8d801ded975c7c1b7871de3659c2ca239c578a",
+  "rev47_build_permitted": false,
+  "wire20_permitted": false,
+  "retry_permitted": false,
+  "push_permitted": false,
+  "binding_integration_commit": "27d4a3be019f4ce16afeada7e56916a15bf1fd72",
+  "clearance_granted": false,
+  "installed_as_execution_review": false,
+  "note": "Structural proposal only with probe_execution_permitted false. Not installed as execution-review.json. Fresh adversarial execution-clearance review (003500Z) denied live probe and permission markers."
+}
