@@ -1,0 +1,45 @@
+202|    -- Now do the actual building
+203|    (mons, _) <- (\f -> foldM f ([], installedPkgs lbi) componentsToBuild) $ \(monsAcc, index) target -> do
+204|      let comp = targetComponent target
+205|          clbi = targetCLBI target
+206|          bi = componentBuildInfo comp
+207|          -- Include any build-tool-depends on build tools internal to the current package.
+208|          progs' = addInternalBuildTools curDir pkg_descr lbi bi (withPrograms lbi)
+209|          lbi' =
+210|            lbi
+211|              { withPrograms = progs'
+212|              , withPackageDB = withPackageDB lbi ++ [internalPackageDB]
+213|              , installedPkgs = index
+214|              }
+215|          pbci = SetupHooks.PreBuildComponentInputs (BuildNormal flags) lbi' target
+216|      mons <- preBuildComponent (preBuildHook pbci) verbosity lbi' target
+217|      let numJobs = buildNumJobs flags
+218|      par_strat <-
+219|        toFlag <$> case buildUseSemaphore flags of
+220|          Flag sem_name -> case numJobs of
+221|            Flag{} -> do
+222|              warn verbosity "Ignoring -j due to --semaphore"
+223|              return $ UseSem sem_name
+224|            NoFlag -> return $ UseSem sem_name
+225|          NoFlag -> return $ case numJobs of
+226|            Flag n -> NumJobs n
+227|            NoFlag -> Serial
+228|      mb_ipi <-
+229|        buildComponent
+230|          verbHandles
+231|          flags
+232|          par_strat
+233|          pkg_descr
+234|          lbi'
+235|          suffixHandlers
+236|          comp
+237|          clbi
+238|          distPref
+239|      let postBuildInputs =
+240|            SetupHooks.PostBuildComponentInputs
+241|              { SetupHooks.buildFlags = flags
+242|              , SetupHooks.localBuildInfo = lbi'
+243|              , SetupHooks.targetInfo = target
+244|              }
+245|      postBuildHook postBuildInputs
+246|      return (monsAcc <> mons, maybe index (`Index.insert` index) mb_ipi)

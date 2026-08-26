@@ -1,0 +1,140 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "084ffc0afa901bfb5809e4200a8987c023bb63fc",
+  "reviewed_evidence": [
+    "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth",
+    "oracle/0001/evidence/2026-08-26T163500Z-0020-rev47-first-realization-success-adversarial-review"
+  ],
+  "p0_count": 2,
+  "p1_count": 4,
+  "findings": [
+    {
+      "id": "R47-ADV-P0-01",
+      "severity": "P0",
+      "label": "INFERENCE",
+      "title": "Causal input to dominant .hi drift still not isolated; fix not permitted",
+      "detail": "FACT: 8301/9558 changed .hi/.hi-boot parse_ok with wire-19-shaped census; zero raw_only_layout; zero ppr_equal_after_path_nonce_norm among parse_ok. Primary classes (parse_ok only): abi_or_src_changed 47.0% (3905), flags_fingerprint_class 41.8% (3473), interface_hash_only 11.1% (923). FACT: lib/ final tree 1414 parse_ok — abi_or_src_changed 1173 (82.9%), interface_hash_only 241 (17.1%). HYPOTHESIS H1 (flags-fingerprint lineage from wire-19) remains plausible for stage1/cabal-store/stage1 majority but does not explain lib/ abi+src drift with stable flags on Paths_* (lib Paths_Cabal/Paths_haddock_api: flags fingerprint equal, ABI+src+iface differ). Causal input that changes hashes across two builds of drv 4q5aj1ps… remains UNKNOWN. fix_permitted false; no Goal/ADR exception.",
+      "evidence_refs": [
+        "deep-triage/hi-census-summary.json",
+        "deep-triage/hi-census.ndjson",
+        "deep-triage/hi-deep-samples.json",
+        "deep-triage/triage-summary.json"
+      ]
+    },
+    {
+      "id": "R47-ADV-P0-02",
+      "severity": "P0",
+      "label": "FACT",
+      "title": "bin/ghc payload drift falsifies Mach-O-metadata-only reproducibility hypothesis",
+      "detail": "FACT: bin/ghc same byte length (160999632); UUID+cdhash differ; outside_uuid_codesig_diff_bytes=84916; masked_uuid_codesig_payload_equal=false. This is a substantive codegen/payload class distinct from wire-19 where bin/ghc differed only in LC_UUID+codesig (outside_uuid_codesig_diff_bytes=0). INFERENCE: AC6 cannot be argued from metadata-only bin/ghc drift on this pair. 7/39 sampled executables payload_or_codegen; 14 uuid_and_or_codesig_only; 18 size_differs.",
+      "evidence_refs": [
+        "deep-triage/macho-exec-census.json",
+        "comparison.json",
+        "deep-triage/object-archive-census.json"
+      ]
+    },
+    {
+      "id": "R47-ADV-P1-01",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "Initial run_forensics.py show-iface field regex defect",
+      "detail": "FACT: run_forensics.py parse_iface_fields used wire-19 regexes missing GHC 9.14 indented 'ABI hash:' and 'flags: fingerprint:' forms → empty fields_orig/fields_check and false abi_equal/flags_fp_equal/iface_hash_equal on samples including lib Paths_*. Corrected in run_deep_triage.py (hi-census-summary.json prior_forensics_defect). hi-deep-samples.json shows nonempty decoded fields. Prior comparison.json hi_semantic_sample must not be cited without this erratum.",
+      "evidence_refs": [
+        "forensics/hi-header.json",
+        "deep-triage/hi-deep-samples.json",
+        "deep-triage/hi-census-summary.json",
+        "comparison.json"
+      ]
+    },
+    {
+      "id": "R47-ADV-P1-02",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "1257 parse_failed_excluded are uniform 9084-in-9140-parser version mismatch",
+      "detail": "FACT: all 1257 parse_fail have parse_status=version_mismatch (wanted 9140, got 9084). Locations: stage2 644, cabal-store/stage2 613. These are bootstrap 9.8.4-format interfaces under stage2 trees parsed with ghc-9.14 per census compiler selection rule. W19-ADV-P0-01 correction honored: excluded from semantic rates. Population rates for stage2/cabal-store/stage2 are incomplete until ghc-9.8.4 re-parse of those 1257 paths.",
+      "evidence_refs": [
+        "deep-triage/hi-census.ndjson",
+        "deep-triage/hi-census-summary.json"
+      ]
+    },
+    {
+      "id": "R47-ADV-P1-03",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "ppr_norm_eq=0 is expected, not a normalization failure",
+      "detail": "FACT: among 8301 parse_ok pairs, ppr_equal_after_path_nonce_norm=0 and raw_equal_after_store_nonce_norm=0. Every parse_ok primary class has at least one differing extracted hash field in --show-iface text (flags_fingerprint_class by definition; abi_or_src_changed and interface_hash_only likewise). Store-path + build-nonce normalization does not erase hash lines or usage-list content. Must not be read as 'normalization broken' or 'layouts identical'.",
+      "evidence_refs": [
+        "deep-triage/hi-census-summary.json",
+        "deep-triage/triage-summary.json"
+      ]
+    },
+    {
+      "id": "R47-ADV-P1-04",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "lib Paths_* are abi_or_src exceptions with stable flags, not flags-fp-only",
+      "detail": "FACT: lib/aarch64-apple-darwin/Cabal-3.17.0.1/Paths_Cabal.hi and lib/.../Paths_haddock_api.hi: primary abi_or_src_changed; flags fingerprint EQUAL on both sides; ABI hash, interface hash, src hash ALL differ; first_diff_offset 13; addDependentFile paths equal after norm (.p-det-optp-out-stable/.../cabal_macros.h). stage1 Paths_* also differ flags (9.8.4). Six stage2 Paths_* parse_failed_excluded (9084 format). Prior run_forensics empty-field artifact falsely suggested flags_fp_equal with empty fields.",
+      "evidence_refs": [
+        "deep-triage/hi-deep-samples.json",
+        "deep-triage/hi-census-summary.json paths_star.detail",
+        "deep-triage/show-iface-deep/"
+      ]
+    }
+  ],
+  "challenges": {
+    "must_be_true_before_fix": [
+      "falsifiable_causal_input_isolated_for_dominant_lib_abi_src_class",
+      "bin_ghc_payload_diff_regions_mapped_to_linker_or_codegen_inputs"
+    ],
+    "smallest_next_diagnostic": [
+      {
+        "id": "D1",
+        "label": "FACT-seeking",
+        "action": "Re-parse 1257 stage2/cabal-store/stage2 .hi with ghc-9.8.4 (read-only) to complete population primary-class rates for those buckets; no recipe edit.",
+        "blocks": "incomplete stage2/cabal-store/stage2 rates"
+      },
+      {
+        "id": "D2",
+        "label": "FACT-seeking",
+        "action": "Map bin/ghc first-diff regions (offset 1864 cluster and ~85k outside uuid/codesig) via segment/load-command aware diff; compare to wire-19 masked-equal baseline.",
+        "blocks": "payload vs metadata classification for final artifact"
+      },
+      {
+        "id": "D3",
+        "label": "HYPOTHESIS-testing",
+        "action": "For one lib/abi_or_src_changed module (e.g. Paths_Cabal.hi): compare raw .hi header words at offset 13 and src-hash inputs (cabal_macros.h SHA, module source) between baseline and check trees; read-only.",
+        "blocks": "whether src-hash drift is input-timestamp vs compile-order"
+      }
+    ]
+  },
+  "facts": {
+    "check_rebuild_consumed": true,
+    "baseline_out_valid": true,
+    "check_out_preserved": ".cache/forensics/rev47-170000Z/mbc1anadgvqxnf2rpl25cxp9rzwq3njm-ghc-jvm-native-oracle-9.14",
+    "content_changed": 11639,
+    "changed_hi": 9492,
+    "setup_config_under_lib_bin": 0,
+    "setup_config_equal_after_store_nonce_norm": 48,
+    "setup_config_changed": 78,
+    "heartbeat_silent_field_defect": "wrapper.log silent= equals wall; run_supervised enforces real no-output"
+  },
+  "hypotheses": [
+    {
+      "id": "H1",
+      "claim": "Stage1/cabal-store/stage1 flags-fingerprint class is wire-19-lineage OptP/wrapper input",
+      "status": "plausible_not_isolated"
+    },
+    {
+      "id": "H2",
+      "claim": "lib/ abi+src drift with stable flags is Paths/cabal_macros compile-input or TH src-hash nondeterminism",
+      "status": "open"
+    },
+    {
+      "id": "H3",
+      "claim": "bin/ghc 85k payload diff is relink/codegen not merely codesign",
+      "status": "supported_by_macho_census"
+    }
+  ]
+}

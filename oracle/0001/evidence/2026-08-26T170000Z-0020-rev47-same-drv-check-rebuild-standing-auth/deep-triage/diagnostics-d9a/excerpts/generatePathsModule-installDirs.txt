@@ -1,0 +1,48 @@
+41|generatePathsModule :: PackageDescription -> LocalBuildInfo -> ComponentLocalBuildInfo -> String
+42|generatePathsModule pkg_descr lbi clbi =
+43|  Z.render
+44|    Z.Z
+45|      { Z.zPackageName = packageName pkg_descr
+46|      , Z.zVersionDigits = show $ versionNumbers $ packageVersion pkg_descr
+47|      , Z.zAbsolute = absolute
+48|      , Z.zRelocatable = relocatable lbi
+49|      , Z.zIsWindows = isWindows
+50|      , Z.zIsI386 = buildArch == I386
+51|      , Z.zIsX8664 = buildArch == X86_64
+52|      , Z.zIsAArch64 = buildArch == AArch64
+53|      , Z.zNot = not
+54|      , Z.zManglePkgName = showPkgName
+55|      , Z.zPrefix = show flat_prefix
+56|      , Z.zBindir = zBindir
+57|      , Z.zLibdir = zLibdir
+58|      , Z.zDynlibdir = zDynlibdir
+59|      , Z.zDatadir = zDatadir
+60|      , Z.zLibexecdir = zLibexecdir
+61|      , Z.zSysconfdir = zSysconfdir
+62|      }
+63|  where
+64|    -- In several cases we cannot make relocatable installations
+65|    absolute =
+66|      hasLibs pkg_descr -- we can only make progs relocatable
+67|        || isNothing flat_bindirrel -- if the bin dir is an absolute path
+68|        || not (supportsRelocatableProgs (compilerFlavor (compiler lbi)))
+69|
+70|    -- TODO: Here, and with zIsI386 & zIs8664 we should use TARGET platform
+71|    isWindows = case buildOS of
+72|      Windows -> True
+73|      _ -> False
+74|
+75|    supportsRelocatableProgs GHC = isWindows
+76|    supportsRelocatableProgs _ = False
+77|
+78|    cid = componentUnitId clbi
+79|
+80|    InstallDirs
+81|      { bindir = flat_bindir
+82|      , libdir = flat_libdir
+83|      , dynlibdir = flat_dynlibdir
+84|      , datadir = flat_datadir
+85|      , libexecdir = flat_libexecdir
+86|      , sysconfdir = flat_sysconfdir
+87|      , prefix = flat_prefix
+88|      } = absoluteInstallCommandDirs pkg_descr lbi cid NoCopyDest

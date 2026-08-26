@@ -1,0 +1,46 @@
+{
+  "failure_sets_identical": true,
+  "exit_codes_identical": true,
+  "only_in_head": [],
+  "only_in_current": [],
+  "head": {
+    "label": "head_worktree_084ffc0",
+    "exit_code": 1,
+    "ran": 67,
+    "summary": "FAILED (failures=2)",
+    "failures": [
+      "test_goal_blocked_pin (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)",
+      "test_live_wrap_execs_helper_no_fwrite (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)"
+    ],
+    "errors": [],
+    "failure_set": [
+      "test_goal_blocked_pin (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)",
+      "test_live_wrap_execs_helper_no_fwrite (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)"
+    ],
+    "assertion_msgs": [
+      "AssertionError: True is not false",
+      "AssertionError: '799e680d719969ffcfbc979e075cfb0ffe11d5a5e554bc4e8237b2cf209d97d6' != 'de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14'"
+    ]
+  },
+  "current": {
+    "label": "current_tree",
+    "exit_code": 1,
+    "ran": 67,
+    "summary": "FAILED (failures=2)",
+    "failures": [
+      "test_goal_blocked_pin (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)",
+      "test_live_wrap_execs_helper_no_fwrite (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)"
+    ],
+    "errors": [],
+    "failure_set": [
+      "test_goal_blocked_pin (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)",
+      "test_live_wrap_execs_helper_no_fwrite (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)"
+    ],
+    "assertion_msgs": [
+      "AssertionError: True is not false",
+      "AssertionError: '799e680d719969ffcfbc979e075cfb0ffe11d5a5e554bc4e8237b2cf209d97d6' != 'de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14'"
+    ]
+  },
+  "command": "python3 -m unittest tests.docs.test_progress_report tests.provenance.test_optp_out_stable -v",
+  "interpreter": "/usr/bin/python3"
+}

@@ -1,0 +1,14 @@
+1395|summariseModuleWithSource home_unit old_summary_map is_boot maybe_buf hsc_env location mod = do
+1396|        -- Adjust location to point to the hs-boot source file,
+1397|        -- hi file, object file, when is_boot says so
+1398|        let src_fn = expectJust (ml_hs_file location)
+1399|
+1400|                -- Check that it exists
+1401|                -- It might have been deleted since the Finder last found it
+1402|        maybe_h <- fileHashIfExists src_fn
+1403|        case maybe_h of
+1404|          -- This situation can also happen if we have found the .hs file but the
+1405|          -- .hs-boot file doesn't exist.
+1406|          Nothing -> return NotThere
+1407|          Just h  -> do
+1408|            fresult <- new_summary_cache_check location mod src_fn h

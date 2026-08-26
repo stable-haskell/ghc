@@ -1,0 +1,9 @@
+=== HEAD worktree AUTHORIZED exists? ===
+HEAD_WT NO oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/AUTHORIZED
+CURRENT YES oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/AUTHORIZED
+HEAD_WT NO oracle/0001/evidence/2026-08-24T095500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-4/AUTHORIZED
+CURRENT YES oracle/0001/evidence/2026-08-24T095500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-4/AUTHORIZED
+HEAD_WT NO oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/AUTHORIZED
+CURRENT YES oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/AUTHORIZED
+HEAD_WT NO oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/AUTHORIZED
+CURRENT YES oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/AUTHORIZED

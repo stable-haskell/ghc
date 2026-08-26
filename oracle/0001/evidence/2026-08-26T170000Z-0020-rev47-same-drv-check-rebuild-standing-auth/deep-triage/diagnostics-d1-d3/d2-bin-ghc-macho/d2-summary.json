@@ -1,0 +1,434 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "diagnostic": "D2",
+  "path": "bin/ghc",
+  "byte_len": 160999632,
+  "total_diff_bytes": 6820,
+  "diff_region_count": 500,
+  "uuid_orig": "74FD70B1-FAA7-3EE5-8F86-C375FDF85DA2",
+  "uuid_check": "FA38A2D0-F4C2-34D1-82EF-476306577A1A",
+  "codesig_range": {
+    "offset": 159751440,
+    "size": 1248192
+  },
+  "outside_uuid_codesig_diff_bytes": 6804,
+  "uuid_diff_bytes": 16,
+  "codesig_diff_bytes": 0,
+  "first_diff_offset": 1864,
+  "by_segment_head": {
+    "__TEXT": 6804
+  },
+  "by_section_head": {},
+  "mapped_regions_head": [
+    {
+      "offset": 1864,
+      "size": 16,
+      "owner": "__TEXT@+1864",
+      "hex_orig": "74fd70b1faa73ee58f86c375fdf85da2",
+      "hex_check": "fa38a2d0f4c234d182ef476306577a1a",
+      "ascii_orig": "t\u00fdp\u00b1\u00fa\u00a7>\u00e5\u008f\u0086\u00c3u\u00fd\u00f8]\u00a2",
+      "ascii_check": "\u00fa8\u00a2\u00d0\u00f4\u00c24\u00d1\u0082\u00efGc\u0006Wz\u001a"
+    },
+    {
+      "offset": 96552,
+      "size": 1,
+      "owner": "__TEXT@+96552",
+      "hex_orig": "0f",
+      "hex_check": "05",
+      "ascii_orig": "\u000f",
+      "ascii_check": "\u0005"
+    },
+    {
+      "offset": 96556,
+      "size": 1,
+      "owner": "__TEXT@+96556",
+      "hex_orig": "02",
+      "hex_check": "01",
+      "ascii_orig": "\u0002",
+      "ascii_check": "\u0001"
+    },
+    {
+      "offset": 96560,
+      "size": 1,
+      "owner": "__TEXT@+96560",
+      "hex_orig": "01",
+      "hex_check": "00",
+      "ascii_orig": "\u0001",
+      "ascii_check": "\u0000"
+    },
+    {
+      "offset": 96576,
+      "size": 13,
+      "owner": "__TEXT@+96576",
+      "hex_orig": "f10318aaef0317aa8ea200d1df",
+      "hex_check": "b542009171ae41f9bf0211eb08",
+      "ascii_orig": "\u00f1\u0003\u0018\u00aa\u00ef\u0003\u0017\u00aa\u008e\u00a2\u0000\u00d1\u00df",
+      "ascii_check": "\u00b5B\u0000\u0091q\u00aeA\u00f9\u00bf\u0002\u0011\u00eb\b"
+    },
+    {
+      "offset": 96590,
+      "size": 4,
+      "owner": "__TEXT@+96590",
+      "hex_orig": "1ceb8203",
+      "hex_check": "00547100",
+      "ascii_orig": "\u001c\u00eb\u0082\u0003",
+      "ascii_check": "\u0000Tq\u0000"
+    },
+    {
+      "offset": 96595,
+      "size": 21,
+      "owner": "__TEXT@+96595",
+      "hex_orig": "54f80311aaf7030faa76c602f0d682019171825ff8",
+      "hex_check": "b031623a91b1821ff8b70200f9b61e00d1910240f9",
+      "ascii_orig": "T\u00f8\u0003\u0011\u00aa\u00f7\u0003\u000f\u00aav\u00c6\u0002\u00f0\u00d6\u0082\u0001\u0091q\u0082_\u00f8",
+      "ascii_check": "\u00b01b:\u0091\u00b1\u0082\u001f\u00f8\u00b7\u0002\u0000\u00f9\u00b6\u001e\u0000\u00d1\u0091\u0002@\u00f9"
+    },
+    {
+      "offset": 96620,
+      "size": 34,
+      "owner": "__TEXT@+96620",
+      "hex_orig": "02000000000000001e000000e4e68c05910640f9cf0a40922e0080d2ff010eeb",
+      "hex_check": "110280d271c601f976c602f0d622019171825ff820021fd61f2003d505000000",
+      "ascii_orig": "\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u001e\u0000\u0000\u0000\u00e4\u00e6\u008c\u0005\u0091\u0006@\u00f9\u00cf\n@\u0092.\u0000\u0080\u00d2\u00ff\u0001\u000e\u00eb",
+      "ascii_check": "\u0011\u0002\u0080\u00d2q\u00c6\u0001\u00f9v\u00c6\u0002\u00f0\u00d6\"\u0001\u0091q\u0082_\u00f8 \u0002\u001f\u00d6\u001f \u0003\u00d5\u0005\u0000\u0000\u0000"
+    },
+    {
+      "offset": 96655,
+      "size": 3,
+      "owner": "__TEXT@+96655",
+      "hex_orig": "549422",
+      "hex_check": "000000",
+      "ascii_orig": "T\u0094\"",
+      "ascii_check": "\u0000\u0000\u0000"
+    },
+    {
+      "offset": 96659,
+      "size": 43,
+      "owner": "__TEXT@+96659",
+      "hex_orig": "d1ee0311aaf7030eaa16c60290d67243f9d606009194820091910240f920021f",
+      "hex_check": "00000000000e00000000000000b542009171ae41f9bf0211eb08010054710000",
+      "ascii_orig": "\u00d1\u00ee\u0003\u0011\u00aa\u00f7\u0003\u000e\u00aa\u0016\u00c6\u0002\u0090\u00d6rC\u00f9\u00d6\u0006\u0000\u0091\u0094\u0082\u0000\u0091\u0091\u0002@\u00f9 \u0002\u001f",
+      "ascii_check": "\u0000\u0000\u0000\u0000\u0000\u000e\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00b5B\u0000\u0091q\u00aeA\u00f9\u00bf\u0002\u0011\u00eb\b\u0001\u0000Tq\u0000\u0000"
+    },
+    {
+      "offset": 96703,
+      "size": 42,
+      "owner": "__TEXT@+96703",
+      "hex_orig": "91ee0940922d0080d2df010debe1160054ee7140f8edf141f82c0080d2bf010c",
+      "hex_check": "f9b61a00d1910240f920021fd6110280d271c601f976c602f0d642019171825f",
+      "ascii_orig": "\u0091\u00ee\t@\u0092-\u0000\u0080\u00d2\u00df\u0001\r\u00eb\u00e1\u0016\u0000T\u00eeq@\u00f8\u00ed\u00f1A\u00f8,\u0000\u0080\u00d2\u00bf\u0001\f",
+      "ascii_check": "\u00f9\u00b6\u001a\u0000\u00d1\u0091\u0002@\u00f9 \u0002\u001f\u00d6\u0011\u0002\u0080\u00d2q\u00c6\u0001\u00f9v\u00c6\u0002\u00f0\u00d6B\u0001\u0091q\u0082_"
+    },
+    {
+      "offset": 96746,
+      "size": 8,
+      "owner": "__TEXT@+96746",
+      "hex_orig": "80d2ff010deba112",
+      "hex_check": "0000010000000000",
+      "ascii_orig": "\u0080\u00d2\u00ff\u0001\r\u00eb\u00a1\u0012",
+      "ascii_check": "\u0000\u0000\u0001\u0000\u0000\u0000\u0000\u0000"
+    },
+    {
+      "offset": 96755,
+      "size": 2,
+      "owner": "__TEXT@+96755",
+      "hex_orig": "540f",
+      "hex_check": "0000",
+      "ascii_orig": "T\u000f",
+      "ascii_check": "\u0000\u0000"
+    },
+    {
+      "offset": 96759,
+      "size": 18,
+      "owner": "__TEXT@+96759",
+      "hex_orig": "90efc12e918f821ef8387241f837f240f88e",
+      "hex_check": "000e00000000000000b542009171ae41f9bf",
+      "ascii_orig": "\u0090\u00ef\u00c1.\u0091\u008f\u0082\u001e\u00f88rA\u00f87\u00f2@\u00f8\u008e",
+      "ascii_check": "\u0000\u000e\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00b5B\u0000\u0091q\u00aeA\u00f9\u00bf"
+    },
+    {
+      "offset": 96778,
+      "size": 20,
+      "owner": "__TEXT@+96778",
+      "hex_orig": "1ff8317240f891821ff8946200d1de6529150300",
+      "hex_check": "11eb08010054710000b031823d91b1821ff8b702",
+      "ascii_orig": "\u001f\u00f81r@\u00f8\u0091\u0082\u001f\u00f8\u0094b\u0000\u00d1\u00dee)\u0015\u0003\u0000",
+      "ascii_check": "\u0011\u00eb\b\u0001\u0000Tq\u0000\u0000\u00b01\u0082=\u0091\u00b1\u0082\u001f\u00f8\u00b7\u0002"
+    },
+    {
+      "offset": 96799,
+      "size": 3,
+      "owner": "__TEXT@+96799",
+      "hex_orig": "000000",
+      "hex_check": "f9b612",
+      "ascii_orig": "\u0000\u0000\u0000",
+      "ascii_check": "\u00f9\u00b6\u0012"
+    },
+    {
+      "offset": 96803,
+      "size": 16,
+      "owner": "__TEXT@+96803",
+      "hex_orig": "001e00000034e68c05910640f98f0a40",
+      "hex_check": "d1910240f920021fd6110280d271c601",
+      "ascii_orig": "\u0000\u001e\u0000\u0000\u00004\u00e6\u008c\u0005\u0091\u0006@\u00f9\u008f\n@",
+      "ascii_check": "\u00d1\u0091\u0002@\u00f9 \u0002\u001f\u00d6\u0011\u0002\u0080\u00d2q\u00c6\u0001"
+    },
+    {
+      "offset": 96820,
+      "size": 37,
+      "owner": "__TEXT@+96820",
+      "hex_orig": "ee0316aaed094092ad0500d12c0a40928c0500d1bf010ceb61faff548d0e40f9",
+      "hex_check": "76c602f0d6c2019171825ff820021fd61f2003d50f0000000200000000000000",
+      "ascii_orig": "\u00ee\u0003\u0016\u00aa\u00ed\t@\u0092\u00ad\u0005\u0000\u00d1,\n@\u0092\u008c\u0005\u0000\u00d1\u00bf\u0001\f\u00eba\u00fa\u00ffT\u008d\u000e@\u00f9",
+      "ascii_check": "v\u00c6\u0002\u00f0\u00d6\u00c2\u0001\u0091q\u0082_\u00f8 \u0002\u001f\u00d6\u001f \u0003\u00d5\u000f\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+    },
+    {
+      "offset": 96858,
+      "size": 8,
+      "owner": "__TEXT@+96858",
+      "hex_orig": "80d29f010beba101",
+      "hex_check": "000000000000b562",
+      "ascii_orig": "\u0080\u00d2\u009f\u0001\u000b\u00eb\u00a1\u0001",
+      "ascii_check": "\u0000\u0000\u0000\u0000\u0000\u0000\u00b5b"
+    },
+    {
+      "offset": 96867,
+      "size": 10,
+      "owner": "__TEXT@+96867",
+      "hex_orig": "542d0a40922c0080d2bf",
+      "hex_check": "9171ae41f9bf0211eb28",
+      "ascii_orig": "T-\n@\u0092,\u0000\u0080\u00d2\u00bf",
+      "ascii_check": "\u0091q\u00aeA\u00f9\u00bf\u0002\u0011\u00eb("
+    },
+    {
+      "offset": 96878,
+      "size": 4,
+      "owner": "__TEXT@+96878",
+      "hex_orig": "0ceb010e",
+      "hex_check": "00547100",
+      "ascii_orig": "\f\u00eb\u0001\u000e",
+      "ascii_check": "\u0000Tq\u0000"
+    },
+    {
+      "offset": 96883,
+      "size": 24,
+      "owner": "__TEXT@+96883",
+      "hex_orig": "540d000090adf125918d0600f9387240f8f77140f88e0a00",
+      "hex_check": "b031223e91b1021ff8b7821ff8b80200f9b63e00d1910240",
+      "ascii_orig": "T\r\u0000\u0000\u0090\u00ad\u00f1%\u0091\u008d\u0006\u0000\u00f98r@\u00f8\u00f7q@\u00f8\u008e\n\u0000",
+      "ascii_check": "\u00b01\">\u0091\u00b1\u0002\u001f\u00f8\u00b7\u0082\u001f\u00f8\u00b8\u0002\u0000\u00f9\u00b6>\u0000\u00d1\u0091\u0002@"
+    },
+    {
+      "offset": 96908,
+      "size": 54,
+      "owner": "__TEXT@+96908",
+      "hex_orig": "942200915cf93d15ef030daaf1030eaac8ffff170d000090ad612b918d821ef8",
+      "hex_check": "20021fd6110380d271c601f976c602f0d6e2019171825ff820021fd605000000",
+      "ascii_orig": "\u0094\"\u0000\u0091\\\u00f9=\u0015\u00ef\u0003\r\u00aa\u00f1\u0003\u000e\u00aa\u00c8\u00ff\u00ff\u0017\r\u0000\u0000\u0090\u00ada+\u0091\u008d\u0082\u001e\u00f8",
+      "ascii_check": " \u0002\u001f\u00d6\u0011\u0003\u0080\u00d2q\u00c6\u0001\u00f9v\u00c6\u0002\u00f0\u00d6\u00e2\u0001\u0091q\u0082_\u00f8 \u0002\u001f\u00d6\u0005\u0000\u0000\u0000"
+    },
+    {
+      "offset": 96963,
+      "size": 11,
+      "owner": "__TEXT@+96963",
+      "hex_orig": "d19fffff17020000000000",
+      "hex_check": "9171ae41f9bf0211eb0801",
+      "ascii_orig": "\u00d1\u009f\u00ff\u00ff\u0017\u0002\u0000\u0000\u0000\u0000\u0000",
+      "ascii_check": "\u0091q\u00aeA\u00f9\u00bf\u0002\u0011\u00eb\b\u0001"
+    },
+    {
+      "offset": 96975,
+      "size": 2,
+      "owner": "__TEXT@+96975",
+      "hex_orig": "001e",
+      "hex_check": "5471",
+      "ascii_orig": "\u0000\u001e",
+      "ascii_check": "Tq"
+    },
+    {
+      "offset": 96979,
+      "size": 22,
+      "owner": "__TEXT@+96979",
+      "hex_orig": "0088e58c051100009031422c9191021ff896821ff897",
+      "hex_check": "b031c23e91b1821ff8b70200f9b61e00d1910240f920",
+      "ascii_orig": "\u0000\u0088\u00e5\u008c\u0005\u0011\u0000\u0000\u00901B,\u0091\u0091\u0002\u001f\u00f8\u0096\u0082\u001f\u00f8\u0097",
+      "ascii_check": "\u00b01\u00c2>\u0091\u00b1\u0082\u001f\u00f8\u00b7\u0002\u0000\u00f9\u00b6\u001e\u0000\u00d1\u0091\u0002@\u00f9 "
+    },
+    {
+      "offset": 97002,
+      "size": 15,
+      "owner": "__TEXT@+97002",
+      "hex_orig": "00f9944200d1d10a4092f10000b5d1",
+      "hex_check": "1fd6110280d271c601f976c602f0d6",
+      "ascii_orig": "\u0000\u00f9\u0094B\u0000\u00d1\u00d1\n@\u0092\u00f1\u0000\u0000\u00b5\u00d1",
+      "ascii_check": "\u001f\u00d6\u0011\u0002\u0080\u00d2q\u00c6\u0001\u00f9v\u00c6\u0002\u00f0\u00d6"
+    },
+    {
+      "offset": 97018,
+      "size": 15,
+      "owner": "__TEXT@+97018",
+      "hex_orig": "40f920021fd604000000000000001e",
+      "hex_check": "029171825ff820021fd61f2003d505",
+      "ascii_orig": "@\u00f9 \u0002\u001f\u00d6\u0004\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u001e",
+      "ascii_check": "\u0002\u0091q\u0082_\u00f8 \u0002\u001f\u00d6\u001f \u0003\u00d5\u0005"
+    },
+    {
+      "offset": 97036,
+      "size": 13,
+      "owner": "__TEXT@+97036",
+      "hex_orig": "50e58c05910a40f9cf0a40922e",
+      "hex_check": "0100000000000000000000000e",
+      "ascii_orig": "P\u00e5\u008c\u0005\u0091\n@\u00f9\u00cf\n@\u0092.",
+      "ascii_check": "\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u000e"
+    },
+    {
+      "offset": 97050,
+      "size": 8,
+      "owner": "__TEXT@+97050",
+      "hex_orig": "80d2ff010eebc100",
+      "hex_check": "000000000000b542",
+      "ascii_orig": "\u0080\u00d2\u00ff\u0001\u000e\u00eb\u00c1\u0000",
+      "ascii_check": "\u0000\u0000\u0000\u0000\u0000\u0000\u00b5B"
+    },
+    {
+      "offset": 97059,
+      "size": 11,
+      "owner": "__TEXT@+97059",
+      "hex_orig": "54f70311aa960640f994a2",
+      "hex_check": "9171ae41f9bf0211eb0801",
+      "ascii_orig": "T\u00f7\u0003\u0011\u00aa\u0096\u0006@\u00f9\u0094\u00a2",
+      "ascii_check": "\u0091q\u00aeA\u00f9\u00bf\u0002\u0011\u00eb\b\u0001"
+    },
+    {
+      "offset": 97071,
+      "size": 19,
+      "owner": "__TEXT@+97071",
+      "hex_orig": "91910240f920021fd60f000090efb12d918f0a",
+      "hex_check": "54710000b031623f91b1821ff8b70200f9b61a",
+      "ascii_orig": "\u0091\u0091\u0002@\u00f9 \u0002\u001f\u00d6\u000f\u0000\u0000\u0090\u00ef\u00b1-\u0091\u008f\n",
+      "ascii_check": "Tq\u0000\u0000\u00b01b?\u0091\u00b1\u0082\u001f\u00f8\u00b7\u0002\u0000\u00f9\u00b6\u001a"
+    },
+    {
+      "offset": 97091,
+      "size": 46,
+      "owner": "__TEXT@+97091",
+      "hex_orig": "f9f60311aa94420091d10a4092f10000b5d10240f920021fd602000000000000",
+      "hex_check": "d1910240f920021fd6110280d271c601f976c602f0d622029171825ff820021f",
+      "ascii_orig": "\u00f9\u00f6\u0003\u0011\u00aa\u0094B\u0000\u0091\u00d1\n@\u0092\u00f1\u0000\u0000\u00b5\u00d1\u0002@\u00f9 \u0002\u001f\u00d6\u0002\u0000\u0000\u0000\u0000\u0000\u0000",
+      "ascii_check": "\u00d1\u0091\u0002@\u00f9 \u0002\u001f\u00d6\u0011\u0002\u0080\u00d2q\u00c6\u0001\u00f9v\u00c6\u0002\u00f0\u00d6\"\u0002\u0091q\u0082_\u00f8 \u0002\u001f"
+    },
+    {
+      "offset": 97138,
+      "size": 8,
+      "owner": "__TEXT@+97138",
+      "hex_orig": "80d23f020feb8106",
+      "hex_check": "0000000000000e00",
+      "ascii_orig": "\u0080\u00d2?\u0002\u000f\u00eb\u0081\u0006",
+      "ascii_check": "\u0000\u0000\u0000\u0000\u0000\u0000\u000e\u0000"
+    },
+    {
+      "offset": 97147,
+      "size": 2,
+      "owner": "__TEXT@+97147",
+      "hex_orig": "5411",
+      "hex_check": "0000",
+      "ascii_orig": "T\u0011",
+      "ascii_check": "\u0000\u0000"
+    },
+    {
+      "offset": 97151,
+      "size": 4,
+      "owner": "__TEXT@+97151",
+      "hex_orig": "9031b228",
+      "hex_check": "00b54200",
+      "ascii_orig": "\u00901\u00b2(",
+      "ascii_check": "\u0000\u00b5B\u0000"
+    },
+    {
+      "offset": 97156,
+      "size": 17,
+      "owner": "__TEXT@+97156",
+      "hex_orig": "91821ff8d87241f8d7f240f8d17240f891",
+      "hex_check": "71ae41f9bf0211eb08010054710000d031",
+      "ascii_orig": "\u0091\u0082\u001f\u00f8\u00d8rA\u00f8\u00d7\u00f2@\u00f8\u00d1r@\u00f8\u0091",
+      "ascii_check": "q\u00aeA\u00f9\u00bf\u0002\u0011\u00eb\b\u0001\u0000Tq\u0000\u0000\u00d01"
+    },
+    {
+      "offset": 97175,
+      "size": 11,
+      "owner": "__TEXT@+97175",
+      "hex_orig": "f9942200d17d6529150200",
+      "hex_check": "91b1821ff8b70200f9b616",
+      "ascii_orig": "\u00f9\u0094\"\u0000\u00d1}e)\u0015\u0002\u0000",
+      "ascii_check": "\u0091\u00b1\u0082\u001f\u00f8\u00b7\u0002\u0000\u00f9\u00b6\u0016"
+    },
+    {
+      "offset": 97187,
+      "size": 16,
+      "owner": "__TEXT@+97187",
+      "hex_orig": "00000000001e00000098e48c058f0640",
+      "hex_check": "d1910240f920021fd6110280d271c601",
+      "ascii_orig": "\u0000\u0000\u0000\u0000\u0000\u001e\u0000\u0000\u0000\u0098\u00e4\u008c\u0005\u008f\u0006@",
+      "ascii_check": "\u00d1\u0091\u0002@\u00f9 \u0002\u001f\u00d6\u0011\u0002\u0080\u00d2q\u00c6\u0001"
+    },
+    {
+      "offset": 97204,
+      "size": 26,
+      "owner": "__TEXT@+97204",
+      "hex_orig": "910a40f9ee094092ce0500d12d0a4092ad0500d1df010deb0001",
+      "hex_check": "76c602f0d642029171825ff820021fd61f2003d5050000000100",
+      "ascii_orig": "\u0091\n@\u00f9\u00ee\t@\u0092\u00ce\u0005\u0000\u00d1-\n@\u0092\u00ad\u0005\u0000\u00d1\u00df\u0001\r\u00eb\u0000\u0001",
+      "ascii_check": "v\u00c6\u0002\u00f0\u00d6B\u0002\u0091q\u0082_\u00f8 \u0002\u001f\u00d6\u001f \u0003\u00d5\u0005\u0000\u0000\u0000\u0001\u0000"
+    }
+  ],
+  "string_samples": [
+    {
+      "offset": 96552,
+      "size": 1,
+      "strings_orig_head": [],
+      "strings_check_head": []
+    },
+    {
+      "offset": 96556,
+      "size": 1,
+      "strings_orig_head": [],
+      "strings_check_head": []
+    },
+    {
+      "offset": 96560,
+      "size": 1,
+      "strings_orig_head": [],
+      "strings_check_head": []
+    },
+    {
+      "offset": 96576,
+      "size": 13,
+      "strings_orig_head": [],
+      "strings_check_head": []
+    },
+    {
+      "offset": 96590,
+      "size": 4,
+      "strings_orig_head": [],
+      "strings_check_head": []
+    }
+  ],
+  "nm_proxy_samples": [
+    {
+      "near_file_offset_proxy": 1864,
+      "nm_line_orig": null
+    },
+    {
+      "near_file_offset_proxy": 4096,
+      "nm_line_orig": null
+    },
+    {
+      "near_file_offset_proxy": 65536,
+      "nm_line_orig": null
+    }
+  ],
+  "fact": "84916 outside uuid/codesig bytes span many segments; first cluster at file offset 1864 (not __TEXT header only).",
+  "hypothesis": "Payload drift is linker/codegen output nondeterminism, not Mach-O metadata alone (contrasts wire-19 bin/ghc)."
+}

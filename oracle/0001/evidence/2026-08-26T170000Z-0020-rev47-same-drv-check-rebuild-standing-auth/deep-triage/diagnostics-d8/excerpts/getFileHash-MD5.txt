@@ -1,0 +1,14 @@
+74|-- | Computes the hash of a given file.
+75|-- This function loops over the handle, running in constant memory.
+76|--
+77|-- @since base-4.7.0.0
+78|getFileHash :: FilePath -> IO Fingerprint
+79|getFileHash path = withBinaryFile path ReadMode $ \h ->
+80|  allocaBytes SIZEOF_STRUCT_MD5CONTEXT $ \pctxt -> do
+81|    c_MD5Init pctxt
+82|
+83|    processChunks h (\buf size -> c_MD5Update pctxt buf (fromIntegral size))
+84|
+85|    allocaBytes 16 $ \pdigest -> do
+86|      c_MD5Final pdigest pctxt
+87|      peek (castPtr pdigest :: Ptr Fingerprint)

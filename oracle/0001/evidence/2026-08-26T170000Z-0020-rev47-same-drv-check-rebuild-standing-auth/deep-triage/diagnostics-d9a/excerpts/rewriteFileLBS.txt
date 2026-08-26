@@ -1,0 +1,26 @@
+2017|-- | Write a file but only if it would have new content. If we would be writing
+2018|-- the same as the existing content then leave the file as is so that we do not
+2019|-- update the file's modification time.
+2020|--
+2021|-- NB: Before Cabal-3.0 the file content was assumed to be
+2022|--     ASCII-representable. Since Cabal-3.0 the file is assumed to be
+2023|--     UTF-8 encoded.
+2024|rewriteFileEx :: Verbosity -> FilePath -> String -> IO ()
+2025|rewriteFileEx verbosity path =
+2026|  rewriteFileLBS verbosity path . toUTF8LBS
+2027|
+2028|-- | Same as `rewriteFileEx` but for 'ByteString's.
+2029|rewriteFileLBS :: Verbosity -> FilePath -> BS.ByteString -> IO ()
+2030|rewriteFileLBS verbosity path newContent =
+2031|  flip catchIO mightNotExist $ do
+2032|    existingContent <- annotateIO verbosity $ BS.readFile path
+2033|    _ <- evaluate (BS.length existingContent)
+2034|    unless (existingContent == newContent) $
+2035|      annotateIO verbosity $
+2036|        writeFileAtomic path newContent
+2037|  where
+2038|    mightNotExist e
+2039|      | isDoesNotExistError e =
+2040|          annotateIO verbosity $ writeFileAtomic path newContent
+2041|      | otherwise =
+2042|          ioError e

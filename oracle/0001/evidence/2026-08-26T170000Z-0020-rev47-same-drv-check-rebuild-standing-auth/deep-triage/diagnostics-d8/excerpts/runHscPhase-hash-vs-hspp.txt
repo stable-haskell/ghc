@@ -1,0 +1,28 @@
+731|  src_hash <- getFileHash (basename <.> suff)
+732|  hi_date <- modificationTimeIfExists hi_file
+733|  hie_date <- modificationTimeIfExists hie_file
+734|  o_mod <- modificationTimeIfExists o_file
+735|  dyn_o_mod <- modificationTimeIfExists dyn_o_file
+736|
+737|  -- Tell the finder cache about this module
+738|  mod <- do
+739|    let home_unit = hsc_home_unit hsc_env
+740|    let fc        = hsc_FC hsc_env
+741|    addHomeModuleToFinder fc home_unit mod_name location src_flavour
+742|
+743|  -- Make the ModSummary to hand to hscMain
+744|  let
+745|    mod_summary = ModSummary {  ms_mod       = mod,
+746|                                ms_hsc_src   = src_flavour,
+747|                                ms_hspp_file = input_fn,
+748|                                ms_hspp_opts = dflags,
+749|                                ms_hspp_buf  = hspp_buf,
+750|                                ms_location  = location,
+751|                                ms_hs_hash   = src_hash,
+752|                                ms_obj_date  = o_mod,
+753|                                ms_dyn_obj_date = dyn_o_mod,
+754|                                ms_parsed_mod   = Nothing,
+755|                                ms_iface_date   = hi_date,
+756|                                ms_hie_date     = hie_date,
+757|                                ms_textual_imps = imps,
+758|                                ms_srcimps      = src_imps }

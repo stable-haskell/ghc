@@ -1,0 +1,12 @@
+{
+  "ok": true,
+  "paths_hs_content_writers": [],
+  "notes": [
+    "materialize_include_tree_copies_to_shadow_only",
+    "copy_back_is_artifacts_not_paths_hs_source"
+  ],
+  "files_scanned": [
+    "/Users/angerman/Projects/zw3rk/jvm-ghc/nix/optp_out_stable.py",
+    "/Users/angerman/Projects/zw3rk/jvm-ghc/nix/cabal-e1-storedir-wrapper.py"
+  ]
+}

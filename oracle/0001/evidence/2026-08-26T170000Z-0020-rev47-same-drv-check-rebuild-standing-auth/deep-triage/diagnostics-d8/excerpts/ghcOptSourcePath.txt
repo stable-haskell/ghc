@@ -1,0 +1,8 @@
+528|        , ghcOptSourcePathClear = toFlag True
+529|        , ghcOptSourcePath =
+530|            toNubListR $
+531|              (hsSourceDirs bi)
+532|                ++ [coerceSymbolicPath odir]
+533|                ++ [autogenComponentModulesDir lbi clbi]
+534|                ++ [autogenPackageModulesDir lbi]
+535|        , ghcOptCppIncludePath = includePaths lbi bi clbi odir

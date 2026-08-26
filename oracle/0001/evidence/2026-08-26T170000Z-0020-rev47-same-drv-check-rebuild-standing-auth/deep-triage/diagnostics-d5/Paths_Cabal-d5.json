@@ -1,0 +1,1715 @@
+{
+  "id": "Paths_Cabal",
+  "hi_rel": "lib/aarch64-apple-darwin/Cabal-3.17.0.1/Paths_Cabal.hi",
+  "show_iface_rc": {
+    "orig": 0,
+    "check": 0
+  },
+  "raw_hi_sha256": {
+    "orig": "08c6e60bdcd530dded32c490bdcc81041e5f49c2013e80a77a206bd622ec0768",
+    "check": "ea0b5eb241ddc9937e068ce6f0b8dcc69bf05bfe52b8b13028b6047897204c9e"
+  },
+  "header_fields_orig": {
+    "ABI hash": "5a1e8a6177468c1410fe1db4fed68f3d",
+    "interface hash": "dfd8bd09841877cc2f262bad49442060",
+    "export avails hash": "df36350d52843c8670a2386cfe6386b2",
+    "orphan-like hash": "31427dcccd228f16c90eaac199127c6f",
+    "src hash": "eafa2c921a78178169d018b0f386ab51",
+    "flags: fingerprint": "4f8ef17ca3346740914e8ace07e0131b",
+    "opt hash": "8f956f4cc63b417158715e07db9d0546",
+    "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+    "plugin hash": "ad164012d6b1e14942349d58b1132007",
+    "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+  },
+  "header_fields_check": {
+    "ABI hash": "fcd16916bea598cdcc1a64bacb3bfd8c",
+    "interface hash": "416c3bf2f6980e728e2f9fb512a9aaa0",
+    "export avails hash": "df36350d52843c8670a2386cfe6386b2",
+    "orphan-like hash": "31427dcccd228f16c90eaac199127c6f",
+    "src hash": "569b96ae469fabf37c7da88f942da80b",
+    "flags: fingerprint": "4f8ef17ca3346740914e8ace07e0131b",
+    "opt hash": "8f956f4cc63b417158715e07db9d0546",
+    "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+    "plugin hash": "ad164012d6b1e14942349d58b1132007",
+    "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+  },
+  "header_field_diffs": {
+    "ABI hash": {
+      "orig": "5a1e8a6177468c1410fe1db4fed68f3d",
+      "check": "fcd16916bea598cdcc1a64bacb3bfd8c"
+    },
+    "interface hash": {
+      "orig": "dfd8bd09841877cc2f262bad49442060",
+      "check": "416c3bf2f6980e728e2f9fb512a9aaa0"
+    },
+    "src hash": {
+      "orig": "eafa2c921a78178169d018b0f386ab51",
+      "check": "569b96ae469fabf37c7da88f942da80b"
+    }
+  },
+  "header_fields_equal": {
+    "export avails hash": "df36350d52843c8670a2386cfe6386b2",
+    "orphan-like hash": "31427dcccd228f16c90eaac199127c6f",
+    "flags: fingerprint": "4f8ef17ca3346740914e8ace07e0131b",
+    "opt hash": "8f956f4cc63b417158715e07db9d0546",
+    "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+    "plugin hash": "ad164012d6b1e14942349d58b1132007",
+    "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+  },
+  "usages_orig": {
+    "raw_usages_inner": "import  -/  Control.Exception 6ff1f858122111983499d40a4b26838f,\n           import  -/  Data.Version 48d3ff1c9505a1f3947eabcc09ffcec5,\n           import  -/  Prelude a6a4bc16907072e3734a0dac8c24457c,\n           import  -/  System.Environment 79c5343cf309f8430f6b9ac6e76d5bf8,\n           import  -/  GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,\n           import  -/  GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,\n           import  -/  GHC.Internal.Data.Version 095ffd3c8799449fd4ac2870504f3365,\n           import  -/  GHC.Internal.IO 190677b40dea2a5a6da34d2ccbf60f8c,\n           import  -/  GHC.Internal.IO.Exception bdddbf3a3bddfcfdf6cd351a98de4f3a,\n           import  -/  GHC.Internal.System.Environment f928417fa7f65a577f72a3d2735d4402,\n           import  -/  GHC.Internal.Types 7d23df6381a0a43ffe5f6133a5611290,\n           addDependentFile \".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h\" c5cc4bd7ff544cde2e9a8c7a19af7b33",
+    "imports": [
+      {
+        "raw_kind": "-/",
+        "module": "Control.Exception",
+        "hash": "6ff1f858122111983499d40a4b26838f",
+        "exact_token": "import  -/  Control.Exception 6ff1f858122111983499d40a4b26838f"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "Data.Version",
+        "hash": "48d3ff1c9505a1f3947eabcc09ffcec5",
+        "exact_token": "import  -/  Data.Version 48d3ff1c9505a1f3947eabcc09ffcec5"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "Prelude",
+        "hash": "a6a4bc16907072e3734a0dac8c24457c",
+        "exact_token": "import  -/  Prelude a6a4bc16907072e3734a0dac8c24457c"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "System.Environment",
+        "hash": "79c5343cf309f8430f6b9ac6e76d5bf8",
+        "exact_token": "import  -/  System.Environment 79c5343cf309f8430f6b9ac6e76d5bf8"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "GHC.Internal.Base",
+        "hash": "cffdb3985cf81cecae3531df4d88bff4",
+        "exact_token": "import  -/  GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "GHC.Internal.Classes",
+        "hash": "150206c2ed0823fa39c4deaafcf92efa",
+        "exact_token": "import  -/  GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "GHC.Internal.Data.Version",
+        "hash": "095ffd3c8799449fd4ac2870504f3365",
+        "exact_token": "import  -/  GHC.Internal.Data.Version 095ffd3c8799449fd4ac2870504f3365"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "GHC.Internal.IO",
+        "hash": "190677b40dea2a5a6da34d2ccbf60f8c",
+        "exact_token": "import  -/  GHC.Internal.IO 190677b40dea2a5a6da34d2ccbf60f8c"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "GHC.Internal.IO.Exception",
+        "hash": "bdddbf3a3bddfcfdf6cd351a98de4f3a",
+        "exact_token": "import  -/  GHC.Internal.IO.Exception bdddbf3a3bddfcfdf6cd351a98de4f3a"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "GHC.Internal.System.Environment",
+        "hash": "f928417fa7f65a577f72a3d2735d4402",
+        "exact_token": "import  -/  GHC.Internal.System.Environment f928417fa7f65a577f72a3d2735d4402"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "GHC.Internal.Types",
+        "hash": "7d23df6381a0a43ffe5f6133a5611290",
+        "exact_token": "import  -/  GHC.Internal.Types 7d23df6381a0a43ffe5f6133a5611290"
+      }
+    ],
+    "addDependentFile": [
+      {
+        "path": ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h",
+        "hash": "c5cc4bd7ff544cde2e9a8c7a19af7b33",
+        "exact_token": "addDependentFile \".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h\" c5cc4bd7ff544cde2e9a8c7a19af7b33"
+      }
+    ]
+  },
+  "usages_check": {
+    "raw_usages_inner": "import  -/  Control.Exception 6ff1f858122111983499d40a4b26838f,\n           import  -/  Data.Version 48d3ff1c9505a1f3947eabcc09ffcec5,\n           import  -/  Prelude a6a4bc16907072e3734a0dac8c24457c,\n           import  -/  System.Environment 79c5343cf309f8430f6b9ac6e76d5bf8,\n           import  -/  GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,\n           import  -/  GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,\n           import  -/  GHC.Internal.Data.Version 095ffd3c8799449fd4ac2870504f3365,\n           import  -/  GHC.Internal.IO 190677b40dea2a5a6da34d2ccbf60f8c,\n           import  -/  GHC.Internal.IO.Exception bdddbf3a3bddfcfdf6cd351a98de4f3a,\n           import  -/  GHC.Internal.System.Environment f928417fa7f65a577f72a3d2735d4402,\n           import  -/  GHC.Internal.Types 7d23df6381a0a43ffe5f6133a5611290,\n           addDependentFile \".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h\" c5cc4bd7ff544cde2e9a8c7a19af7b33",
+    "imports": [
+      {
+        "raw_kind": "-/",
+        "module": "Control.Exception",
+        "hash": "6ff1f858122111983499d40a4b26838f",
+        "exact_token": "import  -/  Control.Exception 6ff1f858122111983499d40a4b26838f"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "Data.Version",
+        "hash": "48d3ff1c9505a1f3947eabcc09ffcec5",
+        "exact_token": "import  -/  Data.Version 48d3ff1c9505a1f3947eabcc09ffcec5"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "Prelude",
+        "hash": "a6a4bc16907072e3734a0dac8c24457c",
+        "exact_token": "import  -/  Prelude a6a4bc16907072e3734a0dac8c24457c"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "System.Environment",
+        "hash": "79c5343cf309f8430f6b9ac6e76d5bf8",
+        "exact_token": "import  -/  System.Environment 79c5343cf309f8430f6b9ac6e76d5bf8"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "GHC.Internal.Base",
+        "hash": "cffdb3985cf81cecae3531df4d88bff4",
+        "exact_token": "import  -/  GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "GHC.Internal.Classes",
+        "hash": "150206c2ed0823fa39c4deaafcf92efa",
+        "exact_token": "import  -/  GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "GHC.Internal.Data.Version",
+        "hash": "095ffd3c8799449fd4ac2870504f3365",
+        "exact_token": "import  -/  GHC.Internal.Data.Version 095ffd3c8799449fd4ac2870504f3365"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "GHC.Internal.IO",
+        "hash": "190677b40dea2a5a6da34d2ccbf60f8c",
+        "exact_token": "import  -/  GHC.Internal.IO 190677b40dea2a5a6da34d2ccbf60f8c"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "GHC.Internal.IO.Exception",
+        "hash": "bdddbf3a3bddfcfdf6cd351a98de4f3a",
+        "exact_token": "import  -/  GHC.Internal.IO.Exception bdddbf3a3bddfcfdf6cd351a98de4f3a"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "GHC.Internal.System.Environment",
+        "hash": "f928417fa7f65a577f72a3d2735d4402",
+        "exact_token": "import  -/  GHC.Internal.System.Environment f928417fa7f65a577f72a3d2735d4402"
+      },
+      {
+        "raw_kind": "-/",
+        "module": "GHC.Internal.Types",
+        "hash": "7d23df6381a0a43ffe5f6133a5611290",
+        "exact_token": "import  -/  GHC.Internal.Types 7d23df6381a0a43ffe5f6133a5611290"
+      }
+    ],
+    "addDependentFile": [
+      {
+        "path": ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h",
+        "hash": "c5cc4bd7ff544cde2e9a8c7a19af7b33",
+        "exact_token": "addDependentFile \".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h\" c5cc4bd7ff544cde2e9a8c7a19af7b33"
+      }
+    ]
+  },
+  "usage_imports_equal": true,
+  "usage_addDependentFile_equal": true,
+  "differing_imports": [],
+  "dep_sections_orig": {
+    "direct module dependencies": "",
+    "boot module dependencies": "",
+    "direct package dependencies": "(normal, base-4.22.0.0)",
+    "plugin package dependencies": "",
+    "trusted package dependencies": "base-4.22.0.0",
+    "orphans": "GHC.Internal.Base GHC.Internal.Data.NonEmpty GHC.Internal.Float GHC.Internal.Prim.Ext",
+    "family instance modules": "GHC.Internal.Data.Functor.Const GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord GHC.Internal.Data.Version GHC.Internal.Generics GHC.Internal.IO.Exception"
+  },
+  "dep_sections_check": {
+    "direct module dependencies": "",
+    "boot module dependencies": "",
+    "direct package dependencies": "(normal, base-4.22.0.0)",
+    "plugin package dependencies": "",
+    "trusted package dependencies": "base-4.22.0.0",
+    "orphans": "GHC.Internal.Base GHC.Internal.Data.NonEmpty GHC.Internal.Float GHC.Internal.Prim.Ext",
+    "family instance modules": "GHC.Internal.Data.Functor.Const GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord GHC.Internal.Data.Version GHC.Internal.Generics GHC.Internal.IO.Exception"
+  },
+  "dep_sections_equal": true,
+  "first_norm_line_diff": {
+    "line_index_0based": 7,
+    "line_number_1based": 8,
+    "orig": "  ABI hash: 5a1e8a6177468c1410fe1db4fed68f3d",
+    "check": "  ABI hash: fcd16916bea598cdcc1a64bacb3bfd8c"
+  },
+  "dependency_maps": [
+    {
+      "module": "Control.Exception",
+      "usage_hash": "6ff1f858122111983499d40a4b26838f",
+      "candidates": [
+        {
+          "hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/Control/Exception.hi",
+          "exists_orig": true,
+          "exists_check": true,
+          "sha256_orig": "abe3bac0a61c25d9328daedabe8c77a2539fc0507f53c3e3a9fbe5c992a936c6",
+          "sha256_check": "abe3bac0a61c25d9328daedabe8c77a2539fc0507f53c3e3a9fbe5c992a936c6",
+          "raw_hi_equal": true,
+          "show_iface_rc_orig": 0,
+          "show_iface_rc_check": 0,
+          "fields_orig": {
+            "ABI hash": "6ff1f858122111983499d40a4b26838f",
+            "interface hash": "6bdcca621c112a7e68f2a54a59c5d8ca",
+            "export avails hash": "32429917ad41b9d357beb01ec9c644b1",
+            "orphan-like hash": "1b8028781cda21238ea4f0afff314564",
+            "src hash": "9999560dc8a6006b05fccb0479583a06",
+            "flags: fingerprint": "ce0f92be90ca4322b0cabf6bf5719c79",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_check": {
+            "ABI hash": "6ff1f858122111983499d40a4b26838f",
+            "interface hash": "6bdcca621c112a7e68f2a54a59c5d8ca",
+            "export avails hash": "32429917ad41b9d357beb01ec9c644b1",
+            "orphan-like hash": "1b8028781cda21238ea4f0afff314564",
+            "src hash": "9999560dc8a6006b05fccb0479583a06",
+            "flags: fingerprint": "ce0f92be90ca4322b0cabf6bf5719c79",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_equal": true,
+          "usage_hash": "6ff1f858122111983499d40a4b26838f",
+          "usage_hash_matches_fields_orig": [
+            "ABI hash"
+          ],
+          "usage_hash_matches_fields_check": [
+            "ABI hash"
+          ],
+          "header_field_diffs": {},
+          "norm_iface_equal": true,
+          "header_excerpt_orig": "  ABI hash: 6ff1f858122111983499d40a4b26838f\n  interface hash: 6bdcca621c112a7e68f2a54a59c5d8ca\n  export avails hash: 32429917ad41b9d357beb01ec9c644b1\n  orphan-like hash: 1b8028781cda21238ea4f0afff314564\nSelf-Recomp\n  src hash: 9999560dc8a6006b05fccb0479583a06\n  flags: fingerprint: ce0f92be90ca4322b0cabf6bf5719c79\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,\n           import  -/  GHC.Internal.Conc.Sync 05eec53011e8497b52a95557ca194a45,",
+          "header_excerpt_check": "  ABI hash: 6ff1f858122111983499d40a4b26838f\n  interface hash: 6bdcca621c112a7e68f2a54a59c5d8ca\n  export avails hash: 32429917ad41b9d357beb01ec9c644b1\n  orphan-like hash: 1b8028781cda21238ea4f0afff314564\nSelf-Recomp\n  src hash: 9999560dc8a6006b05fccb0479583a06\n  flags: fingerprint: ce0f92be90ca4322b0cabf6bf5719c79\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,\n           import  -/  GHC.Internal.Conc.Sync 05eec53011e8497b52a95557ca194a45,"
+        }
+      ],
+      "preferred_hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/Control/Exception.hi"
+    },
+    {
+      "module": "Data.Version",
+      "usage_hash": "48d3ff1c9505a1f3947eabcc09ffcec5",
+      "candidates": [
+        {
+          "hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/Data/Version.hi",
+          "exists_orig": true,
+          "exists_check": true,
+          "sha256_orig": "38d5b5dd4ed4fd0996fb75e7ab1c462b9e26c079988acdd2b89921db69672e74",
+          "sha256_check": "38d5b5dd4ed4fd0996fb75e7ab1c462b9e26c079988acdd2b89921db69672e74",
+          "raw_hi_equal": true,
+          "show_iface_rc_orig": 0,
+          "show_iface_rc_check": 0,
+          "fields_orig": {
+            "ABI hash": "48d3ff1c9505a1f3947eabcc09ffcec5",
+            "interface hash": "c2a03dc1f45889c3d4be2a964e906e7d",
+            "export avails hash": "acb6b76a62313dbb8aa63ed656a81380",
+            "orphan-like hash": "5f928812a6ce40e607eba99ef50303d5",
+            "src hash": "4e1417db97a4b83ec4a7590ca7347803",
+            "flags: fingerprint": "6ca6fe7d34e0989e2a3bb3dfb1389453",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_check": {
+            "ABI hash": "48d3ff1c9505a1f3947eabcc09ffcec5",
+            "interface hash": "c2a03dc1f45889c3d4be2a964e906e7d",
+            "export avails hash": "acb6b76a62313dbb8aa63ed656a81380",
+            "orphan-like hash": "5f928812a6ce40e607eba99ef50303d5",
+            "src hash": "4e1417db97a4b83ec4a7590ca7347803",
+            "flags: fingerprint": "6ca6fe7d34e0989e2a3bb3dfb1389453",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_equal": true,
+          "usage_hash": "48d3ff1c9505a1f3947eabcc09ffcec5",
+          "usage_hash_matches_fields_orig": [
+            "ABI hash"
+          ],
+          "usage_hash_matches_fields_check": [
+            "ABI hash"
+          ],
+          "header_field_diffs": {},
+          "norm_iface_equal": true,
+          "header_excerpt_orig": "  ABI hash: 48d3ff1c9505a1f3947eabcc09ffcec5\n  interface hash: c2a03dc1f45889c3d4be2a964e906e7d\n  export avails hash: acb6b76a62313dbb8aa63ed656a81380\n  orphan-like hash: 5f928812a6ce40e607eba99ef50303d5\nSelf-Recomp\n  src hash: 4e1417db97a4b83ec4a7590ca7347803\n  flags: fingerprint: 6ca6fe7d34e0989e2a3bb3dfb1389453\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import safe GHC.Internal.Data.Version 095ffd3c8799449fd4ac2870504f3365]\n  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e",
+          "header_excerpt_check": "  ABI hash: 48d3ff1c9505a1f3947eabcc09ffcec5\n  interface hash: c2a03dc1f45889c3d4be2a964e906e7d\n  export avails hash: acb6b76a62313dbb8aa63ed656a81380\n  orphan-like hash: 5f928812a6ce40e607eba99ef50303d5\nSelf-Recomp\n  src hash: 4e1417db97a4b83ec4a7590ca7347803\n  flags: fingerprint: 6ca6fe7d34e0989e2a3bb3dfb1389453\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import safe GHC.Internal.Data.Version 095ffd3c8799449fd4ac2870504f3365]\n  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e"
+        }
+      ],
+      "preferred_hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/Data/Version.hi"
+    },
+    {
+      "module": "Prelude",
+      "usage_hash": "a6a4bc16907072e3734a0dac8c24457c",
+      "candidates": [
+        {
+          "hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/Prelude.hi",
+          "exists_orig": true,
+          "exists_check": true,
+          "sha256_orig": "274a7b3dad0a44a5c44e0eb6db6b0eb3c879a825fdc460ef58c3522aca5955f7",
+          "sha256_check": "274a7b3dad0a44a5c44e0eb6db6b0eb3c879a825fdc460ef58c3522aca5955f7",
+          "raw_hi_equal": true,
+          "show_iface_rc_orig": 0,
+          "show_iface_rc_check": 0,
+          "fields_orig": {
+            "ABI hash": "a6a4bc16907072e3734a0dac8c24457c",
+            "interface hash": "3d1ac5efce60e983c903de912175e012",
+            "export avails hash": "9d177f845db623a7251678da1a110d93",
+            "orphan-like hash": "1c8b418c2c9162ea335c7567a1a697e3",
+            "src hash": "1ebe3d21de3244c3a422072b6cda77c0",
+            "flags: fingerprint": "6c551ce1225d530a1b6502afa784bd53",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_check": {
+            "ABI hash": "a6a4bc16907072e3734a0dac8c24457c",
+            "interface hash": "3d1ac5efce60e983c903de912175e012",
+            "export avails hash": "9d177f845db623a7251678da1a110d93",
+            "orphan-like hash": "1c8b418c2c9162ea335c7567a1a697e3",
+            "src hash": "1ebe3d21de3244c3a422072b6cda77c0",
+            "flags: fingerprint": "6c551ce1225d530a1b6502afa784bd53",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_equal": true,
+          "usage_hash": "a6a4bc16907072e3734a0dac8c24457c",
+          "usage_hash_matches_fields_orig": [
+            "ABI hash"
+          ],
+          "usage_hash_matches_fields_check": [
+            "ABI hash"
+          ],
+          "header_field_diffs": {},
+          "norm_iface_equal": true,
+          "header_excerpt_orig": "  ABI hash: a6a4bc16907072e3734a0dac8c24457c\n  interface hash: 3d1ac5efce60e983c903de912175e012\n  export avails hash: 9d177f845db623a7251678da1a110d93\n  orphan-like hash: 1c8b418c2c9162ea335c7567a1a697e3\nSelf-Recomp\n  src hash: 1ebe3d21de3244c3a422072b6cda77c0\n  flags: fingerprint: 6c551ce1225d530a1b6502afa784bd53\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,\n           import  -/  GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,",
+          "header_excerpt_check": "  ABI hash: a6a4bc16907072e3734a0dac8c24457c\n  interface hash: 3d1ac5efce60e983c903de912175e012\n  export avails hash: 9d177f845db623a7251678da1a110d93\n  orphan-like hash: 1c8b418c2c9162ea335c7567a1a697e3\nSelf-Recomp\n  src hash: 1ebe3d21de3244c3a422072b6cda77c0\n  flags: fingerprint: 6c551ce1225d530a1b6502afa784bd53\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,\n           import  -/  GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,"
+        }
+      ],
+      "preferred_hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/Prelude.hi"
+    },
+    {
+      "module": "System.Environment",
+      "usage_hash": "79c5343cf309f8430f6b9ac6e76d5bf8",
+      "candidates": [
+        {
+          "hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/System/Environment.hi",
+          "exists_orig": true,
+          "exists_check": true,
+          "sha256_orig": "afe8a8cc6e795f8d578411ce6413f3c7e4faeb6edd5f29889851bff07ce07389",
+          "sha256_check": "afe8a8cc6e795f8d578411ce6413f3c7e4faeb6edd5f29889851bff07ce07389",
+          "raw_hi_equal": true,
+          "show_iface_rc_orig": 0,
+          "show_iface_rc_check": 0,
+          "fields_orig": {
+            "ABI hash": "79c5343cf309f8430f6b9ac6e76d5bf8",
+            "interface hash": "934e7bbe6512d214377fa327f3ef724e",
+            "export avails hash": "18f333af5d50be314357e360b9b54ff4",
+            "orphan-like hash": "b8a86f8e2c975b13bcfec3cf1a720c7a",
+            "src hash": "556a26d2aadf4de6bf2e22eaeeb96ede",
+            "flags: fingerprint": "6ca6fe7d34e0989e2a3bb3dfb1389453",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_check": {
+            "ABI hash": "79c5343cf309f8430f6b9ac6e76d5bf8",
+            "interface hash": "934e7bbe6512d214377fa327f3ef724e",
+            "export avails hash": "18f333af5d50be314357e360b9b54ff4",
+            "orphan-like hash": "b8a86f8e2c975b13bcfec3cf1a720c7a",
+            "src hash": "556a26d2aadf4de6bf2e22eaeeb96ede",
+            "flags: fingerprint": "6ca6fe7d34e0989e2a3bb3dfb1389453",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_equal": true,
+          "usage_hash": "79c5343cf309f8430f6b9ac6e76d5bf8",
+          "usage_hash_matches_fields_orig": [
+            "ABI hash"
+          ],
+          "usage_hash_matches_fields_check": [
+            "ABI hash"
+          ],
+          "header_field_diffs": {},
+          "norm_iface_equal": true,
+          "header_excerpt_orig": "  ABI hash: 79c5343cf309f8430f6b9ac6e76d5bf8\n  interface hash: 934e7bbe6512d214377fa327f3ef724e\n  export avails hash: 18f333af5d50be314357e360b9b54ff4\n  orphan-like hash: b8a86f8e2c975b13bcfec3cf1a720c7a\nSelf-Recomp\n  src hash: 556a26d2aadf4de6bf2e22eaeeb96ede\n  flags: fingerprint: 6ca6fe7d34e0989e2a3bb3dfb1389453\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import safe GHC.Internal.System.Environment f928417fa7f65a577f72a3d2735d4402,\n           import safe GHC.Internal.System.Environment.ExecutablePath b5aabf58be23351400bd6685f8fea994]",
+          "header_excerpt_check": "  ABI hash: 79c5343cf309f8430f6b9ac6e76d5bf8\n  interface hash: 934e7bbe6512d214377fa327f3ef724e\n  export avails hash: 18f333af5d50be314357e360b9b54ff4\n  orphan-like hash: b8a86f8e2c975b13bcfec3cf1a720c7a\nSelf-Recomp\n  src hash: 556a26d2aadf4de6bf2e22eaeeb96ede\n  flags: fingerprint: 6ca6fe7d34e0989e2a3bb3dfb1389453\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import safe GHC.Internal.System.Environment f928417fa7f65a577f72a3d2735d4402,\n           import safe GHC.Internal.System.Environment.ExecutablePath b5aabf58be23351400bd6685f8fea994]"
+        }
+      ],
+      "preferred_hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/System/Environment.hi"
+    },
+    {
+      "module": "GHC.Internal.Base",
+      "usage_hash": "cffdb3985cf81cecae3531df4d88bff4",
+      "candidates": [
+        {
+          "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Base.hi",
+          "exists_orig": true,
+          "exists_check": true,
+          "sha256_orig": "2c6b38edf47b3a325d336ac453f58f3d23bc1cf3dfd48d02cd1b604c641e7f39",
+          "sha256_check": "24172eb847e2c2994f4d2c8efa44eeee7e1fab80f2fd026197a8e4410f0af20b",
+          "raw_hi_equal": false,
+          "show_iface_rc_orig": 0,
+          "show_iface_rc_check": 0,
+          "fields_orig": {
+            "ABI hash": "cffdb3985cf81cecae3531df4d88bff4",
+            "interface hash": "a4e9bba72eedd21a5996e3a3f385e8b4",
+            "export avails hash": "f540de3acb29487a59d38cd121483e2a",
+            "orphan-like hash": "2202471b550caa4b3b61c6521e53dc82",
+            "src hash": "b5da083da00b11b1296904ff75abd30d",
+            "flags: fingerprint": "6b8a859b0c89a26fff53d70e1a512eaf",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "db5677b5eb973fc9ee5ba8a3b1e1a008"
+          },
+          "fields_check": {
+            "ABI hash": "cffdb3985cf81cecae3531df4d88bff4",
+            "interface hash": "abd2cd94643ebd13b1e9aac3e4a5287d",
+            "export avails hash": "f540de3acb29487a59d38cd121483e2a",
+            "orphan-like hash": "2202471b550caa4b3b61c6521e53dc82",
+            "src hash": "b5da083da00b11b1296904ff75abd30d",
+            "flags: fingerprint": "6b8a859b0c89a26fff53d70e1a512eaf",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "db5677b5eb973fc9ee5ba8a3b1e1a008"
+          },
+          "fields_equal": false,
+          "usage_hash": "cffdb3985cf81cecae3531df4d88bff4",
+          "usage_hash_matches_fields_orig": [
+            "ABI hash"
+          ],
+          "usage_hash_matches_fields_check": [
+            "ABI hash"
+          ],
+          "header_field_diffs": {
+            "interface hash": {
+              "orig": "a4e9bba72eedd21a5996e3a3f385e8b4",
+              "check": "abd2cd94643ebd13b1e9aac3e4a5287d"
+            }
+          },
+          "norm_iface_equal": false,
+          "first_norm_line_diff": {
+            "line_index_0based": 8,
+            "line_number_1based": 9,
+            "orig": "  interface hash: a4e9bba72eedd21a5996e3a3f385e8b4",
+            "check": "  interface hash: abd2cd94643ebd13b1e9aac3e4a5287d"
+          },
+          "header_excerpt_orig": "  ABI hash: cffdb3985cf81cecae3531df4d88bff4\n  interface hash: a4e9bba72eedd21a5996e3a3f385e8b4\n  export avails hash: f540de3acb29487a59d38cd121483e2a\n  orphan-like hash: 2202471b550caa4b3b61c6521e53dc82\nSelf-Recomp\n  src hash: b5da083da00b11b1296904ff75abd30d\n  flags: fingerprint: 6b8a859b0c89a26fff53d70e1a512eaf\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  ghc-internal:GHC.Internal.CString 5761f66ed663538a793dcabddf14f65d\n             exports: {orphan_like: 8cd14c27f8c630e9d035cb723f81381d , imported avails: {implicit: 380b6c81d3fa3f70c7458d79eb260f1b}}",
+          "header_excerpt_check": "  ABI hash: cffdb3985cf81cecae3531df4d88bff4\n  interface hash: abd2cd94643ebd13b1e9aac3e4a5287d\n  export avails hash: f540de3acb29487a59d38cd121483e2a\n  orphan-like hash: 2202471b550caa4b3b61c6521e53dc82\nSelf-Recomp\n  src hash: b5da083da00b11b1296904ff75abd30d\n  flags: fingerprint: 6b8a859b0c89a26fff53d70e1a512eaf\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  ghc-internal:GHC.Internal.CString 5761f66ed663538a793dcabddf14f65d\n             exports: {orphan_like: 8cd14c27f8c630e9d035cb723f81381d , imported avails: {implicit: 380b6c81d3fa3f70c7458d79eb260f1b}}"
+        }
+      ],
+      "preferred_hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Base.hi"
+    },
+    {
+      "module": "GHC.Internal.Classes",
+      "usage_hash": "150206c2ed0823fa39c4deaafcf92efa",
+      "candidates": [
+        {
+          "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Classes.hi",
+          "exists_orig": true,
+          "exists_check": true,
+          "sha256_orig": "793c0733dbe34439dd838be4bf87b1a8ef3296cbb242736d0c4d5495469401ab",
+          "sha256_check": "793c0733dbe34439dd838be4bf87b1a8ef3296cbb242736d0c4d5495469401ab",
+          "raw_hi_equal": true,
+          "show_iface_rc_orig": 0,
+          "show_iface_rc_check": 0,
+          "fields_orig": {
+            "ABI hash": "150206c2ed0823fa39c4deaafcf92efa",
+            "interface hash": "254bd1c5b3e328d338a0649706f41ea3",
+            "export avails hash": "ec17fc985fcbedaf6c7c6bf9ade84786",
+            "orphan-like hash": "eec7c0cdc2ad598b98736ab175d0aa6d",
+            "src hash": "dfe6af2b39c58f983b993513ba4bb7fe",
+            "flags: fingerprint": "f5630ea1cc80b833fd2b9b70b781cbee",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_check": {
+            "ABI hash": "150206c2ed0823fa39c4deaafcf92efa",
+            "interface hash": "254bd1c5b3e328d338a0649706f41ea3",
+            "export avails hash": "ec17fc985fcbedaf6c7c6bf9ade84786",
+            "orphan-like hash": "eec7c0cdc2ad598b98736ab175d0aa6d",
+            "src hash": "dfe6af2b39c58f983b993513ba4bb7fe",
+            "flags: fingerprint": "f5630ea1cc80b833fd2b9b70b781cbee",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_equal": true,
+          "usage_hash": "150206c2ed0823fa39c4deaafcf92efa",
+          "usage_hash_matches_fields_orig": [
+            "ABI hash"
+          ],
+          "usage_hash_matches_fields_check": [
+            "ABI hash"
+          ],
+          "header_field_diffs": {},
+          "norm_iface_equal": true,
+          "header_excerpt_orig": "  ABI hash: 150206c2ed0823fa39c4deaafcf92efa\n  interface hash: 254bd1c5b3e328d338a0649706f41ea3\n  export avails hash: ec17fc985fcbedaf6c7c6bf9ade84786\n  orphan-like hash: eec7c0cdc2ad598b98736ab175d0aa6d\nSelf-Recomp\n  src hash: dfe6af2b39c58f983b993513ba4bb7fe\n  flags: fingerprint: f5630ea1cc80b833fd2b9b70b781cbee\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  ghc-internal:GHC.Internal.CString 5761f66ed663538a793dcabddf14f65d\n             exports: {orphan_like: 8cd14c27f8c630e9d035cb723f81381d , imported avails: {explicit: [GHC.Internal.CString.unpackCString#] , implicit_parents: {}}}",
+          "header_excerpt_check": "  ABI hash: 150206c2ed0823fa39c4deaafcf92efa\n  interface hash: 254bd1c5b3e328d338a0649706f41ea3\n  export avails hash: ec17fc985fcbedaf6c7c6bf9ade84786\n  orphan-like hash: eec7c0cdc2ad598b98736ab175d0aa6d\nSelf-Recomp\n  src hash: dfe6af2b39c58f983b993513ba4bb7fe\n  flags: fingerprint: f5630ea1cc80b833fd2b9b70b781cbee\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  ghc-internal:GHC.Internal.CString 5761f66ed663538a793dcabddf14f65d\n             exports: {orphan_like: 8cd14c27f8c630e9d035cb723f81381d , imported avails: {explicit: [GHC.Internal.CString.unpackCString#] , implicit_parents: {}}}"
+        }
+      ],
+      "preferred_hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Classes.hi"
+    },
+    {
+      "module": "GHC.Internal.Data.Version",
+      "usage_hash": "095ffd3c8799449fd4ac2870504f3365",
+      "candidates": [
+        {
+          "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Data/Version.hi",
+          "exists_orig": true,
+          "exists_check": true,
+          "sha256_orig": "b7a8ed95392a21dc231b27f377ccf7487e380c47b8de52c470de99b57d7603b6",
+          "sha256_check": "b7a8ed95392a21dc231b27f377ccf7487e380c47b8de52c470de99b57d7603b6",
+          "raw_hi_equal": true,
+          "show_iface_rc_orig": 0,
+          "show_iface_rc_check": 0,
+          "fields_orig": {
+            "ABI hash": "095ffd3c8799449fd4ac2870504f3365",
+            "interface hash": "37f73b8119efcb12896f1e08186fa38e",
+            "export avails hash": "acb6b76a62313dbb8aa63ed656a81380",
+            "orphan-like hash": "f2e28108083c77c326960186ef1b1335",
+            "src hash": "1476b35467a6f09107e7b84b935cfa0c",
+            "flags: fingerprint": "b6c53f43293a48441e3eb322e84b085f",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_check": {
+            "ABI hash": "095ffd3c8799449fd4ac2870504f3365",
+            "interface hash": "37f73b8119efcb12896f1e08186fa38e",
+            "export avails hash": "acb6b76a62313dbb8aa63ed656a81380",
+            "orphan-like hash": "f2e28108083c77c326960186ef1b1335",
+            "src hash": "1476b35467a6f09107e7b84b935cfa0c",
+            "flags: fingerprint": "b6c53f43293a48441e3eb322e84b085f",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_equal": true,
+          "usage_hash": "095ffd3c8799449fd4ac2870504f3365",
+          "usage_hash_matches_fields_orig": [
+            "ABI hash"
+          ],
+          "usage_hash_matches_fields_check": [
+            "ABI hash"
+          ],
+          "header_field_diffs": {},
+          "norm_iface_equal": true,
+          "header_excerpt_orig": "  ABI hash: 095ffd3c8799449fd4ac2870504f3365\n  interface hash: 37f73b8119efcb12896f1e08186fa38e\n  export avails hash: acb6b76a62313dbb8aa63ed656a81380\n  orphan-like hash: f2e28108083c77c326960186ef1b1335\nSelf-Recomp\n  src hash: 1476b35467a6f09107e7b84b935cfa0c\n  flags: fingerprint: b6c53f43293a48441e3eb322e84b085f\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  ghc-internal:GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4\n             exports: {orphan_like: 2202471b550caa4b3b61c6521e53dc82 , imported avails: {explicit: [GHC.Internal.Base.Applicative{GHC.Internal.Base.Applicative,",
+          "header_excerpt_check": "  ABI hash: 095ffd3c8799449fd4ac2870504f3365\n  interface hash: 37f73b8119efcb12896f1e08186fa38e\n  export avails hash: acb6b76a62313dbb8aa63ed656a81380\n  orphan-like hash: f2e28108083c77c326960186ef1b1335\nSelf-Recomp\n  src hash: 1476b35467a6f09107e7b84b935cfa0c\n  flags: fingerprint: b6c53f43293a48441e3eb322e84b085f\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  ghc-internal:GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4\n             exports: {orphan_like: 2202471b550caa4b3b61c6521e53dc82 , imported avails: {explicit: [GHC.Internal.Base.Applicative{GHC.Internal.Base.Applicative,"
+        }
+      ],
+      "preferred_hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Data/Version.hi"
+    },
+    {
+      "module": "GHC.Internal.IO",
+      "usage_hash": "190677b40dea2a5a6da34d2ccbf60f8c",
+      "candidates": [
+        {
+          "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/IO.hi",
+          "exists_orig": true,
+          "exists_check": true,
+          "sha256_orig": "4d91b8c2b4239693e97f1cf0439108f3591eaa03f70fa8b2ff052fc8d41402fc",
+          "sha256_check": "4d91b8c2b4239693e97f1cf0439108f3591eaa03f70fa8b2ff052fc8d41402fc",
+          "raw_hi_equal": true,
+          "show_iface_rc_orig": 0,
+          "show_iface_rc_check": 0,
+          "fields_orig": {
+            "ABI hash": "190677b40dea2a5a6da34d2ccbf60f8c",
+            "interface hash": "04f863e5aed8a23087839875ffaffe8d",
+            "export avails hash": "bbcc04e11d4cc4150564c0483baebe84",
+            "orphan-like hash": "a9259a1ebf3bffa94dd7ec3054e9feaa",
+            "src hash": "378462e5c9d556a00a476988182337c6",
+            "flags: fingerprint": "dc21ab340c3ed4f2001eddb4a224876f",
+            "opt hash": "6f822c925311592eb184fbd12f3ace13",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_check": {
+            "ABI hash": "190677b40dea2a5a6da34d2ccbf60f8c",
+            "interface hash": "04f863e5aed8a23087839875ffaffe8d",
+            "export avails hash": "bbcc04e11d4cc4150564c0483baebe84",
+            "orphan-like hash": "a9259a1ebf3bffa94dd7ec3054e9feaa",
+            "src hash": "378462e5c9d556a00a476988182337c6",
+            "flags: fingerprint": "dc21ab340c3ed4f2001eddb4a224876f",
+            "opt hash": "6f822c925311592eb184fbd12f3ace13",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_equal": true,
+          "usage_hash": "190677b40dea2a5a6da34d2ccbf60f8c",
+          "usage_hash_matches_fields_orig": [
+            "ABI hash"
+          ],
+          "usage_hash_matches_fields_check": [
+            "ABI hash"
+          ],
+          "header_field_diffs": {},
+          "norm_iface_equal": true,
+          "header_excerpt_orig": "  ABI hash: 190677b40dea2a5a6da34d2ccbf60f8c\n  interface hash: 04f863e5aed8a23087839875ffaffe8d\n  export avails hash: bbcc04e11d4cc4150564c0483baebe84\n  orphan-like hash: a9259a1ebf3bffa94dd7ec3054e9feaa\nSelf-Recomp\n  src hash: 378462e5c9d556a00a476988182337c6\n  flags: fingerprint: dc21ab340c3ed4f2001eddb4a224876f\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 6f822c925311592eb184fbd12f3ace13\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  ghc-internal:GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4\n             exports: {orphan_like: 2202471b550caa4b3b61c6521e53dc82 , imported avails: {implicit: f540de3acb29487a59d38cd121483e2a}}",
+          "header_excerpt_check": "  ABI hash: 190677b40dea2a5a6da34d2ccbf60f8c\n  interface hash: 04f863e5aed8a23087839875ffaffe8d\n  export avails hash: bbcc04e11d4cc4150564c0483baebe84\n  orphan-like hash: a9259a1ebf3bffa94dd7ec3054e9feaa\nSelf-Recomp\n  src hash: 378462e5c9d556a00a476988182337c6\n  flags: fingerprint: dc21ab340c3ed4f2001eddb4a224876f\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 6f822c925311592eb184fbd12f3ace13\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  ghc-internal:GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4\n             exports: {orphan_like: 2202471b550caa4b3b61c6521e53dc82 , imported avails: {implicit: f540de3acb29487a59d38cd121483e2a}}"
+        }
+      ],
+      "preferred_hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/IO.hi"
+    },
+    {
+      "module": "GHC.Internal.IO.Exception",
+      "usage_hash": "bdddbf3a3bddfcfdf6cd351a98de4f3a",
+      "candidates": [
+        {
+          "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/IO/Exception.hi",
+          "exists_orig": true,
+          "exists_check": true,
+          "sha256_orig": "d05b6c12439a34bff900c0fec0c2808f84a1c3024890448089533d61ea7ee6c3",
+          "sha256_check": "d05b6c12439a34bff900c0fec0c2808f84a1c3024890448089533d61ea7ee6c3",
+          "raw_hi_equal": true,
+          "show_iface_rc_orig": 0,
+          "show_iface_rc_check": 0,
+          "fields_orig": {
+            "ABI hash": "bdddbf3a3bddfcfdf6cd351a98de4f3a",
+            "interface hash": "a8f86804699436506c7e459116378818",
+            "export avails hash": "53b1b099379e0c3f58dd706635a520de",
+            "orphan-like hash": "2a71c877ea2bbdf593ec01fe6bf83d9b",
+            "src hash": "fd9832df66c7e5f407d8d34b3ef8c02f",
+            "flags: fingerprint": "1d622454701cf811d193c889109eb141",
+            "opt hash": "6f822c925311592eb184fbd12f3ace13",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_check": {
+            "ABI hash": "bdddbf3a3bddfcfdf6cd351a98de4f3a",
+            "interface hash": "a8f86804699436506c7e459116378818",
+            "export avails hash": "53b1b099379e0c3f58dd706635a520de",
+            "orphan-like hash": "2a71c877ea2bbdf593ec01fe6bf83d9b",
+            "src hash": "fd9832df66c7e5f407d8d34b3ef8c02f",
+            "flags: fingerprint": "1d622454701cf811d193c889109eb141",
+            "opt hash": "6f822c925311592eb184fbd12f3ace13",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_equal": true,
+          "usage_hash": "bdddbf3a3bddfcfdf6cd351a98de4f3a",
+          "usage_hash_matches_fields_orig": [
+            "ABI hash"
+          ],
+          "usage_hash_matches_fields_check": [
+            "ABI hash"
+          ],
+          "header_field_diffs": {},
+          "norm_iface_equal": true,
+          "header_excerpt_orig": "  ABI hash: bdddbf3a3bddfcfdf6cd351a98de4f3a\n  interface hash: a8f86804699436506c7e459116378818\n  export avails hash: 53b1b099379e0c3f58dd706635a520de\n  orphan-like hash: 2a71c877ea2bbdf593ec01fe6bf83d9b\nSelf-Recomp\n  src hash: fd9832df66c7e5f407d8d34b3ef8c02f\n  flags: fingerprint: 1d622454701cf811d193c889109eb141\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 6f822c925311592eb184fbd12f3ace13\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  ghc-internal:GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4\n             exports: {orphan_like: 2202471b550caa4b3b61c6521e53dc82 , imported avails: {implicit: f540de3acb29487a59d38cd121483e2a}}",
+          "header_excerpt_check": "  ABI hash: bdddbf3a3bddfcfdf6cd351a98de4f3a\n  interface hash: a8f86804699436506c7e459116378818\n  export avails hash: 53b1b099379e0c3f58dd706635a520de\n  orphan-like hash: 2a71c877ea2bbdf593ec01fe6bf83d9b\nSelf-Recomp\n  src hash: fd9832df66c7e5f407d8d34b3ef8c02f\n  flags: fingerprint: 1d622454701cf811d193c889109eb141\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 6f822c925311592eb184fbd12f3ace13\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  ghc-internal:GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4\n             exports: {orphan_like: 2202471b550caa4b3b61c6521e53dc82 , imported avails: {implicit: f540de3acb29487a59d38cd121483e2a}}"
+        }
+      ],
+      "preferred_hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/IO/Exception.hi"
+    },
+    {
+      "module": "GHC.Internal.System.Environment",
+      "usage_hash": "f928417fa7f65a577f72a3d2735d4402",
+      "candidates": [
+        {
+          "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/System/Environment.hi",
+          "exists_orig": true,
+          "exists_check": true,
+          "sha256_orig": "4736259f3d95896556cafee617758adf3aeaf339513eeada950caef2471b7b4d",
+          "sha256_check": "4736259f3d95896556cafee617758adf3aeaf339513eeada950caef2471b7b4d",
+          "raw_hi_equal": true,
+          "show_iface_rc_orig": 0,
+          "show_iface_rc_check": 0,
+          "fields_orig": {
+            "ABI hash": "f928417fa7f65a577f72a3d2735d4402",
+            "interface hash": "150f45a0eb1fc4d056e483226a75992b",
+            "export avails hash": "18f333af5d50be314357e360b9b54ff4",
+            "orphan-like hash": "c2f59c823a56a0d4d6ae37209bcefce2",
+            "src hash": "3375b5e394035a4d18686da888f15a16",
+            "flags: fingerprint": "7d62a9d250011e366999b223432111cd",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_check": {
+            "ABI hash": "f928417fa7f65a577f72a3d2735d4402",
+            "interface hash": "150f45a0eb1fc4d056e483226a75992b",
+            "export avails hash": "18f333af5d50be314357e360b9b54ff4",
+            "orphan-like hash": "c2f59c823a56a0d4d6ae37209bcefce2",
+            "src hash": "3375b5e394035a4d18686da888f15a16",
+            "flags: fingerprint": "7d62a9d250011e366999b223432111cd",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_equal": true,
+          "usage_hash": "f928417fa7f65a577f72a3d2735d4402",
+          "usage_hash_matches_fields_orig": [
+            "ABI hash"
+          ],
+          "usage_hash_matches_fields_check": [
+            "ABI hash"
+          ],
+          "header_field_diffs": {},
+          "norm_iface_equal": true,
+          "header_excerpt_orig": "  ABI hash: f928417fa7f65a577f72a3d2735d4402\n  interface hash: 150f45a0eb1fc4d056e483226a75992b\n  export avails hash: 18f333af5d50be314357e360b9b54ff4\n  orphan-like hash: c2f59c823a56a0d4d6ae37209bcefce2\nSelf-Recomp\n  src hash: 3375b5e394035a4d18686da888f15a16\n  flags: fingerprint: 7d62a9d250011e366999b223432111cd\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  ghc-internal:GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4\n             exports: {orphan_like: 2202471b550caa4b3b61c6521e53dc82 , imported avails: {implicit: f540de3acb29487a59d38cd121483e2a}}",
+          "header_excerpt_check": "  ABI hash: f928417fa7f65a577f72a3d2735d4402\n  interface hash: 150f45a0eb1fc4d056e483226a75992b\n  export avails hash: 18f333af5d50be314357e360b9b54ff4\n  orphan-like hash: c2f59c823a56a0d4d6ae37209bcefce2\nSelf-Recomp\n  src hash: 3375b5e394035a4d18686da888f15a16\n  flags: fingerprint: 7d62a9d250011e366999b223432111cd\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  ghc-internal:GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4\n             exports: {orphan_like: 2202471b550caa4b3b61c6521e53dc82 , imported avails: {implicit: f540de3acb29487a59d38cd121483e2a}}"
+        }
+      ],
+      "preferred_hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/System/Environment.hi"
+    },
+    {
+      "module": "GHC.Internal.Types",
+      "usage_hash": "7d23df6381a0a43ffe5f6133a5611290",
+      "candidates": [
+        {
+          "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Types.hi",
+          "exists_orig": true,
+          "exists_check": true,
+          "sha256_orig": "a4c6efd8656c4503a83bd6768ee91deaf0d7be9f6f03eb999e7056a83bfe6f9f",
+          "sha256_check": "6dc167287b75d413e85bac8f0c96904d7be319d7a3ff16fe8616c5d34f305fc5",
+          "raw_hi_equal": false,
+          "show_iface_rc_orig": 0,
+          "show_iface_rc_check": 0,
+          "fields_orig": {
+            "ABI hash": "7d23df6381a0a43ffe5f6133a5611290",
+            "interface hash": "dcf2a8518825bc7d1538bdfb2723f99a",
+            "export avails hash": "146b38731d831231b8fe1141499bc29d",
+            "orphan-like hash": "8cd14c27f8c630e9d035cb723f81381d",
+            "src hash": "cc1ed32ce5c8f094f763c7f3491c7173",
+            "flags: fingerprint": "0abe38479d7d58bfcf0d22f2bc072634",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_check": {
+            "ABI hash": "7d23df6381a0a43ffe5f6133a5611290",
+            "interface hash": "fb130591dc3d23efa2acbe79390d35d3",
+            "export avails hash": "146b38731d831231b8fe1141499bc29d",
+            "orphan-like hash": "8cd14c27f8c630e9d035cb723f81381d",
+            "src hash": "cc1ed32ce5c8f094f763c7f3491c7173",
+            "flags: fingerprint": "0abe38479d7d58bfcf0d22f2bc072634",
+            "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+            "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+            "plugin hash": "ad164012d6b1e14942349d58b1132007",
+            "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+          },
+          "fields_equal": false,
+          "usage_hash": "7d23df6381a0a43ffe5f6133a5611290",
+          "usage_hash_matches_fields_orig": [
+            "ABI hash"
+          ],
+          "usage_hash_matches_fields_check": [
+            "ABI hash"
+          ],
+          "header_field_diffs": {
+            "interface hash": {
+              "orig": "dcf2a8518825bc7d1538bdfb2723f99a",
+              "check": "fb130591dc3d23efa2acbe79390d35d3"
+            }
+          },
+          "norm_iface_equal": false,
+          "first_norm_line_diff": {
+            "line_index_0based": 8,
+            "line_number_1based": 9,
+            "orig": "  interface hash: dcf2a8518825bc7d1538bdfb2723f99a",
+            "check": "  interface hash: fb130591dc3d23efa2acbe79390d35d3"
+          },
+          "header_excerpt_orig": "  ABI hash: 7d23df6381a0a43ffe5f6133a5611290\n  interface hash: dcf2a8518825bc7d1538bdfb2723f99a\n  export avails hash: 146b38731d831231b8fe1141499bc29d\n  orphan-like hash: 8cd14c27f8c630e9d035cb723f81381d\nSelf-Recomp\n  src hash: cc1ed32ce5c8f094f763c7f3491c7173\n  flags: fingerprint: 0abe38479d7d58bfcf0d22f2bc072634\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  ghc-internal:GHC.Internal.Prim 00000000000000000000000000000000\n             exports: {orphan_like: 00000000000000000000000000000000 , imported avails: {implicit: 00000000000000000000000000000000}},",
+          "header_excerpt_check": "  ABI hash: 7d23df6381a0a43ffe5f6133a5611290\n  interface hash: fb130591dc3d23efa2acbe79390d35d3\n  export avails hash: 146b38731d831231b8fe1141499bc29d\n  orphan-like hash: 8cd14c27f8c630e9d035cb723f81381d\nSelf-Recomp\n  src hash: cc1ed32ce5c8f094f763c7f3491c7173\n  flags: fingerprint: 0abe38479d7d58bfcf0d22f2bc072634\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 95521a0551e7aab76f457b40b96ac86a\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  ghc-internal:GHC.Internal.Prim 00000000000000000000000000000000\n             exports: {orphan_like: 00000000000000000000000000000000 , imported avails: {implicit: 00000000000000000000000000000000}},"
+        }
+      ],
+      "preferred_hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Types.hi"
+    }
+  ],
+  "deps_raw_equal": [
+    {
+      "module": "Control.Exception",
+      "hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/Control/Exception.hi",
+      "raw_hi_equal": true
+    },
+    {
+      "module": "Data.Version",
+      "hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/Data/Version.hi",
+      "raw_hi_equal": true
+    },
+    {
+      "module": "Prelude",
+      "hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/Prelude.hi",
+      "raw_hi_equal": true
+    },
+    {
+      "module": "System.Environment",
+      "hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/System/Environment.hi",
+      "raw_hi_equal": true
+    },
+    {
+      "module": "GHC.Internal.Base",
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Base.hi",
+      "raw_hi_equal": false
+    },
+    {
+      "module": "GHC.Internal.Classes",
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Classes.hi",
+      "raw_hi_equal": true
+    },
+    {
+      "module": "GHC.Internal.Data.Version",
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Data/Version.hi",
+      "raw_hi_equal": true
+    },
+    {
+      "module": "GHC.Internal.IO",
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/IO.hi",
+      "raw_hi_equal": true
+    },
+    {
+      "module": "GHC.Internal.IO.Exception",
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/IO/Exception.hi",
+      "raw_hi_equal": true
+    },
+    {
+      "module": "GHC.Internal.System.Environment",
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/System/Environment.hi",
+      "raw_hi_equal": true
+    },
+    {
+      "module": "GHC.Internal.Types",
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Types.hi",
+      "raw_hi_equal": false
+    }
+  ],
+  "deps_usage_hash_field_match": [
+    {
+      "module": "Control.Exception",
+      "usage_hash": "6ff1f858122111983499d40a4b26838f",
+      "matches_orig": [
+        "ABI hash"
+      ],
+      "matches_check": [
+        "ABI hash"
+      ],
+      "hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/Control/Exception.hi"
+    },
+    {
+      "module": "Data.Version",
+      "usage_hash": "48d3ff1c9505a1f3947eabcc09ffcec5",
+      "matches_orig": [
+        "ABI hash"
+      ],
+      "matches_check": [
+        "ABI hash"
+      ],
+      "hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/Data/Version.hi"
+    },
+    {
+      "module": "Prelude",
+      "usage_hash": "a6a4bc16907072e3734a0dac8c24457c",
+      "matches_orig": [
+        "ABI hash"
+      ],
+      "matches_check": [
+        "ABI hash"
+      ],
+      "hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/Prelude.hi"
+    },
+    {
+      "module": "System.Environment",
+      "usage_hash": "79c5343cf309f8430f6b9ac6e76d5bf8",
+      "matches_orig": [
+        "ABI hash"
+      ],
+      "matches_check": [
+        "ABI hash"
+      ],
+      "hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/System/Environment.hi"
+    },
+    {
+      "module": "GHC.Internal.Base",
+      "usage_hash": "cffdb3985cf81cecae3531df4d88bff4",
+      "matches_orig": [
+        "ABI hash"
+      ],
+      "matches_check": [
+        "ABI hash"
+      ],
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Base.hi"
+    },
+    {
+      "module": "GHC.Internal.Classes",
+      "usage_hash": "150206c2ed0823fa39c4deaafcf92efa",
+      "matches_orig": [
+        "ABI hash"
+      ],
+      "matches_check": [
+        "ABI hash"
+      ],
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Classes.hi"
+    },
+    {
+      "module": "GHC.Internal.Data.Version",
+      "usage_hash": "095ffd3c8799449fd4ac2870504f3365",
+      "matches_orig": [
+        "ABI hash"
+      ],
+      "matches_check": [
+        "ABI hash"
+      ],
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Data/Version.hi"
+    },
+    {
+      "module": "GHC.Internal.IO",
+      "usage_hash": "190677b40dea2a5a6da34d2ccbf60f8c",
+      "matches_orig": [
+        "ABI hash"
+      ],
+      "matches_check": [
+        "ABI hash"
+      ],
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/IO.hi"
+    },
+    {
+      "module": "GHC.Internal.IO.Exception",
+      "usage_hash": "bdddbf3a3bddfcfdf6cd351a98de4f3a",
+      "matches_orig": [
+        "ABI hash"
+      ],
+      "matches_check": [
+        "ABI hash"
+      ],
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/IO/Exception.hi"
+    },
+    {
+      "module": "GHC.Internal.System.Environment",
+      "usage_hash": "f928417fa7f65a577f72a3d2735d4402",
+      "matches_orig": [
+        "ABI hash"
+      ],
+      "matches_check": [
+        "ABI hash"
+      ],
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/System/Environment.hi"
+    },
+    {
+      "module": "GHC.Internal.Types",
+      "usage_hash": "7d23df6381a0a43ffe5f6133a5611290",
+      "matches_orig": [
+        "ABI hash"
+      ],
+      "matches_check": [
+        "ABI hash"
+      ],
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Types.hi"
+    }
+  ],
+  "deps_with_header_drift": [
+    {
+      "module": "GHC.Internal.Base",
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Base.hi",
+      "header_field_diffs": {
+        "interface hash": {
+          "orig": "a4e9bba72eedd21a5996e3a3f385e8b4",
+          "check": "abd2cd94643ebd13b1e9aac3e4a5287d"
+        }
+      },
+      "raw_hi_equal": false
+    },
+    {
+      "module": "GHC.Internal.Types",
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Types.hi",
+      "header_field_diffs": {
+        "interface hash": {
+          "orig": "dcf2a8518825bc7d1538bdfb2723f99a",
+          "check": "fb130591dc3d23efa2acbe79390d35d3"
+        }
+      },
+      "raw_hi_equal": false
+    }
+  ],
+  "transitive_from_imports_depth1": {
+    "max_depth": 1,
+    "divergences": [
+      {
+        "module": "GHC.Internal.Base",
+        "path": [
+          "GHC.Internal.Base"
+        ],
+        "depth": 0,
+        "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Base.hi",
+        "raw_hi_equal": false,
+        "header_field_diffs": {
+          "interface hash": {
+            "orig": "a4e9bba72eedd21a5996e3a3f385e8b4",
+            "check": "abd2cd94643ebd13b1e9aac3e4a5287d"
+          }
+        },
+        "fields_orig": {
+          "ABI hash": "cffdb3985cf81cecae3531df4d88bff4",
+          "interface hash": "a4e9bba72eedd21a5996e3a3f385e8b4",
+          "export avails hash": "f540de3acb29487a59d38cd121483e2a",
+          "orphan-like hash": "2202471b550caa4b3b61c6521e53dc82",
+          "src hash": "b5da083da00b11b1296904ff75abd30d",
+          "flags: fingerprint": "6b8a859b0c89a26fff53d70e1a512eaf",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "db5677b5eb973fc9ee5ba8a3b1e1a008"
+        },
+        "fields_check": {
+          "ABI hash": "cffdb3985cf81cecae3531df4d88bff4",
+          "interface hash": "abd2cd94643ebd13b1e9aac3e4a5287d",
+          "export avails hash": "f540de3acb29487a59d38cd121483e2a",
+          "orphan-like hash": "2202471b550caa4b3b61c6521e53dc82",
+          "src hash": "b5da083da00b11b1296904ff75abd30d",
+          "flags: fingerprint": "6b8a859b0c89a26fff53d70e1a512eaf",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "db5677b5eb973fc9ee5ba8a3b1e1a008"
+        },
+        "status": "diverges",
+        "first_norm_line_diff": {
+          "line_index_0based": 8,
+          "line_number_1based": 9,
+          "orig": "  interface hash: a4e9bba72eedd21a5996e3a3f385e8b4",
+          "check": "  interface hash: abd2cd94643ebd13b1e9aac3e4a5287d"
+        }
+      },
+      {
+        "module": "GHC.Internal.Types",
+        "path": [
+          "GHC.Internal.Types"
+        ],
+        "depth": 0,
+        "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Types.hi",
+        "raw_hi_equal": false,
+        "header_field_diffs": {
+          "interface hash": {
+            "orig": "dcf2a8518825bc7d1538bdfb2723f99a",
+            "check": "fb130591dc3d23efa2acbe79390d35d3"
+          }
+        },
+        "fields_orig": {
+          "ABI hash": "7d23df6381a0a43ffe5f6133a5611290",
+          "interface hash": "dcf2a8518825bc7d1538bdfb2723f99a",
+          "export avails hash": "146b38731d831231b8fe1141499bc29d",
+          "orphan-like hash": "8cd14c27f8c630e9d035cb723f81381d",
+          "src hash": "cc1ed32ce5c8f094f763c7f3491c7173",
+          "flags: fingerprint": "0abe38479d7d58bfcf0d22f2bc072634",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "fields_check": {
+          "ABI hash": "7d23df6381a0a43ffe5f6133a5611290",
+          "interface hash": "fb130591dc3d23efa2acbe79390d35d3",
+          "export avails hash": "146b38731d831231b8fe1141499bc29d",
+          "orphan-like hash": "8cd14c27f8c630e9d035cb723f81381d",
+          "src hash": "cc1ed32ce5c8f094f763c7f3491c7173",
+          "flags: fingerprint": "0abe38479d7d58bfcf0d22f2bc072634",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "status": "diverges",
+        "first_norm_line_diff": {
+          "line_index_0based": 8,
+          "line_number_1based": 9,
+          "orig": "  interface hash: dcf2a8518825bc7d1538bdfb2723f99a",
+          "check": "  interface hash: fb130591dc3d23efa2acbe79390d35d3"
+        }
+      },
+      {
+        "module": "ghc-internal:GHC.Internal.CString",
+        "path": [
+          "GHC.Internal.Base",
+          "ghc-internal:GHC.Internal.CString"
+        ],
+        "depth": 1,
+        "status": "hi_not_found"
+      },
+      {
+        "module": "ghc-internal:GHC.Internal.Classes",
+        "path": [
+          "GHC.Internal.Base",
+          "ghc-internal:GHC.Internal.Classes"
+        ],
+        "depth": 1,
+        "status": "hi_not_found"
+      },
+      {
+        "module": "ghc-internal:GHC.Internal.Err",
+        "path": [
+          "GHC.Internal.Base",
+          "ghc-internal:GHC.Internal.Err"
+        ],
+        "depth": 1,
+        "status": "hi_not_found"
+      },
+      {
+        "module": "ghc-internal:GHC.Internal.IO",
+        "path": [
+          "GHC.Internal.Base",
+          "ghc-internal:GHC.Internal.IO"
+        ],
+        "depth": 1,
+        "status": "hi_not_found"
+      },
+      {
+        "module": "ghc-internal:GHC.Internal.Magic",
+        "path": [
+          "GHC.Internal.Base",
+          "ghc-internal:GHC.Internal.Magic"
+        ],
+        "depth": 1,
+        "status": "hi_not_found"
+      },
+      {
+        "module": "ghc-internal:GHC.Internal.Magic.Dict",
+        "path": [
+          "GHC.Internal.Base",
+          "ghc-internal:GHC.Internal.Magic.Dict"
+        ],
+        "depth": 1,
+        "status": "hi_not_found"
+      },
+      {
+        "module": "ghc-internal:GHC.Internal.Maybe",
+        "path": [
+          "GHC.Internal.Base",
+          "ghc-internal:GHC.Internal.Maybe"
+        ],
+        "depth": 1,
+        "status": "hi_not_found"
+      },
+      {
+        "module": "ghc-internal:GHC.Internal.Num",
+        "path": [
+          "GHC.Internal.Base",
+          "ghc-internal:GHC.Internal.Num"
+        ],
+        "depth": 1,
+        "status": "hi_not_found"
+      },
+      {
+        "module": "ghc-internal:GHC.Internal.Prim",
+        "path": [
+          "GHC.Internal.Base",
+          "ghc-internal:GHC.Internal.Prim"
+        ],
+        "depth": 1,
+        "status": "hi_not_found"
+      },
+      {
+        "module": "ghc-internal:GHC.Internal.Prim.Ext",
+        "path": [
+          "GHC.Internal.Base",
+          "ghc-internal:GHC.Internal.Prim.Ext"
+        ],
+        "depth": 1,
+        "status": "hi_not_found"
+      },
+      {
+        "module": "ghc-internal:GHC.Internal.Prim.PtrEq",
+        "path": [
+          "GHC.Internal.Base",
+          "ghc-internal:GHC.Internal.Prim.PtrEq"
+        ],
+        "depth": 1,
+        "status": "hi_not_found"
+      },
+      {
+        "module": "ghc-internal:GHC.Internal.Real",
+        "path": [
+          "GHC.Internal.Base",
+          "ghc-internal:GHC.Internal.Real"
+        ],
+        "depth": 1,
+        "status": "hi_not_found"
+      },
+      {
+        "module": "ghc-internal:GHC.Internal.Tuple",
+        "path": [
+          "GHC.Internal.Base",
+          "ghc-internal:GHC.Internal.Tuple"
+        ],
+        "depth": 1,
+        "status": "hi_not_found"
+      },
+      {
+        "module": "ghc-internal:GHC.Internal.Types",
+        "path": [
+          "GHC.Internal.Base",
+          "ghc-internal:GHC.Internal.Types"
+        ],
+        "depth": 1,
+        "status": "hi_not_found"
+      }
+    ],
+    "equal_leaves_sampled": [
+      {
+        "module": "Control.Exception",
+        "path": [
+          "Control.Exception"
+        ],
+        "depth": 0,
+        "hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/Control/Exception.hi",
+        "raw_hi_equal": true,
+        "header_field_diffs": {},
+        "fields_orig": {
+          "ABI hash": "6ff1f858122111983499d40a4b26838f",
+          "interface hash": "6bdcca621c112a7e68f2a54a59c5d8ca",
+          "export avails hash": "32429917ad41b9d357beb01ec9c644b1",
+          "orphan-like hash": "1b8028781cda21238ea4f0afff314564",
+          "src hash": "9999560dc8a6006b05fccb0479583a06",
+          "flags: fingerprint": "ce0f92be90ca4322b0cabf6bf5719c79",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "fields_check": {
+          "ABI hash": "6ff1f858122111983499d40a4b26838f",
+          "interface hash": "6bdcca621c112a7e68f2a54a59c5d8ca",
+          "export avails hash": "32429917ad41b9d357beb01ec9c644b1",
+          "orphan-like hash": "1b8028781cda21238ea4f0afff314564",
+          "src hash": "9999560dc8a6006b05fccb0479583a06",
+          "flags: fingerprint": "ce0f92be90ca4322b0cabf6bf5719c79",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "status": "equal"
+      },
+      {
+        "module": "Data.Version",
+        "path": [
+          "Data.Version"
+        ],
+        "depth": 0,
+        "hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/Data/Version.hi",
+        "raw_hi_equal": true,
+        "header_field_diffs": {},
+        "fields_orig": {
+          "ABI hash": "48d3ff1c9505a1f3947eabcc09ffcec5",
+          "interface hash": "c2a03dc1f45889c3d4be2a964e906e7d",
+          "export avails hash": "acb6b76a62313dbb8aa63ed656a81380",
+          "orphan-like hash": "5f928812a6ce40e607eba99ef50303d5",
+          "src hash": "4e1417db97a4b83ec4a7590ca7347803",
+          "flags: fingerprint": "6ca6fe7d34e0989e2a3bb3dfb1389453",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "fields_check": {
+          "ABI hash": "48d3ff1c9505a1f3947eabcc09ffcec5",
+          "interface hash": "c2a03dc1f45889c3d4be2a964e906e7d",
+          "export avails hash": "acb6b76a62313dbb8aa63ed656a81380",
+          "orphan-like hash": "5f928812a6ce40e607eba99ef50303d5",
+          "src hash": "4e1417db97a4b83ec4a7590ca7347803",
+          "flags: fingerprint": "6ca6fe7d34e0989e2a3bb3dfb1389453",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "status": "equal"
+      },
+      {
+        "module": "Prelude",
+        "path": [
+          "Prelude"
+        ],
+        "depth": 0,
+        "hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/Prelude.hi",
+        "raw_hi_equal": true,
+        "header_field_diffs": {},
+        "fields_orig": {
+          "ABI hash": "a6a4bc16907072e3734a0dac8c24457c",
+          "interface hash": "3d1ac5efce60e983c903de912175e012",
+          "export avails hash": "9d177f845db623a7251678da1a110d93",
+          "orphan-like hash": "1c8b418c2c9162ea335c7567a1a697e3",
+          "src hash": "1ebe3d21de3244c3a422072b6cda77c0",
+          "flags: fingerprint": "6c551ce1225d530a1b6502afa784bd53",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "fields_check": {
+          "ABI hash": "a6a4bc16907072e3734a0dac8c24457c",
+          "interface hash": "3d1ac5efce60e983c903de912175e012",
+          "export avails hash": "9d177f845db623a7251678da1a110d93",
+          "orphan-like hash": "1c8b418c2c9162ea335c7567a1a697e3",
+          "src hash": "1ebe3d21de3244c3a422072b6cda77c0",
+          "flags: fingerprint": "6c551ce1225d530a1b6502afa784bd53",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "status": "equal"
+      },
+      {
+        "module": "System.Environment",
+        "path": [
+          "System.Environment"
+        ],
+        "depth": 0,
+        "hi_rel": "lib/aarch64-apple-darwin/base-4.22.0.0/System/Environment.hi",
+        "raw_hi_equal": true,
+        "header_field_diffs": {},
+        "fields_orig": {
+          "ABI hash": "79c5343cf309f8430f6b9ac6e76d5bf8",
+          "interface hash": "934e7bbe6512d214377fa327f3ef724e",
+          "export avails hash": "18f333af5d50be314357e360b9b54ff4",
+          "orphan-like hash": "b8a86f8e2c975b13bcfec3cf1a720c7a",
+          "src hash": "556a26d2aadf4de6bf2e22eaeeb96ede",
+          "flags: fingerprint": "6ca6fe7d34e0989e2a3bb3dfb1389453",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "fields_check": {
+          "ABI hash": "79c5343cf309f8430f6b9ac6e76d5bf8",
+          "interface hash": "934e7bbe6512d214377fa327f3ef724e",
+          "export avails hash": "18f333af5d50be314357e360b9b54ff4",
+          "orphan-like hash": "b8a86f8e2c975b13bcfec3cf1a720c7a",
+          "src hash": "556a26d2aadf4de6bf2e22eaeeb96ede",
+          "flags: fingerprint": "6ca6fe7d34e0989e2a3bb3dfb1389453",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "status": "equal"
+      },
+      {
+        "module": "GHC.Internal.Classes",
+        "path": [
+          "GHC.Internal.Classes"
+        ],
+        "depth": 0,
+        "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Classes.hi",
+        "raw_hi_equal": true,
+        "header_field_diffs": {},
+        "fields_orig": {
+          "ABI hash": "150206c2ed0823fa39c4deaafcf92efa",
+          "interface hash": "254bd1c5b3e328d338a0649706f41ea3",
+          "export avails hash": "ec17fc985fcbedaf6c7c6bf9ade84786",
+          "orphan-like hash": "eec7c0cdc2ad598b98736ab175d0aa6d",
+          "src hash": "dfe6af2b39c58f983b993513ba4bb7fe",
+          "flags: fingerprint": "f5630ea1cc80b833fd2b9b70b781cbee",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "fields_check": {
+          "ABI hash": "150206c2ed0823fa39c4deaafcf92efa",
+          "interface hash": "254bd1c5b3e328d338a0649706f41ea3",
+          "export avails hash": "ec17fc985fcbedaf6c7c6bf9ade84786",
+          "orphan-like hash": "eec7c0cdc2ad598b98736ab175d0aa6d",
+          "src hash": "dfe6af2b39c58f983b993513ba4bb7fe",
+          "flags: fingerprint": "f5630ea1cc80b833fd2b9b70b781cbee",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "status": "equal"
+      },
+      {
+        "module": "GHC.Internal.Data.Version",
+        "path": [
+          "GHC.Internal.Data.Version"
+        ],
+        "depth": 0,
+        "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Data/Version.hi",
+        "raw_hi_equal": true,
+        "header_field_diffs": {},
+        "fields_orig": {
+          "ABI hash": "095ffd3c8799449fd4ac2870504f3365",
+          "interface hash": "37f73b8119efcb12896f1e08186fa38e",
+          "export avails hash": "acb6b76a62313dbb8aa63ed656a81380",
+          "orphan-like hash": "f2e28108083c77c326960186ef1b1335",
+          "src hash": "1476b35467a6f09107e7b84b935cfa0c",
+          "flags: fingerprint": "b6c53f43293a48441e3eb322e84b085f",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "fields_check": {
+          "ABI hash": "095ffd3c8799449fd4ac2870504f3365",
+          "interface hash": "37f73b8119efcb12896f1e08186fa38e",
+          "export avails hash": "acb6b76a62313dbb8aa63ed656a81380",
+          "orphan-like hash": "f2e28108083c77c326960186ef1b1335",
+          "src hash": "1476b35467a6f09107e7b84b935cfa0c",
+          "flags: fingerprint": "b6c53f43293a48441e3eb322e84b085f",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "status": "equal"
+      },
+      {
+        "module": "GHC.Internal.IO",
+        "path": [
+          "GHC.Internal.IO"
+        ],
+        "depth": 0,
+        "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/IO.hi",
+        "raw_hi_equal": true,
+        "header_field_diffs": {},
+        "fields_orig": {
+          "ABI hash": "190677b40dea2a5a6da34d2ccbf60f8c",
+          "interface hash": "04f863e5aed8a23087839875ffaffe8d",
+          "export avails hash": "bbcc04e11d4cc4150564c0483baebe84",
+          "orphan-like hash": "a9259a1ebf3bffa94dd7ec3054e9feaa",
+          "src hash": "378462e5c9d556a00a476988182337c6",
+          "flags: fingerprint": "dc21ab340c3ed4f2001eddb4a224876f",
+          "opt hash": "6f822c925311592eb184fbd12f3ace13",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "fields_check": {
+          "ABI hash": "190677b40dea2a5a6da34d2ccbf60f8c",
+          "interface hash": "04f863e5aed8a23087839875ffaffe8d",
+          "export avails hash": "bbcc04e11d4cc4150564c0483baebe84",
+          "orphan-like hash": "a9259a1ebf3bffa94dd7ec3054e9feaa",
+          "src hash": "378462e5c9d556a00a476988182337c6",
+          "flags: fingerprint": "dc21ab340c3ed4f2001eddb4a224876f",
+          "opt hash": "6f822c925311592eb184fbd12f3ace13",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "status": "equal"
+      },
+      {
+        "module": "GHC.Internal.IO.Exception",
+        "path": [
+          "GHC.Internal.IO.Exception"
+        ],
+        "depth": 0,
+        "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/IO/Exception.hi",
+        "raw_hi_equal": true,
+        "header_field_diffs": {},
+        "fields_orig": {
+          "ABI hash": "bdddbf3a3bddfcfdf6cd351a98de4f3a",
+          "interface hash": "a8f86804699436506c7e459116378818",
+          "export avails hash": "53b1b099379e0c3f58dd706635a520de",
+          "orphan-like hash": "2a71c877ea2bbdf593ec01fe6bf83d9b",
+          "src hash": "fd9832df66c7e5f407d8d34b3ef8c02f",
+          "flags: fingerprint": "1d622454701cf811d193c889109eb141",
+          "opt hash": "6f822c925311592eb184fbd12f3ace13",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "fields_check": {
+          "ABI hash": "bdddbf3a3bddfcfdf6cd351a98de4f3a",
+          "interface hash": "a8f86804699436506c7e459116378818",
+          "export avails hash": "53b1b099379e0c3f58dd706635a520de",
+          "orphan-like hash": "2a71c877ea2bbdf593ec01fe6bf83d9b",
+          "src hash": "fd9832df66c7e5f407d8d34b3ef8c02f",
+          "flags: fingerprint": "1d622454701cf811d193c889109eb141",
+          "opt hash": "6f822c925311592eb184fbd12f3ace13",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "status": "equal"
+      },
+      {
+        "module": "GHC.Internal.System.Environment",
+        "path": [
+          "GHC.Internal.System.Environment"
+        ],
+        "depth": 0,
+        "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/System/Environment.hi",
+        "raw_hi_equal": true,
+        "header_field_diffs": {},
+        "fields_orig": {
+          "ABI hash": "f928417fa7f65a577f72a3d2735d4402",
+          "interface hash": "150f45a0eb1fc4d056e483226a75992b",
+          "export avails hash": "18f333af5d50be314357e360b9b54ff4",
+          "orphan-like hash": "c2f59c823a56a0d4d6ae37209bcefce2",
+          "src hash": "3375b5e394035a4d18686da888f15a16",
+          "flags: fingerprint": "7d62a9d250011e366999b223432111cd",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "fields_check": {
+          "ABI hash": "f928417fa7f65a577f72a3d2735d4402",
+          "interface hash": "150f45a0eb1fc4d056e483226a75992b",
+          "export avails hash": "18f333af5d50be314357e360b9b54ff4",
+          "orphan-like hash": "c2f59c823a56a0d4d6ae37209bcefce2",
+          "src hash": "3375b5e394035a4d18686da888f15a16",
+          "flags: fingerprint": "7d62a9d250011e366999b223432111cd",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "status": "equal"
+      }
+    ],
+    "first_divergence_min_depth": 0,
+    "first_divergences_at_min_depth": [
+      {
+        "module": "GHC.Internal.Base",
+        "path": [
+          "GHC.Internal.Base"
+        ],
+        "depth": 0,
+        "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Base.hi",
+        "raw_hi_equal": false,
+        "header_field_diffs": {
+          "interface hash": {
+            "orig": "a4e9bba72eedd21a5996e3a3f385e8b4",
+            "check": "abd2cd94643ebd13b1e9aac3e4a5287d"
+          }
+        },
+        "fields_orig": {
+          "ABI hash": "cffdb3985cf81cecae3531df4d88bff4",
+          "interface hash": "a4e9bba72eedd21a5996e3a3f385e8b4",
+          "export avails hash": "f540de3acb29487a59d38cd121483e2a",
+          "orphan-like hash": "2202471b550caa4b3b61c6521e53dc82",
+          "src hash": "b5da083da00b11b1296904ff75abd30d",
+          "flags: fingerprint": "6b8a859b0c89a26fff53d70e1a512eaf",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "db5677b5eb973fc9ee5ba8a3b1e1a008"
+        },
+        "fields_check": {
+          "ABI hash": "cffdb3985cf81cecae3531df4d88bff4",
+          "interface hash": "abd2cd94643ebd13b1e9aac3e4a5287d",
+          "export avails hash": "f540de3acb29487a59d38cd121483e2a",
+          "orphan-like hash": "2202471b550caa4b3b61c6521e53dc82",
+          "src hash": "b5da083da00b11b1296904ff75abd30d",
+          "flags: fingerprint": "6b8a859b0c89a26fff53d70e1a512eaf",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "db5677b5eb973fc9ee5ba8a3b1e1a008"
+        },
+        "status": "diverges",
+        "first_norm_line_diff": {
+          "line_index_0based": 8,
+          "line_number_1based": 9,
+          "orig": "  interface hash: a4e9bba72eedd21a5996e3a3f385e8b4",
+          "check": "  interface hash: abd2cd94643ebd13b1e9aac3e4a5287d"
+        }
+      },
+      {
+        "module": "GHC.Internal.Types",
+        "path": [
+          "GHC.Internal.Types"
+        ],
+        "depth": 0,
+        "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Types.hi",
+        "raw_hi_equal": false,
+        "header_field_diffs": {
+          "interface hash": {
+            "orig": "dcf2a8518825bc7d1538bdfb2723f99a",
+            "check": "fb130591dc3d23efa2acbe79390d35d3"
+          }
+        },
+        "fields_orig": {
+          "ABI hash": "7d23df6381a0a43ffe5f6133a5611290",
+          "interface hash": "dcf2a8518825bc7d1538bdfb2723f99a",
+          "export avails hash": "146b38731d831231b8fe1141499bc29d",
+          "orphan-like hash": "8cd14c27f8c630e9d035cb723f81381d",
+          "src hash": "cc1ed32ce5c8f094f763c7f3491c7173",
+          "flags: fingerprint": "0abe38479d7d58bfcf0d22f2bc072634",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "fields_check": {
+          "ABI hash": "7d23df6381a0a43ffe5f6133a5611290",
+          "interface hash": "fb130591dc3d23efa2acbe79390d35d3",
+          "export avails hash": "146b38731d831231b8fe1141499bc29d",
+          "orphan-like hash": "8cd14c27f8c630e9d035cb723f81381d",
+          "src hash": "cc1ed32ce5c8f094f763c7f3491c7173",
+          "flags: fingerprint": "0abe38479d7d58bfcf0d22f2bc072634",
+          "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        },
+        "status": "diverges",
+        "first_norm_line_diff": {
+          "line_index_0based": 8,
+          "line_number_1based": 9,
+          "orig": "  interface hash: dcf2a8518825bc7d1538bdfb2723f99a",
+          "check": "  interface hash: fb130591dc3d23efa2acbe79390d35d3"
+        }
+      }
+    ]
+  },
+  "classification": {
+    "usage_import_hashes_equal_baseline_vs_check": true,
+    "addDependentFile_equal": true,
+    "any_preferred_dep_header_field_diff": true,
+    "paths_header_fields_that_differ": [
+      "ABI hash",
+      "interface hash",
+      "src hash"
+    ],
+    "paths_header_fields_that_match": [
+      "export avails hash",
+      "flags: fingerprint",
+      "hpc hash",
+      "opt hash",
+      "orphan hash",
+      "orphan-like hash",
+      "plugin hash"
+    ],
+    "verdict_label": "INFERENCE",
+    "verdict": "Usage/import hash tokens are equal, but some preferred dependency .hi header fields differ. Recorded usage hashes did not change; inheritance via usage section is not observed. Dependency drift exists but is not reflected in Paths usages tokens.",
+    "inherited_from_dependency_interface_hashes": false,
+    "dependency_header_drift_present": true,
+    "consistent_with_local_session_state": true
+  },
+  "header_excerpt_orig": "  ABI hash: 5a1e8a6177468c1410fe1db4fed68f3d\n  interface hash: dfd8bd09841877cc2f262bad49442060\n  export avails hash: df36350d52843c8670a2386cfe6386b2\n  orphan-like hash: 31427dcccd228f16c90eaac199127c6f\nSelf-Recomp\n  src hash: eafa2c921a78178169d018b0f386ab51\n  flags: fingerprint: 4f8ef17ca3346740914e8ace07e0131b\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 8f956f4cc63b417158715e07db9d0546\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  Control.Exception 6ff1f858122111983499d40a4b26838f,\n           import  -/  Data.Version 48d3ff1c9505a1f3947eabcc09ffcec5,\n           import  -/  Prelude a6a4bc16907072e3734a0dac8c24457c,\n           import  -/  System.Environment 79c5343cf309f8430f6b9ac6e76d5bf8,\n           import  -/  GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,\n           import  -/  GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,\n           import  -/  GHC.Internal.Data.Version 095ffd3c8799449fd4ac2870504f3365,\n           import  -/  GHC.Internal.IO 190677b40dea2a5a6da34d2ccbf60f8c,\n           import  -/  GHC.Internal.IO.Exception bdddbf3a3bddfcfdf6cd351a98de4f3a,\n           import  -/  GHC.Internal.System.Environment f928417fa7f65a577f72a3d2735d4402,\n           import  -/  GHC.Internal.Types 7d23df6381a0a43ffe5f6133a5611290,\n           addDependentFile \".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h\" c5cc4bd7ff544cde2e9a8c7a19af7b33]\n  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e\n  sig of: Nothing\n  where\nexports:\n  getBinDir",
+  "header_excerpt_check": "  ABI hash: fcd16916bea598cdcc1a64bacb3bfd8c\n  interface hash: 416c3bf2f6980e728e2f9fb512a9aaa0\n  export avails hash: df36350d52843c8670a2386cfe6386b2\n  orphan-like hash: 31427dcccd228f16c90eaac199127c6f\nSelf-Recomp\n  src hash: 569b96ae469fabf37c7da88f942da80b\n  flags: fingerprint: 4f8ef17ca3346740914e8ace07e0131b\n         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags\n  opt hash: 8f956f4cc63b417158715e07db9d0546\n  hpc hash: 93b885adfe0da089cdf634904fd59f71\n  plugin hash: ad164012d6b1e14942349d58b1132007\n  usages: [import  -/  Control.Exception 6ff1f858122111983499d40a4b26838f,\n           import  -/  Data.Version 48d3ff1c9505a1f3947eabcc09ffcec5,\n           import  -/  Prelude a6a4bc16907072e3734a0dac8c24457c,\n           import  -/  System.Environment 79c5343cf309f8430f6b9ac6e76d5bf8,\n           import  -/  GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,\n           import  -/  GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,\n           import  -/  GHC.Internal.Data.Version 095ffd3c8799449fd4ac2870504f3365,\n           import  -/  GHC.Internal.IO 190677b40dea2a5a6da34d2ccbf60f8c,\n           import  -/  GHC.Internal.IO.Exception bdddbf3a3bddfcfdf6cd351a98de4f3a,\n           import  -/  GHC.Internal.System.Environment f928417fa7f65a577f72a3d2735d4402,\n           import  -/  GHC.Internal.Types 7d23df6381a0a43ffe5f6133a5611290,\n           addDependentFile \".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h\" c5cc4bd7ff544cde2e9a8c7a19af7b33]\n  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e\n  sig of: Nothing\n  where\nexports:\n  getBinDir"
+}

@@ -1,0 +1,48 @@
+{
+  "root": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14",
+  "root_label": "baseline_out",
+  "exists": true,
+  "symlink_handling": "os.walk(followlinks=False); hash only S_ISREG files; symlink entries counted but not followed/hashed as the link itself",
+  "regular_files_seen": 23474,
+  "symlinks_seen": 7,
+  "dirs_seen": 5574,
+  "other_seen": 0,
+  "hash_ok": 23474,
+  "hash_errors": 0,
+  "bytes_hashed": 6738986589,
+  "matches": {
+    "569b96ae469fabf37c7da88f942da80b": [],
+    "080a2e0c8d4dfa6316284c6f95158491": []
+  },
+  "baseline_control_hits": {
+    "eafa2c921a78178169d018b0f386ab51": [
+      {
+        "path": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+        "rel": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+        "size": 4929,
+        "md5": "eafa2c921a78178169d018b0f386ab51"
+      },
+      {
+        "path": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+        "rel": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+        "size": 4929,
+        "md5": "eafa2c921a78178169d018b0f386ab51"
+      }
+    ],
+    "f86ae5413fd67d6a5b707e07108c6b52": [
+      {
+        "path": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/Paths_haddock_api.hs",
+        "rel": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/Paths_haddock_api.hs",
+        "size": 5023,
+        "md5": "f86ae5413fd67d6a5b707e07108c6b52"
+      }
+    ]
+  },
+  "errors_head": [],
+  "wall_seconds": 19.524,
+  "match_counts": {
+    "569b96ae469fabf37c7da88f942da80b": 0,
+    "080a2e0c8d4dfa6316284c6f95158491": 0
+  },
+  "any_target_match": false
+}

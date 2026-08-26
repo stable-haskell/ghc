@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "diagnostic": "D9a",
+  "parent_authorization": "2026-08-26T033000Z-0020-rev47-d9-split-authorization-decision-review",
+  "cabal_rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+  "modules_in_scope": ["Paths_Cabal", "Paths_haddock_api"],
+  "sole_paths_hs_content_writer": {
+    "fact": "The only Cabal library call chain that creates/rewrites Paths_<pkg>.hs file bytes is writeBuiltinAutogenFiles → writeAutogenFiles → rewriteFileLBS (→ writeFileAtomic on content change or missing file).",
+    "content_source": "generatePathsModule pkg lbi clbi (install dirs from absoluteInstallCommandDirs)",
+    "destination": "interpretSymbolicPathLBI (autogenComponentModulesDir lbi clbi) </> ModuleName.toFilePath (autogenPathsModuleName pkg) <.> \"hs\""
+  },
+  "call_sites_creating_or_rewriting_Paths_hs": [
+    {
+      "id": "W1",
+      "function": "writeAutogenFiles",
+      "file": "Cabal/src/Distribution/Simple/Build.hs",
+      "lines": "1255-1268",
+      "action": "rewriteFileLBS verbosity path contents for AutogenModule Paths_*.hs",
+      "reachable_from": ["writeBuiltinAutogenFiles"],
+      "classification": "REACHABLE_WRITER"
+    },
+    {
+      "id": "W2",
+      "function": "writeBuiltinAutogenFiles",
+      "file": "Cabal/src/Distribution/Simple/Build.hs",
+      "lines": "1183-1184",
+      "action": "builtinAutogenFiles (includes Paths) + writeAutogenFiles",
+      "reachable_from": ["preBuildComponent", "componentInitialBuildSteps"],
+      "classification": "REACHABLE_WRITER"
+    },
+    {
+      "id": "C1",
+      "function": "preBuildComponent",
+      "file": "Cabal/src/Distribution/Simple/Build.hs",
+      "lines": "1125-1131",
+      "action": "writeBuiltinAutogenFiles then preBuildHook",
+      "callers": [
+        "build_setupHooks (Build.hs:216) before buildComponent",
+        "repl_setupHooks deps (Build.hs:405) before buildComponent",
+        "repl_setupHooks target (Build.hs:427)",
+        "Haddock.hs:367 before haddock/preprocess",
+        "Haddock hscolour path (~1559)"
+      ],
+      "classification": "REACHABLE_PRE_GHC"
+    },
+    {
+      "id": "C2",
+      "function": "componentInitialBuildSteps / initialBuildSteps",
+      "file": "Cabal/src/Distribution/Simple/Build.hs",
+      "lines": "1068-1109",
+      "action": "writeBuiltinAutogenFiles only (deprecated public API)",
+      "callers_in_pin": "No in-tree Cabal/cabal-install production caller besides the definitions themselves (grep: only Build.hs).",
+      "classification": "REACHABLE_API_UNUSED_IN_TREE"
+    }
+  ],
+  "non_Paths_hs_sites_documented": [
+    {
+      "id": "N1",
+      "site": "GHC/Build/Link.hs:773 writeFileAtomic (out_dir </> \"paths\" </> this_unit)",
+      "classification": "UNRELATED",
+      "reason": "Writes multi-repl PATH/options metadata under a 'paths' subdirectory, not Paths_*.hs source."
+    },
+    {
+      "id": "N2",
+      "site": "Configure.hs / Register.hs / GHC/Internal.hs writeFileAtomic",
+      "classification": "UNRELATED",
+      "reason": "setup-config, package registration, .ghc environment — not Paths_*.hs."
+    },
+    {
+      "id": "N3",
+      "site": "cabal-install SetupWrapper rewriteFileLBS setup/hooks Hs",
+      "classification": "UNRELATED",
+      "reason": "Writes Setup.hs / Hooks.hs scaffolding, not package Paths_*.hs."
+    },
+    {
+      "id": "N4",
+      "site": "Install.hs",
+      "classification": "NO_PATHS_REWRITE",
+      "reason": "No Paths_/writeBuiltin/rewriteFileLBS references."
+    },
+    {
+      "id": "N5",
+      "site": "Distribution.Simple.GHC.* build/modules",
+      "classification": "NO_PATHS_REWRITE",
+      "reason": "No writeBuiltin/generatePaths/rewriteFileLBS; GHC only compiles."
+    }
+  ],
+  "order_relative_to_iface_emission": {
+    "same_component_build_setupHooks": {
+      "order": [
+        "1. preBuildComponent → writeBuiltinAutogenFiles → rewriteFileLBS(Paths_*.hs)",
+        "2. buildComponent → preprocessComponent → buildLib/buildExe → GHC --make → iface write (mi_sr_src_hash sealed)",
+        "3. postBuildHook (custom; builtin Paths hooks empty)"
+      ],
+      "post_iface_rewrite_same_iteration": {
+        "classification": "UNREACHABLE",
+        "fact": "Within one build_setupHooks iteration for a given target, writeBuiltinAutogenFiles is not called after buildComponent."
+      }
+    },
+    "later_preBuild_same_clbi": {
+      "classification": "REACHABLE_LATER_PREBUILD",
+      "fact": "A subsequent preBuildComponent for the same ComponentLocalBuildInfo (second cabal build, cabal haddock, cabal repl) calls writeBuiltinAutogenFiles again.",
+      "byte_change_guard": "rewriteFileLBS no-ops when existingContent == newContent (Utils.hs:2032-2036). Bytes change only if generatePathsModule output differs (typically absoluteInstallCommandDirs / LBI install prefix change)."
+    }
+  },
+  "can_post_iface_rewrite_explain_check_mismatch": {
+    "hypothesis": "Cabal rewrites Paths_*.hs to baseline-content after GHC hashed different bytes, leaving check .hi with foreign src hash beside preserved .hs.",
+    "pin_graph_verdict": "NOT_SUPPORTED",
+    "facts": [
+      "FACT: Same-iteration post-iface Paths rewrite is UNREACHABLE.",
+      "FACT: Later rewrite changes bytes only if generatePathsModule content differs.",
+      "FACT (D4): check setup-config / LBI-rendered argv embed baseline out rrrvffhf… (0 mbc1anad…).",
+      "FACT (D8): check Paths_*.hs and lib Paths_*.hi embed rrrvffhf…; preserved Paths MD5 equals baseline hi src.",
+      "FACT (D6/D7): check hi src ≠ preserved Paths MD5; check src MD5s ABSENT from trees."
+    ],
+    "inference": "INFERENCE: A Cabal post-iface rewrite that replaces different compile-time Paths bytes with the preserved rrrvffhf-content file is not established by the pin call-graph plus persisted LBI/Paths evidence. That mismatch class requires a non-Cabal agent or a compile-time hashed path/content other than the preserved autogen Paths_*.hs (D8)."
+  },
+  "cross_check_d4_d8": {
+    "d4_exact_argv_absent": true,
+    "d4_lbi_embeds_baseline_out": true,
+    "d8_getFileHash_is_ml_hs_file_before_preprocess": true,
+    "d8_hspp_ruled_out": true,
+    "d8_shadow_paths_md5_equals_autogen": true,
+    "consistent_with_d9a": "Yes: Cabal writes Paths only pre-GHC; mismatch is not explained by Cabal post-iface rewrite under persisted LBI."
+  },
+  "gates_reminder": {
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "ac6": false,
+    "d9b_not_executed": true
+  },
+  "falsifiable_next_candidates": [
+    "D9b: bounded instrumented realization recording ml_hs_file + getFileHash MD5 for Paths_Cabal/Paths_haddock_api at summariseModuleWithSource (review-gated).",
+    "D10-optional: read-only census that repo wrappers (optp_out_stable / cabal-e1) never rewrite Paths_*.hs content (materialize is copy-to-shadow only)."
+  ]
+}

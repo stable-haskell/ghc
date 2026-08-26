@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T023000Z-0020-rev47-d1-d3-diagnostics-adversarial-review",
+  "review_question": "021500Z D1-D3 diagnostics: D1 merged census; D2 bin/ghc payload measurement discrepancy; D3 Paths_* input trace; smallest falsifiable next step.",
+  "mismatch_evidence": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth",
+  "prior_review": "oracle/0001/evidence/2026-08-26T021500Z-0020-rev47-check-rebuild-mismatch-adversarial-review",
+  "independent_checks_this_review": {
+    "d1_parse_ok_984": 1257,
+    "d1_parse_fail_984": 0,
+    "d1_merged_parse_ok": 9558,
+    "d1_merged_flags_fp": 4720,
+    "d1_merged_abi_src": 3915,
+    "d1_merged_iface_only": 923,
+    "d2_authoritative_outside_bytes": 84916,
+    "d2_rejected_truncated_value": 6804,
+    "d2_masked_payload_equal": false,
+    "d3_paths_hs_macros_identical": true,
+    "d3_addDependentFile_hashes_equal": true,
+    "prior_hi_census_unchanged": true
+  },
+  "verdict": {
+    "d1_d3_diagnostics_accepted": true,
+    "d2_measurement_resolved": true,
+    "authoritative_bin_ghc_outside_payload_bytes": 84916,
+    "ac6": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "check_rebuild_consumed": true,
+    "characterization_sufficient_for_fix": false,
+    "smallest_falsifiable_next": "D4: read-only stage2 log argv/timestamp compare for Paths_* compiles",
+    "text": "D1-D3 accepted. D2 6804 rejected (500-region cap); 84916 authoritative. D1 merged: flags-fp 49.4%, abi/src 41.0%. D3: autogen inputs byte-identical; src-hash drift unexplained. fix/retry/wire20 false. Next: D4 log forensics."
+  },
+  "d1_d3_diagnostics_accepted": true,
+  "ac6": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "p0_count": 1,
+  "p1_count": 3,
+  "findings_path": "findings.json",
+  "constraints_honored": {
+    "no_build": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "no_llm_attribution": true
+  }
+}

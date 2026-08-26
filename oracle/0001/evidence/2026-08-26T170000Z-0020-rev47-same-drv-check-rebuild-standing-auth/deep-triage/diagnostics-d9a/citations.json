@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "kind": "source-citations",
+  "not_an_oracle": true,
+  "cabal_pin": {
+    "rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+    "narHash": "sha256-7Xz2Cfwn/VPacFSK/blFela2lbfo+QN7luR51l6RLL0=",
+    "store_path": "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source"
+  },
+  "citations": [
+    {"id": "build_setupHooks-order", "path": "Cabal/src/Distribution/Simple/Build.hs", "lines": "202-246", "excerpt": "excerpts/build_setupHooks-order.txt"},
+    {"id": "initial-preBuild-writeBuiltin", "path": "Cabal/src/Distribution/Simple/Build.hs", "lines": "1068-1131", "excerpt": "excerpts/initial-preBuild-writeBuiltin.txt"},
+    {"id": "writeBuiltin-writeAutogen-Paths", "path": "Cabal/src/Distribution/Simple/Build.hs", "lines": "1177-1270", "excerpt": "excerpts/writeBuiltin-writeAutogen-Paths.txt"},
+    {"id": "rewriteFileLBS", "path": "Cabal/src/Distribution/Simple/Utils.hs", "lines": "2017-2042", "excerpt": "excerpts/rewriteFileLBS.txt"},
+    {"id": "writeFileAtomic", "path": "Cabal-syntax/src/Distribution/Utils/Generic.hs", "lines": "191-210", "excerpt": "excerpts/writeFileAtomic.txt"},
+    {"id": "generatePathsModule-installDirs", "path": "Cabal/src/Distribution/Simple/Build/PathsModule.hs", "lines": "41-88", "excerpt": "excerpts/generatePathsModule-installDirs.txt"},
+    {"id": "autogenPaths-dir-name", "path": "Cabal/src/Distribution/Simple/BuildPaths.hs", "lines": "161-183", "excerpt": "excerpts/autogenPaths-dir-name.txt"},
+    {"id": "haddock-preBuild", "path": "Cabal/src/Distribution/Simple/Haddock.hs", "lines": "363-368", "excerpt": "excerpts/haddock-preBuild.txt"},
+    {"id": "repl-preBuild-deps", "path": "Cabal/src/Distribution/Simple/Build.hs", "lines": "400-417", "excerpt": "excerpts/repl-preBuild-deps.txt"},
+    {"id": "link-paths-subdir-not-PathsHs", "path": "Cabal/src/Distribution/Simple/GHC/Build/Link.hs", "lines": "770-782", "excerpt": "excerpts/link-paths-subdir-not-PathsHs.txt"}
+  ]
+}

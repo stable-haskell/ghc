@@ -1,0 +1,9 @@
+2028|-- | Same as `rewriteFileEx` but for 'ByteString's.
+2029|rewriteFileLBS :: Verbosity -> FilePath -> BS.ByteString -> IO ()
+2030|rewriteFileLBS verbosity path newContent =
+2031|  flip catchIO mightNotExist $ do
+2032|    existingContent <- annotateIO verbosity $ BS.readFile path
+2033|    _ <- evaluate (BS.length existingContent)
+2034|    unless (existingContent == newContent) $
+2035|      annotateIO verbosity $
+2036|        writeFileAtomic path newContent

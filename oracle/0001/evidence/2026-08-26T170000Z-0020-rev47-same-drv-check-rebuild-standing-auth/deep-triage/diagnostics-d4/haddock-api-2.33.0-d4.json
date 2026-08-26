@@ -1,0 +1,727 @@
+{
+  "package": "haddock-api-2.33.0",
+  "module": "Paths_haddock_api",
+  "setup_config_compare": {
+    "path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/setup-config",
+    "exists_orig": true,
+    "exists_check": true,
+    "size_orig": 350969,
+    "size_check": 350969,
+    "sha256_orig": "35340059c11baf18ce1a3c1691d7cf5bf7ba6539e0a5448a3559430fd0ac4aa9",
+    "sha256_check": "ee50e2decde4e66b2faddde020eb9815bf3245e4887d4ca28c40d14745fb845e",
+    "raw_equal": false,
+    "norm_store_nonce_equal": false,
+    "mtime_orig": 1.0,
+    "mtime_check": 1.0,
+    "mtime_epoch_normalized": false,
+    "first_norm_diffs": [
+      {
+        "offset": 25459,
+        "a_snippet": "ribution\u0000\u0000\u0000\u0000\u0000\u0000\u0000 9e31609ad462c8a2927f5c646816b444\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008c\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Distribution.B",
+        "b_snippet": "ribution\u0000\u0000\u0000\u0000\u0000\u0000\u0000 4e029dacebb019ee9f320d80251c81ef\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008c\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Distribution.B"
+      },
+      {
+        "offset": 25461,
+        "a_snippet": "bution\u0000\u0000\u0000\u0000\u0000\u0000\u0000 9e31609ad462c8a2927f5c646816b444\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008c\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Distribution.Bac",
+        "b_snippet": "bution\u0000\u0000\u0000\u0000\u0000\u0000\u0000 4e029dacebb019ee9f320d80251c81ef\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008c\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Distribution.Bac"
+      },
+      {
+        "offset": 25476,
+        "a_snippet": "e31609ad462c8a2927f5c646816b444\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008c\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Distribution.Backpack\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u001dD",
+        "b_snippet": "e029dacebb019ee9f320d80251c81ef\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008c\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Distribution.Backpack\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u001dD"
+      },
+      {
+        "offset": 25486,
+        "a_snippet": "2c8a2927f5c646816b444\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008c\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Distribution.Backpack\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u001dDistributio",
+        "b_snippet": "019ee9f320d80251c81ef\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008c\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Distribution.Backpack\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u001dDistributio"
+      },
+      {
+        "offset": 50487,
+        "a_snippet": "\u0000\u0006System\u0000\u0000\u0000\u0000\u0000\u0000\u0000 a7e9e0bdd3fed1f4b2db82064a92307e\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0004\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0010System.Directo",
+        "b_snippet": "\u0000\u0006System\u0000\u0000\u0000\u0000\u0000\u0000\u0000 b28c0fa40931ff628161f4440ce164f4\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0004\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0010System.Directo"
+      },
+      {
+        "offset": 57090,
+        "a_snippet": "elopment\u0000\u0000\u0000\u0000\u0000\u0000\u0000 091c489f917d2d3b46bfaadd8af41baa\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0003>\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0003GHC\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0011GH",
+        "b_snippet": "elopment\u0000\u0000\u0000\u0000\u0000\u0000\u0000 c33041b7fa7b1e720a38edd1f332a514\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0003>\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0003GHC\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0011GH"
+      }
+    ]
+  },
+  "setup_config_extracted_fields": {
+    "orig": {
+      "raw": {
+        "header": "Saved package config for haddock-api-2.33.0 written by Cabal-3.17.0.1 using ghc-9.8\n\u00f9\u0098\u00ce2\u00daX\u0004\u00db\u0001\u00df\u000f\u00c1\"9D\u00aa\u0001\u0001",
+        "compiler_paths_ordered": [
+          "Z/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc",
+          "Z/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc"
+        ],
+        "ghc_pkg_paths_ordered": [
+          "^/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc-pkg",
+          "^/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc-pkg"
+        ],
+        "package_conf_d_ordered": [
+          "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d",
+          "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/lib/package.conf.d"
+        ],
+        "ghcversion_file_refs": [
+          "Y-ghcversion-file=/nix/var/nix/builds/nix-92906-4006073010/source/rts/include/ghcversion.h",
+          "Y-ghcversion-file=/nix/var/nix/builds/nix-92906-4006073010/source/rts/include/ghcversion.h"
+        ],
+        "optp_or_macros_strings": [],
+        "language_tokens": [
+          "-XHaskell2010",
+          "-XHaskell98",
+          "-XHaskell98",
+          "Haskell2010",
+          "-XHaskell2010"
+        ],
+        "paths_module_tokens": [
+          "Paths_haddock_api"
+        ],
+        "string_count": 7047
+      },
+      "after_store_nonce_norm_string_extract": {
+        "header": "Saved package config for haddock-api-2.33.0 written by Cabal-3.17.0.1 using ghc-9.8\n\u00f9\u0098\u00ce2\u00daX\u0004\u00db\u0001\u00df\u000f\u00c1\"9D\u00aa\u0001\u0001",
+        "compiler_paths_ordered": [],
+        "ghc_pkg_paths_ordered": [],
+        "package_conf_d_ordered": [],
+        "ghcversion_file_refs": [
+          "Y-ghcversion-file=/nix/var/nix/builds/<NONCE>/source/rts/include/ghcversion.h",
+          "Y-ghcversion-file=/nix/var/nix/builds/<NONCE>/source/rts/include/ghcversion.h"
+        ],
+        "optp_or_macros_strings": [],
+        "language_tokens": [
+          "-XHaskell2010",
+          "-XHaskell98",
+          "-XHaskell98",
+          "Haskell2010",
+          "-XHaskell2010"
+        ],
+        "paths_module_tokens": [
+          "Paths_haddock_api"
+        ],
+        "string_count": 7047
+      }
+    },
+    "check": {
+      "raw": {
+        "header": "Saved package config for haddock-api-2.33.0 written by Cabal-3.17.0.1 using ghc-9.8\n\u00f9\u0098\u00ce2\u00daX\u0004\u00db\u0001\u00df\u000f\u00c1\"9D\u00aa\u0001\u0001",
+        "compiler_paths_ordered": [
+          "Z/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc",
+          "Z/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc"
+        ],
+        "ghc_pkg_paths_ordered": [
+          "^/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc-pkg",
+          "^/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc-pkg"
+        ],
+        "package_conf_d_ordered": [
+          "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d",
+          "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/cabal-store/stage1/host/aarch64-apple-darwin/lib/package.conf.d"
+        ],
+        "ghcversion_file_refs": [
+          "Y-ghcversion-file=/nix/var/nix/builds/nix-96785-3053112679/source/rts/include/ghcversion.h",
+          "Y-ghcversion-file=/nix/var/nix/builds/nix-96785-3053112679/source/rts/include/ghcversion.h"
+        ],
+        "optp_or_macros_strings": [],
+        "language_tokens": [
+          "-XHaskell2010",
+          "-XHaskell98",
+          "-XHaskell98",
+          "Haskell2010",
+          "-XHaskell2010"
+        ],
+        "paths_module_tokens": [
+          "Paths_haddock_api"
+        ],
+        "string_count": 7047
+      },
+      "after_store_nonce_norm_string_extract": {
+        "header": "Saved package config for haddock-api-2.33.0 written by Cabal-3.17.0.1 using ghc-9.8\n\u00f9\u0098\u00ce2\u00daX\u0004\u00db\u0001\u00df\u000f\u00c1\"9D\u00aa\u0001\u0001",
+        "compiler_paths_ordered": [],
+        "ghc_pkg_paths_ordered": [],
+        "package_conf_d_ordered": [],
+        "ghcversion_file_refs": [
+          "Y-ghcversion-file=/nix/var/nix/builds/<NONCE>/source/rts/include/ghcversion.h",
+          "Y-ghcversion-file=/nix/var/nix/builds/<NONCE>/source/rts/include/ghcversion.h"
+        ],
+        "optp_or_macros_strings": [],
+        "language_tokens": [
+          "-XHaskell2010",
+          "-XHaskell98",
+          "-XHaskell98",
+          "Haskell2010",
+          "-XHaskell2010"
+        ],
+        "paths_module_tokens": [
+          "Paths_haddock_api"
+        ],
+        "string_count": 7047
+      }
+    }
+  },
+  "compiler_selection": {
+    "orig": [
+      "Z/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc",
+      "Z/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc"
+    ],
+    "check": [
+      "Z/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc",
+      "Z/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc"
+    ],
+    "equal_after_store_norm": true
+  },
+  "artifacts": {
+    "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/Paths_haddock_api.hi": {
+      "path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/Paths_haddock_api.hi",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 10278,
+      "size_check": 10279,
+      "sha256_orig": "142b39b96d45740244b9ca954508c8239d5633fdc5a9fb0af8274b349ad1f6b1",
+      "sha256_check": "a5d911657ef1c515631acdf605b99cd2e85d18e329b0a6ef6facf895ded9951a",
+      "raw_equal": false,
+      "norm_store_nonce_equal": false,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false,
+      "first_norm_diffs": [
+        {
+          "offset": 13,
+          "a_snippet": "\u0001\u00fa\u00ced\u00049140\u0000\u0000\u0000(\u001b\u0000\u0000 j\u0000\u0000\u001ej\u0000\u0000\u001da\u0000\u0000\u0001\u0000\u0000\u009b\u00a2\u00b6\u00be\u009a\u00dc\u00c9\u00f7Z\u0091\u008a\u00b8\u00d5\u00a7\u00d3\u0098\u00bbU\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000",
+          "b_snippet": "\u0001\u00fa\u00ced\u00049140\u0000\u0000\u0000(\u001c\u0000\u0000 k\u0000\u0000\u001ek\u0000\u0000\u001db\u0000\u0000\u0001\u0000\u0000\u00eb\u009b\u00a0\u00ae\u00b1\u00be\u00a0\u00c6\u00f2\u0001\u00cd\u00f1\u00eb\u00c1\u00f0\u00aa\u0096\u00d7o\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b"
+        },
+        {
+          "offset": 17,
+          "a_snippet": "\u00fa\u00ced\u00049140\u0000\u0000\u0000(\u001b\u0000\u0000 j\u0000\u0000\u001ej\u0000\u0000\u001da\u0000\u0000\u0001\u0000\u0000\u009b\u00a2\u00b6\u00be\u009a\u00dc\u00c9\u00f7Z\u0091\u008a\u00b8\u00d5\u00a7\u00d3\u0098\u00bbU\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003",
+          "b_snippet": "\u00fa\u00ced\u00049140\u0000\u0000\u0000(\u001c\u0000\u0000 k\u0000\u0000\u001ek\u0000\u0000\u001db\u0000\u0000\u0001\u0000\u0000\u00eb\u009b\u00a0\u00ae\u00b1\u00be\u00a0\u00c6\u00f2\u0001\u00cd\u00f1\u00eb\u00c1\u00f0\u00aa\u0096\u00d7o\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000"
+        },
+        {
+          "offset": 21,
+          "a_snippet": "9140\u0000\u0000\u0000(\u001b\u0000\u0000 j\u0000\u0000\u001ej\u0000\u0000\u001da\u0000\u0000\u0001\u0000\u0000\u009b\u00a2\u00b6\u00be\u009a\u00dc\u00c9\u00f7Z\u0091\u008a\u00b8\u00d5\u00a7\u00d3\u0098\u00bbU\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003\t\u0000\u0003\n",
+          "b_snippet": "9140\u0000\u0000\u0000(\u001c\u0000\u0000 k\u0000\u0000\u001ek\u0000\u0000\u001db\u0000\u0000\u0001\u0000\u0000\u00eb\u009b\u00a0\u00ae\u00b1\u00be\u00a0\u00c6\u00f2\u0001\u00cd\u00f1\u00eb\u00c1\u00f0\u00aa\u0096\u00d7o\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003\t\u0000\u0003"
+        },
+        {
+          "offset": 25,
+          "a_snippet": "\u0000\u0000\u0000(\u001b\u0000\u0000 j\u0000\u0000\u001ej\u0000\u0000\u001da\u0000\u0000\u0001\u0000\u0000\u009b\u00a2\u00b6\u00be\u009a\u00dc\u00c9\u00f7Z\u0091\u008a\u00b8\u00d5\u00a7\u00d3\u0098\u00bbU\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003\t\u0000\u0003\n\u0000\u0003\u000b\u0000",
+          "b_snippet": "\u0000\u0000\u0000(\u001c\u0000\u0000 k\u0000\u0000\u001ek\u0000\u0000\u001db\u0000\u0000\u0001\u0000\u0000\u00eb\u009b\u00a0\u00ae\u00b1\u00be\u00a0\u00c6\u00f2\u0001\u00cd\u00f1\u00eb\u00c1\u00f0\u00aa\u0096\u00d7o\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003\t\u0000\u0003\n\u0000\u0003\u000b"
+        },
+        {
+          "offset": 31,
+          "a_snippet": "\u0000 j\u0000\u0000\u001ej\u0000\u0000\u001da\u0000\u0000\u0001\u0000\u0000\u009b\u00a2\u00b6\u00be\u009a\u00dc\u00c9\u00f7Z\u0091\u008a\u00b8\u00d5\u00a7\u00d3\u0098\u00bbU\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003\t\u0000\u0003\n\u0000\u0003\u000b\u0000\u0003\f\u0000\u0003\r\u0000",
+          "b_snippet": "\u0000 k\u0000\u0000\u001ek\u0000\u0000\u001db\u0000\u0000\u0001\u0000\u0000\u00eb\u009b\u00a0\u00ae\u00b1\u00be\u00a0\u00c6\u00f2\u0001\u00cd\u00f1\u00eb\u00c1\u00f0\u00aa\u0096\u00d7o\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003\t\u0000\u0003\n\u0000\u0003\u000b\u0000\u0003\f\u0000\u0003\r"
+        },
+        {
+          "offset": 52,
+          "a_snippet": "\u00dc\u00c9\u00f7Z\u0091\u008a\u00b8\u00d5\u00a7\u00d3\u0098\u00bbU\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003\t\u0000\u0003\n\u0000\u0003\u000b\u0000\u0003\f\u0000\u0003\r\u0000\u0003\u000e\u0000\u0003\u000f\u0000\u0000\u001b-\u0000\u0000\u0000\u0015\b\u0000\u0000\u0000\u0001\u0000\u0002\u0000",
+          "b_snippet": "\u00be\u00a0\u00c6\u00f2\u0001\u00cd\u00f1\u00eb\u00c1\u00f0\u00aa\u0096\u00d7o\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003\t\u0000\u0003\n\u0000\u0003\u000b\u0000\u0003\f\u0000\u0003\r\u0000\u0003\u000e\u0000\u0003\u000f\u0000\u0000\u001b.\u0000\u0000\u0000\u0015\b\u0000\u0000\u0000\u0001\u0000\u0002"
+        }
+      ]
+    },
+    "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/Paths_haddock_api.o": {
+      "path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/Paths_haddock_api.o",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 22512,
+      "size_check": 22512,
+      "sha256_orig": "7c017bae7905d6b164fd59d2ee7c1f3cc80d92c2ef16d13fa99270aeea4a70f1",
+      "sha256_check": "7c017bae7905d6b164fd59d2ee7c1f3cc80d92c2ef16d13fa99270aeea4a70f1",
+      "raw_equal": true,
+      "norm_store_nonce_equal": true,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false
+    },
+    "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/Paths_haddock_api.hs": {
+      "path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/Paths_haddock_api.hs",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 5023,
+      "size_check": 5023,
+      "sha256_orig": "35f9621535a1aa60b02efaadb6f34c248f05745cdedaccdc8a8747b5baf998b3",
+      "sha256_check": "35f9621535a1aa60b02efaadb6f34c248f05745cdedaccdc8a8747b5baf998b3",
+      "raw_equal": true,
+      "norm_store_nonce_equal": true,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false
+    },
+    "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/cabal_macros.h": {
+      "path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/cabal_macros.h",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 9779,
+      "size_check": 9779,
+      "sha256_orig": "c62fb21db1464515b01a3191bb8f7565c9de0b2ef30305e6fcd912ba6a98b64a",
+      "sha256_check": "c62fb21db1464515b01a3191bb8f7565c9de0b2ef30305e6fcd912ba6a98b64a",
+      "raw_equal": true,
+      "norm_store_nonce_equal": true,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false
+    },
+    "lib/aarch64-apple-darwin/haddock-api-2.33.0/Paths_haddock_api.hi": {
+      "path": "lib/aarch64-apple-darwin/haddock-api-2.33.0/Paths_haddock_api.hi",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 10278,
+      "size_check": 10279,
+      "sha256_orig": "142b39b96d45740244b9ca954508c8239d5633fdc5a9fb0af8274b349ad1f6b1",
+      "sha256_check": "a5d911657ef1c515631acdf605b99cd2e85d18e329b0a6ef6facf895ded9951a",
+      "raw_equal": false,
+      "norm_store_nonce_equal": false,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false,
+      "first_norm_diffs": [
+        {
+          "offset": 13,
+          "a_snippet": "\u0001\u00fa\u00ced\u00049140\u0000\u0000\u0000(\u001b\u0000\u0000 j\u0000\u0000\u001ej\u0000\u0000\u001da\u0000\u0000\u0001\u0000\u0000\u009b\u00a2\u00b6\u00be\u009a\u00dc\u00c9\u00f7Z\u0091\u008a\u00b8\u00d5\u00a7\u00d3\u0098\u00bbU\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000",
+          "b_snippet": "\u0001\u00fa\u00ced\u00049140\u0000\u0000\u0000(\u001c\u0000\u0000 k\u0000\u0000\u001ek\u0000\u0000\u001db\u0000\u0000\u0001\u0000\u0000\u00eb\u009b\u00a0\u00ae\u00b1\u00be\u00a0\u00c6\u00f2\u0001\u00cd\u00f1\u00eb\u00c1\u00f0\u00aa\u0096\u00d7o\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b"
+        },
+        {
+          "offset": 17,
+          "a_snippet": "\u00fa\u00ced\u00049140\u0000\u0000\u0000(\u001b\u0000\u0000 j\u0000\u0000\u001ej\u0000\u0000\u001da\u0000\u0000\u0001\u0000\u0000\u009b\u00a2\u00b6\u00be\u009a\u00dc\u00c9\u00f7Z\u0091\u008a\u00b8\u00d5\u00a7\u00d3\u0098\u00bbU\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003",
+          "b_snippet": "\u00fa\u00ced\u00049140\u0000\u0000\u0000(\u001c\u0000\u0000 k\u0000\u0000\u001ek\u0000\u0000\u001db\u0000\u0000\u0001\u0000\u0000\u00eb\u009b\u00a0\u00ae\u00b1\u00be\u00a0\u00c6\u00f2\u0001\u00cd\u00f1\u00eb\u00c1\u00f0\u00aa\u0096\u00d7o\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000"
+        },
+        {
+          "offset": 21,
+          "a_snippet": "9140\u0000\u0000\u0000(\u001b\u0000\u0000 j\u0000\u0000\u001ej\u0000\u0000\u001da\u0000\u0000\u0001\u0000\u0000\u009b\u00a2\u00b6\u00be\u009a\u00dc\u00c9\u00f7Z\u0091\u008a\u00b8\u00d5\u00a7\u00d3\u0098\u00bbU\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003\t\u0000\u0003\n",
+          "b_snippet": "9140\u0000\u0000\u0000(\u001c\u0000\u0000 k\u0000\u0000\u001ek\u0000\u0000\u001db\u0000\u0000\u0001\u0000\u0000\u00eb\u009b\u00a0\u00ae\u00b1\u00be\u00a0\u00c6\u00f2\u0001\u00cd\u00f1\u00eb\u00c1\u00f0\u00aa\u0096\u00d7o\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003\t\u0000\u0003"
+        },
+        {
+          "offset": 25,
+          "a_snippet": "\u0000\u0000\u0000(\u001b\u0000\u0000 j\u0000\u0000\u001ej\u0000\u0000\u001da\u0000\u0000\u0001\u0000\u0000\u009b\u00a2\u00b6\u00be\u009a\u00dc\u00c9\u00f7Z\u0091\u008a\u00b8\u00d5\u00a7\u00d3\u0098\u00bbU\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003\t\u0000\u0003\n\u0000\u0003\u000b\u0000",
+          "b_snippet": "\u0000\u0000\u0000(\u001c\u0000\u0000 k\u0000\u0000\u001ek\u0000\u0000\u001db\u0000\u0000\u0001\u0000\u0000\u00eb\u009b\u00a0\u00ae\u00b1\u00be\u00a0\u00c6\u00f2\u0001\u00cd\u00f1\u00eb\u00c1\u00f0\u00aa\u0096\u00d7o\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003\t\u0000\u0003\n\u0000\u0003\u000b"
+        },
+        {
+          "offset": 31,
+          "a_snippet": "\u0000 j\u0000\u0000\u001ej\u0000\u0000\u001da\u0000\u0000\u0001\u0000\u0000\u009b\u00a2\u00b6\u00be\u009a\u00dc\u00c9\u00f7Z\u0091\u008a\u00b8\u00d5\u00a7\u00d3\u0098\u00bbU\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003\t\u0000\u0003\n\u0000\u0003\u000b\u0000\u0003\f\u0000\u0003\r\u0000",
+          "b_snippet": "\u0000 k\u0000\u0000\u001ek\u0000\u0000\u001db\u0000\u0000\u0001\u0000\u0000\u00eb\u009b\u00a0\u00ae\u00b1\u00be\u00a0\u00c6\u00f2\u0001\u00cd\u00f1\u00eb\u00c1\u00f0\u00aa\u0096\u00d7o\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003\t\u0000\u0003\n\u0000\u0003\u000b\u0000\u0003\f\u0000\u0003\r"
+        },
+        {
+          "offset": 52,
+          "a_snippet": "\u00dc\u00c9\u00f7Z\u0091\u008a\u00b8\u00d5\u00a7\u00d3\u0098\u00bbU\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003\t\u0000\u0003\n\u0000\u0003\u000b\u0000\u0003\f\u0000\u0003\r\u0000\u0003\u000e\u0000\u0003\u000f\u0000\u0000\u001b-\u0000\u0000\u0000\u0015\b\u0000\u0000\u0000\u0001\u0000\u0002\u0000",
+          "b_snippet": "\u00be\u00a0\u00c6\u00f2\u0001\u00cd\u00f1\u00eb\u00c1\u00f0\u00aa\u0096\u00d7o\u0000\u0000\u00003\u0000\u0001\u0000\u0002\u0000\u0001\u0002\u0000\u0000\u0004\u0000\u0003\u0004\u0000\u0003\u0005\u0000\u0003\u0006\u0000\u0003\u0007\b\u0000\u0003\b\u0000\u0003\t\u0000\u0003\n\u0000\u0003\u000b\u0000\u0003\f\u0000\u0003\r\u0000\u0003\u000e\u0000\u0003\u000f\u0000\u0000\u001b.\u0000\u0000\u0000\u0015\b\u0000\u0000\u0000\u0001\u0000\u0002"
+        }
+      ]
+    },
+    "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/setup-config": {
+      "path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/setup-config",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 350969,
+      "size_check": 350969,
+      "sha256_orig": "35340059c11baf18ce1a3c1691d7cf5bf7ba6539e0a5448a3559430fd0ac4aa9",
+      "sha256_check": "ee50e2decde4e66b2faddde020eb9815bf3245e4887d4ca28c40d14745fb845e",
+      "raw_equal": false,
+      "norm_store_nonce_equal": false,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false,
+      "first_norm_diffs": [
+        {
+          "offset": 25459,
+          "a_snippet": "ribution\u0000\u0000\u0000\u0000\u0000\u0000\u0000 9e31609ad462c8a2927f5c646816b444\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008c\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Distribution.B",
+          "b_snippet": "ribution\u0000\u0000\u0000\u0000\u0000\u0000\u0000 4e029dacebb019ee9f320d80251c81ef\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008c\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Distribution.B"
+        },
+        {
+          "offset": 25461,
+          "a_snippet": "bution\u0000\u0000\u0000\u0000\u0000\u0000\u0000 9e31609ad462c8a2927f5c646816b444\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008c\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Distribution.Bac",
+          "b_snippet": "bution\u0000\u0000\u0000\u0000\u0000\u0000\u0000 4e029dacebb019ee9f320d80251c81ef\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008c\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Distribution.Bac"
+        },
+        {
+          "offset": 25476,
+          "a_snippet": "e31609ad462c8a2927f5c646816b444\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008c\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Distribution.Backpack\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u001dD",
+          "b_snippet": "e029dacebb019ee9f320d80251c81ef\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008c\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Distribution.Backpack\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u001dD"
+        },
+        {
+          "offset": 25486,
+          "a_snippet": "2c8a2927f5c646816b444\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008c\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Distribution.Backpack\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u001dDistributio",
+          "b_snippet": "019ee9f320d80251c81ef\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008c\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Distribution.Backpack\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u001dDistributio"
+        },
+        {
+          "offset": 50487,
+          "a_snippet": "\u0000\u0006System\u0000\u0000\u0000\u0000\u0000\u0000\u0000 a7e9e0bdd3fed1f4b2db82064a92307e\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0004\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0010System.Directo",
+          "b_snippet": "\u0000\u0006System\u0000\u0000\u0000\u0000\u0000\u0000\u0000 b28c0fa40931ff628161f4440ce164f4\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0004\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0010System.Directo"
+        },
+        {
+          "offset": 57090,
+          "a_snippet": "elopment\u0000\u0000\u0000\u0000\u0000\u0000\u0000 091c489f917d2d3b46bfaadd8af41baa\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0003>\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0003GHC\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0011GH",
+          "b_snippet": "elopment\u0000\u0000\u0000\u0000\u0000\u0000\u0000 c33041b7fa7b1e720a38edd1f332a514\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0003>\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0003GHC\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0011GH"
+        }
+      ]
+    },
+    "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/cache/build": {
+      "path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/cache/build",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 51993,
+      "size_check": 51993,
+      "sha256_orig": "ba68f090dd843615dfff13b0a088dc84d71f044f8d13001d56d18024d608bfbe",
+      "sha256_check": "f81df4814e0886275f5ef981d97274b69e9dda37914dd6c23f29607309b5202a",
+      "raw_equal": false,
+      "norm_store_nonce_equal": false,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false,
+      "first_norm_diffs": [
+        {
+          "offset": 48872,
+          "a_snippet": "/<STORE>\u0000\u0000\u0000\u0000\u0000\u0000\u0000 3<\t)B\u00d7\u00a06\\\u0080\u00d1\u00c2B\u0017\u00d6%\u0080\u00e5\u00af\u00cfm\u0095\u00b0\u00c6}t\u00bd\u00f7\u00dcN\u00bay\u0002\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0087/nix/store/<STORE>'\u00ee\u0000\u0000",
+          "b_snippet": "/<STORE>\u0000\u0000\u0000\u0000\u0000\u0000\u0000 \u00c3\u0087\u00b6)3=\u00c5x\u0088\u0088d1D\u00c0\u0089\u00a8BUw\u001f\u0084\u00e8\u00c5F\u00d2W;\u0010mJ\u00f0\u00a6\u0002\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0087/nix/store/<STORE>\u0000\u0000\u0000\u0000"
+        },
+        {
+          "offset": 48876,
+          "a_snippet": "ORE>\u0000\u0000\u0000\u0000\u0000\u0000\u0000 3<\t)B\u00d7\u00a06\\\u0080\u00d1\u00c2B\u0017\u00d6%\u0080\u00e5\u00af\u00cfm\u0095\u00b0\u00c6}t\u00bd\u00f7\u00dcN\u00bay\u0002\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0087/nix/store/<STORE>'\u00ee\u0000\u0000\u0000\u0000\u0000\u0000",
+          "b_snippet": "ORE>\u0000\u0000\u0000\u0000\u0000\u0000\u0000 \u00c3\u0087\u00b6)3=\u00c5x\u0088\u0088d1D\u00c0\u0089\u00a8BUw\u001f\u0084\u00e8\u00c5F\u00d2W;\u0010mJ\u00f0\u00a6\u0002\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0087/nix/store/<STORE>\u0000\u0000\u0000\u0000\u0000\u0000\u0000 "
+        },
+        {
+          "offset": 48932,
+          "a_snippet": "ix/store/<STORE>'\u00ee\u0000\u0000\u0000\u0000\u0000\u0000\u0000 f\u00d4[^H\n:\u001b9\u0096\u00c8\u00cau\u00e9\u00eb:bW\u00ac\ti\u0089&\u008d\u008171\u008b\u00eb\u00deG\u0000\u0002\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008d/nix/store/<",
+          "b_snippet": "ix/store/<STORE>\u0000\u0000\u0000\u0000\u0000\u0000\u0000 \u00f2\u0082h\u00da<o\u00ad4O\u00ef\u0018\u00f8\u0000\u0015\u000e\u001a\u008aO3IN\u00b5\u0099(\u00fd2\u00db\u00de\u00b5\u00fe\u00bf\u00ac\u0002\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008d/nix/store/<ST"
+        },
+        {
+          "offset": 48939,
+          "a_snippet": "e/<STORE>'\u00ee\u0000\u0000\u0000\u0000\u0000\u0000\u0000 f\u00d4[^H\n:\u001b9\u0096\u00c8\u00cau\u00e9\u00eb:bW\u00ac\ti\u0089&\u008d\u008171\u008b\u00eb\u00deG\u0000\u0002\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008d/nix/store/<STORE>\u0000",
+          "b_snippet": "e/<STORE>\u0000\u0000\u0000\u0000\u0000\u0000\u0000 \u00f2\u0082h\u00da<o\u00ad4O\u00ef\u0018\u00f8\u0000\u0015\u000e\u001a\u008aO3IN\u00b5\u0099(\u00fd2\u00db\u00de\u00b5\u00fe\u00bf\u00ac\u0002\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008d/nix/store/<STORE>\u0000\u0000\u0000"
+        },
+        {
+          "offset": 48981,
+          "a_snippet": "\u008d\u008171\u008b\u00eb\u00deG\u0000\u0002\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008d/nix/store/<STORE>\u0000\u0000\u0000\u0000\u0000\u0000\u0000 \u009a\u00d5\u001f`<\u00ec\u00cd\u0089?\u00b7\u00cd\u00d5 TSCQ\u0011\u00e8\u00fc\u00dd@d\u00e95M\u001c\u00ddWn\u00f4\u00f7\u0002\u0002\u0000",
+          "b_snippet": "2\u00db\u00de\u00b5\u00fe\u00bf\u00ac\u0002\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u008d/nix/store/<STORE>\u0000\u0000\u0000\u0000\u0000\u0000\u0000 \u00e2%\u0091q\u00a5\u009d~\u00baU\u0081\u009d\u001d0\u00f6F\u00d4\u007f\u00dbQ\u00ae\u0087\u00f3\u0080\u00f3\u001b\u0081\u009e\u00b5\u00f0'\u00fa\u00ec\u0002\u0002\u0000\u0000\u0000"
+        },
+        {
+          "offset": 49007,
+          "a_snippet": "ore/<STORE>\u0000\u0000\u0000\u0000\u0000\u0000\u0000 \u009a\u00d5\u001f`<\u00ec\u00cd\u0089?\u00b7\u00cd\u00d5 TSCQ\u0011\u00e8\u00fc\u00dd@d\u00e95M\u001c\u00ddWn\u00f4\u00f7\u0002\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0088/nix/store/<STORE>\u0000",
+          "b_snippet": "e/<STORE>\u0000\u0000\u0000\u0000\u0000\u0000\u0000 \u00e2%\u0091q\u00a5\u009d~\u00baU\u0081\u009d\u001d0\u00f6F\u00d4\u007f\u00dbQ\u00ae\u0087\u00f3\u0080\u00f3\u001b\u0081\u009e\u00b5\u00f0'\u00fa\u00ec\u0002\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0088/nix/store/<STORE>\u0000\u0000\u0000"
+        }
+      ]
+    },
+    "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/cache/config": {
+      "path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/cache/config",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 49411,
+      "size_check": 49411,
+      "sha256_orig": "37146168d8894e40519653ed74f6f8e0833f248b9895ee02d48cb680478d088d",
+      "sha256_check": "3ced93858127110adf997f9c218ed098a266f2d9a1ecf85b2c5b1a596c510fb5",
+      "raw_equal": false,
+      "norm_store_nonce_equal": true,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false
+    },
+    "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/cache/registration": {
+      "path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/cache/registration",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 3385,
+      "size_check": 3385,
+      "sha256_orig": "501a01a04db39a2c86e5523667bee9a18b21781f2f92a413b43848065acb5727",
+      "sha256_check": "07dcb6ec4d541e734a78f4e6c6c066a452181af63ad63ef2efd3cf7b32caf5ed",
+      "raw_equal": false,
+      "norm_store_nonce_equal": false,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false,
+      "first_norm_diffs": [
+        {
+          "offset": 445,
+          "a_snippet": "entation\u0000\u0000\u0000\u0000\u0000\u0000\u0000 f1cf8883d1d00fe3e4b1b1c893935d16\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Documentation.",
+          "b_snippet": "entation\u0000\u0000\u0000\u0000\u0000\u0000\u0000 0998a474c2ac6c20ddc0a4b685a77fd6\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0015Documentation."
+        }
+      ]
+    }
+  },
+  "show_iface": {
+    "orig": {
+      "fields": {
+        "ABI hash": "d36f9fce29f46e0e198996b94d7364a9",
+        "interface hash": "5aef26e1a7cd911b5576629a7aae0511",
+        "src hash": "f86ae5413fd67d6a5b707e07108c6b52",
+        "flags: fingerprint": "c565a70ff92130f7e1a4cb43d9137a17"
+      },
+      "addDependentFile": [
+        {
+          "path": ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/cabal_macros.h",
+          "hash": "6b483b977b3ca709d3fd1238ac98669b]"
+        }
+      ],
+      "imports_head": [
+        {
+          "mod": "Control.Exception",
+          "hash": "6ff1f858122111983499d40a4b26838f,"
+        },
+        {
+          "mod": "Data.Version",
+          "hash": "48d3ff1c9505a1f3947eabcc09ffcec5,"
+        },
+        {
+          "mod": "Prelude",
+          "hash": "a6a4bc16907072e3734a0dac8c24457c,"
+        },
+        {
+          "mod": "System.Environment",
+          "hash": "79c5343cf309f8430f6b9ac6e76d5bf8,"
+        },
+        {
+          "mod": "GHC.Internal.Base",
+          "hash": "cffdb3985cf81cecae3531df4d88bff4,"
+        },
+        {
+          "mod": "GHC.Internal.Classes",
+          "hash": "150206c2ed0823fa39c4deaafcf92efa,"
+        },
+        {
+          "mod": "GHC.Internal.Data.Version",
+          "hash": "095ffd3c8799449fd4ac2870504f3365,"
+        },
+        {
+          "mod": "GHC.Internal.IO",
+          "hash": "190677b40dea2a5a6da34d2ccbf60f8c,"
+        },
+        {
+          "mod": "GHC.Internal.IO.Exception",
+          "hash": "bdddbf3a3bddfcfdf6cd351a98de4f3a,"
+        },
+        {
+          "mod": "GHC.Internal.System.Environment",
+          "hash": "f928417fa7f65a577f72a3d2735d4402,"
+        },
+        {
+          "mod": "GHC.Internal.Types",
+          "hash": "7d23df6381a0a43ffe5f6133a5611290,"
+        }
+      ]
+    },
+    "check": {
+      "fields": {
+        "ABI hash": "81499ae763a1fa16bf6e7d4c841094a1",
+        "interface hash": "f28c81f315c80deb6fae5957083af8cd",
+        "src hash": "080a2e0c8d4dfa6316284c6f95158491",
+        "flags: fingerprint": "c565a70ff92130f7e1a4cb43d9137a17"
+      },
+      "addDependentFile": [
+        {
+          "path": ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/cabal_macros.h",
+          "hash": "6b483b977b3ca709d3fd1238ac98669b]"
+        }
+      ],
+      "imports_head": [
+        {
+          "mod": "Control.Exception",
+          "hash": "6ff1f858122111983499d40a4b26838f,"
+        },
+        {
+          "mod": "Data.Version",
+          "hash": "48d3ff1c9505a1f3947eabcc09ffcec5,"
+        },
+        {
+          "mod": "Prelude",
+          "hash": "a6a4bc16907072e3734a0dac8c24457c,"
+        },
+        {
+          "mod": "System.Environment",
+          "hash": "79c5343cf309f8430f6b9ac6e76d5bf8,"
+        },
+        {
+          "mod": "GHC.Internal.Base",
+          "hash": "cffdb3985cf81cecae3531df4d88bff4,"
+        },
+        {
+          "mod": "GHC.Internal.Classes",
+          "hash": "150206c2ed0823fa39c4deaafcf92efa,"
+        },
+        {
+          "mod": "GHC.Internal.Data.Version",
+          "hash": "095ffd3c8799449fd4ac2870504f3365,"
+        },
+        {
+          "mod": "GHC.Internal.IO",
+          "hash": "190677b40dea2a5a6da34d2ccbf60f8c,"
+        },
+        {
+          "mod": "GHC.Internal.IO.Exception",
+          "hash": "bdddbf3a3bddfcfdf6cd351a98de4f3a,"
+        },
+        {
+          "mod": "GHC.Internal.System.Environment",
+          "hash": "f928417fa7f65a577f72a3d2735d4402,"
+        },
+        {
+          "mod": "GHC.Internal.Types",
+          "hash": "7d23df6381a0a43ffe5f6133a5611290,"
+        }
+      ]
+    },
+    "flags_fingerprint_equal": true,
+    "src_hash_equal": false,
+    "abi_hash_equal": false,
+    "addDependentFile_equal": true
+  },
+  "lbi_reconstruction": {
+    "helper_built": true,
+    "renders": {
+      "orig": {
+        "rc": 0,
+        "stdout": "OK haddock-api-2.33.0 argv=86 modules=42",
+        "stderr": "",
+        "label": "RECONSTRUCTION_FROM_SETUP_CONFIG_LBI",
+        "not_exact_compile_argv": true,
+        "argv_count": 86,
+        "argv_sha256": "d1549cbddacb754c25bae1e8974cb2557e427fe49111eb49e4cb32fbd93a8ec5",
+        "interesting_flags_ordered": [
+          [
+            "-outputdir",
+            "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build"
+          ],
+          [
+            "-odir",
+            "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build"
+          ],
+          [
+            "-hidir",
+            "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build"
+          ],
+          [
+            "-stubdir",
+            "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build"
+          ],
+          [
+            "-i"
+          ],
+          [
+            "-I/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen"
+          ],
+          [
+            "-I/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/global-autogen"
+          ],
+          [
+            "-I/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build"
+          ],
+          [
+            "-optP-DIN_GHC_TREE"
+          ],
+          [
+            "-optP-include",
+            "-optP/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/cabal_macros.h"
+          ],
+          [
+            "-this-unit-id",
+            "haddock-api-2.33.0"
+          ],
+          [
+            "-package-db",
+            "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d"
+          ],
+          [
+            "-XHaskell2010"
+          ],
+          [
+            "-XLambdaCase"
+          ],
+          [
+            "-XNoStarIsType"
+          ],
+          [
+            "-XOverloadedRecordDot"
+          ],
+          [
+            "-XStrictData"
+          ],
+          [
+            "-XTypeApplications"
+          ],
+          [
+            "-XTypeOperators"
+          ]
+        ],
+        "compiler_selection_note": "LBI render uses compiler recorded in setup-config; see meta.txt \u2014 not a captured live process argv.",
+        "meta": "package=haddock-api-2.33.0\ncompiler=ghc-9.14\ncompilerFlavor=GHC\nhostPlatform=Platform AArch64 OSX\nbuildDir=/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build\nsetupConfig=/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/setup-config\n",
+        "summary": "component=lib\nmoduleCount=42\nargvCount=86\nodir=/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build\nhasOptPInclude=True\noptPIncludePaths=/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/cabal_macros.h\n"
+      },
+      "check": {
+        "rc": 0,
+        "stdout": "OK haddock-api-2.33.0 argv=86 modules=42",
+        "stderr": "",
+        "label": "RECONSTRUCTION_FROM_SETUP_CONFIG_LBI",
+        "not_exact_compile_argv": true,
+        "argv_count": 86,
+        "argv_sha256": "d1549cbddacb754c25bae1e8974cb2557e427fe49111eb49e4cb32fbd93a8ec5",
+        "interesting_flags_ordered": [
+          [
+            "-outputdir",
+            "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build"
+          ],
+          [
+            "-odir",
+            "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build"
+          ],
+          [
+            "-hidir",
+            "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build"
+          ],
+          [
+            "-stubdir",
+            "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build"
+          ],
+          [
+            "-i"
+          ],
+          [
+            "-I/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen"
+          ],
+          [
+            "-I/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/global-autogen"
+          ],
+          [
+            "-I/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build"
+          ],
+          [
+            "-optP-DIN_GHC_TREE"
+          ],
+          [
+            "-optP-include",
+            "-optP/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/cabal_macros.h"
+          ],
+          [
+            "-this-unit-id",
+            "haddock-api-2.33.0"
+          ],
+          [
+            "-package-db",
+            "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d"
+          ],
+          [
+            "-XHaskell2010"
+          ],
+          [
+            "-XLambdaCase"
+          ],
+          [
+            "-XNoStarIsType"
+          ],
+          [
+            "-XOverloadedRecordDot"
+          ],
+          [
+            "-XStrictData"
+          ],
+          [
+            "-XTypeApplications"
+          ],
+          [
+            "-XTypeOperators"
+          ]
+        ],
+        "compiler_selection_note": "LBI render uses compiler recorded in setup-config; see meta.txt \u2014 not a captured live process argv.",
+        "meta": "package=haddock-api-2.33.0\ncompiler=ghc-9.14\ncompilerFlavor=GHC\nhostPlatform=Platform AArch64 OSX\nbuildDir=/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build\nsetupConfig=/nix/store/mbc1anadgvqxnf2rpl25cxp9rzwq3njm-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/setup-config\n",
+        "summary": "component=lib\nmoduleCount=42\nargvCount=86\nodir=/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build\nhasOptPInclude=True\noptPIncludePaths=/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/cabal_macros.h\n"
+      }
+    },
+    "raw_argv_equal": true,
+    "norm_store_nonce_argv_equal": true
+  },
+  "cwd_note": "FACT: no preserved process cwd for Paths_* compile. INFERENCE-NOT-FACT: Cabal component buildDir in LBI/meta is the nearest recorded working output directory.",
+  "mtime_note": "FACT: nix store mtimes are epoch-normalized (1970-01-01); not ordering-useful for baseline vs check."
+}

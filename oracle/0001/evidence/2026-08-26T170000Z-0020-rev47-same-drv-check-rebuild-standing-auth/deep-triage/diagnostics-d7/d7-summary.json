@@ -1,0 +1,147 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "diagnostic": "D7",
+  "wall_seconds": 59.399,
+  "targets": {
+    "569b96ae469fabf37c7da88f942da80b": {
+      "label": "Paths_Cabal check mi_sr_src_hash",
+      "module": "Paths_Cabal"
+    },
+    "080a2e0c8d4dfa6316284c6f95158491": {
+      "label": "Paths_haddock_api check mi_sr_src_hash",
+      "module": "Paths_haddock_api"
+    }
+  },
+  "known_baseline_control_md5s": {
+    "eafa2c921a78178169d018b0f386ab51": "Paths_Cabal.hs preserved / baseline src",
+    "f86ae5413fd67d6a5b707e07108c6b52": "Paths_haddock_api.hs preserved / baseline src"
+  },
+  "scope": {
+    "trees": [
+      {
+        "label": "baseline_out",
+        "path": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14",
+        "regular_files_seen": 23474,
+        "symlinks_seen": 7,
+        "hash_ok": 23474,
+        "hash_errors": 0,
+        "bytes_hashed": 6738986589,
+        "wall_seconds": 19.524,
+        "match_counts": {
+          "569b96ae469fabf37c7da88f942da80b": 0,
+          "080a2e0c8d4dfa6316284c6f95158491": 0
+        }
+      },
+      {
+        "label": "check_out",
+        "path": "/nix/store/mbc1anadgvqxnf2rpl25cxp9rzwq3njm-ghc-jvm-native-oracle-9.14",
+        "regular_files_seen": 23474,
+        "symlinks_seen": 7,
+        "hash_ok": 23474,
+        "hash_errors": 0,
+        "bytes_hashed": 6739001926,
+        "wall_seconds": 17.611,
+        "match_counts": {
+          "569b96ae469fabf37c7da88f942da80b": 0,
+          "080a2e0c8d4dfa6316284c6f95158491": 0
+        }
+      },
+      {
+        "label": "check_preserved_copy",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/rev47-170000Z/mbc1anadgvqxnf2rpl25cxp9rzwq3njm-ghc-jvm-native-oracle-9.14",
+        "regular_files_seen": 23474,
+        "symlinks_seen": 7,
+        "hash_ok": 23474,
+        "hash_errors": 0,
+        "bytes_hashed": 6739001926,
+        "wall_seconds": 17.409,
+        "match_counts": {
+          "569b96ae469fabf37c7da88f942da80b": 0,
+          "080a2e0c8d4dfa6316284c6f95158491": 0
+        }
+      },
+      {
+        "label": "ghc_src_pin",
+        "path": "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source",
+        "regular_files_seen": 25544,
+        "symlinks_seen": 0,
+        "hash_ok": 25544,
+        "hash_errors": 0,
+        "bytes_hashed": 135451548,
+        "wall_seconds": 3.955,
+        "match_counts": {
+          "569b96ae469fabf37c7da88f942da80b": 0,
+          "080a2e0c8d4dfa6316284c6f95158491": 0
+        }
+      },
+      {
+        "label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth",
+        "regular_files_seen": 163,
+        "symlinks_seen": 0,
+        "hash_ok": 163,
+        "hash_errors": 0,
+        "bytes_hashed": 94962916,
+        "wall_seconds": 0.205,
+        "match_counts": {
+          "569b96ae469fabf37c7da88f942da80b": 0,
+          "080a2e0c8d4dfa6316284c6f95158491": 0
+        }
+      }
+    ],
+    "symlink_policy": "os.walk(followlinks=False); hash only S_ISREG files; symlink entries counted but not followed/hashed as the link itself",
+    "skipped_dir_names": [
+      ".cache",
+      ".git",
+      "__pycache__",
+      "node_modules"
+    ],
+    "fabricated_variants": false
+  },
+  "combined_match_counts": {
+    "569b96ae469fabf37c7da88f942da80b": 0,
+    "080a2e0c8d4dfa6316284c6f95158491": 0
+  },
+  "combined_matches": {
+    "569b96ae469fabf37c7da88f942da80b": [],
+    "080a2e0c8d4dfa6316284c6f95158491": []
+  },
+  "any_target_content_match": false,
+  "baseline_control_confirmed": {
+    "note": "Known preserved Paths_*.hs MD5s were found under check_out (hasher negative control).",
+    "eafa2c921a78178169d018b0f386ab51_hits_under_check_out": 2,
+    "f86ae5413fd67d6a5b707e07108c6b52_hits_under_check_out": 1
+  },
+  "absence_conclusion": "ABSENT: neither check Paths src-hash MD5 appears as the content hash of any regular file in baseline out, check out, preserved check copy, pinned ghc-src, or 170000Z evidence tree.",
+  "hash_string_search": {
+    "files_scanned": 2568,
+    "hit_counts": {
+      "569b96ae469fabf37c7da88f942da80b": 46,
+      "080a2e0c8d4dfa6316284c6f95158491": 44,
+      "eafa2c921a78178169d018b0f386ab51": 46,
+      "f86ae5413fd67d6a5b707e07108c6b52": 46
+    },
+    "note": "Textual presence of hex digits (e.g. in D6 JSON) is not a content-MD5 match for a source file."
+  },
+  "facts": [
+    "FACT: Target MD5s are check Paths src hashes \u2014 Cabal 569b96ae469fabf37c7da88f942da80b; haddock 080a2e0c8d4dfa6316284c6f95158491.",
+    "FACT: Search hashed regular files only; symlinks not followed (followlinks=False); symlink entries counted separately.",
+    "FACT: No fabricated source variants were generated or hashed.",
+    "FACT: MD5 569b96ae469fabf37c7da88f942da80b (Paths_Cabal check mi_sr_src_hash) \u2014 ABSENT from all scanned trees (baseline_out, check_out, check_preserved_copy, ghc_src_pin, evidence_170000Z).",
+    "FACT: MD5 080a2e0c8d4dfa6316284c6f95158491 (Paths_haddock_api check mi_sr_src_hash) \u2014 ABSENT from all scanned trees (baseline_out, check_out, check_preserved_copy, ghc_src_pin, evidence_170000Z).",
+    "FACT: Hex string 569b96ae469fabf37c7da88f942da80b textual occurrences in scanned text artifacts: 46 file(s).",
+    "FACT: Hex string 080a2e0c8d4dfa6316284c6f95158491 textual occurrences in scanned text artifacts: 44 file(s)."
+  ],
+  "gates_reminder": {
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "ac6": false
+  },
+  "falsifiable_next_candidates": [
+    "D8: bounded compile-time argv/source-path capture on a future authorized realization (review-gated; not permitted by D7 alone).",
+    "D8-alt: read-only analyze whether Cabal/GHC hashed a preprocessor temp path (cite driver source only; no invented temps)."
+  ]
+}

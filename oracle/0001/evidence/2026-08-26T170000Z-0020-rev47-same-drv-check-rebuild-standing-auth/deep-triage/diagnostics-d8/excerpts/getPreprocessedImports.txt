@@ -1,0 +1,13 @@
+1525|-- Preprocess the source file and get its imports
+1526|-- The pi_local_dflags contains the OPTIONS pragmas
+1527|getPreprocessedImports
+1528|    :: HscEnv
+1529|    -> FilePath
+1530|    -> Maybe Phase
+1531|    -> Maybe (StringBuffer, UTCTime)
+1532|    -- ^ optional source code buffer and modification time
+1533|    -> ExceptT DriverMessages IO PreprocessedImports
+1534|getPreprocessedImports hsc_env src_fn mb_phase maybe_buf = do
+1535|  (pi_local_dflags, pi_hspp_fn)
+1536|      <- ExceptT $ preprocess hsc_env src_fn (fst <$> maybe_buf) mb_phase
+1537|  pi_hspp_buf <- liftIO $ hGetStringBuffer pi_hspp_fn

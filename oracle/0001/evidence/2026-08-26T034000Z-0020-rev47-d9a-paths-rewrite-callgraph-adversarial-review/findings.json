@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "084ffc0afa901bfb5809e4200a8987c023bb63fc",
+  "reviewed_evidence": [
+    "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d9a",
+    "oracle/0001/evidence/2026-08-26T033000Z-0020-rev47-d9-split-authorization-decision-review",
+    "oracle/0001/evidence/2026-08-26T032500Z-0020-rev47-d8-getfilehash-path-adversarial-review"
+  ],
+  "p0_count": 1,
+  "p1_count": 2,
+  "findings": [
+    {
+      "id": "R47-D9A-P0-01",
+      "severity": "P0",
+      "label": "FACT",
+      "title": "Cabal post-iface Paths rewrite cannot explain check src≠preserved under pin+LBI",
+      "detail": "FACT: Sole Paths_*.hs writer is writeAutogenFiles→rewriteFileLBS via preBuild/componentInitialBuildSteps (Cabal 01d053ac). FACT: build_setupHooks orders that write before buildComponent/GHC iface; same-iteration post-iface rewrite UNREACHABLE. FACT: later preBuild rewrite is equality-guarded. FACT: D4/D8 persisted check LBI and Paths embed baseline rrrvffhf…. INFERENCE: Cabal post-iface rewrite class falsified as explanation for check hi src MD5 ≠ preserved Paths MD5. Remaining gap is compile-time hashed path/content identity (D7/D8). fix_permitted false.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d9a/d9a-summary.json",
+        "deep-triage/diagnostics-d9a/README.md",
+        "deep-triage/diagnostics-d4/d4-summary.json",
+        "deep-triage/diagnostics-d8/d8-summary.json"
+      ]
+    },
+    {
+      "id": "R47-D9A-P1-01",
+      "severity": "P1",
+      "label": "DECISION",
+      "title": "D9b permitted with exact instrumentation contract; not retry/Wire20",
+      "detail": "033000Z allowed D9b only after D9a showed Cabal rewrite cannot explain. That condition is met. This review sets d9b_permitted=true with hook at summariseModuleWithSource for Paths_Cabal/Paths_haddock_api recording ml_hs_file + MD5, named test seam, resource caps if a realization is later launched, and explicit not-retry / not-wire20. This package does not execute D9b or launch a realization.",
+      "evidence_refs": [
+        "review.json",
+        "oracle/0001/evidence/2026-08-26T033000Z-0020-rev47-d9-split-authorization-decision-review/review.json"
+      ]
+    },
+    {
+      "id": "R47-D9A-P1-02",
+      "severity": "P1",
+      "label": "DECISION",
+      "title": "Optional D10 wrapper Paths census permitted; does not block D9b",
+      "detail": "Read-only census that optp_out_stable/cabal-e1 do not rewrite Paths_*.hs content remains useful hygiene but is not required before D9b; materialize is already documented as copy-to-shadow.",
+      "evidence_refs": ["review.json"]
+    }
+  ],
+  "challenges": {
+    "smallest_falsifiable_next_step": {
+      "id": "D9b",
+      "label": "instrumented-capture-design",
+      "action": "Implement failing-first characterization + bounded log hook per review.json d9b_authorization; do not launch standing-auth realization from this review alone.",
+      "blocks": "compile-time Paths ml_hs_file / getFileHash identity"
+    },
+    "must_remain_false": ["fix_permitted", "retry_permitted", "wire20_permitted", "ac6"],
+    "not_permitted_by_this_review": [
+      "oracle/recipe semantic fix",
+      "automatic standing-auth launch",
+      "170000Z check-rebuild retry",
+      "wire20"
+    ]
+  }
+}

@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_decision_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T033000Z-0020-rev47-d9-split-authorization-decision-review",
+  "review_question": "032500Z left D9 as a disjunction (Cabal rewrite call-graph OR instrumented path capture) and said it was not permitted by D8 alone. Which slice, if any, is authorized now?",
+  "mismatch_evidence": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth",
+  "prior_review": "oracle/0001/evidence/2026-08-26T032500Z-0020-rev47-d8-getfilehash-path-adversarial-review",
+  "base_commit": "084ffc0afa901bfb5809e4200a8987c023bb63fc",
+  "ghc_src_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "cabal_src_rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+  "options_considered": {
+    "A": {
+      "id": "D9a",
+      "label": "read-only Cabal Paths rewrite call-graph",
+      "scope": "Pinned Cabal 01d053ac only (plus citations into pinned GHC only where Cabal invokes the compiler). Enumerate every call site that can rewrite Paths_*.hs via rewriteFileLBS / writeFileAtomic / rewriteFileEx / equivalent after the component's interface/.hi emission path is reachable. Record caller→callee graph, guards (content-equality short-circuit), and whether any site can change bytes after mi_sr_src_hash is sealed. No invented schedules; no fabricated Paths variants; no build.",
+      "sufficient_if": "Completeness of post-iface rewrite sites is established (including 'none exist' as a positive FACT), so the check src≠preserved-hs hypothesis class is either falsified, narrowed to non-Cabal rewrite, or shown to require capture of compile-time ml_hs_file."
+    },
+    "B": {
+      "id": "D9b",
+      "label": "bounded instrumented realization",
+      "scope": "Any new supervised realization that instruments getFileHash / ml_hs_file / Paths path+MD5 at summarisation or similar.",
+      "status_this_review": "not_authorized"
+    }
+  },
+  "decision": {
+    "A_authorized": true,
+    "B_authorized": false,
+    "combined_d9_authorized": false,
+    "authorized_next_id": "D9a",
+    "authorized_next_label": "read-only pinned Cabal Paths_*.hs rewriteFileLBS/writeFileAtomic call-graph after interface emission",
+    "rationale": [
+      "FACT (032500Z): D8 ruled out hscpp/hspp as src-hash input; exact compile-time hashed path remains uncaptured; D8 alone does not authorize D9.",
+      "FACT (D7/D8): check Paths hi src MD5s absent from preserved trees; preserved Paths_*.hs MD5 ≠ check src hash.",
+      "INFERENCE: A post-iface Cabal rewrite of Paths_*.hs is a concrete, source-bounded hypothesis that can be fully surveyed without a new realization.",
+      "DECISION: Authorize A (D9a) first. It is read-only, pin-bounded, and may answer or falsify the rewrite class without consuming standing-auth or wire budget.",
+      "DECISION: Keep B (D9b) false. Instrumentation is unnecessary until A completes and reports that call-graph analysis cannot decide whether post-iface rewrite can explain the mismatch.",
+      "DECISION: Do not treat the 032500Z disjunctive 'D9' as authorized. Only D9a is authorized by this review."
+    ],
+    "B_reauthorization_preconditions": {
+      "may_become_true_only_if": [
+        "D9a completed with evidence that Cabal post-iface Paths rewrite sites cannot explain check src≠preserved (or graph is incomplete without runtime order), AND",
+        "a fresh cleared-context review authorizes D9b with exact instrumentation surface, test seam, resource caps, and explicit not-retry / not-wire20 classification"
+      ],
+      "required_fields_if_later_authorized": {
+        "instrumentation": "exact symbols/paths recorded (e.g. ml_hs_file string + getFileHash MD5 for Paths_Cabal and Paths_haddock_api at summariseModuleWithSource only)",
+        "test_seam": "named wrapper/helper seam; no recipe semantic change; no oracle expectation edit",
+        "resource_limits": "wall/no-output/jobs/cores per AGENTS.md standing-auth discipline if a realization is involved",
+        "not_retry": "must not be framed as check-rebuild retry of 170000Z or any consumed standing-auth attempt",
+        "not_wire20": "must not be Wire20; wire20_permitted remains false unless a separate review sets it"
+      },
+      "B_authorized_now": false
+    }
+  },
+  "verdict": {
+    "ac6": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "check_rebuild_consumed": true,
+    "d9a_permitted": true,
+    "d9b_permitted": false,
+    "d9_execute_now": false,
+    "text": "Decision review: authorize D9a only (read-only Cabal Paths rewrite call-graph). D9b instrumented realization remains false. Combined D9 not authorized. fix/retry/wire20 false. Do not execute D9a in this review package."
+  },
+  "ac6": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "d9a_permitted": true,
+  "d9b_permitted": false,
+  "p0_count": 0,
+  "p1_count": 1,
+  "findings_path": "findings.json",
+  "constraints_honored": {
+    "no_build": true,
+    "no_code_fix": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "no_d9_execution": true,
+    "no_llm_attribution": true
+  }
+}

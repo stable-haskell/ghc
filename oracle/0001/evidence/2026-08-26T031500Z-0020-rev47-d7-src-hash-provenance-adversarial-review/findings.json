@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "084ffc0afa901bfb5809e4200a8987c023bb63fc",
+  "reviewed_evidence": [
+    "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7",
+    "oracle/0001/evidence/2026-08-26T030500Z-0020-rev47-d6-src-hash-characterization-adversarial-review"
+  ],
+  "p0_count": 1,
+  "p1_count": 2,
+  "findings": [
+    {
+      "id": "R47-D7-P0-01",
+      "severity": "P0",
+      "label": "INFERENCE",
+      "title": "Check Paths src-hash bytes absent from all preserved trees; compile-time-only input",
+      "detail": "FACT: Full-tree MD5 of 23474+23474+23474+25544+163 regular files across baseline out, check out, preserved check copy, pinned ghc-src 2c2ebfa8, and 170000Z evidence yields zero files whose content MD5 equals check Paths_Cabal src hash 569b96ae… or Paths_haddock_api 080a2e0c…. FACT: Negative control — preserved Paths_*.hs MD5s eafa2c92… / f86ae541… are present under the check out. FACT: Symlinks not followed; no fabricated variants hashed. INFERENCE: The bytes that produced check mi_sr_src_hash are not recoverable from preserved post-build artifacts; provenance requires compile-time path/content capture or driver-source analysis. Does not authorize a recipe fix. fix_permitted false.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d7/d7-summary.json",
+        "deep-triage/diagnostics-d7/README.md",
+        "deep-triage/diagnostics-d7/md5-scan-baseline_out.json",
+        "deep-triage/diagnostics-d7/md5-scan-check_out.json"
+      ]
+    },
+    {
+      "id": "R47-D7-P1-01",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "Hex-string log hits are diagnostic records, not content matches",
+      "detail": "FACT: Bounded text search found the target hex strings in census/D6/D7 JSON and show-iface extracts under evidence (46/44 files). Those files *mention* the hash; their own content MD5 is not the target. Not a source variant.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d7/hash-string-search.json",
+        "deep-triage/diagnostics-d7/d7-summary.json"
+      ]
+    },
+    {
+      "id": "R47-D7-P1-02",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "Scope and symlink handling documented; forensics copy only preserved build artifact tree",
+      "detail": "FACT: Only preserved build artifact under .cache/forensics/rev47-170000Z/ is the check out copy (fully hashed, identical match count 0). Symlink policy documented in d7-summary scope.symlink_policy.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d7/d7-summary.json",
+        "deep-triage/diagnostics-d7/README.md"
+      ]
+    }
+  ],
+  "challenges": {
+    "smallest_falsifiable_next_step": {
+      "id": "D8",
+      "label": "read-only",
+      "action": "From pinned Cabal/GHC driver source only: identify which path(s) getFileHash would see for Paths_* (preprocessed temp, shadowed copy, rsp-expanded path) without inventing temps. Separately, a future review may authorize bounded compile-time argv/source-path capture on one standing-auth realization. Still no recipe fix from D7 alone.",
+      "blocks": "check Paths mi_sr_src_hash compile-time path"
+    },
+    "must_remain_false": ["fix_permitted", "retry_permitted", "wire20_permitted", "ac6"],
+    "not_permitted_by_this_review": [
+      "oracle/recipe code fix",
+      "standing-auth check-rebuild retry",
+      "wire20",
+      "fabricated source-content MD5 experiments"
+    ]
+  }
+}

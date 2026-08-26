@@ -1,0 +1,50 @@
+walking trees...
+files common=23481 changed=11639 only_orig=0 only_check=0
+{
+  "changed": 11639,
+  "by_suffix": {
+    ".hi": 9492,
+    ".o": 1711,
+    "setup-config": 78,
+    "build": 73,
+    ".hi-boot": 66,
+    "config": 64,
+    ".conf": 32,
+    ".a": 22,
+    ".log": 19,
+    "registration": 17,
+    ".cache": 8,
+    "genprimopcode": 6,
+    "ghc": 5,
+    "alex": 4,
+    "happy": 4,
+    "ghc-pkg": 4,
+    "hsc2hs": 4,
+    "setup": 4,
+    "ghc-toolchain-bin": 2,
+    "haddock": 2,
+    "haskeline-examples-Test": 2,
+    "hpc": 2,
+    "elaborated-plan": 2,
+    "improved-plan": 2,
+    ".json": 2,
+    "solver-plan": 2,
+    "source-hashes": 2,
+    ".0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26": 2,
+    ".status": 2,
+    "host-compiler": 1,
+    ".0-839018578c1c6322478f6d048e63f95ab0c5bdac1227bde52108736f201ad1f0": 1,
+    ".0": 1,
+    ".1": 1
+  },
+  "by_top": {
+    "cabal-store": 3769,
+    "stage1": 3322,
+    "stage2": 3121,
+    "lib": 1426,
+    "bin": 1
+  },
+  "nonces_orig": [],
+  "nonces_check": [],
+  "hi_nonce": 0
+}

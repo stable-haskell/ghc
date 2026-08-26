@@ -1,0 +1,154 @@
+{
+  "schema_version": 1,
+  "kind": "source-citations",
+  "not_an_oracle": true,
+  "ghc_pin": {
+    "profile": "stable-ghc-9.14",
+    "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "narHash": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+    "store_path": "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source"
+  },
+  "cabal_pin": {
+    "rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+    "narHash": "sha256-7Xz2Cfwn/VPacFSK/blFela2lbfo+QN7luR51l6RLL0=",
+    "store_path": "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55-source",
+    "flake_input": "cabal-src"
+  },
+  "citations": [
+    {
+      "id": "autogenPathsModuleName",
+      "tree": "cabal",
+      "path": "Cabal/src/Distribution/Simple/BuildPaths.hs",
+      "lines": "179-183",
+      "excerpt": "excerpts/autogenPathsModuleName.txt"
+    },
+    {
+      "id": "autogenComponentModulesDir",
+      "tree": "cabal",
+      "path": "Cabal/src/Distribution/Simple/BuildPaths.hs",
+      "lines": "161-162",
+      "excerpt": "excerpts/autogenComponentModulesDir.txt"
+    },
+    {
+      "id": "generatePathsModule",
+      "tree": "cabal",
+      "path": "Cabal/src/Distribution/Simple/Build/PathsModule.hs",
+      "lines": "41-42",
+      "excerpt": "excerpts/generatePathsModule-sig.txt"
+    },
+    {
+      "id": "builtinAutogen-Paths",
+      "tree": "cabal",
+      "path": "Cabal/src/Distribution/Simple/Build.hs",
+      "lines": "1166-1208",
+      "excerpt": "excerpts/builtinAutogen-Paths.txt"
+    },
+    {
+      "id": "writeAutogenFiles",
+      "tree": "cabal",
+      "path": "Cabal/src/Distribution/Simple/Build.hs",
+      "lines": "1248-1270",
+      "excerpt": "excerpts/writeAutogenFiles.txt"
+    },
+    {
+      "id": "rewriteFileLBS",
+      "tree": "cabal",
+      "path": "Cabal/src/Distribution/Simple/Utils.hs",
+      "lines": "2028-2036",
+      "excerpt": "excerpts/rewriteFileLBS.txt"
+    },
+    {
+      "id": "ghcOptSourcePath",
+      "tree": "cabal",
+      "path": "Cabal/src/Distribution/Simple/GHC/Internal.hs",
+      "lines": "528-535",
+      "excerpt": "excerpts/ghcOptSourcePath.txt"
+    },
+    {
+      "id": "ghcOptInputModules",
+      "tree": "cabal",
+      "path": "Cabal/src/Distribution/Simple/GHC/Build/Modules.hs",
+      "lines": "180-186",
+      "excerpt": "excerpts/ghcOptInputModules.txt"
+    },
+    {
+      "id": "findInstalledHomeModule-search",
+      "tree": "ghc",
+      "path": "compiler/GHC/Unit/Finder.hs",
+      "lines": "451-487",
+      "excerpt": "excerpts/findInstalledHomeModule-search.txt"
+    },
+    {
+      "id": "getFileHash-ml_hs_file",
+      "tree": "ghc",
+      "path": "compiler/GHC/Driver/Downsweep.hs",
+      "lines": "1395-1408",
+      "excerpt": "excerpts/getFileHash-ml_hs_file.txt"
+    },
+    {
+      "id": "summariseFile-get_src_hash",
+      "tree": "ghc",
+      "path": "compiler/GHC/Driver/Downsweep.hs",
+      "lines": "1218-1254",
+      "excerpt": "excerpts/summariseFile-get_src_hash.txt"
+    },
+    {
+      "id": "makeNewModSummary-ms_hs_hash",
+      "tree": "ghc",
+      "path": "compiler/GHC/Driver/Downsweep.hs",
+      "lines": "1482-1512",
+      "excerpt": "excerpts/makeNewModSummary-ms_hs_hash.txt"
+    },
+    {
+      "id": "getPreprocessedImports",
+      "tree": "ghc",
+      "path": "compiler/GHC/Driver/Downsweep.hs",
+      "lines": "1525-1537",
+      "excerpt": "excerpts/getPreprocessedImports.txt"
+    },
+    {
+      "id": "preprocess-src-vs-temp",
+      "tree": "ghc",
+      "path": "compiler/GHC/Driver/Pipeline.hs",
+      "lines": "135-194",
+      "excerpt": "excerpts/preprocess-src-vs-temp.txt"
+    },
+    {
+      "id": "preprocessPipeline-cpp-hspp",
+      "tree": "ghc",
+      "path": "compiler/GHC/Driver/Pipeline.hs",
+      "lines": "714-747",
+      "excerpt": "excerpts/preprocessPipeline-cpp-hspp.txt"
+    },
+    {
+      "id": "runHscPhase-hash-vs-hspp",
+      "tree": "ghc",
+      "path": "compiler/GHC/Driver/Pipeline/Execute.hs",
+      "lines": "731-758",
+      "excerpt": "excerpts/runHscPhase-hash-vs-hspp.txt"
+    },
+    {
+      "id": "ModSummary-fields",
+      "tree": "ghc",
+      "path": "compiler/GHC/Unit/Module/ModSummary.hs",
+      "lines": "64-97",
+      "excerpt": "excerpts/ModSummary-fields.txt"
+    },
+    {
+      "id": "mkSelfRecomp-ms_hs_hash",
+      "tree": "ghc",
+      "path": "compiler/GHC/Iface/Make.hs",
+      "lines": "120-130",
+      "excerpt": "excerpts/mkSelfRecomp-ms_hs_hash.txt"
+    },
+    {
+      "id": "getFileHash-MD5",
+      "tree": "ghc",
+      "path": "libraries/ghc-internal/src/GHC/Internal/Fingerprint.hs",
+      "lines": "74-87",
+      "excerpt": "excerpts/getFileHash-MD5.txt"
+    }
+  ],
+  "fabricated_temp_names": false,
+  "note": "No invented preprocessor temp basenames. Temp creation is cited only as newTempName / Temporary TFL_* API shapes."
+}

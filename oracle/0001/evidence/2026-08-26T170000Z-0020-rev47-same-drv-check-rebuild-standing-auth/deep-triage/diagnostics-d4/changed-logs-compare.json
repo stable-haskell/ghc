@@ -1,0 +1,550 @@
+{
+  "changed_log_count": 19,
+  "stage2_changed_log_count": 12,
+  "cabal_or_haddock_api_logs": [],
+  "stage2_rows": [
+    {
+      "path": "stage2/build/build/aarch64-apple-darwin/directory-1.3.10.0-2b87fbedfd60f8b255de7fad3a26baaf24dcbc9658f5aa92f1b447f4a18a13af/build/config.log",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 20585,
+      "size_check": 20586,
+      "sha256_orig": "72b588137f051c91c467002a9a7b5a124f14243029ac5297ef7ff644511dbcaf",
+      "sha256_check": "0fb69bd459902deef6a17f90d7f56859382b2fdde71312fcc0bc18a1af1f3df6",
+      "raw_equal": false,
+      "norm_store_nonce_equal": false,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false,
+      "first_norm_diffs": [
+        {
+          "offset": 1325,
+          "a_snippet": " processor set: 783 tasks, 5000 threads, 10 processors\nLoad average: 4.90, Mach ",
+          "b_snippet": " processor set: 633 tasks, 5015 threads, 10 processors\nLoad average: 23.93, Mach"
+        },
+        {
+          "offset": 1338,
+          "a_snippet": "t: 783 tasks, 5000 threads, 10 processors\nLoad average: 4.90, Mach factor: 5.36\n",
+          "b_snippet": "t: 633 tasks, 5015 threads, 10 processors\nLoad average: 23.93, Mach factor: 0.44"
+        },
+        {
+          "offset": 1378,
+          "a_snippet": "s\nLoad average: 4.90, Mach factor: 5.36\n/bin/machine           = unknown\n/usr/bi",
+          "b_snippet": "s\nLoad average: 23.93, Mach factor: 0.44\n/bin/machine           = unknown\n/usr/b"
+        },
+        {
+          "offset": 1425,
+          "a_snippet": "chine           = unknown\n/usr/bin/oslevel       = unknown\n/bin/universe        ",
+          "b_snippet": "achine           = unknown\n/usr/bin/oslevel       = unknown\n/bin/universe       "
+        },
+        {
+          "offset": 1458,
+          "a_snippet": "n/oslevel       = unknown\n/bin/universe          = unknown\n\nPATH: /nix/store/<ST",
+          "b_snippet": "in/oslevel       = unknown\n/bin/universe          = unknown\n\nPATH: /nix/store/<S"
+        },
+        {
+          "offset": 1491,
+          "a_snippet": "iverse          = unknown\n\nPATH: /nix/store/<STORE>\nPATH: /nix/store/<STORE>\nPAT",
+          "b_snippet": "niverse          = unknown\n\nPATH: /nix/store/<STORE>\nPATH: /nix/store/<STORE>\nPA"
+        }
+      ]
+    },
+    {
+      "path": "stage2/build/build/aarch64-apple-darwin/process-1.6.29.0-eb672c4c69300d56e55fe5631de98372b0b8bff3a765c72422853f6c5f8c0059/build/config.log",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 40937,
+      "size_check": 40938,
+      "sha256_orig": "03ebe1b11f2db7d7ab906571e9c2afe119c007f8ad83a35a8c2263859b2a65df",
+      "sha256_check": "02b76f2b99edb108274e3ac23b545397d982b46337b25ca9bbbe4a9121765c2e",
+      "raw_equal": false,
+      "norm_store_nonce_equal": false,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false,
+      "first_norm_diffs": [
+        {
+          "offset": 1323,
+          "a_snippet": " processor set: 784 tasks, 5004 threads, 10 processors\nLoad average: 7.29, Mach ",
+          "b_snippet": " processor set: 640 tasks, 5051 threads, 10 processors\nLoad average: 29.76, Mach"
+        },
+        {
+          "offset": 1336,
+          "a_snippet": "t: 784 tasks, 5004 threads, 10 processors\nLoad average: 7.29, Mach factor: 3.34\n",
+          "b_snippet": "t: 640 tasks, 5051 threads, 10 processors\nLoad average: 29.76, Mach factor: 0.37"
+        },
+        {
+          "offset": 1376,
+          "a_snippet": "s\nLoad average: 7.29, Mach factor: 3.34\n/bin/machine           = unknown\n/usr/bi",
+          "b_snippet": "s\nLoad average: 29.76, Mach factor: 0.37\n/bin/machine           = unknown\n/usr/b"
+        },
+        {
+          "offset": 1423,
+          "a_snippet": "chine           = unknown\n/usr/bin/oslevel       = unknown\n/bin/universe        ",
+          "b_snippet": "achine           = unknown\n/usr/bin/oslevel       = unknown\n/bin/universe       "
+        },
+        {
+          "offset": 1456,
+          "a_snippet": "n/oslevel       = unknown\n/bin/universe          = unknown\n\nPATH: /nix/store/<ST",
+          "b_snippet": "in/oslevel       = unknown\n/bin/universe          = unknown\n\nPATH: /nix/store/<S"
+        },
+        {
+          "offset": 1489,
+          "a_snippet": "iverse          = unknown\n\nPATH: /nix/store/<STORE>\nPATH: /nix/store/<STORE>\nPAT",
+          "b_snippet": "niverse          = unknown\n\nPATH: /nix/store/<STORE>\nPATH: /nix/store/<STORE>\nPA"
+        }
+      ]
+    },
+    {
+      "path": "stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/config.log",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 23607,
+      "size_check": 23607,
+      "sha256_orig": "5696c9d6be9b003c60791160c7f284de6fdc68b93d94def6990a9f42fc5d6c10",
+      "sha256_check": "1a9867f880b1a878eb0f6cf46ffc76d1476acab34a7c7b7bdb0767efdfa69ff3",
+      "raw_equal": false,
+      "norm_store_nonce_equal": false,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false,
+      "first_norm_diffs": [
+        {
+          "offset": 1321,
+          "a_snippet": " processor set: 805 tasks, 5049 threads, 10 processors\nLoad average: 14.20, Mach",
+          "b_snippet": " processor set: 654 tasks, 5193 threads, 10 processors\nLoad average: 31.38, Mach"
+        },
+        {
+          "offset": 1333,
+          "a_snippet": "et: 805 tasks, 5049 threads, 10 processors\nLoad average: 14.20, Mach factor: 0.6",
+          "b_snippet": "et: 654 tasks, 5193 threads, 10 processors\nLoad average: 31.38, Mach factor: 0.3"
+        },
+        {
+          "offset": 1374,
+          "a_snippet": "s\nLoad average: 14.20, Mach factor: 0.62\n/bin/machine           = unknown\n/usr/b",
+          "b_snippet": "s\nLoad average: 31.38, Mach factor: 0.32\n/bin/machine           = unknown\n/usr/b"
+        },
+        {
+          "offset": 1377,
+          "a_snippet": "oad average: 14.20, Mach factor: 0.62\n/bin/machine           = unknown\n/usr/bin/",
+          "b_snippet": "oad average: 31.38, Mach factor: 0.32\n/bin/machine           = unknown\n/usr/bin/"
+        },
+        {
+          "offset": 1396,
+          "a_snippet": " Mach factor: 0.62\n/bin/machine           = unknown\n/usr/bin/oslevel       = unk",
+          "b_snippet": " Mach factor: 0.32\n/bin/machine           = unknown\n/usr/bin/oslevel       = unk"
+        }
+      ]
+    },
+    {
+      "path": "stage2/build/build/aarch64-apple-darwin/unix-2.8.8.0-839018578c1c6322478f6d048e63f95ab0c5bdac1227bde52108736f201ad1f0/build/config.log",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 228591,
+      "size_check": 228592,
+      "sha256_orig": "5abd3570eacb966ce20f893197b4178fffffbbd1ed7f317c14cfaff4f9e23de7",
+      "sha256_check": "a6627a35fa9cd4abb48232709f8d89e868f09da8aadc9ac3a333155f4a121c0b",
+      "raw_equal": false,
+      "norm_store_nonce_equal": false,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false,
+      "first_norm_diffs": [
+        {
+          "offset": 1320,
+          "a_snippet": " processor set: 783 tasks, 5004 threads, 10 processors\nLoad average: 6.59, Mach ",
+          "b_snippet": " processor set: 646 tasks, 4937 threads, 10 processors\nLoad average: 12.98, Mach"
+        },
+        {
+          "offset": 1331,
+          "a_snippet": "set: 783 tasks, 5004 threads, 10 processors\nLoad average: 6.59, Mach factor: 3.5",
+          "b_snippet": "set: 646 tasks, 4937 threads, 10 processors\nLoad average: 12.98, Mach factor: 0."
+        },
+        {
+          "offset": 1373,
+          "a_snippet": "s\nLoad average: 6.59, Mach factor: 3.55\n/bin/machine           = unknown\n/usr/bi",
+          "b_snippet": "s\nLoad average: 12.98, Mach factor: 0.81\n/bin/machine           = unknown\n/usr/b"
+        },
+        {
+          "offset": 1377,
+          "a_snippet": "ad average: 6.59, Mach factor: 3.55\n/bin/machine           = unknown\n/usr/bin/os",
+          "b_snippet": "ad average: 12.98, Mach factor: 0.81\n/bin/machine           = unknown\n/usr/bin/o"
+        },
+        {
+          "offset": 1420,
+          "a_snippet": "chine           = unknown\n/usr/bin/oslevel       = unknown\n/bin/universe        ",
+          "b_snippet": "achine           = unknown\n/usr/bin/oslevel       = unknown\n/bin/universe       "
+        },
+        {
+          "offset": 1453,
+          "a_snippet": "n/oslevel       = unknown\n/bin/universe          = unknown\n\nPATH: /nix/store/<ST",
+          "b_snippet": "in/oslevel       = unknown\n/bin/universe          = unknown\n\nPATH: /nix/store/<S"
+        }
+      ]
+    },
+    {
+      "path": "stage2/build/host/aarch64-apple-darwin/directory-1.3.10.0/build/config.log",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 20285,
+      "size_check": 20286,
+      "sha256_orig": "41fca4f3f4332c4059d582ecbcda14839f2ef9f7d57701eadfc9a3b4baa7aca1",
+      "sha256_check": "5585cb8de83725a63315a3d97f6ea4a37b08f9d64307899bac27e3279645c0b5",
+      "raw_equal": false,
+      "norm_store_nonce_equal": false,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false,
+      "first_norm_diffs": [
+        {
+          "offset": 1325,
+          "a_snippet": " processor set: 804 tasks, 5075 threads, 10 processors\nLoad average: 5.39, Mach ",
+          "b_snippet": " processor set: 736 tasks, 5170 threads, 10 processors\nLoad average: 13.24, Mach"
+        },
+        {
+          "offset": 1337,
+          "a_snippet": "et: 804 tasks, 5075 threads, 10 processors\nLoad average: 5.39, Mach factor: 5.14",
+          "b_snippet": "et: 736 tasks, 5170 threads, 10 processors\nLoad average: 13.24, Mach factor: 0.5"
+        },
+        {
+          "offset": 1339,
+          "a_snippet": ": 804 tasks, 5075 threads, 10 processors\nLoad average: 5.39, Mach factor: 5.14\n/",
+          "b_snippet": ": 736 tasks, 5170 threads, 10 processors\nLoad average: 13.24, Mach factor: 0.55\n"
+        },
+        {
+          "offset": 1378,
+          "a_snippet": "s\nLoad average: 5.39, Mach factor: 5.14\n/bin/machine           = unknown\n/usr/bi",
+          "b_snippet": "s\nLoad average: 13.24, Mach factor: 0.55\n/bin/machine           = unknown\n/usr/b"
+        },
+        {
+          "offset": 1425,
+          "a_snippet": "chine           = unknown\n/usr/bin/oslevel       = unknown\n/bin/universe        ",
+          "b_snippet": "achine           = unknown\n/usr/bin/oslevel       = unknown\n/bin/universe       "
+        },
+        {
+          "offset": 1458,
+          "a_snippet": "n/oslevel       = unknown\n/bin/universe          = unknown\n\nPATH: /nix/store/<ST",
+          "b_snippet": "in/oslevel       = unknown\n/bin/universe          = unknown\n\nPATH: /nix/store/<S"
+        }
+      ]
+    },
+    {
+      "path": "stage2/build/host/aarch64-apple-darwin/ghc-internal-9.1400.0/build/config.log",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 322682,
+      "size_check": 322682,
+      "sha256_orig": "85175c7b0d56e6e1eedbc224d6f03e8629f7f19258126a0c946fc53a3db8e356",
+      "sha256_check": "bfd165f7f1910aa4de722fb62c4a45708788b872846b0d337bf1d97904399b99",
+      "raw_equal": false,
+      "norm_store_nonce_equal": false,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false,
+      "first_norm_diffs": [
+        {
+          "offset": 1377,
+          "a_snippet": " processor set: 791 tasks, 5016 threads, 10 processors\nLoad average: 11.84, Mach",
+          "b_snippet": " processor set: 639 tasks, 5112 threads, 10 processors\nLoad average: 31.91, Mach"
+        },
+        {
+          "offset": 1389,
+          "a_snippet": "et: 791 tasks, 5016 threads, 10 processors\nLoad average: 11.84, Mach factor: 0.5",
+          "b_snippet": "et: 639 tasks, 5112 threads, 10 processors\nLoad average: 31.91, Mach factor: 0.4"
+        },
+        {
+          "offset": 1391,
+          "a_snippet": ": 791 tasks, 5016 threads, 10 processors\nLoad average: 11.84, Mach factor: 0.59\n",
+          "b_snippet": ": 639 tasks, 5112 threads, 10 processors\nLoad average: 31.91, Mach factor: 0.41\n"
+        },
+        {
+          "offset": 1430,
+          "a_snippet": "s\nLoad average: 11.84, Mach factor: 0.59\n/bin/machine           = unknown\n/usr/b",
+          "b_snippet": "s\nLoad average: 31.91, Mach factor: 0.41\n/bin/machine           = unknown\n/usr/b"
+        },
+        {
+          "offset": 1433,
+          "a_snippet": "oad average: 11.84, Mach factor: 0.59\n/bin/machine           = unknown\n/usr/bin/",
+          "b_snippet": "oad average: 31.91, Mach factor: 0.41\n/bin/machine           = unknown\n/usr/bin/"
+        },
+        {
+          "offset": 1452,
+          "a_snippet": " Mach factor: 0.59\n/bin/machine           = unknown\n/usr/bin/oslevel       = unk",
+          "b_snippet": " Mach factor: 0.41\n/bin/machine           = unknown\n/usr/bin/oslevel       = unk"
+        }
+      ]
+    },
+    {
+      "path": "stage2/build/host/aarch64-apple-darwin/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d/build/config.log",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 52899,
+      "size_check": 52900,
+      "sha256_orig": "3c49ba97ebac6cd55c283a9fd1bda770773906cc69b1f93a89d17998c8d99afe",
+      "sha256_check": "dcf731c91782c629954828ec10909bfd40500cdab83dd57caceadcb3257c5008",
+      "raw_equal": false,
+      "norm_store_nonce_equal": false,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false,
+      "first_norm_diffs": [
+        {
+          "offset": 1308,
+          "a_snippet": " processor set: 786 tasks, 5020 threads, 10 processors\nLoad average: 5.93, Mach ",
+          "b_snippet": " processor set: 616 tasks, 4875 threads, 10 processors\nLoad average: 10.30, Mach"
+        },
+        {
+          "offset": 1319,
+          "a_snippet": "set: 786 tasks, 5020 threads, 10 processors\nLoad average: 5.93, Mach factor: 4.1",
+          "b_snippet": "set: 616 tasks, 4875 threads, 10 processors\nLoad average: 10.30, Mach factor: 1."
+        },
+        {
+          "offset": 1361,
+          "a_snippet": "s\nLoad average: 5.93, Mach factor: 4.16\n/bin/machine           = unknown\n/usr/bi",
+          "b_snippet": "s\nLoad average: 10.30, Mach factor: 1.05\n/bin/machine           = unknown\n/usr/b"
+        },
+        {
+          "offset": 1365,
+          "a_snippet": "ad average: 5.93, Mach factor: 4.16\n/bin/machine           = unknown\n/usr/bin/os",
+          "b_snippet": "ad average: 10.30, Mach factor: 1.05\n/bin/machine           = unknown\n/usr/bin/o"
+        },
+        {
+          "offset": 1408,
+          "a_snippet": "chine           = unknown\n/usr/bin/oslevel       = unknown\n/bin/universe        ",
+          "b_snippet": "achine           = unknown\n/usr/bin/oslevel       = unknown\n/bin/universe       "
+        },
+        {
+          "offset": 1441,
+          "a_snippet": "n/oslevel       = unknown\n/bin/universe          = unknown\n\nPATH: /nix/store/<ST",
+          "b_snippet": "in/oslevel       = unknown\n/bin/universe          = unknown\n\nPATH: /nix/store/<S"
+        }
+      ]
+    },
+    {
+      "path": "stage2/build/host/aarch64-apple-darwin/process-1.6.29.0/build/config.log",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 40694,
+      "size_check": 40695,
+      "sha256_orig": "160f2aebeb6ea4ac063367d1536ecd96cb74fdab3bf7b6909179d6e93423206f",
+      "sha256_check": "f87ad1f6854d79f255cae06449240671a8365ac2076ebf89c50e0fe656497e2f",
+      "raw_equal": false,
+      "norm_store_nonce_equal": false,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false,
+      "first_norm_diffs": [
+        {
+          "offset": 1323,
+          "a_snippet": " processor set: 807 tasks, 5077 threads, 10 processors\nLoad average: 5.98, Mach ",
+          "b_snippet": " processor set: 726 tasks, 5083 threads, 10 processors\nLoad average: 13.08, Mach"
+        },
+        {
+          "offset": 1336,
+          "a_snippet": "t: 807 tasks, 5077 threads, 10 processors\nLoad average: 5.98, Mach factor: 4.63\n",
+          "b_snippet": "t: 726 tasks, 5083 threads, 10 processors\nLoad average: 13.08, Mach factor: 0.59"
+        },
+        {
+          "offset": 1376,
+          "a_snippet": "s\nLoad average: 5.98, Mach factor: 4.63\n/bin/machine           = unknown\n/usr/bi",
+          "b_snippet": "s\nLoad average: 13.08, Mach factor: 0.59\n/bin/machine           = unknown\n/usr/b"
+        },
+        {
+          "offset": 1423,
+          "a_snippet": "chine           = unknown\n/usr/bin/oslevel       = unknown\n/bin/universe        ",
+          "b_snippet": "achine           = unknown\n/usr/bin/oslevel       = unknown\n/bin/universe       "
+        },
+        {
+          "offset": 1456,
+          "a_snippet": "n/oslevel       = unknown\n/bin/universe          = unknown\n\nPATH: /nix/store/<ST",
+          "b_snippet": "in/oslevel       = unknown\n/bin/universe          = unknown\n\nPATH: /nix/store/<S"
+        },
+        {
+          "offset": 1489,
+          "a_snippet": "iverse          = unknown\n\nPATH: /nix/store/<STORE>\nPATH: /nix/store/<STORE>\nPAT",
+          "b_snippet": "niverse          = unknown\n\nPATH: /nix/store/<STORE>\nPATH: /nix/store/<STORE>\nPA"
+        }
+      ]
+    },
+    {
+      "path": "stage2/build/host/aarch64-apple-darwin/rts-1.0.3/build/config.log",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 272681,
+      "size_check": 272681,
+      "sha256_orig": "97b8649da707989c4deefadd423bcc09524bdfaa983425d1ae42aebcfa9ec826",
+      "sha256_check": "2832bb29c9be3b65bc7cb6b565a12eb38baacd2df9c177485a00d177cbc60e56",
+      "raw_equal": false,
+      "norm_store_nonce_equal": false,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false,
+      "first_norm_diffs": [
+        {
+          "offset": 1351,
+          "a_snippet": " processor set: 776 tasks, 4978 threads, 10 processors\nLoad average: 5.70, Mach ",
+          "b_snippet": " processor set: 611 tasks, 4845 threads, 10 processors\nLoad average: 8.08, Mach "
+        },
+        {
+          "offset": 1363,
+          "a_snippet": "et: 776 tasks, 4978 threads, 10 processors\nLoad average: 5.70, Mach factor: 4.89",
+          "b_snippet": "et: 611 tasks, 4845 threads, 10 processors\nLoad average: 8.08, Mach factor: 2.60"
+        },
+        {
+          "offset": 1404,
+          "a_snippet": "s\nLoad average: 5.70, Mach factor: 4.89\n/bin/machine           = unknown\n/usr/bi",
+          "b_snippet": "s\nLoad average: 8.08, Mach factor: 2.60\n/bin/machine           = unknown\n/usr/bi"
+        },
+        {
+          "offset": 1406,
+          "a_snippet": "Load average: 5.70, Mach factor: 4.89\n/bin/machine           = unknown\n/usr/bin/",
+          "b_snippet": "Load average: 8.08, Mach factor: 2.60\n/bin/machine           = unknown\n/usr/bin/"
+        },
+        {
+          "offset": 1423,
+          "a_snippet": "0, Mach factor: 4.89\n/bin/machine           = unknown\n/usr/bin/oslevel       = u",
+          "b_snippet": "8, Mach factor: 2.60\n/bin/machine           = unknown\n/usr/bin/oslevel       = u"
+        },
+        {
+          "offset": 1425,
+          "a_snippet": " Mach factor: 4.89\n/bin/machine           = unknown\n/usr/bin/oslevel       = unk",
+          "b_snippet": " Mach factor: 2.60\n/bin/machine           = unknown\n/usr/bin/oslevel       = unk"
+        }
+      ]
+    },
+    {
+      "path": "stage2/build/host/aarch64-apple-darwin/terminfo-0.4.1.7/build/config.log",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 13144,
+      "size_check": 13144,
+      "sha256_orig": "0b708f9599649989cac48cf0af3f0ea14cb6cee63d4dfbd49c659965c8164ea6",
+      "sha256_check": "3b64c6a4a1c89b6b45ee1df6b67ca1aa6efbc4595e878e947e04ba807a7383de",
+      "raw_equal": false,
+      "norm_store_nonce_equal": false,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false,
+      "first_norm_diffs": [
+        {
+          "offset": 1324,
+          "a_snippet": " processor set: 764 tasks, 5068 threads, 10 processors\nLoad average: 23.21, Mach",
+          "b_snippet": " processor set: 699 tasks, 5110 threads, 10 processors\nLoad average: 31.83, Mach"
+        },
+        {
+          "offset": 1336,
+          "a_snippet": "et: 764 tasks, 5068 threads, 10 processors\nLoad average: 23.21, Mach factor: 0.5",
+          "b_snippet": "et: 699 tasks, 5110 threads, 10 processors\nLoad average: 31.83, Mach factor: 0.3"
+        },
+        {
+          "offset": 1377,
+          "a_snippet": "s\nLoad average: 23.21, Mach factor: 0.56\n/bin/machine           = unknown\n/usr/b",
+          "b_snippet": "s\nLoad average: 31.83, Mach factor: 0.33\n/bin/machine           = unknown\n/usr/b"
+        },
+        {
+          "offset": 1380,
+          "a_snippet": "oad average: 23.21, Mach factor: 0.56\n/bin/machine           = unknown\n/usr/bin/",
+          "b_snippet": "oad average: 31.83, Mach factor: 0.33\n/bin/machine           = unknown\n/usr/bin/"
+        },
+        {
+          "offset": 1399,
+          "a_snippet": " Mach factor: 0.56\n/bin/machine           = unknown\n/usr/bin/oslevel       = unk",
+          "b_snippet": " Mach factor: 0.33\n/bin/machine           = unknown\n/usr/bin/oslevel       = unk"
+        }
+      ]
+    },
+    {
+      "path": "stage2/build/host/aarch64-apple-darwin/time-1.15/build/config.log",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 23333,
+      "size_check": 23334,
+      "sha256_orig": "198ac2156442cb25699c25791cbbc84faf298329bcd07544d438d2d32c1d7249",
+      "sha256_check": "8d83f1f6eaecf6f576dc42905926c33dce4e84ef6cc5031e3f5d511e5a65f1fe",
+      "raw_equal": false,
+      "norm_store_nonce_equal": false,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false,
+      "first_norm_diffs": [
+        {
+          "offset": 1322,
+          "a_snippet": "processor set: 781 tasks, 4983 threads, 10 processors\nLoad average: 6.46, Mach f",
+          "b_snippet": "processor set: 716 tasks, 5236 threads, 10 processors\nLoad average: 14.83, Mach "
+        },
+        {
+          "offset": 1332,
+          "a_snippet": "set: 781 tasks, 4983 threads, 10 processors\nLoad average: 6.46, Mach factor: 3.8",
+          "b_snippet": "set: 716 tasks, 5236 threads, 10 processors\nLoad average: 14.83, Mach factor: 0."
+        },
+        {
+          "offset": 1374,
+          "a_snippet": "s\nLoad average: 6.46, Mach factor: 3.88\n/bin/machine           = unknown\n/usr/bi",
+          "b_snippet": "s\nLoad average: 14.83, Mach factor: 0.91\n/bin/machine           = unknown\n/usr/b"
+        },
+        {
+          "offset": 1421,
+          "a_snippet": "chine           = unknown\n/usr/bin/oslevel       = unknown\n/bin/universe        ",
+          "b_snippet": "achine           = unknown\n/usr/bin/oslevel       = unknown\n/bin/universe       "
+        },
+        {
+          "offset": 1454,
+          "a_snippet": "n/oslevel       = unknown\n/bin/universe          = unknown\n\nPATH: /nix/store/<ST",
+          "b_snippet": "in/oslevel       = unknown\n/bin/universe          = unknown\n\nPATH: /nix/store/<S"
+        },
+        {
+          "offset": 1487,
+          "a_snippet": "iverse          = unknown\n\nPATH: /nix/store/<STORE>\nPATH: /nix/store/<STORE>\nPAT",
+          "b_snippet": "niverse          = unknown\n\nPATH: /nix/store/<STORE>\nPATH: /nix/store/<STORE>\nPA"
+        }
+      ]
+    },
+    {
+      "path": "stage2/build/host/aarch64-apple-darwin/unix-2.8.8.0/build/config.log",
+      "exists_orig": true,
+      "exists_check": true,
+      "size_orig": 228786,
+      "size_check": 228787,
+      "sha256_orig": "6365e941767d1f3499933d1e0db522f84b305f182d4a779b451283ac2b702622",
+      "sha256_check": "ab2ce58d02b85ce4b2903e2f05990f47d5d38e02b1ccc685a38f496373f02ab3",
+      "raw_equal": false,
+      "norm_store_nonce_equal": false,
+      "mtime_orig": 1.0,
+      "mtime_check": 1.0,
+      "mtime_epoch_normalized": false,
+      "first_norm_diffs": [
+        {
+          "offset": 1320,
+          "a_snippet": " processor set: 785 tasks, 5008 threads, 10 processors\nLoad average: 6.58, Mach ",
+          "b_snippet": " processor set: 692 tasks, 5113 threads, 10 processors\nLoad average: 16.76, Mach"
+        },
+        {
+          "offset": 1332,
+          "a_snippet": "et: 785 tasks, 5008 threads, 10 processors\nLoad average: 6.58, Mach factor: 3.50",
+          "b_snippet": "et: 692 tasks, 5113 threads, 10 processors\nLoad average: 16.76, Mach factor: 0.5"
+        },
+        {
+          "offset": 1373,
+          "a_snippet": "s\nLoad average: 6.58, Mach factor: 3.50\n/bin/machine           = unknown\n/usr/bi",
+          "b_snippet": "s\nLoad average: 16.76, Mach factor: 0.58\n/bin/machine           = unknown\n/usr/b"
+        },
+        {
+          "offset": 1420,
+          "a_snippet": "chine           = unknown\n/usr/bin/oslevel       = unknown\n/bin/universe        ",
+          "b_snippet": "achine           = unknown\n/usr/bin/oslevel       = unknown\n/bin/universe       "
+        },
+        {
+          "offset": 1453,
+          "a_snippet": "n/oslevel       = unknown\n/bin/universe          = unknown\n\nPATH: /nix/store/<ST",
+          "b_snippet": "in/oslevel       = unknown\n/bin/universe          = unknown\n\nPATH: /nix/store/<S"
+        },
+        {
+          "offset": 1486,
+          "a_snippet": "iverse          = unknown\n\nPATH: /nix/store/<STORE>\nPATH: /nix/store/<STORE>\nPAT",
+          "b_snippet": "niverse          = unknown\n\nPATH: /nix/store/<STORE>\nPATH: /nix/store/<STORE>\nPA"
+        }
+      ]
+    }
+  ],
+  "stage2_all_norm_equal": false
+}

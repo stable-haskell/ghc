@@ -1,0 +1,262 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "diagnostic": "D3",
+  "modules": [
+    {
+      "hi": "lib/aarch64-apple-darwin/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "fields_orig": {
+        "ABI hash": "5a1e8a6177468c1410fe1db4fed68f3d",
+        "interface hash": "dfd8bd09841877cc2f262bad49442060",
+        "src hash": "eafa2c921a78178169d018b0f386ab51",
+        "opt hash": "8f956f4cc63b417158715e07db9d0546",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "orphan hash": "31427dcccd228f16c90eaac199127c6f",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "export hash": "df36350d52843c8670a2386cfe6386b2",
+        "flags fingerprint": "4f8ef17ca3346740914e8ace07e0131b",
+        "flag hash": "4f8ef17ca3346740914e8ace07e0131b"
+      },
+      "fields_check": {
+        "ABI hash": "fcd16916bea598cdcc1a64bacb3bfd8c",
+        "interface hash": "416c3bf2f6980e728e2f9fb512a9aaa0",
+        "src hash": "569b96ae469fabf37c7da88f942da80b",
+        "opt hash": "8f956f4cc63b417158715e07db9d0546",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "orphan hash": "31427dcccd228f16c90eaac199127c6f",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "export hash": "df36350d52843c8670a2386cfe6386b2",
+        "flags fingerprint": "4f8ef17ca3346740914e8ace07e0131b",
+        "flag hash": "4f8ef17ca3346740914e8ace07e0131b"
+      },
+      "differing_fields": [
+        "ABI hash",
+        "interface hash",
+        "src hash"
+      ],
+      "flags_equal": true,
+      "input_files_found": [
+        {
+          "side": "orig",
+          "kind": "hs",
+          "path": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+          "sha256": "86da71fed19364baaff4b30cd4db463c54e1fa3bca8cdc0f3adbbf0a515ddf65",
+          "size": 4929
+        },
+        {
+          "side": "orig",
+          "kind": "hs",
+          "path": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+          "sha256": "86da71fed19364baaff4b30cd4db463c54e1fa3bca8cdc0f3adbbf0a515ddf65",
+          "size": 4929
+        },
+        {
+          "side": "orig",
+          "kind": "macros",
+          "path": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h",
+          "sha256": "88832b3a0ee852fc694ac2f7f8927037750fa8e5b8c82555721d5566455a47c9",
+          "size": 9354
+        },
+        {
+          "side": "orig",
+          "kind": "macros",
+          "path": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h",
+          "sha256": "88832b3a0ee852fc694ac2f7f8927037750fa8e5b8c82555721d5566455a47c9",
+          "size": 9354
+        },
+        {
+          "side": "check",
+          "kind": "hs",
+          "path": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+          "sha256": "86da71fed19364baaff4b30cd4db463c54e1fa3bca8cdc0f3adbbf0a515ddf65",
+          "size": 4929
+        },
+        {
+          "side": "check",
+          "kind": "hs",
+          "path": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+          "sha256": "86da71fed19364baaff4b30cd4db463c54e1fa3bca8cdc0f3adbbf0a515ddf65",
+          "size": 4929
+        },
+        {
+          "side": "check",
+          "kind": "macros",
+          "path": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h",
+          "sha256": "88832b3a0ee852fc694ac2f7f8927037750fa8e5b8c82555721d5566455a47c9",
+          "size": 9354
+        },
+        {
+          "side": "check",
+          "kind": "macros",
+          "path": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h",
+          "sha256": "88832b3a0ee852fc694ac2f7f8927037750fa8e5b8c82555721d5566455a47c9",
+          "size": 9354
+        }
+      ],
+      "input_pairwise_facts": [
+        {
+          "path": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h",
+          "sha256_equal": true,
+          "sha256_orig": "88832b3a0ee852fc694ac2f7f8927037750fa8e5b8c82555721d5566455a47c9",
+          "sha256_check": "88832b3a0ee852fc694ac2f7f8927037750fa8e5b8c82555721d5566455a47c9"
+        },
+        {
+          "path": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+          "sha256_equal": true,
+          "sha256_orig": "86da71fed19364baaff4b30cd4db463c54e1fa3bca8cdc0f3adbbf0a515ddf65",
+          "sha256_check": "86da71fed19364baaff4b30cd4db463c54e1fa3bca8cdc0f3adbbf0a515ddf65"
+        },
+        {
+          "path": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h",
+          "sha256_equal": true,
+          "sha256_orig": "88832b3a0ee852fc694ac2f7f8927037750fa8e5b8c82555721d5566455a47c9",
+          "sha256_check": "88832b3a0ee852fc694ac2f7f8927037750fa8e5b8c82555721d5566455a47c9"
+        },
+        {
+          "path": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+          "sha256_equal": true,
+          "sha256_orig": "86da71fed19364baaff4b30cd4db463c54e1fa3bca8cdc0f3adbbf0a515ddf65",
+          "sha256_check": "86da71fed19364baaff4b30cd4db463c54e1fa3bca8cdc0f3adbbf0a515ddf65"
+        }
+      ],
+      "addDependentFile_orig": [
+        [
+          ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h",
+          "c5cc4bd7ff544cde2e9a8c7a19af7b33"
+        ]
+      ],
+      "addDependentFile_check": [
+        [
+          ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h",
+          "c5cc4bd7ff544cde2e9a8c7a19af7b33"
+        ]
+      ],
+      "addDependentFile_content_hash_equal": true,
+      "usages_block_equal": true,
+      "ppr_equal_after_path_nonce_norm": false,
+      "first_diff_offset": 13,
+      "raw_hi_hex_window": {
+        "start": 5,
+        "orig": "39313430000000286b000020b600001eaa00001da10000010000ccefe1a098a1afecdf01e0c090cad4f58a932f00000033000100020001020000040003040003",
+        "check": "39313430000000285e000020a900001e9d00001d940000010000f29ce0b4affe8eb641a0d5a695d1f6e7978e0100000033000100020001020000040003040003"
+      }
+    },
+    {
+      "hi": "lib/aarch64-apple-darwin/haddock-api-2.33.0/Paths_haddock_api.hi",
+      "fields_orig": {
+        "ABI hash": "d36f9fce29f46e0e198996b94d7364a9",
+        "interface hash": "5aef26e1a7cd911b5576629a7aae0511",
+        "src hash": "f86ae5413fd67d6a5b707e07108c6b52",
+        "opt hash": "6f822c925311592eb184fbd12f3ace13",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "orphan hash": "31427dcccd228f16c90eaac199127c6f",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "export hash": "4b73fdae994fd7e0371c00c763638e20",
+        "flags fingerprint": "c565a70ff92130f7e1a4cb43d9137a17",
+        "flag hash": "c565a70ff92130f7e1a4cb43d9137a17"
+      },
+      "fields_check": {
+        "ABI hash": "81499ae763a1fa16bf6e7d4c841094a1",
+        "interface hash": "f28c81f315c80deb6fae5957083af8cd",
+        "src hash": "080a2e0c8d4dfa6316284c6f95158491",
+        "opt hash": "6f822c925311592eb184fbd12f3ace13",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "orphan hash": "31427dcccd228f16c90eaac199127c6f",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "export hash": "4b73fdae994fd7e0371c00c763638e20",
+        "flags fingerprint": "c565a70ff92130f7e1a4cb43d9137a17",
+        "flag hash": "c565a70ff92130f7e1a4cb43d9137a17"
+      },
+      "differing_fields": [
+        "ABI hash",
+        "interface hash",
+        "src hash"
+      ],
+      "flags_equal": true,
+      "input_files_found": [
+        {
+          "side": "orig",
+          "kind": "hs",
+          "path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/Paths_haddock_api.hs",
+          "sha256": "35f9621535a1aa60b02efaadb6f34c248f05745cdedaccdc8a8747b5baf998b3",
+          "size": 5023
+        },
+        {
+          "side": "orig",
+          "kind": "macros",
+          "path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/cabal_macros.h",
+          "sha256": "c62fb21db1464515b01a3191bb8f7565c9de0b2ef30305e6fcd912ba6a98b64a",
+          "size": 9779
+        },
+        {
+          "side": "check",
+          "kind": "hs",
+          "path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/Paths_haddock_api.hs",
+          "sha256": "35f9621535a1aa60b02efaadb6f34c248f05745cdedaccdc8a8747b5baf998b3",
+          "size": 5023
+        },
+        {
+          "side": "check",
+          "kind": "macros",
+          "path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/cabal_macros.h",
+          "sha256": "c62fb21db1464515b01a3191bb8f7565c9de0b2ef30305e6fcd912ba6a98b64a",
+          "size": 9779
+        }
+      ],
+      "input_pairwise_facts": [
+        {
+          "path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/cabal_macros.h",
+          "sha256_equal": true,
+          "sha256_orig": "c62fb21db1464515b01a3191bb8f7565c9de0b2ef30305e6fcd912ba6a98b64a",
+          "sha256_check": "c62fb21db1464515b01a3191bb8f7565c9de0b2ef30305e6fcd912ba6a98b64a"
+        },
+        {
+          "path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/Paths_haddock_api.hs",
+          "sha256_equal": true,
+          "sha256_orig": "35f9621535a1aa60b02efaadb6f34c248f05745cdedaccdc8a8747b5baf998b3",
+          "sha256_check": "35f9621535a1aa60b02efaadb6f34c248f05745cdedaccdc8a8747b5baf998b3"
+        }
+      ],
+      "addDependentFile_orig": [
+        [
+          ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/cabal_macros.h",
+          "6b483b977b3ca709d3fd1238ac98669b"
+        ]
+      ],
+      "addDependentFile_check": [
+        [
+          ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/cabal_macros.h",
+          "6b483b977b3ca709d3fd1238ac98669b"
+        ]
+      ],
+      "addDependentFile_content_hash_equal": true,
+      "usages_block_equal": true,
+      "ppr_equal_after_path_nonce_norm": false,
+      "first_diff_offset": 13,
+      "raw_hi_hex_window": {
+        "start": 5,
+        "orig": "39313430000000281b0000206a00001e6a00001d6100000100009ba2b6be9adcc9f75a918ab8d5a7d398bb550000003300010002000102000004000304000305",
+        "check": "39313430000000281c0000206b00001e6b00001d620000010000eb9ba0aeb1bea0c6f201cdf1ebc1f0aa96d76f00000033000100020001020000040003040003"
+      }
+    }
+  ],
+  "facts": [
+    "FACT: stage2 autogen Paths_*.hs and cabal_macros.h byte-identical baseline vs check for traced paths.",
+    "FACT: lib Paths_*.hi still differ in ABI/interface/src hashes with flags fingerprint equal.",
+    "FACT: addDependentFile lines and embedded content hashes equal in show-iface for both modules."
+  ],
+  "hypotheses": [
+    {
+      "id": "H-D3-1",
+      "claim": "src-hash drift is not explained by changed Paths_*.hs or cabal_macros.h bytes on disk",
+      "status": "supported_by_input_sha256_facts"
+    },
+    {
+      "id": "H-D3-2",
+      "claim": "src-hash records compile-session or TH/environment state not captured by preserved autogen files",
+      "status": "open"
+    }
+  ],
+  "falsifiable_next": "Compare ghc -E/-ddump-simpl or build logs for Paths_Cabal compile invocation timestamps/ids if preserved in stage2 logs (read-only); no rebuild."
+}

@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "diagnostic": "D1",
+  "compiler": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc",
+  "population_excluded_from_prior_census": 1257,
+  "parse_ok_984": 1257,
+  "parse_fail_984": 0,
+  "primary_class_counts_984_only": {
+    "flags_fingerprint_class": 1247,
+    "abi_or_src_changed": 10
+  },
+  "primary_by_location_984": {
+    "cabal-store/stage2": {
+      "flags_fingerprint_class": 609,
+      "abi_or_src_changed": 4
+    },
+    "stage2": {
+      "flags_fingerprint_class": 638,
+      "abi_or_src_changed": 6
+    }
+  },
+  "merged_with_prior_9140_census": {
+    "prior_parse_ok_9140": 8301,
+    "prior_parse_fail_excluded": 1257,
+    "d1_recovered_parse_ok": 1257,
+    "merged_total_parse_ok": 9558,
+    "merged_total_changed_hi_hi_boot": 9558,
+    "merged_primary_class_counts": {
+      "flags_fingerprint_class": 4720,
+      "abi_or_src_changed": 3915,
+      "interface_hash_only": 923
+    },
+    "merged_primary_rates_of_merged_parse_ok": {
+      "flags_fingerprint_class": 0.49382716049382713,
+      "abi_or_src_changed": 0.4096045197740113,
+      "interface_hash_only": 0.09656831973216154
+    },
+    "note": "Prior deep-triage/hi-census.ndjson and hi-census-summary.json are unchanged; merged rates live only in this D1 artifact."
+  },
+  "prior_evidence_preserved": [
+    "deep-triage/hi-census.ndjson",
+    "deep-triage/hi-census-summary.json",
+    "deep-triage/triage-summary.json"
+  ]
+}

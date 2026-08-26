@@ -1,0 +1,20 @@
+191|writeFileAtomic :: FilePath -> LBS.ByteString -> IO ()
+192|writeFileAtomic targetPath content = do
+193|  let targetFile = takeFileName targetPath
+194|  tmpDir <- getTemporaryDirectory
+195|  Exception.bracketOnError
+196|    (openBinaryTempFileWithDefaultPermissions tmpDir $ targetFile <.> "tmp")
+197|    (\(tmpPath, handle) -> hClose handle >> removeFile tmpPath)
+198|    ( \(tmpPath, handle) -> do
+199|        LBS.hPut handle content
+200|        hClose handle
+201|        renameFileWithRetry tmpPath targetPath
+202|    )
+203|
+204|-- | A robust 'renameFile' which retries with delay and
+205|-- switches to 'copyFile' as a backup implementation.
+206|renameFileWithRetry :: FilePath -> FilePath -> IO ()
+207|renameFileWithRetry srcPath targetPath =
+208|  renameFile srcPath targetPath `Exception.catch` retryRename 3
+209|  where
+210|    retryRename :: Word -> IOException -> IO ()

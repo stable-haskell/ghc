@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_addendum",
+  "addendum_id": "2026-08-26T041000Z-035000Z-rg48-p1-remediation",
+  "parent_review": "2026-08-26T035000Z-0020-rev47-d9b-paths-srchash-capture-design-adversarial-review",
+  "rg48_p1_01": "remediated",
+  "remediation": "Named let-bound ignorePathsSrcHashCaptureExc :: SomeException -> IO (); no ScopedTypeVariables; no typed lambda pattern",
+  "characterization_test": "test_hook_exception_handler_avoids_scoped_type_variables",
+  "open_p1_count": 0,
+  "d9b_design_tests_accepted": true,
+  "launch_permitted_now": false,
+  "artifact_hashes": {
+    "paths_srchash_capture.py": "bad647b1a8e41991954d648ee9a138a085d44a1263c6962db0fb695d474ef527",
+    "test_paths_srchash_capture_d9b_034000Z.py": "872802ca92952c2d66677ab7b74bfcbb9e380a341984d67004419aaa1eb4169a"
+  }
+}

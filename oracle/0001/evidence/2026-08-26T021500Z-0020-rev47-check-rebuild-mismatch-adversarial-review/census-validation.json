@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth",
+  "validated_at_utc": "2026-08-26T021500Z",
+  "ok": true,
+  "checks": {
+    "hi_census_ndjson_rows": 9558,
+    "matches_changed_hi_hi_boot": true,
+    "parse_ok": 8301,
+    "parse_fail": 1257,
+    "parse_fail_all_version_mismatch_9140_vs_9084": true,
+    "triage_summary_matches_ndjson": true,
+    "ppr_norm_eq": 0,
+    "raw_norm_eq": 0,
+    "primary_counts_sum": 9558,
+    "forensics_comparison_changed": 11639,
+    "deep_triage_wall_seconds": 987.4
+  },
+  "artifacts_present": [
+    "deep-triage/triage-summary.json",
+    "deep-triage/hi-census-summary.json",
+    "deep-triage/hi-census.ndjson",
+    "deep-triage/hi-deep-samples.json",
+    "deep-triage/macho-exec-census.json",
+    "deep-triage/object-archive-census.json",
+    "deep-triage/contaminants.json",
+    "comparison.json",
+    "exit-result.json"
+  ]
+}

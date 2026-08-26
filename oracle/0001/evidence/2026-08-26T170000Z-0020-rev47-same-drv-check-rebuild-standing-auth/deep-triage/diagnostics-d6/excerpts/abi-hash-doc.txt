@@ -1,0 +1,7 @@
+177|-- | Extends a PartialModIface with hashes of the ABI.
+178|--
+179|-- * The mi_mod_hash is the hash of the entire ABI
+180|-- * THe other fields are more specific hashes of parts of the ABI
+181|data IfaceAbiHashes = IfaceAbiHashes
+182|  { mi_abi_mod_hash :: !Fingerprint
+183|    -- ^ Hash of the ABI only

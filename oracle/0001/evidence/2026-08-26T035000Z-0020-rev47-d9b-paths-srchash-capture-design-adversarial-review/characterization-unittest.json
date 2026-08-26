@@ -1,0 +1,6 @@
+{
+  "ok": true,
+  "returncode": 0,
+  "tests": 13,
+  "command": "python3 -m unittest tests.provenance.test_paths_srchash_capture_d9b_034000Z"
+}

@@ -1,0 +1,8 @@
+cmd=/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/bin/ghc -package-db /nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/lib/package.conf.d -package Cabal-3.17.0.1 -O0 -o /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/lbi-helper-work/RenderLbiArgv /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/lbi-helper-work/RenderLbiArgv.hs
+rc=0
+stdout:
+[1 of 2] Compiling Main             ( /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/lbi-helper-work/RenderLbiArgv.hs, /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/lbi-helper-work/RenderLbiArgv.o )
+[2 of 2] Linking /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/lbi-helper-work/RenderLbiArgv
+
+stderr:
+

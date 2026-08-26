@@ -1,0 +1,28 @@
+{
+  "root": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth",
+  "root_label": "evidence_170000Z",
+  "exists": true,
+  "symlink_handling": "os.walk(followlinks=False); hash only S_ISREG files; symlink entries counted but not followed/hashed as the link itself",
+  "regular_files_seen": 163,
+  "symlinks_seen": 0,
+  "dirs_seen": 20,
+  "other_seen": 0,
+  "hash_ok": 163,
+  "hash_errors": 0,
+  "bytes_hashed": 94962916,
+  "matches": {
+    "569b96ae469fabf37c7da88f942da80b": [],
+    "080a2e0c8d4dfa6316284c6f95158491": []
+  },
+  "baseline_control_hits": {
+    "eafa2c921a78178169d018b0f386ab51": [],
+    "f86ae5413fd67d6a5b707e07108c6b52": []
+  },
+  "errors_head": [],
+  "wall_seconds": 0.205,
+  "match_counts": {
+    "569b96ae469fabf37c7da88f942da80b": 0,
+    "080a2e0c8d4dfa6316284c6f95158491": 0
+  },
+  "any_target_match": false
+}

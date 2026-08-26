@@ -1,0 +1,31 @@
+1482|makeNewModSummary :: HscEnv -> MakeNewModSummary -> IO ModSummary
+1483|makeNewModSummary hsc_env MakeNewModSummary{..} = do
+1484|  let PreprocessedImports{..} = nms_preimps
+1485|  obj_timestamp <- modificationTimeIfExists (ml_obj_file nms_location)
+1486|  dyn_obj_timestamp <- modificationTimeIfExists (ml_dyn_obj_file nms_location)
+1487|  hi_timestamp <- modificationTimeIfExists (ml_hi_file nms_location)
+1488|  hie_timestamp <- modificationTimeIfExists (ml_hie_file nms_location)
+1489|
+1490|  extra_sig_imports <- findExtraSigImports hsc_env nms_hsc_src pi_mod_name
+1491|  (implicit_sigs, _inst_deps) <- implicitRequirementsShallow (hscSetActiveUnitId (moduleUnitId nms_mod) hsc_env) pi_theimps
+1492|
+1493|  return $
+1494|        ModSummary
+1495|        { ms_mod = nms_mod
+1496|        , ms_hsc_src = nms_hsc_src
+1497|        , ms_location = nms_location
+1498|        , ms_hspp_file = pi_hspp_fn
+1499|        , ms_hspp_opts = pi_local_dflags
+1500|        , ms_hspp_buf  = Just pi_hspp_buf
+1501|        , ms_parsed_mod = Nothing
+1502|        , ms_srcimps = pi_srcimps
+1503|        , ms_textual_imps =
+1504|            ((,,) NormalLevel NoPkgQual . noLoc <$> extra_sig_imports) ++
+1505|            ((,,) NormalLevel NoPkgQual . noLoc <$> implicit_sigs) ++
+1506|            pi_theimps
+1507|        , ms_hs_hash = nms_src_hash
+1508|        , ms_iface_date = hi_timestamp
+1509|        , ms_hie_date = hie_timestamp
+1510|        , ms_obj_date = obj_timestamp
+1511|        , ms_dyn_obj_date = dyn_obj_timestamp
+1512|        }

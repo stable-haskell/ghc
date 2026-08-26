@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "decision_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "084ffc0afa901bfb5809e4200a8987c023bb63fc",
+  "reviewed_evidence": [
+    "oracle/0001/evidence/2026-08-26T032500Z-0020-rev47-d8-getfilehash-path-adversarial-review",
+    "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d8"
+  ],
+  "p0_count": 0,
+  "p1_count": 1,
+  "findings": [
+    {
+      "id": "R47-D9AUTH-P1-01",
+      "severity": "P1",
+      "label": "DECISION",
+      "title": "Split 032500Z D9: authorize A (D9a) only; keep B (D9b) false",
+      "detail": "032500Z explicitly did not permit D9 by D8 alone and offered a disjunction. This decision review authorizes only read-only pinned Cabal call-graph analysis of Paths_*.hs rewriting (rewriteFileLBS / writeFileAtomic / rewriteFileEx and equivalent) with emphasis on reachability after interface emission (D9a). Instrumented realization (D9b) stays false until D9a completes and a fresh review defines instrumentation, test seam, resource limits, and why it is not a retry or Wire20. Combined undifferentiated D9 is not authorized. fix/retry/wire20 remain false. This package does not execute D9a.",
+      "evidence_refs": [
+        "review.json",
+        "oracle/0001/evidence/2026-08-26T032500Z-0020-rev47-d8-getfilehash-path-adversarial-review/review.json"
+      ]
+    }
+  ],
+  "authorization": {
+    "d9a_permitted": true,
+    "d9b_permitted": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "execute_in_this_package": false
+  }
+}

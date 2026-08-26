@@ -1,0 +1,34 @@
+714|preprocessPipeline :: P m => PipeEnv -> HscEnv -> FilePath -> m (DynFlags, FilePath)
+715|preprocessPipeline pipe_env hsc_env input_fn = do
+716|  unlit_fn <-
+717|    runAfter (Unlit HsSrcFile) input_fn $ do
+718|      use (T_Unlit pipe_env hsc_env input_fn)
+719|
+720|
+721|  (dflags1, p_warns1, warns1) <- use (T_FileArgs hsc_env unlit_fn)
+722|  let hsc_env1 = hscSetFlags dflags1 hsc_env
+723|
+724|  (cpp_fn, hsc_env2)
+725|    <- runAfterFlag hsc_env1 (Cpp HsSrcFile) (xopt LangExt.Cpp) (unlit_fn, hsc_env1) $ do
+726|          cpp_fn <- use (T_Cpp pipe_env hsc_env1 unlit_fn)
+727|          (dflags2, _, _) <- use (T_FileArgs hsc_env1 cpp_fn)
+728|          let hsc_env2 = hscSetFlags dflags2 hsc_env1
+729|          return (cpp_fn, hsc_env2)
+730|
+731|
+732|  pp_fn <- runAfterFlag hsc_env2 (HsPp HsSrcFile) (gopt Opt_Pp) cpp_fn $
+733|            use (T_HsPp pipe_env hsc_env2 input_fn cpp_fn)
+734|
+735|  (dflags3, p_warns3, warns3)
+736|    <- if pp_fn == unlit_fn
+737|          -- Didn't run any preprocessors so don't need to reparse, would be nicer
+738|          -- if `T_FileArgs` recognised this.
+739|          then return (dflags1, p_warns1, warns1)
+740|          else do
+741|            -- Reparse with original hsc_env so that we don't get duplicated options
+742|            use (T_FileArgs hsc_env pp_fn)
+743|
+744|  let print_config = initPrintConfig dflags3
+745|  liftIO (printOrThrowDiagnostics (hsc_logger hsc_env) print_config (initDiagOpts dflags3) (GhcPsMessage <$> p_warns3))
+746|  liftIO (printOrThrowDiagnostics (hsc_logger hsc_env) print_config (initDiagOpts dflags3) (GhcDriverMessage <$> warns3))
+747|  return (dflags3, pp_fn)

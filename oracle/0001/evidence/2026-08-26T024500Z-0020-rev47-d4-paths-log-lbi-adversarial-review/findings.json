@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "084ffc0afa901bfb5809e4200a8987c023bb63fc",
+  "reviewed_evidence": [
+    "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4",
+    "oracle/0001/evidence/2026-08-26T023000Z-0020-rev47-d1-d3-diagnostics-adversarial-review"
+  ],
+  "p0_count": 1,
+  "p1_count": 3,
+  "findings": [
+    {
+      "id": "R47-D4-P0-01",
+      "severity": "P0",
+      "label": "INFERENCE",
+      "title": "Causal input still unknown after D4; fix not permitted",
+      "detail": "FACT: Exact compile-time argv and ghc response files for Paths_Cabal/Paths_haddock_api are ABSENT. FACT: LBI-reconstructed library argv is byte-identical baseline vs check (Cabal 70 tokens; haddock-api 86) and is labeled reconstruction only. FACT: Paths_*.o byte-identical while Paths_*.hi differ; flags fingerprints equal; autogen inputs identical (D3). INFERENCE: Neither logs nor persisted LBI isolate the src-hash drift input. characterization_sufficient_for_fix false; fix_permitted false.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d4/d4-summary.json",
+        "deep-triage/diagnostics-d4/exact-argv-absence.json",
+        "deep-triage/diagnostics-d4/lbi-render/"
+      ]
+    },
+    {
+      "id": "R47-D4-P1-01",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "D4 correctly refuses to invent exact argv",
+      "detail": "FACT: Zero .rsp/.args under either package tree; zero stage2 log mentions of Paths_Cabal/Paths_haddock_api; zero Cabal/haddock-api entries among 19 changed logs. LBI render is explicitly not_exact_compile_argv. Do not promote LBI argv to compile-time fact.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d4/exact-argv-absence.json",
+        "deep-triage/diagnostics-d4/README.md"
+      ]
+    },
+    {
+      "id": "R47-D4-P1-02",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "Object code identity narrows Paths_* drift to interface metadata",
+      "detail": "FACT: stage2 host Paths_Cabal.o and Paths_haddock_api.o sha256-equal baseline vs check; corresponding .hi differ. Combined with equal flags fingerprints, drift is in interface/ABI/src-hash metadata (and/or usage records), not in emitted native object bytes for these modules.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d4/d4-summary.json",
+        "deep-triage/diagnostics-d4/Cabal-3.17.0.1-d4.json",
+        "deep-triage/diagnostics-d4/haddock-api-2.33.0-d4.json"
+      ]
+    },
+    {
+      "id": "R47-D4-P1-03",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "LBI embeds baseline $out for both sides; package.cache still differs",
+      "detail": "FACT: Check-side setup-config LBI render still points -outputdir/-package-db/-optP at rrrvffhf… (same-drv check $out identity in persisted config). cabal-store stage2 package.conf.d .conf name sets equal; package.cache content differs. package.cache drift alone does not prove divergent Paths_* compile argv.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d4/lbi-render/Cabal-3.17.0.1.check.meta.txt",
+        "deep-triage/diagnostics-d4/package-db-ordering.json"
+      ]
+    }
+  ],
+  "challenges": {
+    "smallest_falsifiable_next_step": {
+      "id": "D5",
+      "label": "read-only",
+      "action": "Compare show-iface usage/import hashes for Paths_Cabal and Paths_haddock_api against dependency .hi content (baseline vs check) to test whether src/ABI drift is explained by imported interface hash changes without a rebuild. If usage hashes equal and imports identical after store norm, escalate only then to review-gated compile-time argv capture on a future authorized realization (not wire20; not a silent fix).",
+      "blocks": "lib Paths_* src-hash causal input"
+    },
+    "must_remain_false": ["fix_permitted", "retry_permitted", "wire20_permitted", "ac6"],
+    "not_permitted_by_this_review": [
+      "oracle/recipe code fix",
+      "standing-auth check-rebuild retry",
+      "wire20",
+      "treating LBI argv as exact compile argv"
+    ]
+  }
+}

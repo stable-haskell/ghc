@@ -1,0 +1,43 @@
+D1: ghc-9.8.4 re-parse...
+  d1_progress 200/1257
+  d1_progress 400/1257
+  d1_progress 600/1257
+  d1_progress 800/1257
+  d1_progress 1000/1257
+  d1_progress 1200/1257
+{
+  "prior_parse_ok_9140": 8301,
+  "prior_parse_fail_excluded": 1257,
+  "d1_recovered_parse_ok": 1257,
+  "merged_total_parse_ok": 9558,
+  "merged_total_changed_hi_hi_boot": 9558,
+  "merged_primary_class_counts": {
+    "flags_fingerprint_class": 4720,
+    "abi_or_src_changed": 3915,
+    "interface_hash_only": 923
+  },
+  "merged_primary_rates_of_merged_parse_ok": {
+    "flags_fingerprint_class": 0.49382716049382713,
+    "abi_or_src_changed": 0.4096045197740113,
+    "interface_hash_only": 0.09656831973216154
+  },
+  "note": "Prior deep-triage/hi-census.ndjson and hi-census-summary.json are unchanged; merged rates live only in this D1 artifact."
+}
+D2: bin/ghc Mach-O map...
+{
+  "outside_uuid_codesig_diff_bytes": 6804,
+  "first_diff_offset": 1864,
+  "by_segment_head": {
+    "__TEXT": 6804
+  }
+}
+D3: Paths_* input trace...
+{
+  "facts": [
+    "FACT: stage2 autogen Paths_*.hs and cabal_macros.h byte-identical baseline vs check for traced paths.",
+    "FACT: lib Paths_*.hi still differ in ABI/interface/src hashes with flags fingerprint equal.",
+    "FACT: addDependentFile lines and embedded content hashes equal in show-iface for both modules."
+  ],
+  "modules": 2
+}
+done wall=72.9s

@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "084ffc0afa901bfb5809e4200a8987c023bb63fc",
+  "reviewed_evidence": [
+    "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3",
+    "oracle/0001/evidence/2026-08-26T021500Z-0020-rev47-check-rebuild-mismatch-adversarial-review"
+  ],
+  "p0_count": 1,
+  "p1_count": 3,
+  "findings": [
+    {
+      "id": "R47-D123-P0-01",
+      "severity": "P0",
+      "label": "INFERENCE",
+      "title": "Causal input still unknown after D1-D3; fix not permitted",
+      "detail": "FACT: D1 merged census — 9558/9558 parse_ok with ghc-9.8.4 re-parse of 1257 excluded paths; merged primary: flags-fp 49.4% (4720), abi/src 41.0% (3915), iface-only 9.7% (923). FACT: D3 — lib Paths_Cabal/Paths_haddock_api have byte-identical autogen Paths_*.hs and cabal_macros.h baseline vs check, equal addDependentFile content hashes, yet ABI/interface/src hashes differ with stable flags. FACT: D2 audit — bin/ghc has 84916 outside-payload bytes (not wire-19 metadata-only). INFERENCE: preserved generated inputs do not explain lib Paths src-hash drift; compile-session or ordering state remains unisolated. fix_permitted false.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d1-d3/d1-ghc984-reparse/d1-summary.json",
+        "deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "deep-triage/diagnostics-d1-d3/d2-bin-ghc-macho/d2-measurement-audit.json"
+      ]
+    },
+    {
+      "id": "R47-D123-P1-01",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "D2 initial 6804 outside-bytes was truncated-scan defect",
+      "detail": "FACT: d2-summary.json reported 6804 because diff_regions capped at 500 regions (~97KiB into __TEXT). Full-file classify_macho gives 84916 outside bytes, 3186 codesig, 16 uuid; audit in d2-measurement-audit.json. Do not cite 6804; authoritative is 84916.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d1-d3/d2-bin-ghc-macho/d2-measurement-audit.json",
+        "deep-triage/diagnostics-d1-d3/d2-bin-ghc-macho/d2-summary-corrected.json",
+        "deep-triage/macho-exec-census.json"
+      ]
+    },
+    {
+      "id": "R47-D123-P1-02",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "D1 shifts population mix toward flags-fp vs partial census",
+      "detail": "FACT: 9140-only census had flags-fp 41.8% / abi-src 47.0% of 8301 parse_ok. Merged 9558 parse_ok: flags-fp 49.4% / abi-src 41.0%. Stage2/cabal-store/stage2 9084 paths are overwhelmingly flags-fp (1247/1257). Prior partial rates remain in hi-census-summary.json; merged rates only in d1-summary.json.",
+      "evidence_refs": [
+        "deep-triage/hi-census-summary.json",
+        "deep-triage/diagnostics-d1-d3/d1-ghc984-reparse/d1-summary.json"
+      ]
+    },
+    {
+      "id": "R47-D123-P1-03",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "D3 falsifies on-disk autogen input drift for lib Paths_*",
+      "detail": "FACT: All traced Paths_*.hs and cabal_macros.h pairs sha256_equal true. addDependentFile embedded hashes equal. Raw .hi first diff at offset 13 is header/word field drift, not flags-fp line. HYPOTHESIS H-D3-2 (compile-session state) remains open; not proven.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/"
+      ]
+    }
+  ],
+  "challenges": {
+    "smallest_falsifiable_next_step": {
+      "id": "D4",
+      "label": "read-only",
+      "action": "Search preserved stage2 build logs (19 changed .log files; 0 under lib/bin) for Paths_Cabal / Paths_haddock_api compile command lines, timestamps, and -ddump flags; compare baseline vs check normalized argv. If logs identical, escalate to TH/src-hash compiler-input isolation without rebuild.",
+      "blocks": "lib abi/src class causal input for Paths_*"
+    },
+    "must_remain_false": ["fix_permitted", "retry_permitted", "wire20_permitted", "ac6"]
+  }
+}

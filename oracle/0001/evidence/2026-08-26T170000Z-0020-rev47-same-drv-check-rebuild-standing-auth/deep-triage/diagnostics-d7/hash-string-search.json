@@ -1,0 +1,1112 @@
+{
+  "files_scanned": 2568,
+  "skipped_large": 2,
+  "hits": {
+    "569b96ae469fabf37c7da88f942da80b": [
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-deep-samples.json",
+        "rel": "deep-triage/hi-deep-samples.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census.ndjson",
+        "rel": "deep-triage/hi-census.ndjson",
+        "occurrences": 4
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census-summary.json",
+        "rel": "deep-triage/hi-census-summary.json",
+        "occurrences": 4
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/README.md",
+        "rel": "deep-triage/diagnostics-d6/README.md",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/d6-summary.json",
+        "rel": "deep-triage/diagnostics-d6/d6-summary.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/bindiff/Paths_Cabal.check.norm.txt",
+        "rel": "deep-triage/diagnostics-d6/bindiff/Paths_Cabal.check.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-ghc_src_pin.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-ghc_src_pin.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_out.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-check_out.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-baseline_out.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-baseline_out.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_preserved_copy.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-check_preserved_copy.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-evidence_170000Z.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-evidence_170000Z.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "rel": "deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.norm.txt",
+        "rel": "deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+        "rel": "deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/d5-summary.json",
+        "rel": "deep-triage/diagnostics-d5/d5-summary.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/Paths_Cabal-d5.json",
+        "rel": "deep-triage/diagnostics-d5/Paths_Cabal-d5.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/README.md",
+        "rel": "deep-triage/diagnostics-d5/README.md",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_Cabal.check.norm.txt",
+        "rel": "deep-triage/diagnostics-d5/show-iface/Paths_Cabal.check.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_Cabal.check.raw.txt",
+        "rel": "deep-triage/diagnostics-d5/show-iface/Paths_Cabal.check.raw.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+        "rel": "deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/Cabal-3.17.0.1-d4.json",
+        "rel": "deep-triage/diagnostics-d4/Cabal-3.17.0.1-d4.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/forensics/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+        "rel": "forensics/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_d6_review",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T030500Z-0020-rev47-d6-src-hash-characterization-adversarial-review/review.json",
+        "rel": "review.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-deep-samples.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-deep-samples.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census.ndjson",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census.ndjson",
+        "occurrences": 4
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census-summary.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census-summary.json",
+        "occurrences": 4
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/README.md",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/README.md",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/d6-summary.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/d6-summary.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/bindiff/Paths_Cabal.check.norm.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/bindiff/Paths_Cabal.check.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-ghc_src_pin.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-ghc_src_pin.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_out.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_out.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-baseline_out.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-baseline_out.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_preserved_copy.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_preserved_copy.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-evidence_170000Z.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-evidence_170000Z.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.norm.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/d5-summary.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/d5-summary.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/Paths_Cabal-d5.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/Paths_Cabal-d5.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/README.md",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/README.md",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_Cabal.check.norm.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_Cabal.check.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_Cabal.check.raw.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_Cabal.check.raw.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/Cabal-3.17.0.1-d4.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/Cabal-3.17.0.1-d4.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/forensics/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/forensics/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T030500Z-0020-rev47-d6-src-hash-characterization-adversarial-review/review.json",
+        "rel": "2026-08-26T030500Z-0020-rev47-d6-src-hash-characterization-adversarial-review/review.json",
+        "occurrences": 1
+      }
+    ],
+    "080a2e0c8d4dfa6316284c6f95158491": [
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-deep-samples.json",
+        "rel": "deep-triage/hi-deep-samples.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census.ndjson",
+        "rel": "deep-triage/hi-census.ndjson",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census-summary.json",
+        "rel": "deep-triage/hi-census-summary.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/README.md",
+        "rel": "deep-triage/diagnostics-d6/README.md",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/d6-summary.json",
+        "rel": "deep-triage/diagnostics-d6/d6-summary.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/bindiff/Paths_haddock_api.check.norm.txt",
+        "rel": "deep-triage/diagnostics-d6/bindiff/Paths_haddock_api.check.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-ghc_src_pin.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-ghc_src_pin.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_out.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-check_out.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-baseline_out.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-baseline_out.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_preserved_copy.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-check_preserved_copy.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-evidence_170000Z.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-evidence_170000Z.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "rel": "deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.norm.txt",
+        "rel": "deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt",
+        "rel": "deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/d5-summary.json",
+        "rel": "deep-triage/diagnostics-d5/d5-summary.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/README.md",
+        "rel": "deep-triage/diagnostics-d5/README.md",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/Paths_haddock_api-d5.json",
+        "rel": "deep-triage/diagnostics-d5/Paths_haddock_api-d5.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_haddock_api.check.norm.txt",
+        "rel": "deep-triage/diagnostics-d5/show-iface/Paths_haddock_api.check.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_haddock_api.check.raw.txt",
+        "rel": "deep-triage/diagnostics-d5/show-iface/Paths_haddock_api.check.raw.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt",
+        "rel": "deep-triage/show-iface-deep/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/haddock-api-2.33.0-d4.json",
+        "rel": "deep-triage/diagnostics-d4/haddock-api-2.33.0-d4.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/forensics/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt",
+        "rel": "forensics/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-deep-samples.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-deep-samples.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census.ndjson",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census.ndjson",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census-summary.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census-summary.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/README.md",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/README.md",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/d6-summary.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/d6-summary.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/bindiff/Paths_haddock_api.check.norm.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/bindiff/Paths_haddock_api.check.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-ghc_src_pin.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-ghc_src_pin.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_out.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_out.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-baseline_out.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-baseline_out.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_preserved_copy.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_preserved_copy.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-evidence_170000Z.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-evidence_170000Z.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.norm.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/d5-summary.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/d5-summary.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/README.md",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/README.md",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/Paths_haddock_api-d5.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/Paths_haddock_api-d5.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_haddock_api.check.norm.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_haddock_api.check.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_haddock_api.check.raw.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_haddock_api.check.raw.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/haddock-api-2.33.0-d4.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/haddock-api-2.33.0-d4.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/forensics/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/forensics/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt",
+        "occurrences": 1
+      }
+    ],
+    "eafa2c921a78178169d018b0f386ab51": [
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-deep-samples.json",
+        "rel": "deep-triage/hi-deep-samples.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census.ndjson",
+        "rel": "deep-triage/hi-census.ndjson",
+        "occurrences": 4
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census-summary.json",
+        "rel": "deep-triage/hi-census-summary.json",
+        "occurrences": 4
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/README.md",
+        "rel": "deep-triage/diagnostics-d6/README.md",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/d6-summary.json",
+        "rel": "deep-triage/diagnostics-d6/d6-summary.json",
+        "occurrences": 5
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/bindiff/Paths_Cabal.orig.norm.txt",
+        "rel": "deep-triage/diagnostics-d6/bindiff/Paths_Cabal.orig.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-ghc_src_pin.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-ghc_src_pin.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_out.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-check_out.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-baseline_out.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-baseline_out.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_preserved_copy.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-check_preserved_copy.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-evidence_170000Z.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-evidence_170000Z.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "rel": "deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.norm.txt",
+        "rel": "deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+        "rel": "deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/d5-summary.json",
+        "rel": "deep-triage/diagnostics-d5/d5-summary.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/Paths_Cabal-d5.json",
+        "rel": "deep-triage/diagnostics-d5/Paths_Cabal-d5.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/README.md",
+        "rel": "deep-triage/diagnostics-d5/README.md",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_Cabal.orig.raw.txt",
+        "rel": "deep-triage/diagnostics-d5/show-iface/Paths_Cabal.orig.raw.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_Cabal.orig.norm.txt",
+        "rel": "deep-triage/diagnostics-d5/show-iface/Paths_Cabal.orig.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+        "rel": "deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/Cabal-3.17.0.1-d4.json",
+        "rel": "deep-triage/diagnostics-d4/Cabal-3.17.0.1-d4.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/forensics/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+        "rel": "forensics/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_d6_review",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T030500Z-0020-rev47-d6-src-hash-characterization-adversarial-review/review.json",
+        "rel": "review.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-deep-samples.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-deep-samples.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census.ndjson",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census.ndjson",
+        "occurrences": 4
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census-summary.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census-summary.json",
+        "occurrences": 4
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/README.md",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/README.md",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/d6-summary.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/d6-summary.json",
+        "occurrences": 5
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/bindiff/Paths_Cabal.orig.norm.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/bindiff/Paths_Cabal.orig.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-ghc_src_pin.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-ghc_src_pin.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_out.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_out.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-baseline_out.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-baseline_out.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_preserved_copy.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_preserved_copy.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-evidence_170000Z.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-evidence_170000Z.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.norm.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/d5-summary.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/d5-summary.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/Paths_Cabal-d5.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/Paths_Cabal-d5.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/README.md",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/README.md",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_Cabal.orig.raw.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_Cabal.orig.raw.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_Cabal.orig.norm.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_Cabal.orig.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/Cabal-3.17.0.1-d4.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/Cabal-3.17.0.1-d4.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/forensics/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/forensics/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T030500Z-0020-rev47-d6-src-hash-characterization-adversarial-review/review.json",
+        "rel": "2026-08-26T030500Z-0020-rev47-d6-src-hash-characterization-adversarial-review/review.json",
+        "occurrences": 1
+      }
+    ],
+    "f86ae5413fd67d6a5b707e07108c6b52": [
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-deep-samples.json",
+        "rel": "deep-triage/hi-deep-samples.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census.ndjson",
+        "rel": "deep-triage/hi-census.ndjson",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census-summary.json",
+        "rel": "deep-triage/hi-census-summary.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/README.md",
+        "rel": "deep-triage/diagnostics-d6/README.md",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/d6-summary.json",
+        "rel": "deep-triage/diagnostics-d6/d6-summary.json",
+        "occurrences": 5
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/bindiff/Paths_haddock_api.orig.norm.txt",
+        "rel": "deep-triage/diagnostics-d6/bindiff/Paths_haddock_api.orig.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-ghc_src_pin.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-ghc_src_pin.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_out.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-check_out.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-baseline_out.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-baseline_out.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_preserved_copy.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-check_preserved_copy.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-evidence_170000Z.json",
+        "rel": "deep-triage/diagnostics-d7/md5-scan-evidence_170000Z.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "rel": "deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.norm.txt",
+        "rel": "deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt",
+        "rel": "deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/d5-summary.json",
+        "rel": "deep-triage/diagnostics-d5/d5-summary.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/README.md",
+        "rel": "deep-triage/diagnostics-d5/README.md",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/Paths_haddock_api-d5.json",
+        "rel": "deep-triage/diagnostics-d5/Paths_haddock_api-d5.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_haddock_api.orig.raw.txt",
+        "rel": "deep-triage/diagnostics-d5/show-iface/Paths_haddock_api.orig.raw.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_haddock_api.orig.norm.txt",
+        "rel": "deep-triage/diagnostics-d5/show-iface/Paths_haddock_api.orig.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt",
+        "rel": "deep-triage/show-iface-deep/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/haddock-api-2.33.0-d4.json",
+        "rel": "deep-triage/diagnostics-d4/haddock-api-2.33.0-d4.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_170000Z",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/forensics/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt",
+        "rel": "forensics/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_d6_review",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T030500Z-0020-rev47-d6-src-hash-characterization-adversarial-review/review.json",
+        "rel": "review.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-deep-samples.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-deep-samples.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census.ndjson",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census.ndjson",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census-summary.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/hi-census-summary.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/README.md",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/README.md",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/d6-summary.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/d6-summary.json",
+        "occurrences": 5
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/bindiff/Paths_haddock_api.orig.norm.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6/bindiff/Paths_haddock_api.orig.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-ghc_src_pin.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-ghc_src_pin.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_out.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_out.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-baseline_out.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-baseline_out.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_preserved_copy.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-check_preserved_copy.json",
+        "occurrences": 2
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-evidence_170000Z.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d7/md5-scan-evidence_170000Z.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.norm.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d1-d3/d3-paths-trace/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/d5-summary.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/d5-summary.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/README.md",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/README.md",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/Paths_haddock_api-d5.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/Paths_haddock_api-d5.json",
+        "occurrences": 3
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_haddock_api.orig.raw.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_haddock_api.orig.raw.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_haddock_api.orig.norm.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5/show-iface/Paths_haddock_api.orig.norm.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/haddock-api-2.33.0-d4.json",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/haddock-api-2.33.0-d4.json",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/forensics/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt",
+        "rel": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/forensics/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt",
+        "occurrences": 1
+      },
+      {
+        "root_label": "evidence_parent_reviews",
+        "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T030500Z-0020-rev47-d6-src-hash-characterization-adversarial-review/review.json",
+        "rel": "2026-08-26T030500Z-0020-rev47-d6-src-hash-characterization-adversarial-review/review.json",
+        "occurrences": 1
+      }
+    ]
+  },
+  "hit_counts": {
+    "569b96ae469fabf37c7da88f942da80b": 46,
+    "080a2e0c8d4dfa6316284c6f95158491": 44,
+    "eafa2c921a78178169d018b0f386ab51": 46,
+    "f86ae5413fd67d6a5b707e07108c6b52": 46
+  }
+}

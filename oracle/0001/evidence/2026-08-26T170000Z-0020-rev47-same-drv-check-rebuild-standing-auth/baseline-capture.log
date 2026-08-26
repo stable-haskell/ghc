@@ -1,0 +1,54 @@
+walking tree...
+  hashed 2000/23481
+  hashed 4000/23481
+  hashed 6000/23481
+  hashed 8000/23481
+  hashed 10000/23481
+  hashed 12000/23481
+  hashed 14000/23481
+  hashed 16000/23481
+  hashed 18000/23481
+  hashed 20000/23481
+  hashed 22000/23481
+parsing 12120 .hi via --show-iface...
+  hi 2500/12120
+  hi 3000/12120
+  hi 3500/12120
+  hi 4000/12120
+  hi 4500/12120
+  hi 5000/12120
+  hi 5500/12120
+  hi 6000/12120
+  hi 6500/12120
+  hi 9500/12120
+  hi 10000/12120
+  hi 10500/12120
+  hi 11000/12120
+  hi 11500/12120
+  hi 12000/12120
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-25T23:51:16Z",
+  "head": "084ffc0",
+  "drv": "/nix/store/4q5aj1ps08fs65r8pgq6d52lf8jsgjzc-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14",
+  "nix_output_hash": "sha256:172nmfw9l2s3sz7yl1ana46s8zvb4slrj3s2hc2pl9qj9dqjrpxw",
+  "binary_sha256_ghc": "87f81d5627f8af89a2e0fb6a9a35b8302440b73095496ec3558d6d20edafa10c",
+  "nix_store_valid": true,
+  "gc_root": ".cache/native-ghc-standing-auth-rev47-first",
+  "file_count": 23481,
+  "hi_count": 12120,
+  "hi_parse_ok": 7443,
+  "mach_o": {
+    "path": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "sha256": "87f81d5627f8af89a2e0fb6a9a35b8302440b73095496ec3558d6d20edafa10c",
+    "byte_len": 160999632,
+    "lc_uuid": "74FD70B1-FAA7-3EE5-8F86-C375FDF85DA2",
+    "cdhash": "02483b107d4a198d31453bacefa2474fca6fa1e9"
+  },
+  "wall_seconds": 1176.2,
+  "authorizing_review": "2026-08-26T163500Z-0020-rev47-first-realization-success-adversarial-review",
+  "not_wire_20": true
+}

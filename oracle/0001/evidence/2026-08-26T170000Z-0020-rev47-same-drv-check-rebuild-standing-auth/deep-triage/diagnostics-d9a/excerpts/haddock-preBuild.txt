@@ -1,0 +1,6 @@
+363|        pbci = SetupHooks.PreBuildComponentInputs (BuildHaddock flags) lbi' target
+364|
+365|      -- See Note [Hi Haddock Recompilation Avoidance]
+366|      reusingGHCCompilationArtifacts verbosity tmpFileOpts mbWorkDir lbi bi clbi version $ \haddockArtifactsDirs -> do
+367|        mons <- preBuildComponent (preBuildHook pbci) verbosity lbi' target
+368|        preprocessComponent pkg_descr component lbi' clbi False verbosity suffixes

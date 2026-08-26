@@ -1,0 +1,2 @@
+1744|  mapM_ (putFS bh) (elems (array (0,sz-1) (nonDetEltsUFM dict)))
+1745|    -- It's OK to use nonDetEltsUFM here because the elements have indices

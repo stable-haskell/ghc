@@ -1,0 +1,184 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "diagnostic": "D5",
+  "wall_seconds": 18.296,
+  "baseline_out": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/mbc1anadgvqxnf2rpl25cxp9rzwq3njm-ghc-jvm-native-oracle-9.14",
+  "method": "Fresh ghc --show-iface on lib Paths_*.hi and dependency .hi; normalize store/nonce paths; compare header fields and usages; map each usage hash to observed-equal fields on candidate dependency .hi; no assumed field semantics.",
+  "facts": [
+    "FACT: Paths_Cabal header diffs: ['ABI hash', 'interface hash', 'src hash']; equal fields include: ['export avails hash', 'flags: fingerprint', 'hpc hash', 'opt hash', 'orphan hash', 'orphan-like hash', 'plugin hash'].",
+    "FACT: Paths_Cabal usage import module+hash list equal=True; addDependentFile equal=True.",
+    "FACT: Paths_Cabal preferred deps with header-field drift: ['GHC.Internal.Base', 'GHC.Internal.Types'].",
+    "FACT: Paths_Cabal usage-hash observed field matches on preferred .hi (orig): {'Control.Exception': ['ABI hash'], 'Data.Version': ['ABI hash'], 'Prelude': ['ABI hash'], 'System.Environment': ['ABI hash'], 'GHC.Internal.Base': ['ABI hash'], 'GHC.Internal.Classes': ['ABI hash'], 'GHC.Internal.Data.Version': ['ABI hash'], 'GHC.Internal.IO': ['ABI hash'], 'GHC.Internal.IO.Exception': ['ABI hash'], 'GHC.Internal.System.Environment': ['ABI hash'], 'GHC.Internal.Types': ['ABI hash']}.",
+    "INFERENCE (INFERENCE): Usage/import hash tokens are equal, but some preferred dependency .hi header fields differ. Recorded usage hashes did not change; inheritance via usage section is not observed. Dependency drift exists but is not reflected in Paths usages tokens.",
+    "FACT: Paths_haddock_api header diffs: ['ABI hash', 'interface hash', 'src hash']; equal fields include: ['export avails hash', 'flags: fingerprint', 'hpc hash', 'opt hash', 'orphan hash', 'orphan-like hash', 'plugin hash'].",
+    "FACT: Paths_haddock_api usage import module+hash list equal=True; addDependentFile equal=True.",
+    "FACT: Paths_haddock_api preferred deps with header-field drift: ['GHC.Internal.Base', 'GHC.Internal.Types'].",
+    "FACT: Paths_haddock_api usage-hash observed field matches on preferred .hi (orig): {'Control.Exception': ['ABI hash'], 'Data.Version': ['ABI hash'], 'Prelude': ['ABI hash'], 'System.Environment': ['ABI hash'], 'GHC.Internal.Base': ['ABI hash'], 'GHC.Internal.Classes': ['ABI hash'], 'GHC.Internal.Data.Version': ['ABI hash'], 'GHC.Internal.IO': ['ABI hash'], 'GHC.Internal.IO.Exception': ['ABI hash'], 'GHC.Internal.System.Environment': ['ABI hash'], 'GHC.Internal.Types': ['ABI hash']}.",
+    "INFERENCE (INFERENCE): Usage/import hash tokens are equal, but some preferred dependency .hi header fields differ. Recorded usage hashes did not change; inheritance via usage section is not observed. Dependency drift exists but is not reflected in Paths usages tokens.",
+    "FACT: Observed equality \u2014 every Paths_* usage import hash equals the preferred dependency .hi 'ABI hash' field on both baseline and check (not the 'interface hash' field).",
+    "FACT: Among Paths_* preferred deps, only GHC.Internal.Base and GHC.Internal.Types have header drift; that drift is interface-hash-only. Their ABI hash, src hash, flags fingerprint, and opt hash are equal baseline vs check.",
+    "FACT: GHC.Internal.Base and GHC.Internal.Types each have usage import lists equal baseline vs check; none of their preferred imports show further header-field drift (transitive depth-1 first-divergence stops at Base/Types themselves).",
+    "FACT: Therefore Paths_* recorded usage tokens track stable ABI hashes and do not reflect Base/Types interface-hash drift.",
+    "INFERENCE: Paths_* ABI/interface/src drift is not inherited through the usages/import-hash section from dependency interface hashes. Base/Types show a parallel interface-hash-only drift with stable ABI/src/usages. Paths_* additionally differs in src hash and ABI hash despite identical usages and (D3) identical autogen source bytes \u2014 consistent with non-usage/local session contribution to those fields (field semantics not assumed beyond observed inequalities)."
+  ],
+  "targets": [
+    {
+      "id": "Paths_Cabal",
+      "usage_imports_equal": true,
+      "header_diffs": {
+        "ABI hash": {
+          "orig": "5a1e8a6177468c1410fe1db4fed68f3d",
+          "check": "fcd16916bea598cdcc1a64bacb3bfd8c"
+        },
+        "interface hash": {
+          "orig": "dfd8bd09841877cc2f262bad49442060",
+          "check": "416c3bf2f6980e728e2f9fb512a9aaa0"
+        },
+        "src hash": {
+          "orig": "eafa2c921a78178169d018b0f386ab51",
+          "check": "569b96ae469fabf37c7da88f942da80b"
+        }
+      },
+      "deps_with_header_drift": [
+        "GHC.Internal.Base",
+        "GHC.Internal.Types"
+      ],
+      "inherited_from_dependency_interface_hashes": false,
+      "consistent_with_local_session_state": true,
+      "first_norm_line_diff": {
+        "line_index_0based": 7,
+        "line_number_1based": 8,
+        "orig": "  ABI hash: 5a1e8a6177468c1410fe1db4fed68f3d",
+        "check": "  ABI hash: fcd16916bea598cdcc1a64bacb3bfd8c"
+      },
+      "transitive_first_divergence_min_depth": 0,
+      "transitive_first_divergences": [
+        {
+          "module": "GHC.Internal.Base",
+          "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Base.hi",
+          "diffs": [
+            "interface hash"
+          ]
+        },
+        {
+          "module": "GHC.Internal.Types",
+          "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Types.hi",
+          "diffs": [
+            "interface hash"
+          ]
+        }
+      ],
+      "inherited_via_usage_section": false,
+      "parallel_dep_interface_hash_drift": [
+        "GHC.Internal.Base",
+        "GHC.Internal.Types"
+      ]
+    },
+    {
+      "id": "Paths_haddock_api",
+      "usage_imports_equal": true,
+      "header_diffs": {
+        "ABI hash": {
+          "orig": "d36f9fce29f46e0e198996b94d7364a9",
+          "check": "81499ae763a1fa16bf6e7d4c841094a1"
+        },
+        "interface hash": {
+          "orig": "5aef26e1a7cd911b5576629a7aae0511",
+          "check": "f28c81f315c80deb6fae5957083af8cd"
+        },
+        "src hash": {
+          "orig": "f86ae5413fd67d6a5b707e07108c6b52",
+          "check": "080a2e0c8d4dfa6316284c6f95158491"
+        }
+      },
+      "deps_with_header_drift": [
+        "GHC.Internal.Base",
+        "GHC.Internal.Types"
+      ],
+      "inherited_from_dependency_interface_hashes": false,
+      "consistent_with_local_session_state": true,
+      "first_norm_line_diff": {
+        "line_index_0based": 7,
+        "line_number_1based": 8,
+        "orig": "  ABI hash: d36f9fce29f46e0e198996b94d7364a9",
+        "check": "  ABI hash: 81499ae763a1fa16bf6e7d4c841094a1"
+      },
+      "transitive_first_divergence_min_depth": 0,
+      "transitive_first_divergences": [
+        {
+          "module": "GHC.Internal.Base",
+          "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Base.hi",
+          "diffs": [
+            "interface hash"
+          ]
+        },
+        {
+          "module": "GHC.Internal.Types",
+          "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Types.hi",
+          "diffs": [
+            "interface hash"
+          ]
+        }
+      ],
+      "inherited_via_usage_section": false,
+      "parallel_dep_interface_hash_drift": [
+        "GHC.Internal.Base",
+        "GHC.Internal.Types"
+      ]
+    }
+  ],
+  "gates_reminder": {
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "ac6": false
+  },
+  "falsifiable_next_candidates": [
+    "D6: isolate which non-usage Self-Recomp / fingerprint inputs can change src hash with identical usages and identical source bytes (read-only GHC docs/source citation + preserved .hi binary field offsets) \u2014 still no recipe fix.",
+    "Compile-time argv capture remains review-gated; not authorized by D5."
+  ],
+  "determination": {
+    "inherited_via_usage_import_hashes": false,
+    "dependency_interface_hash_drift_present_in_import_closure": true,
+    "dependency_interface_hash_drift_modules": [
+      "GHC.Internal.Base",
+      "GHC.Internal.Types"
+    ],
+    "dependency_drift_kind": "interface_hash_only_ABI_src_flags_opt_stable",
+    "paths_drift_kind": "ABI_hash_and_interface_hash_and_src_hash",
+    "consistent_with_local_or_non_usage_session_state_for_paths": true,
+    "note": "Do not equate usage hash with interface hash; observed match is to ABI hash field label only."
+  },
+  "transitive_first_divergence": {
+    "min_depth_among_paths_imports": 0,
+    "modules": [
+      {
+        "module": "GHC.Internal.Base",
+        "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Base.hi",
+        "ABI_hash_equal": true,
+        "ABI_hash": "cffdb3985cf81cecae3531df4d88bff4",
+        "interface_hash_orig": "a4e9bba72eedd21a5996e3a3f385e8b4",
+        "interface_hash_check": "abd2cd94643ebd13b1e9aac3e4a5287d",
+        "src_hash_equal": true,
+        "src_hash": "b5da083da00b11b1296904ff75abd30d",
+        "usages_equal": true,
+        "depth1_import_header_drift_count": 0
+      },
+      {
+        "module": "GHC.Internal.Types",
+        "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Types.hi",
+        "ABI_hash_equal": true,
+        "ABI_hash": "7d23df6381a0a43ffe5f6133a5611290",
+        "interface_hash_orig": "dcf2a8518825bc7d1538bdfb2723f99a",
+        "interface_hash_check": "fb130591dc3d23efa2acbe79390d35d3",
+        "src_hash_equal": true,
+        "src_hash": "cc1ed32ce5c8f094f763c7f3491c7173",
+        "usages_equal": true,
+        "depth1_import_header_drift_count": 0
+      }
+    ]
+  }
+}

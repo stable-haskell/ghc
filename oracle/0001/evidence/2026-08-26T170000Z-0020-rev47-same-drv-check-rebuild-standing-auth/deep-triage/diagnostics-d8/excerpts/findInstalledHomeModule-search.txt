@@ -1,0 +1,37 @@
+451|findInstalledHomeModule :: FinderCache -> FinderOpts -> UnitId -> ModuleName -> IO InstalledFindResult
+452|findInstalledHomeModule fc fopts home_unit mod_name = do
+453|  homeSearchCache fc home_unit mod_name $
+454|   let
+455|     maybe_working_dir = finder_workingDirectory fopts
+456|     home_path = case maybe_working_dir of
+457|                  Nothing -> finder_importPaths fopts
+458|                  Just fp -> augmentImports fp (finder_importPaths fopts)
+459|     hi_dir_path =
+460|      case finder_hiDir fopts of
+461|        Just hiDir -> case maybe_working_dir of
+462|          Nothing -> [hiDir]
+463|          Just fp -> [fp </> hiDir]
+464|        Nothing -> home_path
+465|     hisuf = finder_hiSuf fopts
+466|     mod = mkModule home_unit mod_name
+467|
+468|     source_exts =
+469|      [ (os "hs",    mkHomeModLocationSearched fopts mod_name $ os "hs")
+470|      , (os "lhs",   mkHomeModLocationSearched fopts mod_name $ os "lhs")
+471|      , (os "hsig",  mkHomeModLocationSearched fopts mod_name $ os "hsig")
+472|      , (os "lhsig", mkHomeModLocationSearched fopts mod_name $ os "lhsig")
+473|      ]
+474|
+475|     -- we use mkHomeModHiOnlyLocation instead of mkHiOnlyModLocation so that
+476|     -- when hiDir field is set in dflags, we know to look there (see #16500)
+477|     hi_exts = [ (hisuf,                mkHomeModHiOnlyLocation fopts mod_name)
+478|               , (addBootSuffix hisuf,  mkHomeModHiOnlyLocation fopts mod_name)
+479|               ]
+480|
+481|        -- In compilation manager modes, we look for source files in the home
+482|        -- package because we can compile these automatically.  In one-shot
+483|        -- compilation mode we look for .hi and .hi-boot files only.
+484|     (search_dirs, exts)
+485|          | finder_lookupHomeInterfaces fopts = (hi_dir_path, hi_exts)
+486|          | otherwise                         = (home_path, source_exts)
+487|   in searchPathExts search_dirs mod exts

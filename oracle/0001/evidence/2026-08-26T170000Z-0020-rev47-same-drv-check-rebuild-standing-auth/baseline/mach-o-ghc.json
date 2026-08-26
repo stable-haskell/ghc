@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-25T23:31:40Z",
+  "path": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "sha256": "87f81d5627f8af89a2e0fb6a9a35b8302440b73095496ec3558d6d20edafa10c",
+  "byte_len": 160999632,
+  "lc_uuid": "74FD70B1-FAA7-3EE5-8F86-C375FDF85DA2",
+  "cdhash": "02483b107d4a198d31453bacefa2474fca6fa1e9"
+}

@@ -1,0 +1,18 @@
+[
+  {
+    "id": "RG48-P1-01",
+    "severity": "P1",
+    "status": "remediated",
+    "title": "SomeException pattern signature requires ScopedTypeVariables absent from pinned Downsweep",
+    "path": "nix/paths_srchash_capture.py",
+    "detail": "Pinned Downsweep.hs lacks ScopedTypeVariables; inserted pattern signature on SomeException will fail typecheck. Remediate with expression-level annotation or LANGUAGE pragma before design commit / launch overlay.",
+    "remediation": "named let-bound ignorePathsSrcHashCaptureExc :: Control.Exception.SomeException -> IO (); characterization test added; no LANGUAGE pragma"
+  },
+  {
+    "id": "RG48-P3-01",
+    "severity": "P3",
+    "status": "open",
+    "title": "HS helper lacks MAX_RECORD_BYTES skip present in Python emitter",
+    "path": "nix/paths_srchash_capture.py"
+  }
+]

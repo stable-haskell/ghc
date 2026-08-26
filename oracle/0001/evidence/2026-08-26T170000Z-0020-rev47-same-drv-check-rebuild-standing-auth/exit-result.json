@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth",
+  "result": "MISMATCH",
+  "supervise_exit": 1,
+  "stop_reason": null,
+  "wall_seconds": 7091.6,
+  "supervisor_pid": 96777,
+  "nix_child_pid": 96778,
+  "drv": "/nix/store/4q5aj1ps08fs65r8pgq6d52lf8jsgjzc-ghc-jvm-native-oracle-9.14.drv",
+  "nix_error": "derivation '/nix/store/4q5aj1ps08fs65r8pgq6d52lf8jsgjzc-ghc-jvm-native-oracle-9.14.drv' may not be deterministic: output \"/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14\" differs",
+  "baseline": {
+    "out": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14",
+    "nix_store_valid_after_check": true,
+    "nix_output_hash": "sha256:172nmfw9l2s3sz7yl1ana46s8zvb4slrj3s2hc2pl9qj9dqjrpxw",
+    "binary_sha256_ghc": "87f81d5627f8af89a2e0fb6a9a35b8302440b73095496ec3558d6d20edafa10c"
+  },
+  "check": {
+    "out": "/nix/store/mbc1anadgvqxnf2rpl25cxp9rzwq3njm-ghc-jvm-native-oracle-9.14",
+    "nix_store_valid": false,
+    "nix_hash_path_base32": "1v95qnfrmrsj19909r0lc7p4wwgdc66gv3vcvl7kqq5j94prlsjs",
+    "nix_hash_path_sri": "sha256-WmqaL0myYDwP3WyP/Yxh7XFO7mEU5ARSClLnmp3FJe0=",
+    "binary_sha256_ghc": "a442c5e6c9545bdccdb9bbf3cc154c74fe9f2fff5b5acf7f2c82a3b642d2f580",
+    "lc_uuid": "FA38A2D0-F4C2-34D1-82EF-476306577A1A",
+    "cdhash": "593c7409c0de459e45385b462c5b5de73d661b59",
+    "preserved_copy": ".cache/forensics/rev47-170000Z/mbc1anadgvqxnf2rpl25cxp9rzwq3njm-ghc-jvm-native-oracle-9.14",
+    "preserved_copy_ok": true,
+    "build_dir": "/nix/var/nix/builds/nix-96785-3053112679"
+  },
+  "ac6": false,
+  "wire20": false,
+  "not_wire_20": true,
+  "heartbeat_silent_field_defect": "wrapper.log silent= equals wall (reporting only); run_supervised enforces real no-output",
+  "forensics_status": "complete",
+  "forensics_summary": {
+    "content_changed": 11639,
+    "changed_hi": 9492,
+    "changed_o": 1711,
+    "bin_ghc_nonce_count": 0,
+    "hi_with_nonce_count": 0
+  },
+  "comparison_json": "comparison.json",
+  "recorded_at_utc": "2026-08-26T015200Z",
+  "forensics_completed_at_utc": "2026-08-26T015525Z"
+}

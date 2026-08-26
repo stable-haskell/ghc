@@ -1,0 +1,2 @@
+1144|        , nest 2 (text "ABI hash:" <+> ppr (mi_mod_hash iface))
+1145|        , nest 2 (text "interface hash:" <+> ppr (mi_iface_hash iface))

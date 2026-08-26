@@ -1,0 +1,6 @@
+package=haddock-api-2.33.0
+compiler=ghc-9.14
+compilerFlavor=GHC
+hostPlatform=Platform AArch64 OSX
+buildDir=/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build
+setupConfig=/nix/store/mbc1anadgvqxnf2rpl25cxp9rzwq3njm-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/setup-config

@@ -1,0 +1,34 @@
+64|data ModSummary
+65|   = ModSummary {
+66|        ms_mod          :: Module,
+67|          -- ^ Identity of the module
+68|        ms_hsc_src      :: HscSource,
+69|          -- ^ The module source either plain Haskell, hs-boot, or hsig
+70|        ms_location     :: ModLocation,
+71|          -- ^ Location of the various files belonging to the module
+72|        ms_hs_hash      :: Fingerprint,
+73|          -- ^ Content hash of source file
+74|        ms_obj_date     :: Maybe UTCTime,
+75|          -- ^ Timestamp of object, if we have one
+76|        ms_dyn_obj_date     :: !(Maybe UTCTime),
+77|          -- ^ Timestamp of dynamic object, if we have one
+78|        ms_iface_date   :: Maybe UTCTime,
+79|          -- ^ Timestamp of hi file, if we have one
+80|          -- See Note [When source is considered modified] and #9243
+81|        ms_hie_date   :: Maybe UTCTime,
+82|          -- ^ Timestamp of hie file, if we have one
+83|        ms_srcimps      :: [Located ModuleName],
+84|          -- ^ Source imports of the module
+85|        ms_textual_imps :: [(ImportLevel, PkgQual, Located ModuleName)],
+86|          -- ^ Non-source imports of the module from the module *text*
+87|        ms_parsed_mod   :: Maybe HsParsedModule,
+88|          -- ^ The parsed, nonrenamed source, if we have it.  This is also
+89|          -- used to support "inline module syntax" in Backpack files.
+90|        ms_hspp_file    :: FilePath,
+91|          -- ^ Filename of preprocessed source file
+92|        ms_hspp_opts    :: DynFlags,
+93|          -- ^ Cached flags from @OPTIONS@, @INCLUDE@ and @LANGUAGE@
+94|          -- pragmas in the modules source code
+95|        ms_hspp_buf     :: Maybe StringBuffer
+96|          -- ^ The actual preprocessed source, if we have it
+97|     }

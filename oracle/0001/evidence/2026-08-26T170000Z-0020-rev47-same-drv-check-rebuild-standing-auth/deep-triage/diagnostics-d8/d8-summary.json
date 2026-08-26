@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "diagnostic": "D8",
+  "parent_review": "2026-08-26T031500Z-0020-rev47-d7-src-hash-provenance-adversarial-review",
+  "modules": ["Paths_Cabal", "Paths_haddock_api"],
+  "pins": {
+    "ghc_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "cabal_rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88"
+  },
+  "chain_summary": {
+    "cabal_generation": "writeBuiltinAutogenFiles → generatePathsModule → rewriteFileLBS into autogenComponentModulesDir/Paths_<pkg>.hs",
+    "cabal_to_ghc": "ghcOptInputModules includes Paths_*; ghcOptSourcePath = hsSourceDirs ++ odir ++ autogenComponentModulesDir ++ autogenPackageModulesDir (after SourcePathClear)",
+    "ghc_finder": "findInstalledHomeModule searches finder_importPaths for Paths_*.hs → ModLocation.ml_hs_file",
+    "ghc_hash": "summariseModuleWithSource: fileHashIfExists/getFileHash(ml_hs_file) before preprocess; ms_hs_hash ← that fingerprint; ms_hspp_file ← preprocess output path",
+    "iface": "mkPartialIface: mkSelfRecomp … (ms_hs_hash mod_summary) → mi_sr_src_hash"
+  },
+  "physical_path_getFileHash_sees": {
+    "make_mode_cabal": "FACT: getFileHash / fileHashIfExists is applied to src_fn = expectJust (ml_hs_file location), i.e. the Finder-resolved .hs path under -i search — not to the CPP/hspp output path.",
+    "one_shot_mode": "FACT: runHscPhase hashes (basename <.> suff) from PipeEnv (original source path); ms_hspp_file = input_fn after preprocess.",
+    "buffer_target_exception": "FACT: If Maybe (StringBuffer,_) is supplied, fingerprintStringBuffer(buf) replaces getFileHash; Cabal library --make path uses ghcOptInputModules (module names), not documented buffer Targets for Paths_*."
+  },
+  "hscpp_hspp_vs_src_hash": {
+    "paths_have_LANGUAGE_CPP": true,
+    "cpp_runs": "FACT: preprocessPipeline runs Cpp when xopt LangExt.Cpp; Paths_*.hs open with {-# LANGUAGE CPP #-}.",
+    "explains_absent_src_hash": false,
+    "reason": "FACT: ms_hs_hash is computed from the original source path/buffer before getPreprocessedImports/preprocess. ms_hspp_file may be a Temporary session temp or unchanged original when no preprocessor ran; that path is not the getFileHash argument. Therefore differing hscpp/hspp bytes cannot by themselves produce a mi_sr_src_hash that disagrees with MD5(preserved Paths_*.hs) while the finder still pointed at that same .hs file at hash time."
+  },
+  "canonicalization": {
+    "finder": "FACT: Finder searches import path order; first matching Paths_*.hs wins. Cabal places autogenComponentModulesDir on ghcOptSourcePath after odir.",
+    "optp_wrapper": "FACT (repo nix/optp_out_stable.py): stabilize_out_rooted_includes_and_outdirs rewrites $out -I and outdir-family to .p-det-optp-out-stable and materializes autogen into SHADOW for includes; it does not redefine getFileHash. Preserved shadow Paths_Cabal.hs MD5 equals real autogen (eafa2c92…)."
+  },
+  "persisted_evidence_facts": [
+    "FACT (D6/D7): check Paths_Cabal hi src hash 569b96ae… ≠ preserved Paths_Cabal.hs MD5 eafa2c92…; check Paths_haddock_api 080a2e0c… ≠ f86ae541…; baseline hi src equals preserved MD5.",
+    "FACT (D7): those check src MD5s ABSENT from complete outs/pin/evidence trees.",
+    "FACT (D8 measure): all 165 Paths_*.hs under check out embed baseline store hash rrrvffhf… (0 mbc1anad…); Paths_Cabal.hi / Paths_haddock_api.hi under check also contain rrrvffhf… (6) and 0 mbc1anad….",
+    "FACT (D4): LBI-rendered argv from check setup-config still embeds baseline out rrrvffhf…; exact Paths compile argv ABSENT.",
+    "FACT (D3): stage2 host autogen Paths_*.hs byte-identical baseline vs check."
+  ],
+  "inferences": [
+    "INFERENCE: For Cabal-driven --make of Paths_Cabal / Paths_haddock_api, the Self-Recomp src hash is MD5 of the Finder-selected Paths_*.hs bytes at summarisation time, not of CPP/hspp output.",
+    "INFERENCE: Because check hi src ≠ MD5(preserved Paths_*.hs) and D7 found no content with the check MD5s, the bytes hashed at check compile time are not the preserved post-build Paths_*.hs contents (path and/or content differed at hash time; later rewritten; or a non-persisted path was hashed). D8 does not identify which. Not a recipe fix.",
+    "INFERENCE: hscpp/hspp temporary outputs are ruled out as the src-hash input for this mismatch class."
+  ],
+  "gates_reminder": {
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "ac6": false
+  },
+  "falsifiable_next_candidates": [
+    "D9: review-gated bounded compile-time capture of ml_hs_file / getFileHash path+MD5 for Paths_* on one standing-auth realization (not permitted by D8 alone).",
+    "D9-alt: read-only analyze when writeBuiltinAutogenFiles/rewriteFileLBS can change Paths_*.hs after iface write (Cabal call graph only; no invented schedules)."
+  ]
+}

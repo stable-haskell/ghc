@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "diagnostic": "D4",
+  "wall_seconds": 3.307,
+  "baseline_out": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/mbc1anadgvqxnf2rpl25cxp9rzwq3njm-ghc-jvm-native-oracle-9.14",
+  "exact_argv_absent": true,
+  "exact_response_file_absent": true,
+  "lbi_helper_built": true,
+  "facts": [
+    "FACT: Exact compile-time argv and ghc response files for Paths_Cabal / Paths_haddock_api are ABSENT from preserved baseline and check outs.",
+    "FACT: None of the 19 content-changed *.log files belong to Cabal or haddock-api; stage2 changed logs are configure config.log only.",
+    "FACT: lib Paths_*.hi flags fingerprints are equal baseline vs check (from D3 show-iface); ABI/interface/src hashes differ.",
+    "FACT: autogen Paths_*.hs and cabal_macros.h remain byte-identical (D3).",
+    "FACT: cabal-store stage2 host package.conf.d .conf name sets are equal; package.cache content differs.",
+    "FACT: Cabal package.conf.inplace/package.cache is byte-identical.",
+    "FACT: LBI-rendered library argv for Cabal-3.17.0.1 raw_equal=True norm_store_nonce_equal=True (RECONSTRUCTION \u2014 not exact compile argv).",
+    "FACT: LBI-rendered library argv for haddock-api-2.33.0 raw_equal=True norm_store_nonce_equal=True (RECONSTRUCTION \u2014 not exact compile argv).",
+    "FACT: stage2 host Paths_Cabal.o and Paths_haddock_api.o are byte-identical baseline vs check; corresponding .hi files differ.",
+    "FACT: LBI-rendered argv for both packages embeds baseline out path rrrvffhf\u2026 in -outputdir/-package-db/-optP even when reading check setup-config under mbc1anad\u2026 (same-drv check $out identity in persisted LBI).",
+    "FACT: mtimes on Paths_* artifacts are epoch+1s (1970-01-01 00:00:01) on both sides \u2014 not ordering-useful.",
+    "FACT: 12 stage2 changed config.log files remain unequal after store+nonce normalization (configure noise; none for Cabal/haddock-api)."
+  ],
+  "inferences": [
+    "INFERENCE: Preserved setup-config / LBI cannot supply missing compile-session state that drives src-hash drift when autogen inputs and flags fingerprints match; causal input remains unknown."
+  ],
+  "hypotheses": [
+    {
+      "id": "H-d4-compile-session",
+      "claim": "Paths_* src-hash drift reflects compile-session inputs not persisted in setup-config LBI or autogen files",
+      "status": "open"
+    }
+  ],
+  "absence": {
+    "label": "FACT",
+    "exact_compile_argv_present": false,
+    "exact_response_file_present": false,
+    "reason": "No ghc.*.rsp / .args under Cabal or haddock-api stage2 host trees; no stage2 *.log mentions Paths_Cabal or Paths_haddock_api; changed logs are configure config.log only (none for these packages).",
+    "per_pkg_search": [
+      {
+        "root": "orig",
+        "pkg": "Cabal-3.17.0.1",
+        "rsp": [],
+        "args": [],
+        "ghc_star_rsp": [],
+        "compile_logs": []
+      },
+      {
+        "root": "orig",
+        "pkg": "haddock-api-2.33.0",
+        "rsp": [],
+        "args": [],
+        "ghc_star_rsp": [],
+        "compile_logs": []
+      },
+      {
+        "root": "check",
+        "pkg": "Cabal-3.17.0.1",
+        "rsp": [],
+        "args": [],
+        "ghc_star_rsp": [],
+        "compile_logs": []
+      },
+      {
+        "root": "check",
+        "pkg": "haddock-api-2.33.0",
+        "rsp": [],
+        "args": [],
+        "ghc_star_rsp": [],
+        "compile_logs": []
+      }
+    ],
+    "stage2_log_paths_mentions": [],
+    "evidence_capture_logs": {
+      "nix-build.stderr.log": {
+        "exists": true,
+        "mentions_Paths_Cabal": false,
+        "mentions_Paths_haddock_api": false,
+        "mentions_response_file": false
+      },
+      "supervise.stdout": {
+        "exists": true,
+        "mentions_Paths_Cabal": false,
+        "mentions_Paths_haddock_api": false,
+        "mentions_response_file": false
+      },
+      "wrapper.log": {
+        "exists": true,
+        "mentions_Paths_Cabal": false,
+        "mentions_Paths_haddock_api": false,
+        "mentions_response_file": false
+      }
+    }
+  },
+  "changed_logs": {
+    "stage2_changed_log_count": 12,
+    "cabal_or_haddock_api_logs": [],
+    "stage2_all_norm_equal": false
+  },
+  "package_db": {
+    "conf_names_equal": true,
+    "package_cache_equal": false
+  },
+  "packages": [
+    {
+      "id": "Cabal-3.17.0.1",
+      "setup_norm_equal": false,
+      "flags_fp_equal": true,
+      "src_hash_equal": false,
+      "lbi_raw_argv_equal": true,
+      "lbi_norm_argv_equal": true,
+      "compiler_paths_norm_equal": true
+    },
+    {
+      "id": "haddock-api-2.33.0",
+      "setup_norm_equal": false,
+      "flags_fp_equal": true,
+      "src_hash_equal": false,
+      "lbi_raw_argv_equal": true,
+      "lbi_norm_argv_equal": true,
+      "compiler_paths_norm_equal": true
+    }
+  ],
+  "falsifiable_next_candidates": [
+    "D5: bounded compile-time argv/response-file capture on a future authorized rebuild (requires review; not permitted by D4 alone).",
+    "D5-alt: read-only compare import-iface hashes from show-iface usages for Paths_* vs dependency .hi drift (no build)."
+  ],
+  "gates_reminder": {
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "ac6": false
+  },
+  "object_code_identical": {
+    "Paths_Cabal.o": true,
+    "Paths_haddock_api.o": true
+  },
+  "lbi_embeds_baseline_out_for_both_sides": true
+}

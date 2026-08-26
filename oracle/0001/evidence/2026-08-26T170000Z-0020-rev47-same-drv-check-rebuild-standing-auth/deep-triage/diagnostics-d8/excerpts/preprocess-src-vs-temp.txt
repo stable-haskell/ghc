@@ -1,0 +1,60 @@
+135|-- | Just preprocess a file, put the result in a temp. file (used by the
+136|-- compilation manager during the summary phase).
+137|--
+138|-- We return the augmented DynFlags, because they contain the result
+139|-- of slurping in the OPTIONS pragmas
+140|
+141|preprocess :: HscEnv
+142|           -> FilePath -- ^ input filename
+143|           -> Maybe InputFileBuffer
+144|           -- ^ optional buffer to use instead of reading the input file
+145|           -> Maybe Phase -- ^ starting phase
+146|           -> IO (Either DriverMessages (DynFlags, FilePath))
+147|preprocess hsc_env input_fn mb_input_buf mb_phase =
+148|  handleSourceError (\err -> return $ Left $ to_driver_messages $ srcErrorMessages err) $
+149|  MC.handle handler $
+150|  fmap Right $ do
+151|  massertPpr (isJust mb_phase || isHaskellSrcFilename input_fn) (text input_fn)
+152|  input_fn_final <- mkInputFn
+153|  let preprocess_pipeline = preprocessPipeline pipe_env (setDumpPrefix pipe_env hsc_env) input_fn_final
+154|  runPipeline (hsc_hooks hsc_env) preprocess_pipeline
+155|
+156|  where
+157|    srcspan = srcLocSpan $ mkSrcLoc (mkFastString input_fn) 1 1
+158|    handler (ProgramError msg) =
+159|      return $ Left $ singleMessage $
+160|        mkPlainErrorMsgEnvelope srcspan $
+161|        DriverUnknownMessage $ mkSimpleUnknownDiagnostic $ mkPlainError noHints $ text msg
+162|    handler ex = throwGhcExceptionIO ex
+163|
+164|    to_driver_messages :: Messages GhcMessage -> Messages DriverMessage
+165|    to_driver_messages msgs = case traverse to_driver_message msgs of
+166|      Nothing    -> pprPanic "non-driver message in preprocess"
+167|                             -- MP: Default config is fine here as it's just in a panic.
+168|                             (vcat $ pprMsgEnvelopeBagWithLoc (defaultDiagnosticOpts @GhcMessage) (getMessages msgs))
+169|      Just msgs' -> msgs'
+170|
+171|    to_driver_message = \case
+172|      GhcDriverMessage msg
+173|        -> Just msg
+174|      GhcPsMessage (PsHeaderMessage msg)
+175|        -> Just (DriverPsHeaderMessage (PsHeaderMessage msg))
+176|      _ -> Nothing
+177|
+178|    pipe_env = mkPipeEnv StopPreprocess input_fn mb_phase (Temporary TFL_GhcSession)
+179|    mkInputFn  =
+180|      case mb_input_buf of
+181|        Just input_buf -> do
+182|          fn <- newTempName (hsc_logger hsc_env)
+183|                            (hsc_tmpfs hsc_env)
+184|                            (tmpDir (hsc_dflags hsc_env))
+185|                            TFL_CurrentModule
+186|                            ("buf_" ++ src_suffix pipe_env)
+187|          hdl <- openBinaryFile fn WriteMode
+188|          -- Add a LINE pragma so reported source locations will
+189|          -- mention the real input file, not this temp file.
+190|          hPutStrLn hdl $ "{-# LINE 1 \""++ input_fn ++ "\"#-}"
+191|          hPutStringBuffer hdl input_buf
+192|          hClose hdl
+193|          return fn
+194|        Nothing -> return input_fn

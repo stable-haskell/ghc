@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth",
+  "audit_at_utc": "2026-08-26T023000Z",
+  "question": "Why does D2 report outside_uuid_codesig_diff_bytes=6804 while deep census reports 84916?",
+  "verdict": "D2 implementation defect; deep census classify_macho is authoritative for bin/ghc",
+  "implementations": {
+    "deep_census_classify_macho": {
+      "source": "run_deep_triage.py classify_macho()",
+      "artifact": "deep-triage/macho-exec-census.json bin/ghc row",
+      "scans_full_file": true,
+      "diff_region_count": 10636,
+      "total_diff_bytes": 88118,
+      "uuid_diff_bytes": 16,
+      "codesig_diff_bytes": 3186,
+      "outside_uuid_codesig_diff_bytes": 84916,
+      "masked_uuid_codesig_payload_equal": false,
+      "uuid_file_offset": 1864,
+      "codesig_range": {"offset": 159751440, "size": 1248192}
+    },
+    "d2_initial_run_diagnostics": {
+      "source": "run_diagnostics_d1_d3.py diff_regions(max_regions=500)",
+      "artifact": "deep-triage/diagnostics-d1-d3/d2-bin-ghc-macho/d2-summary.json",
+      "scans_full_file": false,
+      "diff_region_cap": 500,
+      "diff_region_count_reported": 500,
+      "total_diff_bytes_reported": 6820,
+      "uuid_diff_bytes_reported": 16,
+      "codesig_diff_bytes_reported": 0,
+      "outside_uuid_codesig_diff_bytes_reported": 6804,
+      "truncation_effect": "Stopped after ~97KiB in __TEXT; never reached __LINKEDIT or LC_CODE_SIGNATURE diff bytes"
+    }
+  },
+  "root_cause": {
+    "label": "FACT",
+    "detail": "D2 used max_regions=500 in diff_regions(), truncating region enumeration on a 161MiB binary with 10636 disjoint diff regions. The reported 6804 outside-bytes is the masked count within the first 500 regions only. Deep census walked the entire file."
+  },
+  "authoritative_outside_payload_bytes": 84916,
+  "rejected_values": [6804, 6820],
+  "outside_bytes_by_section_head": {
+    "__TEXT/__text": 60139,
+    "__DATA/__data": 10552,
+    "__TEXT/__cstring": 5097,
+    "__LINKEDIT_unsectioned": 8960,
+    "__TEXT/__const": 98,
+    "__DATA_CONST/__got": 66,
+    "__DATA_CONST/__const": 4
+  },
+  "comparison_wire19": {
+    "wire19_bin_ghc_outside_uuid_codesig": 0,
+    "rev47_bin_ghc_outside_uuid_codesig": 84916,
+    "note": "Rev47 payload drift is substantive, not metadata-only"
+  },
+  "preserved_artifacts": [
+    "deep-triage/diagnostics-d1-d3/d2-bin-ghc-macho/d2-summary.json",
+    "deep-triage/macho-exec-census.json"
+  ],
+  "corrected_summary": "deep-triage/diagnostics-d1-d3/d2-bin-ghc-macho/d2-summary-corrected.json"
+}

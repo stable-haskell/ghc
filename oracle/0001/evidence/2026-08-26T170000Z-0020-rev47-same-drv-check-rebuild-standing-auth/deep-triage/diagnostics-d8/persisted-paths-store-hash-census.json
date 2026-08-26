@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "check_out": "/nix/store/mbc1anadgvqxnf2rpl25cxp9rzwq3njm-ghc-jvm-native-oracle-9.14",
+  "Paths_hs_count": 165,
+  "Paths_hs_embed": {
+    "only_baseline_out_hash": 165,
+    "only_check_out_hash": 0,
+    "both": 0,
+    "neither": 0
+  },
+  "lib_hi_store_hash_ascii_counts": {
+    "Paths_Cabal.hi": {
+      "rrr": 6,
+      "mbc": 0
+    },
+    "Paths_haddock_api.hi": {
+      "rrr": 6,
+      "mbc": 0
+    }
+  },
+  "paths_cabal_hs_md5": "eafa2c921a78178169d018b0f386ab51",
+  "paths_haddock_hs_md5": "f86ae5413fd67d6a5b707e07108c6b52",
+  "shadow_paths_cabal_hs_md5": "eafa2c921a78178169d018b0f386ab51"
+}

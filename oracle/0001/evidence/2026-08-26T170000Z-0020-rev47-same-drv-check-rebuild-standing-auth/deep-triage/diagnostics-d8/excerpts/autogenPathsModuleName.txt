@@ -1,0 +1,5 @@
+179|-- | The name of the auto-generated Paths_* module associated with a package
+180|autogenPathsModuleName :: PackageDescription -> ModuleName
+181|autogenPathsModuleName pkg_descr =
+182|  ModuleName.fromString $
+183|    "Paths_" ++ map fixchar (prettyShow (packageName pkg_descr))

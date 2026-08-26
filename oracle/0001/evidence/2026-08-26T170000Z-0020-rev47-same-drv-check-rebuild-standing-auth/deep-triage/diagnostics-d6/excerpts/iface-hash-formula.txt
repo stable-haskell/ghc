@@ -1,0 +1,9 @@
+1213|  -- The interface hash depends on:
+1214|  --   - the ABI hash, plus
+1215|  --   - the things which can affect whether a module is recompiled
+1216|  --   - the module level annotations,
+1217|  --   - deps (home and external packages, dependent files)
+1218|  let !iface_hash = computeFingerprint putNameLiterally
+1219|                        (mi_abi_mod_hash abiHashes,
+1220|                         mi_self_recomp_info iface0,
+1221|                         mi_deps iface0)

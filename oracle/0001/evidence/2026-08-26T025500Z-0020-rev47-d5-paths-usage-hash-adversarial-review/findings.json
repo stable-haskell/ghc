@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "084ffc0afa901bfb5809e4200a8987c023bb63fc",
+  "reviewed_evidence": [
+    "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d5",
+    "oracle/0001/evidence/2026-08-26T024500Z-0020-rev47-d4-paths-log-lbi-adversarial-review"
+  ],
+  "p0_count": 1,
+  "p1_count": 3,
+  "findings": [
+    {
+      "id": "R47-D5-P0-01",
+      "severity": "P0",
+      "label": "INFERENCE",
+      "title": "Paths_* src/ABI drift not inherited via usage hashes; fix still not permitted",
+      "detail": "FACT: Paths_Cabal and Paths_haddock_api usage import+hash lists are identical baseline vs check; addDependentFile hashes identical. FACT: usage hashes observed-equal preferred dependency ABI hash fields (stable for all imports including Base/Types). FACT: Paths still differ in ABI hash, interface hash, and src hash. INFERENCE: drift is not explained by inheritance through the usages section from dependency interface hashes. Causal recipe input remains unknown. fix_permitted false.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d5/d5-summary.json",
+        "deep-triage/diagnostics-d5/Paths_Cabal-d5.json",
+        "deep-triage/diagnostics-d5/Paths_haddock_api-d5.json"
+      ]
+    },
+    {
+      "id": "R47-D5-P1-01",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "Transitive first-divergence is interface-hash-only at GHC.Internal.Base and Types",
+      "detail": "FACT: Among Paths import closure, only GHC.Internal.Base and GHC.Internal.Types have header drift. Both: ABI/src/flags/opt equal; interface hash differs (Base a4e9bba7→abd2cd94; Types dcf2a851→fb130591). Their own usages are equal and depth-1 imports show no further header drift. Parallel phenomenon to Paths, but weaker (no src/ABI change at Base/Types).",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d5/d5-summary.json",
+        "deep-triage/diagnostics-d5/dep-first-divergence-excerpts.json",
+        "deep-triage/diagnostics-d5/README.md"
+      ]
+    },
+    {
+      "id": "R47-D5-P1-02",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "Usage hash observed match is ABI hash label, not interface hash",
+      "detail": "FACT: For all 11 Paths imports, usage hash == preferred .hi 'ABI hash' on both sides. When Base/Types interface hashes diverge, usage tokens remain the stable ABI values. Do not assume usage hash means interface hash.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d5/Paths_Cabal-d5.json",
+        "deep-triage/diagnostics-d5/d5-summary.json"
+      ]
+    },
+    {
+      "id": "R47-D5-P1-03",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "Non-usage Self-Recomp fields equal on Paths while src hash differs",
+      "detail": "FACT: Paths_* equal across export avails, orphan-like, flags fingerprint, opt, hpc, plugin, orphan hashes. Differ only ABI/interface/src. Combined with D3 identical autogen source bytes and D4 identical LBI argv reconstruction, src-hash divergence remains unexplained by preserved usages/flags/source/argv reconstruction.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d5/d5-summary.json",
+        "deep-triage/diagnostics-d1-d3/d3-paths-trace/d3-summary.json",
+        "deep-triage/diagnostics-d4/d4-summary.json"
+      ]
+    }
+  ],
+  "challenges": {
+    "smallest_falsifiable_next_step": {
+      "id": "D6",
+      "label": "read-only",
+      "action": "Characterize what GHC records in the Self-Recomp 'src hash' field when source bytes and usages are identical (cite GHC 9.14 source/docs; optionally binary-diff Paths_*.hi around first content divergence). Separately, characterize Base/Types interface-hash-only drift the same way. Still no recipe fix; argv capture remains review-gated.",
+      "blocks": "non-usage contribution to Paths src/ABI hashes"
+    },
+    "must_remain_false": ["fix_permitted", "retry_permitted", "wire20_permitted", "ac6"],
+    "not_permitted_by_this_review": [
+      "oracle/recipe code fix",
+      "standing-auth check-rebuild retry",
+      "wire20",
+      "equating usage hash with interface hash without observation"
+    ]
+  }
+}

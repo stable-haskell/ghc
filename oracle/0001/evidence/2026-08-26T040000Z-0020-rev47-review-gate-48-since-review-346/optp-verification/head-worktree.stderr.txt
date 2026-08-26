@@ -1,0 +1,94 @@
+test_document_is_self_contained_and_accessible (tests.docs.test_progress_report.ProgressReportTests) ... ok
+test_local_links_resolve (tests.docs.test_progress_report.ProgressReportTests) ... ok
+test_required_sections_and_current_gate_are_present (tests.docs.test_progress_report.ProgressReportTests) ... ok
+test_abi_hash_passthrough_no_shadow (tests.provenance.test_optp_out_stable.AbiHashPassthroughTests) ... ok
+test_abi_hash_rsp_forwards_original_at_no_files (tests.provenance.test_optp_out_stable.AbiHashPassthroughTests) ... ok
+test_actual_pinned_ghc_abi_hash_with_and_without_optp (tests.provenance.test_optp_out_stable.AbiHashPassthroughTests) ... ok
+test_captured_like_leftover_zero_passthrough (tests.provenance.test_optp_out_stable.AbiHashPassthroughTests) ... ok
+test_classifier_empty_leftover_skips_mixed_does_not (tests.provenance.test_optp_out_stable.AbiHashPassthroughTests) ... ok
+test_fake_ghc_records_original_optp_no_shadow (tests.provenance.test_optp_out_stable.AbiHashPassthroughTests) ... ok
+test_live_helper_still_fail_closes_abi_hash_optp (tests.provenance.test_optp_out_stable.AbiHashPassthroughTests)
+jrm84gk0 helper (shape, pre-MAY copy) still fail-closes. ... ok
+test_malformed_single_dash_and_equals_fail_closed (tests.provenance.test_optp_out_stable.AbiHashPassthroughTests) ... ok
+test_missing_macros_still_passthrough (tests.provenance.test_optp_out_stable.AbiHashPassthroughTests) ... ok
+test_mixed_c_e_info_fail_closed_or_transform (tests.provenance.test_optp_out_stable.AbiHashPassthroughTests) ... ok
+test_mixed_dummy_hs_transforms_not_skip (tests.provenance.test_optp_out_stable.AbiHashPassthroughTests) ... ok
+test_mixed_dummy_module_transforms_not_skip (tests.provenance.test_optp_out_stable.AbiHashPassthroughTests) ... ok
+test_proposed_fail_closed_info_emits_no_shape (tests.provenance.test_optp_out_stable.AbiHashPassthroughTests) ... ok
+test_recorded_mixed_and_malformed_must_not_skip (tests.provenance.test_optp_out_stable.AbiHashPassthroughTests) ... ok
+test_recorded_pinned_ghc_empty_abi_hash_identical (tests.provenance.test_optp_out_stable.AbiHashPassthroughTests) ... ok
+test_wired_live_helper_passthroughs_abi_hash (tests.provenance.test_optp_out_stable.AbiHashPassthroughTests) ... ok
+test_attached_and_separate_optp_redaction (tests.provenance.test_optp_out_stable.ArgvShapeDiagnosticTests) ... ok
+test_captured_jrm84gk0_shape_is_abi_hash_not_info (tests.provenance.test_optp_out_stable.ArgvShapeDiagnosticTests) ... ok
+test_info_versus_other_mode_and_none (tests.provenance.test_optp_out_stable.ArgvShapeDiagnosticTests) ... ok
+test_length_cap_keeps_modes_header (tests.provenance.test_optp_out_stable.ArgvShapeDiagnosticTests) ... ok
+test_main_fail_closed_emits_shape_no_shadows_no_env (tests.provenance.test_optp_out_stable.ArgvShapeDiagnosticTests) ... ok
+test_path_and_package_id_redaction (tests.provenance.test_optp_out_stable.ArgvShapeDiagnosticTests) ... ok
+test_rsp_expanded_without_raw_contents (tests.provenance.test_optp_out_stable.ArgvShapeDiagnosticTests) ... ok
+test_secret_like_values_never_emitted (tests.provenance.test_optp_out_stable.ArgvShapeDiagnosticTests) ... ok
+test_shape_disabled_constant_and_query_skip_silent (tests.provenance.test_optp_out_stable.ArgvShapeDiagnosticTests) ... ok
+test_escape_documented_example (tests.provenance.test_optp_out_stable.GhcResponseFileTests) ... ok
+test_escape_unescape_roundtrip (tests.provenance.test_optp_out_stable.GhcResponseFileTests) ... ok
+test_expand_depth_limit (tests.provenance.test_optp_out_stable.GhcResponseFileTests) ... ok
+test_expand_rsp_nested_and_fail_closed (tests.provenance.test_optp_out_stable.GhcResponseFileTests) ... ok
+test_unescape_documented_example (tests.provenance.test_optp_out_stable.GhcResponseFileTests) ... ok
+test_goal_blocked_pin (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests) ... FAIL
+test_live_wrap_execs_helper_no_fwrite (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests) ... FAIL
+test_ambiguous_two_import_hits_fail_closed (tests.provenance.test_optp_out_stable.NestedSourceAndBoundaryTests) ... ok
+test_clang_nested_include_exact_bytes_unrelated_search_unchanged (tests.provenance.test_optp_out_stable.NestedSourceAndBoundaryTests) ... ok
+test_concurrent_identical_nested_creation (tests.provenance.test_optp_out_stable.NestedSourceAndBoundaryTests) ... ok
+test_live_helper_query_optp_fail_closed_gp8dpa9f (tests.provenance.test_optp_out_stable.NestedSourceAndBoundaryTests)
+gp8dpa9f: 23213fe helper still fail-closes query + $out -optP. ... ok
+test_malicious_suffix_and_symlink_source_dir (tests.provenance.test_optp_out_stable.NestedSourceAndBoundaryTests) ... ok
+test_missing_source_fail_closed (tests.provenance.test_optp_out_stable.NestedSourceAndBoundaryTests) ... ok
+test_module_name_dummy_via_i_dot (tests.provenance.test_optp_out_stable.NestedSourceAndBoundaryTests) ... ok
+test_nested_compiler_ghc_id_hs_shadow_under_source_dir (tests.provenance.test_optp_out_stable.NestedSourceAndBoundaryTests) ... ok
+test_read_only_source_dir_fail_closed (tests.provenance.test_optp_out_stable.NestedSourceAndBoundaryTests) ... ok
+test_stdin_cwd_lookup_only (tests.provenance.test_optp_out_stable.NestedSourceAndBoundaryTests) ... ok
+test_two_sources_in_different_directories (tests.provenance.test_optp_out_stable.NestedSourceAndBoundaryTests) ... ok
+test_x_hs_generated_source_absolute (tests.provenance.test_optp_out_stable.NestedSourceAndBoundaryTests) ... ok
+test_concurrent_same_dest_copy (tests.provenance.test_optp_out_stable.OptPShadowTests) ... ok
+test_dummy_rsp_like_cabal (tests.provenance.test_optp_out_stable.OptPShadowTests) ... ok
+test_id_extra_optP_flags_unchanged_except_out_file (tests.provenance.test_optp_out_stable.OptPShadowTests) ... ok
+test_main_runs_fake_ghc_and_does_not_forward_original_rsp (tests.provenance.test_optp_out_stable.OptPShadowTests) ... OptPOutStableError
+ok
+test_negative_symlink_escape_and_traversal (tests.provenance.test_optp_out_stable.OptPShadowTests) ... ok
+test_proposed_wrapper_has_no_fwrite_and_rsp_rebuild (tests.provenance.test_optp_out_stable.OptPShadowTests) ... ok
+test_rewrites_out_path_and_copies_bytes (tests.provenance.test_optp_out_stable.OptPShadowTests) ... ok
+test_space_separated_optP_and_order (tests.provenance.test_optp_out_stable.OptPShadowTests) ... ok
+test_actual_pinned_ghc_query_with_and_without_optp (tests.provenance.test_optp_out_stable.QueryModePassthroughTests) ... ok
+test_fake_ghc_records_original_optp_no_shadow (tests.provenance.test_optp_out_stable.QueryModePassthroughTests) ... ok
+test_info_e_m_print_other_fail_closed (tests.provenance.test_optp_out_stable.QueryModePassthroughTests) ... ok
+test_mixed_missing_source_fail_closed (tests.provenance.test_optp_out_stable.QueryModePassthroughTests) ... ok
+test_mixed_query_plus_source_still_transforms (tests.provenance.test_optp_out_stable.QueryModePassthroughTests) ... ok
+test_numeric_version_passthrough_no_shadow (tests.provenance.test_optp_out_stable.QueryModePassthroughTests) ... ok
+test_print_libdir_passthrough_no_shadow (tests.provenance.test_optp_out_stable.QueryModePassthroughTests) ... ok
+test_print_setting_libdir_token (tests.provenance.test_optp_out_stable.QueryModePassthroughTests) ... ok
+test_query_rsp_forwards_original_at_no_files (tests.provenance.test_optp_out_stable.QueryModePassthroughTests) ... ok
+test_recorded_pinned_ghc_query_optp_identical (tests.provenance.test_optp_out_stable.QueryModePassthroughTests) ... ok
+test_single_dash_numeric_version_not_skip (tests.provenance.test_optp_out_stable.QueryModePassthroughTests) ... ok
+test_stdin_leftover_not_skip (tests.provenance.test_optp_out_stable.QueryModePassthroughTests) ... ok
+
+======================================================================
+FAIL: test_goal_blocked_pin (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/jvm-ghc-review-gate-084ffc0-B6ep/tests/provenance/test_optp_out_stable.py", line 301, in test_goal_blocked_pin
+    self.assertFalse((cwire / "AUTHORIZED").exists())
+AssertionError: True is not false
+
+======================================================================
+FAIL: test_live_wrap_execs_helper_no_fwrite (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/jvm-ghc-review-gate-084ffc0-B6ep/tests/provenance/test_optp_out_stable.py", line 152, in test_live_wrap_execs_helper_no_fwrite
+    self.assertEqual(_sha256(HELPER), CONFIGURE_HELPER_SHA)
+AssertionError: '799e680d719969ffcfbc979e075cfb0ffe11d5a5e554bc4e8237b2cf209d97d6' != 'de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14'
+- 799e680d719969ffcfbc979e075cfb0ffe11d5a5e554bc4e8237b2cf209d97d6
++ de900dd4e8a47b4e9c43e8e8df257c09bcdfc00b9c8ce13d45a92d3d79510d14
+
+
+----------------------------------------------------------------------
+Ran 67 tests in 3.180s
+
+FAILED (failures=2)

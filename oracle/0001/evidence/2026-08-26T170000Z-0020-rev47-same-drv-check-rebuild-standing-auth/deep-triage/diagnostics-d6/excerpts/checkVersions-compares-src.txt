@@ -1,0 +1,2 @@
+399|       ; if mi_sr_src_hash self_recomp /= ms_hs_hash mod_summary
+400|            then return $ outOfDateItemBecause SourceFileChanged Nothing else do {

@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "084ffc0afa901bfb5809e4200a8987c023bb63fc",
+  "reviewed_evidence": [
+    "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d8",
+    "oracle/0001/evidence/2026-08-26T031500Z-0020-rev47-d7-src-hash-provenance-adversarial-review"
+  ],
+  "p0_count": 1,
+  "p1_count": 2,
+  "findings": [
+    {
+      "id": "R47-D8-P0-01",
+      "severity": "P0",
+      "label": "FACT",
+      "title": "getFileHash for Paths_* is Finder ml_hs_file before preprocess; hspp cannot explain check src mismatch",
+      "detail": "FACT: Cabal writes Paths_<pkg>.hs under autogenComponentModulesDir and passes the module via ghcOptInputModules with autogen on ghcOptSourcePath (Cabal 01d053ac Build.hs / Internal.hs / Modules.hs). FACT: GHC --make summariseModuleWithSource sets src_fn = ml_hs_file and hashes via getFileHash/fileHashIfExists before getPreprocessedImports; ms_hs_hash ← that fingerprint; ms_hspp_file ← preprocess output (Downsweep.hs @ 2c2ebfa8). FACT: getFileHash is MD5 of file bytes. FACT: Paths_Cabal and Paths_haddock_api have LANGUAGE CPP so Cpp may produce a Temporary hspp path, but that path is not the src-hash input. FACT: check hi src ≠ preserved Paths MD5 and D7 found those MD5s absent. CONCLUSION: hscpp/hspp is ruled out as the mechanism for the absent check src hashes. Exact compile-time hashed path/content still unknown. fix_permitted false.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d8/d8-summary.json",
+        "deep-triage/diagnostics-d8/citations.json",
+        "deep-triage/diagnostics-d8/README.md",
+        "deep-triage/diagnostics-d8/excerpts/getFileHash-ml_hs_file.txt",
+        "deep-triage/diagnostics-d8/excerpts/makeNewModSummary-ms_hs_hash.txt",
+        "deep-triage/diagnostics-d8/excerpts/preprocessPipeline-cpp-hspp.txt"
+      ]
+    },
+    {
+      "id": "R47-D8-P1-01",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "Check-tree Paths_*.hs and Paths_*.hi embed baseline out hash, not check out hash",
+      "detail": "FACT: Census of 165 Paths_*.hs under check out mbc1anad…: all embed rrrvffhf…; none embed mbc1anad…. Lib Paths_Cabal.hi / Paths_haddock_api.hi likewise contain rrrvffhf×6 and mbc1anad×0. Aligns with D4 LBI embedding baseline out. Does not by itself name the compile-time getFileHash path.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d8/persisted-paths-store-hash-census.json",
+        "deep-triage/diagnostics-d4/d4-summary.json"
+      ]
+    },
+    {
+      "id": "R47-D8-P1-02",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "Citations verified against pinned GHC and Cabal store trees; no fabricated temps",
+      "detail": "FACT: All D8 excerpts were cut with line numbers from /nix/store/vxm9dwf6…-source @ 2c2ebfa8 and /nix/store/capwlpx…-source @ 01d053ac. No invented preprocessor temp basenames.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d8/citations.json",
+        "deep-triage/diagnostics-d8/excerpts/"
+      ]
+    }
+  ],
+  "challenges": {
+    "smallest_falsifiable_next_step": {
+      "id": "D9",
+      "label": "read-only / review-gated capture",
+      "action": "Either (a) authorize one bounded standing-auth realization that records ml_hs_file path and getFileHash MD5 for Paths_Cabal / Paths_haddock_api at summarisation, or (b) read-only map Cabal call sites that can rewriteFileLBS Paths_*.hs after iface emission. Still no recipe fix from D8 alone.",
+      "blocks": "check Paths compile-time hashed path identity"
+    },
+    "must_remain_false": ["fix_permitted", "retry_permitted", "wire20_permitted", "ac6"],
+    "not_permitted_by_this_review": [
+      "oracle/recipe code fix",
+      "standing-auth check-rebuild retry",
+      "wire20",
+      "fabricated Paths content / invented temp MD5 experiments"
+    ]
+  }
+}

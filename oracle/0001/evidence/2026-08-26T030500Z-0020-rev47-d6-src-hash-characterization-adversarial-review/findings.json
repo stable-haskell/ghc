@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_findings",
+  "not_an_oracle": true,
+  "base_commit": "084ffc0afa901bfb5809e4200a8987c023bb63fc",
+  "reviewed_evidence": [
+    "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d6",
+    "oracle/0001/evidence/2026-08-26T025500Z-0020-rev47-d5-paths-usage-hash-adversarial-review"
+  ],
+  "p0_count": 1,
+  "p1_count": 3,
+  "findings": [
+    {
+      "id": "R47-D6-P0-01",
+      "severity": "P0",
+      "label": "INFERENCE",
+      "title": "Check Paths src hash contradicts preserved source MD5; causal recipe input still unknown",
+      "detail": "FACT: Per pinned GHC 2c2ebfa8, mi_sr_src_hash is MD5(getFileHash) of the .hs path (Fingerprint.hs:74-87; Make.hs:127; Execute.hs:731). FACT: preserved Paths_*.hs MD5 equals baseline hi src hash and is identical baseline vs check, but check hi records different src hashes (Cabal 569b96ae…, haddock 080a2e0c…) not found as MD5 of searched package-tree files. INFERENCE: check-side Self-Recomp src hash was not derived from the preserved autogen Paths_*.hs bytes now in the out; compile-time hashed path/content unidentified. Not sufficient to authorize a recipe fix. fix_permitted false.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d6/d6-summary.json",
+        "deep-triage/diagnostics-d6/citations.json",
+        "deep-triage/diagnostics-d6/README.md"
+      ]
+    },
+    {
+      "id": "R47-D6-P1-01",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "Interface hash formula includes Self-Recomp (hence src hash)",
+      "detail": "FACT: Recomp.hs:1213-1221 computes mi_iface_hash from (mi_abi_mod_hash, mi_self_recomp_info, mi_deps). Different src hash alone forces interface-hash change. Paths also show ABI drift (addAbiHashes over decls).",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d6/excerpts/iface-hash-formula.txt",
+        "deep-triage/diagnostics-d6/citations.json"
+      ]
+    },
+    {
+      "id": "R47-D6-P1-02",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "Base/Types: iface-hash-only in show-iface; binary diverges at offset 13",
+      "detail": "FACT: Base and Types normalized show-iface differ by exactly one line (interface hash). ABI/src/flags/opt/hpc/plugin and printed usages/deps equal. Binary first diff at offset 13 with >100k differing bytes. Dictionary write uses nonDetEltsUFM with indices (Binary.hs:1744-1745). Does not by itself name a recipe fix.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d6/bindiff/GHC.Internal.Base.bindiff.json",
+        "deep-triage/diagnostics-d6/excerpts/dict-nondet-note.txt"
+      ]
+    },
+    {
+      "id": "R47-D6-P1-03",
+      "severity": "P1",
+      "label": "FACT",
+      "title": "D6 citations verified against pinned store tree",
+      "detail": "FACT: All cited paths/lines exist under /nix/store/vxm9dwf6…-source at rev 2c2ebfa8; excerpts recorded under diagnostics-d6/excerpts/.",
+      "evidence_refs": [
+        "deep-triage/diagnostics-d6/citations.json",
+        "deep-triage/diagnostics-d6/excerpts/"
+      ]
+    }
+  ],
+  "challenges": {
+    "smallest_falsifiable_next_step": {
+      "id": "D7",
+      "label": "read-only",
+      "action": "Identify which path/content (if any) MD5-equals check Paths src hashes 569b96ae… / 080a2e0c… across the full preserved outs; if none, document as compile-time-only hashed input. Optionally deepen Base/Types iface-hash binary field isolation. Still no recipe fix; argv capture remains review-gated.",
+      "blocks": "check Paths mi_sr_src_hash provenance"
+    },
+    "must_remain_false": ["fix_permitted", "retry_permitted", "wire20_permitted", "ac6"],
+    "not_permitted_by_this_review": [
+      "oracle/recipe code fix",
+      "standing-auth check-rebuild retry",
+      "wire20"
+    ]
+  }
+}

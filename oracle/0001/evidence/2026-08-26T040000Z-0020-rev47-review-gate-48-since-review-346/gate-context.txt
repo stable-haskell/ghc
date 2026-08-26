@@ -1,0 +1,12 @@
+HEAD=084ffc0afa901bfb5809e4200a8987c023bb63fc
+review_tag=review-346
+last review tag: review-346
+commits since review: 48
+review planning required before additional feature commits
+--- tracked modified ---
+docs/progress/index.html
+--- design untracked ---
+nix/paths_srchash_capture.py
+tests/provenance/test_paths_srchash_capture_d9b_034000Z.py
+--- untracked evidence dir count ---
+300

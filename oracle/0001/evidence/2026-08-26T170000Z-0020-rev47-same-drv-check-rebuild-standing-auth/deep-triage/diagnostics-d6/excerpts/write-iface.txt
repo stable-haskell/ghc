@@ -1,0 +1,7 @@
+270|putIfaceWithExtFields :: TraceBinIFace -> CompressionIFace -> WriteBinHandle -> ModIface -> IO ()
+271|putIfaceWithExtFields traceBinIface compressionLevel bh mod_iface =
+272|  case mi_hi_bytes mod_iface of
+273|    FullIfaceBinHandle Strict.Nothing -> do
+274|      forwardPutRel_ bh (\_ -> put_ bh (mi_ext_fields mod_iface)) $ do
+275|        putWithUserData traceBinIface compressionLevel bh mod_iface
+276|    FullIfaceBinHandle (Strict.Just binData) -> putFullBinData bh binData

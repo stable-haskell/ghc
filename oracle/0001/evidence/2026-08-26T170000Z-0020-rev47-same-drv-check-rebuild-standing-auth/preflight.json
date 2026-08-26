@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth",
+  "authorizing_review": "2026-08-26T163500Z-0020-rev47-first-realization-success-adversarial-review",
+  "standing_operator_authorization": "AGENTS.md rule 14",
+  "head": "084ffc0afa901bfb5809e4200a8987c023bb63fc",
+  "helper_sha256": "799e680d719969ffcfbc979e075cfb0ffe11d5a5e554bc4e8237b2cf209d97d6",
+  "drv": "/nix/store/4q5aj1ps08fs65r8pgq6d52lf8jsgjzc-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14",
+  "baseline_nix_output_hash": "sha256:172nmfw9l2s3sz7yl1ana46s8zvb4slrj3s2hc2pl9qj9dqjrpxw",
+  "baseline_binary_sha256_ghc": "87f81d5627f8af89a2e0fb6a9a35b8302440b73095496ec3558d6d20edafa10c",
+  "baseline_out_valid": true,
+  "baseline_gc_root": ".cache/native-ghc-standing-auth-rev47-first",
+  "check_rebuild_is_wire20": false,
+  "wire20_permitted": false,
+  "wire20_started": false,
+  "no_rebuild_flag": true,
+  "no_check_semantics_doc": "CHECK-SEMANTICS.md",
+  "permitted_action": "exactly one supervised Rev47 same-drv nix-build --check",
+  "launch_decision": "LAUNCH",
+  "immutable_argv": [
+    "nix-build",
+    "/nix/store/4q5aj1ps08fs65r8pgq6d52lf8jsgjzc-ghc-jvm-native-oracle-9.14.drv",
+    "--check",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "-o",
+    ".cache/native-ghc-standing-auth-rev47-check"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true
+  },
+  "preflight": {
+    "make_validate": "pass",
+    "make_check": "pass",
+    "make_ready": "pass",
+    "nix_or_supervise_processes": "none",
+    "baseline_capture": "capture_baseline_preflight.py",
+    "profile": "stable-ghc-9.14 only"
+  },
+  "recorded_at_utc": "2026-08-25T233500Z"
+}

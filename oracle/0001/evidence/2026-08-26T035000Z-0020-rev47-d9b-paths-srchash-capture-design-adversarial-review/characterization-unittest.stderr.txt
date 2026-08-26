@@ -1,0 +1,31 @@
+...PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-0 src_hash=00000000000000000000000000000000 maybe_buf=0 path=/tmp/Paths_Cabal-0.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-1 src_hash=00000000000000000000000000000001 maybe_buf=0 path=/tmp/Paths_Cabal-1.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-2 src_hash=00000000000000000000000000000002 maybe_buf=0 path=/tmp/Paths_Cabal-2.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-3 src_hash=00000000000000000000000000000003 maybe_buf=0 path=/tmp/Paths_Cabal-3.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-4 src_hash=00000000000000000000000000000004 maybe_buf=0 path=/tmp/Paths_Cabal-4.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-5 src_hash=00000000000000000000000000000005 maybe_buf=0 path=/tmp/Paths_Cabal-5.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-6 src_hash=00000000000000000000000000000006 maybe_buf=0 path=/tmp/Paths_Cabal-6.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-7 src_hash=00000000000000000000000000000007 maybe_buf=0 path=/tmp/Paths_Cabal-7.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-8 src_hash=00000000000000000000000000000008 maybe_buf=0 path=/tmp/Paths_Cabal-8.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-9 src_hash=00000000000000000000000000000009 maybe_buf=0 path=/tmp/Paths_Cabal-9.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-10 src_hash=0000000000000000000000000000000a maybe_buf=0 path=/tmp/Paths_Cabal-10.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-11 src_hash=0000000000000000000000000000000b maybe_buf=0 path=/tmp/Paths_Cabal-11.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-12 src_hash=0000000000000000000000000000000c maybe_buf=0 path=/tmp/Paths_Cabal-12.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-13 src_hash=0000000000000000000000000000000d maybe_buf=0 path=/tmp/Paths_Cabal-13.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-14 src_hash=0000000000000000000000000000000e maybe_buf=0 path=/tmp/Paths_Cabal-14.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-15 src_hash=0000000000000000000000000000000f maybe_buf=0 path=/tmp/Paths_Cabal-15.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-16 src_hash=00000000000000000000000000000010 maybe_buf=0 path=/tmp/Paths_Cabal-16.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-17 src_hash=00000000000000000000000000000011 maybe_buf=0 path=/tmp/Paths_Cabal-17.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-18 src_hash=00000000000000000000000000000012 maybe_buf=0 path=/tmp/Paths_Cabal-18.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-19 src_hash=00000000000000000000000000000013 maybe_buf=0 path=/tmp/Paths_Cabal-19.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-20 src_hash=00000000000000000000000000000014 maybe_buf=0 path=/tmp/Paths_Cabal-20.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-21 src_hash=00000000000000000000000000000015 maybe_buf=0 path=/tmp/Paths_Cabal-21.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-22 src_hash=00000000000000000000000000000016 maybe_buf=0 path=/tmp/Paths_Cabal-22.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-23 src_hash=00000000000000000000000000000017 maybe_buf=0 path=/tmp/Paths_Cabal-23.hs
+..PathsSrcHashCapture v1 module=Paths_Cabal unit=Cabal-3.17.0.1-inplace src_hash=423021761a16b3e49ddcb4b0a317565d maybe_buf=0 path=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpjmh2h7ga/autogen/Paths_Cabal.hs
+..PathsSrcHashCapture v1 module=Paths_haddock_api unit=haddock-api-2.33.0-inplace src_hash=f86ae5413fd67d6a5b707e07108c6b52 maybe_buf=1 path=/tmp/Paths_haddock_api.hs
+......
+----------------------------------------------------------------------
+Ran 13 tests in 0.048s
+
+OK

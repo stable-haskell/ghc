@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth",
+  "authorizing_review": "2026-08-26T021500Z-0020-rev47-check-rebuild-mismatch-adversarial-review",
+  "diagnostics": ["D1", "D2", "D3"],
+  "wall_seconds": 72.9,
+  "d1": {
+    "parse_ok_984": 1257,
+    "parse_fail_984": 0,
+    "merged_total_parse_ok": 9558,
+    "merged_primary": {
+      "flags_fingerprint_class": 4720,
+      "abi_or_src_changed": 3915,
+      "interface_hash_only": 923
+    },
+    "merged_rates": {
+      "flags_fingerprint_class": 0.4938,
+      "abi_or_src_changed": 0.4096,
+      "interface_hash_only": 0.0966
+    }
+  },
+  "d2": {
+    "authoritative_outside_payload_bytes": 84916,
+    "rejected_truncated_d2_value": 6804,
+    "audit": "d2-bin-ghc-macho/d2-measurement-audit.json",
+    "corrected": "d2-bin-ghc-macho/d2-summary-corrected.json",
+    "masked_payload_equal": false
+  },
+  "d3": {
+    "paths_hs_macros_byte_identical": true,
+    "lib_paths_flags_equal_abi_src_differ": true
+  },
+  "no_build": true,
+  "wire20": false
+}

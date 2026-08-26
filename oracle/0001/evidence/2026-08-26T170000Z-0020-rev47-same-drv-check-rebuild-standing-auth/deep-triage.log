@@ -1,0 +1,54 @@
+hi_count=9558 workers=6 check=/nix/store/mbc1anadgvqxnf2rpl25cxp9rzwq3njm-ghc-jvm-native-oracle-9.14
+hi_progress 500/9558
+hi_progress 1000/9558
+hi_progress 1500/9558
+hi_progress 2000/9558
+hi_progress 2500/9558
+hi_progress 3000/9558
+hi_progress 3500/9558
+hi_progress 4000/9558
+hi_progress 4500/9558
+hi_progress 5000/9558
+hi_progress 5500/9558
+hi_progress 6000/9558
+hi_progress 6500/9558
+hi_progress 7000/9558
+hi_progress 7500/9558
+hi_progress 8000/9558
+hi_progress 8500/9558
+hi_progress 9000/9558
+hi_progress 9500/9558
+deep hi samples...
+mach-o / objects / archives...
+contaminants...
+{
+  "hi_primary": {
+    "flags_fingerprint_class": 3473,
+    "abi_or_src_changed": 3905,
+    "parse_failed_excluded": 1257,
+    "interface_hash_only": 923
+  },
+  "parse_ok": 8301,
+  "parse_fail": 1257,
+  "ppr_norm_eq": 0,
+  "paths_primary": {
+    "abi_or_src_changed": 20,
+    "parse_failed_excluded": 6
+  },
+  "macho": {
+    "payload_or_codegen": 7,
+    "uuid_and_or_codesig_only": 14,
+    "size_differs": 18
+  },
+  "o_sampled": {
+    "size_differs": 15,
+    "payload_or_codegen": 385
+  },
+  "a": {
+    "size_differs": 14,
+    "payload_or_codegen": 8
+  },
+  "setup_config": 78,
+  "setup_under_lib_bin": 0,
+  "wall_seconds": 987.4
+}

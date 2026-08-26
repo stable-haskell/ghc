@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth",
+  "authorizing_review": "2026-08-26T163500Z-0020-rev47-first-realization-success-adversarial-review",
+  "wire19_precedent": "oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19",
+  "baseline_out": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14",
+  "baseline_nix_output_hash": "sha256:172nmfw9l2s3sz7yl1ana46s8zvb4slrj3s2hc2pl9qj9dqjrpxw",
+  "baseline_binary_sha256_ghc": "87f81d5627f8af89a2e0fb6a9a35b8302440b73095496ec3558d6d20edafa10c",
+  "on_match": "record identities; baseline remains valid; may proceed toward manifest bind only after explicit review",
+  "on_mismatch": "preserve invalid check out; full tree diff; classify .hi flags-fp vs ABI-src; Mach-O uuid/codesig vs payload; comparison.json + forensics; fix_permitted false until triaged",
+  "check_ghc_executed": false,
+  "forensics_script_post_run": "run_forensics.py (wire19-shaped)",
+  "not_wire_20": true
+}

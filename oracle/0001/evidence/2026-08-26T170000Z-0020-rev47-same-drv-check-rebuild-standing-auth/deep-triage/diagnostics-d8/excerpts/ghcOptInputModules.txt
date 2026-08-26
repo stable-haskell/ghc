@@ -1,0 +1,7 @@
+180|            -- but I think that could result in a bug (e.g. if a lib module is
+181|            -- called Main and exports main). So we really want nolink when
+182|            -- building libs too (TODO).
+183|            ghcOptNoLink = if isLib then NoFlag else toFlag True
+184|          , ghcOptNumJobs = numJobs
+185|          , ghcOptInputModules = toNubListR inputModules
+186|          , ghcOptInputFiles = toNubListR hsMains

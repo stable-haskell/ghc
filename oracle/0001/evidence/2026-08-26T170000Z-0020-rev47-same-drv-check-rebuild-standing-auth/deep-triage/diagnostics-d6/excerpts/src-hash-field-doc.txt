@@ -1,0 +1,2 @@
+65|    IfaceSelfRecomp { mi_sr_src_hash :: !Fingerprint
+66|                       -- ^ Hash of the .hs source, used for recompilation checking.

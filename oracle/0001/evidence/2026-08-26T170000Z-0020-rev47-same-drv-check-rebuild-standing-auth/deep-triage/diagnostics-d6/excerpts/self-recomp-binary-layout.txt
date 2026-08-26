@@ -1,0 +1,17 @@
+86|instance Binary IfaceSelfRecomp where
+87|  put_ bh (IfaceSelfRecomp{mi_sr_src_hash, mi_sr_usages, mi_sr_flag_hash, mi_sr_opt_hash, mi_sr_hpc_hash, mi_sr_plugin_hash}) = do
+88|    put_ bh mi_sr_src_hash
+89|    lazyPut bh mi_sr_usages
+90|    put_ bh mi_sr_flag_hash
+91|    put_ bh mi_sr_opt_hash
+92|    put_ bh mi_sr_hpc_hash
+93|    put_ bh mi_sr_plugin_hash
+94|
+95|  get bh = do
+96|    src_hash    <- get bh
+97|    usages      <- lazyGet bh
+98|    flag_hash   <- get bh
+99|    opt_hash    <- get bh
+100|    hpc_hash    <- get bh
+101|    plugin_hash <- get bh
+102|    return $ IfaceSelfRecomp { mi_sr_src_hash = src_hash, mi_sr_usages = usages, mi_sr_flag_hash = flag_hash, mi_sr_opt_hash = opt_hash, mi_sr_hpc_hash = hpc_hash, mi_sr_plugin_hash = plugin_hash }

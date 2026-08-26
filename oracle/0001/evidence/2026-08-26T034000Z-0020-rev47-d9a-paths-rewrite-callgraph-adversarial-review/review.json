@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T034000Z-0020-rev47-d9a-paths-rewrite-callgraph-adversarial-review",
+  "review_question": "033000Z-authorized D9a: does Cabal post-iface Paths_*.hs rewrite explain check src≠preserved; what next is permitted?",
+  "mismatch_evidence": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth",
+  "prior_review": "oracle/0001/evidence/2026-08-26T033000Z-0020-rev47-d9-split-authorization-decision-review",
+  "base_commit": "084ffc0afa901bfb5809e4200a8987c023bb63fc",
+  "cabal_src_rev": "01d053ac98e93b24f2f93234f0dbf185c63f1a88",
+  "ghc_src_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "independent_checks_this_review": {
+    "sole_paths_hs_writer_is_writeAutogenFiles_rewriteFileLBS": true,
+    "same_iteration_post_iface_paths_rewrite": "UNREACHABLE",
+    "later_preBuild_paths_rewrite": "REACHABLE_EQUALITY_GUARDED",
+    "cabal_post_iface_explains_check_mismatch": false,
+    "d4_lbi_baseline_out_consistent": true,
+    "d8_ml_hs_file_hash_consistent": true
+  },
+  "verdict": {
+    "d9a_diagnostics_accepted": true,
+    "cabal_post_iface_rewrite_class": "falsified_as_explanation_under_pin_plus_persisted_lbi",
+    "ac6": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "check_rebuild_consumed": true,
+    "d9b_permitted": true,
+    "d10_optional_wrapper_paths_census_permitted": true,
+    "characterization_sufficient_for_fix": false,
+    "smallest_falsifiable_next": "D9b bounded instrumented capture of ml_hs_file path + getFileHash MD5 for Paths_Cabal and Paths_haddock_api at summariseModuleWithSource only (exact contract below); optional D10 wrapper census does not block D9b",
+    "text": "D9a accepted. Cabal same-iteration post-iface Paths rewrite UNREACHABLE; later rewrite equality-guarded; cannot explain check src≠hs given D4/D8 LBI/Paths. D9b permitted with exact instrumentation contract. fix/retry/wire20 false. Do not execute D9b in this package."
+  },
+  "d9a_diagnostics_accepted": true,
+  "d9b_authorization": {
+    "d9b_permitted": true,
+    "not_retry": true,
+    "not_wire20": true,
+    "not_check_rebuild_retry_of_170000Z": true,
+    "instrumentation": {
+      "modules": ["Paths_Cabal", "Paths_haddock_api"],
+      "hook_point": "GHC summariseModuleWithSource immediately after src_fn = ml_hs_file and after getFileHash/fileHashIfExists (or buffer fingerprint branch if taken)",
+      "record_fields": [
+        "absolute ml_hs_file path string",
+        "MD5 hex of getFileHash result (Fingerprint show form matching show-iface src hash)",
+        "module name",
+        "unit/package id if available",
+        "whether maybe_buf branch was used"
+      ],
+      "non_goals": [
+        "no recipe semantic change",
+        "no oracle expectation edit",
+        "no broad strace of all modules",
+        "no fabricated Paths content"
+      ]
+    },
+    "test_seam": "Named wrap around host GHC / optp_out_stable.py argv path only if required to inject a read-only log hook; must not alter stabilize/include/outdir semantics; failing-first characterization test required before any standing-auth launch",
+    "resource_limits_if_realization": {
+      "wall_seconds_max": 14400,
+      "no_output_seconds_max": 3600,
+      "max_jobs": 1,
+      "cores": 4,
+      "offline": true,
+      "no_rebuild_flag": true,
+      "note": "Any realization remains standing-auth gated separately; this review permits D9b design+tests, not an automatic launch."
+    },
+    "execute_in_this_package": false
+  },
+  "d10_optional": {
+    "permitted": true,
+    "label": "read-only repo wrapper census: optp_out_stable / cabal-e1 never rewrite Paths_*.hs content (copy-to-shadow / copy-back artifacts only)",
+    "blocks_d9b": false
+  },
+  "ac6": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "d9b_permitted": true,
+  "p0_count": 1,
+  "p1_count": 2,
+  "findings_path": "findings.json",
+  "constraints_honored": {
+    "no_build": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "no_d9b_execution": true,
+    "no_llm_attribution": true
+  }
+}

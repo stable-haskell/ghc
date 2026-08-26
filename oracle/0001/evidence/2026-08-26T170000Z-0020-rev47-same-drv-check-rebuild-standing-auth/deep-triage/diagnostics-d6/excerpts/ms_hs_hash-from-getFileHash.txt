@@ -1,0 +1,2 @@
+731|  src_hash <- getFileHash (basename <.> suff)
+751|                                ms_hs_hash   = src_hash,

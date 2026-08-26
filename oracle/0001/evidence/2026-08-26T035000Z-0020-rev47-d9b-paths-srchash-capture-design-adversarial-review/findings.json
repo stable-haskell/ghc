@@ -1,0 +1,43 @@
+[
+  {
+    "id": "D9B-ADV-P1-01",
+    "severity": "P1",
+    "status": "remediated_in_design",
+    "title": "Enabled capture IO exceptions must not abort new_summary",
+    "path": "nix/paths_srchash_capture.py",
+    "remediation": "HS helper wrapped in Control.Exception.handle SomeException; Python emit_capture_record swallows exceptions and returns None",
+    "follow_up": "RG48-P1-01 named handler (041000Z)"
+  },
+  {
+    "id": "D9B-ADV-P2-01",
+    "severity": "P2",
+    "status": "remediated_in_design",
+    "title": "CAPTURE_DIR must be absolute and outside /nix/store",
+    "path": "nix/paths_srchash_capture.py",
+    "remediation": "HS and Python reject relative dirs and /nix/store prefixes; tests cover rejection"
+  },
+  {
+    "id": "D9B-ADV-P2-02",
+    "severity": "P2",
+    "status": "remediated_in_design",
+    "title": "Oversized records must not become invalid JSON",
+    "path": "nix/paths_srchash_capture.py",
+    "remediation": "Skip write when len(raw) > MAX_RECORD_BYTES; characterization test added"
+  },
+  {
+    "id": "D9B-ADV-P2-03",
+    "severity": "P2",
+    "status": "partially_closed",
+    "title": "No compiled/typechecked hooked Downsweep in-repo",
+    "path": "tests/provenance/test_paths_srchash_capture_d9b_034000Z.py",
+    "note": "Acceptable for design+tests without oracle build; textual pin apply + non-wire assertion added. Full HS typecheck remains launch-preflight obligation."
+  },
+  {
+    "id": "D9B-ADV-P3-01",
+    "severity": "P3",
+    "status": "accepted_residual",
+    "title": "maybe_buf flag is isJust maybe_buf, not hash-source discriminator",
+    "path": "nix/paths_srchash_capture.py",
+    "note": "Matches 034000Z wording ('whether maybe_buf branch was used'); launch notes must not over-read as fingerprintStringBuffer always."
+  }
+]

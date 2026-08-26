@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "kind": "proposed_commit_tag_sequence",
+  "not_executed": true,
+  "commits_since_review_346_now": 48,
+  "sequence": [
+    {
+      "step": 1,
+      "type": "commit",
+      "becomes_commit_n_since_review": 49,
+      "title": "Goal 0020: D9b Paths src-hash capture design+tests (RG48-P1 closed)",
+      "author": "Moritz Angermann <moritz@zw3rk.com>",
+      "include": [
+        "nix/paths_srchash_capture.py",
+        "tests/provenance/test_paths_srchash_capture_d9b_034000Z.py",
+        "docs/progress/index.html",
+        "MANIFEST.json",
+        "SHA256SUMS",
+        "oracle/0001/evidence/2026-08-26T035000Z-0020-rev47-d9b-paths-srchash-capture-design-adversarial-review/",
+        "oracle/0001/evidence/2026-08-26T040000Z-0020-rev47-review-gate-48-since-review-346/"
+      ],
+      "pre_commit": [
+        "git add intentional paths listed in include (so make hashes sees them via git ls-files)",
+        "make hashes && make hashes  # refresh MANIFEST.json + SHA256SUMS; second run must be idempotent",
+        "git add MANIFEST.json SHA256SUMS",
+        "python3 -m unittest tests.provenance.test_paths_srchash_capture_d9b_034000Z tests.docs.test_progress_report",
+        "cmp protected test_optp_out_stable.py to HEAD (must remain identical)",
+        "verify native-ghc.nix unchanged / no paths_srchash wire"
+      ],
+      "exclude": [
+        "oracle/0001/evidence/**/diagnostics-d* bulk trees except intentional d9b census if desired",
+        "untracked AUTHORIZED markers and large nix-build logs from older wires",
+        "oracle/0001/evidence/2026-08-26T021500Z through 034000Z diagnostic packages (optional separate evidence commit \u2014 prefer NOT in step 1 unless operator wants them)",
+        "any native-ghc.nix / optp_out_stable.py / test_optp_out_stable.py changes"
+      ],
+      "attribution": "no Co-authored-by / no LLM metadata"
+    },
+    {
+      "step": 2,
+      "type": "annotated_tag",
+      "tag": "review-396",
+      "note": "Follows review-146/196/246/296/346 (+50) convention. Annotate on the D9b design commit (49 since review-346) to reset the window before any 50th feature commit.",
+      "on": "commit from step 1 (HEAD after D9b design commit = 49 since review-346)",
+      "message": "Architecture/correctness/security/resource review after D9b design+tests; RG48-P1 closed; launch still false",
+      "becomes": "resets commits-since-review to 0"
+    },
+    {
+      "step": 3,
+      "type": "optional_follow_up_commit",
+      "becomes_commit_n_since_new_tag": 1,
+      "only_if": "operator wants diagnostic evidence D1\u2013D9a/170000Z recorded separately",
+      "forbidden_until_tag": false,
+      "note": "After review-* tag, further feature work allowed; D9b launch still needs separate standing auth"
+    }
+  ],
+  "hard_constraints": {
+    "do_not_commit_now": true,
+    "do_not_tag_now": true,
+    "do_not_launch_d9b": true,
+    "do_not_push": true,
+    "do_not_reach_50_without_tag": true
+  }
+}

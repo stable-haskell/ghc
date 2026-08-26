@@ -1,0 +1,23 @@
+161|autogenComponentModulesDir :: LocalBuildInfo -> ComponentLocalBuildInfo -> SymbolicPath Pkg (Dir Source)
+162|autogenComponentModulesDir lbi clbi = componentBuildDir lbi clbi </> makeRelativePathEx "autogen"
+163|
+164|-- | The path to the pre-build rules cache file for a component, used to
+165|-- compute rule staleness across runs.
+166|preBuildRulesCacheFile
+167|  :: LocalBuildInfo
+168|  -> ComponentLocalBuildInfo
+169|  -> SymbolicPath Pkg File
+170|preBuildRulesCacheFile lbi clbi =
+171|  componentBuildDir lbi clbi </> makeRelativePathEx "setup-hooks-rules.cache"
+172|
+173|-- NB: Look at 'checkForeignDeps' for where a simplified version of this
+174|-- has been copy-pasted.
+175|
+176|cppHeaderName :: String
+177|cppHeaderName = "cabal_macros.h"
+178|
+179|-- | The name of the auto-generated Paths_* module associated with a package
+180|autogenPathsModuleName :: PackageDescription -> ModuleName
+181|autogenPathsModuleName pkg_descr =
+182|  ModuleName.fromString $
+183|    "Paths_" ++ map fixchar (prettyShow (packageName pkg_descr))

@@ -1,0 +1,2 @@
+41|generatePathsModule :: PackageDescription -> LocalBuildInfo -> ComponentLocalBuildInfo -> String
+42|generatePathsModule pkg_descr lbi clbi =

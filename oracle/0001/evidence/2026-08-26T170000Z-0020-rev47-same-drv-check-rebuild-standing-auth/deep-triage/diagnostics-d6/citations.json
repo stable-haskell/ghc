@@ -1,0 +1,101 @@
+{
+  "pin": {
+    "profile": "stable-ghc-9.14",
+    "github": "github:stable-haskell/ghc",
+    "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "narHash": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+    "store_path": "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source",
+    "flake_lock_rev_match": true,
+    "adr": "docs/adr/0007-stable-haskell-ghc-9.14-origin.md"
+  },
+  "citations": [
+    {
+      "id": "src-hash-field-doc",
+      "path": "compiler/GHC/Iface/Recomp/Types.hs",
+      "lines": "65-66",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "mi_sr_src_hash :: !Fingerprint -- ^ Hash of the .hs source, used for recompilation checking.",
+      "verified_excerpt": "65|    IfaceSelfRecomp { mi_sr_src_hash :: !Fingerprint\n66|                       -- ^ Hash of the .hs source, used for recompilation checking."
+    },
+    {
+      "id": "src-hash-from-ms_hs_hash",
+      "path": "compiler/GHC/Iface/Make.hs",
+      "lines": "127",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "self_recomp <- traverse (mkSelfRecomp hsc_env this_mod (ms_hs_hash mod_summary)) usages",
+      "verified_excerpt": "127|      self_recomp <- traverse (mkSelfRecomp hsc_env this_mod (ms_hs_hash mod_summary)) usages"
+    },
+    {
+      "id": "ms_hs_hash-from-getFileHash",
+      "path": "compiler/GHC/Driver/Pipeline/Execute.hs",
+      "lines": "731,751",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "src_hash <- getFileHash (basename <.> suff); ... ms_hs_hash = src_hash",
+      "verified_excerpt": "731|  src_hash <- getFileHash (basename <.> suff)\n751|                                ms_hs_hash   = src_hash,"
+    },
+    {
+      "id": "getFileHash-MD5",
+      "path": "libraries/ghc-internal/src/GHC/Internal/Fingerprint.hs",
+      "lines": "74-87",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "getFileHash path = withBinaryFile ... c_MD5Init/Update/Final ... peek Fingerprint",
+      "verified_excerpt": "74|-- | Computes the hash of a given file.\n75|-- This function loops over the handle, running in constant memory.\n76|--\n77|-- @since base-4.7.0.0\n78|getFileHash :: FilePath -> IO Fingerprint\n79|getFileHash path = withBinaryFile path ReadMode $ \\h ->\n80|  allocaBytes SIZEOF_STRUCT_MD5CONTEXT $ \\pctxt -> do\n81|    c_MD5Init pctxt\n82|\n83|    processChunks h (\\buf size -> c_MD5Update pctxt buf (fromIntegral size))\n84|\n85|    allocaBytes 16 $ \\pdigest -> do\n86|      c_MD5Final pdigest pctxt\n87|      peek (castPtr pdigest :: Ptr Fingerprint)"
+    },
+    {
+      "id": "checkVersions-compares-src",
+      "path": "compiler/GHC/Iface/Recomp.hs",
+      "lines": "399-400",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "if mi_sr_src_hash self_recomp /= ms_hs_hash mod_summary then ... SourceFileChanged",
+      "verified_excerpt": "399|       ; if mi_sr_src_hash self_recomp /= ms_hs_hash mod_summary\n400|            then return $ outOfDateItemBecause SourceFileChanged Nothing else do {"
+    },
+    {
+      "id": "iface-hash-formula",
+      "path": "compiler/GHC/Iface/Recomp.hs",
+      "lines": "1213-1221",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "iface_hash = computeFingerprint putNameLiterally (mi_abi_mod_hash abiHashes, mi_self_recomp_info iface0, mi_deps iface0)",
+      "verified_excerpt": "1213|  -- The interface hash depends on:\n1214|  --   - the ABI hash, plus\n1215|  --   - the things which can affect whether a module is recompiled\n1216|  --   - the module level annotations,\n1217|  --   - deps (home and external packages, dependent files)\n1218|  let !iface_hash = computeFingerprint putNameLiterally\n1219|                        (mi_abi_mod_hash abiHashes,\n1220|                         mi_self_recomp_info iface0,\n1221|                         mi_deps iface0)"
+    },
+    {
+      "id": "abi-hash-doc",
+      "path": "compiler/GHC/Unit/Module/ModIface.hs",
+      "lines": "177-183",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "mi_abi_mod_hash :: Fingerprint -- ^ Hash of the ABI only; show-iface labels as ABI hash via mi_mod_hash",
+      "verified_excerpt": "177|-- | Extends a PartialModIface with hashes of the ABI.\n178|--\n179|-- * The mi_mod_hash is the hash of the entire ABI\n180|-- * THe other fields are more specific hashes of parts of the ABI\n181|data IfaceAbiHashes = IfaceAbiHashes\n182|  { mi_abi_mod_hash :: !Fingerprint\n183|    -- ^ Hash of the ABI only"
+    },
+    {
+      "id": "show-iface-labels",
+      "path": "compiler/GHC/Iface/Load.hs",
+      "lines": "1144-1145",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "ABI hash: mi_mod_hash; interface hash: mi_iface_hash",
+      "verified_excerpt": "1144|        , nest 2 (text \"ABI hash:\" <+> ppr (mi_mod_hash iface))\n1145|        , nest 2 (text \"interface hash:\" <+> ppr (mi_iface_hash iface))"
+    },
+    {
+      "id": "self-recomp-binary-layout",
+      "path": "compiler/GHC/Iface/Recomp/Types.hs",
+      "lines": "86-102",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "put_: src_hash; lazyPut usages; flag_hash; opt_hash; hpc_hash; plugin_hash",
+      "verified_excerpt": "86|instance Binary IfaceSelfRecomp where\n87|  put_ bh (IfaceSelfRecomp{mi_sr_src_hash, mi_sr_usages, mi_sr_flag_hash, mi_sr_opt_hash, mi_sr_hpc_hash, mi_sr_plugin_hash}) = do\n88|    put_ bh mi_sr_src_hash\n89|    lazyPut bh mi_sr_usages\n90|    put_ bh mi_sr_flag_hash\n91|    put_ bh mi_sr_opt_hash\n92|    put_ bh mi_sr_hpc_hash\n93|    put_ bh mi_sr_plugin_hash\n94|\n95|  get bh = do\n96|    src_hash    <- get bh\n97|    usages      <- lazyGet bh\n98|    flag_hash   <- get bh\n99|    opt_hash    <- get bh\n100|    hpc_hash    <- get bh\n101|    plugin_hash <- get bh\n102|    return $ IfaceSelfRecomp { mi_sr_src_hash = src_hash, mi_sr_usages = usages, mi_sr_flag_hash = flag_hash, mi_sr_opt_hash = opt_hash, mi_sr_hpc_hash = hpc_hash, mi_sr_plugin_hash = plugin_hash }"
+    },
+    {
+      "id": "write-iface",
+      "path": "compiler/GHC/Iface/Binary.hs",
+      "lines": "270-276",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "putIfaceWithExtFields ... putFullBinData bh binData",
+      "verified_excerpt": "270|putIfaceWithExtFields :: TraceBinIFace -> CompressionIFace -> WriteBinHandle -> ModIface -> IO ()\n271|putIfaceWithExtFields traceBinIface compressionLevel bh mod_iface =\n272|  case mi_hi_bytes mod_iface of\n273|    FullIfaceBinHandle Strict.Nothing -> do\n274|      forwardPutRel_ bh (\\_ -> put_ bh (mi_ext_fields mod_iface)) $ do\n275|        putWithUserData traceBinIface compressionLevel bh mod_iface\n276|    FullIfaceBinHandle (Strict.Just binData) -> putFullBinData bh binData"
+    },
+    {
+      "id": "dict-nondet-note",
+      "path": "compiler/GHC/Utils/Binary.hs",
+      "lines": "1744-1745",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "mapM_ (putFS bh) (elems (array (0,sz-1) (nonDetEltsUFM dict))) -- OK because elements have indices",
+      "verified_excerpt": "1744|  mapM_ (putFS bh) (elems (array (0,sz-1) (nonDetEltsUFM dict)))\n1745|    -- It's OK to use nonDetEltsUFM here because the elements have indices"
+    }
+  ]
+}

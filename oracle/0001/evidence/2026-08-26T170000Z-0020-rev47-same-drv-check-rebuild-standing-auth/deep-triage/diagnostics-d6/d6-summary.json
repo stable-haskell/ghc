@@ -1,0 +1,582 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "diagnostic": "D6",
+  "ghc_pin": {
+    "profile": "stable-ghc-9.14",
+    "github": "github:stable-haskell/ghc",
+    "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+    "narHash": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+    "store_path": "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source",
+    "flake_lock_rev_match": true,
+    "adr": "docs/adr/0007-stable-haskell-ghc-9.14-origin.md"
+  },
+  "citations": [
+    {
+      "id": "src-hash-field-doc",
+      "path": "compiler/GHC/Iface/Recomp/Types.hs",
+      "lines": "65-66",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "mi_sr_src_hash :: !Fingerprint -- ^ Hash of the .hs source, used for recompilation checking.",
+      "verified_excerpt": "65|    IfaceSelfRecomp { mi_sr_src_hash :: !Fingerprint\n66|                       -- ^ Hash of the .hs source, used for recompilation checking."
+    },
+    {
+      "id": "src-hash-from-ms_hs_hash",
+      "path": "compiler/GHC/Iface/Make.hs",
+      "lines": "127",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "self_recomp <- traverse (mkSelfRecomp hsc_env this_mod (ms_hs_hash mod_summary)) usages",
+      "verified_excerpt": "127|      self_recomp <- traverse (mkSelfRecomp hsc_env this_mod (ms_hs_hash mod_summary)) usages"
+    },
+    {
+      "id": "ms_hs_hash-from-getFileHash",
+      "path": "compiler/GHC/Driver/Pipeline/Execute.hs",
+      "lines": "731,751",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "src_hash <- getFileHash (basename <.> suff); ... ms_hs_hash = src_hash",
+      "verified_excerpt": "731|  src_hash <- getFileHash (basename <.> suff)\n751|                                ms_hs_hash   = src_hash,"
+    },
+    {
+      "id": "getFileHash-MD5",
+      "path": "libraries/ghc-internal/src/GHC/Internal/Fingerprint.hs",
+      "lines": "74-87",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "getFileHash path = withBinaryFile ... c_MD5Init/Update/Final ... peek Fingerprint",
+      "verified_excerpt": "74|-- | Computes the hash of a given file.\n75|-- This function loops over the handle, running in constant memory.\n76|--\n77|-- @since base-4.7.0.0\n78|getFileHash :: FilePath -> IO Fingerprint\n79|getFileHash path = withBinaryFile path ReadMode $ \\h ->\n80|  allocaBytes SIZEOF_STRUCT_MD5CONTEXT $ \\pctxt -> do\n81|    c_MD5Init pctxt\n82|\n83|    processChunks h (\\buf size -> c_MD5Update pctxt buf (fromIntegral size))\n84|\n85|    allocaBytes 16 $ \\pdigest -> do\n86|      c_MD5Final pdigest pctxt\n87|      peek (castPtr pdigest :: Ptr Fingerprint)"
+    },
+    {
+      "id": "checkVersions-compares-src",
+      "path": "compiler/GHC/Iface/Recomp.hs",
+      "lines": "399-400",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "if mi_sr_src_hash self_recomp /= ms_hs_hash mod_summary then ... SourceFileChanged",
+      "verified_excerpt": "399|       ; if mi_sr_src_hash self_recomp /= ms_hs_hash mod_summary\n400|            then return $ outOfDateItemBecause SourceFileChanged Nothing else do {"
+    },
+    {
+      "id": "iface-hash-formula",
+      "path": "compiler/GHC/Iface/Recomp.hs",
+      "lines": "1213-1221",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "iface_hash = computeFingerprint putNameLiterally (mi_abi_mod_hash abiHashes, mi_self_recomp_info iface0, mi_deps iface0)",
+      "verified_excerpt": "1213|  -- The interface hash depends on:\n1214|  --   - the ABI hash, plus\n1215|  --   - the things which can affect whether a module is recompiled\n1216|  --   - the module level annotations,\n1217|  --   - deps (home and external packages, dependent files)\n1218|  let !iface_hash = computeFingerprint putNameLiterally\n1219|                        (mi_abi_mod_hash abiHashes,\n1220|                         mi_self_recomp_info iface0,\n1221|                         mi_deps iface0)"
+    },
+    {
+      "id": "abi-hash-doc",
+      "path": "compiler/GHC/Unit/Module/ModIface.hs",
+      "lines": "177-183",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "mi_abi_mod_hash :: Fingerprint -- ^ Hash of the ABI only; show-iface labels as ABI hash via mi_mod_hash",
+      "verified_excerpt": "177|-- | Extends a PartialModIface with hashes of the ABI.\n178|--\n179|-- * The mi_mod_hash is the hash of the entire ABI\n180|-- * THe other fields are more specific hashes of parts of the ABI\n181|data IfaceAbiHashes = IfaceAbiHashes\n182|  { mi_abi_mod_hash :: !Fingerprint\n183|    -- ^ Hash of the ABI only"
+    },
+    {
+      "id": "show-iface-labels",
+      "path": "compiler/GHC/Iface/Load.hs",
+      "lines": "1144-1145",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "ABI hash: mi_mod_hash; interface hash: mi_iface_hash",
+      "verified_excerpt": "1144|        , nest 2 (text \"ABI hash:\" <+> ppr (mi_mod_hash iface))\n1145|        , nest 2 (text \"interface hash:\" <+> ppr (mi_iface_hash iface))"
+    },
+    {
+      "id": "self-recomp-binary-layout",
+      "path": "compiler/GHC/Iface/Recomp/Types.hs",
+      "lines": "86-102",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "put_: src_hash; lazyPut usages; flag_hash; opt_hash; hpc_hash; plugin_hash",
+      "verified_excerpt": "86|instance Binary IfaceSelfRecomp where\n87|  put_ bh (IfaceSelfRecomp{mi_sr_src_hash, mi_sr_usages, mi_sr_flag_hash, mi_sr_opt_hash, mi_sr_hpc_hash, mi_sr_plugin_hash}) = do\n88|    put_ bh mi_sr_src_hash\n89|    lazyPut bh mi_sr_usages\n90|    put_ bh mi_sr_flag_hash\n91|    put_ bh mi_sr_opt_hash\n92|    put_ bh mi_sr_hpc_hash\n93|    put_ bh mi_sr_plugin_hash\n94|\n95|  get bh = do\n96|    src_hash    <- get bh\n97|    usages      <- lazyGet bh\n98|    flag_hash   <- get bh\n99|    opt_hash    <- get bh\n100|    hpc_hash    <- get bh\n101|    plugin_hash <- get bh\n102|    return $ IfaceSelfRecomp { mi_sr_src_hash = src_hash, mi_sr_usages = usages, mi_sr_flag_hash = flag_hash, mi_sr_opt_hash = opt_hash, mi_sr_hpc_hash = hpc_hash, mi_sr_plugin_hash = plugin_hash }"
+    },
+    {
+      "id": "write-iface",
+      "path": "compiler/GHC/Iface/Binary.hs",
+      "lines": "270-276",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "putIfaceWithExtFields ... putFullBinData bh binData",
+      "verified_excerpt": "270|putIfaceWithExtFields :: TraceBinIFace -> CompressionIFace -> WriteBinHandle -> ModIface -> IO ()\n271|putIfaceWithExtFields traceBinIface compressionLevel bh mod_iface =\n272|  case mi_hi_bytes mod_iface of\n273|    FullIfaceBinHandle Strict.Nothing -> do\n274|      forwardPutRel_ bh (\\_ -> put_ bh (mi_ext_fields mod_iface)) $ do\n275|        putWithUserData traceBinIface compressionLevel bh mod_iface\n276|    FullIfaceBinHandle (Strict.Just binData) -> putFullBinData bh binData"
+    },
+    {
+      "id": "dict-nondet-note",
+      "path": "compiler/GHC/Utils/Binary.hs",
+      "lines": "1744-1745",
+      "rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+      "quote": "mapM_ (putFS bh) (elems (array (0,sz-1) (nonDetEltsUFM dict))) -- OK because elements have indices",
+      "verified_excerpt": "1744|  mapM_ (putFS bh) (elems (array (0,sz-1) (nonDetEltsUFM dict)))\n1745|    -- It's OK to use nonDetEltsUFM here because the elements have indices"
+    }
+  ],
+  "method": "Read pinned GHC 9.14 source at flake-locked rev; cite writer/reader; MD5 preserved sources vs mi_sr_src_hash; binary first-diff of .hi; normalized show-iface field compare.",
+  "facts": [
+    "FACT: Pin rev 2c2ebfa8a18a017f023d3681efc98e6731281abd narHash sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI= (flake.lock + sources/manifest.json + ADR 0007).",
+    "FACT: mi_sr_src_hash is documented as hash of the .hs source (Recomp/Types.hs:65-66) and is assigned from ms_hs_hash (Make.hs:127).",
+    "FACT: ms_hs_hash is getFileHash of the source path (Execute.hs:731,751); getFileHash is MD5 of file bytes (Fingerprint.hs:74-87).",
+    "FACT: Paths_Cabal.hs and Paths_haddock_api.hs are byte-identical baseline vs check; their MD5 equals the baseline .hi src hash and does NOT equal the check .hi src hash.",
+    "FACT: Check-side src hashes 569b96ae\u2026 (Cabal) and 080a2e0c\u2026 (haddock) were not found as MD5 of searched .hs/.h/.hi/.o under those package trees in the check out.",
+    "FACT: mi_iface_hash (show-iface 'interface hash') is computeFingerprint of (mi_abi_mod_hash, mi_self_recomp_info, mi_deps) (Recomp.hs:1213-1221).",
+    "FACT: show-iface 'ABI hash' is mi_mod_hash = mi_abi_mod_hash (Load.hs:1144; ModIface.hs:524-525).",
+    "FACT: IfaceSelfRecomp on-disk order: src_hash, lazy usages, flag_hash, opt_hash, hpc_hash, plugin_hash (Recomp/Types.hs:86-102).",
+    "FACT: Paths_*.hi first binary divergence at offset 13 (after version/table header bytes); sizes differ; ~9k bytes differ.",
+    "FACT: GHC.Internal.Base/Types .hi: normalized show-iface differs only at the interface-hash line (1 line); ABI/src/flags/opt/hpc/plugin and printed usages/deps equal; binary first divergence also at offset 13 with ~100k+ differing bytes (dictionary/table cascade).",
+    "INFERENCE: Because iface_hash fingerprints self_recomp (including src_hash), Paths check src_hash drift alone forces interface-hash drift; Paths also has ABI drift (separate from src).",
+    "INFERENCE: Base/Types interface-hash-only drift with identical printed ABI+Self-Recomp+deps implies either (a) fingerprint inputs differed in a way not visible in show-iface ppr, or (b) nondeterministic fingerprinting of equal-looking structures; binary dictionary emission uses nonDetEltsUFM with indices (Binary.hs:1744-1745) explaining large on-disk divergence without ppr divergence. Not resolved to a single causal recipe input."
+  ],
+  "targets": [
+    {
+      "id": "Paths_Cabal",
+      "hi_rel": "lib/aarch64-apple-darwin/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "hi_size_orig": 10358,
+      "hi_size_check": 10345,
+      "hi_sha256_orig": "08c6e60bdcd530dded32c490bdcc81041e5f49c2013e80a77a206bd622ec0768",
+      "hi_sha256_check": "ea0b5eb241ddc9937e068ce6f0b8dcc69bf05bfe52b8b13028b6047897204c9e",
+      "first_binary_diff_offset": 13,
+      "first_binary_diff_hex": {
+        "orig": "6b000020b600001eaa00001da10000010000ccefe1a098a1afecdf01e0c090ca",
+        "check": "5e000020a900001e9d00001d940000010000f29ce0b4affe8eb641a0d5a695d1",
+        "context_orig": "39313430000000286b000020b600001eaa00001da10000010000ccefe1a098a1",
+        "context_check": "39313430000000285e000020a900001e9d00001d940000010000f29ce0b4affe"
+      },
+      "header_fields_orig": {
+        "ABI hash": "5a1e8a6177468c1410fe1db4fed68f3d",
+        "interface hash": "dfd8bd09841877cc2f262bad49442060",
+        "export avails hash": "df36350d52843c8670a2386cfe6386b2",
+        "orphan-like hash": "31427dcccd228f16c90eaac199127c6f",
+        "src hash": "eafa2c921a78178169d018b0f386ab51",
+        "opt hash": "8f956f4cc63b417158715e07db9d0546",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flags fingerprint": "4f8ef17ca3346740914e8ace07e0131b"
+      },
+      "header_fields_check": {
+        "ABI hash": "fcd16916bea598cdcc1a64bacb3bfd8c",
+        "interface hash": "416c3bf2f6980e728e2f9fb512a9aaa0",
+        "export avails hash": "df36350d52843c8670a2386cfe6386b2",
+        "orphan-like hash": "31427dcccd228f16c90eaac199127c6f",
+        "src hash": "569b96ae469fabf37c7da88f942da80b",
+        "opt hash": "8f956f4cc63b417158715e07db9d0546",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flags fingerprint": "4f8ef17ca3346740914e8ace07e0131b"
+      },
+      "header_field_diffs": {
+        "ABI hash": {
+          "orig": "5a1e8a6177468c1410fe1db4fed68f3d",
+          "check": "fcd16916bea598cdcc1a64bacb3bfd8c"
+        },
+        "interface hash": {
+          "orig": "dfd8bd09841877cc2f262bad49442060",
+          "check": "416c3bf2f6980e728e2f9fb512a9aaa0"
+        },
+        "src hash": {
+          "orig": "eafa2c921a78178169d018b0f386ab51",
+          "check": "569b96ae469fabf37c7da88f942da80b"
+        }
+      },
+      "norm_show_iface_line_diff_count": 41,
+      "norm_show_iface_line_diffs_head": [
+        {
+          "line": 8,
+          "orig": "  ABI hash: 5a1e8a6177468c1410fe1db4fed68f3d",
+          "check": "  ABI hash: fcd16916bea598cdcc1a64bacb3bfd8c"
+        },
+        {
+          "line": 9,
+          "orig": "  interface hash: dfd8bd09841877cc2f262bad49442060",
+          "check": "  interface hash: 416c3bf2f6980e728e2f9fb512a9aaa0"
+        },
+        {
+          "line": 13,
+          "orig": "  src hash: eafa2c921a78178169d018b0f386ab51",
+          "check": "  src hash: 569b96ae469fabf37c7da88f942da80b"
+        },
+        {
+          "line": 80,
+          "orig": "e2948961d0f000ddd0de02e5be68b999",
+          "check": "750f1bb363d5658907c3ef8e427bba03"
+        },
+        {
+          "line": 87,
+          "orig": "b6ebbe26ed14be74eb30e77ae18cc74e",
+          "check": "54964810a3d9310c18728910346de67d"
+        },
+        {
+          "line": 104,
+          "orig": "f836e33c211a390018552fe6e156fabc",
+          "check": "5be159a3c4f46b13beef00cd6242aec3"
+        },
+        {
+          "line": 144,
+          "orig": "39d97078a8f1b68d27706a0f0a67b1cc",
+          "check": "0bb3d2096416224a64b3783e8eadc7d5"
+        },
+        {
+          "line": 155,
+          "orig": "6707caca5efa85568a4cb8e0861aa3a4",
+          "check": "187c4565586a53295984f3417e4b9e19"
+        },
+        {
+          "line": 160,
+          "orig": "016c36451755384e9bd9664f1c9d47e9",
+          "check": "fc615056f928ff5a21b484e6f517da6a"
+        },
+        {
+          "line": 182,
+          "orig": "dc5312cb89d0a8bdacefc97155a47d3b",
+          "check": "71a59dd9a8be3676a118f2b17281e3cf"
+        },
+        {
+          "line": 189,
+          "orig": "c7b82a6992f96a0adb7de608d3550d5d",
+          "check": "5fb64ebc32a308e3e5859956b7892d79"
+        },
+        {
+          "line": 206,
+          "orig": "348dfed5cd2ddabbd4c61e3493da897e",
+          "check": "9856d8a4d76ba75fc91dc1f14c6681d1"
+        },
+        {
+          "line": 246,
+          "orig": "eeee941492b49971703d9594f4e1dabd",
+          "check": "9e0e1b5392964a6d90a66298e4aafd02"
+        },
+        {
+          "line": 257,
+          "orig": "e84247c50df5405b30972ca5ba8ec2cd",
+          "check": "9ed39019b5881f5b667408daead1a849"
+        },
+        {
+          "line": 262,
+          "orig": "01959524a09b242414f58444af33a196",
+          "check": "61250f3af94b0646ca19175762a2d068"
+        },
+        {
+          "line": 284,
+          "orig": "33cdc8bda51cf6dd9e0ae5aa8f0b41f7",
+          "check": "0258e8c00cd6fa8f24102c960248c194"
+        },
+        {
+          "line": 296,
+          "orig": "24d18679adecddf268bfafb209213c9f",
+          "check": "0daa3d7dbe4b487a4aaafebac434492a"
+        },
+        {
+          "line": 356,
+          "orig": "a55487cae82751641524a17f8f852160",
+          "check": "6e1c215801c3311b04848782107b7eed"
+        },
+        {
+          "line": 363,
+          "orig": "d791309dfe681b5fc5addc9357410e04",
+          "check": "3fd5651ea2c51bd856aca67120043ce9"
+        },
+        {
+          "line": 380,
+          "orig": "f3d1bcc838b0b19c25a5fcaf8162a89d",
+          "check": "35a4b48a167eaf5f18129716757ec4d8"
+        }
+      ],
+      "ascii_9140_at_offset_0": false,
+      "bytes_0_8_orig": "01face6404393134",
+      "bytes_0_8_check": "01face6404393134",
+      "preserved_source": {
+        "path": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+        "md5_orig": "eafa2c921a78178169d018b0f386ab51",
+        "md5_check": "eafa2c921a78178169d018b0f386ab51",
+        "sha256_orig": "86da71fed19364baaff4b30cd4db463c54e1fa3bca8cdc0f3adbbf0a515ddf65",
+        "sha256_check": "86da71fed19364baaff4b30cd4db463c54e1fa3bca8cdc0f3adbbf0a515ddf65",
+        "byte_identical_orig_check": true,
+        "md5_equals_hi_src_hash_orig": true,
+        "md5_equals_hi_src_hash_check": false
+      }
+    },
+    {
+      "id": "Paths_haddock_api",
+      "hi_rel": "lib/aarch64-apple-darwin/haddock-api-2.33.0/Paths_haddock_api.hi",
+      "hi_size_orig": 10278,
+      "hi_size_check": 10279,
+      "hi_sha256_orig": "142b39b96d45740244b9ca954508c8239d5633fdc5a9fb0af8274b349ad1f6b1",
+      "hi_sha256_check": "a5d911657ef1c515631acdf605b99cd2e85d18e329b0a6ef6facf895ded9951a",
+      "first_binary_diff_offset": 13,
+      "first_binary_diff_hex": {
+        "orig": "1b0000206a00001e6a00001d6100000100009ba2b6be9adcc9f75a918ab8d5a7",
+        "check": "1c0000206b00001e6b00001d620000010000eb9ba0aeb1bea0c6f201cdf1ebc1",
+        "context_orig": "39313430000000281b0000206a00001e6a00001d6100000100009ba2b6be9adc",
+        "context_check": "39313430000000281c0000206b00001e6b00001d620000010000eb9ba0aeb1be"
+      },
+      "header_fields_orig": {
+        "ABI hash": "d36f9fce29f46e0e198996b94d7364a9",
+        "interface hash": "5aef26e1a7cd911b5576629a7aae0511",
+        "export avails hash": "4b73fdae994fd7e0371c00c763638e20",
+        "orphan-like hash": "31427dcccd228f16c90eaac199127c6f",
+        "src hash": "f86ae5413fd67d6a5b707e07108c6b52",
+        "opt hash": "6f822c925311592eb184fbd12f3ace13",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flags fingerprint": "c565a70ff92130f7e1a4cb43d9137a17"
+      },
+      "header_fields_check": {
+        "ABI hash": "81499ae763a1fa16bf6e7d4c841094a1",
+        "interface hash": "f28c81f315c80deb6fae5957083af8cd",
+        "export avails hash": "4b73fdae994fd7e0371c00c763638e20",
+        "orphan-like hash": "31427dcccd228f16c90eaac199127c6f",
+        "src hash": "080a2e0c8d4dfa6316284c6f95158491",
+        "opt hash": "6f822c925311592eb184fbd12f3ace13",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flags fingerprint": "c565a70ff92130f7e1a4cb43d9137a17"
+      },
+      "header_field_diffs": {
+        "ABI hash": {
+          "orig": "d36f9fce29f46e0e198996b94d7364a9",
+          "check": "81499ae763a1fa16bf6e7d4c841094a1"
+        },
+        "interface hash": {
+          "orig": "5aef26e1a7cd911b5576629a7aae0511",
+          "check": "f28c81f315c80deb6fae5957083af8cd"
+        },
+        "src hash": {
+          "orig": "f86ae5413fd67d6a5b707e07108c6b52",
+          "check": "080a2e0c8d4dfa6316284c6f95158491"
+        }
+      },
+      "norm_show_iface_line_diff_count": 41,
+      "norm_show_iface_line_diffs_head": [
+        {
+          "line": 8,
+          "orig": "  ABI hash: d36f9fce29f46e0e198996b94d7364a9",
+          "check": "  ABI hash: 81499ae763a1fa16bf6e7d4c841094a1"
+        },
+        {
+          "line": 9,
+          "orig": "  interface hash: 5aef26e1a7cd911b5576629a7aae0511",
+          "check": "  interface hash: f28c81f315c80deb6fae5957083af8cd"
+        },
+        {
+          "line": 13,
+          "orig": "  src hash: f86ae5413fd67d6a5b707e07108c6b52",
+          "check": "  src hash: 080a2e0c8d4dfa6316284c6f95158491"
+        },
+        {
+          "line": 80,
+          "orig": "35ffab56511dfc94f8b0663652a606bc",
+          "check": "7d60b09e5cb2552922a3558c1e7a95be"
+        },
+        {
+          "line": 87,
+          "orig": "1570d2553c386833e190bebbc0b7d27b",
+          "check": "16fe2357dfe4ee8a5d432e395f12d1f1"
+        },
+        {
+          "line": 104,
+          "orig": "f9a47497729705afba900157deba44cd",
+          "check": "b5ae4a3f1516b0ba2e8104e03fd7aa13"
+        },
+        {
+          "line": 144,
+          "orig": "a9e3a0c74f8443aa88ca0983a6490c4c",
+          "check": "8c4ff2cc289d1b10f07d33259b76f236"
+        },
+        {
+          "line": 155,
+          "orig": "78e52516aaa81f8cfc99ce3a2b2ac100",
+          "check": "9c6fe3b304ae224f0f7be65d97a09509"
+        },
+        {
+          "line": 160,
+          "orig": "2ce9388de75714382127652d8f238cce",
+          "check": "a11bbc2763d151b26539294aab36683f"
+        },
+        {
+          "line": 182,
+          "orig": "84f7771e60f6cb41cd5f404bb55de43b",
+          "check": "1f4afce67aba7797037c430a52214f7b"
+        },
+        {
+          "line": 189,
+          "orig": "92c84fe7ab2b75ca9171e7e1a713b705",
+          "check": "631a0d0c5ccbbf7d7e81a8289c955c07"
+        },
+        {
+          "line": 206,
+          "orig": "4c7c21b416c7203054fb67845eda262a",
+          "check": "8a447e5be130ca8ead068f28c3ef3ede"
+        },
+        {
+          "line": 246,
+          "orig": "b0f70077a8301354529c719789ae9003",
+          "check": "8946800e7080f9b8ee29724a9a4fe674"
+        },
+        {
+          "line": 257,
+          "orig": "e6e06715a0a5ca93574e848877d7d9ac",
+          "check": "d00cad74c8c0167ac608ccaa6718dd9a"
+        },
+        {
+          "line": 262,
+          "orig": "b1ec3316a709197c41f459fa762adefa",
+          "check": "d0f1a8610ad4ee393a8faca480e866ae"
+        },
+        {
+          "line": 284,
+          "orig": "c54814b26d774dae6afdad3d4fe9107e",
+          "check": "097994ad6ab329e33305738d09657bd2"
+        },
+        {
+          "line": 296,
+          "orig": "1d50d89bad5de6398a8591a936435c4a",
+          "check": "2472b673d079f3ef53838c15e4ca47e4"
+        },
+        {
+          "line": 356,
+          "orig": "0ae929a8409fdf9a7883a6005728e4ea",
+          "check": "9fd130ff8387d54160af62ccbf64e8ac"
+        },
+        {
+          "line": 363,
+          "orig": "5ab5118c631c7c7a88edaea604068c3f",
+          "check": "0cd7b73e1f293a5479b1df2714c997b4"
+        },
+        {
+          "line": 380,
+          "orig": "17016455c05094d018f1dc426bd683d7",
+          "check": "00d47e54d92098e01ed065c5af63f740"
+        }
+      ],
+      "ascii_9140_at_offset_0": false,
+      "bytes_0_8_orig": "01face6404393134",
+      "bytes_0_8_check": "01face6404393134",
+      "preserved_source": {
+        "path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/Paths_haddock_api.hs",
+        "md5_orig": "f86ae5413fd67d6a5b707e07108c6b52",
+        "md5_check": "f86ae5413fd67d6a5b707e07108c6b52",
+        "sha256_orig": "35f9621535a1aa60b02efaadb6f34c248f05745cdedaccdc8a8747b5baf998b3",
+        "sha256_check": "35f9621535a1aa60b02efaadb6f34c248f05745cdedaccdc8a8747b5baf998b3",
+        "byte_identical_orig_check": true,
+        "md5_equals_hi_src_hash_orig": true,
+        "md5_equals_hi_src_hash_check": false
+      }
+    },
+    {
+      "id": "GHC.Internal.Base",
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Base.hi",
+      "hi_size_orig": 116761,
+      "hi_size_check": 116762,
+      "hi_sha256_orig": "2c6b38edf47b3a325d336ac453f58f3d23bc1cf3dfd48d02cd1b604c641e7f39",
+      "hi_sha256_check": "24172eb847e2c2994f4d2c8efa44eeee7e1fab80f2fd026197a8e4410f0af20b",
+      "first_binary_diff_offset": 13,
+      "first_binary_diff_hex": {
+        "orig": "0e0001a0b8000195120001883e00000100009aa4b7f7f2f4eef4a401b4d1979c",
+        "check": "0f0001a0b9000195130001883f000001000093fafaa1c6b2b3e9ab01fdd094a5",
+        "context_orig": "39313430000001c80e0001a0b8000195120001883e00000100009aa4b7f7f2f4",
+        "context_check": "39313430000001c80f0001a0b9000195130001883f000001000093fafaa1c6b2"
+      },
+      "header_fields_orig": {
+        "ABI hash": "cffdb3985cf81cecae3531df4d88bff4",
+        "interface hash": "a4e9bba72eedd21a5996e3a3f385e8b4",
+        "export avails hash": "f540de3acb29487a59d38cd121483e2a",
+        "orphan-like hash": "2202471b550caa4b3b61c6521e53dc82",
+        "src hash": "b5da083da00b11b1296904ff75abd30d",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "db5677b5eb973fc9ee5ba8a3b1e1a008",
+        "flags fingerprint": "6b8a859b0c89a26fff53d70e1a512eaf"
+      },
+      "header_fields_check": {
+        "ABI hash": "cffdb3985cf81cecae3531df4d88bff4",
+        "interface hash": "abd2cd94643ebd13b1e9aac3e4a5287d",
+        "export avails hash": "f540de3acb29487a59d38cd121483e2a",
+        "orphan-like hash": "2202471b550caa4b3b61c6521e53dc82",
+        "src hash": "b5da083da00b11b1296904ff75abd30d",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "db5677b5eb973fc9ee5ba8a3b1e1a008",
+        "flags fingerprint": "6b8a859b0c89a26fff53d70e1a512eaf"
+      },
+      "header_field_diffs": {
+        "interface hash": {
+          "orig": "a4e9bba72eedd21a5996e3a3f385e8b4",
+          "check": "abd2cd94643ebd13b1e9aac3e4a5287d"
+        }
+      },
+      "norm_show_iface_line_diff_count": 1,
+      "norm_show_iface_line_diffs_head": [
+        {
+          "line": 9,
+          "orig": "  interface hash: a4e9bba72eedd21a5996e3a3f385e8b4",
+          "check": "  interface hash: abd2cd94643ebd13b1e9aac3e4a5287d"
+        }
+      ],
+      "ascii_9140_at_offset_0": false,
+      "bytes_0_8_orig": "01face6404393134",
+      "bytes_0_8_check": "01face6404393134"
+    },
+    {
+      "id": "GHC.Internal.Types",
+      "hi_rel": "lib/aarch64-apple-darwin/ghc-internal-9.1400.0/GHC/Internal/Types.hi",
+      "hi_size_orig": 119814,
+      "hi_size_check": 119815,
+      "hi_sha256_orig": "a4c6efd8656c4503a83bd6768ee91deaf0d7be9f6f03eb999e7056a83bfe6f9f",
+      "hi_sha256_check": "6dc167287b75d413e85bac8f0c96904d7be319d7a3ff16fe8616c5d34f305fc5",
+      "first_binary_diff_offset": 13,
+      "first_binary_diff_hex": {
+        "orig": "fb00018ccf0001770d0001756f0000010000fdf896c1988aaaf9dc019af38fb9",
+        "check": "fc00018cd00001770e000175700000010000efc7f4e19db2c189fb01d3ebb4c8",
+        "context_orig": "39313430000001d3fb00018ccf0001770d0001756f0000010000fdf896c1988a",
+        "context_check": "39313430000001d3fc00018cd00001770e000175700000010000efc7f4e19db2"
+      },
+      "header_fields_orig": {
+        "ABI hash": "7d23df6381a0a43ffe5f6133a5611290",
+        "interface hash": "dcf2a8518825bc7d1538bdfb2723f99a",
+        "export avails hash": "146b38731d831231b8fe1141499bc29d",
+        "orphan-like hash": "8cd14c27f8c630e9d035cb723f81381d",
+        "src hash": "cc1ed32ce5c8f094f763c7f3491c7173",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flags fingerprint": "0abe38479d7d58bfcf0d22f2bc072634"
+      },
+      "header_fields_check": {
+        "ABI hash": "7d23df6381a0a43ffe5f6133a5611290",
+        "interface hash": "fb130591dc3d23efa2acbe79390d35d3",
+        "export avails hash": "146b38731d831231b8fe1141499bc29d",
+        "orphan-like hash": "8cd14c27f8c630e9d035cb723f81381d",
+        "src hash": "cc1ed32ce5c8f094f763c7f3491c7173",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flags fingerprint": "0abe38479d7d58bfcf0d22f2bc072634"
+      },
+      "header_field_diffs": {
+        "interface hash": {
+          "orig": "dcf2a8518825bc7d1538bdfb2723f99a",
+          "check": "fb130591dc3d23efa2acbe79390d35d3"
+        }
+      },
+      "norm_show_iface_line_diff_count": 1,
+      "norm_show_iface_line_diffs_head": [
+        {
+          "line": 9,
+          "orig": "  interface hash: dcf2a8518825bc7d1538bdfb2723f99a",
+          "check": "  interface hash: fb130591dc3d23efa2acbe79390d35d3"
+        }
+      ],
+      "ascii_9140_at_offset_0": false,
+      "bytes_0_8_orig": "01face6404393134",
+      "bytes_0_8_check": "01face6404393134"
+    }
+  ],
+  "gates_reminder": {
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "ac6": false
+  },
+  "falsifiable_next_candidates": [
+    "D7: identify which file (if any) MD5-equals check Paths src hashes; or prove compile hashed a non-preserved path (still read-only).",
+    "D7-alt: Binary-level compare of fingerprinted Dependencies/Usage structures for Base/Types beyond show-iface ppr (read-only)."
+  ]
+}

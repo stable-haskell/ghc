@@ -1,0 +1,11 @@
+120|         , mg_fix_env      = fix_env
+121|         , mg_warns        = warns
+122|         , mg_safe_haskell = safe_mode
+123|         , mg_trust_pkg    = self_trust
+124|         , mg_docs         = docs
+125|         }
+126|  = do
+127|      self_recomp <- traverse (mkSelfRecomp hsc_env this_mod (ms_hs_hash mod_summary)) usages
+128|      return $ mkIface_ hsc_env this_mod core_prog hsc_src deps rdr_env import_decls fix_env warns self_trust
+129|                safe_mode self_recomp docs mod_details
+130|

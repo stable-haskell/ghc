@@ -1,0 +1,13 @@
+770|          -- information about how the PATH was augmented.
+771|          createDirectoryIfMissing False (out_dir </> "paths")
+772|          -- Write out the PATH information into `paths` subdirectory.
+773|          writeFileAtomic (out_dir </> "paths" </> this_unit) (encode ghcProg)
+774|          -- Write out options for this component into a file ready for loading into
+775|          -- the multi-repl
+776|          extra_opts <- render_extra_opts
+777|          writeFileAtomic (out_dir </> this_unit) $
+778|            BS.pack $
+779|              escapeArgs $
+780|                extra_opts
+781|                  ++ renderGhcOptions comp platform (ghcOpts{ghcOptMode = NoFlag})
+782|                  ++ programOverrideArgs ghcProg

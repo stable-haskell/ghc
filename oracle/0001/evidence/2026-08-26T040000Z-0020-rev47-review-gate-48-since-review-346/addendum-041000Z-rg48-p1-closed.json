@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_addendum",
+  "addendum_id": "2026-08-26T041000Z-040000Z-rg48-p1-closed",
+  "parent_review": "2026-08-26T040000Z-0020-rev47-review-gate-48-since-review-346",
+  "review_gate_status": "passed",
+  "open_p0_count": 0,
+  "open_p1_count": 0,
+  "rg48_p1_01": "remediated",
+  "characterization_unittest": {
+    "module": "tests.provenance.test_paths_srchash_capture_d9b_034000Z",
+    "tests_ok": 14,
+    "progress_tests_ok": 3,
+    "total_ran": 17
+  },
+  "protected_test_optp_out_stable_byte_identical_HEAD": true,
+  "d9b_launch_permitted_now": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "commit_of_d9b_design_permitted": true,
+  "commit_conditions_remaining": [
+    "Refresh MANIFEST.json and SHA256SUMS via make hashes (idempotent)",
+    "Do not wire native-ghc.nix; do not launch",
+    "Include only intentional design/tests + selected evidence; not bulk diagnostic trees",
+    "Counts as feature commit \u219249; then review-* tag before commit 50"
+  ],
+  "artifact_hashes": {
+    "paths_srchash_capture.py": "bad647b1a8e41991954d648ee9a138a085d44a1263c6962db0fb695d474ef527",
+    "test_paths_srchash_capture_d9b_034000Z.py": "872802ca92952c2d66677ab7b74bfcbb9e380a341984d67004419aaa1eb4169a"
+  }
+}

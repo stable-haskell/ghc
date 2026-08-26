@@ -1,0 +1,18 @@
+400|    -- build any dependent components and collect their monitored file paths
+401|    depMonitors <- fmap concat $ for (safeInit componentsToBuild) $ \subtarget -> do
+402|      let clbi = targetCLBI subtarget
+403|          comp = targetComponent subtarget
+404|      lbi' <- lbiForComponent comp lbi
+405|      monitors <- preBuildComponent (preBuildHook (pbci lbi' subtarget)) verbosity lbi' subtarget
+406|
+407|      _mb_ipi <-
+408|        buildComponent
+409|          verbHandles
+410|          (mempty{buildCommonFlags = mempty{setupVerbosity = toFlag $ verbosityFlags verbosity}})
+411|          NoFlag
+412|          pkg_descr
+413|          lbi'
+414|          suffixHandlers
+415|          comp
+416|          clbi
+417|          distPref
