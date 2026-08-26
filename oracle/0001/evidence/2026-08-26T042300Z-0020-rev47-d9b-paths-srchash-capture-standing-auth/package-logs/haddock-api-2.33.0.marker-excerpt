@@ -1,0 +1,3 @@
+Configuring library for haddock-api-2.33.0...
+PathsSrcHashCapture v1 module=Paths_haddock_api unit=haddock-api-2.33.0 src_hash=0bf8be894f6981466112cf2ad18fac0e maybe_buf=0 path=/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/Paths_haddock_api.hs
+[ 1 of 42] Compiling Haddock.Backends.HaddockDB

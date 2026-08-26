@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T063000Z-0020-rev47-d9c-correction-review",
+  "manifest_excludes_self": true,
+  "files": {
+    "README.md": "2161502759cd4552358d87589b1809553d4be1eee03100a50d593f3ec06c6717",
+    "findings.json": "b8b4c714ecc1d09c7e4b737cca085455cad551203dd230ec10e708725204a2b5",
+    "review.json": "5ab4a46093e0383894f6e327368fcaad9ece58b9f3c2a0962133eaee98b64894"
+  }
+}

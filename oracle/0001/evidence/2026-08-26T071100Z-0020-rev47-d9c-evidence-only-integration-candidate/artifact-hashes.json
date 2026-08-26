@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T071100Z-0020-rev47-d9c-evidence-only-integration-candidate",
+  "manifest_excludes_self": true,
+  "files": {
+    "README.md": "bf95f0cb2b17e94edf65c3e18e003a4c6bc6b9fa9f51831d028e7f7f63c89bce",
+    "findings.json": "d75ce3cb5197bec362a0d0dc8e459b865c949e45608d8cacbc59bb274d99de37",
+    "integration-review.json": "7714058a91c1cf2d2afd58ac1f5c78c32c45bae2af92f077188ca129ff0a09c7",
+    "review.json": "f9d3fb7ad32526a870ba72343a0292fdea8539b99af184c4cba689757656faa4"
+  }
+}

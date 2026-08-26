@@ -1,0 +1,89 @@
+[
+  {
+    "id": "P1-01",
+    "severity": "P1",
+    "status": "superseded_discarded",
+    "title": "ps -g samples only nix-build client PGID",
+    "detail": "peak_nproc=1 on 042300Z is client-group-only. Redesigned Nix-aware attribution with explicit ok/unavailable/error, live memory/disk hard stops, daemon cleanup, PGID-based wait.",
+    "artifacts": [
+      "scripts/nix_process_attribution.py",
+      "scripts/agent_supervisor.py",
+      "tests/foundation/test_nix_process_attribution.py"
+    ]
+  },
+  {
+    "id": "P1-02",
+    "severity": "P1",
+    "status": "open_held",
+    "title": "Goal 0020 no-output is 1200s not 3600s",
+    "detail": "launch-contract.md corrected to no-output <= 1200s.",
+    "artifacts": ["launch-contract.md"]
+  },
+  {
+    "id": "P1-03",
+    "severity": "P1",
+    "status": "open_held",
+    "title": "Mismatch-time preservation and outcome taxonomy",
+    "detail": "Pre-launch first-pass copy; identical/mismatch/builder-failure/supervisor-stop; Nix 2.35.2 diff-hook option; --no-out-link or evidence-specific out link.",
+    "artifacts": [
+      "launch-contract.md",
+      "scripts/nix_d9c_check_diff_preserve.sh",
+      "oracle/0001/evidence/2026-08-26T054000Z-0020-rev47-d9c-instrumented-same-drv-check-design-adversarial-review/fixtures/launch-contract-schema.json"
+    ]
+  },
+  {
+    "id": "P1-04",
+    "severity": "P1",
+    "status": "open_held",
+    "title": "Darwin/Nix network denial unspecified",
+    "detail": "Closed-closure preflight + separate network-denial proof documented; substitute=false explicitly not equivalent.",
+    "artifacts": ["launch-contract.md"]
+  },
+  {
+    "id": "P1-05",
+    "severity": "P1",
+    "status": "superseded_discarded",
+    "title": "Weak supervisor/contract tests",
+    "detail": "Exact mocked ps/RSS error tests, outside-PGID daemon attribution, disk growth cap, structured launch contract fixtures.",
+    "artifacts": [
+      "tests/foundation/test_nix_process_attribution.py",
+      "tests/foundation/test_supervisor.py",
+      "tests/provenance/test_d9c_instrumented_same_drv_check_054000Z.py"
+    ]
+  },
+  {
+    "id": "P2-01",
+    "severity": "P2",
+    "status": "evidence_corrected",
+    "title": "wrapper_bytes 5738 not 4733",
+    "detail": "042300Z measurements.json log_summary.wrapper_bytes corrected.",
+    "artifacts": ["oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth/measurements.json"]
+  },
+  {
+    "id": "P2-02",
+    "severity": "P2",
+    "status": "evidence_corrected",
+    "title": "Hash full package logs and raw .hs/.hi",
+    "detail": "target-artifact-hashes.json records sha256 of full Cabal/haddock logs and raw Paths artifacts from j3dw1avd out.",
+    "artifacts": ["oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth/target-artifact-hashes.json"]
+  },
+  {
+    "id": "P2-03",
+    "severity": "P2",
+    "status": "evidence_corrected",
+    "title": "Standing-auth wording",
+    "detail": "D9b authorized under rule 14 standing capture retries; D9c requires separate explicit launch authorization.",
+    "artifacts": [
+      "oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth/README.md",
+      "oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth/measurements.json"
+    ]
+  },
+  {
+    "id": "P2-04",
+    "severity": "P2",
+    "status": "open_held",
+    "title": "Progress must state resource fix incomplete and D9c design-held",
+    "detail": "docs/progress/index.html updated; complete-tree supervision not claimed until proven.",
+    "artifacts": ["docs/progress/index.html"]
+  }
+]

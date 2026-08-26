@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T055000Z-0020-rev47-d9c-design-held-adversarial-review",
+  "manifest_excludes_self": true,
+  "files": {
+    "README.md": "d3e5c4de7735744a95c2ffbcc2afc626ca652daa0ce720785fab042d093d0610",
+    "findings.json": "6fb969fe52608ee222f2b919770ac05bb9065ea9e699b235093eb41243e851c0",
+    "review.json": "b9c31574f87b00ad72d4e767a0435e7017c049c49453cfb6a0610699958c9ac0"
+  }
+}

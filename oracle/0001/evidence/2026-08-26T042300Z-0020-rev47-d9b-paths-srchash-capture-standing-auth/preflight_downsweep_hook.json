@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth",
+  "pinned_downsweep": "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source/compiler/GHC/Driver/Downsweep.hs",
+  "hook_apply": {
+    "ok": true,
+    "already_applied": false
+  },
+  "hook_marker_present": true,
+  "call_line_present": true,
+  "drv_path": "/nix/store/c6x86xrqcx6f5sdcdcwyzcmk8phsy82i-ghc-jvm-native-oracle-9.14.drv",
+  "drv_instantiate": "pass",
+  "ghc_typecheck": {
+    "attempted": false,
+    "feasible": false,
+    "reason": "Hooked Downsweep requires GHC-internal package context; smallest non-full-build check is hook apply + drv instantiate (P2-03 / 035000Z)."
+  },
+  "focused_tests": {
+    "d9b_characterization": "14 pass",
+    "progress_report_check": "3 pass"
+  },
+  "recorded_at_utc": "2026-08-26T04:23:00Z"
+}

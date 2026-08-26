@@ -1,0 +1,72 @@
+[
+  {
+    "id": "D9C-DESIGN-P1-01",
+    "severity": "P1",
+    "status": "corrected_in_contract",
+    "title": "Supervisor sampled client PGID only; peak_nproc=1 is not complete Nix tree",
+    "note": "055000Z redesign: nix_process_attribution.py + scoped metrics; explicit unavailable/error; PGID wait; daemon cleanup; memory/disk hard stops."
+  },
+  {
+    "id": "D9C-DESIGN-P1-02",
+    "severity": "P1",
+    "status": "corrected_in_contract",
+    "title": "no-output cap was 3600s; Goal 0020 requires 1200s",
+    "note": "Contract now specifies no-output <= 1200s."
+  },
+  {
+    "id": "D9C-DESIGN-P1-03",
+    "severity": "P1",
+    "status": "corrected_in_contract",
+    "title": "Mismatch preservation and outcome taxonomy underspecified",
+    "note": "Pre-launch first-pass copy; identical/mismatch/builder-failure/supervisor-stop; diff-hook option; --no-out-link or evidence out link."
+  },
+  {
+    "id": "D9C-DESIGN-P1-04",
+    "severity": "P1",
+    "status": "corrected_in_contract",
+    "title": "Darwin network denial not specified separately from substitute=false",
+    "note": "Closed-closure preflight + separate network-denial proof field."
+  },
+  {
+    "id": "D9C-DESIGN-P1-05",
+    "severity": "P1",
+    "status": "corrected_in_tests",
+    "title": "Weak >=0/substring tests insufficient for launch contract",
+    "note": "Exact mocked ps/RSS error tests, outside-PGID attribution, disk cap, structured fixtures."
+  },
+  {
+    "id": "D9C-DESIGN-P2-01",
+    "severity": "P2",
+    "status": "corrected_in_evidence",
+    "title": "042300Z wrapper_bytes recorded as 4733; actual 5738",
+    "note": "measurements.json corrected."
+  },
+  {
+    "id": "D9C-DESIGN-P2-02",
+    "severity": "P2",
+    "status": "corrected_in_evidence",
+    "title": "Full package logs and raw .hs/.hi not hashed",
+    "note": "target-artifact-hashes.json added with sha256 of full logs and raw targets."
+  },
+  {
+    "id": "D9C-DESIGN-P2-03",
+    "severity": "P2",
+    "status": "corrected_in_evidence",
+    "title": "Standing-auth wording conflated rule 14 with D9c launch",
+    "note": "README/measurements clarify D9b standing capture vs separate D9c launch auth."
+  },
+  {
+    "id": "D9C-DESIGN-P2-04",
+    "severity": "P2",
+    "status": "accepted_residual",
+    "title": "Check pass may skip recompilation; marker absence informative not failure-by-default",
+    "note": "marker_reemitted_on_check field required in comparison record."
+  },
+  {
+    "id": "D9C-HELD-071100Z",
+    "severity": "info",
+    "status": "open_held_history",
+    "title": "Experimental supervision code discarded; findings remain open",
+    "note": "071100Z evidence-only integration candidate: experimental scripts/tests from this episode removed; agent_supervisor.py restored to HEAD. Prior P0/P1/P2 items preserved as open held history, not claim-closed by discarded code."
+  }
+]

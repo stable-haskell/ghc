@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth",
+  "out": "/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14",
+  "recorded_at_utc": "2026-08-26T06:00:00Z",
+  "note": "Full sha256 of package logs and raw Paths .hs/.hi from first instrumented realization (not marker excerpts).",
+  "artifacts": {
+    "package_log_Cabal": {
+      "path": "/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/Cabal-3.17.0.1",
+      "sha256": "21a5dc4df581d6a405e3a2460265b1a16c5211eb52bf324d2174090a732f51fa",
+      "bytes": 9023
+    },
+    "package_log_haddock": {
+      "path": "/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/haddock-api-2.33.0",
+      "sha256": "aec9547fe75c1969e19e9879a0be62636dca3e5f89086b76ad016ee07a7e7b9e",
+      "bytes": 4259
+    },
+    "autogen_Paths_Cabal_hs": {
+      "path": "/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+      "sha256": "522b0422481f3bf8bd02cf3a475b46a0d5610b6f0534f8b36478b0dc49716ff2",
+      "bytes": 4929
+    },
+    "autogen_Paths_haddock_api_hs": {
+      "path": "/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/Paths_haddock_api.hs",
+      "sha256": "14f8b70a62961598a54cdce6e1c2f204f2468144e0b59bd8943c3a280fdff83b",
+      "bytes": 5023
+    },
+    "lib_Paths_Cabal_hi": {
+      "path": "/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/lib/aarch64-apple-darwin/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "sha256": "12eed3f87bc34aab3b9f054b9d586aa99621696b69568962528a66e498ef0483",
+      "bytes": 10356
+    },
+    "lib_Paths_haddock_api_hi": {
+      "path": "/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/lib/aarch64-apple-darwin/haddock-api-2.33.0/Paths_haddock_api.hi",
+      "sha256": "f992ec06ddba296e977ff785ba0f3650d802391623cd9e04ba21304bd5930293",
+      "bytes": 10279
+    }
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "kind": "evidence_only_integration_candidate",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T071100Z-0020-rev47-d9c-evidence-only-integration-candidate",
+  "review_question": "Fresh evidence-only integration review: D9b capture evidence accepted; D9c concept held in evidence; experimental supervision code discarded; supervisor at HEAD.",
+  "prior_reviews": [
+    "oracle/0001/evidence/2026-08-26T054000Z-0020-rev47-d9c-instrumented-same-drv-check-design-adversarial-review",
+    "oracle/0001/evidence/2026-08-26T055000Z-0020-rev47-d9c-design-held-adversarial-review",
+    "oracle/0001/evidence/2026-08-26T063000Z-0020-rev47-d9c-correction-review",
+    "oracle/0001/evidence/2026-08-26T065000Z-0020-rev47-d9c-clearance-safety-slice-held"
+  ],
+  "accepted_evidence": [
+    "oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth",
+    "oracle/0001/evidence/2026-08-26T053000Z-0020-rev47-d9b-post-run-adversarial-review"
+  ],
+  "held_design_evidence_only": [
+    "oracle/0001/evidence/2026-08-26T054000Z-0020-rev47-d9c-instrumented-same-drv-check-design-adversarial-review"
+  ],
+  "discarded_experimental_code": [
+    "scripts/nix_process_attribution.py",
+    "scripts/disk_watch.py",
+    "scripts/d9c_launch_contract.py",
+    "tests/foundation/test_nix_process_attribution.py",
+    "tests/provenance/test_d9c_launch_contract.py",
+    "tests/provenance/test_d9c_instrumented_same_drv_check_054000Z.py"
+  ],
+  "restored_to_head": [
+    "scripts/agent_supervisor.py",
+    "tests/foundation/test_supervisor.py"
+  ],
+  "verdict": {
+    "integration": false,
+    "integration_candidate": true,
+    "evidence_only": true,
+    "launch_permitted_now": false,
+    "live_proof": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "experimental_supervision_integrated": false,
+    "experimental_supervision_discarded": true,
+    "d9b_evidence_accepted": true,
+    "d9c_concept_held": true,
+    "text": "Evidence-only integration candidate. D9b capture/post-run evidence accepted. D9c diagnostic concept held in oracle evidence only. Experimental supervision/launcher code from 055000Z–065000Z episode discarded; scripts/agent_supervisor.py and tests/foundation/test_supervisor.py restored exactly to HEAD. Request one fresh evidence-only integration review. No build/live proof/launch/commit."
+  },
+  "p0_count": 1,
+  "p1_count": 1,
+  "p2_count": 0,
+  "findings_status": "open_held_history",
+  "findings_path": "findings.json",
+  "constraints_honored": {
+    "no_build": true,
+    "no_live_proof": true,
+    "no_launch": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "no_git_checkout_reset": true,
+    "build_evidence_preserved": true
+  }
+}

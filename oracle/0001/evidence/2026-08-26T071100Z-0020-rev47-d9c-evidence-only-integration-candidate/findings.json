@@ -1,0 +1,30 @@
+[
+  {
+    "id": "INTEGRATION-CANDIDATE-01",
+    "severity": "info",
+    "status": "candidate_record",
+    "title": "D9b evidence accepted for integration candidate",
+    "detail": "042300Z capture, transcripts, corrected no-self-hash manifests, target hashes, 053000Z post-run review, errata preserved."
+  },
+  {
+    "id": "INTEGRATION-CANDIDATE-02",
+    "severity": "info",
+    "status": "candidate_record",
+    "title": "D9c concept held evidence-only",
+    "detail": "054000Z launch-contract and fixtures remain held design history; not launch-ready."
+  },
+  {
+    "id": "INTEGRATION-CANDIDATE-03",
+    "severity": "P0",
+    "status": "open",
+    "title": "Experimental supervision code discarded not integrated",
+    "detail": "nix_process_attribution.py, disk_watch.py, d9c_launch_contract.py and associated tests removed; supervisor files restored to HEAD."
+  },
+  {
+    "id": "INTEGRATION-CANDIDATE-04",
+    "severity": "P1",
+    "status": "open",
+    "title": "Prior D9c review findings remain open held history",
+    "detail": "054000Z–065000Z P1/P2 items not claim-closed by discarded experimental code; superseded reviews preserved."
+  }
+]

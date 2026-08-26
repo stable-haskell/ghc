@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T053000Z-0020-rev47-d9b-post-run-adversarial-review",
+  "manifest_excludes_self": true,
+  "files": {
+    "README.md": "9647e6ec0058cab972fa7b2780e5fbff6b9111fafe58a455e51768693a09fc77",
+    "findings.json": "c4ac3d4e697ed2469b5dcb04af85e44396a634ccfebddf36b5dab95a639fecf6",
+    "review.json": "febe16053808b98ad29f4508a80bf594fda12773ff1b173776fd9c88d4745527"
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T055000Z-0020-rev47-d9c-design-held-adversarial-review",
+  "review_question": "Fresh D9c design review: supervision attribution, Goal 0020 caps, mismatch preservation, network denial, tests, 042300Z evidence corrections.",
+  "reviewed_evidence": [
+    "oracle/0001/evidence/2026-08-26T054000Z-0020-rev47-d9c-instrumented-same-drv-check-design-adversarial-review",
+    "oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth",
+    "scripts/agent_supervisor.py",
+    "scripts/nix_process_attribution.py"
+  ],
+  "prior_review": "oracle/0001/evidence/2026-08-26T054000Z-0020-rev47-d9c-instrumented-same-drv-check-design-adversarial-review",
+  "superseded_by": "oracle/0001/evidence/2026-08-26T071100Z-0020-rev47-d9c-evidence-only-integration-candidate",
+  "d9b_out": "/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14",
+  "d9b_drv": "/nix/store/c6x86xrqcx6f5sdcdcwyzcmk8phsy82i-ghc-jvm-native-oracle-9.14.drv",
+  "verified_facts": [
+    "FACT: 042300Z peak_nproc=1 reflects nix-build client PGID only; nix-daemon builders are outside that group on Darwin.",
+    "FACT: Goal 0020 specifies no-output hard cap 20 minutes (1200s), not 3600s.",
+    "FACT: 054000Z initial contract used no-output 3600s and lacked pre-launch first-pass preservation mandate.",
+    "FACT: substitute=false does not prove network-disabled execution; 042300Z wrapper header used offline_substitute_false label.",
+    "FACT: 042300Z measurements.json wrapper_bytes was 4733; wrapper.log on disk is 5738 bytes.",
+    "FACT: D9b capture path/hash chain validated (6235d7a2…, 0bf8be89…); does not explain stock Rev47 check drift.",
+    "FACT: Nix 2.35.2 exposes diff-hook and run-diff-hook options; default run-diff-hook is false."
+  ],
+  "inferences": [
+    "INFERENCE: Complete-tree supervision requires explicit nix-daemon builder attribution or unavailable/error states; client-only metrics must not be reported as project-tree peaks.",
+    "INFERENCE: D9c mismatch diagnostic requires first-pass artifacts preserved before launch plus classified outcomes (identical/mismatch/builder-failure/supervisor-stop).",
+    "INFERENCE: Design+tests corrections are necessary but insufficient for launch; live attribution proof on a supervised nix-build remains open."
+  ],
+  "verdict": {
+    "integration": false,
+    "launch_permitted_now": false,
+    "d9c_design_held": true,
+    "d9c_design_accepted": false,
+    "experimental_code_integrated": false,
+    "experimental_code_discarded": true,
+    "findings_open": true,
+    "resource_fix_complete": false,
+    "complete_tree_supervision_proven": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "ac6": false,
+    "further_build_authorized": false,
+    "smallest_falsifiable_next": "Fresh evidence-only integration review (071100Z candidate); no launch until integration=true.",
+    "text": "D9c design held as evidence-only history. Experimental supervision code from 055000Z episode discarded 071100Z; not integrated. Prior P1/P2 findings remain open. No launch/fix/retry/Wire20."
+  },
+  "p0_count": 0,
+  "p1_count": 5,
+  "p2_count": 4,
+  "findings_path": "findings.json",
+  "corrected_design_path": "oracle/0001/evidence/2026-08-26T054000Z-0020-rev47-d9c-instrumented-same-drv-check-design-adversarial-review/launch-contract.md",
+  "characterization_tests": null,
+  "discarded_experimental_code_note": "071100Z: experimental scripts/tests removed; supervisor restored to HEAD",
+  "constraints_honored": {
+    "no_build": true,
+    "no_launch": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "no_llm_attribution": true
+  }
+}

@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth",
+  "d9b_out": "/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14",
+  "check_rebuild_evidence": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth",
+  "marker_location": "stage2/logs/host/aarch64-apple-darwin/{Cabal-3.17.0.1,haddock-api-2.33.0}",
+  "nix_stderr_markers": 0,
+  "package_log_markers": 2,
+  "capture_json_preserved": false,
+  "capture_json_note": "GHC_JVM_PATHS_SRCHASH_CAPTURE_DIR=$TMPDIR/paths-srchash-capture was sandbox-ephemeral; no paths-srchash-*.json under $out. Stderr markers in Cabal logs carry the record.",
+  "modules": {
+    "Paths_Cabal": {
+      "unit": "Cabal-3.17.0.1",
+      "capture_marker_line": "PathsSrcHashCapture v1 module=Paths_Cabal unit=Cabal-3.17.0.1 src_hash=6235d7a2c8444d38b6048f55d729b282 maybe_buf=0 path=/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+      "capture_src_hash": "6235d7a2c8444d38b6048f55d729b282",
+      "d9b_hi_src_hash": "6235d7a2c8444d38b6048f55d729b282",
+      "d9b_hi_path": "lib/aarch64-apple-darwin/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "d9b_autogen_hs_md5": "6235d7a2c8444d38b6048f55d729b282",
+      "d9b_autogen_hs_path": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+      "capture_equals_d9b_hi": true,
+      "capture_equals_d9b_autogen_md5": true,
+      "check_rebuild_hi_src_hash": "569b96ae469fabf37c7da88f942da80b",
+      "check_rebuild_orig_hi_src_hash": "eafa2c921a78178169d018b0f386ab51",
+      "check_rebuild_preserved_hs_md5": "eafa2c921a78178169d018b0f386ab51",
+      "d9b_equals_check_hi": false,
+      "d9b_equals_check_preserved_md5": false,
+      "check_pathology_observed": "FACT (170000Z D5/D7): check hi src hash 569b96ae… ≠ preserved autogen MD5 eafa2c92…. D9b instrumented build shows no such split: capture == hi == autogen MD5."
+    },
+    "Paths_haddock_api": {
+      "unit": "haddock-api-2.33.0",
+      "capture_marker_line": "PathsSrcHashCapture v1 module=Paths_haddock_api unit=haddock-api-2.33.0 src_hash=0bf8be894f6981466112cf2ad18fac0e maybe_buf=0 path=/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/Paths_haddock_api.hs",
+      "capture_src_hash": "0bf8be894f6981466112cf2ad18fac0e",
+      "d9b_hi_src_hash": "0bf8be894f6981466112cf2ad18fac0e",
+      "d9b_hi_path": "lib/aarch64-apple-darwin/haddock-api-2.33.0/Paths_haddock_api.hi",
+      "d9b_autogen_hs_md5": "0bf8be894f6981466112cf2ad18fac0e",
+      "d9b_autogen_hs_path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/Paths_haddock_api.hs",
+      "capture_equals_d9b_hi": true,
+      "capture_equals_d9b_autogen_md5": true,
+      "check_rebuild_hi_src_hash": "080a2e0c8d4dfa6316284c6f95158491",
+      "check_rebuild_orig_hi_src_hash": "f86ae5413fd67d6a5b707e07108c6b52",
+      "check_rebuild_preserved_hs_md5": "f86ae5413fd67d6a5b707e07108c6b52",
+      "d9b_equals_check_hi": false,
+      "d9b_equals_check_preserved_md5": false,
+      "check_pathology_observed": "FACT (170000Z D5/D7): check hi src hash 080a2e0c… ≠ preserved autogen MD5 f86ae541…. D9b instrumented build shows no such split: capture == hi == autogen MD5."
+    }
+  },
+  "rev47_prior_same_drv": {
+    "note": "170000Z same-drv check-rebuild on stock Rev47 drv (rrrvffhf… vs vpfkzw57…); not the D9b instrumented drv.",
+    "Paths_Cabal": {
+      "orig_hi_src_hash": "eafa2c921a78178169d018b0f386ab51",
+      "check_hi_src_hash": "569b96ae469fabf37c7da88f942da80b",
+      "check_preserved_autogen_hs_md5": "eafa2c921a78178169d018b0f386ab51",
+      "check_pathology": "check hi src hash ≠ preserved autogen MD5 (569b96ae… vs eafa2c92…)"
+    },
+    "Paths_haddock_api": {
+      "orig_hi_src_hash": "f86ae5413fd67d6a5b707e07108c6b52",
+      "check_hi_src_hash": "080a2e0c8d4dfa6316284c6f95158491",
+      "check_preserved_autogen_hs_md5": "f86ae5413fd67d6a5b707e07108c6b52",
+      "check_pathology": "check hi src hash ≠ preserved autogen MD5 (080a2e0c… vs f86ae541…)"
+    }
+  },
+  "downsweep_object_strings": {
+    "stage1": [
+      "PathsSrcHashCapture v1 module=",
+      "\"schema\": \"PathsSrcHashCapture v1\",",
+      "GHC_JVM_PATHS_SRCHASH_CAPTURE_DIR",
+      "GHC_JVM_PATHS_SRCHASH_CAPTURE"
+    ],
+    "stage2": [
+      "PathsSrcHashCapture v1 module=",
+      "\"schema\": \"PathsSrcHashCapture v1\",",
+      "GHC_JVM_PATHS_SRCHASH_CAPTURE_DIR",
+      "GHC_JVM_PATHS_SRCHASH_CAPTURE"
+    ]
+  },
+  "verdict": {
+    "capture_protocol_success": true,
+    "capture_location": "cabal_package_logs_not_nix_stderr",
+    "internal_consistency": "FACT (coordinator): captured Paths_Cabal 6235d7a2c8444d38b6048f55d729b282 equals MD5 of realized autogen Paths_Cabal.hs and equals new lib Paths_Cabal.hi src hash; captured Paths_haddock_api 0bf8be894f6981466112cf2ad18fac0e likewise equals autogen MD5 and new .hi src hash.",
+    "d9b_proves": "D9b instrumentation worked and validates the source-root path/hash chain for the first instrumented realization (capture → summariseModuleWithSource src_hash → sealed .hi src hash → autogen Paths_*.hs MD5, all equal).",
+    "d9b_does_not_prove": [
+      "Does not explain the prior Rev47 same-drv check-side drift (Cabal orig eafa2c92… vs check 569b96ae…; haddock orig f86ae541… vs check 080a2e0c…, with check hi ≠ preserved autogen MD5).",
+      "Does not provide a same-drv comparison (D9b drv c6x86xrq… / out j3dw1avd… is a distinct instrumented realization, not 170000Z check-rebuild on drv 4wma2186…)."
+    ],
+    "further_build_authorized": false,
+    "next_required": "fresh_read_only_adversarial_review_before_semantic_change_or_launch"
+  },
+  "recorded_at_utc": "2026-08-26T05:25:00Z",
+  "coordinator_comparison_recorded_at_utc": "2026-08-26T05:30:00Z"
+}

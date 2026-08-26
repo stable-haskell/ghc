@@ -1,0 +1,58 @@
+[
+  {
+    "id": "P0-01",
+    "severity": "P0",
+    "status": "superseded_discarded",
+    "title": "Token-matched daemon PID signaling and killpg assumptions",
+    "detail": "Removed terminate_nix_build_tree and token-matched PID lists. Cancellation via terminate_owned_client_session only. observe_nix_build is observe-only with identity tuples and fail-closed decoy/ambiguity/reuse detection."
+  },
+  {
+    "id": "P1-01",
+    "severity": "P1",
+    "status": "superseded_discarded",
+    "title": "Unavailable/error must structured-stop; never count as zero",
+    "detail": "attribution-error/unavailable/refused stop reasons; worst_attribution_state preserved; None metrics not coerced to zero for caps."
+  },
+  {
+    "id": "P1-02",
+    "severity": "P1",
+    "status": "superseded_discarded",
+    "title": "on_child_started and cleanup scope",
+    "detail": "on_child_started moved inside try/finally; client_cleanup record from terminate_owned_client_session."
+  },
+  {
+    "id": "P1-03",
+    "severity": "P1",
+    "status": "superseded_discarded",
+    "title": "Disk sampling redesign",
+    "detail": "disk_watch.py: non-overlapping scopes, low-frequency shallow footprint + statvfs floors; no per-0.2s rglob."
+  },
+  {
+    "id": "P1-04",
+    "severity": "P1",
+    "status": "superseded_discarded",
+    "title": "Offline/network preflight spec",
+    "detail": "closed closure, --offline, substitute=false, sandbox=true required, allowLocalNetworking=false, negative canary future gate; host sandbox=false recorded."
+  },
+  {
+    "id": "P1-05",
+    "severity": "P1",
+    "status": "superseded_discarded",
+    "title": "keep-failed replaces diff-hook; structured launcher; lazy import",
+    "detail": "Removed nix_d9c_check_diff_preserve.sh; d9c_launch_contract.py + schema v2; keep-failed allowlist fixtures; agent_supervisor lazy-loads attribution/disk modules."
+  },
+  {
+    "id": "P2-01",
+    "severity": "P2",
+    "status": "evidence_corrected",
+    "title": "artifact-hashes.json self-hash",
+    "detail": "manifest_excludes_self; tests recompute hashes without manifest entry."
+  },
+  {
+    "id": "P2-02",
+    "severity": "P2",
+    "status": "evidence_corrected",
+    "title": "Preserve raw claims with errata",
+    "detail": "errata.json: peak_nproc client-only; network_denial_proven false."
+  }
+]

@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth",
+  "manifest_excludes_self": true,
+  "files": {
+    "AUTHORIZED": "63e5a0c6a1c1eef4582dd89f0eac92e616e77b4b5d70a713a285189776860f0e",
+    "README.md": "d2478cbf6a700c401d516e4a09840ebc586d6b8bf8f55c69c9de58e8f08f8761",
+    "capture-comparison.json": "c380895133e4c1f472d472305fda9c7fb6cdb38a2f0ade086c1bd8bce5e1646c",
+    "capture-markers.txt": "d87bc18211c7616b3899419da99527dd18707f2f310a0a84174e41e045c89af6",
+    "command-transcripts.txt": "27c7c05f643f08ac4d793870f4776304d0c4958f02d45c452bbf1291bb1bd3eb",
+    "errata.json": "ae0b93803d9767faeb5272b01b30835b83f35cc6f1331950aa69b07675c9f546",
+    "measurements.json": "5ef0f705126ade68ed1c3e1267913cba8ce5677c36fdd9b2f313fd3d1dc859c6",
+    "nix-build.log": "eec0cf33d8218532af2b2817c5ed20bf49ecd62ddd351aa5cac86f0da02e095b",
+    "nix-build.stderr.log.gz": "5ae980aa718938a1cec9189d0c9bcdd63aa25b2bc4d7f93563545a31a653ffe1",
+    "post-run-diagnosis.json": "a874e3b9d8c14a6482f2cb94cc83b9834e4edf0d7211800b00b60da6b7e89196",
+    "preflight.json": "39f362d836a52de1f602f44e1766ef8056bb4fa131482aded9092aaa738fa21d",
+    "preflight_downsweep_hook.json": "f1747a2bae44c511beafe5cfa7f0e53f5f100e2675653ba5fe08fa8090110c68",
+    "supervise.stdout": "8bf12b95b1ba0410eb50ccdf08ee820be520d4faf49a4abc317dde7d38fbf5ca",
+    "supervise_nix_build.py": "809810474e9b8a42d24bc833dce0118239816692032f5c205c04b0711b787afa",
+    "target-artifact-hashes.json": "f4ad56a65135fecce070835d63a3696e84244ac016139318789aa4bf07d9fe2b",
+    "wrapper.log": "8bf12b95b1ba0410eb50ccdf08ee820be520d4faf49a4abc317dde7d38fbf5ca",
+    "package-logs/Cabal-3.17.0.1.marker-excerpt": "b4bde8277b93c139fce8e65453f6302ef96eae3c5900aa8bcfd93cc184cb8bcf",
+    "package-logs/haddock-api-2.33.0.marker-excerpt": "d6e98422b2e1882745c32bca33271538bd5e11c32387f7c64412e9988ed980e5"
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "schema_version": 2,
+  "kind": "d9c_launch_contract_schema",
+  "not_an_oracle": true,
+  "launcher_module": "scripts/d9c_launch_contract.py",
+  "required_outcomes": [
+    "identical",
+    "mismatch",
+    "builder-failure",
+    "supervisor-stop",
+    "attribution-error",
+    "attribution-unavailable",
+    "attribution-refused",
+    "network-preflight-failure",
+    "negative-canary-pending"
+  ],
+  "required_supervisor_fields": [
+    "peak_nproc_client_pgid",
+    "peak_rss_client_pgid_bytes",
+    "attribution_worst_state",
+    "disk_growth_bytes",
+    "stop_reason",
+    "client_cleanup",
+    "decoy_detected",
+    "same_drv_ambiguity",
+    "pid_reuse_detected"
+  ],
+  "required_pre_launch_artifacts": [
+    "first-pass/package-log-Cabal-3.17.0.1",
+    "first-pass/package-log-haddock-api-2.33.0",
+    "first-pass/Paths_Cabal.hs",
+    "first-pass/Paths_haddock_api.hs",
+    "first-pass/Paths_Cabal.hi",
+    "first-pass/Paths_haddock_api.hi",
+    "first-pass/manifest.sha256"
+  ],
+  "caps": {
+    "no_output_seconds": 1200,
+    "wall_seconds": 14400,
+    "max_jobs": 1,
+    "cores": 4
+  },
+  "nix_version": "2.35.2",
+  "target_drv": "/nix/store/c6x86xrqcx6f5sdcdcwyzcmk8phsy82i-ghc-jvm-native-oracle-9.14.drv",
+  "first_out": "/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14",
+  "out_link_options": [
+    "--no-out-link",
+    ".cache/native-ghc-standing-auth-rev47-d9c-check"
+  ],
+  "network_denial": {
+    "closed_closure_preflight_required": true,
+    "offline_required": true,
+    "substitute_false_required": true,
+    "substitute_false_is_network_off": false,
+    "sandbox_true_required": true,
+    "host_sandbox_default_observed": false,
+    "non_fixed_output_required": true,
+    "allow_local_networking_false_required": true,
+    "negative_canary_future_review_required": true
+  },
+  "mismatch_preservation": {
+    "mechanism": "nix-build-check-keep-failed",
+    "pre_launch_first_pass_required": true,
+    "keep_failed_allowlist": [
+      "stage2/logs/host/aarch64-apple-darwin/Cabal-3.17.0.1",
+      "stage2/logs/host/aarch64-apple-darwin/haddock-api-2.33.0",
+      "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+      "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/Paths_haddock_api.hs",
+      "lib/aarch64-apple-darwin/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "lib/aarch64-apple-darwin/haddock-api-2.33.0/Paths_haddock_api.hi"
+    ]
+  }
+}

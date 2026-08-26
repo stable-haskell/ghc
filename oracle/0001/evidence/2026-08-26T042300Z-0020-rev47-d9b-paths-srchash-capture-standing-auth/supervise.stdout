@@ -1,0 +1,44 @@
+2026-08-26T04:26:44Z rev47-d9b-paths-srchash-capture-standing-auth supervisor_pid=99545 wall=14400s no_output=3600s prior_evidence=2026-08-26T035000Z-0020-rev47-d9b-paths-srchash-capture-design-adversarial-review parent_commit=496fb0e integration=87b01a6 helper=799e680d label=d9b_instrumented_realization not_wire_20=true not_check_rebuild=true not_semantic_fix=true pathsSrcHashCaptureBuild=true launch=foreground_cursor_task network=offline_substitute_false argv=nix-build /nix/store/c6x86xrqcx6f5sdcdcwyzcmk8phsy82i-ghc-jvm-native-oracle-9.14.drv --max-jobs 1 --cores 4 --option substitute false -o /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev47-d9b-capture
+2026-08-26T04:26:44Z child_started pid=99546 pgid=99546
+2026-08-26T04:27:44Z heartbeat wall=60s silent_since_output=0s log_bytes=13797 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:28:44Z heartbeat wall=120s silent_since_output=0s log_bytes=32858 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:29:44Z heartbeat wall=180s silent_since_output=0s log_bytes=39761 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:30:44Z heartbeat wall=240s silent_since_output=0s log_bytes=41470 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:31:44Z heartbeat wall=300s silent_since_output=0s log_bytes=58754 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:32:45Z heartbeat wall=360s silent_since_output=0s log_bytes=59690 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:33:45Z heartbeat wall=420s silent_since_output=0s log_bytes=60332 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:34:45Z heartbeat wall=480s silent_since_output=0s log_bytes=60524 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:35:45Z heartbeat wall=540s silent_since_output=60s log_bytes=60524 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:36:45Z heartbeat wall=600s silent_since_output=120s log_bytes=60524 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:37:45Z heartbeat wall=660s silent_since_output=180s log_bytes=60524 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:38:45Z heartbeat wall=720s silent_since_output=240s log_bytes=60524 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:39:45Z heartbeat wall=780s silent_since_output=300s log_bytes=60524 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:40:45Z heartbeat wall=840s silent_since_output=360s log_bytes=60524 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:41:45Z heartbeat wall=900s silent_since_output=0s log_bytes=71389 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:42:45Z heartbeat wall=960s silent_since_output=0s log_bytes=89856 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:43:45Z heartbeat wall=1020s silent_since_output=0s log_bytes=95033 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:44:45Z heartbeat wall=1080s silent_since_output=0s log_bytes=96671 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:45:45Z heartbeat wall=1140s silent_since_output=0s log_bytes=112353 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:46:45Z heartbeat wall=1200s silent_since_output=0s log_bytes=120100 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:47:45Z heartbeat wall=1260s silent_since_output=0s log_bytes=124507 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:48:45Z heartbeat wall=1320s silent_since_output=0s log_bytes=126557 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:49:45Z heartbeat wall=1380s silent_since_output=0s log_bytes=136161 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:50:45Z heartbeat wall=1440s silent_since_output=0s log_bytes=138036 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:51:45Z heartbeat wall=1500s silent_since_output=0s log_bytes=139909 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:52:45Z heartbeat wall=1560s silent_since_output=60s log_bytes=139909 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:53:45Z heartbeat wall=1620s silent_since_output=0s log_bytes=141158 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:54:45Z heartbeat wall=1680s silent_since_output=0s log_bytes=150183 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:55:45Z heartbeat wall=1740s silent_since_output=0s log_bytes=154367 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:56:45Z heartbeat wall=1800s silent_since_output=0s log_bytes=155694 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:57:45Z heartbeat wall=1860s silent_since_output=0s log_bytes=164471 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:58:45Z heartbeat wall=1920s silent_since_output=0s log_bytes=165067 supervisor_pid=99545 child_pid=99546
+2026-08-26T04:59:45Z heartbeat wall=1980s silent_since_output=60s log_bytes=165067 supervisor_pid=99545 child_pid=99546
+2026-08-26T05:00:45Z heartbeat wall=2040s silent_since_output=120s log_bytes=165067 supervisor_pid=99545 child_pid=99546
+2026-08-26T05:01:45Z heartbeat wall=2100s silent_since_output=180s log_bytes=165067 supervisor_pid=99545 child_pid=99546
+2026-08-26T05:02:45Z heartbeat wall=2160s silent_since_output=240s log_bytes=165067 supervisor_pid=99545 child_pid=99546
+2026-08-26T05:03:45Z heartbeat wall=2220s silent_since_output=300s log_bytes=165067 supervisor_pid=99545 child_pid=99546
+2026-08-26T05:04:45Z heartbeat wall=2280s silent_since_output=360s log_bytes=165067 supervisor_pid=99545 child_pid=99546
+2026-08-26T05:05:45Z heartbeat wall=2340s silent_since_output=0s log_bytes=165134 supervisor_pid=99545 child_pid=99546
+2026-08-26T05:06:45Z heartbeat wall=2400s silent_since_output=0s log_bytes=169000 supervisor_pid=99545 child_pid=99546
+2026-08-26T05:07:45Z heartbeat wall=2460s silent_since_output=0s log_bytes=205144 supervisor_pid=99545 child_pid=99546
+2026-08-26T05:08:04Z done exit=0 stop=None wall=2479.7s log_bytes=205215 peak_nproc=1 child_pid=99546 supervisor_pid=99545

@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth",
+  "label": "d9b_instrumented_realization_standing_auth",
+  "not_wire_20": true,
+  "not_check_rebuild": true,
+  "not_semantic_fix": true,
+  "authorizing_review": "2026-08-26T035000Z-0020-rev47-d9b-paths-srchash-capture-design-adversarial-review",
+  "standing_operator_authorization": "AGENTS.md rule 14 standing capture retries authorized this D9b instrumented realization only; D9c same-drv check requires separate explicit launch authorization",
+  "head_at_launch": "496fb0e54531c0f37bd00ffe795635995d99c244",
+  "integration_commit": "87b01a61d30e63102cca852eb30e739199aaac15",
+  "d9b_capture_drv": "/nix/store/c6x86xrqcx6f5sdcdcwyzcmk8phsy82i-ghc-jvm-native-oracle-9.14.drv",
+  "d9b_capture_out": "/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14",
+  "d9b_capture_out_link": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev47-d9b-capture",
+  "d9b_capture_out_link_resolves": true,
+  "rev47_baseline_out": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14",
+  "supervise": {
+    "done_exit": 0,
+    "stop_reason": null,
+    "wall_seconds": 2479.7,
+    "log_bytes": 205215,
+    "peak_nproc": 1,
+    "peak_nproc_scope": "client_pgid_only_not_nix_daemon_tree",
+    "peak_rss_bytes": null,
+    "child_pid": 99546,
+    "supervisor_pid": 99545,
+    "done_at_utc": "2026-08-26T05:08:04Z"
+  },
+  "resource_measurement_gaps": {
+    "peak_rss_bytes_recorded": false,
+    "post_run_disk_growth_bytes_recorded": false,
+    "p1_01_note": "042300Z supervisor lacked peak RSS and pre/post disk watch; do not assert RSS/disk cap compliance retroactively."
+  },
+  "observed_limits_respected": {
+    "wall_under_cap": true,
+    "wall_seconds": 2479.7,
+    "wall_cap_seconds": 14400,
+    "stop_reason": null,
+    "peak_nproc_under_cap": true,
+    "peak_nproc": 1,
+    "max_nproc_cap": 24,
+    "log_bytes_under_cap": true,
+    "log_bytes": 205215,
+    "log_cap_bytes": 2147483648
+  },
+  "cap_breach_assertable": false,
+  "substitute_false_note": "nix-build --option substitute false reduces binary substitution; it is not by itself proof of network-disabled execution.",
+  "nix_mode": "d9b_instrumented_realization_nix-build_drv_no_check",
+  "pathsSrcHashCaptureBuild": true,
+  "capture_env_in_drv_buildPhase": {
+    "GHC_JVM_PATHS_SRCHASH_CAPTURE": "1",
+    "GHC_JVM_PATHS_SRCHASH_CAPTURE_DIR": "$TMPDIR/paths-srchash-capture"
+  },
+  "hook_in_drv_postPatch": true,
+  "hook_compiled_into_stage1_ghc": true,
+  "hook_compiled_into_stage2_ghc": true,
+  "capture_markers_in_nix_stderr": 0,
+  "capture_markers_in_cabal_package_logs": 2,
+  "capture_marker_modules": ["Paths_Cabal", "Paths_haddock_api"],
+  "capture_json_in_out": 0,
+  "paths_cabal_hs_in_out": 6,
+  "paths_haddock_api_hs_in_out": 1,
+  "build_success": true,
+  "capture_success": true,
+  "capture_classification": "succeeded_via_cabal_package_logs",
+  "capture_internal_consistency": {
+    "Paths_Cabal": {
+      "capture_src_hash": "6235d7a2c8444d38b6048f55d729b282",
+      "hi_src_hash": "6235d7a2c8444d38b6048f55d729b282",
+      "autogen_hs_md5": "6235d7a2c8444d38b6048f55d729b282"
+    },
+    "Paths_haddock_api": {
+      "capture_src_hash": "0bf8be894f6981466112cf2ad18fac0e",
+      "hi_src_hash": "0bf8be894f6981466112cf2ad18fac0e",
+      "autogen_hs_md5": "0bf8be894f6981466112cf2ad18fac0e"
+    }
+  },
+  "process_cleanup": "no leftover nix-build/supervise after done",
+  "wiring_restored": true,
+  "wiring_restored_at_utc": "2026-08-26T05:15:00Z",
+  "binaries": {
+    "ghc": "/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/bin/ghc",
+    "ghc_sha256": "bb9ece57b9667885f4f206566538fd6ea7c35e76976d9a4e3adca88d49d98bd6",
+    "rev47_ghc_sha256": "87f81d5627f8af89a2e0fb6a9a35b8302440b73095496ec3558d6d20edafa10c",
+    "ghc_differs_from_rev47": true
+  },
+  "log_summary": {
+    "stderr_bytes": 205144,
+    "wrapper_bytes": 5738,
+    "buildPhase_completed": 1,
+    "fixupPhase_completed": 1,
+    "error_fatal": 0,
+    "builder_failed": 0
+  },
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "another_build_launched": false,
+  "recorded_at_utc": "2026-08-26T05:25:00Z",
+  "capture_comparison_recorded_at_utc": "2026-08-26T05:25:00Z"
+}

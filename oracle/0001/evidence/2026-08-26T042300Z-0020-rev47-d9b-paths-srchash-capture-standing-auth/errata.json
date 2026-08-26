@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth",
+  "recorded_at_utc": "2026-08-26T06:30:00Z",
+  "peak_nproc_scope": "client_pgid_only",
+  "peak_nproc_raw_claim": 1,
+  "network_denial_proven": false,
+  "network_label_raw": "offline_substitute_false",
+  "network_label_note": "substitute=false and wrapper label do not prove Darwin network-off execution",
+  "supervision_note": "peak_nproc=1 reflects nix-build client PGID only; nix-daemon builders were not supervised"
+}

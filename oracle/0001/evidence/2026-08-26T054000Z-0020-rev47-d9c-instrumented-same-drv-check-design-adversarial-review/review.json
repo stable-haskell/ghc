@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "kind": "diagnostic_design_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T054000Z-0020-rev47-d9c-instrumented-same-drv-check-design-adversarial-review",
+  "parent_review": "oracle/0001/evidence/2026-08-26T053000Z-0020-rev47-d9b-post-run-adversarial-review",
+  "superseded_by": "oracle/0001/evidence/2026-08-26T071100Z-0020-rev47-d9c-evidence-only-integration-candidate",
+  "target_drv": "/nix/store/c6x86xrqcx6f5sdcdcwyzcmk8phsy82i-ghc-jvm-native-oracle-9.14.drv",
+  "first_out": "/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14",
+  "verdict": {
+    "d9c_design_accepted": false,
+    "d9c_design_held": true,
+    "integration": false,
+    "integration_candidate": false,
+    "experimental_code_integrated": false,
+    "experimental_code_discarded": true,
+    "findings_open": true,
+    "launch_permitted_now": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "text": "D9c design held as evidence-only history. Experimental supervision/launcher code from this episode discarded 071100Z; not integrated. Prior contract/findings preserved open. Characterization tests removed with discarded code."
+  },
+  "p0_count": 0,
+  "p1_count": 5,
+  "p2_count": 4,
+  "findings_path": "findings.json",
+  "launch_contract_path": "launch-contract.md",
+  "characterization_tests": null,
+  "discarded_experimental_code_note": "071100Z: nix_process_attribution, disk_watch, d9c_launch_contract, D9c test modules removed; supervisor restored to HEAD"
+}

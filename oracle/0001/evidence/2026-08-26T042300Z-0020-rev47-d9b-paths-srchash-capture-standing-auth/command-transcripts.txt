@@ -1,0 +1,15 @@
+# P2: exact equality verification transcripts (recorded post-run; not live at build time)
+# recorded_at_utc: 2026-08-26T05:30:35Z
+# out: /nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14
+
+=== md5 -q /nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs ===
+6235d7a2c8444d38b6048f55d729b282
+
+=== md5 -q /nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/Paths_haddock_api.hs ===
+0bf8be894f6981466112cf2ad18fac0e
+
+=== /nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/bin/ghc --show-iface /nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/lib/aarch64-apple-darwin/Cabal-3.17.0.1/Paths_Cabal.hi | rg 'src hash' ===
+  src hash: 6235d7a2c8444d38b6048f55d729b282
+
+=== /nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/bin/ghc --show-iface /nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/lib/aarch64-apple-darwin/haddock-api-2.33.0/Paths_haddock_api.hi | rg 'src hash' ===
+  src hash: 0bf8be894f6981466112cf2ad18fac0e

@@ -1,0 +1,70 @@
+{
+  "schema_version": 2,
+  "evidence_id": "2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth",
+  "classification": "build_success_capture_succeeded_via_package_logs",
+  "prior_classification_superseded": "build_success_capture_absent_inconclusive",
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "next_required": "fresh_read_only_adversarial_review_before_semantic_change_or_launch",
+  "further_build_authorized": false,
+  "coordinator_distinction": {
+    "d9b_proves": "Instrumentation worked; source-root path/hash chain validated for first instrumented realization (capture == autogen MD5 == lib .hi src hash).",
+    "d9b_does_not_prove": "Prior Rev47 same-drv check-side drift (Cabal eafa2c92…/569b96ae…; haddock f86ae541…/080a2e0c…) or same-drv comparison.",
+    "rev47_prior": {
+      "Paths_Cabal": "orig eafa2c921a78178169d018b0f386ab51 vs check 569b96ae469fabf37c7da88f942da80b",
+      "Paths_haddock_api": "orig f86ae5413fd67d6a5b707e07108c6b52 vs check 080a2e0c8d4dfa6316284c6f95158491"
+    }
+  },
+  "verified_facts": [
+    {
+      "id": "F1",
+      "statement": "Supervised build exit 0; out j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14; wall 2479.7s; stop_reason null; wall/log/nproc within recorded caps. Peak RSS and post-run disk growth were not measured (P1-01); cap-breach absence is not assertable for those dimensions."
+    },
+    {
+      "id": "F2",
+      "statement": "Drv c6x86xrq… postPatch applies paths_srchash_capture.apply_downsweep_capture_hook; buildPhase exports GHC_JVM_PATHS_SRCHASH_CAPTURE=1 and GHC_JVM_PATHS_SRCHASH_CAPTURE_DIR=$TMPDIR/paths-srchash-capture."
+    },
+    {
+      "id": "F3",
+      "statement": "Hook strings present in stage1 and stage2 Downsweep.o and ghc binaries (PathsSrcHashCapture v1, GHC_JVM_PATHS_SRCHASH_CAPTURE, JSON schema string)."
+    },
+    {
+      "id": "F4",
+      "statement": "Two PathsSrcHashCapture v1 markers in stage2 Cabal package logs: Cabal-3.17.0.1 (Paths_Cabal) and haddock-api-2.33.0 (Paths_haddock_api). Zero markers in nix-build.stderr.log because Cabal redirects compiler stderr into per-package logs under stage2/logs/host/."
+    },
+    {
+      "id": "F5",
+      "statement": "For both modules, capture src_hash equals realized .hi src hash and equals MD5 of preserved stage2 autogen Paths_*.hs under $out."
+    },
+    {
+      "id": "F6",
+      "statement": "Paths_Cabal: capture/hi/autogen MD5 6235d7a2c8444d38b6048f55d729b282. Paths_haddock_api: 0bf8be894f6981466112cf2ad18fac0e."
+    },
+    {
+      "id": "F7",
+      "statement": "170000Z check-rebuild preserved values differ (Paths_Cabal check hi 569b96ae… vs preserved hs eafa2c92…; Paths_haddock_api check 080a2e0c… vs preserved f86ae541…). D9b capture shows internal consistency (capture==hi==hs) and does not reproduce check pathology."
+    },
+    {
+      "id": "F8",
+      "statement": "No paths-srchash-*.json under $out (TMPDIR capture dir ephemeral). Stderr markers in package logs are the preserved capture record."
+    },
+    {
+      "id": "F9",
+      "statement": "Temporary flake.nix/native-ghc.nix wiring restored to stock; .cache/native-ghc-standing-auth-rev47-d9b-capture out link preserved."
+    }
+  ],
+  "superseded_hypotheses": [
+    {
+      "id": "H2",
+      "prior_statement": "Stage2 did not exercise summariseModuleWithSource for Paths_*.",
+      "status": "falsified_by_package_log_markers"
+    }
+  ],
+  "capture_channel_analysis": {
+    "nix_build_stderr": "not_received (Cabal captures compiler stderr separately)",
+    "cabal_package_logs": "received (2 markers, stage2 host packages)",
+    "tmpdir_json": "not_preserved (sandbox ephemeral)"
+  },
+  "recorded_at_utc": "2026-08-26T05:25:00Z"
+}

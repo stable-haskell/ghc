@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T053000Z-0020-rev47-d9b-post-run-adversarial-review",
+  "review_question": "042300Z D9b instrumented realization post-run: capture validity, resource claims, Rev47 check relation, next diagnostic.",
+  "reviewed_evidence": "oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth",
+  "prior_review": "oracle/0001/evidence/2026-08-26T035000Z-0020-rev47-d9b-paths-srchash-capture-design-adversarial-review",
+  "rev47_check_evidence": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth",
+  "d9b_out": "/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14",
+  "d9b_drv": "/nix/store/c6x86xrqcx6f5sdcdcwyzcmk8phsy82i-ghc-jvm-native-oracle-9.14.drv",
+  "verified_facts": [
+    "FACT: Exactly two stage2 Cabal package-log PathsSrcHashCapture v1 markers (Cabal-3.17.0.1, haddock-api-2.33.0); zero in nix-build.stderr.log.",
+    "FACT: Paths_Cabal capture src_hash 6235d7a2c8444d38b6048f55d729b282 equals MD5 of realized autogen Paths_Cabal.hs and equals lib Paths_Cabal.hi src hash.",
+    "FACT: Paths_haddock_api capture src_hash 0bf8be894f6981466112cf2ad18fac0e equals autogen MD5 and lib .hi src hash.",
+    "FACT: Stage1 and stage2 Downsweep.o contain PathsSrcHashCapture v1 / GHC_JVM_PATHS_SRCHASH_* strings.",
+    "FACT: D9b drv/out differs from 170000Z stock same-drv check-rebuild; D9b does not explain Rev47 check-side Paths drift.",
+    "FACT: 170000Z supervise.pid (96777) is stale; no live supervise/nix-build process for that evidence dir.",
+    "FACT: 042300Z wrapper header network=offline_substitute_false; substitute=false alone does not prove network-disabled execution."
+  ],
+  "inferences": [
+    "INFERENCE: Cabal redirects compiler stderr into per-package logs; top-level Nix stderr is an insufficient capture channel for stage2 Paths builds.",
+    "INFERENCE: D9b validates the instrumentation seam and source-root path/hash chain on the instrumented drv; it is not a same-drv reproducibility probe.",
+    "INFERENCE: Smallest next diagnostic is instrumented-drv nix-build --check (D9c), preserving first/check package logs and comparing marker path/hash, MD5, and final .hi src hashes."
+  ],
+  "verdict": {
+    "d9b_post_run_accepted": true,
+    "capture_protocol_validated": true,
+    "explains_rev47_check_drift": false,
+    "same_drv_comparison_provided": false,
+    "launch_permitted_now": false,
+    "further_build_authorized": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "ac6": false,
+    "smallest_falsifiable_next": "D9c: standing-auth supervised nix-build --check on drv c6x86xrq… with package-log preservation (design only until separately authorized)",
+    "text": "D9b post-run accepted. Capture succeeded via Cabal package logs with full internal hash chain. Does not explain stock Rev47 check drift. P1-01 narrows resource claims to wall/log/nproc only; complete-tree RSS/disk supervision was attempted in a later episode then discarded 071100Z — gap remains open. D9c design drafted; not launched."
+  },
+  "p0_count": 0,
+  "p1_count": 1,
+  "p2_count": 3,
+  "findings_path": "findings.json",
+  "d9c_design_path": "oracle/0001/evidence/2026-08-26T054000Z-0020-rev47-d9c-instrumented-same-drv-check-design-adversarial-review",
+  "constraints_honored": {
+    "no_build": true,
+    "no_launch": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "no_llm_attribution": true
+  }
+}

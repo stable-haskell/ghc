@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T065000Z-0020-rev47-d9c-clearance-safety-slice-held",
+  "manifest_excludes_self": true,
+  "files": {
+    "README.md": "4e93851ec718b135d9b8eb543c75109bd4e6c224a4d9e65836ad3ed3d9a6b0fc",
+    "findings.json": "b61a593772ef1d4929dab3867a88ca9d926ae2f446e3e53f80d766cd59d8bae4",
+    "review.json": "033b2e783ca9bc841ce2b13373ffccde90e32f61d5cb3c56c6750002c29e4dda"
+  }
+}

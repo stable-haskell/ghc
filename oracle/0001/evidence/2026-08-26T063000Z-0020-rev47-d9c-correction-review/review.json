@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T063000Z-0020-rev47-d9c-correction-review",
+  "review_question": "Fresh correction review: P0 owned-client-only cancellation, observe-only attribution, structured stops, disk/offline/keep-failed redesign, tests, artifact-hash self-entry.",
+  "prior_review": "oracle/0001/evidence/2026-08-26T055000Z-0020-rev47-d9c-design-held-adversarial-review",
+  "reviewed_artifacts": [
+    "scripts/nix_process_attribution.py",
+    "scripts/agent_supervisor.py",
+    "scripts/disk_watch.py",
+    "scripts/d9c_launch_contract.py",
+    "oracle/0001/evidence/2026-08-26T054000Z-0020-rev47-d9c-instrumented-same-drv-check-design-adversarial-review",
+    "oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth"
+  ],
+  "superseded_by": "oracle/0001/evidence/2026-08-26T071100Z-0020-rev47-d9c-evidence-only-integration-candidate",
+  "verdict": {
+    "integration": false,
+    "launch_permitted_now": false,
+    "live_proof": false,
+    "d9c_design_held": true,
+    "correction_complete": false,
+    "experimental_code_integrated": false,
+    "experimental_code_discarded": true,
+    "findings_open": true,
+    "superseded": true,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "further_build_authorized": false,
+    "text": "SUPERSEDED by 065000Z clearance and 071100Z evidence-only candidate. Experimental correction code discarded; not integrated. Findings remain open held history."
+  },
+  "p0_count": 1,
+  "p1_count": 5,
+  "p2_count": 2,
+  "findings_path": "findings.json",
+  "constraints_honored": {
+    "no_build": true,
+    "no_live_proof": true,
+    "no_launch": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_wire_20": true
+  }
+}

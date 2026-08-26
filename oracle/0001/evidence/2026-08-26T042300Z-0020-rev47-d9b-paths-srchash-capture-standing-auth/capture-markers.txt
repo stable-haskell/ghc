@@ -1,0 +1,9 @@
+# Exact PathsSrcHashCapture v1 stderr markers from stage2 Cabal package logs
+# Source: j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/stage2/logs/host/aarch64-apple-darwin/
+# Not present in nix-build.stderr.log (Cabal redirects compiler stderr into per-package logs).
+
+Cabal-3.17.0.1 line 2:
+PathsSrcHashCapture v1 module=Paths_Cabal unit=Cabal-3.17.0.1 src_hash=6235d7a2c8444d38b6048f55d729b282 maybe_buf=0 path=/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs
+
+haddock-api-2.33.0 line 2:
+PathsSrcHashCapture v1 module=Paths_haddock_api unit=haddock-api-2.33.0 src_hash=0bf8be894f6981466112cf2ad18fac0e maybe_buf=0 path=/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/Paths_haddock_api.hs

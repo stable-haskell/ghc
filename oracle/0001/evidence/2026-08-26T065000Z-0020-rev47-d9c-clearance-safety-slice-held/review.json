@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T065000Z-0020-rev47-d9c-clearance-safety-slice-held",
+  "review_question": "Clearance review of 063000Z correction claims: identity/cancellation safety slice only; disk/offline/keep-failed/launcher remain held.",
+  "prior_review": "oracle/0001/evidence/2026-08-26T063000Z-0020-rev47-d9c-correction-review",
+  "superseded_by": "oracle/0001/evidence/2026-08-26T071100Z-0020-rev47-d9c-evidence-only-integration-candidate",
+  "supersedes_claims": [
+    "063000Z verdict text claiming P0/P1/P2 design corrections applied as cleared",
+    "any progress wording that P0/P1 correction is applied/complete"
+  ],
+  "reviewed_artifacts": [
+    "scripts/nix_process_attribution.py",
+    "scripts/agent_supervisor.py",
+    "tests/foundation/test_nix_process_attribution.py",
+    "tests/foundation/test_supervisor.py"
+  ],
+  "held_out_of_slice": [
+    "scripts/disk_watch.py",
+    "scripts/d9c_launch_contract.py",
+    "offline/sandbox network-denial P1",
+    "keep-failed preservation P1",
+    "D9c launch contract/integration"
+  ],
+  "verdict": {
+    "integration": false,
+    "launch_permitted_now": false,
+    "live_proof": false,
+    "d9c_design_held": true,
+    "correction_complete": false,
+    "safety_slice_applied": false,
+    "safety_slice_discarded": true,
+    "experimental_code_integrated": false,
+    "experimental_code_discarded": true,
+    "findings_open": true,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "further_build_authorized": false,
+    "text": "Clearance held as history only. Experimental supervision/safety-slice code discarded 071100Z; scripts/agent_supervisor.py restored to HEAD. Prior bounded-safety-slice claims not integrated. Findings open. No live proof/launch/integration."
+  },
+  "p0_count": 1,
+  "p1_count": 6,
+  "p2_count": 2,
+  "findings_path": "findings.json",
+  "constraints_honored": {
+    "no_build": true,
+    "no_live_proof": true,
+    "no_launch": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "slice_bounded": true
+  }
+}

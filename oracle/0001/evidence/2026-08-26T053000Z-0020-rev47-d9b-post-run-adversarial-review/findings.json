@@ -1,0 +1,42 @@
+[
+  {
+    "id": "D9B-POST-P1-01",
+    "severity": "P1",
+    "status": "open_held",
+    "title": "042300Z measurements lack peak RSS and post-run disk growth",
+    "path": "oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth/measurements.json",
+    "note": "Do not fabricate retrospective RSS/disk values or claim full cap-breach absence. Narrow claims to wall/log/nproc only.",
+    "remediation": "Complete-tree RSS/disk attribution was attempted in 055000Z–065000Z experimental supervision code, then discarded 071100Z with supervisor restored to HEAD. Resource gap remains open; future runs need a separately reviewed design."
+  },
+  {
+    "id": "D9B-POST-P2-01",
+    "severity": "P2",
+    "status": "closed_in_evidence",
+    "title": "Preserve exact md5 and ghc --show-iface equality transcripts",
+    "path": "oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth/command-transcripts.txt",
+    "note": "Post-run transcripts recorded; not available live at build time."
+  },
+  {
+    "id": "D9B-POST-P2-02",
+    "severity": "P2",
+    "status": "closed_in_evidence",
+    "title": "042300Z evidence package hash manifest",
+    "path": "oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth/artifact-hashes.json"
+  },
+  {
+    "id": "D9B-POST-P2-03",
+    "severity": "P2",
+    "status": "documented",
+    "title": "substitute=false is not network-disabled proof",
+    "path": "oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth/supervise_nix_build.py",
+    "note": "Wrapper header network=offline_substitute_false is shorthand only; measurements.json documents the limitation."
+  },
+  {
+    "id": "D9B-POST-P2-04",
+    "severity": "P2",
+    "status": "documented",
+    "title": "Stale 170000Z supervise.pid is not a live process",
+    "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/supervise.pid",
+    "note": "pid 96777 not running at 053000Z review time."
+  }
+]

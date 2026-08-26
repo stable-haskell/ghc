@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "review_id": "2026-08-26T071100Z-0020-rev47-d9c-evidence-only-integration-candidate-integration-review",
+  "goal_id": "0020",
+  "kind": "evidence_only_integration_review",
+  "reviewed_at_utc": "2026-08-26T07:25:00Z",
+  "prior_review_residuals_fixed": [
+    "INT-01: 053000Z review/findings/README — no forward RSS/disk integration claim",
+    "INT-02: 055000Z/063000Z/065000Z per-finding statuses superseded_discarded/open_held",
+    "INT-03: 071100Z p0=1 p1=1 p2=0 matches findings.json",
+    "INT-01-RESIDUAL: 053000Z README corrected",
+    "INT-02-RESIDUAL: 065000Z README safety_slice_applied=false",
+    "PROG-P2-01: progress goal-history label aligned to review-396 integration"
+  ],
+  "verified_facts": [
+    "FACT: Experimental supervision scripts/tests absent; agent_supervisor.py matches HEAD.",
+    "FACT: D9b 042300Z capture manifests verify (manifest_excludes_self; 18 files).",
+    "FACT: 053000Z–071100Z evidence manifests verify without self-hash.",
+    "FACT: Progress gate EVIDENCE CANDIDATE; integration=false; launch/fix/retry/wire20=false."
+  ],
+  "verdict": {
+    "p0_count": 0,
+    "p1_count": 0,
+    "p2_count": 0,
+    "integration": false,
+    "integration_candidate": true,
+    "integration_permitted": true,
+    "evidence_only_staging_permitted": true,
+    "launch_permitted_now": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "text": "Evidence-only integration candidate accepted for staging. D9b evidence accepted; D9c concept held; experimental supervision discarded; supervisor at HEAD. No code integration. No build/live proof/launch."
+  },
+  "constraints_honored": {
+    "no_build": true,
+    "no_launch": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_wire_20": true
+  }
+}

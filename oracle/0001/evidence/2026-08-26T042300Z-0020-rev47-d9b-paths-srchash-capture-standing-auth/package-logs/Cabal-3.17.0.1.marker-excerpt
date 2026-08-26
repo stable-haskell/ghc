@@ -1,0 +1,3 @@
+Configuring library for Cabal-3.17.0.1...
+PathsSrcHashCapture v1 module=Paths_Cabal unit=Cabal-3.17.0.1 src_hash=6235d7a2c8444d38b6048f55d729b282 maybe_buf=0 path=/nix/store/j3dw1avdnwm9dw0mnbm5iapkcqpmq856-ghc-jvm-native-oracle-9.14/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs
+[  1 of 147] Compiling Distribution.Backpack.FullUnitId

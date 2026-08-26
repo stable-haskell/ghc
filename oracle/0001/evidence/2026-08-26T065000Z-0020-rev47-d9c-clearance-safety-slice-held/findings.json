@@ -1,0 +1,65 @@
+[
+  {
+    "id": "P0-01",
+    "severity": "P0",
+    "status": "superseded_discarded",
+    "title": "Cancellation identity and killpg assumptions",
+    "detail": "Absolute Darwin lstart identity for owned leader/session; reverify before TERM/KILL; no numeric PID fallback; KILL only if same identity remains; always proc.wait with cleanup truth."
+  },
+  {
+    "id": "P1-01",
+    "severity": "P1",
+    "status": "superseded_discarded",
+    "title": "Fail-closed observation and worst-state semantics",
+    "detail": "ps/parse/malformed/initial-anchor failures structured fail-closed; worst state starts OK and retains worst; process_group_alive ps failure is UNKNOWN not gone."
+  },
+  {
+    "id": "P1-02",
+    "severity": "P1",
+    "status": "superseded_discarded",
+    "title": "Launch anchor required for supervised Nix work",
+    "detail": "Empty or failed initial anchor stops with launch-anchor-failure before Nix observe loop."
+  },
+  {
+    "id": "P1-03",
+    "severity": "P1",
+    "status": "superseded_discarded",
+    "title": "Legacy/client-only metrics separated",
+    "detail": "metric_scope=owned_client_pgid_only; complete_tree_supervision=false always in this slice."
+  },
+  {
+    "id": "P1-04",
+    "severity": "P1",
+    "status": "open_held",
+    "title": "Disk sampling redesign",
+    "detail": "Out of slice; disk_watch.py left held; not claim-closed."
+  },
+  {
+    "id": "P1-05",
+    "severity": "P1",
+    "status": "open_held",
+    "title": "Offline/sandbox network preflight",
+    "detail": "Out of slice; not claim-closed."
+  },
+  {
+    "id": "P1-06",
+    "severity": "P1",
+    "status": "open_held",
+    "title": "keep-failed preservation and D9c launcher",
+    "detail": "Out of slice; d9c_launch_contract.py left held; not claim-closed."
+  },
+  {
+    "id": "P2-01",
+    "severity": "P2",
+    "status": "open_held",
+    "title": "Progress wording must say correction incomplete",
+    "detail": "docs/progress/index.html updated; supersedes 063000Z applied/complete claims."
+  },
+  {
+    "id": "P2-02",
+    "severity": "P2",
+    "status": "open_held",
+    "title": "063000Z correction claims superseded",
+    "detail": "Prior correction review marked superseded for clearance; held disk/launcher claims retained."
+  }
+]
