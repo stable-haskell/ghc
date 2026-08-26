@@ -1,0 +1,44 @@
+[
+  {
+    "id": "D9C-WIRE-COMPLETE-P1-01",
+    "severity": "P1",
+    "status": "open_blocks_launch",
+    "title": "Live Darwin daemon association is fixture-only, unvalidated",
+    "detail": "Association requires drv token in nix-daemon args; live 042300Z capture did not prove token-bearing daemon candidates."
+  },
+  {
+    "id": "D9C-WIRE-COMPLETE-P1-02",
+    "severity": "P1",
+    "status": "open_blocks_launch",
+    "title": "Launch integration path not present",
+    "detail": "run_supervised_d9c_check is library-only; d9c_launch_contract.py absent; no supervise_nix_build wiring or AUTHORIZED gate."
+  },
+  {
+    "id": "D9C-WIRE-COMPLETE-P1-03",
+    "severity": "P1",
+    "status": "open_blocks_launch",
+    "title": "Launch-contract supervisor telemetry still missing",
+    "detail": "SupervisorResult lacks launch-contract footer fields required before live attempt evidence."
+  },
+  {
+    "id": "D9C-WIRE-COMPLETE-P2-01",
+    "severity": "P2",
+    "status": "accepted_residual",
+    "title": "Fixture-green does not prove live complete-tree supervision",
+    "detail": "Complete-tree behavior driven by mocked ps rows or synthetic observers only."
+  },
+  {
+    "id": "D9C-WIRE-COMPLETE-P2-02",
+    "severity": "P2",
+    "status": "accepted_residual",
+    "title": "Client-PGID-only cancel may leave orphan external builders",
+    "detail": "054000Z contract intent unchanged; record orphan state at launch."
+  },
+  {
+    "id": "D9C-WIRE-COMPLETE-P2-03",
+    "severity": "P2",
+    "status": "resolved_remediation",
+    "title": "decoy_detected semantics corrected",
+    "detail": "Normal single externally-parented daemon no longer labeled decoy; decoy_detected reserved for multiple drv-token daemon candidates (ambiguity/extra candidates)."
+  }
+]

@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_safety_correction_integration",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design-safety-integration",
+  "review_question": "Are D9c FINAL SAFETY CORRECTION coordinator defects remediated; is launch permitted?",
+  "baseline_commit": "7be7f51",
+  "prior_evidence": [
+    "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/integration-review.json",
+    "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/safety-correction-red-test-summary.json",
+    "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/safety-correction-green-test-summary.json"
+  ],
+  "safety_fix_verification": {
+    "run_supervised_poll_before_process_cap": "remediated",
+    "completed_child_pid_reuse_regression_test": "remediated",
+    "sha256_manifest_64_lowercase_hex": "remediated",
+    "manifest_no_duplicate_absolute_empty_traversal": "remediated",
+    "verify_resolves_under_dest_root_rejects_symlink": "remediated",
+    "manifest_name_safe_basename": "remediated",
+    "fail_closed_prevalidate_source_hashes_before_dest": "remediated",
+    "fail_closed_no_partial_evidence_on_mismatch": "remediated"
+  },
+  "tests_rerun": {
+    "combined_gate_suite": { "total": 62, "pass": 62, "fail": 0 },
+    "optp_protected_byte_identical_to_head": true
+  },
+  "verdict": {
+    "safety_remediation_complete": true,
+    "integration": false,
+    "launch_permitted_now": false,
+    "live_proof": false,
+    "text": "All three D9c FINAL SAFETY CORRECTION defects remediated; 62/62 gate suite green. Launch remains forbidden."
+  },
+  "p0_count": 0,
+  "p1_count": 3,
+  "p2_count": 3,
+  "p3_count": 2,
+  "findings_path": "safety-integration-findings.json",
+  "review_completed_at_utc": "2026-08-26T09:35:00Z",
+  "reviewer_kind": "fresh_read_only_adversarial_safety_integration"
+}

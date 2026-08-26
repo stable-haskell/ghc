@@ -1,0 +1,58 @@
+test_attribution_error_fail_closed_on_observer_exception (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_attribution_refused_fail_closed (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_attribution_unavailable_fail_closed_without_observer (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_cancel_plan_never_targets_external_pids (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_cancellation_reaps_owned_client_process_group (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_complete_tree_invalid_count_fail_closed (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... FAIL
+test_complete_tree_invalid_observer_return_fail_closed (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... FAIL
+test_default_callers_use_client_pgid_only (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_injected_complete_tree_observation_drives_process_cap (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_unknown_process_cap_metric_rejected_before_spawn (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... FAIL
+test_d9c_supervision_contract_characterization (unittest.loader._FailedTest) ... ERROR
+
+======================================================================
+ERROR: test_d9c_supervision_contract_characterization (unittest.loader._FailedTest)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_d9c_supervision_contract_characterization
+Traceback (most recent call last):
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/loader.py", line 154, in loadTestsFromName
+    module = __import__(module_name)
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_supervision_contract_characterization.py", line 17, in <module>
+    from d9c_check_preservation import (  # noqa: E402
+ImportError: cannot import name 'parse_sha256_manifest' from 'd9c_check_preservation' (/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/d9c_check_preservation.py)
+
+
+======================================================================
+FAIL: test_complete_tree_invalid_count_fail_closed (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/foundation/test_supervisor_complete_tree_cap.py", line 242, in test_complete_tree_invalid_count_fail_closed
+    self.assertEqual(result.stop_reason, "attribution-error")
+AssertionError: 'timeout' != 'attribution-error'
+- timeout
++ attribution-error
+
+
+======================================================================
+FAIL: test_complete_tree_invalid_observer_return_fail_closed (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/foundation/test_supervisor_complete_tree_cap.py", line 219, in test_complete_tree_invalid_observer_return_fail_closed
+    self.assertEqual(result.stop_reason, "attribution-error")
+AssertionError: 'timeout' != 'attribution-error'
+- timeout
++ attribution-error
+
+
+======================================================================
+FAIL: test_unknown_process_cap_metric_rejected_before_spawn (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/foundation/test_supervisor_complete_tree_cap.py", line 186, in test_unknown_process_cap_metric_rejected_before_spawn
+    run_supervised(
+AssertionError: ValueError not raised
+
+----------------------------------------------------------------------
+Ran 11 tests in 92.114s
+
+FAILED (failures=3, errors=1)

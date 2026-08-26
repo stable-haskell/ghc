@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design",
+  "recorded_at_utc": "2026-08-26T18:00:00Z",
+  "command": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.provenance.test_d9c_supervision_contract_characterization -v",
+  "baseline_commit": "7be7f51",
+  "summary": {
+    "total": 17,
+    "pass": 12,
+    "fail": 5,
+    "errors": 0
+  },
+  "red_tests": [
+    {
+      "name": "test_run_supervised_d9c_uses_complete_tree_for_process_cap",
+      "reason": "D9C_PROCESS_CAP_METRIC is client_pgid_only; expected complete_tree"
+    },
+    {
+      "name": "test_run_supervised_d9c_check_wires_complete_tree_process_cap",
+      "reason": "run_supervised call missing process_cap_metric=complete_tree"
+    },
+    {
+      "name": "test_run_supervised_d9c_default_no_output_is_1200",
+      "reason": "stub default no_output_seconds is 3600 not 1200"
+    },
+    {
+      "name": "test_pre_launch_manifest_uses_schema_required_name",
+      "reason": "manifest.sha256.json written instead of manifest.sha256"
+    },
+    {
+      "name": "test_pre_launch_fail_closed_on_missing_required_artifact",
+      "reason": "PreLaunchPreservationError not raised on missing paths"
+    }
+  ],
+  "raw_output_path": "red-test-output.txt"
+}

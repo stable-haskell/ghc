@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design",
+  "phase": "integration_remediation_red",
+  "recorded_at_utc": "2026-08-26T09:19:00Z",
+  "baseline_commit": "7be7f51",
+  "command": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.foundation.test_supervisor_complete_tree_cap tests.provenance.test_d9c_supervision_contract_characterization -v",
+  "summary": {
+    "total": 11,
+    "pass": 7,
+    "fail": 3,
+    "errors": 1
+  },
+  "failures": [
+    "test_unknown_process_cap_metric_rejected_before_spawn",
+    "test_complete_tree_invalid_observer_return_fail_closed",
+    "test_complete_tree_invalid_count_fail_closed"
+  ],
+  "errors": [
+    "ImportError: parse_sha256_manifest from d9c_check_preservation (characterization suite)"
+  ],
+  "raw_output_path": "integration-remediation-red-test-output.txt"
+}

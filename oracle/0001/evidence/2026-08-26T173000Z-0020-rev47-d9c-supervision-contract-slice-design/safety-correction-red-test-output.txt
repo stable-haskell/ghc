@@ -1,0 +1,67 @@
+test_completed_child_skips_observer_and_terminate (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ERROR
+test_manifest_rejects_invalid_digest_format (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests) ... FAIL
+test_fail_closed_expected_hash_mismatch_leaves_no_partial_evidence (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests) ... ERROR
+test_manifest_rejects_duplicate_paths (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests) ... FAIL
+test_manifest_rejects_unsafe_basename (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests) ... FAIL
+test_verify_manifest_rejects_symlink_escape (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests) ... FAIL
+
+======================================================================
+ERROR: test_completed_child_skips_observer_and_terminate (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/foundation/test_supervisor_complete_tree_cap.py", line 187, in test_completed_child_skips_observer_and_terminate
+    result = run_supervised(
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/agent_supervisor.py", line 171, in run_supervised
+    proc = subprocess.Popen(
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/subprocess.py", line 951, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/subprocess.py", line 1821, in _execute_child
+    raise child_exception_type(errno_num, err_msg, err_filename)
+FileNotFoundError: [Errno 2] No such file or directory: '/bin/true'
+
+======================================================================
+ERROR: test_fail_closed_expected_hash_mismatch_leaves_no_partial_evidence (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_supervision_contract_characterization.py", line 403, in test_fail_closed_expected_hash_mismatch_leaves_no_partial_evidence
+    copy_allowlisted_paths(
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/d9c_check_preservation.py", line 137, in copy_allowlisted_paths
+    raise ValueError(f"hash mismatch for {rel}: {digest} != {want}")
+ValueError: hash mismatch for artifact.bin: e5c6fde86910ded72db5cc7afc32f850440d4ef7caa5dbb69f5bdc0d3e39cb3b != 0000000000000000000000000000000000000000000000000000000000000000
+
+======================================================================
+FAIL: test_manifest_rejects_invalid_digest_format (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_supervision_contract_characterization.py", line 342, in test_manifest_rejects_invalid_digest_format
+    parse_sha256_manifest("ZZZZ  ./file.txt\n")
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_manifest_rejects_duplicate_paths (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_supervision_contract_characterization.py", line 347, in test_manifest_rejects_duplicate_paths
+    parse_sha256_manifest(f"{digest}  ./same.txt\n{digest}  ./same.txt\n")
+AssertionError: ValueError not raised
+
+======================================================================
+FAIL: test_manifest_rejects_unsafe_basename (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_supervision_contract_characterization.py", line 364, in test_manifest_rejects_unsafe_basename
+    copy_allowlisted_paths(
+AssertionError: PreLaunchPreservationError not raised
+
+======================================================================
+FAIL: test_verify_manifest_rejects_symlink_escape (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_supervision_contract_characterization.py", line 391, in test_verify_manifest_rejects_symlink_escape
+    verify_sha256_manifest(manifest_path, dst)
+AssertionError: PreLaunchPreservationError not raised
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.017s
+
+FAILED (failures=4, errors=2)

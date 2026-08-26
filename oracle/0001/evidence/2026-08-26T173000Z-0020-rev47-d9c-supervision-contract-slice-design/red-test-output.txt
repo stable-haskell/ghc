@@ -1,0 +1,69 @@
+test_copy_keep_failed_allowlist_preserves_bytes (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests) ... ok
+test_pre_launch_fail_closed_on_missing_required_artifact (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests) ... FAIL
+test_pre_launch_manifest_uses_schema_required_name (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests) ... FAIL
+test_schema_requires_pre_launch_artifacts (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests) ... ok
+test_baseline_descendant_count_misses_externally_parented_daemon (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests) ... ok
+test_cancel_plan_never_signals_external_daemon_or_builders (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests) ... ok
+test_observe_associates_externally_parented_daemon_via_drv_token (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests) ... ok
+test_observe_fail_closed_on_empty_ps (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests) ... ok
+test_observe_refused_on_ambiguous_token_daemon_candidates (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests) ... ok
+test_observe_refuses_unrealistic_daemon_as_client_child (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests) ... ok
+test_run_supervised_d9c_check_wires_complete_tree_process_cap (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests) ... FAIL
+test_run_supervised_d9c_uses_complete_tree_for_process_cap (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests) ... FAIL
+test_goal_0020_no_output_hard_cap_is_1200 (tests.provenance.test_d9c_supervision_contract_characterization.D9cContractCapsTests) ... ok
+test_launch_contract_schema_caps_match_goal_0020 (tests.provenance.test_d9c_supervision_contract_characterization.D9cContractCapsTests) ... ok
+test_validate_rejects_no_output_above_1200 (tests.provenance.test_d9c_supervision_contract_characterization.D9cContractCapsTests) ... ok
+test_validator_rejects_3600_no_output_for_d9c (tests.provenance.test_d9c_supervision_contract_characterization.D9cContractCapsTests) ... ok
+test_run_supervised_d9c_default_no_output_is_1200 (tests.provenance.test_d9c_supervision_contract_characterization.D9cNoOutputEnforcementTests) ... FAIL
+
+======================================================================
+FAIL: test_pre_launch_fail_closed_on_missing_required_artifact (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_supervision_contract_characterization.py", line 258, in test_pre_launch_fail_closed_on_missing_required_artifact
+    preserve_pre_launch_first_pass(
+AssertionError: PreLaunchPreservationError not raised
+
+======================================================================
+FAIL: test_pre_launch_manifest_uses_schema_required_name (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_supervision_contract_characterization.py", line 248, in test_pre_launch_manifest_uses_schema_required_name
+    self.assertEqual(
+AssertionError: 'manifest.sha256.json' != 'manifest.sha256'
+- manifest.sha256.json
+?                -----
++ manifest.sha256
+
+
+======================================================================
+FAIL: test_run_supervised_d9c_check_wires_complete_tree_process_cap (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_supervision_contract_characterization.py", line 180, in test_run_supervised_d9c_check_wires_complete_tree_process_cap
+    self.assertEqual(kwargs.get("process_cap_metric"), "complete_tree")
+AssertionError: None != 'complete_tree'
+
+======================================================================
+FAIL: test_run_supervised_d9c_uses_complete_tree_for_process_cap (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_supervision_contract_characterization.py", line 154, in test_run_supervised_d9c_uses_complete_tree_for_process_cap
+    self.assertEqual(D9C_PROCESS_CAP_METRIC, "complete_tree")
+AssertionError: 'client_pgid_only' != 'complete_tree'
+- client_pgid_only
++ complete_tree
+
+
+======================================================================
+FAIL: test_run_supervised_d9c_default_no_output_is_1200 (tests.provenance.test_d9c_supervision_contract_characterization.D9cNoOutputEnforcementTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_supervision_contract_characterization.py", line 208, in test_run_supervised_d9c_default_no_output_is_1200
+    self.assertEqual(
+AssertionError: 3600 != 1200
+
+----------------------------------------------------------------------
+Ran 17 tests in 0.015s
+
+FAILED (failures=5)

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 3310,
+  "file_count": 3340,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 56749,
-      "sha256": "9a24d24b3caf662c20e4a5a0fcb6af2c774287578915e5354e5313d1e4d93693"
+      "bytes": 56259,
+      "sha256": "bb8d47a0c2e73b4009a884072522161f95e28dba2ac27762a69f02901ad92421"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -15420,6 +15420,131 @@
       "sha256": "316fe706c0bbba459cbc7065917053f49872fabcd2cea9314982f9576b713009"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/README.md",
+      "bytes": 1489,
+      "sha256": "f416b08dfce2f11d3328032a0264e977d21c1c7801b8e24c3e5e97ea31a39958"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/SHA256SUMS",
+      "bytes": 2251,
+      "sha256": "93377d11eb20587fd50834534b3ebc0dbc43e9eaf617a9eebe08b2b37e8cd2ca"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/artifact-hashes.json",
+      "bytes": 2577,
+      "sha256": "fee46f7a8c3f071030dfacb7f901e9df0b292e629a0c4256ee2ea6568df7f506"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/findings.json",
+      "bytes": 1468,
+      "sha256": "cab7275fabfd2496249f66e3827805011ad6747f89b90154cead738e764bb1b1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/green-test-output.txt",
+      "bytes": 10478,
+      "sha256": "15fd869e4a9cb8038b6e3ee6ef4c5cf01dd3a6d6bd4816fdc6fd47ed741e4c1c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/green-test-summary.json",
+      "bytes": 1847,
+      "sha256": "15e635e6b67d668ba9a9db0d5a653f8067b9754debc33a23bb52b05098296105"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/integration-findings.json",
+      "bytes": 2826,
+      "sha256": "9b424ac43c49692943751dd07efa49ad5c4ad1798950e4a29976b1c5477e19ed"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/integration-remediation-green-test-output.txt",
+      "bytes": 11333,
+      "sha256": "b97b9ad3cf4197dfb2448de10cd4ef8211724bae056f4d9aaa3ab49908ea9a7d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/integration-remediation-green-test-summary.json",
+      "bytes": 1298,
+      "sha256": "43f3db2defe6b12f1fc2668fbcd85f97e1bbbeaf6b9eb20298e719471a7e7101"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/integration-remediation-red-test-output.txt",
+      "bytes": 4306,
+      "sha256": "7ff28b15063ff49d71db0ed298148a75bca32609a69cab9cec882ccf4a99a5fb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/integration-remediation-red-test-summary.json",
+      "bytes": 872,
+      "sha256": "005eca832fffcbe0da8ce5cc328dc2ebabfd3cb6876e81f1be5527678b02a3d9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/integration-review.json",
+      "bytes": 2968,
+      "sha256": "5294277c3042c76a381a18ff244deb249945eff25619f4ed52274e7ed7f6edc1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/minimum-implementation-proposal.md",
+      "bytes": 1610,
+      "sha256": "1514388694c5e2c14dace3e9cf4988b5cb0ec36ff73884f88cdb1885b3b0ef74"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/red-test-output.txt",
+      "bytes": 5919,
+      "sha256": "9d96b73bb0c3e0e952f1b588626f785e25493e366ca3258f265b607ce950d533"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/red-test-summary.json",
+      "bytes": 1275,
+      "sha256": "fd73ec68a67caedf5cf0b5bc2c6edc7de6e5167cd29dbb91992d93c34dcdf922"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/review.json",
+      "bytes": 2302,
+      "sha256": "460f321370878a63f95b8e902904c6fd7a70aa648824cad6aa48fab773171077"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/safety-correction-green-test-output.txt",
+      "bytes": 12389,
+      "sha256": "78ad0b9e32750d723916c79f6ebaf5565c5ed1488d884ee7ee9edf25699486fd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/safety-correction-green-test-summary.json",
+      "bytes": 1028,
+      "sha256": "f99cb1394cfc183ceaf9ae8a258c3586f2fd23949278dee12b0e619d2f6c7914"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/safety-correction-red-test-output.txt",
+      "bytes": 5492,
+      "sha256": "2fb98dcff9447310360e5b2a9016429e0e82a78274307961009b5d275548dfd8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/safety-correction-red-test-summary.json",
+      "bytes": 407,
+      "sha256": "ee8ed6e985af5cd81236708410c67d2e39047ccc9ffae566abb7138a40152a6a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/safety-integration-findings.json",
+      "bytes": 1607,
+      "sha256": "e2cb4e71d1cc93dca70cb7b7f9e558fca4b534ee2657fc1616fc5486fce8a153"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/safety-integration-review.json",
+      "bytes": 1974,
+      "sha256": "94f0d267affacac1521eae28adc9814210e4b0d41ac465d6dafecb4fe41b5d38"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/supervision-contract-slice.md",
+      "bytes": 2563,
+      "sha256": "011a1bd37d658483ca4c3b8f09c858d02c93c756af68ed651c61540b2fd04b4e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/wiring-findings.json",
+      "bytes": 1758,
+      "sha256": "4264db93b6bca8a14b5c87bb7692013a9ff954a724c0f2ba6314c77a81c9477e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/wiring-review.json",
+      "bytes": 2531,
+      "sha256": "b2e7a927f60496b8e039c4f352036b72b6e12b7ba839b9408014c2517e03d0f4"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -15546,13 +15671,23 @@
     },
     {
       "path": "scripts/agent_supervisor.py",
-      "bytes": 5106,
-      "sha256": "a738f72b042dfb4b6e970f87cbae612d3e2f387569d35e28fd53eea6c8b254ea"
+      "bytes": 7536,
+      "sha256": "b24ce6f55928ee2a91fff8a2c67420aed4bc8888375a747e8f6490ff7479e5ce"
     },
     {
       "path": "scripts/build_native_ghc.sh",
       "bytes": 3507,
       "sha256": "1112499dab0452ef22eb2234c782bcf39dc278ecdf3649b4098eb2bff28f5538"
+    },
+    {
+      "path": "scripts/d9c_check_preservation.py",
+      "bytes": 8005,
+      "sha256": "edbe54a67f3b60c01e4f9dcc700a0f01e8d31d4089aeacc1521c8945d4e9ce56"
+    },
+    {
+      "path": "scripts/d9c_supervision_contract.py",
+      "bytes": 3959,
+      "sha256": "29b1458a772f0627feef68a08e8c665c3abc4649e9e89050783bd4aa25af5deb"
     },
     {
       "path": "scripts/doctor.py",
@@ -15568,6 +15703,11 @@
       "path": "scripts/next_goal.py",
       "bytes": 1831,
       "sha256": "01c0fd91782bd3f39779d63fda465fc8b62055a9547f892879c4161edcb69a53"
+    },
+    {
+      "path": "scripts/nix_tree_attribution.py",
+      "bytes": 9344,
+      "sha256": "26ff8478c2bfc6e994900951feaf3f665c76768e388cf6b3628520c9aecc6e11"
     },
     {
       "path": "scripts/resources.py",
@@ -15715,6 +15855,11 @@
       "sha256": "21990931548693c426dd56667acd86941ebfb297cbe8d67ea0a6867599ad7428"
     },
     {
+      "path": "tests/foundation/test_supervisor_complete_tree_cap.py",
+      "bytes": 11227,
+      "sha256": "bd3c4edd856ec65b67a2d80571ec6cc083ab5efbac2b55a9211fa96a101c3756"
+    },
+    {
       "path": "tests/provenance/fixtures/cabal-src/README.md",
       "bytes": 259,
       "sha256": "715cdf7d6d98234b79574e642345af2cf0a4b5c6549df244a0e6a7a097b3dd0c"
@@ -15843,6 +15988,11 @@
       "path": "tests/provenance/test_ci_solver_matrix.py",
       "bytes": 8056,
       "sha256": "0840ddf93c198f59bd7c6e7af086ad5018ff9f5c69310e352b56571e8624252f"
+    },
+    {
+      "path": "tests/provenance/test_d9c_supervision_contract_characterization.py",
+      "bytes": 17221,
+      "sha256": "f2c02b804c42cdf442e533d0be994189d537ef172ead1b7642de7f66f24304a5"
     },
     {
       "path": "tests/provenance/test_dx1_stage2_fwrite.py",

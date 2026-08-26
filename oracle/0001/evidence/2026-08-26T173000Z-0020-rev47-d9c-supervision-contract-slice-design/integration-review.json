@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_supervision_contract_integration_remediation",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design-integration",
+  "review_question": "Are coordinator integration defects remediated; is D9c launch permitted?",
+  "baseline_commit": "7be7f51",
+  "prior_evidence": [
+    "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/wiring-review.json",
+    "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/integration-remediation-red-test-summary.json",
+    "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/integration-remediation-green-test-summary.json"
+  ],
+  "remediation_artifacts_reviewed": [
+    "scripts/agent_supervisor.py",
+    "scripts/d9c_check_preservation.py",
+    "scripts/nix_tree_attribution.py",
+    "scripts/d9c_supervision_contract.py",
+    "tests/foundation/test_supervisor_complete_tree_cap.py",
+    "tests/provenance/test_d9c_supervision_contract_characterization.py",
+    "docs/progress/index.html"
+  ],
+  "coordinator_fix_verification": {
+    "test_cancellation_real_cleanup": "remediated",
+    "cancel_plan_separate_external_pid_test": "remediated",
+    "unknown_process_cap_metric_pre_spawn": "remediated",
+    "complete_tree_invalid_observer_fail_closed": "remediated",
+    "no_silent_broad_except_continue": "remediated",
+    "preservation_path_hardening": "remediated",
+    "fail_closed_no_partial_evidence": "remediated",
+    "manifest_sha256sums_convention": "remediated",
+    "decoy_detected_semantics": "remediated"
+  },
+  "tests_rerun": {
+    "combined_gate_suite": { "total": 55, "pass": 55, "fail": 0 },
+    "d9c_characterization": { "total": 21, "pass": 21, "fail": 0 },
+    "supervisor_complete_tree_cap": { "total": 9, "pass": 9, "fail": 0 },
+    "optp_protected_byte_identical_to_head": true
+  },
+  "verdict": {
+    "integration": false,
+    "remediation_complete": true,
+    "launch_permitted_now": false,
+    "live_proof": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "text": "All five coordinator integration defects remediated with matching tests; 55/55 gate suite green; OptP protected test unchanged. Launch remains forbidden: live Darwin attribution unvalidated, d9c_launch_contract.py absent, launch-contract SupervisorResult telemetry missing."
+  },
+  "p0_count": 0,
+  "p1_count": 3,
+  "p2_count": 3,
+  "p3_count": 2,
+  "findings_path": "integration-findings.json",
+  "review_completed_at_utc": "2026-08-26T09:25:00Z",
+  "reviewer_kind": "fresh_read_only_adversarial_integration_remediation",
+  "constraints_honored": {
+    "no_build": true,
+    "no_live_proof": true,
+    "no_launch": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "red_test_output_preserved": true,
+    "optp_test_unchanged": true
+  }
+}

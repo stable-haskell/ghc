@@ -1,0 +1,47 @@
+[
+  {
+    "id": "D9C-SAF-RESOLVED-01",
+    "severity": "resolved",
+    "status": "remediated",
+    "file": "scripts/agent_supervisor.py:184",
+    "title": "Completed child short-circuit before cap observation",
+    "detail": "proc.poll() checked first; observer/terminate skipped when rc is complete."
+  },
+  {
+    "id": "D9C-SAF-RESOLVED-02",
+    "severity": "resolved",
+    "status": "remediated",
+    "file": "scripts/d9c_check_preservation.py:64",
+    "title": "SHA-256 manifest validation hardened",
+    "detail": "64 lowercase hex, duplicate/absolute/traversal rejection, symlink escape on verify, safe manifest basename."
+  },
+  {
+    "id": "D9C-SAF-RESOLVED-03",
+    "severity": "resolved",
+    "status": "remediated",
+    "file": "scripts/d9c_check_preservation.py:176",
+    "title": "fail_closed prevalidates before dest creation",
+    "detail": "Expected source hashes checked before dest_root.mkdir; mismatch leaves no partial evidence."
+  },
+  {
+    "id": "D9C-SAF-P1-01",
+    "severity": "P1",
+    "status": "open_blocks_launch",
+    "title": "Live Darwin daemon association unvalidated",
+    "detail": "Unchanged by safety slice; blocks launch."
+  },
+  {
+    "id": "D9C-SAF-P1-02",
+    "severity": "P1",
+    "status": "open_blocks_launch",
+    "title": "Launch integration path absent",
+    "detail": "d9c_launch_contract.py absent; no AUTHORIZED gate wiring."
+  },
+  {
+    "id": "D9C-SAF-P1-03",
+    "severity": "P1",
+    "status": "open_blocks_launch",
+    "title": "Launch-contract supervisor telemetry missing",
+    "detail": "SupervisorResult lacks required launch footer fields."
+  }
+]

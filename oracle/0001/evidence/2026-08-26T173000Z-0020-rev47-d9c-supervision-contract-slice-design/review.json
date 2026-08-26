@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_supervision_contract_slice_design",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design",
+  "review_question": "Is a bounded wiring slice permitted to close the 5 red D9c supervision characterization tests?",
+  "baseline_commit": "7be7f51",
+  "baseline_supervisor_unchanged": true,
+  "prior_evidence": [
+    "oracle/0001/evidence/2026-08-26T071100Z-0020-rev47-d9c-evidence-only-integration-candidate",
+    "oracle/0001/evidence/2026-08-26T054000Z-0020-rev47-d9c-instrumented-same-drv-check-design-adversarial-review"
+  ],
+  "characterization_tests": "tests/provenance/test_d9c_supervision_contract_characterization.py",
+  "characterization_test_summary": {
+    "total": 17,
+    "pass": 12,
+    "fail": 5,
+    "errors": 0,
+    "failure_kind": "assertion_not_not_implemented",
+    "red_output_path": "red-test-output.txt",
+    "red_summary_path": "red-test-summary.json"
+  },
+  "design_artifacts": [
+    "supervision-contract-slice.md",
+    "minimum-implementation-proposal.md"
+  ],
+  "verdict": {
+    "integration": false,
+    "launch_permitted_now": false,
+    "live_proof": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "design_held": true,
+    "d9c_supervision_contract_design_acceptable": true,
+    "bounded_wiring_slice_permitted": true,
+    "implementation_wiring_permitted": true,
+    "complete_tree_supervision_proven": false,
+    "text": "Corrected design acceptable. 12 pass / 5 fail genuine acceptance tests; realistic Darwin observe-only association; red output preserved. Bounded wiring slice PERMITTED to close 5 red tests via d9c_* scripts and default-preserving run_supervised extension. Wiring necessary but not sufficient for D9c launch. agent_supervisor baseline unchanged at design gate."
+  },
+  "p0_count": 0,
+  "p1_count": 2,
+  "p2_count": 3,
+  "findings_path": "findings.json",
+  "review_completed_at_utc": "2026-08-26T18:15:00Z",
+  "reviewer_kind": "fresh_read_only_adversarial_wiring_gate",
+  "constraints_honored": {
+    "no_build": true,
+    "no_live_proof": true,
+    "no_launch": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "baseline_supervisor_unchanged": true
+  }
+}

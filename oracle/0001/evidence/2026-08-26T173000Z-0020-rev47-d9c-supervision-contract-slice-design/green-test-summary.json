@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design",
+  "recorded_at_utc": "2026-08-26T09:10:00Z",
+  "baseline_commit": "7be7f51",
+  "preserved_red_record": "red-test-output.txt",
+  "commands": [
+    "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.provenance.test_d9c_supervision_contract_characterization tests.foundation.test_supervisor tests.foundation.test_supervisor_complete_tree_cap tests.provenance.test_paths_srchash_capture_d9b_034000Z tests.docs.test_progress_report -v"
+  ],
+  "suites": {
+    "d9c_characterization": {
+      "module": "tests.provenance.test_d9c_supervision_contract_characterization",
+      "total": 17,
+      "pass": 17,
+      "fail": 0,
+      "errors": 0
+    },
+    "supervisor_baseline": {
+      "module": "tests.foundation.test_supervisor",
+      "total": 6,
+      "pass": 6,
+      "fail": 0,
+      "errors": 0
+    },
+    "supervisor_complete_tree_cap": {
+      "module": "tests.foundation.test_supervisor_complete_tree_cap",
+      "total": 6,
+      "pass": 6,
+      "fail": 0,
+      "errors": 0
+    },
+    "d9b_paths_srchash": {
+      "module": "tests.provenance.test_paths_srchash_capture_d9b_034000Z",
+      "total": 12,
+      "pass": 12,
+      "fail": 0,
+      "errors": 0
+    },
+    "progress_report": {
+      "module": "tests.docs.test_progress_report",
+      "total": 3,
+      "pass": 3,
+      "fail": 0,
+      "errors": 0
+    },
+    "combined_gate_suite": {
+      "total": 47,
+      "pass": 47,
+      "fail": 0,
+      "errors": 0
+    }
+  },
+  "optp_protected_comparison": {
+    "file": "tests/provenance/test_optp_out_stable.py",
+    "byte_identical_to_head": true,
+    "head_failures_unchanged": 2,
+    "note": "Pre-existing live-recipe failures; assertions not modified by wiring slice."
+  },
+  "raw_output_path": "green-test-output.txt"
+}

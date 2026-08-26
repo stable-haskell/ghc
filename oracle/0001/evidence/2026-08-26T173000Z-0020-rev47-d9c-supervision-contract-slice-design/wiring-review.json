@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_supervision_contract_wiring_slice",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design-wiring",
+  "review_question": "Is D9c launch or live proof permitted after the bounded wiring slice?",
+  "baseline_commit": "7be7f51",
+  "prior_evidence": [
+    "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/review.json"
+  ],
+  "wiring_artifacts": [
+    "scripts/d9c_supervision_contract.py",
+    "scripts/d9c_check_preservation.py",
+    "scripts/nix_tree_attribution.py",
+    "scripts/agent_supervisor.py",
+    "tests/provenance/test_d9c_supervision_contract_characterization.py",
+    "tests/foundation/test_supervisor_complete_tree_cap.py"
+  ],
+  "characterization_test_summary": {
+    "total": 17,
+    "pass": 17,
+    "fail": 0,
+    "errors": 0,
+    "preserved_red_output_path": "red-test-output.txt",
+    "green_output_path": "green-test-output.txt",
+    "green_summary_path": "green-test-summary.json"
+  },
+  "tests_rerun": {
+    "d9c_characterization": { "total": 17, "pass": 17, "fail": 0 },
+    "supervisor_complete_tree_cap": { "total": 6, "pass": 6, "fail": 0 },
+    "supervisor_baseline": { "total": 7, "pass": 7, "fail": 0 },
+    "combined_gate_suite": { "total": 47, "pass": 47, "fail": 0 }
+  },
+  "verdict": {
+    "integration": false,
+    "launch_permitted_now": false,
+    "live_proof": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "wiring_slice_complete": true,
+    "wiring_slice_acceptable": true,
+    "bounded_wiring_assertions_preserved": true,
+    "complete_tree_supervision_proven": false,
+    "text": "Wiring slice closes 5 preserved red tests without assertion weakening. Default-preserving run_supervised extension and d9c_* scripts match 173000Z design gate. P1 launch blockers remain: live Darwin attribution unvalidated, launcher integration absent, launch-contract telemetry missing. Launch/live proof remain false."
+  },
+  "p0_count": 0,
+  "p1_count": 3,
+  "p2_count": 4,
+  "p3_count": 1,
+  "findings_path": "wiring-findings.json",
+  "review_completed_at_utc": "2026-08-26T09:20:00Z",
+  "reviewer_kind": "fresh_read_only_adversarial_wiring_completion",
+  "constraints_honored": {
+    "no_build": true,
+    "no_live_proof": true,
+    "no_launch": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_wire_20": true,
+    "red_test_output_preserved": true,
+    "optp_test_unchanged": true
+  }
+}

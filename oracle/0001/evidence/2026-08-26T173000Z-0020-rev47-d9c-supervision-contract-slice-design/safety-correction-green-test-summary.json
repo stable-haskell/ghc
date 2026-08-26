@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design",
+  "phase": "safety_correction_green",
+  "recorded_at_utc": "2026-08-26T09:30:00Z",
+  "baseline_commit": "7be7f51",
+  "preserved_red_records": [
+    "red-test-output.txt",
+    "integration-remediation-red-test-output.txt",
+    "safety-correction-red-test-output.txt"
+  ],
+  "command": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.foundation.test_supervisor_complete_tree_cap tests.provenance.test_d9c_supervision_contract_characterization tests.foundation.test_supervisor tests.provenance.test_paths_srchash_capture_d9b_034000Z tests.docs.test_progress_report -v",
+  "suites": {
+    "combined_gate_suite": { "total": 62, "pass": 62, "fail": 0 },
+    "d9c_characterization": { "total": 27, "pass": 27, "fail": 0 },
+    "supervisor_complete_tree_cap": { "total": 10, "pass": 10, "fail": 0 }
+  },
+  "optp_protected_byte_identical_to_head": true,
+  "raw_output_path": "safety-correction-green-test-output.txt"
+}

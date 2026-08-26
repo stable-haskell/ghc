@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design",
+  "phase": "safety_correction_red",
+  "recorded_at_utc": "2026-08-26T09:28:00Z",
+  "baseline_commit": "7be7f51",
+  "command": "focused new safety tests before fixes",
+  "summary": { "total": 6, "pass": 0, "fail": 4, "errors": 2 },
+  "raw_output_path": "safety-correction-red-test-output.txt"
+}

@@ -1,0 +1,87 @@
+test_attribution_error_fail_closed_on_observer_exception (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_attribution_refused_fail_closed (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_attribution_unavailable_fail_closed_without_observer (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_cancel_plan_never_targets_external_pids (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_cancellation_reaps_owned_client_process_group (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_complete_tree_invalid_count_fail_closed (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_complete_tree_invalid_observer_return_fail_closed (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_default_callers_use_client_pgid_only (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_injected_complete_tree_observation_drives_process_cap (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_unknown_process_cap_metric_rejected_before_spawn (tests.foundation.test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_copy_keep_failed_allowlist_preserves_bytes (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests) ... ok
+test_fail_closed_pre_launch_leaves_no_partial_evidence (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests) ... ok
+test_pre_launch_fail_closed_on_missing_required_artifact (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests) ... ok
+test_pre_launch_manifest_uses_schema_required_name (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests) ... ok
+test_rejects_absolute_allowlist_path (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests) ... ok
+test_rejects_destination_escape_allowlist_path (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests) ... ok
+test_rejects_parent_traversal_allowlist_path (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests) ... ok
+test_schema_requires_pre_launch_artifacts (tests.provenance.test_d9c_supervision_contract_characterization.D9cCheckFailurePreservationTests) ... ok
+test_baseline_descendant_count_misses_externally_parented_daemon (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests) ... ok
+test_cancel_plan_never_signals_external_daemon_or_builders (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests) ... ok
+test_observe_associates_externally_parented_daemon_via_drv_token (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests) ... ok
+test_observe_fail_closed_on_empty_ps (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests) ... ok
+test_observe_refused_on_ambiguous_token_daemon_candidates (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests) ... ok
+test_observe_refuses_unrealistic_daemon_as_client_child (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests) ... ok
+test_run_supervised_d9c_check_wires_complete_tree_process_cap (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests) ... ok
+test_run_supervised_d9c_uses_complete_tree_for_process_cap (tests.provenance.test_d9c_supervision_contract_characterization.D9cCompleteTreeAttributionTests) ... ok
+test_goal_0020_no_output_hard_cap_is_1200 (tests.provenance.test_d9c_supervision_contract_characterization.D9cContractCapsTests) ... ok
+test_launch_contract_schema_caps_match_goal_0020 (tests.provenance.test_d9c_supervision_contract_characterization.D9cContractCapsTests) ... ok
+test_validate_rejects_no_output_above_1200 (tests.provenance.test_d9c_supervision_contract_characterization.D9cContractCapsTests) ... ok
+test_validator_rejects_3600_no_output_for_d9c (tests.provenance.test_d9c_supervision_contract_characterization.D9cContractCapsTests) ... ok
+test_run_supervised_d9c_default_no_output_is_1200 (tests.provenance.test_d9c_supervision_contract_characterization.D9cNoOutputEnforcementTests) ... ok
+test_log_cap (tests.foundation.test_supervisor.SupervisorTests) ... ok
+test_no_output (tests.foundation.test_supervisor.SupervisorTests) ... ok
+test_process_cap (tests.foundation.test_supervisor.SupervisorTests) ... ok
+test_sigterm_handler_pattern_reaps_child (tests.foundation.test_supervisor.SupervisorTests) ... ok
+test_success (tests.foundation.test_supervisor.SupervisorTests) ... ok
+test_timeout (tests.foundation.test_supervisor.SupervisorTests) ... ok
+test_wait_process_group_gone_after_kill (tests.foundation.test_supervisor.SupervisorTests) ... ok
+test_optp_and_cabal_e1_do_not_write_paths_hs (tests.provenance.test_paths_srchash_capture_d9b_034000Z.D10WrapperPathsCensus) ... ok
+test_allowlist_constant_matches_contract (tests.provenance.test_paths_srchash_capture_d9b_034000Z.PathsSrcHashCaptureCharacterization) ... ok
+test_allowlist_rejects_other_modules_when_on (tests.provenance.test_paths_srchash_capture_d9b_034000Z.PathsSrcHashCaptureCharacterization) ... ok
+test_concurrent_emits_do_not_clobber (tests.provenance.test_paths_srchash_capture_d9b_034000Z.PathsSrcHashCaptureCharacterization) ... PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-0 src_hash=00000000000000000000000000000000 maybe_buf=0 path=/tmp/Paths_Cabal-0.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-1 src_hash=00000000000000000000000000000001 maybe_buf=0 path=/tmp/Paths_Cabal-1.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-2 src_hash=00000000000000000000000000000002 maybe_buf=0 path=/tmp/Paths_Cabal-2.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-4 src_hash=00000000000000000000000000000004 maybe_buf=0 path=/tmp/Paths_Cabal-4.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-3 src_hash=00000000000000000000000000000003 maybe_buf=0 path=/tmp/Paths_Cabal-3.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-6 src_hash=00000000000000000000000000000006 maybe_buf=0 path=/tmp/Paths_Cabal-6.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-5 src_hash=00000000000000000000000000000005 maybe_buf=0 path=/tmp/Paths_Cabal-5.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-7 src_hash=00000000000000000000000000000007 maybe_buf=0 path=/tmp/Paths_Cabal-7.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-8 src_hash=00000000000000000000000000000008 maybe_buf=0 path=/tmp/Paths_Cabal-8.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-9 src_hash=00000000000000000000000000000009 maybe_buf=0 path=/tmp/Paths_Cabal-9.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-10 src_hash=0000000000000000000000000000000a maybe_buf=0 path=/tmp/Paths_Cabal-10.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-11 src_hash=0000000000000000000000000000000b maybe_buf=0 path=/tmp/Paths_Cabal-11.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-12 src_hash=0000000000000000000000000000000c maybe_buf=0 path=/tmp/Paths_Cabal-12.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-13 src_hash=0000000000000000000000000000000d maybe_buf=0 path=/tmp/Paths_Cabal-13.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-14 src_hash=0000000000000000000000000000000e maybe_buf=0 path=/tmp/Paths_Cabal-14.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-15 src_hash=0000000000000000000000000000000f maybe_buf=0 path=/tmp/Paths_Cabal-15.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-16 src_hash=00000000000000000000000000000010 maybe_buf=0 path=/tmp/Paths_Cabal-16.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-17 src_hash=00000000000000000000000000000011 maybe_buf=0 path=/tmp/Paths_Cabal-17.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-18 src_hash=00000000000000000000000000000012 maybe_buf=0 path=/tmp/Paths_Cabal-18.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-19 src_hash=00000000000000000000000000000013 maybe_buf=0 path=/tmp/Paths_Cabal-19.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-20 src_hash=00000000000000000000000000000014 maybe_buf=0 path=/tmp/Paths_Cabal-20.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-21 src_hash=00000000000000000000000000000015 maybe_buf=0 path=/tmp/Paths_Cabal-21.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-22 src_hash=00000000000000000000000000000016 maybe_buf=0 path=/tmp/Paths_Cabal-22.hs
+PathsSrcHashCapture v1 module=Paths_Cabal unit=unit-23 src_hash=00000000000000000000000000000017 maybe_buf=0 path=/tmp/Paths_Cabal-23.hs
+ok
+test_default_env_values_do_not_enable (tests.provenance.test_paths_srchash_capture_d9b_034000Z.PathsSrcHashCaptureCharacterization) ... ok
+test_enabled_writes_unique_json_for_allowlisted_modules (tests.provenance.test_paths_srchash_capture_d9b_034000Z.PathsSrcHashCaptureCharacterization) ... PathsSrcHashCapture v1 module=Paths_Cabal unit=Cabal-3.17.0.1-inplace src_hash=423021761a16b3e49ddcb4b0a317565d maybe_buf=0 path=/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpbu8y7gpq/autogen/Paths_Cabal.hs
+ok
+test_fingerprint_show_hex_matches_show_iface_shape (tests.provenance.test_paths_srchash_capture_d9b_034000Z.PathsSrcHashCaptureCharacterization) ... ok
+test_haddock_api_allowlisted (tests.provenance.test_paths_srchash_capture_d9b_034000Z.PathsSrcHashCaptureCharacterization) ... PathsSrcHashCapture v1 module=Paths_haddock_api unit=haddock-api-2.33.0-inplace src_hash=f86ae5413fd67d6a5b707e07108c6b52 maybe_buf=1 path=/tmp/Paths_haddock_api.hs
+ok
+test_hook_applies_to_pinned_downsweep_and_is_default_off (tests.provenance.test_paths_srchash_capture_d9b_034000Z.PathsSrcHashCaptureCharacterization) ... ok
+test_hook_exception_handler_avoids_scoped_type_variables (tests.provenance.test_paths_srchash_capture_d9b_034000Z.PathsSrcHashCaptureCharacterization)
+RG48-P1-01: no typed-lambda pattern; named SomeException -> IO () handler. ... ok
+test_hook_swallows_io_and_is_not_live_wired (tests.provenance.test_paths_srchash_capture_d9b_034000Z.PathsSrcHashCaptureCharacterization) ... ok
+test_off_by_default_is_noop (tests.provenance.test_paths_srchash_capture_d9b_034000Z.PathsSrcHashCaptureCharacterization) ... ok
+test_oversize_record_is_skipped_not_truncated (tests.provenance.test_paths_srchash_capture_d9b_034000Z.PathsSrcHashCaptureCharacterization) ... ok
+test_relative_or_store_capture_dir_rejected (tests.provenance.test_paths_srchash_capture_d9b_034000Z.PathsSrcHashCaptureCharacterization) ... ok
+test_document_is_self_contained_and_accessible (tests.docs.test_progress_report.ProgressReportTests) ... ok
+test_local_links_resolve (tests.docs.test_progress_report.ProgressReportTests) ... ok
+test_required_sections_and_current_gate_are_present (tests.docs.test_progress_report.ProgressReportTests) ... ok
+
+----------------------------------------------------------------------
+Ran 55 tests in 11.189s
+
+OK

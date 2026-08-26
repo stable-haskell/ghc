@@ -1,0 +1,37 @@
+[
+  {
+    "id": "D9C-WIRE-REVIEW-P1-01",
+    "severity": "P1",
+    "status": "open_required_in_wiring_slice",
+    "title": "run_supervised must gain bounded process_cap_metric=complete_tree path",
+    "detail": "Red test requires optional kwarg on run_supervised; default client_pgid_only must preserve existing callers."
+  },
+  {
+    "id": "D9C-WIRE-REVIEW-P1-02",
+    "severity": "P1",
+    "status": "accepted_gate",
+    "title": "Fixture-green does not prove live complete-tree supervision",
+    "detail": "Wiring may close characterization only; must not authorize D9c launch until supervised live attempt."
+  },
+  {
+    "id": "D9C-WIRE-REVIEW-P2-01",
+    "severity": "P2",
+    "status": "hygiene",
+    "title": "Prior 173000Z findings superseded by corrected red/green state",
+    "detail": "Initial review NotImplementedError/stale REFUSED claims withdrawn; 12 pass 5 fail assertion failures recorded."
+  },
+  {
+    "id": "D9C-WIRE-REVIEW-P2-02",
+    "severity": "P2",
+    "status": "accepted_residual",
+    "title": "Client-PGID-only cancel may leave orphan external builders",
+    "detail": "054000Z contract intent; record orphan state at launch, not fixed in wiring slice."
+  },
+  {
+    "id": "D9C-WIRE-REVIEW-P2-03",
+    "severity": "P2",
+    "status": "scope_fence",
+    "title": "Deferred surfaces must stay out of wiring slice",
+    "detail": "lstart re-verify, RSS/disk, network preflight, launcher argv; no discarded 071100Z experimental stack."
+  }
+]

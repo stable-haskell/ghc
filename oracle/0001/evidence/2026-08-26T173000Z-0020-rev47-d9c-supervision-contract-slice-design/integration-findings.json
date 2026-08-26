@@ -1,0 +1,66 @@
+[
+  {
+    "id": "D9C-INT-P1-01",
+    "severity": "P1",
+    "status": "open_blocks_launch",
+    "file": "scripts/nix_tree_attribution.py:124",
+    "title": "Live Darwin daemon association unvalidated",
+    "detail": "observe_nix_build_tree exercised via synthetic ps fixtures only; D9b capture did not prove drv-token daemon args on live Darwin."
+  },
+  {
+    "id": "D9C-INT-P1-02",
+    "severity": "P1",
+    "status": "open_blocks_launch",
+    "file": "scripts/d9c_supervision_contract.py:82",
+    "title": "Launch integration path absent",
+    "detail": "run_supervised_d9c_check is library-only; d9c_launch_contract.py absent per launch-contract-schema.json; no supervise_nix_build wiring or AUTHORIZED gate."
+  },
+  {
+    "id": "D9C-INT-P1-03",
+    "severity": "P1",
+    "status": "open_blocks_launch",
+    "file": "scripts/agent_supervisor.py:32",
+    "title": "Launch-contract supervisor telemetry missing",
+    "detail": "SupervisorResult lacks peak_nproc_client_pgid, peak_rss, attribution_worst_state, disk_growth_bytes, client_cleanup, decoy/ambiguity/reuse fields required by 054000Z launch contract."
+  },
+  {
+    "id": "D9C-INT-P2-01",
+    "severity": "P2",
+    "status": "accepted_residual",
+    "file": "tests/foundation/test_supervisor_complete_tree_cap.py:59",
+    "title": "Fixture-green does not prove live complete-tree supervision",
+    "detail": "Complete-tree and attribution behavior driven by injected observers and fixture ps rows only."
+  },
+  {
+    "id": "D9C-INT-P2-02",
+    "severity": "P2",
+    "status": "accepted_residual",
+    "file": "scripts/nix_tree_attribution.py:238",
+    "title": "Client-PGID-only cancel may leave orphan external builders",
+    "detail": "054000Z contract intent unchanged; record orphan state at launch."
+  },
+  {
+    "id": "D9C-INT-P2-03",
+    "severity": "P2",
+    "status": "integration_hygiene",
+    "file": "scripts/d9c_supervision_contract.py:1",
+    "title": "Remediation uncommitted on master",
+    "detail": "Implementation files untracked; agent_supervisor.py and index.html modified only. MANIFEST integration pending coordinator commit."
+  },
+  {
+    "id": "D9C-INT-P3-01",
+    "severity": "P3",
+    "status": "hygiene",
+    "file": "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/SHA256SUMS:1",
+    "title": "Evidence SHA256SUMS must be refreshed at commit integration",
+    "detail": "Remediation and review artifacts hashed in this evidence refresh; commit slice still pending per coordinator hold."
+  },
+  {
+    "id": "D9C-INT-P3-02",
+    "severity": "P3",
+    "status": "deferred_launch_slice",
+    "file": "scripts/nix_tree_attribution.py:37",
+    "title": "pid_reuse_detected never populated",
+    "detail": "Field declared and schema-required but observe path never sets it; defer to launch slice."
+  }
+]

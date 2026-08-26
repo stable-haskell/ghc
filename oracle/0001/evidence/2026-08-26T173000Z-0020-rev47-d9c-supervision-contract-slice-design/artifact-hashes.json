@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design",
+  "manifest_excludes_self": true,
+  "files": {
+    "README.md": "f416b08dfce2f11d3328032a0264e977d21c1c7801b8e24c3e5e97ea31a39958",
+    "findings.json": "cab7275fabfd2496249f66e3827805011ad6747f89b90154cead738e764bb1b1",
+    "green-test-output.txt": "15fd869e4a9cb8038b6e3ee6ef4c5cf01dd3a6d6bd4816fdc6fd47ed741e4c1c",
+    "green-test-summary.json": "15e635e6b67d668ba9a9db0d5a653f8067b9754debc33a23bb52b05098296105",
+    "integration-findings.json": "9b424ac43c49692943751dd07efa49ad5c4ad1798950e4a29976b1c5477e19ed",
+    "integration-remediation-green-test-output.txt": "b97b9ad3cf4197dfb2448de10cd4ef8211724bae056f4d9aaa3ab49908ea9a7d",
+    "integration-remediation-green-test-summary.json": "43f3db2defe6b12f1fc2668fbcd85f97e1bbbeaf6b9eb20298e719471a7e7101",
+    "integration-remediation-red-test-output.txt": "7ff28b15063ff49d71db0ed298148a75bca32609a69cab9cec882ccf4a99a5fb",
+    "integration-remediation-red-test-summary.json": "005eca832fffcbe0da8ce5cc328dc2ebabfd3cb6876e81f1be5527678b02a3d9",
+    "integration-review.json": "5294277c3042c76a381a18ff244deb249945eff25619f4ed52274e7ed7f6edc1",
+    "minimum-implementation-proposal.md": "1514388694c5e2c14dace3e9cf4988b5cb0ec36ff73884f88cdb1885b3b0ef74",
+    "red-test-output.txt": "9d96b73bb0c3e0e952f1b588626f785e25493e366ca3258f265b607ce950d533",
+    "red-test-summary.json": "fd73ec68a67caedf5cf0b5bc2c6edc7de6e5167cd29dbb91992d93c34dcdf922",
+    "review.json": "460f321370878a63f95b8e902904c6fd7a70aa648824cad6aa48fab773171077",
+    "safety-correction-green-test-output.txt": "78ad0b9e32750d723916c79f6ebaf5565c5ed1488d884ee7ee9edf25699486fd",
+    "safety-correction-green-test-summary.json": "f99cb1394cfc183ceaf9ae8a258c3586f2fd23949278dee12b0e619d2f6c7914",
+    "safety-correction-red-test-output.txt": "2fb98dcff9447310360e5b2a9016429e0e82a78274307961009b5d275548dfd8",
+    "safety-correction-red-test-summary.json": "ee8ed6e985af5cd81236708410c67d2e39047ccc9ffae566abb7138a40152a6a",
+    "safety-integration-findings.json": "e2cb4e71d1cc93dca70cb7b7f9e558fca4b534ee2657fc1616fc5486fce8a153",
+    "safety-integration-review.json": "94f0d267affacac1521eae28adc9814210e4b0d41ac465d6dafecb4fe41b5d38",
+    "supervision-contract-slice.md": "011a1bd37d658483ca4c3b8f09c858d02c93c756af68ed651c61540b2fd04b4e",
+    "wiring-findings.json": "4264db93b6bca8a14b5c87bb7692013a9ff954a724c0f2ba6314c77a81c9477e",
+    "wiring-review.json": "b2e7a927f60496b8e039c4f352036b72b6e12b7ba839b9408014c2517e03d0f4"
+  }
+}

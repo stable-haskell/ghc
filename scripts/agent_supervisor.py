@@ -11,11 +11,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
+ALLOWED_PROCESS_CAP_METRICS = frozenset({"client_pgid_only", "complete_tree"})
+
 
 class SupervisorStop(RuntimeError):
     def __init__(self, code: str, message: str):
         super().__init__(message)
         self.code = code
+
+
+@dataclass(frozen=True)
+class ProcessCapSample:
+    count: int
+    stop_reason: str | None = None
+
+
+ProcessCapObserver = Callable[[int], ProcessCapSample]
 
 
 @dataclass
@@ -82,6 +93,59 @@ def wait_process_group_gone(pid: int, timeout: float = 5.0) -> bool:
     return not process_group_alive(pid)
 
 
+def _validate_process_cap_metric(process_cap_metric: str) -> None:
+    if process_cap_metric not in ALLOWED_PROCESS_CAP_METRICS:
+        raise ValueError(
+            f"unknown process_cap_metric {process_cap_metric!r}; "
+            f"expected one of {sorted(ALLOWED_PROCESS_CAP_METRICS)}"
+        )
+
+
+def _normalize_complete_tree_sample(
+    sample: object,
+    *,
+    fallback_count: int,
+) -> ProcessCapSample:
+    if not isinstance(sample, ProcessCapSample):
+        return ProcessCapSample(
+            count=fallback_count,
+            stop_reason="attribution-error",
+        )
+    if sample.stop_reason:
+        return sample
+    if not isinstance(sample.count, int) or isinstance(sample.count, bool):
+        return ProcessCapSample(
+            count=fallback_count,
+            stop_reason="attribution-error",
+        )
+    if sample.count < 1:
+        return ProcessCapSample(
+            count=fallback_count,
+            stop_reason="attribution-error",
+        )
+    return sample
+
+
+def _sample_complete_tree(
+    process_cap_observer: ProcessCapObserver | None,
+    client_pid: int,
+    fallback_count: int,
+) -> ProcessCapSample:
+    if process_cap_observer is None:
+        return ProcessCapSample(
+            count=fallback_count,
+            stop_reason="attribution-unavailable",
+        )
+    try:
+        raw = process_cap_observer(client_pid)
+    except Exception:
+        return ProcessCapSample(
+            count=fallback_count,
+            stop_reason="attribution-error",
+        )
+    return _normalize_complete_tree_sample(raw, fallback_count=fallback_count)
+
+
 def run_supervised(
     argv: Sequence[str],
     cwd: Path,
@@ -94,7 +158,10 @@ def run_supervised(
     max_log_bytes: int,
     poll_seconds: float = 0.2,
     on_child_started: Callable[[int], None] | None = None,
+    process_cap_metric: str = "client_pgid_only",
+    process_cap_observer: ProcessCapObserver | None = None,
 ) -> SupervisorResult:
+    _validate_process_cap_metric(process_cap_metric)
     stdout_path.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     last_output = started
@@ -115,16 +182,27 @@ def run_supervised(
         try:
             while True:
                 rc = proc.poll()
+                if rc is not None:
+                    break
                 now = time.monotonic()
                 wall = now - started
                 size = stdout_path.stat().st_size + stderr_path.stat().st_size
                 if size > last_size:
                     last_output = now
                     last_size = size
-                try:
+                if process_cap_metric == "complete_tree":
+                    sample = _sample_complete_tree(
+                        process_cap_observer,
+                        proc.pid,
+                        max_seen,
+                    )
+                    if sample.stop_reason:
+                        stop_reason = sample.stop_reason
+                        terminate_process_group(proc.pid)
+                        break
+                    max_seen = max(max_seen, sample.count)
+                else:
                     max_seen = max(max_seen, _descendant_count(proc.pid))
-                except Exception:
-                    pass
                 if size > max_log_bytes:
                     stop_reason = "log-cap"
                     terminate_process_group(proc.pid)
@@ -140,8 +218,6 @@ def run_supervised(
                 if (now - last_output) > no_output_seconds:
                     stop_reason = "no-output"
                     terminate_process_group(proc.pid)
-                    break
-                if rc is not None:
                     break
                 time.sleep(poll_seconds)
             if proc.poll() is None:
