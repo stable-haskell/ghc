@@ -1,0 +1,155 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_bounded_sampler_design",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T101800Z-0020-rev47-d9c-bounded-sampler-design-adversarial-review",
+  "status": "accepted",
+  "canonical_review": true,
+  "supersedes": [
+    "2026-08-26T101600Z-0020-rev47-d9c-bounded-sampler-design-adversarial-review"
+  ],
+  "superseded_reason_prior": "101600Z missed complete-tree topology/builder blocker addressed by coordinator revision 3.",
+  "review_question": "Is the bounded implementation slice permitted to close the red tests in tests/provenance/test_d9c_bounded_sampler_design.py by implementing symbols in scripts/nix_tree_attribution.py only (no launcher, no live proof, no build), AND does revision 3 adequately specify complete external builder-tree coverage (daemon descendants outside client PGID via topology-only ps -ax snapshot without system-wide args)?",
+  "baseline_commit": "3e6bbb4",
+  "verdict": {
+    "bounded_implementation_slice_permitted": true,
+    "complete_tree_coverage_adequate": true,
+    "launch_permitted_now": false,
+    "live_proof_permitted": false,
+    "design_acceptable": true,
+    "implementation_started": false,
+    "scope": "scripts/nix_tree_attribution.py only; includes rewiring make_complete_tree_process_cap_observer to sample_ps_rows_bounded → observe_nix_build_tree_bounded per minimum-implementation-proposal.md revision 3 and all 36 acceptance tests. Pre-existing agent_supervisor.ProcessCapSample import is not new scope. d9c_supervision_contract.py consumes the observer transitively without edit.",
+    "out_of_scope_confirmed": [
+      "launcher / d9c_launch_contract.py",
+      "live supervised build / retry",
+      "broad ps migration for non-bounded callers (observe_nix_build_tree, plan_owned_client_cancel, sample_ps_rows)",
+      "173000Z supervision-contract telemetry wiring"
+    ],
+    "text": "Revision 3 closes the superseded 101600Z complete-tree blocker: normative step 5 topology snapshot (ps -ax without args=), in-memory client-PGID plus daemon-descendant ppid walk, args↔topology daemon revalidation, and CompleteTreeTopologyDesignTests for external daemon 5100 and builder chain bash 5101 / clang 5102 outside client PGID 5000. Design, fail-closed table, minimum-implementation-proposal, and tests are internally consistent. All 36 acceptance tests import and exercise symbols exclusively from scripts/nix_tree_attribution.py with subprocess mocked; no launcher or live-proof wiring required to go green. Bounded implementation slice is PERMITTED in that file only. Complete external builder-tree coverage specification is ADEQUATE for design gate with documented P3 residuals (trace step_3/step_4 fields not behaviorally asserted; post-topology-spawn and reparenting edges untested). Launch and live proof remain BLOCKED by unchanged P1 findings."
+  },
+  "design_artifacts": [
+    "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/bounded-sampler-design.md",
+    "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/comm-normalization-spec.md",
+    "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/fail-closed-outcomes.md",
+    "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/minimum-implementation-proposal.md",
+    "tests/provenance/test_d9c_bounded_sampler_design.py"
+  ],
+  "coordinator_revision_2_gaps": {
+    "all_closed": true,
+    "note": "Carried forward from 101600Z; still satisfied under revision 3."
+  },
+  "coordinator_revision_3_gaps": {
+    "all_closed": true,
+    "gaps": [
+      {
+        "id": "rev3-gap-1",
+        "topic": "topology snapshot without system-wide args",
+        "closed": true,
+        "evidence": "bounded-sampler-design.md step 5 and field bundle table forbid ps -ax with args=; BoundedSamplerDesignTests.test_sampler_uses_topology_snapshot_without_system_wide_args asserts _assert_no_system_wide_args_capture and final call ps -ax -o pid=,ppid=,pgid=,uid=,lstart=,comm=."
+      },
+      {
+        "id": "rev3-gap-2",
+        "topic": "daemon descendants outside client PGID in complete tree",
+        "closed": true,
+        "evidence": "CompleteTreeTopologyDesignTests.test_external_daemon_builder_descendants_in_complete_tree_not_signals asserts complete_tree_pids and external_pids include 5100/5101/5102, signal_pids is {5000} only, peak_nproc_complete_tree >= 4."
+      },
+      {
+        "id": "rev3-gap-3",
+        "topic": "args↔topology daemon identity revalidation fail-closed",
+        "closed": true,
+        "evidence": "SamplerFailClosedDesignTests: lstart/comm/uid prior_identities mismatches → REFUSED + pid_reuse_detected; test_sampler_detects_args_topology_daemon_drift_refused covers args row vs topology row drift without prior."
+      },
+      {
+        "id": "rev3-gap-4",
+        "topic": "topology disappearance fail-closed",
+        "closed": true,
+        "evidence": "SamplerFailClosedDesignTests.test_sampler_detects_daemon_missing_from_topology_unavailable → UNAVAILABLE with topology note."
+      },
+      {
+        "id": "rev3-gap-5",
+        "topic": "observer uses BoundedSampleResult not broad sample_ps_rows",
+        "closed": true,
+        "evidence": "ObserverEndToEndDesignTests.test_make_observer_uses_bounded_sampler_result_not_broad_sample patches sample_ps_rows_bounded and asserts sample_ps_rows not called; uses BoundedSampleResult dataclass not list mock."
+      },
+      {
+        "id": "rev3-gap-6",
+        "topic": "non-contradictory evidence counts (revision 3)",
+        "closed": true,
+        "evidence": "102500Z consistency review: 36 test methods all red; runner 12 failures + 24 errors = 36 events; exit 1. Prior 11+25 superseded after test_sampler_detects_uid_identity_mismatch_refused gained hasattr guard."
+      }
+    ]
+  },
+  "complete_tree_coverage_assessment": {
+    "adequate_for_design_gate": true,
+    "mechanism": "Step 5 system topology snapshot (no args) plus step 7 in-memory selection: owned client PGID rows union recursive ppid-descendants of associated daemon PID; merge args from steps 2/4 only for client and Nix candidates; topology-only rows for external builders.",
+    "canonical_fixture_covered": true,
+    "fixture_pids": {
+      "client": 5000,
+      "client_pgid": 5000,
+      "daemon": 5100,
+      "daemon_pgid": 5100,
+      "builder_bash": 5101,
+      "builder_clang": 5102
+    },
+    "residuals_accepted_p3": [
+      "BoundedDiscoveryTrace step_3_command and step_4_nix_args_pids normative in design doc but not behaviorally asserted in trace test (only step_5_topology_command asserted).",
+      "No test for parallel daemon builder branches or builder processes spawned after topology snapshot (inherent ppid-walk timing bound).",
+      "No test for reparented/adopted builder PIDs no longer ppid-reachable from daemon at snapshot time."
+    ],
+    "text": "Revision 3 adequately specifies argv-safe complete external builder-tree discovery for the normative Nix daemon→builder ppid chain model exercised by tests. Residuals are edge-timing and trace-field assertion gaps, not permission blockers."
+  },
+  "implementation_state": {
+    "started": false,
+    "evidence": "scripts/nix_tree_attribution.py lacks all bounded symbols (NIX_BASE32_ALPHABET, normalize_nix_comm, sample_ps_rows_bounded, observe_nix_build_tree_bounded, plan_owned_client_cancel_bounded, ProcessIdentitySnapshot, BoundedDiscoveryTrace, BoundedSampleResult). make_complete_tree_process_cap_observer still calls sample_ps_rows() broad ps -ax with args=."
+  },
+  "independent_checks_this_review": {
+    "baseline_commit_matches_head": true,
+    "test_file_imports_only_nix_tree_attribution": true,
+    "bounded_sample_outcome_absent": true,
+    "all_36_tests_red": true,
+    "runner_failures": 12,
+    "runner_errors": 24,
+    "runner_total_events": 36,
+    "design_specs_align_with_tests": true,
+    "single_file_slice_sufficient": true,
+    "topology_step_normative_in_design_and_tests": true,
+    "complete_tree_external_builder_tested": true,
+    "launch_blockers_unchanged": true
+  },
+  "finding_counts": {
+    "p0_count": 0,
+    "p1_count": 3,
+    "p2_count": 7,
+    "p3_count": 3,
+    "total_findings": 13
+  },
+  "p0_count": 0,
+  "p1_count": 3,
+  "p2_count": 7,
+  "p3_count": 3,
+  "red_test_state": {
+    "total": 36,
+    "pass": 0,
+    "fail": 36,
+    "runner_failures": 12,
+    "runner_errors": 24,
+    "runner_total_events": 36,
+    "failure_kind": "missing_symbols_and_attribute_error",
+    "command": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.provenance.test_d9c_bounded_sampler_design -v"
+  },
+  "findings_path": "findings.json",
+  "constraints_honored": {
+    "read_only": true,
+    "no_implementation": true,
+    "no_build": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_launch": true,
+    "no_live_proof": true
+  },
+  "review_completed_at_utc": "2026-08-26T10:18:00Z",
+  "red_evidence_reconciled_at_utc": "2026-08-26T10:25:00Z",
+  "consistency_review_path": "consistency-review.json",
+  "reviewer_kind": "fresh_read_only_adversarial_design_gate"
+}

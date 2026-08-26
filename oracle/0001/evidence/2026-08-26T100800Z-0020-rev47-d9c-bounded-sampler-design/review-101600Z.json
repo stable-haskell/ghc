@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_bounded_sampler_design",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T101600Z-0020-rev47-d9c-bounded-sampler-design-adversarial-review",
+  "status": "superseded",
+  "superseded_by_revision": "coordinator-review-revision-3",
+  "superseded_at_utc": "2026-08-26T10:21:00Z",
+  "superseded_reason": "Missed complete-tree blocker: revision 2 steps did not discover daemon descendants outside client PGID via topology snapshot.",
+  "review_question": "Is the bounded implementation slice permitted to close the red tests in tests/provenance/test_d9c_bounded_sampler_design.py by implementing symbols in scripts/nix_tree_attribution.py only (no launcher, no live proof, no build)?",
+  "baseline_commit": "3e6bbb4",
+  "verdict": {
+    "bounded_implementation_slice_permitted": null,
+    "launch_permitted_now": false,
+    "live_proof_permitted": false,
+    "design_acceptable": null,
+    "text": "SUPERSEDED — revision 3 adds topology snapshot step and external builder-tree tests. Fresh review required."
+  },
+  "design_artifacts": [
+    "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/bounded-sampler-design.md",
+    "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/comm-normalization-spec.md",
+    "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/fail-closed-outcomes.md",
+    "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/minimum-implementation-proposal.md",
+    "tests/provenance/test_d9c_bounded_sampler_design.py"
+  ],
+  "coordinator_revision_2_gaps": {
+    "all_closed": true,
+    "gaps": [
+      {
+        "id": "rev2-gap-1",
+        "topic": "NIX_BASE32_ALPHABET",
+        "closed": true,
+        "evidence": "Test constant 0123456789abcdfghijklmnpqrsvwxyz; comm-normalization-spec.md matches; rejection tests for e/o/u/t and uppercase hash (test_normalize_rejects_hash_containing_* , test_normalize_rejects_uppercase_store_hash)."
+      },
+      {
+        "id": "rev2-gap-2",
+        "topic": "sampler-level fail-closed (not bounded_sample_outcome helper)",
+        "closed": true,
+        "evidence": "SamplerFailClosedDesignTests exercise sample_ps_rows_bounded with mocked ps snapshots and prior_identities; bounded_sample_outcome absent from test file and implementation."
+      },
+      {
+        "id": "rev2-gap-3",
+        "topic": "observer end-to-end store-path comm",
+        "closed": true,
+        "evidence": "ObserverEndToEndDesignTests.test_observer_associates_store_path_daemon_end_to_end drives make_complete_tree_process_cap_observer through bounded ps argv mocks with store_comm('nix-daemon')."
+      },
+      {
+        "id": "rev2-gap-4",
+        "topic": "structured discovery trace (normative)",
+        "closed": true,
+        "evidence": "BoundedSamplerDesignTests.test_sampler_emits_structured_discovery_trace asserts BoundedDiscoveryTrace fields aligned with bounded-sampler-design.md."
+      },
+      {
+        "id": "rev2-gap-5",
+        "topic": "non-contradictory evidence counts",
+        "closed": true,
+        "evidence": "Independent rerun: 31 test methods, runner 9 failures + 22 errors = 31 events; red-test-summary.json consistent."
+      }
+    ]
+  },
+  "implementation_state": {
+    "started": false,
+    "evidence": "scripts/nix_tree_attribution.py lacks all bounded symbols (NIX_BASE32_ALPHABET, normalize_nix_comm, sample_ps_rows_bounded, observe_nix_build_tree_bounded, plan_owned_client_cancel_bounded, ProcessIdentitySnapshot, BoundedDiscoveryTrace). make_complete_tree_process_cap_observer still calls sample_ps_rows() broad ps."
+  },
+  "independent_checks_this_review": {
+    "baseline_commit_matches_head": true,
+    "test_file_imports_only_nix_tree_attribution": true,
+    "bounded_sample_outcome_absent": true,
+    "all_31_tests_red": true,
+    "runner_failures": 9,
+    "runner_errors": 22,
+    "runner_total_events": 31,
+    "design_specs_align_with_tests": true,
+    "single_file_slice_sufficient": true,
+    "launch_blockers_unchanged": true
+  },
+  "verdict": {
+    "bounded_implementation_slice_permitted": true,
+    "launch_permitted_now": false,
+    "live_proof_permitted": false,
+    "design_acceptable": true,
+    "implementation_started": false,
+    "scope": "scripts/nix_tree_attribution.py only; includes rewiring make_complete_tree_process_cap_observer to sample_ps_rows_bounded → observe_nix_build_tree_bounded per minimum-implementation-proposal.md and acceptance tests. Pre-existing agent_supervisor.ProcessCapSample import is not new scope.",
+    "out_of_scope_confirmed": [
+      "launcher / d9c_launch_contract.py",
+      "live supervised build / retry",
+      "broad ps migration for non-bounded callers",
+      "173000Z supervision-contract telemetry wiring"
+    ],
+    "text": "Revision 2 closes all five coordinator gaps. Design is internally consistent: finite comm allowlist, normative Nix base32 alphabet, targeted ps steps without system-wide args=, sampler-internal fail-closed classification, normative discovery trace, and observer wiring asserted by tests. All 31 acceptance tests import and exercise symbols exclusively from scripts/nix_tree_attribution.py (subprocess mocked). Bounded implementation slice is PERMITTED to close red tests in that file only. Launch and live proof remain BLOCKED by unchanged P1 findings (idle drv token, active-builder UNAVAILABLE, 173000Z launch-integration gaps). Green design tests must not be read as launch authorization."
+  },
+  "finding_counts": {
+    "p0_count": 0,
+    "p1_count": 3,
+    "p2_count": 6,
+    "p3_count": 2,
+    "total_findings": 11
+  },
+  "p0_count": 0,
+  "p1_count": 3,
+  "p2_count": 6,
+  "p3_count": 2,
+  "red_test_state": {
+    "total": 31,
+    "pass": 0,
+    "fail": 31,
+    "runner_failures": 9,
+    "runner_errors": 22,
+    "runner_total_events": 31,
+    "failure_kind": "missing_symbols_and_attribute_error",
+    "command": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.provenance.test_d9c_bounded_sampler_design -v"
+  },
+  "findings_path": "findings.json",
+  "constraints_honored": {
+    "read_only": true,
+    "no_implementation": true,
+    "no_build": true,
+    "no_commit": true,
+    "no_push": true,
+    "no_launch": true,
+    "no_live_proof": true
+  },
+  "review_completed_at_utc": "2026-08-26T10:16:00Z",
+  "reviewer_kind": "fresh_read_only_adversarial_design_gate"
+}

@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design",
+  "recorded_at_utc": "2026-08-26T10:26:00Z",
+  "revision": "coordinator-review-revision-3",
+  "command": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.provenance.test_d9c_bounded_sampler_design -v",
+  "baseline_commit": "3e6bbb4",
+  "exit_status": 1,
+  "test_methods": {
+    "total": 36,
+    "pass": 0,
+    "fail_or_error": 36,
+    "note": "Each row is one unittest test method; all methods fail or error before implementation."
+  },
+  "runner_events": {
+    "failures": 12,
+    "errors": 24,
+    "total_events": 36,
+    "note": "Runner failure and error events sum to method count (no subTests). Not a disjoint pass/fail/error partition of methods."
+  },
+  "reconciliation": {
+    "prior_summary_runner_events": "11 failures + 25 errors",
+    "delta_reason": "test_sampler_detects_uid_identity_mismatch_refused gained upfront hasattr(nta, ProcessIdentitySnapshot) guard after prior capture; one former AttributeError became an AssertionError failure.",
+    "reconciled_at_utc": "2026-08-26T10:26:00Z",
+    "independent_rerun_confirmed": true
+  },
+  "failure_kind": "missing_symbols_and_attribute_error",
+  "raw_output_path": "red-test-output.txt"
+}

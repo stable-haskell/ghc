@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "kind": "red_evidence_consistency_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T102500Z-0020-rev47-d9c-bounded-sampler-red-evidence-consistency",
+  "review_completed_at_utc": "2026-08-26T10:26:00Z",
+  "reviewer_kind": "fresh_read_only_consistency",
+  "baseline_commit": "3e6bbb4",
+  "test_file": "tests/provenance/test_d9c_bounded_sampler_design.py",
+  "command": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.provenance.test_d9c_bounded_sampler_design -v",
+  "independent_rerun": {
+    "exit_status": 1,
+    "ran": 36,
+    "runner_failures": 12,
+    "runner_errors": 24,
+    "methods_all_red": 36,
+    "output_path": "red-test-output.txt",
+    "summary_path": "red-test-summary.json"
+  },
+  "claims_verified": {
+    "red_test_summary_matches_rerun": true,
+    "review_101800Z_independent_checks_match_rerun": true,
+    "exit_status_preserved_in_output": true,
+    "prior_11_25_superseded_by_12_24": true
+  },
+  "delta_explanation": {
+    "test_method": "test_sampler_detects_uid_identity_mismatch_refused",
+    "change": "Upfront hasattr(nta, ProcessIdentitySnapshot) guard added after initial red capture.",
+    "effect": "One runner error (AttributeError) became one runner failure (AssertionError on hasattr)."
+  },
+  "verdict": {
+    "evidence_consistent": true,
+    "text": "Independent rerun of final rev3 test file confirms 36 methods all red, exit 1, runner 12 failures + 24 errors. red-test-summary.json and review-101800Z independent_checks aligned."
+  }
+}

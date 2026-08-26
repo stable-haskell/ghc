@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_bounded_sampler_design",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T101800Z-0020-rev47-d9c-bounded-sampler-design-adversarial-review",
+  "status": "accepted",
+  "canonical_review": true,
+  "supersedes": [
+    "2026-08-26T101000Z-0020-rev47-d9c-bounded-sampler-design-adversarial-review",
+    "2026-08-26T101200Z-0020-rev47-d9c-bounded-sampler-design-adversarial-review",
+    "2026-08-26T101600Z-0020-rev47-d9c-bounded-sampler-design-adversarial-review"
+  ],
+  "review_question": "Is the bounded implementation slice permitted in scripts/nix_tree_attribution.py only, and does revision 3 adequately specify complete external builder-tree coverage via topology snapshot?",
+  "findings_path": "findings.json",
+  "detailed_review_path": "review-101800Z.json",
+  "consistency_review": {
+    "review_id": "2026-08-26T102500Z-0020-rev47-d9c-bounded-sampler-red-evidence-consistency",
+    "review_completed_at_utc": "2026-08-26T10:25:00Z",
+    "red_evidence_reconciled": true,
+    "exit_status": 1,
+    "runner_failures": 12,
+    "runner_errors": 24
+  },
+  "review_completed_at_utc": "2026-08-26T10:18:00Z"
+}

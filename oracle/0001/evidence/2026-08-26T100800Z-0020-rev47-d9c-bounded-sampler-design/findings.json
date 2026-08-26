@@ -1,0 +1,148 @@
+[
+  {
+    "id": "D9C-BOUNDED-P1-01",
+    "severity": "P1",
+    "status": "open_blocks_launch",
+    "title": "094600Z P1-02 persists: idle drv token absent; live token association unvalidated",
+    "detail": "Rev47 drv token c6x86xrqcx6f5sdcdcwyzcmk8phsy82i was not present in idle daemon argv on Darwin. Bounded fixture tests assume token-bearing daemon args during active build; closing 36 design tests does not validate _token_daemon_candidates on live hosts. Launch must remain blocked until supervised live attempt or dedicated diagnostic evidence.",
+    "artifacts": [
+      "oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/findings.json",
+      "oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/process-shape-sample.json",
+      "tests/provenance/test_d9c_bounded_sampler_design.py"
+    ]
+  },
+  {
+    "id": "D9C-BOUNDED-P1-02",
+    "severity": "P1",
+    "status": "open_blocks_launch",
+    "title": "094600Z P1-03 persists: active builder attribution UNAVAILABLE",
+    "detail": "094600Z captured idle daemon shape only; no nix-build client at sample time. Builder ppid descent and complete-tree peak_nproc are neither proven nor falsified live. Revision 3 topology snapshot closes the design/test gap for external builder-tree selection but does not substitute live proof. Fail-closed UNAVAILABLE classification remains correct scope fence, not launch authorization.",
+    "artifacts": [
+      "oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/findings.json",
+      "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/fail-closed-outcomes.md",
+      "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/bounded-sampler-design.md"
+    ]
+  },
+  {
+    "id": "D9C-BOUNDED-P1-03",
+    "severity": "P1",
+    "status": "open_blocks_launch",
+    "title": "173000Z launch-integration blockers unchanged",
+    "detail": "Bounded sampler implementation does not remediate launch-contract module absence, telemetry footer missing, or association-path live validation. Green design tests must not be read as launch gate clearance.",
+    "artifacts": [
+      "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/wiring-findings.json",
+      "scripts/d9c_supervision_contract.py"
+    ]
+  },
+  {
+    "id": "D9C-BOUNDED-P2-01",
+    "severity": "P2",
+    "status": "open_implementation_requirement",
+    "title": "Existing parse_ps_rows cannot parse bounded ps -o output (uid/lstart fields)",
+    "detail": "Bounded design invokes ps with pid=,ppid=,pgid=,uid=,lstart=,comm=,args=. Current parse_ps_rows splits into five whitespace fields and would mis-map uid/lstart. Implementation in scripts/nix_tree_attribution.py needs parse_bounded_topology_line or extended PsRow fields per minimum-implementation-proposal.md; this is in-slice work, not a permission blocker.",
+    "artifacts": [
+      "scripts/nix_tree_attribution.py",
+      "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/bounded-sampler-design.md",
+      "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/minimum-implementation-proposal.md",
+      "tests/provenance/test_d9c_bounded_sampler_design.py"
+    ]
+  },
+  {
+    "id": "D9C-BOUNDED-P2-02",
+    "severity": "P2",
+    "status": "closed_documentation",
+    "title": "minimum-implementation-proposal observer wiring scope clarified",
+    "detail": "Proposal revision 3 aligns with acceptance tests: make_complete_tree_process_cap_observer → sample_ps_rows_bounded → observe_nix_build_tree_bounded is in the implementation slice; step 5 topology snapshot is required.",
+    "artifacts": [
+      "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/minimum-implementation-proposal.md"
+    ]
+  },
+  {
+    "id": "D9C-BOUNDED-P2-03",
+    "severity": "P2",
+    "status": "closed_test_coverage",
+    "title": "Observer end-to-end store-path comm + builder tree now asserted",
+    "detail": "Revision 3 ObserverEndToEndDesignTests.test_observer_associates_store_path_daemon_with_builder_tree drives make_complete_tree_process_cap_observer through bounded ps argv mocks with store_comm('nix-daemon') and expects count >= 4 including external builder chain.",
+    "artifacts": [
+      "scripts/nix_tree_attribution.py",
+      "tests/provenance/test_d9c_bounded_sampler_design.py"
+    ]
+  },
+  {
+    "id": "D9C-BOUNDED-P2-04",
+    "severity": "P2",
+    "status": "closed_test_coverage",
+    "title": "Identity revalidation tested at sampler level (prior + args↔topology)",
+    "detail": "Revision 3 SamplerFailClosedDesignTests cover lstart, normalized comm, and uid mismatches via prior_identities plus test_sampler_detects_args_topology_daemon_drift_refused for args row vs topology row drift; no pre-labeled bounded_sample_outcome helper.",
+    "artifacts": [
+      "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/fail-closed-outcomes.md",
+      "tests/provenance/test_d9c_bounded_sampler_design.py"
+    ]
+  },
+  {
+    "id": "D9C-BOUNDED-P2-05",
+    "severity": "P2",
+    "status": "closed_test_coverage",
+    "title": "Discovery trace with topology step normative and tested",
+    "detail": "BoundedSamplerDesignTests.test_sampler_emits_structured_discovery_trace_with_topology asserts step_1_command, step_2_client_pgid, step_5_topology_command, associated_daemon_pid, daemon_descendant_pids, and complete_tree_pids per bounded-sampler-design.md revision 3.",
+    "artifacts": [
+      "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/bounded-sampler-design.md",
+      "tests/provenance/test_d9c_bounded_sampler_design.py"
+    ]
+  },
+  {
+    "id": "D9C-BOUNDED-P2-06",
+    "severity": "P2",
+    "status": "accepted_residual",
+    "title": "Legacy _daemon_comm and broad sample_ps_rows remain for non-bounded callers",
+    "detail": "Non-bounded paths persist until later slice; characterization tests still exercise observe_nix_build_tree and plan_owned_client_cancel. Bounded slice must not be read as broad-ps migration authorization.",
+    "artifacts": [
+      "scripts/nix_tree_attribution.py",
+      "tests/provenance/test_d9c_supervision_contract_characterization.py"
+    ]
+  },
+  {
+    "id": "D9C-BOUNDED-P2-07",
+    "severity": "P2",
+    "status": "closed_design",
+    "title": "Revision 2 complete-tree external builder gap closed in revision 3",
+    "detail": "Superseded 101600Z blocker addressed: topology-only ps -ax snapshot, in-memory daemon-descendant ppid walk, and CompleteTreeTopologyDesignTests for daemon 5100 and bash/clang builders 5101/5102 outside client PGID without system-wide args capture.",
+    "artifacts": [
+      "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/bounded-sampler-design.md",
+      "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/review-101600Z.json",
+      "tests/provenance/test_d9c_bounded_sampler_design.py"
+    ]
+  },
+  {
+    "id": "D9C-BOUNDED-P3-01",
+    "severity": "P3",
+    "status": "informational",
+    "title": "Shallow hasattr entry-point companion tests",
+    "detail": "Existence checks paired with behavioral tests; acceptable for design gate.",
+    "artifacts": [
+      "tests/provenance/test_d9c_bounded_sampler_design.py"
+    ]
+  },
+  {
+    "id": "D9C-BOUNDED-P3-02",
+    "severity": "P3",
+    "status": "informational",
+    "title": "Comm spec cardano-node rejection still untested; uppercase hash now covered",
+    "detail": "Revision 2 adds test_normalize_rejects_uppercase_store_hash and e/o/u/t alphabet rejection tests. Documented cardano-node near-miss in comm-normalization-spec.md remains untested; acceptable P3 residual.",
+    "artifacts": [
+      "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/comm-normalization-spec.md",
+      "tests/provenance/test_d9c_bounded_sampler_design.py"
+    ]
+  },
+  {
+    "id": "D9C-BOUNDED-P3-03",
+    "severity": "P3",
+    "status": "accepted_residual",
+    "title": "Discovery trace step_3/step_4 fields normative but not behaviorally asserted",
+    "detail": "bounded-sampler-design.md discovery trace example includes step_3_command and step_4_nix_args_pids; revision 3 trace test asserts step_5_topology_command and descendant PIDs only. Implementation should populate all normative fields; missing behavioral assertions are acceptable P3 residual.",
+    "artifacts": [
+      "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/bounded-sampler-design.md",
+      "tests/provenance/test_d9c_bounded_sampler_design.py"
+    ]
+  }
+]
