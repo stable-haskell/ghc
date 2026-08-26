@@ -1,0 +1,24 @@
+{
+  "schema_version": 3,
+  "kind": "d9c_execution_preflight_adversarial_review",
+  "reviewed_at": "2026-08-26T231300Z",
+  "baseline_commit": "277ae6c467ed2a1c2e3cfe95dff4a3e243616e5b",
+  "report_commit": "0a32b6d8b7284fcd6a098c48fc595e212436edca",
+  "supersedes": [
+    "execution-preflight-adversarial-review-corrected.json",
+    "execution-preflight-adversarial-review.json"
+  ],
+  "prior_review_rejected": true,
+  "rejection_reason": "coordinator follow-up P1: early launch/output-absent nix queries and hook-side vm_stat/ps inherited raw parent env",
+  "slice_accepted": true,
+  "ready_to_stage": true,
+  "live_execution_performed": false,
+  "execution_review_created": false,
+  "remediated_blockers": [
+    "launch_env propagated through preflight_probe_launch and preflight_probe_output_absent nix-store/path-info queries",
+    "physical_memory_used_fraction vm_stat and default ps enumeration receive launch_env",
+    "hook evaluation sequential fail-fast on resource HOLD",
+    "regressions assert sanitized env on every default preflight subprocess without exposing secret values"
+  ],
+  "verdict": "Corrected slice accepted for staging. All preflight subprocess paths use the same sanitized launch mapping. Audit-3 behavior preserved."
+}

@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_execution_preflight_coordinator_audit_red",
+  "prior_review_superseded": "execution-preflight-adversarial-review.json",
+  "baseline_commit": "277ae6c467ed2a1c2e3cfe95dff4a3e243616e5b",
+  "failure_kind": "coordinator_p1_correctness_security_blockers",
+  "blockers": [
+    "closed_closure_raw_subprocess_run_missing_capture_output",
+    "launch_env_validation_without_sanitize_env",
+    "heavy_job_comm_only_not_argv",
+    "sandbox_static_nix_conf_fallback",
+    "memory_undercounts_compressor_missing_counters",
+    "hook_failure_outcome_network_preflight_failure"
+  ],
+  "expected_failures": [
+    "test_check_probe_closed_closure_passes_capture_output_to_runner",
+    "test_default_deps_closed_closure_uses_capture_output_with_subprocess_run",
+    "test_sanitize_probe_launch_env_strips_ssh_and_provider_keys",
+    "test_run_supervised_passes_sanitized_launch_env_to_child",
+    "test_check_probe_no_concurrent_heavy_job_detects_nix_build_argv",
+    "test_check_probe_no_concurrent_heavy_job_allows_nix_show_config",
+    "test_check_probe_sandbox_config_does_not_use_static_nix_conf",
+    "test_physical_memory_fails_closed_without_compressor_counter",
+    "test_preflight_probe_execution_fails_closed_on_default_hook_failure"
+  ]
+}

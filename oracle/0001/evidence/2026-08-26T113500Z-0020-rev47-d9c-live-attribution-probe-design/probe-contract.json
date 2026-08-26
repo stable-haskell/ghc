@@ -74,7 +74,15 @@
     "closed_closure_required": true,
     "offline_required": true,
     "substitute_false_required": true,
-    "sandbox_true_required_at_execution": true
+    "sandbox_true_required_at_execution": true,
+    "execution_preflight_hooks_module": "scripts/d9c_probe_execution_preflight.py",
+    "execution_preflight_hooks": [
+      "check_probe_resources",
+      "check_probe_closed_closure",
+      "check_probe_sandbox_config",
+      "check_probe_no_concurrent_heavy_job",
+      "check_probe_stripped_env"
+    ]
   },
   "authorized_gate": {
     "marker_file": "AUTHORIZED",
@@ -86,7 +94,8 @@
     "schema_version": 1,
     "required_permission_field": "probe_execution_permitted",
     "required_evidence_id": "2026-08-26T211500Z-0020-rev47-d9c-live-attribution-probe-implementation",
-    "implementation_baseline_commit": "a5d9f7291ecf4e865dd9d4698e9e70643b2d07a5"
+    "implementation_baseline_commit": "a5d9f7291ecf4e865dd9d4698e9e70643b2d07a5",
+    "integrated_implementation_commit": "277ae6c467ed2a1c2e3cfe95dff4a3e243616e5b"
   },
   "required_sidecar_fields": [
     "peak_nproc_client_pgid",

@@ -1,0 +1,29 @@
+{
+  "schema_version": 2,
+  "kind": "d9c_execution_preflight_adversarial_review",
+  "reviewed_at": "2026-08-26T230200Z",
+  "baseline_commit": "277ae6c467ed2a1c2e3cfe95dff4a3e243616e5b",
+  "report_commit": "0a32b6d8b7284fcd6a098c48fc595e212436edca",
+  "supersedes": [
+    "execution-preflight-adversarial-review.json"
+  ],
+  "prior_review_rejected": true,
+  "rejection_reason": "coordinator P1 correctness and security blockers on 223000Z staged slice",
+  "slice_accepted": true,
+  "ready_to_stage": true,
+  "live_execution_performed": false,
+  "execution_review_created": false,
+  "remediated_blockers": [
+    "_invoke_subprocess_runner always passes capture_output and text to production subprocess.run",
+    "sanitize_probe_launch_env wraps agent_env.sanitize_env for preflight and supervised child",
+    "heavy job detection samples pid, comm, args; recognizes nix build argv; allows nix show-config",
+    "sandbox requires successful effective nix show-config only",
+    "memory pressure includes Pages occupied by compressor; missing vm_stat counters fail closed",
+    "hook failures emit execution-preflight-hold outcome"
+  ],
+  "remaining_p2_notes": [
+    "macOS memory model remains heuristic against RESOURCE-BUDGETS percentages",
+    "hook-side nix subprocesses inherit sanitized launch env but not a separate strip pass"
+  ],
+  "verdict": "Corrected slice accepted for staging after coordinator audit remediation. Audit-3 behavior preserved. Live execution remains forbidden without separate execution review record."
+}

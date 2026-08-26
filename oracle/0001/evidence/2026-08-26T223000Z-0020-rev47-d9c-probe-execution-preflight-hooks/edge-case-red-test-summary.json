@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_execution_preflight_edge_case_red",
+  "failure_kind": "empty_launch_env_falsy_or_and_unsanitized_direct_defaults",
+  "expected_failures": [
+    "test_build_default_preserves_explicit_empty_launch_env",
+    "test_direct_helpers_sanitize_subprocess_env_when_none",
+    "test_resolve_subprocess_env_preserves_explicit_empty_mapping",
+    "test_full_default_preflight_subprocesses_receive_sanitized_env_ps_path"
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_execution_preflight_adversarial_review",
+  "reviewed_at": "2026-08-26T223000Z",
+  "baseline_commit": "277ae6c467ed2a1c2e3cfe95dff4a3e243616e5b",
+  "report_commit": "0a32b6d8b7284fcd6a098c48fc595e212436edca",
+  "slice_accepted": true,
+  "ready_to_stage": true,
+  "live_execution_performed": false,
+  "execution_review_created": false,
+  "initial_blockers_remediated": [
+    "MANIFEST entries for new module and test file",
+    "memory preflight fail-closed when measurement unavailable",
+    "heavy-job preflight fail-closed when ps enumeration unavailable",
+    "runtime contract hook list enforcement via verify_execution_preflight_contract"
+  ],
+  "remaining_p2_notes": [
+    "macOS memory fraction uses active+wired only; may understate pressure",
+    "heavy-job heuristics match nix-build/hadrian comm names only",
+    "check_probe_stripped_env validates caller env; does not strip subprocess env for hook-side nix calls",
+    "execution-hook failures still label outcome network-preflight-failure"
+  ],
+  "verdict": "Slice accepted for staging. Fail-closed default hooks implemented and contract-bound to integrated_implementation_commit 277ae6c. Live probe execution remains forbidden without separate execution review record."
+}

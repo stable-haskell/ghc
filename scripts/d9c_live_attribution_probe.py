@@ -8,7 +8,7 @@ import json
 import re
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
@@ -51,6 +51,7 @@ HOLD_OUTPUT_PRESENT = "HOLD_OUTPUT_PRESENT"
 HOLD_PREFLIGHT_INCONCLUSIVE = "HOLD_PREFLIGHT_INCONCLUSIVE"
 HOLD_UNPINNED_DRV = "HOLD_UNPINNED_DRV"
 HOLD_EXECUTION_REVIEW = "HOLD_EXECUTION_REVIEW"
+OUTCOME_EXECUTION_PREFLIGHT_HOLD = "execution-preflight-hold"
 
 # Exact queried-path invalid-store diagnostics accepted from supported Nix wordings.
 _INVALID_STORE_PATH_PATTERNS = (
@@ -98,6 +99,7 @@ class PreflightLaunchResult:
     client_argv: list[str]
     detail: str = ""
     outcome: str | None = None
+    launch_env: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -115,13 +117,23 @@ def _default_fail_closed_check(*_args: object, **_kwargs: object) -> tuple[bool,
     return False, "not verified without injectable preflight hook"
 
 
-def default_execution_preflight_deps() -> ExecutionPreflightDeps:
-    return ExecutionPreflightDeps(
-        check_resources=_default_fail_closed_check,
-        check_closed_closure=_default_fail_closed_check,
-        check_sandbox_config=_default_fail_closed_check,
-        check_no_concurrent_heavy_job=_default_fail_closed_check,
-        check_stripped_env=_default_fail_closed_check,
+def default_execution_preflight_deps(
+    *,
+    runner: SubprocessRunner = subprocess.run,
+    launch_env: Mapping[str, str] | None = None,
+) -> ExecutionPreflightDeps:
+    from d9c_probe_execution_preflight import (
+        build_default_execution_preflight_deps,
+        sanitize_probe_launch_env,
+    )
+
+    return build_default_execution_preflight_deps(
+        runner=runner,
+        launch_env=(
+            sanitize_probe_launch_env(None)
+            if launch_env is None
+            else dict(launch_env)
+        ),
     )
 
 
@@ -418,8 +430,16 @@ def _run_checked(
     cmd: Sequence[str],
     *,
     runner: SubprocessRunner = subprocess.run,
+    launch_env: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    return runner(list(cmd), capture_output=True, text=True)
+    from d9c_probe_execution_preflight import resolve_subprocess_env
+
+    return runner(
+        list(cmd),
+        capture_output=True,
+        text=True,
+        env=resolve_subprocess_env(launch_env),
+    )
 
 
 def _path_info_proves_output_absent(out_path: str, proc: subprocess.CompletedProcess[str]) -> bool:
@@ -489,6 +509,11 @@ def verify_execution_review(
     impl_baseline = gate.get("implementation_baseline_commit")
     if isinstance(impl_baseline, str):
         allowed_commits.add(impl_baseline)
+    integrated = gate.get("integrated_implementation_commit")
+    if isinstance(integrated, str) and integrated:
+        allowed_commits.add(integrated)
+        if review.get("implementation_commit") != integrated:
+            return False, "implementation_commit must match integrated_implementation_commit"
     review_commits = {
         str(review.get("baseline_commit", "")),
         str(review.get("implementation_commit", "")),
@@ -519,10 +544,18 @@ def preflight_probe_output_absent(
     drv_path: str,
     *,
     runner: SubprocessRunner = subprocess.run,
+    launch_env: Mapping[str, str] | None = None,
 ) -> PreflightOutputAbsentResult:
     """Fail-closed: prove probe drv output is not already in the local store."""
+    from d9c_probe_execution_preflight import sanitize_probe_launch_env
+
+    env = dict(launch_env if launch_env is not None else sanitize_probe_launch_env(None))
     try:
-        outputs = _run_checked(["nix-store", "-q", "--outputs", drv_path], runner=runner)
+        outputs = _run_checked(
+            ["nix-store", "-q", "--outputs", drv_path],
+            runner=runner,
+            launch_env=env,
+        )
     except (OSError, subprocess.SubprocessError) as exc:
         return PreflightOutputAbsentResult(
             output_absent_proven=False,
@@ -547,7 +580,7 @@ def preflight_probe_output_absent(
         )
     out_path = output_paths[0]
     try:
-        path_info = _run_checked(["nix", "path-info", out_path], runner=runner)
+        path_info = _run_checked(["nix", "path-info", out_path], runner=runner, launch_env=env)
     except (OSError, subprocess.SubprocessError) as exc:
         return PreflightOutputAbsentResult(
             output_absent_proven=False,
@@ -600,8 +633,12 @@ def preflight_probe_launch(
     contract: Mapping[str, object] | None = None,
     *,
     runner: SubprocessRunner = subprocess.run,
+    launch_env: Mapping[str, str] | None = None,
 ) -> PreflightLaunchResult:
     """Empty AUTHORIZED + authorized.json + pinned drv + output-absent preflight."""
+    from d9c_probe_execution_preflight import sanitize_probe_launch_env
+
+    env = dict(launch_env if launch_env is not None else sanitize_probe_launch_env(None))
     data = dict(contract or load_probe_contract())
     gate = data.get("authorized_gate")
     if not isinstance(gate, dict):
@@ -640,7 +677,7 @@ def preflight_probe_launch(
         if drv_token != parse_drv_token(drv_path):
             raise ValueError("pinned_drv_token mismatch")
 
-    absent = preflight_probe_output_absent(drv_path, runner=runner)
+    absent = preflight_probe_output_absent(drv_path, runner=runner, launch_env=env)
     if not absent.output_absent_proven:
         outcome = "preflight-inconclusive-hold"
         if absent.outcome == HOLD_OUTPUT_PRESENT:
@@ -678,8 +715,34 @@ def preflight_probe_execution(
     execution_preflight_deps: ExecutionPreflightDeps | None = None,
 ) -> PreflightLaunchResult:
     """Full execution preflight: launch checks + review + injectable environment checks."""
+    from d9c_probe_execution_preflight import (
+        build_default_execution_preflight_deps,
+        sanitize_probe_launch_env,
+        verify_execution_preflight_contract,
+    )
+
     data = dict(contract or load_probe_contract())
-    launch = preflight_probe_launch(evidence_dir, data, runner=runner)
+    if env is None:
+        launch_env = sanitize_probe_launch_env(None)
+    else:
+        launch_env = sanitize_probe_launch_env(env)
+    hook_ok, hook_detail = verify_execution_preflight_contract(data)
+    if not hook_ok:
+        return PreflightLaunchResult(
+            launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
+            output_absent_proven=False,
+            drv_path="",
+            drv_token="",
+            client_argv=[],
+            detail=hook_detail,
+            outcome="preflight-hold",
+        )
+    launch = preflight_probe_launch(
+        evidence_dir,
+        data,
+        runner=runner,
+        launch_env=launch_env,
+    )
     if launch.launch_decision != "LAUNCH_OK":
         return launch
 
@@ -712,31 +775,86 @@ def preflight_probe_execution(
             outcome="preflight-hold",
         )
 
-    deps = execution_preflight_deps or default_execution_preflight_deps()
-    check_env = dict(env or {})
-    checks: list[tuple[str, tuple[bool, str]]] = [
-        ("resources", deps.check_resources()),
-        (
-            "closed_closure",
-            deps.check_closed_closure(str(launch.drv_path), runner),
-        ),
-        ("sandbox_config", deps.check_sandbox_config()),
-        ("no_concurrent_heavy_job", deps.check_no_concurrent_heavy_job()),
-        ("stripped_env", deps.check_stripped_env(check_env)),
-    ]
-    for name, (passed, reason) in checks:
-        if not passed:
-            return PreflightLaunchResult(
-                launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
-                output_absent_proven=launch.output_absent_proven,
-                drv_path=launch.drv_path,
-                drv_token=launch.drv_token,
-                client_argv=[],
-                detail=f"{name}: {reason}",
-                outcome="network-preflight-failure",
-            )
+    deps = execution_preflight_deps or build_default_execution_preflight_deps(
+        runner=runner,
+        launch_env=launch_env,
+    )
 
-    return launch
+    passed, reason = deps.check_resources()
+    if not passed:
+        return PreflightLaunchResult(
+            launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
+            output_absent_proven=launch.output_absent_proven,
+            drv_path=launch.drv_path,
+            drv_token=launch.drv_token,
+            client_argv=[],
+            detail=f"resources: {reason}",
+            outcome=OUTCOME_EXECUTION_PREFLIGHT_HOLD,
+            launch_env=launch_env,
+        )
+
+    passed, reason = deps.check_closed_closure(str(launch.drv_path), runner)
+    if not passed:
+        return PreflightLaunchResult(
+            launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
+            output_absent_proven=launch.output_absent_proven,
+            drv_path=launch.drv_path,
+            drv_token=launch.drv_token,
+            client_argv=[],
+            detail=f"closed_closure: {reason}",
+            outcome=OUTCOME_EXECUTION_PREFLIGHT_HOLD,
+            launch_env=launch_env,
+        )
+
+    passed, reason = deps.check_sandbox_config()
+    if not passed:
+        return PreflightLaunchResult(
+            launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
+            output_absent_proven=launch.output_absent_proven,
+            drv_path=launch.drv_path,
+            drv_token=launch.drv_token,
+            client_argv=[],
+            detail=f"sandbox_config: {reason}",
+            outcome=OUTCOME_EXECUTION_PREFLIGHT_HOLD,
+            launch_env=launch_env,
+        )
+
+    passed, reason = deps.check_no_concurrent_heavy_job()
+    if not passed:
+        return PreflightLaunchResult(
+            launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
+            output_absent_proven=launch.output_absent_proven,
+            drv_path=launch.drv_path,
+            drv_token=launch.drv_token,
+            client_argv=[],
+            detail=f"no_concurrent_heavy_job: {reason}",
+            outcome=OUTCOME_EXECUTION_PREFLIGHT_HOLD,
+            launch_env=launch_env,
+        )
+
+    passed, reason = deps.check_stripped_env(launch_env)
+    if not passed:
+        return PreflightLaunchResult(
+            launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
+            output_absent_proven=launch.output_absent_proven,
+            drv_path=launch.drv_path,
+            drv_token=launch.drv_token,
+            client_argv=[],
+            detail=f"stripped_env: {reason}",
+            outcome=OUTCOME_EXECUTION_PREFLIGHT_HOLD,
+            launch_env=launch_env,
+        )
+
+    return PreflightLaunchResult(
+        launch_decision=launch.launch_decision,
+        output_absent_proven=launch.output_absent_proven,
+        drv_path=launch.drv_path,
+        drv_token=launch.drv_token,
+        client_argv=launch.client_argv,
+        detail=launch.detail,
+        outcome=launch.outcome,
+        launch_env=launch_env,
+    )
 
 
 def classify_builder_window(
@@ -993,7 +1111,7 @@ def run_supervised_attribution_probe(
     result = supervise_fn(
         preflight.client_argv,
         work,
-        dict(env or {}),
+        dict(preflight.launch_env),
         out,
         err,
         no_output_seconds=int(caps["no_output_seconds"]),

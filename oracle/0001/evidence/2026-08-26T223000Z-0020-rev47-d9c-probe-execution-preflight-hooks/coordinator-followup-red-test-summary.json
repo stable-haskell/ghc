@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_execution_preflight_coordinator_followup_red",
+  "failure_kind": "early_preflight_and_hook_subprocesses_inherit_raw_parent_env",
+  "expected_failures": [
+    "test_full_default_preflight_subprocesses_receive_sanitized_env",
+    "test_output_absent_queries_receive_launch_env",
+    "test_hook_evaluation_fail_fast_on_resource_hold"
+  ]
+}

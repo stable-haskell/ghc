@@ -22,7 +22,7 @@ supervisor-launch-check: ## Audit standing-auth launch-verification evidence rul
 	@$(PYTHON) -m unittest tests.provenance.test_supervisor_launch_verification -v
 
 d9c-attribution-probe-check: ## D9c live attribution probe design + implementation tests (no live execution)
-	@$(PYTHON) -m unittest tests.provenance.test_d9c_live_attribution_probe_design tests.provenance.test_d9c_live_attribution_probe_stimulus_design tests.provenance.test_d9c_live_attribution_probe_impl tests.provenance.test_d9c_live_attribution_probe_p1_regressions tests.provenance.test_d9c_live_attribution_probe_p1_audit2_regressions tests.provenance.test_d9c_live_attribution_probe_p1_audit3_regressions tests.provenance.test_d9c_attribution_probe_stimulus_recipe -v
+	@$(PYTHON) -m unittest tests.provenance.test_d9c_live_attribution_probe_design tests.provenance.test_d9c_live_attribution_probe_stimulus_design tests.provenance.test_d9c_live_attribution_probe_impl tests.provenance.test_d9c_live_attribution_probe_p1_regressions tests.provenance.test_d9c_live_attribution_probe_p1_audit2_regressions tests.provenance.test_d9c_live_attribution_probe_p1_audit3_regressions tests.provenance.test_d9c_live_attribution_probe_execution_preflight tests.provenance.test_d9c_attribution_probe_stimulus_recipe -v
 
 check: validate source-verify foundation-tests progress-report-check supervisor-launch-check d9c-attribution-probe-check ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"

@@ -1,0 +1,12 @@
+# Coordinator audit red characterization — 223000Z preflight slice
+
+Expected failures before P1 remediation (coordinator audit rejection):
+
+1. closed_closure: raw subprocess.run without capture_output → stdout None → "closed closure empty"
+2. launch env: validation-only check_probe_stripped_env; unsanitized GITHUB_TOKEN/SSH_AUTH_SOCK reach child
+3. heavy job: comm-only ps scan misses `nix build` argv clients; false negatives/positives
+4. sandbox: static nix.conf accepted when nix show-config fails
+5. memory: active+wired only; missing compressor counter not fail-closed
+6. outcome: hook failures labeled network-preflight-failure instead of execution-preflight-hold
+
+Characterization captured before green remediation in this audit pass.

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_execution_preflight_green_summary",
+  "command": "make d9c-attribution-probe-check",
+  "exit_status": 0,
+  "tests_run": 102,
+  "tests_passed": 102,
+  "tests_failed": 0,
+  "execution_preflight_tests": 36,
+  "edge_case_remediated": true,
+  "make_check": "passed",
+  "make_ready": "passed",
+  "live_execution": false,
+  "execution_review_created": false
+}

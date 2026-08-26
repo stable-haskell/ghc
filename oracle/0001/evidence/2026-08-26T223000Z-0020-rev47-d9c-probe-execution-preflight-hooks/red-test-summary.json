@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_execution_preflight_red_characterization",
+  "baseline_commit": "277ae6c467ed2a1c2e3cfe95dff4a3e243616e5b",
+  "report_commit": "0a32b6d8b7284fcd6a098c48fc595e212436edca",
+  "failure_kind": "stub_execution_preflight_and_missing_integrated_commit_binding",
+  "expected_failures": [
+    "default_execution_preflight_deps_are_concrete",
+    "verify_execution_review_requires_integrated_implementation_commit",
+    "contract_binds_integrated_implementation_commit",
+    "verify_execution_preflight_contract_matches_probe_contract",
+    "preflight_probe_execution_rejects_contract_hook_drift"
+  ],
+  "note": "Red characterized against 277ae6c parent; new tests added failing-first before hook implementation."
+}

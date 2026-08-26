@@ -1,0 +1,20 @@
+# Red characterization — D9c execution preflight hooks (pre-slice 277ae6c)
+
+Expected failures on parent commit before hook module and contract binding:
+
+FAIL test_default_execution_preflight_deps_are_concrete
+  AssertionError: 'not verified without injectable preflight hook' in detail
+
+FAIL test_verify_execution_review_requires_integrated_implementation_commit
+  AssertionError: True is not false  (review with design baseline commit accepted)
+
+FAIL test_contract_binds_integrated_implementation_commit
+  KeyError: 'integrated_implementation_commit'
+
+FAIL test_verify_execution_preflight_contract_matches_probe_contract
+  ImportError / AttributeError: verify_execution_preflight_contract missing
+
+FAIL test_preflight_probe_execution_rejects_contract_hook_drift
+  contract hook drift not rejected at runtime
+
+Characterization only — captured before green implementation in this slice.

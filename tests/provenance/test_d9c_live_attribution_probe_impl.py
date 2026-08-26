@@ -91,6 +91,7 @@ def _write_permitted_execution_review(evidence: Path) -> None:
                     ).read_bytes()
                 ).hexdigest(),
                 "baseline_commit": gate["implementation_baseline_commit"],
+                "implementation_commit": gate["integrated_implementation_commit"],
                 "rev47_build_permitted": False,
                 "wire20_permitted": False,
                 "retry_permitted": False,

@@ -88,6 +88,10 @@ def _bound_execution_review(**overrides: object) -> dict[str, object]:
         "evidence_id": gate["required_evidence_id"],
         "contract_hash": hashlib.sha256(CONTRACT_PATH.read_bytes()).hexdigest(),
         "baseline_commit": gate["implementation_baseline_commit"],
+        "implementation_commit": gate.get(
+            "integrated_implementation_commit",
+            gate["implementation_baseline_commit"],
+        ),
         "rev47_build_permitted": False,
         "wire20_permitted": False,
         "retry_permitted": False,
@@ -400,7 +404,7 @@ class D9cLiveAttributionProbeP1Audit2RegressionTests(unittest.TestCase):
                 execution_preflight_deps=deps,
             )
         self.assertNotEqual(result.launch_decision, "LAUNCH_OK")
-        self.assertEqual(result.outcome, "network-preflight-failure")
+        self.assertEqual(result.outcome, "execution-preflight-hold")
 
 
 if __name__ == "__main__":
