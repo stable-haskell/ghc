@@ -1,0 +1,10 @@
+{
+  "test": "test_full_default_preflight_subprocesses_receive_sanitized_env",
+  "classification": "in_progress_fixture_mismatch",
+  "not_environmental_flake": true,
+  "observed_during": "make check after partial 001300Z staging",
+  "symptom": "HOLD_PREFLIGHT_INCONCLUSIVE instead of LAUNCH_OK",
+  "verified_cause": "Bound execution-review helper and verify_execution_review dual-commit contract fields were updated asynchronously; one gate run used incomplete fixture alignment before all test helpers included preflight_implementation_commit and updated contract hash binding.",
+  "resolution": "Fixture alignment across all _bound_execution_review helpers; subsequent focused and full gates green.",
+  "note": "Not classified as environmental flake; reproducible intermediate state during slice integration."
+}

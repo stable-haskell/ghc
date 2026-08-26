@@ -59,11 +59,15 @@ def _bound_execution_review(**overrides: object) -> dict[str, object]:
         "schema_version": 1,
         "probe_execution_permitted": True,
         "pinned_drv_token": PINNED_TOKEN,
-        "evidence_id": gate["required_evidence_id"],
+        "evidence_id": gate["required_execution_evidence_id"],
         "contract_hash": _contract_hash(),
         "baseline_commit": gate["implementation_baseline_commit"],
         "implementation_commit": gate.get(
             "integrated_implementation_commit",
+            gate["implementation_baseline_commit"],
+        ),
+        "preflight_implementation_commit": gate.get(
+            "integrated_preflight_implementation_commit",
             gate["implementation_baseline_commit"],
         ),
         "rev47_build_permitted": False,

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_execution_review_binding_parent_state_red_characterization",
+  "baseline_commit": "3c2dd80d06aec4d21edcfde9babbd08b1482e0f8",
+  "command": "python3 -m unittest tests.provenance.test_d9c_live_attribution_probe_execution_review_binding -v",
+  "exit_status": 1,
+  "failure_kind": "import of ORACLE_0001_EVIDENCE_ROOT/run_probe_cli/validate_probe_evidence_directory",
+  "note": "Parent-state red at baseline 3c2dd80 with binding test module injected; ImportError before individual test methods executed. Not claiming per-method TDD red unless reproduced.",
+  "raw_output_path": "parent-state-red-test-output.txt"
+}

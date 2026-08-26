@@ -74,10 +74,13 @@ def _write_permitted_execution_review(evidence: Path) -> None:
                 "schema_version": 1,
                 "probe_execution_permitted": True,
                 "pinned_drv_token": PINNED_TOKEN,
-                "evidence_id": gate["required_evidence_id"],
+                "evidence_id": gate["required_execution_evidence_id"],
                 "contract_hash": hashlib.sha256(CONTRACT_PATH.read_bytes()).hexdigest(),
                 "baseline_commit": gate["implementation_baseline_commit"],
                 "implementation_commit": gate["integrated_implementation_commit"],
+                "preflight_implementation_commit": gate[
+                    "integrated_preflight_implementation_commit"
+                ],
                 "rev47_build_permitted": False,
                 "wire20_permitted": False,
                 "retry_permitted": False,

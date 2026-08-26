@@ -51,6 +51,7 @@ CONTRACT_PATH = ROOT / (
     "2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/probe-contract.json"
 )
 INTEGRATED_COMMIT = "277ae6c467ed2a1c2e3cfe95dff4a3e243616e5b"
+PREFLIGHT_COMMIT = "4f8d801ded975c7c1b7871de3659c2ca239c578a"
 FORBIDDEN_ENV_KEYS = (
     "GITHUB_TOKEN",
     "SSH_AUTH_SOCK",
@@ -74,10 +75,11 @@ def _bound_execution_review(**overrides: object) -> dict[str, object]:
         "schema_version": 1,
         "probe_execution_permitted": True,
         "pinned_drv_token": PINNED_TOKEN,
-        "evidence_id": gate["required_evidence_id"],
+        "evidence_id": gate["required_execution_evidence_id"],
         "contract_hash": _contract_hash(),
         "baseline_commit": gate["implementation_baseline_commit"],
         "implementation_commit": gate["integrated_implementation_commit"],
+        "preflight_implementation_commit": gate["integrated_preflight_implementation_commit"],
         "rev47_build_permitted": False,
         "wire20_permitted": False,
         "retry_permitted": False,

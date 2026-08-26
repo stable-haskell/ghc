@@ -94,8 +94,15 @@
     "schema_version": 1,
     "required_permission_field": "probe_execution_permitted",
     "required_evidence_id": "2026-08-26T211500Z-0020-rev47-d9c-live-attribution-probe-implementation",
+    "required_execution_evidence_id": "2026-08-27T003500Z-0020-rev47-d9c-live-attribution-probe-execution",
     "implementation_baseline_commit": "a5d9f7291ecf4e865dd9d4698e9e70643b2d07a5",
-    "integrated_implementation_commit": "277ae6c467ed2a1c2e3cfe95dff4a3e243616e5b"
+    "integrated_implementation_commit": "277ae6c467ed2a1c2e3cfe95dff4a3e243616e5b",
+    "integrated_preflight_implementation_commit": "4f8d801ded975c7c1b7871de3659c2ca239c578a",
+    "required_review_commit_fields": [
+      "baseline_commit",
+      "implementation_commit",
+      "preflight_implementation_commit"
+    ]
   },
   "required_sidecar_fields": [
     "peak_nproc_client_pgid",

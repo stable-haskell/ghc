@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_execution_review_design",
+  "evidence_id": "2026-08-27T001300Z-0020-rev47-d9c-probe-execution-review-binding",
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false,
+  "design_only": true,
+  "operator_record_not_created": true,
+  "required_fields": [
+    "schema_version",
+    "probe_execution_permitted",
+    "pinned_drv_token",
+    "evidence_id",
+    "contract_hash",
+    "baseline_commit",
+    "implementation_commit",
+    "preflight_implementation_commit",
+    "rev47_build_permitted",
+    "wire20_permitted",
+    "retry_permitted",
+    "push_permitted"
+  ],
+  "bound_commits": {
+    "baseline_commit": "a5d9f7291ecf4e865dd9d4698e9e70643b2d07a5",
+    "implementation_commit": "277ae6c467ed2a1c2e3cfe95dff4a3e243616e5b",
+    "preflight_implementation_commit": "4f8d801ded975c7c1b7871de3659c2ca239c578a"
+  },
+  "required_evidence_id": "2026-08-26T211500Z-0020-rev47-d9c-live-attribution-probe-implementation",
+  "required_execution_evidence_id": "2026-08-27T003500Z-0020-rev47-d9c-live-attribution-probe-execution",
+  "cli_entry": "scripts/d9c_live_attribution_probe.py --evidence-dir EVIDENCE_DIR",
+  "cli_contract_override_permitted": false,
+  "make_target": "d9c-attribution-probe-run",
+  "make_target_never_creates": [
+    "AUTHORIZED",
+    "authorized.json",
+    "execution-review.json"
+  ],
+  "gates_required_before_supervision": [
+    "AUTHORIZED",
+    "authorized.json",
+    "execution-review.json",
+    "output-absent",
+    "resources",
+    "closed-closure",
+    "sandbox-config",
+    "no-concurrent-heavy-job",
+    "stripped-env",
+    "supervision-contract"
+  ],
+  "note": "Template only. Operator must create execution-review.json with probe_execution_permitted true when live execution is explicitly authorized."
+}

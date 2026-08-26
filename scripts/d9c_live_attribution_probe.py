@@ -3,10 +3,12 @@
 """D9c live Darwin attribution probe helpers (113500Z rev2 design slice)."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import re
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,6 +25,7 @@ from nix_tree_attribution import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+ORACLE_0001_EVIDENCE_ROOT = ROOT / "oracle" / "0001" / "evidence"
 DEFAULT_PROBE_EVIDENCE = ROOT / (
     "oracle/0001/evidence/"
     "2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design"
@@ -496,9 +499,12 @@ def verify_execution_review(
     gate = contract.get("execution_gate")
     if not isinstance(gate, dict):
         return False, "missing execution_gate in contract"
-    expected_evidence = gate.get("required_evidence_id")
-    if not isinstance(expected_evidence, str) or review.get("evidence_id") != expected_evidence:
-        return False, "evidence_id mismatch"
+    expected_evidence = gate.get("required_execution_evidence_id")
+    if (
+        not isinstance(expected_evidence, str)
+        or review.get("evidence_id") != expected_evidence
+    ):
+        return False, "execution evidence_id mismatch"
     expected_hash = probe_contract_hash(contract_path)
     if review.get("contract_hash") != expected_hash:
         return False, "contract_hash mismatch"
@@ -509,14 +515,26 @@ def verify_execution_review(
     impl_baseline = gate.get("implementation_baseline_commit")
     if isinstance(impl_baseline, str):
         allowed_commits.add(impl_baseline)
+        if review.get("baseline_commit") != impl_baseline:
+            return False, "baseline_commit must match implementation_baseline_commit"
     integrated = gate.get("integrated_implementation_commit")
     if isinstance(integrated, str) and integrated:
         allowed_commits.add(integrated)
         if review.get("implementation_commit") != integrated:
             return False, "implementation_commit must match integrated_implementation_commit"
+    integrated_preflight = gate.get("integrated_preflight_implementation_commit")
+    if isinstance(integrated_preflight, str) and integrated_preflight:
+        allowed_commits.add(integrated_preflight)
+        if review.get("preflight_implementation_commit") != integrated_preflight:
+            return (
+                False,
+                "preflight_implementation_commit must match "
+                "integrated_preflight_implementation_commit",
+            )
     review_commits = {
         str(review.get("baseline_commit", "")),
         str(review.get("implementation_commit", "")),
+        str(review.get("preflight_implementation_commit", "")),
     }
     if not review_commits & allowed_commits - {""}:
         return False, "commit binding mismatch"
@@ -1161,3 +1179,81 @@ def run_supervised_attribution_probe(
     write_attribution_probe_result(sidecar, payload)
     write_probe_artifacts(evidence_dir, recorder)
     return payload
+
+
+def validate_probe_evidence_directory(
+    evidence_dir: Path,
+    contract: Mapping[str, object],
+) -> tuple[bool, str]:
+    gate = contract.get("execution_gate")
+    if not isinstance(gate, dict):
+        return False, "missing execution_gate in contract"
+    expected_id = gate.get("required_execution_evidence_id")
+    if not isinstance(expected_id, str) or not expected_id:
+        return False, "missing required_execution_evidence_id in contract"
+    if not evidence_dir.exists():
+        return False, f"evidence directory does not exist: {evidence_dir}"
+    if not evidence_dir.is_dir():
+        return False, f"evidence path is not a directory: {evidence_dir}"
+
+    root = ORACLE_0001_EVIDENCE_ROOT.resolve()
+    try:
+        resolved = evidence_dir.resolve(strict=True)
+    except OSError:
+        return False, f"evidence directory does not exist: {evidence_dir}"
+
+    if resolved == root:
+        return False, "evidence root directory is not a valid probe evidence target"
+
+    try:
+        real = resolved.resolve()
+        root_real = root.resolve()
+    except OSError as exc:
+        return False, f"evidence path resolution failed: {exc}"
+
+    try:
+        relative = real.relative_to(root_real)
+    except ValueError:
+        return False, "evidence directory must be under oracle/0001/evidence"
+
+    if len(relative.parts) != 1:
+        return False, "evidence directory must be a direct child of oracle/0001/evidence"
+
+    if relative.parts[0] != expected_id:
+        return False, "evidence directory basename must match required_execution_evidence_id"
+
+    return True, ""
+
+
+def run_probe_cli(argv: Sequence[str] | None = None) -> int:
+    """CLI entry: supervised probe with all gates; never creates permission files."""
+    parser = argparse.ArgumentParser(
+        prog="d9c_live_attribution_probe.py",
+        description=(
+            "Run bounded supervised D9c attribution probe. Requires an existing "
+            "evidence directory with AUTHORIZED, authorized.json, and bound "
+            "execution-review.json. Never creates permission files."
+        ),
+    )
+    parser.add_argument(
+        "--evidence-dir",
+        type=Path,
+        required=True,
+        help="Existing oracle/0001/evidence child directory (required).",
+    )
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    contract = load_probe_contract()
+    ok, detail = validate_probe_evidence_directory(args.evidence_dir, contract)
+    if not ok:
+        parser.error(detail)
+    evidence = args.evidence_dir.resolve()
+    try:
+        run_supervised_attribution_probe(evidence, contract=contract)
+    except ProbePreflightHold as exc:
+        print(f"preflight hold: {exc.outcome}: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_probe_cli())

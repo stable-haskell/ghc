@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_execution_review_binding_green_summary",
+  "command": "python3 -m unittest tests.provenance.test_d9c_live_attribution_probe_execution_review_binding -v",
+  "exit_status": 0,
+  "tests_run": 20,
+  "tests_passed": 20,
+  "tests_failed": 0,
+  "raw_output_path": "green-test-output.txt",
+  "live_execution": false,
+  "execution_review_created": false,
+  "probe_execution_permitted": false
+}

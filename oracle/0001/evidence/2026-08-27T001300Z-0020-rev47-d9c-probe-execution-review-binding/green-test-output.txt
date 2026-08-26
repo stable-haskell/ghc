@@ -1,0 +1,34 @@
+test_cli_never_creates_permission_files (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... preflight hold: HOLD_EXECUTION_REVIEW: missing review
+ok
+test_cli_rejects_contract_override (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... usage: d9c_live_attribution_probe.py [-h] --evidence-dir EVIDENCE_DIR
+d9c_live_attribution_probe.py: error: unrecognized arguments: --contract /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/probe-contract.json
+ok
+test_cli_rejects_missing_evidence_directory (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... usage: d9c_live_attribution_probe.py [-h] --evidence-dir EVIDENCE_DIR
+d9c_live_attribution_probe.py: error: evidence directory does not exist: /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-27T003500Z-0020-rev47-d9c-live-attribution-probe-execution
+ok
+test_cli_requires_evidence_dir_argument (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... usage: d9c_live_attribution_probe.py [-h] --evidence-dir EVIDENCE_DIR
+d9c_live_attribution_probe.py: error: the following arguments are required: --evidence-dir
+ok
+test_cli_validates_before_probe_call (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... usage: d9c_live_attribution_probe.py [-h] --evidence-dir EVIDENCE_DIR
+d9c_live_attribution_probe.py: error: evidence directory must be under oracle/0001/evidence
+ok
+test_makefile_run_target_requires_evidence_dir (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_preflight_execution_holds_on_partial_dual_commit_binding (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_run_supervised_holds_on_stale_preflight_commit_binding (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_validate_probe_evidence_directory_accepts_exact_allowed_child (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_validate_probe_evidence_directory_rejects_evidence_root (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_validate_probe_evidence_directory_rejects_mismatched_basename (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_validate_probe_evidence_directory_rejects_missing_path (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_validate_probe_evidence_directory_rejects_nested_child (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_validate_probe_evidence_directory_rejects_outside_oracle (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_validate_probe_evidence_directory_rejects_symlink_escape (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_verify_execution_review_accepts_dual_commit_binding (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_verify_execution_review_rejects_partial_probe_commit_only (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_verify_execution_review_rejects_stale_implementation_evidence_id (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_verify_execution_review_rejects_stale_preflight_commit (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+test_verify_execution_review_requires_preflight_commit (tests.provenance.test_d9c_live_attribution_probe_execution_review_binding.D9cExecutionReviewBindingTests) ... ok
+
+----------------------------------------------------------------------
+Ran 20 tests in 0.028s
+
+OK

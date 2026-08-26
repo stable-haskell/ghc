@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 PYTHON ?= python3
 
-.PHONY: help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch
+.PHONY: help validate check ready doctor resources review-status goal-list goal-next hashes clean source-verify foundation-tests progress-report-check develop agent-status native-ghc oracle-smoke oracle-0001 native-ghc-provenance native-ghc-nix native-ghc-recipe native-ghc-prefetch cabal-install-317-nix cabal-install-317-provenance cabal-install-317-recipe cabal-install-317-prefetch d9c-attribution-probe-run
 
 help: ## Show documented targets
 	@awk 'BEGIN {FS = ":.*## "; printf "GHC-JVM handoff targets:\n"} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -22,7 +22,13 @@ supervisor-launch-check: ## Audit standing-auth launch-verification evidence rul
 	@$(PYTHON) -m unittest tests.provenance.test_supervisor_launch_verification -v
 
 d9c-attribution-probe-check: ## D9c live attribution probe design + implementation tests (no live execution)
-	@$(PYTHON) -m unittest tests.provenance.test_d9c_live_attribution_probe_design tests.provenance.test_d9c_live_attribution_probe_stimulus_design tests.provenance.test_d9c_live_attribution_probe_impl tests.provenance.test_d9c_live_attribution_probe_p1_regressions tests.provenance.test_d9c_live_attribution_probe_p1_audit2_regressions tests.provenance.test_d9c_live_attribution_probe_p1_audit3_regressions tests.provenance.test_d9c_live_attribution_probe_execution_preflight tests.provenance.test_d9c_attribution_probe_stimulus_recipe -v
+	@$(PYTHON) -m unittest tests.provenance.test_d9c_live_attribution_probe_design tests.provenance.test_d9c_live_attribution_probe_stimulus_design tests.provenance.test_d9c_live_attribution_probe_impl tests.provenance.test_d9c_live_attribution_probe_p1_regressions tests.provenance.test_d9c_live_attribution_probe_p1_audit2_regressions tests.provenance.test_d9c_live_attribution_probe_p1_audit3_regressions tests.provenance.test_d9c_live_attribution_probe_execution_preflight tests.provenance.test_d9c_live_attribution_probe_execution_review_binding tests.provenance.test_d9c_attribution_probe_stimulus_recipe -v
+
+d9c-attribution-probe-run: ## Supervised D9c probe (requires EVIDENCE_DIR; all gates; never creates permission files)
+ifndef EVIDENCE_DIR
+	$(error EVIDENCE_DIR is required: existing evidence directory with AUTHORIZED, authorized.json, and bound execution-review.json)
+endif
+	@$(PYTHON) scripts/d9c_live_attribution_probe.py --evidence-dir "$(EVIDENCE_DIR)"
 
 check: validate source-verify foundation-tests progress-report-check supervisor-launch-check d9c-attribution-probe-check ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"
