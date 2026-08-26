@@ -1,0 +1,46 @@
+{
+  "schema_version": 2,
+  "review_id": "113500Z-rev2",
+  "recorded_at_utc": "2026-08-26T11:47:00Z",
+  "scope": "D9c live Darwin attribution probe design revision 2 (P1-06 planning)",
+  "baseline_commit": "d29d8f0",
+  "implementation_commit": "c2f3f05799e1f3081f10658523b3f8b464f2f960",
+  "supersedes": "113500Z-rev1",
+  "probe_design_permitted": true,
+  "probe_execution_permitted": false,
+  "planning_gap_closed": true,
+  "launch_permitted": false,
+  "wire20_permitted": false,
+  "retry_permitted": false,
+  "findings": {
+    "p0": 0,
+    "p1_execution_blockers": 2,
+    "p1_planning_closed": 1
+  },
+  "finding_ids": {
+    "p1_blocks_execution": [
+      "D9C-PROBE-P1-02",
+      "D9C-PROBE-P1-03"
+    ],
+    "p1_planning_closed": [
+      "D9C-PROBE-P1-01"
+    ]
+  },
+  "p1_03_reconciled_from_p2_02": true,
+  "coordinator_corrections_verified": [
+    "D9C-PROBE-P2-02 removed; stimulus gap is D9C-PROBE-P1-03 execution-blocking P1",
+    "generic cached runCommand rejected; sleep-45s stimulus + output-absent preflight",
+    "no_output_seconds 180 <= wall_seconds 180",
+    "exact client_argv_exact stimulus drv; not Rev47",
+    "builder_window_classification telemetry distinguishes failure classes"
+  ],
+  "red_tests": {
+    "original_design": "9 methods (7 pass / 2 errors: missing probe module)",
+    "stimulus_design": "10 methods (8 pass / 2 errors: preflight + classify helpers missing)",
+    "combined": "19 methods (15 pass / 4 errors); exit_code=1; pipefail capture"
+  },
+  "commit_permitted": true,
+  "commit_scope": "design-only: 113500Z evidence package, probe design test files, docs/progress/index.html, MANIFEST.json, SHA256SUMS",
+  "d9c_impl_p1_06_closed": false,
+  "summary": "Rev2 closes P1-06 planning with stimulus-bounded supervised diagnostic spec. probe_design_permitted and planning_gap_closed true. D9C-IMPL-P1-06 remains open (blocks launch). Execution blocked by P1-02 authorization and P1-03 stimulus drv pin + preflight implementation. Launch/live proof/retry/wire20 forbidden."
+}

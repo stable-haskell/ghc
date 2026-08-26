@@ -1,0 +1,34 @@
+{
+  "schema_version": 2,
+  "review_id": "113500Z-rev2-final",
+  "recorded_at_utc": "2026-08-26T12:00:00Z",
+  "scope": "D9c live Darwin attribution probe design rev2 — design commit gate",
+  "baseline_commit": "d29d8f0",
+  "implementation_commit": "c2f3f05799e1f3081f10658523b3f8b464f2f960",
+  "probe_design_permitted": true,
+  "probe_execution_permitted": false,
+  "planning_gap_closed": true,
+  "d9c_impl_p1_06_closed": false,
+  "launch_permitted": false,
+  "wire20_permitted": false,
+  "retry_permitted": false,
+  "commit_permitted": true,
+  "commit_scope": "design-only: 113500Z evidence package, both probe design test files, docs/progress/index.html, MANIFEST.json, SHA256SUMS",
+  "findings": {
+    "p0": 0,
+    "p1_execution_blockers": 2,
+    "p1_planning_closed": 1
+  },
+  "finding_ids": {
+    "open_blocks_execution": ["D9C-PROBE-P1-02", "D9C-PROBE-P1-03"],
+    "open_blocks_launch_unchanged": ["D9C-IMPL-P1-06"],
+    "planning_closed": ["D9C-PROBE-P1-01"]
+  },
+  "red_tests_expected": {
+    "total": 19,
+    "pass": 15,
+    "errors": 4,
+    "exit_code": 1
+  },
+  "summary": "Design rev2 internally consistent. Cap assertions corrected to 180/180. P1-06 planning gap closed; D9C-IMPL-P1-06 remains open. commit_permitted true for design-only slice; probe execution and launch forbidden."
+}

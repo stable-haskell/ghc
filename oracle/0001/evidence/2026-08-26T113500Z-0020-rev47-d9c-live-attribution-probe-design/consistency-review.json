@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design",
+  "revision": "coordinator-correction-rev2-final",
+  "recorded_at_utc": "2026-08-26T12:00:00Z",
+  "cap_assertions_reconciled": true,
+  "finding_ids_reconciled": true,
+  "p2_02_absent_p1_03_present": true,
+  "d9c_impl_p1_06_open": true,
+  "planning_gap_closed_not_p1_06": true,
+  "red_capture": {
+    "pipefail": true,
+    "exit_code": 1,
+    "total": 19,
+    "pass": 15,
+    "errors": 4
+  },
+  "hash_manifest": {
+    "authoritative_excludes": ["SHA256SUMS", "artifact-hashes.json"],
+    "pattern": "design-package"
+  }
+}

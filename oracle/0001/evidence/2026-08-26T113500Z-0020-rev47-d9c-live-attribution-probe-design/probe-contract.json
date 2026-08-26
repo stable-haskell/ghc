@@ -1,0 +1,122 @@
+{
+  "schema_version": 2,
+  "kind": "d9c_live_attribution_probe_contract",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "evidence_id": "2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design",
+  "revision": "coordinator-correction-rev2",
+  "baseline_commit": "d29d8f0",
+  "implementation_commit": "c2f3f05799e1f3081f10658523b3f8b464f2f960",
+  "closes_planning_for": "D9C-IMPL-P1-06",
+  "explicitly_not": {
+    "rev47_oracle_drv": "/nix/store/c6x86xrqcx6f5sdcdcwyzcmk8phsy82i-ghc-jvm-native-oracle-9.14.drv",
+    "wire20": true,
+    "standing_auth_retry": true,
+    "launch_contract_full": true,
+    "cached_generic_runcommand": true
+  },
+  "stimulus_derivation": {
+    "flake_attr": "d9c-attribution-probe-stimulus",
+    "store_drv_suffix": "d9c-attribution-probe-stimulus.drv",
+    "build_phase_seconds": 45,
+    "output_relpath": "probe-stimulus.txt",
+    "pinned_drv_path": null,
+    "pinned_drv_token": null,
+    "note": "Implementation slice must pin drv_path and drv_token; until pinned, execution HOLD."
+  },
+  "client_argv_exact": [
+    "nix",
+    "build",
+    "--no-link",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--offline",
+    "--option",
+    "substitute",
+    "false",
+    "/nix/store/@probe_drv_hash@-d9c-attribution-probe-stimulus.drv"
+  ],
+  "client_argv_template": [
+    "nix",
+    "build",
+    "--no-link",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--offline",
+    "--option",
+    "substitute",
+    "false",
+    "/nix/store/@probe_drv_hash@-d9c-attribution-probe-stimulus.drv"
+  ],
+  "caps": {
+    "no_output_seconds": 180,
+    "wall_seconds": 180,
+    "max_jobs": 1,
+    "cores": 4,
+    "max_processes": 8,
+    "max_log_bytes": 67108864,
+    "poll_seconds": 0.2,
+    "no_output_lte_wall": true
+  },
+  "caps_justification": {
+    "wall_seconds": "45s deliberate build sleep + nix/daemon overhead + margin; diagnostic not Rev47 oracle (14400s)",
+    "no_output_seconds": "Equal to wall; diagnostic probe must not allow silence cap to exceed wall"
+  },
+  "preflight": {
+    "requires_output_absent": true,
+    "output_absent_function": "preflight_probe_output_absent",
+    "hold_if_output_present": "HOLD_OUTPUT_PRESENT",
+    "hold_if_absence_unprovable": "HOLD_PREFLIGHT_INCONCLUSIVE",
+    "closed_closure_required": true,
+    "offline_required": true,
+    "substitute_false_required": true,
+    "sandbox_true_required_at_execution": true
+  },
+  "authorized_gate": {
+    "marker_file": "AUTHORIZED",
+    "companion_record": "authorized.json",
+    "agents_rule_14_applies": false
+  },
+  "required_sidecar_fields": [
+    "peak_nproc_client_pgid",
+    "peak_nproc_complete_tree",
+    "attribution_worst_state",
+    "associated_daemon_pid",
+    "decoy_detected",
+    "same_drv_ambiguity",
+    "pid_reuse_detected",
+    "client_cleanup",
+    "stop_reason",
+    "probe_drv_path",
+    "drv_token",
+    "outcome",
+    "stimulus_window_observed",
+    "polls_while_client_alive",
+    "polls_with_daemon_candidate",
+    "polls_with_external_builder_pids",
+    "builder_window_classification",
+    "classification_reason",
+    "first_poll_elapsed_seconds",
+    "client_exit_elapsed_seconds",
+    "build_phase_seconds_expected",
+    "output_absent_proven"
+  ],
+  "builder_window_classification_values": [
+    "ok",
+    "no_builder_window",
+    "token_association_failure"
+  ],
+  "p1_06_success_requires": [
+    "output_absent_proven",
+    "stimulus_window_observed",
+    "builder_window_classification_ok",
+    "associated_daemon_pid_non_null",
+    "single_drv_token_daemon_candidate",
+    "peak_complete_tree_gt_client_pgid",
+    "external_pids_never_in_signal_pids"
+  ]
+}

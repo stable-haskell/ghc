@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 3379,
+  "file_count": 3394,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 58601,
-      "sha256": "1806e1456e537a99756712cbb33bf71dfe7580198349e3ec410f8ddcaed7f72a"
+      "bytes": 59622,
+      "sha256": "b9510f42df771e0560cbab5d4214197b1fe1effef4f33d89c3d6740048f51580"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -14275,6 +14275,71 @@
       "sha256": "7dd43c623a66543baf7a1af5f3721bfdec5569752686939176bb0904153dedd1"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/README.md",
+      "bytes": 1560,
+      "sha256": "a6f0baa74eb242c858a9e5f6bf98c70e23ebe3e33200c006a47902d33dd9e5ef"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/SHA256SUMS",
+      "bytes": 971,
+      "sha256": "6c13edbb3d4497e0128e74a2f7db5c42921903e8c1b988c9762ba5e287ac3fd2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/artifact-hashes.json",
+      "bytes": 1293,
+      "sha256": "d3f7be6fc41b346485b262f6eb28053ed2b9c222b0b224f0370a74c64dc50885"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/commit-consistency-review.json",
+      "bytes": 1300,
+      "sha256": "47c9a60679c33684f0f5ca5a99ed9c815172ed549b16de96cde45f4f32678aff"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/consistency-review.json",
+      "bytes": 630,
+      "sha256": "c1090c5181729bf3db8c10b60512609a263bc636801665e43571f47f7b362eaf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/fail-closed-outcomes.md",
+      "bytes": 1113,
+      "sha256": "7324dc5c3d8db908af52da91a1c839f3401eac7ce37e343e08f38ca202f4324b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/findings.json",
+      "bytes": 1746,
+      "sha256": "c52825bd296c0cb11f88c073a76cb5097d419f1232f08ec308ad6ce5e10e971c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/live-attribution-probe-design.md",
+      "bytes": 5626,
+      "sha256": "d92bb89289ecfa3015ab4b02947f9354151d6978b823a86559a9b9eb27635d8f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/minimum-implementation-proposal.md",
+      "bytes": 2148,
+      "sha256": "d67a1351d4927b63cf4a82f09c37cac268e7ce91d718d1e787bb74cad28722ff"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/probe-contract.json",
+      "bytes": 3618,
+      "sha256": "90e148469fb4d0a0691625807f02691413d5c3e5bf4d05e5bb461b71e00a5160"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/red-test-output.txt",
+      "bytes": 5400,
+      "sha256": "c9791481f4924bf6d55afbef6e4f75158db32bf03c2764e9a51a7072ef53fc1c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/red-test-summary.json",
+      "bytes": 1392,
+      "sha256": "cdc6966e1f0e3fbb95dfaa7ae819b45ad234a2b88992fc4dfe827990a6ffc1fd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/review.json",
+      "bytes": 2012,
+      "sha256": "0be2785f021bb12812577ae8aab29da2bd907b7a6648d5287f9cacfa57dcdcda"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-26T120000Z-0020-rev46-build-root-configure-header-causal-characterization/README.md",
       "bytes": 1271,
       "sha256": "ddc05acc38cbec543f4d7310d355b6e6c73fc0b569f295b1c1986a92011ce999"
@@ -16183,6 +16248,16 @@
       "path": "tests/provenance/test_d9c_bounded_sampler_design.py",
       "bytes": 40486,
       "sha256": "aae3fe8aa1bb2c0d98046e76589342cf6cad2a6e5bc9d3ea66ac4829f297f9b4"
+    },
+    {
+      "path": "tests/provenance/test_d9c_live_attribution_probe_design.py",
+      "bytes": 2638,
+      "sha256": "96c4983fff46adb3ac68ff2156ad3faecdc87f23ccc1cd3c0364db7233fb31ec"
+    },
+    {
+      "path": "tests/provenance/test_d9c_live_attribution_probe_stimulus_design.py",
+      "bytes": 3705,
+      "sha256": "cf665adbb64689c34590a40523f47dff522680fbbeafffa845bd6a503efdd511"
     },
     {
       "path": "tests/provenance/test_d9c_supervision_contract_characterization.py",

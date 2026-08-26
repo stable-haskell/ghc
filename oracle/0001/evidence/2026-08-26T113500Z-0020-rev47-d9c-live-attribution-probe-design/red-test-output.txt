@@ -1,0 +1,57 @@
+test_authorized_gate_required (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_closes_p1_06_planning (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_preflight_probe_launch_exists (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ERROR
+test_probe_caps_no_output_is_1200 (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_probe_explicitly_not_rev47_oracle_drv (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_probe_max_jobs_and_cores (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_probe_runner_module_exists (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ERROR
+test_probe_wall_less_than_oracle_14400 (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_sidecar_schema_fields_present (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests) ... ok
+test_classify_builder_window_helper_exists (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ERROR
+test_diagnostic_caps_180_not_oracle (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+test_exact_client_argv_uses_stimulus_drv_not_rev47 (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+test_no_output_lte_wall (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+test_p1_03_blocks_execution_in_findings (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+test_pinned_drv_path_required_before_execution (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+test_preflight_output_absent_helper_exists (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ERROR
+test_preflight_requires_output_absent (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+test_sidecar_includes_builder_window_classification (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+test_stimulus_build_phase_45_seconds (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests) ... ok
+
+======================================================================
+ERROR: test_preflight_probe_launch_exists (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_live_attribution_probe_design.py", line 31, in test_preflight_probe_launch_exists
+    from scripts.d9c_live_attribution_probe import preflight_probe_launch
+ModuleNotFoundError: No module named 'scripts.d9c_live_attribution_probe'
+
+======================================================================
+ERROR: test_probe_runner_module_exists (tests.provenance.test_d9c_live_attribution_probe_design.LiveAttributionProbeDesignTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_live_attribution_probe_design.py", line 26, in test_probe_runner_module_exists
+    import scripts.d9c_live_attribution_probe as probe  # noqa: F401
+ModuleNotFoundError: No module named 'scripts.d9c_live_attribution_probe'
+
+======================================================================
+ERROR: test_classify_builder_window_helper_exists (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_live_attribution_probe_stimulus_design.py", line 74, in test_classify_builder_window_helper_exists
+    from scripts.d9c_live_attribution_probe import classify_builder_window
+ModuleNotFoundError: No module named 'scripts.d9c_live_attribution_probe'
+
+======================================================================
+ERROR: test_preflight_output_absent_helper_exists (tests.provenance.test_d9c_live_attribution_probe_stimulus_design.LiveAttributionProbeStimulusDesignTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_live_attribution_probe_stimulus_design.py", line 47, in test_preflight_output_absent_helper_exists
+    from scripts.d9c_live_attribution_probe import preflight_probe_output_absent
+ModuleNotFoundError: No module named 'scripts.d9c_live_attribution_probe'
+
+----------------------------------------------------------------------
+Ran 19 tests in 0.003s
+
+FAILED (errors=4)
+exit_code=1

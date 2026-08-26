@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design",
+  "revision": "coordinator-correction-rev2-final",
+  "recorded_at_utc": "2026-08-26T12:00:00Z",
+  "command": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.provenance.test_d9c_live_attribution_probe_design tests.provenance.test_d9c_live_attribution_probe_stimulus_design -v",
+  "capture": {
+    "pipefail": true,
+    "exit_status": 1
+  },
+  "baseline_commit": "d29d8f0",
+  "implementation_commit": "c2f3f05799e1f3081f10658523b3f8b464f2f960",
+  "cap_assertions_corrected": {
+    "file": "tests/provenance/test_d9c_live_attribution_probe_design.py",
+    "no_output_seconds": 180,
+    "wall_seconds": 180,
+    "operator_approved": true
+  },
+  "original_design_tests": {
+    "total": 9,
+    "pass": 7,
+    "fail_or_error": 2,
+    "failure_kind": "missing_scripts_d9c_live_attribution_probe_module"
+  },
+  "stimulus_design_tests": {
+    "total": 10,
+    "pass": 8,
+    "fail_or_error": 2,
+    "failure_kind": "missing_preflight_probe_output_absent_and_classify_builder_window"
+  },
+  "combined": {
+    "total": 19,
+    "pass": 15,
+    "fail_or_error": 4,
+    "runner_events": {
+      "errors": 4,
+      "failures": 0
+    }
+  },
+  "not_in_make_check": true,
+  "d9c_impl_p1_06_status": "open_blocks_launch",
+  "planning_gap_closed": true,
+  "raw_output_path": "red-test-output.txt"
+}

@@ -1,0 +1,42 @@
+[
+  {
+    "id": "D9C-PROBE-P1-01",
+    "severity": "P1",
+    "status": "planning_closed",
+    "title": "P1-06 lacked smallest live diagnostic specification",
+    "detail": "094600Z idle-only sample and 100800Z fixtures could not close live drv-token association. 113500Z rev2 specifies supervised stimulus-drv path separate from Rev47 oracle build.",
+    "artifacts": [
+      "live-attribution-probe-design.md",
+      "probe-contract.json"
+    ]
+  },
+  {
+    "id": "D9C-PROBE-P1-02",
+    "severity": "P1",
+    "status": "open_blocks_execution",
+    "title": "Probe execution not authorized",
+    "detail": "Design only. Requires AUTHORIZED marker plus adversarial review probe_execution_permitted before any live run.",
+    "artifacts": [
+      "probe-contract.json"
+    ]
+  },
+  {
+    "id": "D9C-PROBE-P1-03",
+    "severity": "P1",
+    "status": "open_blocks_execution",
+    "title": "Stimulus derivation must force bounded observation window",
+    "detail": "Generic trivial runCommand can cache or finish before first poll, vacuously failing P1-06. Rev2 requires pinned sleep-45s stimulus drv, output-absent preflight, and telemetry classifying no_builder_window vs token_association_failure. Execution blocked until drv pin + preflight helper implemented and output absence provable.",
+    "artifacts": [
+      "live-attribution-probe-design.md",
+      "probe-contract.json",
+      "minimum-implementation-proposal.md"
+    ]
+  },
+  {
+    "id": "D9C-PROBE-P2-01",
+    "severity": "P2",
+    "status": "accepted_residual",
+    "title": "Sidecar footer until SupervisorResult extension",
+    "detail": "173000Z P1-03 launch-contract telemetry still absent from SupervisorResult; probe uses attribution-probe-result.json sidecar by design."
+  }
+]
