@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T193000Z-0020-rev47-d9c-bounded-sampler-implementation-review",
+  "recorded_at_utc": "2026-08-26T20:00:00Z",
+  "red_reconciled": true,
+  "green_reconciled": true,
+  "regression_tests_total": 18,
+  "initial_red_capture_methods": 14,
+  "initial_red_fail_or_error": 12,
+  "design_tests_total": 54,
+  "design_original": 36,
+  "focused_suites_total": 95,
+  "hash_manifest": {
+    "authoritative_excludes": [
+      "SHA256SUMS",
+      "artifact-hashes.json"
+    ],
+    "shasum_verify": "passed",
+    "artifact_json_verify": "passed"
+  },
+  "repository_gates": {
+    "focused_tests_95": "passed",
+    "git_diff_check": "passed",
+    "protected_test_optp_out_stable_unchanged": true,
+    "make_validate": "failed_manifest_drift_pre_commit",
+    "make_check": "failed_validate_manifest_drift",
+    "make_ready": "failed_check_validate_manifest_drift"
+  },
+  "commit_permitted_implementation_only": true,
+  "launch_permitted": false,
+  "notes": "Evidence hash manifest excludes SHA256SUMS and artifact-hashes.json (design-package pattern). Red: fourteen-method capture plus final-correction artifact. Green: exit zero with pipefail; eighteen regression methods all green post-remediation."
+}

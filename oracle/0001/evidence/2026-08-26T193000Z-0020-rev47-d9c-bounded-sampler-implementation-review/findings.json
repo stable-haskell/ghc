@@ -1,0 +1,112 @@
+[
+  {
+    "id": "D9C-IMPL-P1-01",
+    "severity": "P1",
+    "status": "closed_remediated",
+    "title": "step-1 comm discovery failure raised UnboundLocalError",
+    "detail": "sample_ps_rows_bounded called nested fail() before its definition when _ps_fail_closed returned None on step 1. Remediated with module-level _bounded_sample_fail and early local fail wrapper after trace_candidates initialization.",
+    "artifacts": [
+      "scripts/nix_tree_attribution.py",
+      "tests/provenance/test_d9c_bounded_sampler_design.py"
+    ]
+  },
+  {
+    "id": "D9C-IMPL-P1-02",
+    "severity": "P1",
+    "status": "closed_remediated",
+    "title": "Malformed comm/topology rows silently skipped or escaped as ValueError",
+    "detail": "_parse_comm_discovery and _parse_topology skipped or int() escaped on malformed nonempty rows. Remediated with _BoundedParseError strict parsers returning ERROR at sampler boundary.",
+    "artifacts": [
+      "scripts/nix_tree_attribution.py",
+      "tests/provenance/test_d9c_bounded_sampler_design.py"
+    ]
+  },
+  {
+    "id": "D9C-IMPL-P1-03",
+    "severity": "P1",
+    "status": "closed_remediated",
+    "title": "Per-PID and discovery comm identity drift not validated",
+    "detail": "No check that ps -p response pid matched request, client_fields.pid matched client_pid, or discovery normalized comm matched args-query comm. Remediated with REFUSED pid_reuse_detected outcomes.",
+    "artifacts": [
+      "scripts/nix_tree_attribution.py",
+      "tests/provenance/test_d9c_bounded_sampler_design.py"
+    ]
+  },
+  {
+    "id": "D9C-IMPL-P1-04",
+    "severity": "P1",
+    "status": "closed_remediated",
+    "title": "Zero drv-token daemon matches returned OK at sampler level",
+    "detail": "With drv_token present, associated_daemon_pid=None still completed with OK. Remediated: zero matches UNAVAILABLE before topology step.",
+    "artifacts": [
+      "scripts/nix_tree_attribution.py",
+      "tests/provenance/test_d9c_bounded_sampler_design.py"
+    ]
+  },
+  {
+    "id": "D9C-IMPL-P1-05",
+    "severity": "P1",
+    "status": "closed_remediated",
+    "title": "Observer closure did not pass prior_identities across polls",
+    "detail": "make_complete_tree_process_cap_observer never wired cross-poll revalidation. Remediated: BoundedSampleResult.identity_snapshots retained in closure-local prior_identities dict.",
+    "artifacts": [
+      "scripts/nix_tree_attribution.py",
+      "tests/provenance/test_d9c_bounded_sampler_design.py"
+    ]
+  },
+  {
+    "id": "D9C-IMPL-P2-01",
+    "severity": "P2",
+    "status": "closed_remediated",
+    "title": "Step-3 PG scan output discarded",
+    "detail": "ps -g client_pgid invoked but output ignored. Remediated: strict parse, group_pids authoritative for client PGID membership, topology subset validation, merge into complete tree.",
+    "artifacts": [
+      "scripts/nix_tree_attribution.py",
+      "tests/provenance/test_d9c_bounded_sampler_design.py"
+    ]
+  },
+  {
+    "id": "D9C-IMPL-P2-02",
+    "severity": "P2",
+    "status": "closed_test_coverage",
+    "title": "Legacy _daemon_comm vs bounded normalization divergence untested",
+    "detail": "Added test_legacy_observe_accepts_nix_custom_bounded_rejects proving nix-custom OK on legacy observe and UNAVAILABLE on bounded observe.",
+    "artifacts": [
+      "scripts/nix_tree_attribution.py",
+      "tests/provenance/test_d9c_bounded_sampler_design.py"
+    ]
+  },
+  {
+    "id": "D9C-IMPL-P1-07",
+    "severity": "P1",
+    "status": "closed_remediated",
+    "title": "Comm discovery failed on non-Nix ps rows",
+    "detail": "Post-193000Z adversarial review: _parse_comm_discovery raised ERROR on launchd and other non-Nix comm rows. Remediated: skip non-Nix rows; ERROR only for malformed nonempty rows. test_comm_discovery_skips_non_nix_processes added.",
+    "artifacts": [
+      "scripts/nix_tree_attribution.py",
+      "tests/provenance/test_d9c_bounded_sampler_design.py"
+    ]
+  },
+  {
+    "id": "D9C-IMPL-P2-03",
+    "severity": "P2",
+    "status": "closed_remediated",
+    "title": "Step-3/topology subset check misclassified process churn as REFUSED",
+    "detail": "topo_client_pids - group_pids triggered REFUSED/pid_reuse when child started between ps -g and topology snapshot. Remediated: union snapshots; validate step-3 rows pgid==client_pgid; spaced comm join for no-args rows; duplicate Nix PID in comm discovery; explicit cross-poll test phase.",
+    "artifacts": [
+      "scripts/nix_tree_attribution.py",
+      "tests/provenance/test_d9c_bounded_sampler_design.py",
+      "final-correction-red-test-output.txt"
+    ]
+  },
+  {
+    "id": "D9C-IMPL-P1-06",
+    "severity": "P1",
+    "status": "open_blocks_launch",
+    "title": "Live Darwin token association still unvalidated",
+    "detail": "Carried forward from 101800Z: green unit fixtures do not substitute supervised live proof. Launch remains forbidden.",
+    "artifacts": [
+      "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/review-101800Z.json"
+    ]
+  }
+]

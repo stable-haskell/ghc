@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 3351,
+  "file_count": 3379,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 56529,
-      "sha256": "c1a00827af794a531bcc1d4c46ebd243c45ab6bd1fd9313438e7e9d882c4bad8"
+      "bytes": 57422,
+      "sha256": "55d241fe8cc15a107a684b6e42f534e798d22716c7ef3ecda25e4cef9b2e37cb"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -14100,6 +14100,81 @@
       "sha256": "9619021102fff94b4313a0f5267a22b66033389e952749720ffe4733f85d9c07"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/README.md",
+      "bytes": 993,
+      "sha256": "e5ea71eb7b2f76e3310a744aad92dfdf872a61e066498940abe4a770aef8c506"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/SHA256SUMS",
+      "bytes": 1132,
+      "sha256": "ce721866c6587e559b9c38ab768277fb2fe1a3ede0bba58c864581050f901bcd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/artifact-hashes.json",
+      "bytes": 1476,
+      "sha256": "0ee6245c14c75dfd10c334fd699255f7988be052d75721f3c1e4bc3ddc5d6193"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/bounded-sampler-design.md",
+      "bytes": 3368,
+      "sha256": "3dfc66ff209d44e68d8d64b8eec2c36cd31b0ccd9c0406a0c6acc9bdee2583a6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/comm-normalization-spec.md",
+      "bytes": 2188,
+      "sha256": "f7503476dde78ef5ba13ab2ec765631a4155d1499548b1c4da9af5265459f154"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/consistency-review.json",
+      "bytes": 1538,
+      "sha256": "9f87b96ab10a5840259bcc4c1fc35d8e1e9f9d78e50305eda1cc8724f3cf7504"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/fail-closed-outcomes.md",
+      "bytes": 734,
+      "sha256": "b6eb8b2b05a73c75bb6f974ff65ffbc4ab4f3b33e45cc6895176bf4c65a72d27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/findings.json",
+      "bytes": 8726,
+      "sha256": "eb1a4d6d3ee7e497214c63e5eaad063e3f26c3f9e676d1e01909af142d29c0ba"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/minimum-implementation-proposal.md",
+      "bytes": 900,
+      "sha256": "4065f1063370845a549051e16d64904af982432f077ebc53d41584c9fecaa78f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/red-test-output.txt",
+      "bytes": 28758,
+      "sha256": "e29cd7cd56fee445c794bbc8d657f5b9b52fbefd9544e1abbabac8d5e8d4c12e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/red-test-summary.json",
+      "bytes": 1259,
+      "sha256": "08f9ee6519f3f8a14a0ab5b9099b1dc29460039e2985a7850281c449084d182b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/review-101200Z.json",
+      "bytes": 1577,
+      "sha256": "0fe06f6835e2c14011c16c5cd0f36fac55366db4fc181c56908a41a91440c92b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/review-101600Z.json",
+      "bytes": 6426,
+      "sha256": "9885c485307d01befc5094af224d364d312d937896181f367aa12d096b13bcbf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/review-101800Z.json",
+      "bytes": 9135,
+      "sha256": "daf5944f0b7858d8702f9974864c10dcc9a1f2d19554af044a3d76665720a6db"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T100800Z-0020-rev47-d9c-bounded-sampler-design/review.json",
+      "bytes": 1171,
+      "sha256": "dfb49fbf3983f48acdc9feb3a1b2e9753e59ef669e1e3e90c81628e509fc7483"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-26T104500Z-0020-rev45-stage2-src-lib-include-materialize-adversarial-review/README.md",
       "bytes": 559,
       "sha256": "7f108e734abdac502c45e30fa5acd8ad28c99ec804199f78cd1f97c98234cdbc"
@@ -15600,6 +15675,66 @@
       "sha256": "b2e7a927f60496b8e039c4f352036b72b6e12b7ba839b9408014c2517e03d0f4"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-26T193000Z-0020-rev47-d9c-bounded-sampler-implementation-review/README.md",
+      "bytes": 1828,
+      "sha256": "887357515cff3bdfd3fbd497ae83cfdb31783d480b8cf0350fc1a3cbad3f2df7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T193000Z-0020-rev47-d9c-bounded-sampler-implementation-review/SHA256SUMS",
+      "bytes": 883,
+      "sha256": "773e618cb7ea614834ea20b5546babcd8e95ab9d2f5c1c4f0efc9860a08270f3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T193000Z-0020-rev47-d9c-bounded-sampler-implementation-review/artifact-hashes.json",
+      "bytes": 1210,
+      "sha256": "8b30b4e3c476e30e02b1b8e060214ee29c82a33f14778458e9e8c6321c36a70f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T193000Z-0020-rev47-d9c-bounded-sampler-implementation-review/consistency-review.json",
+      "bytes": 1235,
+      "sha256": "f12eeba10027bba66e3e483f26f32725449b449756b5e38e2b4c51eaf8e03f25"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T193000Z-0020-rev47-d9c-bounded-sampler-implementation-review/final-correction-red-test-output.txt",
+      "bytes": 786,
+      "sha256": "83f7cda793a32e93cf38f0f207b12751cc349bfb8f679a8f75c444c028c95f10"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T193000Z-0020-rev47-d9c-bounded-sampler-implementation-review/findings.json",
+      "bytes": 5012,
+      "sha256": "2cbe81e1ab5d88eaee7a2c34e3710379d9d81df8cea19b767bda6ae89b8866a9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T193000Z-0020-rev47-d9c-bounded-sampler-implementation-review/green-test-output.txt",
+      "bytes": 18401,
+      "sha256": "b6b87b835bbadccefea610e40a4bcba6a2a69ea5712699ae1a34833b9dd4a25d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T193000Z-0020-rev47-d9c-bounded-sampler-implementation-review/green-test-summary.json",
+      "bytes": 1278,
+      "sha256": "15cf542f2018d600887928f14a020b229f79968a17246ee279865b41cd1d80ca"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T193000Z-0020-rev47-d9c-bounded-sampler-implementation-review/red-test-output.txt",
+      "bytes": 18655,
+      "sha256": "93cbd5d6d0d6f2f050d766476a1cbfc2f462d82978767daecf16c749c52327c2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T193000Z-0020-rev47-d9c-bounded-sampler-implementation-review/red-test-summary.json",
+      "bytes": 1300,
+      "sha256": "563c959f39fcf3239775a925a328aae5654e195309b84f5ffdbe94474dbf56c9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T193000Z-0020-rev47-d9c-bounded-sampler-implementation-review/review-193000Z.json",
+      "bytes": 1629,
+      "sha256": "f5fb0595a97a2d543ad9e7c3363c278f2d124eb8f266f3bfd65a91c106c4892c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T193000Z-0020-rev47-d9c-bounded-sampler-implementation-review/review-consistency-final.json",
+      "bytes": 1206,
+      "sha256": "d042df44a306f56c4939093597dc52f40d86aa27caa90bbc2dd6eaff83620aec"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -15761,8 +15896,8 @@
     },
     {
       "path": "scripts/nix_tree_attribution.py",
-      "bytes": 9344,
-      "sha256": "26ff8478c2bfc6e994900951feaf3f665c76768e388cf6b3628520c9aecc6e11"
+      "bytes": 29841,
+      "sha256": "9036eaa4a2d91d354fa53f3f40337e2f4230167e721fbcee60d6aee26c2e5570"
     },
     {
       "path": "scripts/resources.py",
@@ -16043,6 +16178,11 @@
       "path": "tests/provenance/test_ci_solver_matrix.py",
       "bytes": 8056,
       "sha256": "0840ddf93c198f59bd7c6e7af086ad5018ff9f5c69310e352b56571e8624252f"
+    },
+    {
+      "path": "tests/provenance/test_d9c_bounded_sampler_design.py",
+      "bytes": 40486,
+      "sha256": "aae3fe8aa1bb2c0d98046e76589342cf6cad2a6e5bc9d3ea66ac4829f297f9b4"
     },
     {
       "path": "tests/provenance/test_d9c_supervision_contract_characterization.py",

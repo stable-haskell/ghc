@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "review_id": "193000Z-consistency-final",
+  "recorded_at_utc": "2026-08-26T20:05:00Z",
+  "scope": "Evidence hash manifest and finding-count reconciliation",
+  "findings": {
+    "p0": 0,
+    "p1": 0
+  },
+  "shasum_c_check": "passed",
+  "artifact_hashes_json_verify": "passed",
+  "review_193000Z_finding_counts_corrected": true,
+  "p1_remediated_count": 6,
+  "p2_remediated_count": 2,
+  "p1_blocking_launch_count": 1,
+  "regression_methods_reconciled": 18,
+  "commit_permitted": true,
+  "commit_scope": "implementation-only",
+  "launch_permitted": false,
+  "wire20_permitted": false,
+  "retry_permitted": false,
+  "make_validate_note": "MANIFEST.json drift expected until commit integrates new evidence and changed paths",
+  "make_check": "failed_validate_manifest_drift_pre_commit",
+  "make_ready": "failed_check_validate_manifest_drift_pre_commit",
+  "green_capture": {
+    "pipefail": true,
+    "total_focused": 95,
+    "exit_code": 0,
+    "artifact": "green-test-output.txt"
+  },
+  "summary": "Hash self-inclusion defect remediated. Finding counts match findings.json. commit_permitted true for bounded implementation slice; launch/live proof/retry/wire20 remain forbidden."
+}

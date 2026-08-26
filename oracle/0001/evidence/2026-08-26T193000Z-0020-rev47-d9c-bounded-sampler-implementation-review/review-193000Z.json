@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "review_id": "193000Z",
+  "recorded_at_utc": "2026-08-26T19:50:00Z",
+  "scope": "D9c bounded sampler implementation post-coordinator-gap remediation",
+  "baseline_commit": "a6aa2d1",
+  "implementation_state": "uncommitted",
+  "findings": {
+    "p0": 0,
+    "p1_blocking_launch": 1,
+    "p1_remediated": 6,
+    "p2_remediated": 2,
+    "p2_test_coverage": 1
+  },
+  "finding_ids": {
+    "p1_remediated": [
+      "D9C-IMPL-P1-01",
+      "D9C-IMPL-P1-02",
+      "D9C-IMPL-P1-03",
+      "D9C-IMPL-P1-04",
+      "D9C-IMPL-P1-05",
+      "D9C-IMPL-P1-07"
+    ],
+    "p2_remediated": [
+      "D9C-IMPL-P2-01",
+      "D9C-IMPL-P2-03"
+    ],
+    "p2_test_coverage": [
+      "D9C-IMPL-P2-02"
+    ],
+    "p1_blocking_launch": [
+      "D9C-IMPL-P1-06"
+    ]
+  },
+  "bounded_implementation_slice_accepted": true,
+  "launch_permitted": false,
+  "wire20_permitted": false,
+  "retry_permitted": false,
+  "commit_permitted": true,
+  "commit_scope": "implementation-only scripts/nix_tree_attribution.py tests/provenance/test_d9c_bounded_sampler_design.py docs/progress/index.html oracle/0001/evidence/2026-08-26T193000Z-0020-rev47-d9c-bounded-sampler-implementation-review",
+  "live_proof_required": true,
+  "summary": "Six P1 remediated (01-05, 07), two P2 remediated (01, 03), one P2 test coverage (02), one open launch-blocking P1 (06). Eighteen regression methods in ImplementationReviewRegressionTests; initial red capture at fourteen methods (twelve red). Focused suites 95/95 green. Evidence hash manifest reconciled. commit_permitted true for implementation slice only; launch/live proof/retry/wire20 forbidden."
+}

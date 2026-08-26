@@ -1,0 +1,219 @@
+warning: Git tree '/Users/angerman/Projects/zw3rk/jvm-ghc' is dirty
+test_client_query_pid_mismatch_refused (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_client_query_pid_mismatch_refused) ... FAIL
+test_discovery_comm_drift_from_args_query_refused (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_discovery_comm_drift_from_args_query_refused) ... FAIL
+test_duplicate_topology_pid_fails_closed_error (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_duplicate_topology_pid_fails_closed_error) ... FAIL
+test_invalid_comm_discovery_pid_fails_closed_error (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_invalid_comm_discovery_pid_fails_closed_error) ... ERROR
+test_legacy_observe_accepts_nix_custom_bounded_rejects (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_legacy_observe_accepts_nix_custom_bounded_rejects) ... ok
+test_malformed_comm_discovery_nonempty_row_fails_closed_error (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_malformed_comm_discovery_nonempty_row_fails_closed_error) ... ERROR
+test_malformed_topology_nonempty_row_fails_closed_error (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_malformed_topology_nonempty_row_fails_closed_error) ... FAIL
+test_observer_cross_poll_identity_drift_refused (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_observer_cross_poll_identity_drift_refused) ... FAIL
+test_per_pid_response_pid_mismatch_refused (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_per_pid_response_pid_mismatch_refused) ... FAIL
+test_sampler_multiple_daemon_matches_refused_e2e (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_sampler_multiple_daemon_matches_refused_e2e) ... ok
+test_sampler_zero_daemon_matches_unavailable_e2e (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_sampler_zero_daemon_matches_unavailable_e2e) ... FAIL
+test_step1_comm_discovery_failure_never_unbound_local (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_step1_comm_discovery_failure_never_unbound_local) ... ERROR
+test_step3_group_scan_malformed_row_fails_closed_error (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_step3_group_scan_malformed_row_fails_closed_error) ... FAIL
+test_step3_group_scan_members_used_when_topology_omits_child (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_step3_group_scan_members_used_when_topology_omits_child) ... FAIL
+
+======================================================================
+ERROR: test_invalid_comm_discovery_pid_fails_closed_error (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_invalid_comm_discovery_pid_fails_closed_error)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_bounded_sampler_design.py", line 564, in test_invalid_comm_discovery_pid_fails_closed_error
+    result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/nix_tree_attribution.py", line 278, in sample_ps_rows_bounded
+    nix_candidates = _parse_comm_discovery(comm_out)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/nix_tree_attribution.py", line 220, in _parse_comm_discovery
+    found.append((int(pid_s), raw_comm, norm))
+                  ^^^^^^^^^^
+ValueError: invalid literal for int() with base 10: 'abc'
+
+======================================================================
+ERROR: test_malformed_comm_discovery_nonempty_row_fails_closed_error (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_malformed_comm_discovery_nonempty_row_fails_closed_error)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_bounded_sampler_design.py", line 554, in test_malformed_comm_discovery_nonempty_row_fails_closed_error
+    result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/nix_tree_attribution.py", line 278, in sample_ps_rows_bounded
+    nix_candidates = _parse_comm_discovery(comm_out)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/nix_tree_attribution.py", line 220, in _parse_comm_discovery
+    found.append((int(pid_s), raw_comm, norm))
+                  ^^^^^^^^^^
+ValueError: invalid literal for int() with base 10: 'not-a-pid'
+
+======================================================================
+ERROR: test_step1_comm_discovery_failure_never_unbound_local (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_step1_comm_discovery_failure_never_unbound_local)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_bounded_sampler_design.py", line 540, in test_step1_comm_discovery_failure_never_unbound_local
+    result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/nix_tree_attribution.py", line 277, in sample_ps_rows_bounded
+    return fail(AttributionState.UNAVAILABLE, "comm discovery failed")
+           ^^^^
+UnboundLocalError: cannot access local variable 'fail' where it is not associated with a value
+
+======================================================================
+FAIL: test_client_query_pid_mismatch_refused (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_client_query_pid_mismatch_refused)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_bounded_sampler_design.py", line 631, in test_client_query_pid_mismatch_refused
+    result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/nix_tree_attribution.py", line 327, in sample_ps_rows_bounded
+    if _ps_fail_closed(step_3) is None:
+       ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/nix_tree_attribution.py", line 202, in _ps_fail_closed
+    return _ps(args)
+           ^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/nix_tree_attribution.py", line 197, in _ps
+    return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/unittest/mock.py", line 1139, in __call__
+    return self._mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/unittest/mock.py", line 1143, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/unittest/mock.py", line 1204, in _execute_mock_call
+    result = effect(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_bounded_sampler_design.py", line 628, in fake_check_output
+    raise AssertionError(f"unexpected ps argv: {argv}")
+AssertionError: unexpected ps argv: ['ps', '-g', '5000', '-o', 'pid=,ppid=,pgid=,uid=,lstart=,comm=']
+
+======================================================================
+FAIL: test_discovery_comm_drift_from_args_query_refused (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_discovery_comm_drift_from_args_query_refused)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_bounded_sampler_design.py", line 651, in test_discovery_comm_drift_from_args_query_refused
+    result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/nix_tree_attribution.py", line 397, in sample_ps_rows_bounded
+    topo_out = _ps_fail_closed(step_5)
+               ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/nix_tree_attribution.py", line 202, in _ps_fail_closed
+    return _ps(args)
+           ^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/nix_tree_attribution.py", line 197, in _ps
+    return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/unittest/mock.py", line 1139, in __call__
+    return self._mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/unittest/mock.py", line 1143, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/unittest/mock.py", line 1204, in _execute_mock_call
+    result = effect(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_bounded_sampler_design.py", line 648, in fake_check_output
+    raise AssertionError(f"unexpected ps argv: {argv}")
+AssertionError: unexpected ps argv: ['ps', '-ax', '-o', 'pid=,ppid=,pgid=,uid=,lstart=,comm=']
+
+======================================================================
+FAIL: test_duplicate_topology_pid_fails_closed_error (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_duplicate_topology_pid_fails_closed_error)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_bounded_sampler_design.py", line 603, in test_duplicate_topology_pid_fails_closed_error
+    self.assertEqual(result.worst_state, AttributionState.ERROR)
+AssertionError: <AttributionState.UNAVAILABLE: 'unavailable'> != <AttributionState.ERROR: 'error'>
+
+======================================================================
+FAIL: test_malformed_topology_nonempty_row_fails_closed_error (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_malformed_topology_nonempty_row_fails_closed_error)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_bounded_sampler_design.py", line 583, in test_malformed_topology_nonempty_row_fails_closed_error
+    self.assertEqual(result.worst_state, AttributionState.ERROR)
+AssertionError: <AttributionState.UNAVAILABLE: 'unavailable'> != <AttributionState.ERROR: 'error'>
+
+======================================================================
+FAIL: test_observer_cross_poll_identity_drift_refused (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_observer_cross_poll_identity_drift_refused)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_bounded_sampler_design.py", line 720, in test_observer_cross_poll_identity_drift_refused
+    self.assertEqual(second.stop_reason, "attribution-refused")
+AssertionError: None != 'attribution-refused'
+
+======================================================================
+FAIL: test_per_pid_response_pid_mismatch_refused (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_per_pid_response_pid_mismatch_refused)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_bounded_sampler_design.py", line 618, in test_per_pid_response_pid_mismatch_refused
+    result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/nix_tree_attribution.py", line 397, in sample_ps_rows_bounded
+    topo_out = _ps_fail_closed(step_5)
+               ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/nix_tree_attribution.py", line 202, in _ps_fail_closed
+    return _ps(args)
+           ^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/nix_tree_attribution.py", line 197, in _ps
+    return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/unittest/mock.py", line 1139, in __call__
+    return self._mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/unittest/mock.py", line 1143, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/unittest/mock.py", line 1204, in _execute_mock_call
+    result = effect(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_bounded_sampler_design.py", line 615, in fake_check_output
+    raise AssertionError(f"unexpected ps argv: {argv}")
+AssertionError: unexpected ps argv: ['ps', '-ax', '-o', 'pid=,ppid=,pgid=,uid=,lstart=,comm=']
+
+======================================================================
+FAIL: test_sampler_zero_daemon_matches_unavailable_e2e (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_sampler_zero_daemon_matches_unavailable_e2e)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_bounded_sampler_design.py", line 669, in test_sampler_zero_daemon_matches_unavailable_e2e
+    self.assertEqual(result.worst_state, AttributionState.UNAVAILABLE)
+AssertionError: <AttributionState.OK: 'ok'> != <AttributionState.UNAVAILABLE: 'unavailable'>
+
+======================================================================
+FAIL: test_step3_group_scan_malformed_row_fails_closed_error (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_step3_group_scan_malformed_row_fails_closed_error)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_bounded_sampler_design.py", line 733, in test_step3_group_scan_malformed_row_fails_closed_error
+    result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/nix_tree_attribution.py", line 397, in sample_ps_rows_bounded
+    topo_out = _ps_fail_closed(step_5)
+               ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/nix_tree_attribution.py", line 202, in _ps_fail_closed
+    return _ps(args)
+           ^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/nix_tree_attribution.py", line 197, in _ps
+    return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/unittest/mock.py", line 1139, in __call__
+    return self._mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/unittest/mock.py", line 1143, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/nix/store/5pfmiyh5lgmrmpw97xvhkrayazl79l2z-python3-3.12.14/lib/python3.12/unittest/mock.py", line 1204, in _execute_mock_call
+    result = effect(*args, **kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_bounded_sampler_design.py", line 730, in fake_check_output
+    raise AssertionError(f"unexpected ps argv: {argv}")
+AssertionError: unexpected ps argv: ['ps', '-ax', '-o', 'pid=,ppid=,pgid=,uid=,lstart=,comm=']
+
+======================================================================
+FAIL: test_step3_group_scan_members_used_when_topology_omits_child (tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests.test_step3_group_scan_members_used_when_topology_omits_child)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_bounded_sampler_design.py", line 754, in test_step3_group_scan_members_used_when_topology_omits_child
+    self.assertIn(5200, {row.pid for row in result.rows})
+AssertionError: 5200 not found in {5000}
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.005s
+
+FAILED (failures=9, errors=3)
+exit_code=1

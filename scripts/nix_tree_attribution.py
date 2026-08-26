@@ -3,9 +3,23 @@
 """Observe-only Nix build process-tree attribution for D9c (design slice)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+import subprocess
+from dataclasses import dataclass, field
 from enum import Enum
-from typing import Iterable, Sequence
+from typing import Iterable, Mapping, Sequence
+
+NIX_BASE32_ALPHABET = "0123456789abcdfghijklmnpqrsvwxyz"
+ALLOWED_NIX_COMM_BASENAMES = frozenset({"nix", "nix-build", "nix-daemon"})
+
+BOUNDED_PS_COMM_ONLY = "pid=,comm="
+BOUNDED_PS_IDENTITY = "pid=,ppid=,pgid=,uid=,lstart=,comm=,args="
+BOUNDED_PS_GROUP = "pid=,ppid=,pgid=,uid=,lstart=,comm="
+BOUNDED_PS_TOPOLOGY = "pid=,ppid=,pgid=,uid=,lstart=,comm="
+
+_STORE_COMM_RE = re.compile(
+    r"^/nix/store/([0-9a-z]{32})-([^/]+)/bin/([^/]+)$"
+)
 
 
 class AttributionState(str, Enum):
@@ -50,6 +64,72 @@ class CancelPlan:
     refused: bool = False
 
 
+@dataclass(frozen=True)
+class ProcessIdentitySnapshot:
+    pid: int
+    lstart: str
+    normalized_comm: str
+    uid: int
+
+
+@dataclass(frozen=True)
+class BoundedDiscoveryTrace:
+    step_1_command: list[str]
+    nix_candidates: list[dict[str, object]]
+    step_2_client_pgid: int | None
+    step_3_command: list[str] | None
+    step_4_nix_args_pids: list[int]
+    step_5_topology_command: list[str] | None
+    associated_daemon_pid: int | None
+    daemon_descendant_pids: list[int]
+    complete_tree_pids: list[int]
+
+
+@dataclass(frozen=True)
+class BoundedSampleResult:
+    rows: list[PsRow]
+    worst_state: AttributionState
+    discovery_trace: BoundedDiscoveryTrace
+    note: str | None = None
+    pid_reuse_detected: bool = False
+    identity_snapshots: Mapping[int, ProcessIdentitySnapshot] = field(
+        default_factory=dict
+    )
+
+
+class _BoundedParseError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class _BoundedFields:
+    pid: int
+    ppid: int
+    pgid: int
+    uid: int
+    lstart: str
+    comm: str
+    args: str
+
+
+def normalize_nix_comm(raw: str) -> str | None:
+    if raw in ALLOWED_NIX_COMM_BASENAMES:
+        return raw
+    match = _STORE_COMM_RE.match(raw)
+    if not match:
+        return None
+    store_hash, basename = match.group(1), match.group(3)
+    if any(ch not in NIX_BASE32_ALPHABET for ch in store_hash):
+        return None
+    if basename not in ALLOWED_NIX_COMM_BASENAMES:
+        return None
+    return basename
+
+
+def is_nix_worker_comm(raw: str) -> bool:
+    return normalize_nix_comm(raw) is not None
+
+
 def parse_ps_rows(lines: Iterable[str]) -> list[PsRow]:
     rows: list[PsRow] = []
     for line in lines:
@@ -70,6 +150,511 @@ def parse_ps_rows(lines: Iterable[str]) -> list[PsRow]:
             )
         )
     return rows
+
+
+def _parse_bounded_line(line: str, *, with_args: bool) -> _BoundedFields | None:
+    parts = line.strip().split()
+    if len(parts) < 10:
+        return None
+    try:
+        pid = int(parts[0])
+        ppid = int(parts[1])
+        pgid = int(parts[2])
+        uid = int(parts[3])
+    except ValueError:
+        return None
+    lstart = " ".join(parts[4:9])
+    if with_args:
+        comm = parts[9]
+        args = " ".join(parts[10:]) if len(parts) > 10 else ""
+    else:
+        comm = " ".join(parts[9:])
+        args = ""
+    return _BoundedFields(pid, ppid, pgid, uid, lstart, comm, args)
+
+
+def _fields_to_row(fields: _BoundedFields) -> PsRow:
+    return PsRow(
+        pid=fields.pid,
+        ppid=fields.ppid,
+        pgid=fields.pgid,
+        comm=fields.comm,
+        args=fields.args,
+    )
+
+
+def _identity_of(fields: _BoundedFields) -> ProcessIdentitySnapshot:
+    norm = normalize_nix_comm(fields.comm)
+    return ProcessIdentitySnapshot(
+        pid=fields.pid,
+        lstart=fields.lstart,
+        normalized_comm=norm if norm is not None else fields.comm,
+        uid=fields.uid,
+    )
+
+
+def _identity_conflict(
+    prior: ProcessIdentitySnapshot,
+    current: ProcessIdentitySnapshot,
+) -> bool:
+    return (
+        prior.lstart != current.lstart
+        or prior.normalized_comm != current.normalized_comm
+        or prior.uid != current.uid
+    )
+
+
+def _ps(args: list[str]) -> str:
+    return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL)
+
+
+def _ps_fail_closed(args: list[str]) -> str | None:
+    try:
+        return _ps(args)
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
+
+
+def _parse_comm_discovery(output: str) -> list[tuple[int, str, str]]:
+    found: list[tuple[int, str, str]] = []
+    seen_nix_pids: set[int] = set()
+    for line in output.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            raise _BoundedParseError(f"malformed comm discovery row: {line!r}")
+        pid_s, raw_comm = parts
+        try:
+            pid = int(pid_s)
+        except ValueError as exc:
+            raise _BoundedParseError(
+                f"invalid comm discovery pid: {pid_s!r}"
+            ) from exc
+        norm = normalize_nix_comm(raw_comm)
+        if norm is None:
+            continue
+        if pid in seen_nix_pids:
+            raise _BoundedParseError(f"duplicate comm discovery nix pid: {pid}")
+        seen_nix_pids.add(pid)
+        found.append((pid, raw_comm, norm))
+    return found
+
+
+def _parse_identity_rows(output: str, *, with_args: bool) -> list[_BoundedFields]:
+    rows: list[_BoundedFields] = []
+    seen: set[int] = set()
+    for line in output.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parsed = _parse_bounded_line(line, with_args=with_args)
+        if parsed is None:
+            raise _BoundedParseError(f"malformed identity row: {line!r}")
+        if parsed.pid in seen:
+            raise _BoundedParseError(f"duplicate identity pid: {parsed.pid}")
+        seen.add(parsed.pid)
+        rows.append(parsed)
+    return rows
+
+
+def _parse_topology(output: str) -> list[_BoundedFields]:
+    return _parse_identity_rows(output, with_args=False)
+
+
+def _descendant_pids(root_pid: int, rows: Sequence[_BoundedFields]) -> list[int]:
+    by_ppid: dict[int, list[int]] = {}
+    for row in rows:
+        by_ppid.setdefault(row.ppid, []).append(row.pid)
+    seen = {root_pid}
+    stack = [root_pid]
+    while stack:
+        parent = stack.pop()
+        for child in by_ppid.get(parent, []):
+            if child in seen:
+                continue
+            seen.add(child)
+            stack.append(child)
+    return sorted(seen)
+
+
+def _daemon_token_candidates(
+    rows: Mapping[int, PsRow],
+    *,
+    client_pid: int,
+    client_pgid: int,
+    drv_token: str,
+) -> list[PsRow]:
+    out: list[PsRow] = []
+    for row in rows.values():
+        if row.pid == client_pid or row.pgid == client_pgid:
+            continue
+        if not is_nix_worker_comm(row.comm):
+            continue
+        if drv_token in row.args:
+            out.append(row)
+    return out
+
+
+def _bounded_sample_fail(
+    *,
+    step_1: list[str],
+    trace_candidates: list[dict[str, object]],
+    state: AttributionState,
+    note: str,
+    pid_reuse: bool = False,
+    rows: list[PsRow] | None = None,
+    step_2_pgid: int | None = None,
+    step_3: list[str] | None = None,
+    step_4: list[int] | None = None,
+    step_5: list[str] | None = None,
+    daemon_pid: int | None = None,
+    daemon_desc: list[int] | None = None,
+    complete: list[int] | None = None,
+    identity_snapshots: Mapping[int, ProcessIdentitySnapshot] | None = None,
+) -> BoundedSampleResult:
+    return BoundedSampleResult(
+        rows=rows or [],
+        worst_state=state,
+        discovery_trace=BoundedDiscoveryTrace(
+            step_1_command=step_1,
+            nix_candidates=trace_candidates,
+            step_2_client_pgid=step_2_pgid,
+            step_3_command=step_3,
+            step_4_nix_args_pids=step_4 or [],
+            step_5_topology_command=step_5,
+            associated_daemon_pid=daemon_pid,
+            daemon_descendant_pids=daemon_desc or [],
+            complete_tree_pids=complete or [],
+        ),
+        note=note,
+        pid_reuse_detected=pid_reuse,
+        identity_snapshots=identity_snapshots or {},
+    )
+
+
+def sample_ps_rows_bounded(
+    client_pid: int,
+    drv_token: str | None = None,
+    *,
+    prior_identities: Mapping[int, ProcessIdentitySnapshot] | None = None,
+) -> BoundedSampleResult:
+    priors = prior_identities or {}
+    step_1 = ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]
+    trace_candidates: list[dict[str, object]] = []
+
+    def fail(
+        state: AttributionState,
+        note: str,
+        *,
+        pid_reuse: bool = False,
+        rows: list[PsRow] | None = None,
+        step_2_pgid: int | None = None,
+        step_3: list[str] | None = None,
+        step_4: list[int] | None = None,
+        step_5: list[str] | None = None,
+        daemon_pid: int | None = None,
+        daemon_desc: list[int] | None = None,
+        complete: list[int] | None = None,
+        identity_snapshots: Mapping[int, ProcessIdentitySnapshot] | None = None,
+    ) -> BoundedSampleResult:
+        return _bounded_sample_fail(
+            step_1=step_1,
+            trace_candidates=trace_candidates,
+            state=state,
+            note=note,
+            pid_reuse=pid_reuse,
+            rows=rows,
+            step_2_pgid=step_2_pgid,
+            step_3=step_3,
+            step_4=step_4,
+            step_5=step_5,
+            daemon_pid=daemon_pid,
+            daemon_desc=daemon_desc,
+            complete=complete,
+            identity_snapshots=identity_snapshots,
+        )
+
+    comm_out = _ps_fail_closed(step_1)
+    if comm_out is None:
+        return fail(AttributionState.UNAVAILABLE, "comm discovery failed")
+    try:
+        nix_candidates = _parse_comm_discovery(comm_out)
+    except _BoundedParseError as exc:
+        return fail(AttributionState.ERROR, str(exc))
+    trace_candidates = [
+        {"pid": pid, "raw_comm": raw, "normalized_comm": norm}
+        for pid, raw, norm in nix_candidates
+    ]
+
+    try:
+        client_out = _ps(["ps", "-p", str(client_pid), "-o", BOUNDED_PS_IDENTITY])
+    except subprocess.CalledProcessError:
+        return fail(AttributionState.UNAVAILABLE, "client pid disappeared")
+
+    client_fields = _parse_bounded_line(client_out.strip(), with_args=True)
+    if client_fields is None:
+        return fail(AttributionState.ERROR, "incomplete client identity query")
+    if client_fields.pid != client_pid:
+        return fail(
+            AttributionState.REFUSED,
+            "client response pid mismatch",
+            pid_reuse=True,
+        )
+
+    client_pgid = client_fields.pgid
+    step_3 = ["ps", "-g", str(client_pgid), "-o", BOUNDED_PS_GROUP]
+    group_out = _ps_fail_closed(step_3)
+    if group_out is None:
+        return fail(
+            AttributionState.UNAVAILABLE,
+            "client pgid scan failed",
+            step_2_pgid=client_pgid,
+            step_3=step_3,
+        )
+    try:
+        group_rows = _parse_identity_rows(group_out, with_args=False)
+    except _BoundedParseError as exc:
+        return fail(
+            AttributionState.ERROR,
+            str(exc),
+            step_2_pgid=client_pgid,
+            step_3=step_3,
+        )
+    group_by_pid = {row.pid: row for row in group_rows}
+    group_pids = set(group_by_pid)
+    if client_pid not in group_pids:
+        return fail(
+            AttributionState.ERROR,
+            "client missing from pgid scan",
+            step_2_pgid=client_pgid,
+            step_3=step_3,
+        )
+    for row in group_rows:
+        if row.pgid != client_pgid:
+            return fail(
+                AttributionState.ERROR,
+                "pgid scan row outside client pgid",
+                step_2_pgid=client_pgid,
+                step_3=step_3,
+            )
+
+    rows_by_pid: dict[int, PsRow] = {client_fields.pid: _fields_to_row(client_fields)}
+    identities: dict[int, ProcessIdentitySnapshot] = {
+        client_fields.pid: _identity_of(client_fields)
+    }
+    for pid, row in group_by_pid.items():
+        if pid == client_pid:
+            continue
+        rows_by_pid[pid] = _fields_to_row(
+            _BoundedFields(row.pid, row.ppid, row.pgid, row.uid, row.lstart, row.comm, "")
+        )
+        identities[pid] = _identity_of(row)
+
+    step_4_pids: list[int] = []
+    for pid, _raw, discovery_norm in nix_candidates:
+        if pid == client_pid:
+            continue
+        step_4_pids.append(pid)
+        try:
+            out = _ps(["ps", "-p", str(pid), "-o", BOUNDED_PS_IDENTITY])
+        except subprocess.CalledProcessError:
+            return fail(
+                AttributionState.UNAVAILABLE,
+                "nix candidate disappeared",
+                step_2_pgid=client_pgid,
+                step_3=step_3,
+                step_4=step_4_pids,
+                identity_snapshots=identities,
+            )
+        fields = _parse_bounded_line(out.strip(), with_args=True)
+        if fields is None:
+            return fail(
+                AttributionState.ERROR,
+                "incomplete nix candidate identity query",
+                step_2_pgid=client_pgid,
+                step_3=step_3,
+                step_4=step_4_pids,
+                identity_snapshots=identities,
+            )
+        if fields.pid != pid:
+            return fail(
+                AttributionState.REFUSED,
+                "per-pid response pid mismatch",
+                pid_reuse=True,
+                step_2_pgid=client_pgid,
+                step_3=step_3,
+                step_4=step_4_pids,
+                identity_snapshots=identities,
+            )
+        args_norm = normalize_nix_comm(fields.comm)
+        if args_norm != discovery_norm:
+            return fail(
+                AttributionState.REFUSED,
+                "discovery comm drift from args query",
+                pid_reuse=True,
+                step_2_pgid=client_pgid,
+                step_3=step_3,
+                step_4=step_4_pids,
+                identity_snapshots=identities,
+            )
+        ident = _identity_of(fields)
+        if pid in priors and _identity_conflict(priors[pid], ident):
+            return fail(
+                AttributionState.REFUSED,
+                "identity revalidation failed",
+                pid_reuse=True,
+                step_2_pgid=client_pgid,
+                step_3=step_3,
+                step_4=step_4_pids,
+                identity_snapshots=identities,
+            )
+        rows_by_pid[pid] = _fields_to_row(fields)
+        identities[pid] = ident
+
+    associated_daemon_pid: int | None = None
+    if drv_token:
+        matches = _daemon_token_candidates(
+            rows_by_pid,
+            client_pid=client_pid,
+            client_pgid=client_pgid,
+            drv_token=drv_token,
+        )
+        if len(matches) > 1:
+            return fail(
+                AttributionState.REFUSED,
+                "multiple drv-token daemon candidates",
+                step_2_pgid=client_pgid,
+                step_3=step_3,
+                step_4=step_4_pids,
+                identity_snapshots=identities,
+            )
+        if len(matches) == 0:
+            return fail(
+                AttributionState.UNAVAILABLE,
+                "no drv-token daemon candidate",
+                step_2_pgid=client_pgid,
+                step_3=step_3,
+                step_4=step_4_pids,
+                identity_snapshots=identities,
+            )
+        associated_daemon_pid = matches[0].pid
+
+    step_5 = ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]
+    topo_out = _ps_fail_closed(step_5)
+    if topo_out is None:
+        return fail(
+            AttributionState.UNAVAILABLE,
+            "topology snapshot failed",
+            step_2_pgid=client_pgid,
+            step_3=step_3,
+            step_4=step_4_pids,
+            step_5=step_5,
+            daemon_pid=associated_daemon_pid,
+            identity_snapshots=identities,
+        )
+    try:
+        topology = _parse_topology(topo_out)
+    except _BoundedParseError as exc:
+        return fail(
+            AttributionState.ERROR,
+            str(exc),
+            step_2_pgid=client_pgid,
+            step_3=step_3,
+            step_4=step_4_pids,
+            step_5=step_5,
+            daemon_pid=associated_daemon_pid,
+            identity_snapshots=identities,
+        )
+    topo_by_pid = {row.pid: row for row in topology}
+
+    if associated_daemon_pid is not None and associated_daemon_pid not in topo_by_pid:
+        return fail(
+            AttributionState.UNAVAILABLE,
+            "associated daemon missing from topology snapshot",
+            step_2_pgid=client_pgid,
+            step_3=step_3,
+            step_4=step_4_pids,
+            step_5=step_5,
+            daemon_pid=associated_daemon_pid,
+            identity_snapshots=identities,
+        )
+
+    if associated_daemon_pid is not None:
+        args_ident = identities[associated_daemon_pid]
+        topo_ident = _identity_of(topo_by_pid[associated_daemon_pid])
+        if _identity_conflict(args_ident, topo_ident):
+            return fail(
+                AttributionState.REFUSED,
+                "daemon identity drift between args and topology",
+                pid_reuse=True,
+                step_2_pgid=client_pgid,
+                step_3=step_3,
+                step_4=step_4_pids,
+                step_5=step_5,
+                daemon_pid=associated_daemon_pid,
+                identity_snapshots=identities,
+            )
+        if associated_daemon_pid in priors and _identity_conflict(
+            priors[associated_daemon_pid], args_ident
+        ):
+            return fail(
+                AttributionState.REFUSED,
+                "identity revalidation failed",
+                pid_reuse=True,
+                step_2_pgid=client_pgid,
+                step_3=step_3,
+                step_4=step_4_pids,
+                step_5=step_5,
+                daemon_pid=associated_daemon_pid,
+                identity_snapshots=identities,
+            )
+
+    topo_client_pids = {row.pid for row in topology if row.pgid == client_pgid}
+    client_pgid_members = group_pids | topo_client_pids
+
+    complete: set[int] = set(client_pgid_members)
+    daemon_desc: list[int] = []
+    if associated_daemon_pid is not None:
+        daemon_desc = [
+            pid
+            for pid in _descendant_pids(associated_daemon_pid, topology)
+            if pid != associated_daemon_pid
+        ]
+        complete.update(daemon_desc)
+        complete.add(associated_daemon_pid)
+
+    for pid in sorted(complete):
+        if pid in rows_by_pid:
+            continue
+        topo = topo_by_pid.get(pid)
+        if topo is None:
+            continue
+        rows_by_pid[pid] = _fields_to_row(
+            _BoundedFields(
+                topo.pid, topo.ppid, topo.pgid, topo.uid, topo.lstart, topo.comm, ""
+            )
+        )
+        identities[pid] = _identity_of(topo)
+
+    final_rows = [rows_by_pid[pid] for pid in sorted(rows_by_pid) if pid in complete]
+    return BoundedSampleResult(
+        rows=final_rows,
+        worst_state=AttributionState.OK,
+        discovery_trace=BoundedDiscoveryTrace(
+            step_1_command=step_1,
+            nix_candidates=trace_candidates,
+            step_2_client_pgid=client_pgid,
+            step_3_command=step_3,
+            step_4_nix_args_pids=step_4_pids,
+            step_5_topology_command=step_5,
+            associated_daemon_pid=associated_daemon_pid,
+            daemon_descendant_pids=daemon_desc,
+            complete_tree_pids=sorted(complete),
+        ),
+        identity_snapshots=dict(identities),
+    )
 
 
 def _client_pgid_rows(client_pid: int, rows: Sequence[PsRow]) -> list[PsRow]:
@@ -103,6 +688,8 @@ def _token_daemon_candidates(
     rows: Sequence[PsRow],
     client_pid: int,
     drv_token: str | None,
+    *,
+    comm_filter=_daemon_comm,
 ) -> list[PsRow]:
     if not drv_token:
         return []
@@ -114,25 +701,20 @@ def _token_daemon_candidates(
             continue
         if client_pgid is not None and row.pgid == client_pgid:
             continue
-        if not _daemon_comm(row.comm):
+        if not comm_filter(row.comm):
             continue
         if drv_token in row.args:
             out.append(row)
     return out
 
 
-def observe_nix_build_tree(
+def _observe_tree(
     client_pid: int,
     ps_rows: Sequence[PsRow],
     *,
-    drv_token: str | None = None,
+    drv_token: str | None,
+    daemon_filter,
 ) -> TreeObservation:
-    """Observe owned client PGID plus externally parented daemon/builder association.
-
-    Association is observe-only: drv/store token may identify daemon *candidates*,
-    but the client must never be assumed to be the PPID parent of nix-daemon on Darwin.
-    Ambiguous candidates, token decoys, or unverifiable identity yield REFUSED.
-    """
     if client_pid <= 0:
         return TreeObservation(
             peak_nproc_client_pgid=0,
@@ -181,7 +763,9 @@ def observe_nix_build_tree(
             note="drv token required for daemon association",
         )
 
-    candidates = _token_daemon_candidates(ps_rows, client_pid, drv_token)
+    candidates = _token_daemon_candidates(
+        ps_rows, client_pid, drv_token, comm_filter=daemon_filter
+    )
     if len(candidates) > 1:
         return TreeObservation(
             peak_nproc_client_pgid=len(client_pids),
@@ -218,21 +802,35 @@ def observe_nix_build_tree(
             note="daemon must not be modeled as PPID child of nix-build client",
         )
 
-    daemon_tree = _builder_descendants(daemon.pid, ps_rows)
-    complete |= daemon_tree
-    external_daemons = {daemon.pid}
-
+    complete |= _builder_descendants(daemon.pid, ps_rows)
     return TreeObservation(
         peak_nproc_client_pgid=len(client_pids),
         peak_nproc_complete_tree=len(complete),
         worst_state=AttributionState.OK,
         client_pgid=client.pgid,
         complete_tree_pids=frozenset(complete),
-        observed_daemon_pids=frozenset(external_daemons),
+        observed_daemon_pids=frozenset({daemon.pid}),
         associated_daemon_pid=daemon.pid,
-        decoy_detected=False,
-        same_drv_ambiguity=False,
     )
+
+
+def observe_nix_build_tree(
+    client_pid: int,
+    ps_rows: Sequence[PsRow],
+    *,
+    drv_token: str | None = None,
+) -> TreeObservation:
+    """Observe owned client PGID plus externally parented daemon/builder association."""
+    return _observe_tree(client_pid, ps_rows, drv_token=drv_token, daemon_filter=_daemon_comm)
+
+
+def observe_nix_build_tree_bounded(
+    client_pid: int,
+    ps_rows: Sequence[PsRow],
+    *,
+    drv_token: str | None = None,
+) -> TreeObservation:
+    return _observe_tree(client_pid, ps_rows, drv_token=drv_token, daemon_filter=is_nix_worker_comm)
 
 
 def plan_owned_client_cancel(
@@ -262,9 +860,37 @@ def plan_owned_client_cancel(
     )
 
 
-def sample_ps_rows() -> list[PsRow]:
-    import subprocess
+def plan_owned_client_cancel_bounded(
+    client_pid: int,
+    ps_rows: Sequence[PsRow],
+    *,
+    drv_token: str | None = None,
+) -> CancelPlan:
+    obs = observe_nix_build_tree_bounded(client_pid, ps_rows, drv_token=drv_token)
+    client_members = _client_pgid_rows(client_pid, ps_rows)
+    signal_pids = {r.pid for r in client_members}
 
+    token_matched: set[int] = set()
+    if drv_token:
+        for row in ps_rows:
+            if (
+                drv_token in row.args
+                and row.pid not in signal_pids
+                and is_nix_worker_comm(row.comm)
+            ):
+                token_matched.add(row.pid)
+
+    external = set(obs.complete_tree_pids) - signal_pids
+    return CancelPlan(
+        client_pgid=obs.client_pgid,
+        signal_pids=frozenset(signal_pids),
+        external_pids=frozenset(external),
+        token_matched_pids=frozenset(token_matched),
+        refused=obs.worst_state == AttributionState.REFUSED,
+    )
+
+
+def sample_ps_rows() -> list[PsRow]:
     try:
         out = subprocess.check_output(
             ["ps", "-ax", "-o", "pid=,ppid=,pgid=,comm=,args="],
@@ -279,9 +905,23 @@ def sample_ps_rows() -> list[PsRow]:
 def make_complete_tree_process_cap_observer(drv_token: str):
     from agent_supervisor import ProcessCapSample
 
+    prior_identities: dict[int, ProcessIdentitySnapshot] = {}
+
     def observer(client_pid: int) -> ProcessCapSample:
-        rows = sample_ps_rows()
-        obs = observe_nix_build_tree(client_pid, rows, drv_token=drv_token)
+        nonlocal prior_identities
+        priors = prior_identities if prior_identities else None
+        sample = sample_ps_rows_bounded(
+            client_pid,
+            drv_token=drv_token,
+            prior_identities=priors,
+        )
+        if sample.worst_state != AttributionState.OK:
+            return ProcessCapSample(
+                count=len(sample.rows),
+                stop_reason=f"attribution-{sample.worst_state.value}",
+            )
+        prior_identities = dict(sample.identity_snapshots)
+        obs = observe_nix_build_tree_bounded(client_pid, sample.rows, drv_token=drv_token)
         if obs.worst_state == AttributionState.OK:
             return ProcessCapSample(count=obs.peak_nproc_complete_tree)
         return ProcessCapSample(

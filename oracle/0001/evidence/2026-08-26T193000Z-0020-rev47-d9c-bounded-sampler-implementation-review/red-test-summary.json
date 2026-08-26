@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T193000Z-0020-rev47-d9c-bounded-sampler-implementation-review",
+  "recorded_at_utc": "2026-08-26T19:35:00Z",
+  "revision": "coordinator-implementation-review-gaps",
+  "command": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.provenance.test_d9c_bounded_sampler_design.ImplementationReviewRegressionTests -v",
+  "baseline_commit": "a6aa2d1",
+  "implementation_state": "pre-remediation",
+  "exit_status": 1,
+  "regression_methods_total_final": 18,
+  "initial_red_capture_methods": 14,
+  "test_methods": {
+    "total": 14,
+    "pass": 2,
+    "fail_or_error": 12,
+    "note": "Captured before four final-correction regression tests were added (comm_discovery_skips_non_nix_processes, topology_unions_child_started_between_snapshots, group_topology_parser_preserves_spaced_comm, duplicate_nix_pid_in_comm_discovery_fails_closed_error)."
+  },
+  "runner_events": {
+    "failures": 9,
+    "errors": 3,
+    "total_events": 12
+  },
+  "final_correction_red": {
+    "artifact": "final-correction-red-test-output.txt",
+    "test": "test_topology_unions_child_started_between_snapshots",
+    "pre_fix_outcome": "REFUSED"
+  },
+  "failure_kind": "unbound_local_error_value_error_wrong_state_missing_validation",
+  "raw_output_path": "red-test-output.txt"
+}

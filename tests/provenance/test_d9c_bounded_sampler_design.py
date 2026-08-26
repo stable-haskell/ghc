@@ -211,7 +211,7 @@ class BoundedSamplerDesignTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=None)
 
         self.assertEqual(result.worst_state, AttributionState.OK)
         _assert_no_system_wide_args_capture(calls)
@@ -505,6 +505,7 @@ class ObserverEndToEndDesignTests(unittest.TestCase):
                 complete_tree_pids=[],
             ),
             note="stub",
+            identity_snapshots={},
         )
         with mock.patch.object(
             nta, "sample_ps_rows_bounded", return_value=unavailable
@@ -532,6 +533,294 @@ class ObserveOnlyCancelPreservationTests(unittest.TestCase):
         self.assertEqual(plan.signal_pids, frozenset({5000}))
         self.assertIn(5100, plan.external_pids)
         self.assertFalse(plan.signal_pids & plan.external_pids)
+
+
+class ImplementationReviewRegressionTests(unittest.TestCase):
+    def test_step1_comm_discovery_failure_never_unbound_local(self) -> None:
+        with mock.patch("subprocess.check_output", side_effect=FileNotFoundError("ps")):
+            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+        self.assertIn(
+            result.worst_state,
+            (AttributionState.ERROR, AttributionState.UNAVAILABLE),
+        )
+        self.assertIsNotNone(result.note)
+
+    def test_malformed_comm_discovery_nonempty_row_fails_closed_error(self) -> None:
+        def fake_check_output(argv, *args, **kwargs):
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return "not-a-pid nix-build\n"
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+        self.assertEqual(result.worst_state, AttributionState.ERROR)
+
+    def test_comm_discovery_skips_non_nix_processes(self) -> None:
+        def fake_check_output(argv, *args, **kwargs):
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return (
+                    "1 /sbin/launchd\n"
+                    f"5000 nix-build\n5100 {store_comm('nix-daemon')}\n"
+                )
+            return _standard_external_builder_ps_handler(list(argv))
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+        self.assertEqual(result.worst_state, AttributionState.OK)
+        self.assertIn(5100, {row.pid for row in result.rows})
+
+    def test_invalid_comm_discovery_pid_fails_closed_error(self) -> None:
+        def fake_check_output(argv, *args, **kwargs):
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return "abc nix-build\n"
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+        self.assertEqual(result.worst_state, AttributionState.ERROR)
+
+    def test_malformed_topology_nonempty_row_fails_closed_error(self) -> None:
+        def fake_check_output(argv, *args, **kwargs):
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return f"5000 nix-build\n5100 {store_comm('nix-daemon')}\n"
+            if argv == ["ps", "-p", "5000", "-o", BOUNDED_PS_IDENTITY]:
+                return _client_identity_line()
+            if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
+                return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+            if argv == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]:
+                return _daemon_identity_line()
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
+                return "partial row only\n"
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+        self.assertEqual(result.worst_state, AttributionState.ERROR)
+
+    def test_duplicate_topology_pid_fails_closed_error(self) -> None:
+        dup = "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+
+        def fake_check_output(argv, *args, **kwargs):
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return f"5000 nix-build\n5100 {store_comm('nix-daemon')}\n"
+            if argv == ["ps", "-p", "5000", "-o", BOUNDED_PS_IDENTITY]:
+                return _client_identity_line()
+            if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
+                return dup
+            if argv == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]:
+                return _daemon_identity_line()
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
+                return dup + dup
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+        self.assertEqual(result.worst_state, AttributionState.ERROR)
+
+    def test_per_pid_response_pid_mismatch_refused(self) -> None:
+        def fake_check_output(argv, *args, **kwargs):
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return f"5000 nix-build\n5100 {store_comm('nix-daemon')}\n"
+            if argv == ["ps", "-p", "5000", "-o", BOUNDED_PS_IDENTITY]:
+                return _client_identity_line()
+            if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
+                return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+            if argv == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]:
+                return _daemon_identity_line().replace("5100", "9999", 1)
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+        self.assertEqual(result.worst_state, AttributionState.REFUSED)
+        self.assertTrue(result.pid_reuse_detected)
+
+    def test_client_query_pid_mismatch_refused(self) -> None:
+        def fake_check_output(argv, *args, **kwargs):
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return "5000 nix-build\n"
+            if argv == ["ps", "-p", "5000", "-o", BOUNDED_PS_IDENTITY]:
+                return _client_identity_line().replace("5000", "6000", 1)
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+        self.assertEqual(result.worst_state, AttributionState.REFUSED)
+        self.assertTrue(result.pid_reuse_detected)
+
+    def test_discovery_comm_drift_from_args_query_refused(self) -> None:
+        def fake_check_output(argv, *args, **kwargs):
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return f"5100 {store_comm('nix-daemon')}\n5000 nix-build\n"
+            if argv == ["ps", "-p", "5000", "-o", BOUNDED_PS_IDENTITY]:
+                return _client_identity_line()
+            if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
+                return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+            if argv == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]:
+                return (
+                    "5100 1 5100 0 Wed Aug 26 17:00:00 2026 nix-build "
+                    f"nix-build {DRV_TOKEN}\n"
+                )
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+        self.assertEqual(result.worst_state, AttributionState.REFUSED)
+        self.assertTrue(result.pid_reuse_detected)
+
+    def test_sampler_zero_daemon_matches_unavailable_e2e(self) -> None:
+        def fake_check_output(argv, *args, **kwargs):
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return "5000 nix-build\n"
+            if argv == ["ps", "-p", "5000", "-o", BOUNDED_PS_IDENTITY]:
+                return _client_identity_line()
+            if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
+                return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
+                return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+        self.assertEqual(result.worst_state, AttributionState.UNAVAILABLE)
+        self.assertIn("daemon", (result.note or "").lower())
+
+    def test_sampler_multiple_daemon_matches_refused_e2e(self) -> None:
+        def fake_check_output(argv, *args, **kwargs):
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return (
+                    f"5000 nix-build\n5100 {store_comm('nix-daemon')}\n"
+                    f"5999 {store_comm('nix-daemon')}\n"
+                )
+            if argv == ["ps", "-p", "5000", "-o", BOUNDED_PS_IDENTITY]:
+                return _client_identity_line()
+            if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
+                return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+            if argv == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]:
+                return _daemon_identity_line()
+            if argv == ["ps", "-p", "5999", "-o", BOUNDED_PS_IDENTITY]:
+                return _daemon_identity_line().replace("5100", "5999")
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+        self.assertEqual(result.worst_state, AttributionState.REFUSED)
+        self.assertIn("multiple", (result.note or "").lower())
+
+    def test_observer_cross_poll_identity_drift_refused(self) -> None:
+        phase = {"value": "first"}
+
+        def fake_check_output(argv, *args, **kwargs):
+            if phase["value"] == "first":
+                return _standard_external_builder_ps_handler(list(argv))
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return f"5000 nix-build\n5100 {store_comm('nix-daemon')}\n"
+            if argv == ["ps", "-p", "5000", "-o", BOUNDED_PS_IDENTITY]:
+                return _client_identity_line()
+            if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
+                return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+            if argv == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]:
+                return _daemon_identity_line(lstart="Wed Aug 26 20:00:00 2026")
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
+                return _external_builder_topology_snapshot(
+                    daemon_lstart="Wed Aug 26 20:00:00 2026"
+                )
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            observer = nta.make_complete_tree_process_cap_observer(DRV_TOKEN)
+            first = observer(5000)
+            phase["value"] = "second"
+            second = observer(5000)
+        self.assertIsNone(first.stop_reason)
+        self.assertEqual(second.stop_reason, "attribution-refused")
+
+    def test_step3_group_scan_malformed_row_fails_closed_error(self) -> None:
+        def fake_check_output(argv, *args, **kwargs):
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return "5000 nix-build\n"
+            if argv == ["ps", "-p", "5000", "-o", BOUNDED_PS_IDENTITY]:
+                return _client_identity_line()
+            if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
+                return "broken row\n"
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+        self.assertEqual(result.worst_state, AttributionState.ERROR)
+
+    def test_step3_group_scan_members_used_when_topology_omits_child(self) -> None:
+        def fake_check_output(argv, *args, **kwargs):
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return "5000 nix-build\n"
+            if argv == ["ps", "-p", "5000", "-o", BOUNDED_PS_IDENTITY]:
+                return _client_identity_line()
+            if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
+                return (
+                    "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+                    "5200 5000 5000 501 Wed Aug 26 18:00:02 2026 bash\n"
+                )
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
+                return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=None)
+        self.assertEqual(result.worst_state, AttributionState.OK)
+        self.assertIn(5200, {row.pid for row in result.rows})
+
+    def test_topology_unions_child_started_between_snapshots(self) -> None:
+        def fake_check_output(argv, *args, **kwargs):
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return "5000 nix-build\n"
+            if argv == ["ps", "-p", "5000", "-o", BOUNDED_PS_IDENTITY]:
+                return _client_identity_line()
+            if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
+                return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
+                return (
+                    "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+                    "5300 5000 5000 501 Wed Aug 26 18:00:03 2026 bash\n"
+                )
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=None)
+        self.assertEqual(result.worst_state, AttributionState.OK)
+        self.assertFalse(result.pid_reuse_detected)
+        self.assertEqual({row.pid for row in result.rows}, {5000, 5300})
+
+    def test_group_topology_parser_preserves_spaced_comm(self) -> None:
+        line = "5200 5000 5000 501 Wed Aug 26 18:00:02 2026 my spaced comm"
+        fields = nta._parse_bounded_line(line, with_args=False)
+        self.assertIsNotNone(fields)
+        assert fields is not None
+        self.assertEqual(fields.comm, "my spaced comm")
+
+    def test_duplicate_nix_pid_in_comm_discovery_fails_closed_error(self) -> None:
+        def fake_check_output(argv, *args, **kwargs):
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return "5000 nix-build\n5000 nix-build\n"
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+        self.assertEqual(result.worst_state, AttributionState.ERROR)
+        self.assertIn("duplicate", (result.note or "").lower())
+
+    def test_legacy_observe_accepts_nix_custom_bounded_rejects(self) -> None:
+        rows = parse_ps_rows(
+            [
+                "PID PPID PGID COMM ARGS",
+                f"5000 4999 5000 nix-build nix-build --check {DRV_TOKEN}",
+                f"5100 1 5100 nix-custom nix-custom {DRV_TOKEN}",
+            ]
+        )
+        legacy = nta.observe_nix_build_tree(5000, rows, drv_token=DRV_TOKEN)
+        bounded = nta.observe_nix_build_tree_bounded(5000, rows, drv_token=DRV_TOKEN)
+        self.assertEqual(legacy.worst_state, AttributionState.OK)
+        self.assertEqual(bounded.worst_state, AttributionState.UNAVAILABLE)
+        self.assertFalse(nta.is_nix_worker_comm("nix-custom"))
+        self.assertTrue(nta._daemon_comm("nix-custom"))
 
 
 if __name__ == "__main__":
