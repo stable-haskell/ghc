@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 3340,
+  "file_count": 3351,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 56592,
-      "sha256": "01f5d96b46b933fbefbdec2ebbe92840c8287895d7ce8a14dc889875947e30a9"
+      "bytes": 56529,
+      "sha256": "c1a00827af794a531bcc1d4c46ebd243c45ab6bd1fd9313438e7e9d882c4bad8"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -14033,6 +14033,61 @@
       "path": "oracle/0001/evidence/2026-08-26T093500Z-0020-rev44-first-realization-failure-adversarial-review/review.json",
       "bytes": 6607,
       "sha256": "67eba7385080a35fe10d3e1eae82bf19731ece775af29a3ef283c5c65059ad56"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/README.md",
+      "bytes": 1088,
+      "sha256": "2b77b64c4c8850901affe53da6228f0f7b0febd7ed7a33f596a4978b4f7148f7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/SHA256SUMS",
+      "bytes": 804,
+      "sha256": "2ff2423480404a2e3fcb9b63ba4c3ad4ba276733735f9d2701f9e92b4817cb2c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/artifact-hashes.json",
+      "bytes": 1032,
+      "sha256": "6a7397d7fd51346e06fc1adc4d98e26bc260119801762c72f766b6db97644dd7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/attribution-comparison.md",
+      "bytes": 1544,
+      "sha256": "32d83222f87b7bdf73b795655a1c454af938710032392aa2467e1023cde1c2a7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/command-transcript.txt",
+      "bytes": 429,
+      "sha256": "ca1a6a7dd3caf9da0cdf626fe6b6f2c2ddfd23a3216854083255d5f57dea98e3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/comparison-042300Z.md",
+      "bytes": 1229,
+      "sha256": "2c8da9d5ac63a49bfe292fb0e89b5a2a4c4d4790b317b085137bee0738442355"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/consistency-review.json",
+      "bytes": 1254,
+      "sha256": "fb4af92dfa7c92064fe187a1816fb8b5895efc810ae819f058d635bf8c40e040"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/findings.json",
+      "bytes": 4496,
+      "sha256": "5ea7e0538283968a84dff323fb5d5de0249df7fb3055c0a8a596c450d4fa65d8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/limitations-and-next-diagnostic.md",
+      "bytes": 1736,
+      "sha256": "357adbcabfec40323128989b67169678f46e5ee916cee7434ce12a502bcc9bed"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/process-shape-sample.json",
+      "bytes": 1755,
+      "sha256": "d8aa3da3b5f774952afc18bb8e38e3669c4bf329227f0c0419adda857184e9fb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/review.json",
+      "bytes": 1761,
+      "sha256": "b69546543375862b95651abe337a28cdc577df108c8a85161bb715298466075a"
     },
     {
       "path": "oracle/0001/evidence/2026-08-26T100000Z-0020-rev45-stage2-src-lib-include-causal-characterization/README.md",

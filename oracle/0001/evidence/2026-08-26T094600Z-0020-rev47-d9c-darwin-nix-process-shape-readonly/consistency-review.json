@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "kind": "evidence_package_consistency_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly-consistency-review",
+  "review_question": "Do review.json severity counts match findings.json exactly?",
+  "baseline_commit": "88a2507",
+  "evidence_id": "2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly",
+  "checks": {
+    "findings_array_length": 10,
+    "severity_tally_from_findings": {
+      "P0": 0,
+      "P1": 4,
+      "P2": 3,
+      "P3": 3
+    },
+    "review_json_p_counts": {
+      "p0_count": 0,
+      "p1_count": 4,
+      "p2_count": 3,
+      "p3_count": 3
+    },
+    "counts_match": true,
+    "process_shape_sample_modified": false,
+    "implementation_or_tests_modified": false
+  },
+  "reconciliation_applied": {
+    "restored_findings": ["P2-02", "P3-01", "P3-02", "P3-03"],
+    "note": "Initial findings.json omitted four entries present in adversarial review transcript."
+  },
+  "verdict": {
+    "package_internally_consistent": true,
+    "launch_permitted_now": false,
+    "live_proof_permitted": false
+  },
+  "review_completed_at_utc": "2026-08-26T09:56:00Z",
+  "reviewer_kind": "fresh_read_only_consistency"
+}

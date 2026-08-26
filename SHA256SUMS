@@ -26,7 +26,7 @@ b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f  docs/architect
 fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530  docs/operations/RESOURCE-BUDGETS.md
 d463cbf4dec23ef38abbff053a4c4c32cd0e1dae4a59a303a7ac76a2d92608ab  docs/operations/REVIEW-CHECKLIST.md
 7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe  docs/operations/SECURITY-AND-SUPPLY-CHAIN.md
-01f5d96b46b933fbefbdec2ebbe92840c8287895d7ce8a14dc889875947e30a9  docs/progress/index.html
+c1a00827af794a531bcc1d4c46ebd243c45ab6bd1fd9313438e7e9d882c4bad8  docs/progress/index.html
 c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/SOURCE-REGISTER.md
 5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3  docs/roadmap/FILE-OWNERSHIP.md
 52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09  docs/roadmap/INTERFACE-MAP.md
@@ -2804,6 +2804,17 @@ f6f88d8165a49e17046bb539185b8ee04d751e0a56455ed68cdd99ad87130b5c  oracle/0001/ev
 6a3b93ec6112725521623ed25f91547d37369d74964d33b5b9e770324b4baa48  oracle/0001/evidence/2026-08-26T093500Z-0020-rev44-first-realization-failure-adversarial-review/README.md
 4aec1c2c7bb3163d396d523846ee1db68035e27ff2d5d5046d728a5f8cf7030f  oracle/0001/evidence/2026-08-26T093500Z-0020-rev44-first-realization-failure-adversarial-review/findings.json
 67eba7385080a35fe10d3e1eae82bf19731ece775af29a3ef283c5c65059ad56  oracle/0001/evidence/2026-08-26T093500Z-0020-rev44-first-realization-failure-adversarial-review/review.json
+2b77b64c4c8850901affe53da6228f0f7b0febd7ed7a33f596a4978b4f7148f7  oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/README.md
+2ff2423480404a2e3fcb9b63ba4c3ad4ba276733735f9d2701f9e92b4817cb2c  oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/SHA256SUMS
+6a7397d7fd51346e06fc1adc4d98e26bc260119801762c72f766b6db97644dd7  oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/artifact-hashes.json
+32d83222f87b7bdf73b795655a1c454af938710032392aa2467e1023cde1c2a7  oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/attribution-comparison.md
+ca1a6a7dd3caf9da0cdf626fe6b6f2c2ddfd23a3216854083255d5f57dea98e3  oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/command-transcript.txt
+2c8da9d5ac63a49bfe292fb0e89b5a2a4c4d4790b317b085137bee0738442355  oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/comparison-042300Z.md
+fb4af92dfa7c92064fe187a1816fb8b5895efc810ae819f058d635bf8c40e040  oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/consistency-review.json
+5ea7e0538283968a84dff323fb5d5de0249df7fb3055c0a8a596c450d4fa65d8  oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/findings.json
+357adbcabfec40323128989b67169678f46e5ee916cee7434ce12a502bcc9bed  oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/limitations-and-next-diagnostic.md
+d8aa3da3b5f774952afc18bb8e38e3669c4bf329227f0c0419adda857184e9fb  oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/process-shape-sample.json
+b69546543375862b95651abe337a28cdc577df108c8a85161bb715298466075a  oracle/0001/evidence/2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly/review.json
 1d1d9265d745e117944ee70d7cc75427b2745a296d363a7920e93b34ffa636f4  oracle/0001/evidence/2026-08-26T100000Z-0020-rev45-stage2-src-lib-include-causal-characterization/README.md
 9619021102fff94b4313a0f5267a22b66033389e952749720ffe4733f85d9c07  oracle/0001/evidence/2026-08-26T100000Z-0020-rev45-stage2-src-lib-include-causal-characterization/characterization.json
 7f108e734abdac502c45e30fa5acd8ad28c99ec804199f78cd1f97c98234cdbc  oracle/0001/evidence/2026-08-26T104500Z-0020-rev45-stage2-src-lib-include-materialize-adversarial-review/README.md

@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "kind": "read_only_process_shape_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly-adversarial-review",
+  "review_question": "Is the 094600Z read-only Darwin Nix process-shape slice sufficient to permit launcher wiring or live proof?",
+  "baseline_commit": "88a2507",
+  "verdict": {
+    "slice_methodology_compliant": true,
+    "slice_evidence_accepted": true,
+    "launcher_wiring_permitted": false,
+    "live_proof_permitted": false,
+    "launch_permitted_now": false,
+    "active_builder_attribution": "UNAVAILABLE",
+    "text": "094600Z read-only slice is methodology-compliant and correctly classifies active-builder attribution UNAVAILABLE. It documents live Darwin comm/token gaps vs nix_tree_attribution.py but does not permit launcher wiring or live proof."
+  },
+  "finding_counts": {
+    "p0_count": 0,
+    "p1_count": 4,
+    "p2_count": 3,
+    "p3_count": 3,
+    "total_findings": 10
+  },
+  "p0_count": 0,
+  "p1_count": 4,
+  "p2_count": 3,
+  "p3_count": 3,
+  "findings_path": "findings.json",
+  "findings_reconciled_at_utc": "2026-08-26T09:56:00Z",
+  "reconciliation_note": "finding_counts derived from findings.json array; restored P2-02 and P3-01..03 omitted from initial integration.",
+  "consistency_review": {
+    "review_id": "2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly-consistency-review",
+    "review_completed_at_utc": "2026-08-26T09:56:00Z",
+    "reviewer_kind": "fresh_read_only_consistency",
+    "counts_match_findings_array": true,
+    "process_shape_sample_unchanged": true
+  },
+  "review_completed_at_utc": "2026-08-26T09:50:00Z",
+  "reviewer_kind": "fresh_read_only_adversarial"
+}

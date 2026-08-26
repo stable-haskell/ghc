@@ -1,0 +1,16 @@
+# Read-only Darwin Nix process-shape validation
+# baseline: 88a2507
+# recorded: 2026-08-26T09:47:46Z
+# no process/build started
+
+# Phase 1: discover pid+comm only (no argv in discovery pass)
+ps -ax -o pid=,comm=
+
+# Phase 2: per discovered PID, per-field query (example idle daemon)
+ps -p 98479 -o pid=
+ps -p 98479 -o ppid=
+ps -p 98479 -o pgid=
+ps -p 98479 -o uid=
+ps -p 98479 -o lstart=
+ps -p 98479 -o comm=
+ps -p 98479 -o args=

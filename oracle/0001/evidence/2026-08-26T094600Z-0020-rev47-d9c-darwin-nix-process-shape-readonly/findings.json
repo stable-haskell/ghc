@@ -1,0 +1,102 @@
+[
+  {
+    "id": "P1-01",
+    "severity": "P1",
+    "status": "open_blocks_launch",
+    "title": "Store-path comm breaks _daemon_comm on live Darwin",
+    "detail": "Literal exact-comm discovery returned zero rows. Idle daemon comm is /nix/store/.../bin/nix-daemon; _daemon_comm() returns false. Wiring make_complete_tree_process_cap_observer against unnormalized ps rows would miss this daemon.",
+    "artifacts": [
+      "process-shape-sample.json",
+      "attribution-comparison.md",
+      "scripts/nix_tree_attribution.py"
+    ]
+  },
+  {
+    "id": "P1-02",
+    "severity": "P1",
+    "status": "open_blocks_launch",
+    "title": "Idle drv token absent; live token association untested",
+    "detail": "Rev47 drv token c6x86xrqcx6f5sdcdcwyzcmk8phsy82i not present in idle daemon argv. _token_daemon_candidates() behavior on this host unvalidated; synthetic fixtures assume token-bearing daemon args during active build.",
+    "artifacts": [
+      "process-shape-sample.json",
+      "tests/provenance/test_d9c_supervision_contract_characterization.py"
+    ]
+  },
+  {
+    "id": "P1-03",
+    "severity": "P1",
+    "status": "open_blocks_launch",
+    "title": "Active builder attribution UNAVAILABLE",
+    "detail": "No nix-build client at sample time. Builder ppid descent and complete-tree peak_nproc neither proven nor falsified. Consistent with 042300Z client-PGID-only supervision scope.",
+    "artifacts": [
+      "process-shape-sample.json",
+      "comparison-042300Z.md",
+      "oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth/errata.json"
+    ]
+  },
+  {
+    "id": "P1-04",
+    "severity": "P1",
+    "status": "open_blocks_launch",
+    "title": "Prior launch-integration blockers unchanged",
+    "detail": "094600Z does not remediate 173000Z P1 items: d9c_launch_contract.py absent, launch-contract telemetry missing, association path fixture-only. Slice is diagnostic evidence only.",
+    "artifacts": [
+      "oracle/0001/evidence/2026-08-26T173000Z-0020-rev47-d9c-supervision-contract-slice-design/wiring-findings.json",
+      "limitations-and-next-diagnostic.md"
+    ]
+  },
+  {
+    "id": "P2-01",
+    "severity": "P2",
+    "status": "accepted_residual",
+    "title": "sample_ps_rows() still uses broad ps argv capture",
+    "detail": "Production attribution samples ps -ax with args for all processes. This slice correctly avoided that pattern; wiring without comm normalization and bounded per-PID sampling reintroduces broad capture.",
+    "artifacts": ["scripts/nix_tree_attribution.py"]
+  },
+  {
+    "id": "P2-02",
+    "severity": "P2",
+    "status": "open_documentation",
+    "title": "Command transcript lacks discovery filter trace",
+    "detail": "command-transcript.txt records commands and one PID example but not phase-1 raw output or filter application. Structured JSON sufficient for classification; weak for independent replay.",
+    "artifacts": ["command-transcript.txt"]
+  },
+  {
+    "id": "P2-03",
+    "severity": "P2",
+    "status": "accepted_residual",
+    "title": "042300Z and 094600Z jointly insufficient for complete-tree proof",
+    "detail": "042300Z had live build without daemon ps rows; 094600Z has idle daemon shape without active build. Complementary gaps, not composable live proof.",
+    "artifacts": [
+      "comparison-042300Z.md",
+      "oracle/0001/evidence/2026-08-26T042300Z-0020-rev47-d9b-paths-srchash-capture-standing-auth/measurements.json"
+    ]
+  },
+  {
+    "id": "P3-01",
+    "severity": "P3",
+    "status": "informational",
+    "title": "lstart and uid captured but unused by attribution",
+    "detail": "process-shape-sample.json records uid=0 and lstart; nix_tree_attribution.py PsRow and association logic do not consume these fields.",
+    "artifacts": [
+      "process-shape-sample.json",
+      "scripts/nix_tree_attribution.py"
+    ]
+  },
+  {
+    "id": "P3-02",
+    "severity": "P3",
+    "status": "informational",
+    "title": "README listed review artifacts before review completed",
+    "detail": "README.md references review.json and findings.json as package artifacts; initial integration omitted P2-02 and P3 findings from findings.json until this reconciliation.",
+    "artifacts": ["README.md"]
+  },
+  {
+    "id": "P3-03",
+    "severity": "P3",
+    "status": "informational",
+    "title": "Single idle snapshot only",
+    "detail": "One daemon PID at one timestamp. No builder comm/args shape, no multi-daemon ambiguity sample.",
+    "artifacts": ["process-shape-sample.json"]
+  }
+]

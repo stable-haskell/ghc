@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "evidence_id": "2026-08-26T094600Z-0020-rev47-d9c-darwin-nix-process-shape-readonly",
+  "recorded_at_utc": "2026-08-26T09:47:46Z",
+  "baseline_commit": "88a2507",
+  "host_os": "darwin",
+  "nix_version_from_argv": "2.35.2",
+  "method": {
+    "phase_1": "ps -ax -o pid=,comm= filtered to exact comm {nix,nix-build,nix-daemon,nix-store,nix-instantiate,nix-builders}, comm prefix nix-, or known worker store-path suffix /nix-daemon /nix-build /nix-store /nix-instantiate",
+    "phase_2": "ps -p <pid> per-field queries for pid ppid pgid uid lstart comm args only for discovered PIDs",
+    "no_broad_ps_argv_capture": true,
+    "no_process_or_build_started": true
+  },
+  "comm_exact_literal_discovery": [],
+  "comm_worker_suffix_discovery": [
+    {
+      "pid": 98479,
+      "comm": "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon"
+    }
+  ],
+  "process_rows": [
+    {
+      "pid": 98479,
+      "ppid": 1,
+      "pgid": 98479,
+      "uid": 0,
+      "lstart": "Wed 26 Aug 11:10:23 2026",
+      "comm": "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon",
+      "args": "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon",
+      "discovery_comm": "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon",
+      "drv_token_present_in_argv": false,
+      "drv_token_checked": "c6x86xrqcx6f5sdcdcwyzcmk8phsy82i",
+      "attribution_daemon_comm_match": false
+    }
+  ],
+  "classification": {
+    "active_nix_build_client": "absent",
+    "idle_nix_daemon": "present",
+    "active_builder_attribution": "UNAVAILABLE",
+    "active_builder_attribution_note": "No active nix-build client at sample time; builder-tree association neither proven nor falsified."
+  }
+}
