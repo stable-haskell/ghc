@@ -1,0 +1,32 @@
+test_already_returncoded_cleanup_sends_zero_signals (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests) ... ERROR
+test_verify_failure_after_popen_keeps_counted_slot (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests) ... ERROR
+test_reserve_slot_lock_contention_bounded (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests) ... ERROR
+
+======================================================================
+ERROR: test_already_returncoded_cleanup_sends_zero_signals (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py", line 216, in setUp
+    self._isolated_reaper = _AutonomousReaper(start_daemon=True)
+TypeError: __init__() got an unexpected keyword argument 'start_daemon'
+
+======================================================================
+ERROR: test_verify_failure_after_popen_keeps_counted_slot (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py", line 216, in setUp
+    self._isolated_reaper = _AutonomousReaper(start_daemon=True)
+TypeError: __init__() got an unexpected keyword argument 'start_daemon'
+
+======================================================================
+ERROR: test_reserve_slot_lock_contention_bounded (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py", line 216, in setUp
+    self._isolated_reaper = _AutonomousReaper(start_daemon=True)
+TypeError: __init__() got an unexpected keyword argument 'start_daemon'
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.001s
+
+FAILED (errors=3)

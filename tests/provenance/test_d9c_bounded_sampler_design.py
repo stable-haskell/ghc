@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import nix_tree_attribution as nta  # noqa: E402
+from d9c_subprocess_budget import BoundedSubprocessResult  # noqa: E402
 from nix_tree_attribution import (  # noqa: E402
     AttributionState,
     parse_ps_rows,
@@ -27,6 +28,26 @@ BOUNDED_PS_COMM_ONLY = "pid=,comm="
 BOUNDED_PS_TOPOLOGY = "pid=,ppid=,pgid=,uid=,lstart=,comm="
 
 EXPECTED_ALLOWED_BASENAMES = frozenset({"nix", "nix-build", "nix-daemon"})
+
+
+def _bounded_completed(cmd, *, returncode=0, stdout="", stderr="") -> BoundedSubprocessResult:
+    return BoundedSubprocessResult(
+        args=list(cmd),
+        returncode=returncode,
+        stdout=stdout,
+        stderr=stderr,
+        child_pid=4242,
+        reaped=True,
+    )
+
+
+def _observer_deadlines():
+    from d9c_supervision_contract import (
+        d9c_supervision_deadlines_from_probe_contract,
+        load_probe_contract,
+    )
+
+    return d9c_supervision_deadlines_from_probe_contract(load_probe_contract())
 
 
 def store_comm(basename: str, *, store_hash: str = STORE_HASH) -> str:
@@ -175,7 +196,7 @@ class BoundedSamplerDesignTests(unittest.TestCase):
             return _standard_external_builder_ps_handler(list(argv))
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
 
         self.assertEqual(result.worst_state, AttributionState.OK)
         _assert_no_system_wide_args_capture(calls)
@@ -211,7 +232,7 @@ class BoundedSamplerDesignTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=None)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=None)
 
         self.assertEqual(result.worst_state, AttributionState.OK)
         _assert_no_system_wide_args_capture(calls)
@@ -225,7 +246,7 @@ class BoundedSamplerDesignTests(unittest.TestCase):
             return _standard_external_builder_ps_handler(list(argv))
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
 
         nix_args = [c for c in calls if c == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]]
         self.assertEqual(len(nix_args), 1)
@@ -237,7 +258,7 @@ class BoundedSamplerDesignTests(unittest.TestCase):
             return _standard_external_builder_ps_handler(list(argv))
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
 
         trace = result.discovery_trace
         self.assertEqual(trace.step_1_command, ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY])
@@ -261,7 +282,7 @@ class CompleteTreeTopologyDesignTests(unittest.TestCase):
             return _standard_external_builder_ps_handler(list(argv))
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
 
         self.assertEqual(result.worst_state, AttributionState.OK)
         _assert_no_system_wide_args_capture(calls)
@@ -297,7 +318,7 @@ class SamplerFailClosedDesignTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
 
         self.assertEqual(result.worst_state, AttributionState.UNAVAILABLE)
         self.assertIn("disappeared", (result.note or "").lower())
@@ -317,7 +338,7 @@ class SamplerFailClosedDesignTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
 
         self.assertEqual(result.worst_state, AttributionState.UNAVAILABLE)
         self.assertIn("topology", (result.note or "").lower())
@@ -331,7 +352,7 @@ class SamplerFailClosedDesignTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
 
         self.assertEqual(result.worst_state, AttributionState.ERROR)
         self.assertIn("incomplete", (result.note or "").lower())
@@ -361,7 +382,7 @@ class SamplerFailClosedDesignTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(
+            result = nta.sample_ps_rows_legacy_unbounded(
                 client_pid=5000,
                 drv_token=DRV_TOKEN,
                 prior_identities={5100: prior},
@@ -396,7 +417,7 @@ class SamplerFailClosedDesignTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(
+            result = nta.sample_ps_rows_legacy_unbounded(
                 client_pid=5000,
                 drv_token=DRV_TOKEN,
                 prior_identities={5100: prior},
@@ -428,7 +449,7 @@ class SamplerFailClosedDesignTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(
+            result = nta.sample_ps_rows_legacy_unbounded(
                 client_pid=5000,
                 drv_token=DRV_TOKEN,
                 prior_identities={5100: prior},
@@ -454,7 +475,7 @@ class SamplerFailClosedDesignTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
 
         self.assertEqual(result.worst_state, AttributionState.REFUSED)
         self.assertTrue(result.pid_reuse_detected)
@@ -478,11 +499,18 @@ class AttributionFailClosedDesignTests(unittest.TestCase):
 
 class ObserverEndToEndDesignTests(unittest.TestCase):
     def test_observer_associates_store_path_daemon_with_builder_tree(self) -> None:
-        def fake_check_output(argv, *args, **kwargs):
-            return _standard_external_builder_ps_handler(list(argv))
+        def bounded_side_effect(cmd, **kwargs):
+            out = _standard_external_builder_ps_handler(list(cmd))
+            return _bounded_completed(cmd, stdout=out)
 
-        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            observer = nta.make_complete_tree_process_cap_observer(DRV_TOKEN)
+        with mock.patch(
+            "d9c_subprocess_budget.run_bounded_subprocess",
+            side_effect=bounded_side_effect,
+        ):
+            observer = nta.make_complete_tree_process_cap_observer(
+                DRV_TOKEN,
+                supervision_deadlines=_observer_deadlines(),
+            )
             sample = observer(5000)
 
         self.assertIsNone(sample.stop_reason)
@@ -511,7 +539,10 @@ class ObserverEndToEndDesignTests(unittest.TestCase):
             nta, "sample_ps_rows_bounded", return_value=unavailable
         ) as bounded:
             with mock.patch.object(nta, "sample_ps_rows") as broad:
-                observer = nta.make_complete_tree_process_cap_observer(DRV_TOKEN)
+                observer = nta.make_complete_tree_process_cap_observer(
+                DRV_TOKEN,
+                supervision_deadlines=_observer_deadlines(),
+            )
                 sample = observer(5000)
         bounded.assert_called_once()
         broad.assert_not_called()
@@ -538,7 +569,7 @@ class ObserveOnlyCancelPreservationTests(unittest.TestCase):
 class ImplementationReviewRegressionTests(unittest.TestCase):
     def test_step1_comm_discovery_failure_never_unbound_local(self) -> None:
         with mock.patch("subprocess.check_output", side_effect=FileNotFoundError("ps")):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
         self.assertIn(
             result.worst_state,
             (AttributionState.ERROR, AttributionState.UNAVAILABLE),
@@ -552,7 +583,7 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
         self.assertEqual(result.worst_state, AttributionState.ERROR)
 
     def test_comm_discovery_skips_non_nix_processes(self) -> None:
@@ -565,7 +596,7 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
             return _standard_external_builder_ps_handler(list(argv))
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
         self.assertEqual(result.worst_state, AttributionState.OK)
         self.assertIn(5100, {row.pid for row in result.rows})
 
@@ -576,7 +607,7 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
         self.assertEqual(result.worst_state, AttributionState.ERROR)
 
     def test_malformed_topology_nonempty_row_fails_closed_error(self) -> None:
@@ -594,7 +625,7 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
         self.assertEqual(result.worst_state, AttributionState.ERROR)
 
     def test_duplicate_topology_pid_fails_closed_error(self) -> None:
@@ -614,7 +645,7 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
         self.assertEqual(result.worst_state, AttributionState.ERROR)
 
     def test_per_pid_response_pid_mismatch_refused(self) -> None:
@@ -630,7 +661,7 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
         self.assertEqual(result.worst_state, AttributionState.REFUSED)
         self.assertTrue(result.pid_reuse_detected)
 
@@ -643,7 +674,7 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
         self.assertEqual(result.worst_state, AttributionState.REFUSED)
         self.assertTrue(result.pid_reuse_detected)
 
@@ -663,7 +694,7 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
         self.assertEqual(result.worst_state, AttributionState.REFUSED)
         self.assertTrue(result.pid_reuse_detected)
 
@@ -680,7 +711,7 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
         self.assertEqual(result.worst_state, AttributionState.UNAVAILABLE)
         self.assertIn("daemon", (result.note or "").lower())
 
@@ -702,32 +733,51 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
         self.assertEqual(result.worst_state, AttributionState.REFUSED)
         self.assertIn("multiple", (result.note or "").lower())
 
     def test_observer_cross_poll_identity_drift_refused(self) -> None:
         phase = {"value": "first"}
 
-        def fake_check_output(argv, *args, **kwargs):
+        def bounded_side_effect(cmd, **kwargs):
             if phase["value"] == "first":
-                return _standard_external_builder_ps_handler(list(argv))
+                out = _standard_external_builder_ps_handler(list(cmd))
+                return _bounded_completed(cmd, stdout=out)
+            argv = list(cmd)
             if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
-                return f"5000 nix-build\n5100 {store_comm('nix-daemon')}\n"
+                return _bounded_completed(
+                    argv, stdout=f"5000 nix-build\n5100 {store_comm('nix-daemon')}\n"
+                )
             if argv == ["ps", "-p", "5000", "-o", BOUNDED_PS_IDENTITY]:
-                return _client_identity_line()
+                return _bounded_completed(argv, stdout=_client_identity_line())
             if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
-                return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+                return _bounded_completed(
+                    argv,
+                    stdout="5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n",
+                )
             if argv == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]:
-                return _daemon_identity_line(lstart="Wed Aug 26 20:00:00 2026")
+                return _bounded_completed(
+                    argv,
+                    stdout=_daemon_identity_line(lstart="Wed Aug 26 20:00:00 2026"),
+                )
             if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
-                return _external_builder_topology_snapshot(
-                    daemon_lstart="Wed Aug 26 20:00:00 2026"
+                return _bounded_completed(
+                    argv,
+                    stdout=_external_builder_topology_snapshot(
+                        daemon_lstart="Wed Aug 26 20:00:00 2026"
+                    ),
                 )
             raise AssertionError(f"unexpected ps argv: {argv}")
 
-        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            observer = nta.make_complete_tree_process_cap_observer(DRV_TOKEN)
+        with mock.patch(
+            "d9c_subprocess_budget.run_bounded_subprocess",
+            side_effect=bounded_side_effect,
+        ):
+            observer = nta.make_complete_tree_process_cap_observer(
+                DRV_TOKEN,
+                supervision_deadlines=_observer_deadlines(),
+            )
             first = observer(5000)
             phase["value"] = "second"
             second = observer(5000)
@@ -745,7 +795,7 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
         self.assertEqual(result.worst_state, AttributionState.ERROR)
 
     def test_step3_group_scan_members_used_when_topology_omits_child(self) -> None:
@@ -764,7 +814,7 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=None)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=None)
         self.assertEqual(result.worst_state, AttributionState.OK)
         self.assertIn(5200, {row.pid for row in result.rows})
 
@@ -784,7 +834,7 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=None)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=None)
         self.assertEqual(result.worst_state, AttributionState.OK)
         self.assertFalse(result.pid_reuse_detected)
         self.assertEqual({row.pid for row in result.rows}, {5000, 5300})
@@ -803,7 +853,7 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            result = nta.sample_ps_rows_bounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
         self.assertEqual(result.worst_state, AttributionState.ERROR)
         self.assertIn("duplicate", (result.note or "").lower())
 

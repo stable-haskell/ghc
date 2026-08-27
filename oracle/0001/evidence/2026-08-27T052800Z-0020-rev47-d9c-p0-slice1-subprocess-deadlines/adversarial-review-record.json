@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice1_adversarial_review",
+  "reviewed_at": null,
+  "reviewed_at_status": "unknown",
+  "review_sequence": 16,
+  "parent_commit": "a21f049d2af0a46f14cabe04c805e195742e46ee",
+  "slice_id": "d9c-p0-slice1-subprocess-deadlines",
+  "evidence_id": "2026-08-27T052800Z-0020-rev47-d9c-p0-slice1-subprocess-deadlines",
+  "evidence_id_note": "052800Z and 061000Z directory labels are opaque evidence identifiers stored as historical data; they are not reliable UTC timestamps. reviewed_at null until operator records truthful UTC chronology.",
+  "chronology_note": "Sixteenth adversarial review cleared fifteenth-remediation staged executor for slice commit; live probe remains blocked.",
+  "frozen_v2_contract_path": "oracle/0001/evidence/2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/probe-contract.json",
+  "frozen_v2_contract_sha256": "69ec5809e433a18e596506caaeeefa5a9c8b6204b175c5890c114a3ecced04d7",
+  "v3_contract_path": "oracle/0001/evidence/2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-contract-v3/probe-contract.json",
+  "required_execution_evidence_id": "2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-execution-v3",
+  "v3_execution_gate_required_execution_evidence_id": "2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-execution-v3",
+  "claims_p0_01_fixed": false,
+  "claims_p0_02_fixed": false,
+  "claims_p0_03_fixed": false,
+  "claims_bounded_executor_fixed": false,
+  "commit_permitted": true,
+  "execution_permitted": false,
+  "live_probe_permitted": false,
+  "slice_accepted_for_staging": true,
+  "no_p0_p1_blocker_in_reviewed_slice": true,
+  "status": "cleared_sixteenth_review",
+  "fifteenth_review_findings": [
+    "P0: preflight_probe_execution classifies hook passed/reason before post-hook shared-deadline check for all five execution preflight hooks"
+  ],
+  "remediated_blockers": [
+    "post-hook shared-deadline check immediately after each of check_resources, check_closed_closure, check_sandbox_config, check_no_concurrent_heavy_job, and check_stripped_env before passed/reason classification",
+    "SixteenthReviewExecutorTests (5) failing-first hook-failure-after-deadline holds"
+  ],
+  "sixteenth_review_clearance": {
+    "focused_tests": "142/142",
+    "broader_tests": "329/329",
+    "make_ready_wall_cap_seconds": 600,
+    "make_ready_passed": true,
+    "reviewed_code_paths_diff_sha256": "87c0dfbb04f81f17fada35991aceb1b068d90e443d77884ca612a87caa1c89bc",
+    "frozen_v2_contract_sha256": "69ec5809e433a18e596506caaeeefa5a9c8b6204b175c5890c114a3ecced04d7",
+    "v3_execution_gate_required_execution_evidence_id": "2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-execution-v3",
+    "no_p0_p1_blocker_in_reviewed_slice": true
+  },
+  "live_probe_blockers": [
+    "P0-01 administratively open until integration",
+    "P0-02",
+    "P0-03",
+    "105/75/180 supervision/teardown evidence",
+    "D9C-IMPL-P1-06",
+    "new immutable execution clearance"
+  ],
+  "code_diff_binding": {
+    "pre_fix_code_diff_captured_at_red_run": true,
+    "pre_fix_code_diff_sha256": "309a62525c5a5d17c52cbb458fc12ae30ed57a26655e7d1c258a50afef4f83c2",
+    "pre_fix_code_diff_reconstructible": false,
+    "pre_fix_code_diff_note": "Digest recorded at eleventh red run; exact staged diff bytes and reconstruction command not retained in evidence.",
+    "reviewed_code_paths_diff_sha256": "87c0dfbb04f81f17fada35991aceb1b068d90e443d77884ca612a87caa1c89bc",
+    "reviewed_code_paths_diff_command": "git diff --cached -- scripts/ tests/provenance/ Makefile oracle/0001/evidence/2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-contract-v3/probe-contract.json",
+    "note": "reviewed_code_paths_diff_sha256 populated after explicit-path staging. Stable digest excludes 052800Z evidence metadata, MANIFEST.json, root SHA256SUMS, docs/progress/index.html."
+  },
+  "verdict": "Sixteenth adversarial review cleared D9c P0 slice 1 for commit. No P0/P1 blocker remains in reviewed slice; commit_permitted true; live_probe_permitted false; P0-01 administratively open until integration."
+}

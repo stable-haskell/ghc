@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
+from d9c_subprocess_budget import PreflightDeadline
+
 from nix_tree_attribution import (
     AttributionState,
     BoundedDiscoveryTrace,
@@ -30,7 +32,12 @@ DEFAULT_PROBE_EVIDENCE = ROOT / (
     "oracle/0001/evidence/"
     "2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design"
 )
-DEFAULT_CONTRACT_PATH = DEFAULT_PROBE_EVIDENCE / "probe-contract.json"
+FROZEN_PROBE_CONTRACT_EVIDENCE = DEFAULT_PROBE_EVIDENCE
+DEFAULT_CONTRACT_EVIDENCE = ROOT / (
+    "oracle/0001/evidence/"
+    "2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-contract-v3"
+)
+DEFAULT_CONTRACT_PATH = DEFAULT_CONTRACT_EVIDENCE / "probe-contract.json"
 SIDECAR_NAME = "attribution-probe-result.json"
 DISCOVERY_TRACE_NAME = "bounded-discovery-trace.json"
 PROCESS_SHAPE_NAME = "process-shape-snapshot.json"
@@ -122,8 +129,9 @@ def _default_fail_closed_check(*_args: object, **_kwargs: object) -> tuple[bool,
 
 def default_execution_preflight_deps(
     *,
-    runner: SubprocessRunner = subprocess.run,
     launch_env: Mapping[str, str] | None = None,
+    preflight_deadline: PreflightDeadline,
+    monotonic_now: Callable[[], float] = time.monotonic,
 ) -> ExecutionPreflightDeps:
     from d9c_probe_execution_preflight import (
         build_default_execution_preflight_deps,
@@ -131,12 +139,13 @@ def default_execution_preflight_deps(
     )
 
     return build_default_execution_preflight_deps(
-        runner=runner,
         launch_env=(
             sanitize_probe_launch_env(None)
             if launch_env is None
             else dict(launch_env)
         ),
+        preflight_deadline=preflight_deadline,
+        monotonic_now=monotonic_now,
     )
 
 
@@ -148,9 +157,32 @@ class ProbeAttributionRecordingObserver:
 
     probe_success_guaranteed = False
 
-    def __init__(self, drv_token: str, *, started_monotonic: float | None = None) -> None:
+    def __init__(
+        self,
+        drv_token: str,
+        *,
+        started_monotonic: float | None = None,
+        supervision_deadlines: object,
+        observer_session: object | None = None,
+        monotonic_now: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if supervision_deadlines is None:
+            raise ValueError("supervision_deadlines is required")
         self.drv_token = drv_token
-        self._started = started_monotonic if started_monotonic is not None else time.monotonic()
+        self._monotonic_now = monotonic_now
+        self._started = (
+            started_monotonic if started_monotonic is not None else monotonic_now()
+        )
+        self._deadlines = supervision_deadlines
+        if observer_session is not None:
+            self._observer_session = observer_session
+        else:
+            from d9c_subprocess_budget import ObserverSession
+
+            self._observer_session = ObserverSession.start(
+                started_monotonic=self._started,
+                monotonic_now=monotonic_now,
+            )
         self._prior_identities: dict[int, object] = {}
         self.polls_while_client_alive = 0
         self.first_poll_elapsed_seconds: float | None = None
@@ -168,6 +200,7 @@ class ProbeAttributionRecordingObserver:
         self._last_discovery_trace: BoundedDiscoveryTrace | None = None
         self._last_rows: list[PsRow] = []
         self._last_cancel_plan: dict[str, object] | None = None
+        self._last_budget_telemetry: Mapping[str, object] | None = None
 
     def _note_state(
         self,
@@ -201,17 +234,27 @@ class ProbeAttributionRecordingObserver:
     def __call__(self, client_pid: int) -> object:
         from agent_supervisor import ProcessCapSample
 
-        elapsed = time.monotonic() - self._started
+        elapsed = self._monotonic_now() - self._started
         self.polls_while_client_alive += 1
         if self.first_poll_elapsed_seconds is None:
             self.first_poll_elapsed_seconds = elapsed
 
         priors = self._prior_identities if self._prior_identities else None
+        from d9c_subprocess_budget import ObserverCommandBudget
+
+        command_budget = ObserverCommandBudget.from_deadlines(
+            self._deadlines,
+            session=self._observer_session,
+            monotonic_now=self._monotonic_now,
+        )
         sample = sample_ps_rows_bounded(
             client_pid,
             drv_token=self.drv_token,
             prior_identities=priors,
+            command_budget=command_budget,
+            monotonic_now=self._monotonic_now,
         )
+        self._last_budget_telemetry = sample.budget_telemetry
         self._last_discovery_trace = sample.discovery_trace
         self._last_rows = list(sample.rows)
 
@@ -340,6 +383,7 @@ class ProbeAttributionRecordingObserver:
             "complete_tree_pids": trace.complete_tree_pids,
             "polls_while_client_alive": self.polls_while_client_alive,
             "first_poll_unavailable_race": self.first_poll_unavailable_race,
+            "observer_budget_telemetry": self._last_budget_telemetry,
         }
 
     def process_shape_payload(self) -> dict[str, object]:
@@ -352,6 +396,7 @@ class ProbeAttributionRecordingObserver:
                 "polls_while_client_alive": self.polls_while_client_alive,
                 "first_poll_unavailable_race": self.first_poll_unavailable_race,
                 "cancel_plan": self._last_cancel_plan,
+                "observer_budget_telemetry": self._last_budget_telemetry,
             }
         return {
             "schema_version": 1,
@@ -372,17 +417,68 @@ class ProbeAttributionRecordingObserver:
                 for row in self._last_rows
             ],
             "cancel_plan": self._last_cancel_plan,
+            "observer_budget_telemetry": self._last_budget_telemetry,
         }
 
 
-def load_probe_contract(path: Path | None = None) -> dict:
+def load_probe_contract(path: Path | None = None, *, validate: bool = True) -> dict:
     contract_path = path or DEFAULT_CONTRACT_PATH
-    return json.loads(contract_path.read_text(encoding="utf-8"))
+    data = json.loads(contract_path.read_text(encoding="utf-8"))
+    if validate:
+        from d9c_supervision_contract import (
+            d9c_supervision_deadlines_from_probe_contract,
+            validate_d9c_supervision_enforcement,
+        )
+
+        validate_d9c_supervision_enforcement(data)
+        d9c_supervision_deadlines_from_probe_contract(data)
+    return data
 
 
-def probe_contract_hash(contract_path: Path | None = None) -> str:
+def _resolve_probe_contract(contract: Mapping[str, object] | None) -> dict:
+    """Resolve probe contract; explicit empty or invalid contract fails closed."""
+    from d9c_supervision_contract import (
+        D9cSupervisionContractError,
+        d9c_supervision_deadlines_from_probe_contract,
+        validate_d9c_supervision_enforcement,
+    )
+
+    if contract is None:
+        return dict(load_probe_contract())
+    if not isinstance(contract, Mapping) or not contract:
+        raise ValueError("explicit contract required and must be non-empty")
+    data = dict(contract)
+    try:
+        validate_d9c_supervision_enforcement(data)
+        d9c_supervision_deadlines_from_probe_contract(data)
+    except (D9cSupervisionContractError, ValueError, TypeError) as exc:
+        raise ValueError(f"invalid explicit contract: {exc}") from exc
+    return data
+
+
+def probe_contract_hash(
+    contract_path: Path | None = None,
+    *,
+    preflight_deadline: PreflightDeadline,
+    monotonic_now: Callable[[], float] = time.monotonic,
+) -> str:
+    from d9c_probe_execution_preflight import _preflight_hold_if_expired
+
+    if not isinstance(preflight_deadline, PreflightDeadline):
+        raise TypeError("PreflightDeadline is required")
     path = contract_path or DEFAULT_CONTRACT_PATH
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="contract_hash", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        raise ValueError(hold[1])
+    raw = path.read_bytes()
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="contract_hash", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        raise ValueError(hold[1])
+    return hashlib.sha256(raw).hexdigest()
 
 
 def _validate_store_hash(token: str) -> None:
@@ -432,21 +528,24 @@ def resolve_pinned_client_argv(contract: Mapping[str, object]) -> list[str]:
 def _run_checked(
     cmd: Sequence[str],
     *,
-    runner: SubprocessRunner = subprocess.run,
+    preflight_deadline: "PreflightDeadline",
     launch_env: Mapping[str, str] | None = None,
-) -> subprocess.CompletedProcess[str]:
-    from d9c_probe_execution_preflight import resolve_subprocess_env
+    monotonic_now: Callable[[], float] = time.monotonic,
+) -> object:
+    from d9c_subprocess_budget import PreflightDeadline, run_preflight_subprocess
 
-    return runner(
-        list(cmd),
-        capture_output=True,
-        text=True,
-        env=resolve_subprocess_env(launch_env),
+    if not isinstance(preflight_deadline, PreflightDeadline):
+        raise TypeError("PreflightDeadline is required")
+    return run_preflight_subprocess(
+        cmd,
+        deadline=preflight_deadline,
+        env=launch_env,
+        monotonic_now=monotonic_now,
     )
 
 
 def _path_info_proves_output_absent(out_path: str, proc: subprocess.CompletedProcess[str]) -> bool:
-    if proc.returncode == 0 and proc.stdout.strip():
+    if proc.returncode == 0 and (proc.stdout or "").strip():
         return False
     text = f"{proc.stdout or ''}\n{proc.stderr or ''}"
     if out_path not in text:
@@ -457,20 +556,82 @@ def _path_info_proves_output_absent(out_path: str, proc: subprocess.CompletedPro
     return False
 
 
-def _verify_authorized_gate(evidence_dir: Path, gate: Mapping[str, object]) -> tuple[bool, str]:
+def _verify_authorized_gate(
+    evidence_dir: Path,
+    gate: Mapping[str, object],
+    *,
+    preflight_deadline: PreflightDeadline,
+    monotonic_now: Callable[[], float] = time.monotonic,
+) -> tuple[bool, str]:
+    from d9c_probe_execution_preflight import _preflight_hold_if_expired
+
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="authorized_gate", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        return hold
     marker_name = str(gate.get("marker_file", "AUTHORIZED"))
     companion_name = str(gate.get("companion_record", "authorized.json"))
     marker = evidence_dir / marker_name
     companion = evidence_dir / companion_name
-    if not marker.is_file():
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="authorized_gate", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        return hold
+    marker_is_file = marker.is_file()
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="authorized_gate", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        return hold
+    if not marker_is_file:
         return False, f"missing {marker_name}"
-    if not companion.is_file():
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="authorized_gate", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        return hold
+    companion_is_file = companion.is_file()
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="authorized_gate", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        return hold
+    if not companion_is_file:
         return False, f"missing {companion_name}"
-    if marker.read_bytes() != b"":
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="authorized_gate", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        return hold
+    marker_body = marker.read_bytes()
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="authorized_gate", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        return hold
+    if marker_body != b"":
         return False, f"{marker_name} must be empty"
-    companion_body = companion.read_bytes().strip()
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="authorized_gate", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        return hold
+    companion_raw = companion.read_bytes()
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="authorized_gate", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        return hold
+    companion_body = companion_raw.strip()
     if companion_body not in (b"", b"{}"):
         return False, f"{companion_name} must be empty record"
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="authorized_gate", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        return hold
     return True, ""
 
 
@@ -488,8 +649,19 @@ def verify_execution_review(
     contract: Mapping[str, object],
     *,
     drv_token: str,
+    preflight_deadline: PreflightDeadline,
     contract_path: Path | None = None,
+    monotonic_now: Callable[[], float] = time.monotonic,
 ) -> tuple[bool, str]:
+    from d9c_probe_execution_preflight import _preflight_hold_if_expired
+
+    if not isinstance(preflight_deadline, PreflightDeadline):
+        raise TypeError("PreflightDeadline is required")
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="execution_review_verify", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        return hold
     if review.get("schema_version") != 1:
         return False, "execution review schema_version must be 1"
     if review.get("probe_execution_permitted") is not True:
@@ -505,7 +677,21 @@ def verify_execution_review(
         or review.get("evidence_id") != expected_evidence
     ):
         return False, "execution evidence_id mismatch"
-    expected_hash = probe_contract_hash(contract_path)
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="execution_review_verify", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        return hold
+    expected_hash = probe_contract_hash(
+        contract_path,
+        preflight_deadline=preflight_deadline,
+        monotonic_now=monotonic_now,
+    )
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="execution_review_verify", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        return hold
     if review.get("contract_hash") != expected_hash:
         return False, "contract_hash mismatch"
     allowed_commits = {
@@ -549,30 +735,79 @@ def verify_execution_review(
     return True, ""
 
 
-def load_execution_review(path: Path) -> dict[str, object]:
-    if not path.is_file():
+def load_execution_review(
+    path: Path,
+    *,
+    preflight_deadline: PreflightDeadline,
+    monotonic_now: Callable[[], float] = time.monotonic,
+) -> dict[str, object]:
+    from d9c_probe_execution_preflight import _preflight_hold_if_expired
+
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="execution_review", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        raise ValueError(hold[1])
+    review_is_file = path.is_file()
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="execution_review", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        raise ValueError(hold[1])
+    if not review_is_file:
         raise FileNotFoundError(f"missing execution review: {path}")
-    data = json.loads(path.read_text(encoding="utf-8"))
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="execution_review", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        raise ValueError(hold[1])
+    raw = path.read_text(encoding="utf-8")
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="execution_review", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        raise ValueError(hold[1])
+    data = json.loads(raw)
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="execution_review_parse", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        raise ValueError(hold[1])
     if not isinstance(data, dict):
         raise ValueError("execution review must be a JSON object")
+    hold = _preflight_hold_if_expired(
+        preflight_deadline, stage="execution_review", monotonic_now=monotonic_now
+    )
+    if hold is not None:
+        raise ValueError(hold[1])
     return data
 
 
 def preflight_probe_output_absent(
     drv_path: str,
     *,
-    runner: SubprocessRunner = subprocess.run,
+    preflight_deadline: PreflightDeadline,
     launch_env: Mapping[str, str] | None = None,
+    monotonic_now: Callable[[], float] = time.monotonic,
 ) -> PreflightOutputAbsentResult:
     """Fail-closed: prove probe drv output is not already in the local store."""
     from d9c_probe_execution_preflight import sanitize_probe_launch_env
+    from d9c_subprocess_budget import PreflightDeadlineExceeded
 
     env = dict(launch_env if launch_env is not None else sanitize_probe_launch_env(None))
     try:
         outputs = _run_checked(
             ["nix-store", "-q", "--outputs", drv_path],
-            runner=runner,
             launch_env=env,
+            preflight_deadline=preflight_deadline,
+            monotonic_now=monotonic_now,
+        )
+    except PreflightDeadlineExceeded as exc:
+        return PreflightOutputAbsentResult(
+            output_absent_proven=False,
+            outcome=HOLD_PREFLIGHT_INCONCLUSIVE,
+            out_path=None,
+            detail=str(exc),
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return PreflightOutputAbsentResult(
@@ -588,7 +823,7 @@ def preflight_probe_output_absent(
             out_path=None,
             detail=(outputs.stderr or outputs.stdout or "nix-store outputs failed").strip(),
         )
-    output_paths = outputs.stdout.strip().split()
+    output_paths = (outputs.stdout or "").strip().split()
     if len(output_paths) != 1:
         return PreflightOutputAbsentResult(
             output_absent_proven=False,
@@ -598,7 +833,19 @@ def preflight_probe_output_absent(
         )
     out_path = output_paths[0]
     try:
-        path_info = _run_checked(["nix", "path-info", out_path], runner=runner, launch_env=env)
+        path_info = _run_checked(
+            ["nix", "path-info", out_path],
+            launch_env=env,
+            preflight_deadline=preflight_deadline,
+            monotonic_now=monotonic_now,
+        )
+    except PreflightDeadlineExceeded as exc:
+        return PreflightOutputAbsentResult(
+            output_absent_proven=False,
+            outcome=HOLD_PREFLIGHT_INCONCLUSIVE,
+            out_path=out_path,
+            detail=str(exc),
+        )
     except (OSError, subprocess.SubprocessError) as exc:
         return PreflightOutputAbsentResult(
             output_absent_proven=False,
@@ -606,7 +853,7 @@ def preflight_probe_output_absent(
             out_path=out_path,
             detail=f"path-info failed: {exc}",
         )
-    if path_info.returncode == 0 and path_info.stdout.strip():
+    if path_info.returncode == 0 and (path_info.stdout or "").strip():
         return PreflightOutputAbsentResult(
             output_absent_proven=False,
             outcome=HOLD_OUTPUT_PRESENT,
@@ -650,18 +897,39 @@ def preflight_probe_launch(
     evidence_dir: Path,
     contract: Mapping[str, object] | None = None,
     *,
-    runner: SubprocessRunner = subprocess.run,
+    preflight_deadline: PreflightDeadline,
     launch_env: Mapping[str, str] | None = None,
+    monotonic_now: Callable[[], float] = time.monotonic,
 ) -> PreflightLaunchResult:
     """Empty AUTHORIZED + authorized.json + pinned drv + output-absent preflight."""
     from d9c_probe_execution_preflight import sanitize_probe_launch_env
 
+    if not isinstance(preflight_deadline, PreflightDeadline):
+        raise TypeError("PreflightDeadline is required")
+
+    entry_monotonic = monotonic_now()
+    if preflight_deadline.expired(entry_monotonic):
+        return PreflightLaunchResult(
+            launch_decision=HOLD_NO_LAUNCH,
+            output_absent_proven=False,
+            drv_path=None,
+            drv_token=None,
+            client_argv=[],
+            detail="preflight deadline exceeded before launch preflight",
+            outcome="preflight-hold",
+        )
+
     env = dict(launch_env if launch_env is not None else sanitize_probe_launch_env(None))
-    data = dict(contract or load_probe_contract())
+    data = _resolve_probe_contract(contract)
     gate = data.get("authorized_gate")
     if not isinstance(gate, dict):
         raise ValueError("missing authorized_gate")
-    ok, detail = _verify_authorized_gate(evidence_dir, gate)
+    ok, detail = _verify_authorized_gate(
+        evidence_dir,
+        gate,
+        preflight_deadline=preflight_deadline,
+        monotonic_now=monotonic_now,
+    )
     if not ok:
         return PreflightLaunchResult(
             launch_decision=HOLD_NO_LAUNCH,
@@ -695,7 +963,12 @@ def preflight_probe_launch(
         if drv_token != parse_drv_token(drv_path):
             raise ValueError("pinned_drv_token mismatch")
 
-    absent = preflight_probe_output_absent(drv_path, runner=runner, launch_env=env)
+    absent = preflight_probe_output_absent(
+        drv_path,
+        launch_env=env,
+        preflight_deadline=preflight_deadline,
+        monotonic_now=monotonic_now,
+    )
     if not absent.output_absent_proven:
         outcome = "preflight-inconclusive-hold"
         if absent.outcome == HOLD_OUTPUT_PRESENT:
@@ -713,6 +986,17 @@ def preflight_probe_launch(
     client_argv = resolve_pinned_client_argv(data)
     _launch_argv_checks(data, client_argv)
 
+    if preflight_deadline.expired(monotonic_now()):
+        return PreflightLaunchResult(
+            launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
+            output_absent_proven=True,
+            drv_path=drv_path,
+            drv_token=drv_token,
+            client_argv=[],
+            detail="preflight deadline exceeded before LAUNCH_OK",
+            outcome="preflight-hold",
+        )
+
     return PreflightLaunchResult(
         launch_decision="LAUNCH_OK",
         output_absent_proven=True,
@@ -728,18 +1012,42 @@ def preflight_probe_execution(
     evidence_dir: Path,
     contract: Mapping[str, object] | None = None,
     *,
-    runner: SubprocessRunner = subprocess.run,
     env: Mapping[str, str] | None = None,
-    execution_preflight_deps: ExecutionPreflightDeps | None = None,
+    monotonic_now: Callable[[], float] = time.monotonic,
 ) -> PreflightLaunchResult:
-    """Full execution preflight: launch checks + review + injectable environment checks."""
+    """Full execution preflight: launch checks + review + environment checks."""
     from d9c_probe_execution_preflight import (
         build_default_execution_preflight_deps,
         sanitize_probe_launch_env,
         verify_execution_preflight_contract,
     )
+    from d9c_subprocess_budget import PreflightDeadline
+    from d9c_supervision_contract import (
+        D9cSupervisionContractError,
+        d9c_supervision_deadlines_from_probe_contract,
+        validate_d9c_supervision_enforcement,
+    )
 
-    data = dict(contract or load_probe_contract())
+    entry_monotonic = monotonic_now()
+    try:
+        data = _resolve_probe_contract(contract)
+        validate_d9c_supervision_enforcement(data)
+        deadlines = d9c_supervision_deadlines_from_probe_contract(data)
+    except (D9cSupervisionContractError, ValueError, OSError, json.JSONDecodeError) as exc:
+        return PreflightLaunchResult(
+            launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
+            output_absent_proven=False,
+            drv_path="",
+            drv_token="",
+            client_argv=[],
+            detail=str(exc),
+            outcome="preflight-hold",
+        )
+    preflight_deadline = PreflightDeadline.from_deadlines(
+        deadlines,
+        started_monotonic=entry_monotonic,
+        monotonic_now=monotonic_now,
+    )
     if env is None:
         launch_env = sanitize_probe_launch_env(None)
     else:
@@ -755,18 +1063,33 @@ def preflight_probe_execution(
             detail=hook_detail,
             outcome="preflight-hold",
         )
+    if preflight_deadline.expired(monotonic_now()):
+        return PreflightLaunchResult(
+            launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
+            output_absent_proven=False,
+            drv_path="",
+            drv_token="",
+            client_argv=[],
+            detail="preflight deadline exceeded before launch preflight",
+            outcome="preflight-hold",
+        )
     launch = preflight_probe_launch(
         evidence_dir,
         data,
-        runner=runner,
         launch_env=launch_env,
+        preflight_deadline=preflight_deadline,
+        monotonic_now=monotonic_now,
     )
     if launch.launch_decision != "LAUNCH_OK":
         return launch
 
     review_path = _execution_review_path(evidence_dir, data)
     try:
-        review = load_execution_review(review_path)
+        review = load_execution_review(
+            review_path,
+            preflight_deadline=preflight_deadline,
+            monotonic_now=monotonic_now,
+        )
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         return PreflightLaunchResult(
             launch_decision=HOLD_EXECUTION_REVIEW,
@@ -781,6 +1104,8 @@ def preflight_probe_execution(
         review,
         data,
         drv_token=str(launch.drv_token),
+        preflight_deadline=preflight_deadline,
+        monotonic_now=monotonic_now,
     )
     if not ok:
         return PreflightLaunchResult(
@@ -793,12 +1118,26 @@ def preflight_probe_execution(
             outcome="preflight-hold",
         )
 
-    deps = execution_preflight_deps or build_default_execution_preflight_deps(
-        runner=runner,
+    deadlines = d9c_supervision_deadlines_from_probe_contract(data)
+
+    deps = build_default_execution_preflight_deps(
         launch_env=launch_env,
+        preflight_deadline=preflight_deadline,
+        monotonic_now=monotonic_now,
     )
 
     passed, reason = deps.check_resources()
+    if preflight_deadline.expired(monotonic_now()):
+        return PreflightLaunchResult(
+            launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
+            output_absent_proven=launch.output_absent_proven,
+            drv_path=launch.drv_path,
+            drv_token=launch.drv_token,
+            client_argv=[],
+            detail="preflight deadline exceeded after check_resources",
+            outcome=OUTCOME_EXECUTION_PREFLIGHT_HOLD,
+            launch_env=launch_env,
+        )
     if not passed:
         return PreflightLaunchResult(
             launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
@@ -811,7 +1150,18 @@ def preflight_probe_execution(
             launch_env=launch_env,
         )
 
-    passed, reason = deps.check_closed_closure(str(launch.drv_path), runner)
+    passed, reason = deps.check_closed_closure(str(launch.drv_path), None)
+    if preflight_deadline.expired(monotonic_now()):
+        return PreflightLaunchResult(
+            launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
+            output_absent_proven=launch.output_absent_proven,
+            drv_path=launch.drv_path,
+            drv_token=launch.drv_token,
+            client_argv=[],
+            detail="preflight deadline exceeded after check_closed_closure",
+            outcome=OUTCOME_EXECUTION_PREFLIGHT_HOLD,
+            launch_env=launch_env,
+        )
     if not passed:
         return PreflightLaunchResult(
             launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
@@ -825,6 +1175,17 @@ def preflight_probe_execution(
         )
 
     passed, reason = deps.check_sandbox_config()
+    if preflight_deadline.expired(monotonic_now()):
+        return PreflightLaunchResult(
+            launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
+            output_absent_proven=launch.output_absent_proven,
+            drv_path=launch.drv_path,
+            drv_token=launch.drv_token,
+            client_argv=[],
+            detail="preflight deadline exceeded after check_sandbox_config",
+            outcome=OUTCOME_EXECUTION_PREFLIGHT_HOLD,
+            launch_env=launch_env,
+        )
     if not passed:
         return PreflightLaunchResult(
             launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
@@ -838,6 +1199,17 @@ def preflight_probe_execution(
         )
 
     passed, reason = deps.check_no_concurrent_heavy_job()
+    if preflight_deadline.expired(monotonic_now()):
+        return PreflightLaunchResult(
+            launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
+            output_absent_proven=launch.output_absent_proven,
+            drv_path=launch.drv_path,
+            drv_token=launch.drv_token,
+            client_argv=[],
+            detail="preflight deadline exceeded after check_no_concurrent_heavy_job",
+            outcome=OUTCOME_EXECUTION_PREFLIGHT_HOLD,
+            launch_env=launch_env,
+        )
     if not passed:
         return PreflightLaunchResult(
             launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
@@ -851,6 +1223,17 @@ def preflight_probe_execution(
         )
 
     passed, reason = deps.check_stripped_env(launch_env)
+    if preflight_deadline.expired(monotonic_now()):
+        return PreflightLaunchResult(
+            launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
+            output_absent_proven=launch.output_absent_proven,
+            drv_path=launch.drv_path,
+            drv_token=launch.drv_token,
+            client_argv=[],
+            detail="preflight deadline exceeded after check_stripped_env",
+            outcome=OUTCOME_EXECUTION_PREFLIGHT_HOLD,
+            launch_env=launch_env,
+        )
     if not passed:
         return PreflightLaunchResult(
             launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
@@ -864,7 +1247,7 @@ def preflight_probe_execution(
         )
 
     return PreflightLaunchResult(
-        launch_decision=launch.launch_decision,
+        launch_decision="LAUNCH_OK",
         output_absent_proven=launch.output_absent_proven,
         drv_path=launch.drv_path,
         drv_token=launch.drv_token,
@@ -1062,7 +1445,16 @@ def write_probe_artifacts(
     evidence_dir: Path,
     recorder: ProbeAttributionRecordingObserver | None = None,
 ) -> None:
-    observer = recorder or ProbeAttributionRecordingObserver("")
+    if recorder is None:
+        from d9c_supervision_contract import d9c_supervision_deadlines_from_probe_contract
+
+        deadlines = d9c_supervision_deadlines_from_probe_contract(load_probe_contract())
+        observer = ProbeAttributionRecordingObserver(
+            "",
+            supervision_deadlines=deadlines,
+        )
+    else:
+        observer = recorder
     write_attribution_probe_result(
         evidence_dir / DISCOVERY_TRACE_NAME,
         observer.discovery_trace_payload(),
@@ -1082,19 +1474,41 @@ def run_supervised_attribution_probe(
     stdout_path: Path | None = None,
     stderr_path: Path | None = None,
     sidecar_path: Path | None = None,
-    runner: SubprocessRunner = subprocess.run,
     supervise: Callable[..., object] | None = None,
     recording_observer: ProbeAttributionRecordingObserver | None = None,
-    execution_preflight_deps: ExecutionPreflightDeps | None = None,
 ) -> dict[str, object]:
     """Run bounded supervised probe when execution preflight passes."""
-    data = dict(contract or load_probe_contract())
+    from d9c_supervision_contract import D9cSupervisionContractError
+
+    try:
+        data = _resolve_probe_contract(contract)
+    except (D9cSupervisionContractError, ValueError, OSError, json.JSONDecodeError) as exc:
+        sidecar = sidecar_path or (evidence_dir / SIDECAR_NAME)
+        hold = PreflightLaunchResult(
+            launch_decision=HOLD_PREFLIGHT_INCONCLUSIVE,
+            output_absent_proven=False,
+            drv_path="",
+            drv_token="",
+            client_argv=[],
+            detail=str(exc),
+            outcome="preflight-hold",
+        )
+        write_attribution_probe_result(
+            sidecar,
+            {
+                "schema_version": 1,
+                "outcome": hold.outcome or "preflight-hold",
+                "stop_reason": hold.launch_decision,
+                "preflight_hold_detail": hold.detail,
+            },
+        )
+        write_probe_artifacts(evidence_dir)
+        raise ProbePreflightHold(hold.launch_decision, hold.detail)
+
     preflight = preflight_probe_execution(
         evidence_dir,
         data,
-        runner=runner,
         env=env,
-        execution_preflight_deps=execution_preflight_deps,
     )
     sidecar = sidecar_path or (evidence_dir / SIDECAR_NAME)
 
@@ -1114,17 +1528,20 @@ def run_supervised_attribution_probe(
     scripts_dir = Path(__file__).resolve().parent
     if str(scripts_dir) not in sys.path:
         sys.path.insert(0, str(scripts_dir))
-    from d9c_supervision_contract import run_supervised_d9c_check
+    from d9c_supervision_contract import d9c_supervision_deadlines_from_probe_contract, run_supervised_d9c_check
 
     caps = data.get("caps")
     if not isinstance(caps, dict):
         raise ValueError("missing caps")
+    deadlines = d9c_supervision_deadlines_from_probe_contract(data)
     work = cwd or evidence_dir
     out = stdout_path or (evidence_dir / "probe.stdout")
     err = stderr_path or (evidence_dir / "probe.stderr")
     supervise_fn = supervise or run_supervised_d9c_check
     recorder = recording_observer or ProbeAttributionRecordingObserver(
         str(preflight.drv_token),
+        supervision_deadlines=deadlines,
+        started_monotonic=time.monotonic(),
     )
     result = supervise_fn(
         preflight.client_argv,

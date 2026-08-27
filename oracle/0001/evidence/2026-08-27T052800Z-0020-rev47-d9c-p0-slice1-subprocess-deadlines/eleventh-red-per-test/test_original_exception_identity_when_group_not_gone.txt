@@ -1,0 +1,43 @@
+--- test_original_exception_identity_when_group_not_gone (timeout 15s) ---
+test_original_exception_identity_when_group_not_gone (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... ERROR
+FAIL
+
+======================================================================
+ERROR: test_original_exception_identity_when_group_not_gone (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/d9c_subprocess_budget.py", line 1349, in run_bounded_subprocess
+    ) = _bounded_communicate(
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/mock.py", line 1093, in __call__
+    return self._mock_call(*args, **kwargs)
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/mock.py", line 1097, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/mock.py", line 1152, in _execute_mock_call
+    raise effect
+RuntimeError: original-failure
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py", line 2665, in test_original_exception_identity_when_group_not_gone
+    run_bounded_subprocess(
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/d9c_subprocess_budget.py", line 1425, in run_bounded_subprocess
+    result = apply_cleanup(abnormal=True, original=exc)
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/d9c_subprocess_budget.py", line 1309, in apply_cleanup
+    _raise_executor_failure(
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/d9c_subprocess_budget.py", line 1148, in _raise_executor_failure
+    raise exc from from_exc
+subprocess.SubprocessError: owned process group not proven gone after cleanup
+
+======================================================================
+FAIL: test_original_exception_identity_when_group_not_gone (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py", line 265, in tearDown
+    self.assertTrue(terminated, "isolated reaper daemon did not terminate")
+AssertionError: None is not true : isolated reaper daemon did not terminate
+
+----------------------------------------------------------------------
+Ran 1 test in 2.057s
+
+FAILED (failures=1, errors=1)

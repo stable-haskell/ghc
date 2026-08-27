@@ -1,0 +1,7 @@
+test_original_exception_identity_when_group_not_gone (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... ERROR
+FAIL
+test_kqueue_registration_failure_closes_kqueue (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... FAIL
+FAIL
+test_group_observe_fake_clock_not_progressing (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... INTERRUPTED (hung: fake-clock group observe infinite spin on pre-fix code)
+
+NOTE: batch capture interrupted before test_group_observe_fake_clock_not_progressing completed; test_preflight_launch_ok_deadline_hold and test_shutdown_returns_true_when_daemon_terminated were not started.

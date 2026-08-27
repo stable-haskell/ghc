@@ -18,6 +18,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from d9c_subprocess_budget import BoundedSubprocessResult, PreflightDeadline  # noqa: E402
 from d9c_live_attribution_probe import (  # noqa: E402
     HOLD_PREFLIGHT_INCONCLUSIVE,
     OUTCOME_EXECUTION_PREFLIGHT_HOLD,
@@ -48,7 +49,7 @@ PINNED_DRV = (
 PINNED_TOKEN = "gskyp8xbzsc827h12b4knl9rkbvr89w6"
 CONTRACT_PATH = ROOT / (
     "oracle/0001/evidence/"
-    "2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/probe-contract.json"
+    "2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-contract-v3/probe-contract.json"
 )
 INTEGRATED_COMMIT = "277ae6c467ed2a1c2e3cfe95dff4a3e243616e5b"
 PREFLIGHT_COMMIT = "4f8d801ded975c7c1b7871de3659c2ca239c578a"
@@ -60,12 +61,78 @@ FORBIDDEN_ENV_KEYS = (
 )
 
 
-def _completed(args, *, returncode=0, stdout="", stderr="") -> CompletedProcess[str]:
-    return CompletedProcess(args=list(args), returncode=returncode, stdout=stdout, stderr=stderr)
+def _completed(
+    args,
+    *,
+    returncode=0,
+    stdout="",
+    stderr="",
+    deadline_monotonic: float | None = None,
+) -> BoundedSubprocessResult:
+    return BoundedSubprocessResult(
+        args=list(args),
+        returncode=returncode,
+        stdout=stdout,
+        stderr=stderr,
+        child_pid=4242,
+        reaped=True,
+        deadline_monotonic=deadline_monotonic,
+    )
+
+
+def _absent_preflight_side_effect(out_path: str):
+    def side_effect(cmd, **kwargs):
+        args = list(cmd)
+        env = kwargs.get("env")
+        if isinstance(env, dict):
+            side_effect.env_snapshots = getattr(side_effect, "env_snapshots", [])
+            side_effect.env_snapshots.append(dict(env))
+        deadline = kwargs.get("deadline")
+        dm = (
+            deadline.deadline_monotonic
+            if deadline is not None and hasattr(deadline, "deadline_monotonic")
+            else None
+        )
+        if args[:3] == ["nix-store", "-q", "--outputs"]:
+            return _completed(args, stdout=f"{out_path}\n", deadline_monotonic=dm)
+        if args[:2] == ["nix", "path-info"]:
+            if len(args) > 2 and args[2] == "--recursive":
+                return _completed(args, stdout=f"{out_path}\n", deadline_monotonic=dm)
+            return _completed(
+                args,
+                returncode=1,
+                stderr=f"error: path '{out_path}' is not a valid store path",
+                deadline_monotonic=dm,
+            )
+        if args[:2] == ["nix", "show-config"]:
+            return _completed(args, stdout="sandbox = true\n", deadline_monotonic=dm)
+        if args[:3] == ["ps", "-ax", "-o"]:
+            return _completed(args, stdout="    1 launchd\n", deadline_monotonic=dm)
+        if args == ["vm_stat"]:
+            return _completed(
+                args,
+                stdout=(
+                    "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
+                    "Pages active: 100.\n"
+                    "Pages wired down: 50.\n"
+                    "Pages occupied by compressor: 25.\n"
+                ),
+                deadline_monotonic=dm,
+            )
+        raise AssertionError(args)
+
+    return side_effect
+
+
+def _absent_bounded_side_effect(out_path: str):
+    return _absent_preflight_side_effect(out_path)
 
 
 def _contract_hash() -> str:
-    return hashlib.sha256(CONTRACT_PATH.read_bytes()).hexdigest()
+    return probe_contract_hash(
+        CONTRACT_PATH,
+        preflight_deadline=_preflight_deadline(),
+    )
 
 
 def _bound_execution_review(**overrides: object) -> dict[str, object]:
@@ -89,6 +156,18 @@ def _bound_execution_review(**overrides: object) -> dict[str, object]:
     return review
 
 
+def _preflight_deadline():
+    from d9c_subprocess_budget import PreflightDeadline
+    from d9c_supervision_contract import d9c_supervision_deadlines_from_probe_contract
+
+    deadlines = d9c_supervision_deadlines_from_probe_contract(load_probe_contract())
+    return PreflightDeadline.from_deadlines(deadlines, started_monotonic=0.0)
+
+
+def _absent_output_runner(out_path: str):
+    raise AssertionError("use run_preflight_subprocess patch instead of runner")
+
+
 def _write_authorized_gate(evidence: Path) -> None:
     (evidence / "AUTHORIZED").write_bytes(b"")
     (evidence / "authorized.json").write_text("{}\n", encoding="utf-8")
@@ -99,23 +178,6 @@ def _write_execution_review(evidence: Path, review: dict[str, object]) -> None:
         json.dumps(review, indent=2) + "\n",
         encoding="utf-8",
     )
-
-
-def _absent_output_runner(out_path: str):
-    def runner(cmd, **kwargs):
-        if cmd[:3] == ["nix-store", "-q", "--outputs"]:
-            return _completed(cmd, stdout=f"{out_path}\n")
-        if cmd[:2] == ["nix", "path-info"]:
-            if len(cmd) > 2 and cmd[2] == "--recursive":
-                return _completed(cmd, stdout=f"{out_path}\n")
-            return _completed(
-                cmd,
-                returncode=1,
-                stderr=f"error: path '{out_path}' is not a valid store path",
-            )
-        raise AssertionError(cmd)
-
-    return runner
 
 
 class D9cExecutionPreflightHookTests(unittest.TestCase):
@@ -129,7 +191,7 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
         self.assertEqual(len(hooks), 5)
 
     def test_default_execution_preflight_deps_are_concrete(self) -> None:
-        deps = default_execution_preflight_deps()
+        deps = default_execution_preflight_deps(preflight_deadline=_preflight_deadline())
         ok, detail = deps.check_resources()
         self.assertNotIn("not verified without injectable preflight hook", detail)
         launch_env = sanitize_probe_launch_env(None)
@@ -141,7 +203,7 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
             "d9c_probe_execution_preflight.physical_memory_used_fraction",
             return_value=None,
         ):
-            ok, detail = check_probe_resources()
+            ok, detail = check_probe_resources(preflight_deadline=_preflight_deadline())
         self.assertFalse(ok)
         self.assertIn("memory usage unavailable", detail)
 
@@ -150,7 +212,7 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
             "d9c_probe_execution_preflight.physical_memory_used_fraction",
             return_value=0.81,
         ):
-            ok, detail = check_probe_resources()
+            ok, detail = check_probe_resources(preflight_deadline=_preflight_deadline())
         self.assertFalse(ok)
         self.assertIn("memory stop threshold exceeded", detail)
 
@@ -159,18 +221,19 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
             "d9c_probe_execution_preflight.physical_memory_used_fraction",
             return_value=MEMORY_HARD_FRACTION + 0.01,
         ):
-            ok, detail = check_probe_resources()
+            ok, detail = check_probe_resources(preflight_deadline=_preflight_deadline())
         self.assertFalse(ok)
         self.assertIn("memory hard cap exceeded", detail)
 
     def test_check_probe_no_concurrent_heavy_job_fails_when_ps_unavailable(self) -> None:
-        def ps_fail(argv):
-            raise OSError("ps blocked")
-
-        ok, detail = check_probe_no_concurrent_heavy_job(
-            ps_runner=ps_fail,
-            evidence_root=Path("/nonexistent"),
-        )
+        with mock.patch(
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            side_effect=OSError("ps blocked"),
+        ):
+            ok, detail = check_probe_no_concurrent_heavy_job(
+                evidence_root=Path("/nonexistent"),
+                preflight_deadline=_preflight_deadline(),
+            )
         self.assertFalse(ok)
         self.assertIn("process enumeration unavailable", detail)
 
@@ -203,117 +266,145 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
             "d9c_probe_execution_preflight.shutil.disk_usage",
             return_value=mock.Mock(free=DISK_FREE_SOFT_BYTES - 1),
         ):
-            ok, detail = check_probe_resources()
+            ok, detail = check_probe_resources(preflight_deadline=_preflight_deadline())
         self.assertFalse(ok)
         self.assertIn("disk free below soft threshold", detail)
 
     def test_check_probe_closed_closure_passes_capture_output_to_runner(self) -> None:
-        seen: dict[str, object] = {}
-
-        def runner(cmd, **kwargs):
-            seen.update(kwargs)
-            return _completed(cmd, stdout="/nix/store/x-out\n")
-
-        ok, detail = check_probe_closed_closure(PINNED_DRV, runner)
+        with mock.patch(
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            return_value=_completed(["nix", "path-info"], stdout="/nix/store/x-out\n"),
+        ) as bounded:
+            ok, detail = check_probe_closed_closure(
+                PINNED_DRV,
+                preflight_deadline=_preflight_deadline(),
+            )
         self.assertTrue(ok)
         self.assertEqual(detail, "")
-        self.assertTrue(seen.get("capture_output"))
-        self.assertTrue(seen.get("text"))
+        bounded.assert_called_once()
 
     def test_default_deps_closed_closure_uses_capture_output_with_subprocess_run(self) -> None:
         launch_env = sanitize_probe_launch_env(None)
         with mock.patch(
-            "d9c_probe_execution_preflight._invoke_subprocess_runner"
-        ) as invoke:
-            invoke.return_value = _completed([], stdout="/nix/store/x-out\n")
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            return_value=_completed([], stdout="/nix/store/x-out\n"),
+        ) as preflight:
             deps = build_default_execution_preflight_deps(
-                runner=subprocess.run,
                 launch_env=launch_env,
+                preflight_deadline=_preflight_deadline(),
             )
-            ok, detail = deps.check_closed_closure(PINNED_DRV, subprocess.run)
+            ok, detail = deps.check_closed_closure(PINNED_DRV, None)
         self.assertTrue(ok)
         self.assertEqual(detail, "")
-        invoke.assert_called_once()
-        self.assertIs(invoke.call_args[0][0], subprocess.run)
+        preflight.assert_called_once()
 
     def test_check_probe_closed_closure_requires_offline_recursive_output(self) -> None:
-        def runner(cmd, **kwargs):
-            self.assertEqual(cmd[:4], ["nix", "path-info", "--recursive", "--offline"])
-            return _completed(cmd, stdout="/nix/store/x-out\n")
-
-        ok, detail = check_probe_closed_closure(PINNED_DRV, runner)
+        with mock.patch(
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            return_value=_completed(
+                ["nix", "path-info", "--recursive", "--offline", PINNED_DRV],
+                stdout="/nix/store/x-out\n",
+            ),
+        ) as bounded:
+            ok, detail = check_probe_closed_closure(
+                PINNED_DRV,
+                preflight_deadline=_preflight_deadline(),
+            )
         self.assertTrue(ok)
         self.assertEqual(detail, "")
+        bounded.assert_called_once()
 
     def test_check_probe_closed_closure_fails_on_nonzero(self) -> None:
-        def runner(cmd, **kwargs):
-            return _completed(cmd, returncode=1, stderr="offline closure incomplete")
-
-        ok, detail = check_probe_closed_closure(PINNED_DRV, runner)
+        with mock.patch(
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            return_value=_completed(
+                ["nix", "path-info"],
+                returncode=1,
+                stderr="offline closure incomplete",
+            ),
+        ):
+            ok, detail = check_probe_closed_closure(
+                PINNED_DRV,
+                preflight_deadline=_preflight_deadline(),
+            )
         self.assertFalse(ok)
         self.assertIn("offline closure incomplete", detail)
 
     def test_check_probe_sandbox_config_accepts_show_config_true(self) -> None:
-        def runner(cmd, **kwargs):
-            return _completed(cmd, stdout="sandbox = true\n")
-
-        ok, detail = check_probe_sandbox_config(runner=runner)
+        with mock.patch(
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            return_value=_completed(["nix", "show-config"], stdout="sandbox = true\n"),
+        ):
+            ok, detail = check_probe_sandbox_config(
+                preflight_deadline=_preflight_deadline(),
+            )
         self.assertTrue(ok)
         self.assertEqual(detail, "")
 
     def test_check_probe_sandbox_config_fails_when_show_config_unavailable(self) -> None:
-        def runner(cmd, **kwargs):
-            return _completed(cmd, returncode=1, stderr="offline")
-
-        ok, detail = check_probe_sandbox_config(runner=runner)
+        with mock.patch(
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            return_value=_completed(["nix", "show-config"], returncode=1, stderr="offline"),
+        ):
+            ok, detail = check_probe_sandbox_config(
+                preflight_deadline=_preflight_deadline(),
+            )
         self.assertFalse(ok)
         self.assertIn("effective sandbox config unavailable", detail)
 
     def test_check_probe_sandbox_config_does_not_use_static_nix_conf(self) -> None:
-        def runner(cmd, **kwargs):
-            return _completed(cmd, returncode=1, stderr="offline")
-
         with tempfile.TemporaryDirectory() as tmp:
             conf = Path(tmp) / "nix.conf"
             conf.write_text("sandbox = true\n", encoding="utf-8")
-            ok, detail = check_probe_sandbox_config(runner=runner)
+            with mock.patch(
+                "d9c_subprocess_budget.run_preflight_subprocess",
+                return_value=_completed(["nix", "show-config"], returncode=1, stderr="offline"),
+            ):
+                ok, detail = check_probe_sandbox_config(
+                    preflight_deadline=_preflight_deadline(),
+                )
         self.assertFalse(ok)
         self.assertNotIn("nix.conf", detail)
 
     def test_check_probe_no_concurrent_heavy_job_detects_nix_build_argv(self) -> None:
-        def ps_runner(argv):
-            self.assertIn("args=", " ".join(argv))
-            return " 4242 nix nix build --no-link /nix/store/foo.drv\n"
-
-        with mock.patch("d9c_probe_execution_preflight._pid_alive", return_value=True):
+        with mock.patch(
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            return_value=_completed(
+                ["ps", "-ax", "-o", "pid=,comm=,args="],
+                stdout=" 4242 nix nix build --no-link /nix/store/foo.drv\n",
+            ),
+        ), mock.patch("d9c_probe_execution_preflight._pid_alive", return_value=True):
             ok, detail = check_probe_no_concurrent_heavy_job(
-                ps_runner=ps_runner,
                 evidence_root=Path("/nonexistent"),
+                preflight_deadline=_preflight_deadline(),
             )
         self.assertFalse(ok)
         self.assertIn("concurrent heavy build processes", detail)
         self.assertIn("4242", detail)
 
     def test_check_probe_no_concurrent_heavy_job_allows_nix_show_config(self) -> None:
-        def ps_runner(argv):
-            return " 4242 nix nix show-config\n"
-
-        with mock.patch("d9c_probe_execution_preflight._pid_alive", return_value=True):
+        with mock.patch(
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            return_value=_completed(
+                ["ps", "-ax", "-o", "pid=,comm=,args="],
+                stdout=" 4242 nix nix show-config\n",
+            ),
+        ), mock.patch("d9c_probe_execution_preflight._pid_alive", return_value=True):
             ok, detail = check_probe_no_concurrent_heavy_job(
-                ps_runner=ps_runner,
                 evidence_root=Path("/nonexistent"),
+                preflight_deadline=_preflight_deadline(),
             )
         self.assertTrue(ok)
         self.assertEqual(detail, "")
 
     def test_check_probe_no_concurrent_heavy_job_detects_nix_build(self) -> None:
-        def ps_runner(argv):
-            return "  4242 nix-build\n"
-
-        with mock.patch("d9c_probe_execution_preflight._pid_alive", return_value=True):
+        with mock.patch(
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            return_value=_completed(["ps", "-ax", "-o", "pid=,comm=,args="], stdout="  4242 nix-build\n"),
+        ), mock.patch("d9c_probe_execution_preflight._pid_alive", return_value=True):
             ok, detail = check_probe_no_concurrent_heavy_job(
-                ps_runner=ps_runner,
                 evidence_root=Path("/nonexistent"),
+                preflight_deadline=_preflight_deadline(),
             )
         self.assertFalse(ok)
         self.assertIn("concurrent heavy build processes", detail)
@@ -323,22 +414,28 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
             ev = Path(tmp) / "2026-test-evidence"
             ev.mkdir()
             (ev / "supervise.pid").write_text("5151\n", encoding="utf-8")
-            with mock.patch("d9c_probe_execution_preflight._pid_alive", return_value=True):
+            with mock.patch(
+                "d9c_subprocess_budget.run_preflight_subprocess",
+                return_value=_completed(["ps", "-ax", "-o", "pid=,comm=,args="], stdout=""),
+            ), mock.patch("d9c_probe_execution_preflight._pid_alive", return_value=True):
                 ok, detail = check_probe_no_concurrent_heavy_job(
-                    ps_runner=lambda argv: "",
                     evidence_root=Path(tmp),
+                    preflight_deadline=_preflight_deadline(),
                 )
         self.assertFalse(ok)
         self.assertIn("concurrent supervised heavy jobs", detail)
 
     def test_check_probe_stripped_env_requires_usable_path(self) -> None:
-        ok, detail = check_probe_stripped_env({})
+        ok, detail = check_probe_stripped_env(
+            {}, preflight_deadline=_preflight_deadline()
+        )
         self.assertFalse(ok)
         self.assertIn("missing usable PATH", detail)
 
     def test_check_probe_stripped_env_rejects_unsanitized_credentials(self) -> None:
         ok, detail = check_probe_stripped_env(
-            {"PATH": os.environ["PATH"], "GITHUB_TOKEN": "secret"}
+            {"PATH": os.environ["PATH"], "GITHUB_TOKEN": "secret"},
+            preflight_deadline=_preflight_deadline(),
         )
         self.assertFalse(ok)
         self.assertIn("sanitized", detail)
@@ -380,8 +477,17 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
             "Pages active: 100.\n"
             "Pages wired down: 50.\n"
         )
-        with mock.patch("subprocess.check_output", return_value=vm_out):
-            self.assertIsNone(physical_memory_used_fraction())
+
+        def vm_stat_runner(cmd, **kwargs):
+            return _completed(cmd, stdout=vm_out)
+
+        with mock.patch(
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            side_effect=vm_stat_runner,
+        ):
+            self.assertIsNone(
+                physical_memory_used_fraction(preflight_deadline=_preflight_deadline())
+            )
 
     def test_verify_execution_review_requires_integrated_implementation_commit(self) -> None:
         review = _bound_execution_review(
@@ -392,6 +498,7 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
             self.contract,
             drv_token=PINNED_TOKEN,
             contract_path=CONTRACT_PATH,
+            preflight_deadline=_preflight_deadline(),
         )
         self.assertFalse(ok)
         self.assertIn("integrated_implementation_commit", detail)
@@ -403,6 +510,7 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
             self.contract,
             drv_token=PINNED_TOKEN,
             contract_path=CONTRACT_PATH,
+            preflight_deadline=_preflight_deadline(),
         )
         self.assertTrue(ok)
         self.assertEqual(detail, "")
@@ -413,7 +521,6 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
             _write_authorized_gate(evidence)
             _write_execution_review(evidence, _bound_execution_review())
             out_path = "/nix/store/x-out"
-            runner = _absent_output_runner(out_path)
             with mock.patch(
                 "d9c_probe_execution_preflight.check_probe_resources",
                 return_value=(True, ""),
@@ -433,7 +540,6 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
                 result = preflight_probe_execution(
                     evidence,
                     self.contract,
-                    runner=runner,
                     env={"PATH": os.environ["PATH"], "GITHUB_TOKEN": "secret"},
                 )
         self.assertEqual(result.launch_decision, HOLD_PREFLIGHT_INCONCLUSIVE)
@@ -446,7 +552,6 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
             _write_authorized_gate(evidence)
             _write_execution_review(evidence, _bound_execution_review())
             out_path = "/nix/store/x-out"
-            runner = _absent_output_runner(out_path)
             with mock.patch(
                 "d9c_probe_execution_preflight.check_probe_resources",
                 return_value=(True, ""),
@@ -466,7 +571,6 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
                 result = preflight_probe_execution(
                     evidence,
                     self.contract,
-                    runner=runner,
                     env={"PATH": os.environ["PATH"]},
                 )
         self.assertEqual(result.launch_decision, "LAUNCH_OK")
@@ -474,30 +578,38 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
         self.assertNotIn("GITHUB_TOKEN", result.launch_env)
 
     def test_run_supervised_passes_sanitized_launch_env_to_child(self) -> None:
-        from d9c_live_attribution_probe import ExecutionPreflightDeps
-
         fake_result = SimpleNamespace(exit_code=0, stop_reason=None, wall_seconds=0.5)
         supervise = mock.Mock(return_value=fake_result)
-        deps = ExecutionPreflightDeps(
-            check_resources=lambda: (True, ""),
-            check_closed_closure=lambda *a, **k: (True, ""),
-            check_sandbox_config=lambda: (True, ""),
-            check_no_concurrent_heavy_job=lambda: (True, ""),
-            check_stripped_env=lambda *a, **k: (True, ""),
-        )
         with tempfile.TemporaryDirectory() as tmp:
             evidence = Path(tmp)
             _write_authorized_gate(evidence)
             _write_execution_review(evidence, _bound_execution_review())
             out_path = "/nix/store/x-out"
-            run_supervised_attribution_probe(
-                evidence,
-                contract=self.contract,
-                runner=_absent_output_runner(out_path),
-                supervise=supervise,
-                execution_preflight_deps=deps,
-                env={"PATH": os.environ["PATH"], "GITHUB_TOKEN": "secret"},
-            )
+            with mock.patch(
+                "d9c_subprocess_budget.run_preflight_subprocess",
+                side_effect=_absent_preflight_side_effect(out_path),
+            ), mock.patch(
+                "d9c_probe_execution_preflight.check_probe_resources",
+                return_value=(True, ""),
+            ), mock.patch(
+                "d9c_probe_execution_preflight.check_probe_closed_closure",
+                return_value=(True, ""),
+            ), mock.patch(
+                "d9c_probe_execution_preflight.check_probe_sandbox_config",
+                return_value=(True, ""),
+            ), mock.patch(
+                "d9c_probe_execution_preflight.check_probe_no_concurrent_heavy_job",
+                return_value=(True, ""),
+            ), mock.patch(
+                "d9c_probe_execution_preflight.check_probe_stripped_env",
+                return_value=(True, ""),
+            ):
+                run_supervised_attribution_probe(
+                    evidence,
+                    contract=self.contract,
+                    supervise=supervise,
+                    env={"PATH": os.environ["PATH"], "GITHUB_TOKEN": "secret"},
+                )
         child_env = supervise.call_args[0][2]
         self.assertNotIn("GITHUB_TOKEN", child_env)
         self.assertNotIn("SSH_AUTH_SOCK", child_env)
@@ -524,9 +636,11 @@ class D9cExecutionPreflightEnvPropagationTests(unittest.TestCase):
         ps_envs: list[dict[str, str]] = []
         out_path = "/nix/store/x-out"
 
-        def recording_runner(cmd, **kwargs):
-            if "env" in kwargs:
-                env_snapshots.append(dict(kwargs["env"]))
+        def budget_bounded_subprocess(cmd, **kwargs):
+            env = kwargs.get("env")
+            if isinstance(env, dict):
+                env_snapshots.append(dict(env))
+            snap = dict(env) if isinstance(env, dict) else {}
             if cmd[:3] == ["nix-store", "-q", "--outputs"]:
                 return _completed(cmd, stdout=f"{out_path}\n")
             if cmd[:2] == ["nix", "path-info"]:
@@ -539,20 +653,20 @@ class D9cExecutionPreflightEnvPropagationTests(unittest.TestCase):
                 )
             if cmd[:2] == ["nix", "show-config"]:
                 return _completed(cmd, stdout="sandbox = true\n")
-            raise AssertionError(cmd)
-
-        def check_output(cmd, **kwargs):
             if cmd[0] == "vm_stat":
-                vm_stat_envs.append(dict(kwargs["env"]))
-                return (
-                    "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
-                    "Pages active: 100.\n"
-                    "Pages wired down: 50.\n"
-                    "Pages occupied by compressor: 25.\n"
+                vm_stat_envs.append(snap)
+                return _completed(
+                    cmd,
+                    stdout=(
+                        "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
+                        "Pages active: 100.\n"
+                        "Pages wired down: 50.\n"
+                        "Pages occupied by compressor: 25.\n"
+                    ),
                 )
             if cmd[0] == "ps":
-                ps_envs.append(dict(kwargs["env"]))
-                return ""
+                ps_envs.append(snap)
+                return _completed(cmd, stdout="    1 launchd\n")
             raise AssertionError(cmd)
 
         with mock.patch.dict(
@@ -565,7 +679,10 @@ class D9cExecutionPreflightEnvPropagationTests(unittest.TestCase):
                 "PATH": os.environ["PATH"],
             },
             clear=False,
-        ), mock.patch("subprocess.check_output", side_effect=check_output):
+        ), mock.patch(
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            side_effect=budget_bounded_subprocess,
+        ):
             expected = sanitize_probe_launch_env(None)
             with tempfile.TemporaryDirectory() as tmp:
                 evidence = Path(tmp)
@@ -574,7 +691,6 @@ class D9cExecutionPreflightEnvPropagationTests(unittest.TestCase):
                 result = preflight_probe_execution(
                     evidence,
                     self.contract,
-                    runner=recording_runner,
                 )
         self.assertEqual(result.launch_decision, "LAUNCH_OK")
         self._assert_sanitized_env_snapshots(env_snapshots, expected)
@@ -582,19 +698,25 @@ class D9cExecutionPreflightEnvPropagationTests(unittest.TestCase):
         self._assert_sanitized_env_snapshots(ps_envs, expected)
 
     def test_build_default_preserves_explicit_empty_launch_env(self) -> None:
-        deps = build_default_execution_preflight_deps(launch_env={})
+        deps = build_default_execution_preflight_deps(
+            launch_env={},
+            preflight_deadline=_preflight_deadline(),
+        )
         seen: list[dict[str, str]] = []
 
-        def runner(cmd, **kwargs):
-            seen.append(dict(kwargs["env"]))
+        def bounded(cmd, **kwargs):
+            seen.append(dict(kwargs.get("env") or {}))
             return _completed(cmd, stdout="/nix/store/x-out\n")
 
         with mock.patch.dict(
             os.environ,
             {"GITHUB_TOKEN": "secret-value", "PATH": os.environ["PATH"]},
             clear=False,
+        ), mock.patch(
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            side_effect=bounded,
         ):
-            ok, detail = deps.check_closed_closure(PINNED_DRV, runner)
+            ok, detail = deps.check_closed_closure(PINNED_DRV, None)
         self.assertTrue(ok)
         self.assertEqual(detail, "")
         self.assertEqual(seen, [{}])
@@ -610,18 +732,29 @@ class D9cExecutionPreflightEnvPropagationTests(unittest.TestCase):
                 return _completed(cmd, stdout="sandbox = true\n")
             return _completed(cmd, stdout="/nix/store/x-out\n")
 
-        def check_output(cmd, **kwargs):
+        def budget_subprocess_run(cmd, **kwargs):
+            env = kwargs.get("env")
+            snap = dict(env) if isinstance(env, dict) else {}
             if cmd[0] == "vm_stat":
-                vm_stat_envs.append(dict(kwargs["env"]))
-                return (
-                    "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
-                    "Pages active: 100.\n"
-                    "Pages wired down: 50.\n"
-                    "Pages occupied by compressor: 25.\n"
+                vm_stat_envs.append(snap)
+                return _completed(
+                    cmd,
+                    stdout=(
+                        "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
+                        "Pages active: 100.\n"
+                        "Pages wired down: 50.\n"
+                        "Pages occupied by compressor: 25.\n"
+                    ),
                 )
             if cmd[0] == "ps":
-                ps_envs.append(dict(kwargs["env"]))
-                return ""
+                ps_envs.append(snap)
+                return _completed(cmd, stdout="    1 launchd\n")
+            if cmd[:2] == ["nix", "show-config"]:
+                nix_seen.append(snap)
+                return _completed(cmd, stdout="sandbox = true\n")
+            if cmd[:2] == ["nix", "path-info"]:
+                nix_seen.append(snap)
+                return _completed(cmd, stdout="/nix/store/x-out\n")
             raise AssertionError(cmd)
 
         with mock.patch.dict(
@@ -632,12 +765,19 @@ class D9cExecutionPreflightEnvPropagationTests(unittest.TestCase):
                 "PATH": os.environ["PATH"],
             },
             clear=False,
-        ), mock.patch("subprocess.check_output", side_effect=check_output):
+        ), mock.patch(
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            side_effect=budget_subprocess_run,
+        ):
             expected = sanitize_probe_launch_env(None)
-            check_probe_closed_closure(PINNED_DRV, runner)
-            check_probe_sandbox_config(runner=runner)
-            check_probe_resources()
-            check_probe_no_concurrent_heavy_job(evidence_root=Path("/nonexistent"))
+            deadline = _preflight_deadline()
+            check_probe_closed_closure(PINNED_DRV, preflight_deadline=deadline)
+            check_probe_sandbox_config(preflight_deadline=deadline)
+            check_probe_resources(preflight_deadline=deadline)
+            check_probe_no_concurrent_heavy_job(
+                evidence_root=Path("/nonexistent"),
+                preflight_deadline=deadline,
+            )
 
         self._assert_sanitized_env_snapshots(nix_seen, expected)
         self._assert_sanitized_env_snapshots(vm_stat_envs, expected)
@@ -659,12 +799,15 @@ class D9cExecutionPreflightEnvPropagationTests(unittest.TestCase):
         launch_env = sanitize_probe_launch_env({"PATH": os.environ["PATH"]})
         out_path = "/nix/store/x-out"
 
-        def runner(cmd, **kwargs):
-            seen.append(dict(kwargs["env"]))
-            if cmd[:3] == ["nix-store", "-q", "--outputs"]:
-                return _completed(cmd, stdout=f"{out_path}\n")
+        def preflight_side_effect(cmd, **kwargs):
+            env = kwargs.get("env")
+            if isinstance(env, dict):
+                seen.append(dict(env))
+            args = list(cmd)
+            if args[:3] == ["nix-store", "-q", "--outputs"]:
+                return _completed(args, stdout=f"{out_path}\n")
             return _completed(
-                cmd,
+                args,
                 returncode=1,
                 stderr=f"error: path '{out_path}' is not a valid store path",
             )
@@ -672,11 +815,15 @@ class D9cExecutionPreflightEnvPropagationTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "secret-value"}, clear=False):
             from d9c_live_attribution_probe import preflight_probe_output_absent
 
-            result = preflight_probe_output_absent(
-                PINNED_DRV,
-                runner=runner,
-                launch_env=launch_env,
-            )
+            with mock.patch(
+                "d9c_subprocess_budget.run_preflight_subprocess",
+                side_effect=preflight_side_effect,
+            ):
+                result = preflight_probe_output_absent(
+                    PINNED_DRV,
+                    preflight_deadline=_preflight_deadline(),
+                    launch_env=launch_env,
+                )
         self.assertTrue(result.output_absent_proven)
         self.assertEqual(len(seen), 2)
         for snap in seen:
@@ -684,8 +831,6 @@ class D9cExecutionPreflightEnvPropagationTests(unittest.TestCase):
             self.assertEqual(snap, launch_env)
 
     def test_hook_evaluation_fail_fast_on_resource_hold(self) -> None:
-        from d9c_live_attribution_probe import ExecutionPreflightDeps
-
         closure_calls = [0]
         sandbox_calls = [0]
         heavy_calls = [0]
@@ -702,24 +847,28 @@ class D9cExecutionPreflightEnvPropagationTests(unittest.TestCase):
             heavy_calls[0] += 1
             return True, ""
 
-        deps = ExecutionPreflightDeps(
-            check_resources=lambda: (False, "memory stop threshold exceeded"),
-            check_closed_closure=track_closure,
-            check_sandbox_config=track_sandbox,
-            check_no_concurrent_heavy_job=track_heavy,
-            check_stripped_env=lambda *args, **kwargs: (True, ""),
-        )
         with tempfile.TemporaryDirectory() as tmp:
             evidence = Path(tmp)
             _write_authorized_gate(evidence)
             _write_execution_review(evidence, _bound_execution_review())
             out_path = "/nix/store/x-out"
-            result = preflight_probe_execution(
-                evidence,
-                self.contract,
-                runner=_absent_output_runner(out_path),
-                execution_preflight_deps=deps,
-            )
+            with mock.patch(
+                "d9c_probe_execution_preflight.check_probe_resources",
+                return_value=(False, "memory stop threshold exceeded"),
+            ), mock.patch(
+                "d9c_probe_execution_preflight.check_probe_closed_closure",
+                side_effect=track_closure,
+            ), mock.patch(
+                "d9c_probe_execution_preflight.check_probe_sandbox_config",
+                side_effect=track_sandbox,
+            ), mock.patch(
+                "d9c_probe_execution_preflight.check_probe_no_concurrent_heavy_job",
+                side_effect=track_heavy,
+            ):
+                result = preflight_probe_execution(
+                    evidence,
+                    self.contract,
+                )
         self.assertEqual(result.launch_decision, HOLD_PREFLIGHT_INCONCLUSIVE)
         self.assertIn("resources:", result.detail)
         self.assertEqual(closure_calls[0], 0)

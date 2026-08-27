@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice1_red_summary",
+  "parent_commit": "a21f049d2af0a46f14cabe04c805e195742e46ee",
+  "command": "PYTHONWARNINGS=error::ResourceWarning python3 -m unittest tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests.test_already_returncoded_cleanup_sends_zero_signals tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests.test_verify_failure_after_popen_keeps_counted_slot tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.TenthReviewExecutorTests.test_reserve_slot_lock_contention_bounded -v",
+  "exit_status": 1,
+  "tests_run": 3,
+  "tests_failed": 0,
+  "tests_errors": 3,
+  "tests_passed": 0,
+  "failure_kind": "setup_incompatibility_start_daemon_missing",
+  "pre_fix_code_diff_sha256": "bdb9696a5ec4956d93871c274aab2c84c31489cbd10442b740c745a83e4b0232",
+  "pre_fix_code_diff_captured_at_red_run": false,
+  "reviewed_code_paths_diff_sha256": "bdb9696a5ec4956d93871c274aab2c84c31489cbd10442b740c745a83e4b0232",
+  "reviewed_code_paths_diff_binding": "ninth_review_staged_executor_snapshot",
+  "reviewed_code_paths_diff_command": "git diff --cached -- scripts/ tests/provenance/ Makefile oracle/0001/evidence/2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-contract-v3/probe-contract.json",
+  "note": "Tenth red is setup incompatibility: TenthReviewExecutorTests against ninth-review staged executor lacked start_daemon on _AutonomousReaper (AttributeError), not behavioral signal-after-reap proof. See eleventh-red-test-output.txt for behavioral pre-fix failures.",
+  "raw_output_path": "red-test-output.txt"
+}

@@ -1,0 +1,19 @@
+Parent integration commit a21f049d2af0a46f14cabe04c805e195742e46ee behavioral failures
+(pre-slice-1 subprocess deadline remediation; parent tree only):
+
+Parent a21f049 had NO scripts/d9c_subprocess_budget.py — only unbudgeted observer poll and
+injection seams; NOT run_ps_with_budget.
+
+1. Unbudgeted observer poll (P0-1 / P0-2)
+   ProbeAttributionRecordingObserver with supervision_deadlines=None set command_budget=None;
+   sample_ps_rows_bounded used unbounded _ps/_ps_fail_closed (subprocess without absolute
+   deadline_monotonic), allowing a full 5-command (or 12-command) poll without
+   ObserverCommandBudget enforcement.
+
+2. Preflight runner injection seam (P0-3)
+   preflight_probe_output_absent and run_supervised_attribution_probe accepted runner=
+   parameters, bypassing mandatory PreflightDeadline / run_preflight_subprocess path.
+
+3. Missing bounded executor module at parent
+   import d9c_subprocess_budget failed on parent a21f049; no absolute-deadline
+   run_bounded_subprocess, no BoundedSubprocessResult telemetry, no killpg cleanup.

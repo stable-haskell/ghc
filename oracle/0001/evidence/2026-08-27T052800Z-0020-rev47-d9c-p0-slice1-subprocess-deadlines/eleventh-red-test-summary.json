@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice1_eleventh_red_summary",
+  "parent_commit": "a21f049d2af0a46f14cabe04c805e195742e46ee",
+  "capture_status": "per_test_bounded_complete",
+  "selected_tests": [
+    "test_original_exception_identity_when_group_not_gone",
+    "test_kqueue_registration_failure_closes_kqueue",
+    "test_group_observe_fake_clock_not_progressing",
+    "test_preflight_launch_ok_deadline_hold",
+    "test_shutdown_returns_true_when_daemon_terminated"
+  ],
+  "selected_count": 5,
+  "finished_invocations": 5,
+  "completed_tests": 4,
+  "hung": 1,
+  "started_count": 5,
+  "completed_count": 4,
+  "failures": [
+    "test_kqueue_registration_failure_closes_kqueue",
+    "test_preflight_launch_ok_deadline_hold",
+    "test_shutdown_returns_true_when_daemon_terminated"
+  ],
+  "failure_count": 3,
+  "errors": [
+    "test_original_exception_identity_when_group_not_gone"
+  ],
+  "error_count": 1,
+  "hung_tests": [
+    "test_group_observe_fake_clock_not_progressing"
+  ],
+  "hung_count": 1,
+  "not_run": [],
+  "not_run_count": 0,
+  "truncated_batch_capture": {
+    "capture_status": "truncated_interrupted",
+    "raw_output_path": "eleventh-red-batch-truncated-output.txt",
+    "selected_count": 5,
+    "started_count": 3,
+    "completed_count": 2,
+    "failures": [
+      "test_kqueue_registration_failure_closes_kqueue"
+    ],
+    "errors": [
+      "test_original_exception_identity_when_group_not_gone"
+    ],
+    "hung_test": "test_group_observe_fake_clock_not_progressing",
+    "not_run": [
+      "test_preflight_launch_ok_deadline_hold",
+      "test_shutdown_returns_true_when_daemon_terminated"
+    ],
+    "note": "Parsed from partial combined invocation output; superseded for behavioral claims by per_test_bounded_complete captures."
+  },
+  "per_test_command_template": "PYTHONWARNINGS=error::ResourceWarning python3 -m unittest tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests.<test> -v",
+  "per_test_results": [
+    {
+      "name": "test_original_exception_identity_when_group_not_gone",
+      "exit_status": 1,
+      "unittest_outcome": "FAILED (failures=1, errors=1)",
+      "behavioral_outcome": "error",
+      "behavioral_detail": "SubprocessError raised instead of re-raising original RuntimeError by identity",
+      "hung": false,
+      "output_path": "eleventh-red-per-test/test_original_exception_identity_when_group_not_gone.txt"
+    },
+    {
+      "name": "test_kqueue_registration_failure_closes_kqueue",
+      "exit_status": 1,
+      "unittest_outcome": "FAILED (failures=2)",
+      "behavioral_outcome": "fail",
+      "behavioral_detail": "kqueue not closed on registration failure (closed list empty)",
+      "hung": false,
+      "output_path": "eleventh-red-per-test/test_kqueue_registration_failure_closes_kqueue.txt"
+    },
+    {
+      "name": "test_group_observe_fake_clock_not_progressing",
+      "exit_status": 124,
+      "unittest_outcome": "timeout",
+      "behavioral_outcome": "hung",
+      "behavioral_detail": "pre-fix _observe_group_gone_until infinite spin without clock_not_progressing",
+      "hung": true,
+      "timeout_seconds": 5,
+      "output_path": "eleventh-red-per-test/test_group_observe_fake_clock_not_progressing.txt"
+    },
+    {
+      "name": "test_preflight_launch_ok_deadline_hold",
+      "exit_status": 1,
+      "unittest_outcome": "FAILED (failures=2)",
+      "behavioral_outcome": "fail",
+      "behavioral_detail": "LAUNCH_OK returned after deadline exceeded",
+      "hung": false,
+      "output_path": "eleventh-red-per-test/test_preflight_launch_ok_deadline_hold.txt"
+    },
+    {
+      "name": "test_shutdown_returns_true_when_daemon_terminated",
+      "exit_status": 1,
+      "unittest_outcome": "FAILED (failures=2)",
+      "behavioral_outcome": "fail",
+      "behavioral_detail": "shutdown() returned None not True",
+      "hung": false,
+      "output_path": "eleventh-red-per-test/test_shutdown_returns_true_when_daemon_terminated.txt"
+    }
+  ],
+  "pre_fix_code_diff_sha256": "309a62525c5a5d17c52cbb458fc12ae30ed57a26655e7d1c258a50afef4f83c2",
+  "pre_fix_code_diff_captured_at_red_run": true,
+  "pre_fix_code_diff_reconstructible": false,
+  "reviewed_code_paths_diff_sha256": "309a62525c5a5d17c52cbb458fc12ae30ed57a26655e7d1c258a50afef4f83c2",
+  "reviewed_code_paths_diff_command": "git diff --cached -- scripts/ tests/provenance/ Makefile oracle/0001/evidence/2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-contract-v3/probe-contract.json",
+  "raw_output_path": "eleventh-red-test-output.txt",
+  "per_test_outputs_dir": "eleventh-red-per-test/",
+  "note": "Behavioral red against tenth-remediation staged production (pre-eleventh fix). finished_invocations=5, completed_tests=4, hung=1. Initial batch run was truncated/interrupted; each selected test subsequently run in its own bounded invocation with complete output and exit_status. Pre-fix tests include eleventh-review tearDown expectations; secondary tearDown failures may appear alongside primary behavioral outcomes."
+}

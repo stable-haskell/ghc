@@ -1,0 +1,24 @@
+--- test_preflight_launch_ok_deadline_hold (timeout 15s) ---
+test_preflight_launch_ok_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... FAIL
+FAIL
+
+======================================================================
+FAIL: test_preflight_launch_ok_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py", line 2808, in test_preflight_launch_ok_deadline_hold
+    self.assertNotEqual(result.launch_decision, "LAUNCH_OK")
+AssertionError: 'LAUNCH_OK' == 'LAUNCH_OK'
+
+======================================================================
+FAIL: test_preflight_launch_ok_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py", line 265, in tearDown
+    self.assertTrue(terminated, "isolated reaper daemon did not terminate")
+AssertionError: None is not true : isolated reaper daemon did not terminate
+
+----------------------------------------------------------------------
+Ran 1 test in 0.007s
+
+FAILED (failures=2)

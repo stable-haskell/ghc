@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice1_slice_record",
+  "parent_commit": "a21f049d2af0a46f14cabe04c805e195742e46ee",
+  "slice_id": "d9c-p0-slice1-subprocess-deadlines",
+  "evidence_id": "2026-08-27T052800Z-0020-rev47-d9c-p0-slice1-subprocess-deadlines",
+  "evidence_id_note": "052800Z and 061000Z are opaque evidence directory labels, not UTC timestamps.",
+  "frozen_v2_contract_sha256": "69ec5809e433a18e596506caaeeefa5a9c8b6204b175c5890c114a3ecced04d7",
+  "required_execution_evidence_id": "2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-execution-v3",
+  "claims_p0_01_fixed": false,
+  "claims_bounded_executor_fixed": false,
+  "commit_permitted": true,
+  "live_probe_permitted": false,
+  "adversarial_status": "cleared_sixteenth_review",
+  "focused_tests": 142,
+  "broader_tests": 329,
+  "note": "Sixteenth adversarial clearance: 142/142 focused + 329/329 broader; make ready 600s wall cap passed; reviewed-path digest 87c0dfbb04f81f17fada35991aceb1b068d90e443d77884ca612a87caa1c89bc; commit_permitted true; live_probe_permitted false; P0-01 administratively open until integration."
+}

@@ -12,15 +12,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from d9c_subprocess_budget import PreflightDeadline  # noqa: E402
 from d9c_live_attribution_probe import (  # noqa: E402
-    DEFAULT_CONTRACT_PATH,
+    FROZEN_PROBE_CONTRACT_EVIDENCE,
     load_probe_contract,
-    probe_contract_hash,
     verify_execution_review,
 )
 
 EXECUTION_EVIDENCE = ROOT / (
     "oracle/0001/evidence/"
+    "2026-08-27T003500Z-0020-rev47-d9c-live-attribution-probe-execution"
+)
+FROZEN_V2_CONTRACT_PATH = FROZEN_PROBE_CONTRACT_EVIDENCE / "probe-contract.json"
+FROZEN_EXECUTION_EVIDENCE_ID = (
     "2026-08-27T003500Z-0020-rev47-d9c-live-attribution-probe-execution"
 )
 CONTRACT_HASH = "69ec5809e433a18e596506caaeeefa5a9c8b6204b175c5890c114a3ecced04d7"
@@ -40,6 +44,9 @@ SEMANTIC_ARTIFACTS = frozenset(
 class D9cExecutionClearanceEvidenceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.contract = load_probe_contract()
+        self.frozen_contract = json.loads(
+            FROZEN_V2_CONTRACT_PATH.read_text(encoding="utf-8")
+        )
         self.binding = json.loads(
             (EXECUTION_EVIDENCE / "contract-binding-record.json").read_text(encoding="utf-8")
         )
@@ -55,8 +62,15 @@ class D9cExecutionClearanceEvidenceTests(unittest.TestCase):
             (EXECUTION_EVIDENCE / "execution-clearance-findings.json").read_text(encoding="utf-8")
         )
 
-    def test_contract_binding_record_matches_integrated_contract_hash(self) -> None:
-        self.assertEqual(probe_contract_hash(DEFAULT_CONTRACT_PATH), CONTRACT_HASH)
+    def test_frozen_v2_contract_path_hash_matches_denial_record(self) -> None:
+        frozen_path = FROZEN_PROBE_CONTRACT_EVIDENCE / "probe-contract.json"
+        digest = hashlib.sha256(frozen_path.read_bytes()).hexdigest()
+        self.assertEqual(digest, CONTRACT_HASH)
+        frozen = json.loads(frozen_path.read_text(encoding="utf-8"))
+        self.assertEqual(frozen["schema_version"], 2)
+
+    def test_contract_binding_record_matches_frozen_denial_record_hash(self) -> None:
+        # 003500Z immutable denial record; contract hash is historical at denial integration.
         self.assertEqual(self.binding["contract_sha256"], CONTRACT_HASH)
         self.assertEqual(
             self.binding["binding_integration_commit"],
@@ -64,7 +78,8 @@ class D9cExecutionClearanceEvidenceTests(unittest.TestCase):
         )
 
     def test_proposed_execution_review_structural_fields_present(self) -> None:
-        gate = self.contract["execution_gate"]
+        gate = self.frozen_contract["execution_gate"]
+        self.assertEqual(self.proposed["evidence_id"], FROZEN_EXECUTION_EVIDENCE_ID)
         self.assertEqual(
             self.proposed["evidence_id"],
             gate["required_execution_evidence_id"],
@@ -101,9 +116,10 @@ class D9cExecutionClearanceEvidenceTests(unittest.TestCase):
     def test_proposed_execution_review_fails_verify_while_permission_false(self) -> None:
         ok, detail = verify_execution_review(
             self.proposed,
-            self.contract,
+            self.frozen_contract,
             drv_token=PINNED_TOKEN,
-            contract_path=DEFAULT_CONTRACT_PATH,
+            contract_path=FROZEN_V2_CONTRACT_PATH,
+            preflight_deadline=PreflightDeadline(deadline_monotonic=1e12),
         )
         self.assertFalse(ok)
         self.assertIn("probe_execution_permitted", detail)

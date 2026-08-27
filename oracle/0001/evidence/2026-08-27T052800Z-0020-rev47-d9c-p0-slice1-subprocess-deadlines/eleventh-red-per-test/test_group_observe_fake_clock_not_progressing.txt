@@ -1,0 +1,3 @@
+--- test_group_observe_fake_clock_not_progressing (timeout 5s) ---
+test_group_observe_fake_clock_not_progressing (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ...
+CAPTURE: timeout after 5s (hung or exceeded budget)

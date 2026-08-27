@@ -15,6 +15,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from d9c_subprocess_budget import BoundedSubprocessResult, PreflightDeadline  # noqa: E402
 from d9c_live_attribution_probe import (  # noqa: E402
     HOLD_EXECUTION_REVIEW,
     HOLD_PREFLIGHT_INCONCLUSIVE,
@@ -33,31 +34,81 @@ PINNED_DRV = (
 PINNED_TOKEN = "gskyp8xbzsc827h12b4knl9rkbvr89w6"
 CONTRACT_PATH = ROOT / (
     "oracle/0001/evidence/"
-    "2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/probe-contract.json"
+    "2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-contract-v3/probe-contract.json"
 )
 DISCOVERY_TRACE_NAME = "bounded-discovery-trace.json"
 PROCESS_SHAPE_NAME = "process-shape-snapshot.json"
 
 
-def _completed(args, *, returncode=0, stdout="", stderr="") -> CompletedProcess[str]:
-    return CompletedProcess(args=list(args), returncode=returncode, stdout=stdout, stderr=stderr)
+def _preflight_deadline() -> PreflightDeadline:
+    from d9c_supervision_contract import d9c_supervision_deadlines_from_probe_contract
+
+    return PreflightDeadline.from_deadlines(
+        d9c_supervision_deadlines_from_probe_contract(load_probe_contract()),
+        started_monotonic=0.0,
+    )
+
+
+def _completed(
+    args,
+    *,
+    returncode=0,
+    stdout="",
+    stderr="",
+    deadline_monotonic: float | None = None,
+) -> BoundedSubprocessResult:
+    return BoundedSubprocessResult(
+        args=list(args),
+        returncode=returncode,
+        stdout=stdout,
+        stderr=stderr,
+        child_pid=4242,
+        reaped=True,
+        deadline_monotonic=deadline_monotonic,
+    )
+
+
+def _absent_preflight_side_effect(out_path: str):
+    def side_effect(cmd, **kwargs):
+        args = list(cmd)
+        deadline = kwargs.get("deadline")
+        dm = (
+            deadline.deadline_monotonic
+            if deadline is not None and hasattr(deadline, "deadline_monotonic")
+            else None
+        )
+        if args[:3] == ["nix-store", "-q", "--outputs"]:
+            return _completed(args, stdout=f"{out_path}\n", deadline_monotonic=dm)
+        if args[:2] == ["nix", "path-info"] and "--recursive" not in args:
+            return _completed(
+                args,
+                returncode=1,
+                stderr=f"error: path '{out_path}' is not a valid store path",
+                deadline_monotonic=dm,
+            )
+        if args[:2] == ["nix", "path-info"]:
+            return _completed(args, stdout=f"{out_path}\n", deadline_monotonic=dm)
+        if args[:2] == ["nix", "show-config"]:
+            return _completed(args, stdout="sandbox = true\n", deadline_monotonic=dm)
+        if args[:3] == ["ps", "-ax", "-o"]:
+            return _completed(args, stdout="    1 launchd\n", deadline_monotonic=dm)
+        if args == ["vm_stat"]:
+            return _completed(
+                args,
+                stdout=(
+                    "Mach Virtual Memory Statistics: (page size of 4096 bytes)\n"
+                    "Pages active: 100.\nPages wired down: 100.\n"
+                    "Pages occupied by compressor: 100.\n"
+                ),
+                deadline_monotonic=dm,
+            )
+        raise AssertionError(args)
+
+    return side_effect
 
 
 def _absent_output_runner(out_path: str):
-    def runner(cmd, **kwargs):
-        if cmd[:3] == ["nix-store", "-q", "--outputs"]:
-            return _completed(cmd, stdout=f"{out_path}\n")
-        if cmd[:2] == ["nix", "path-info"]:
-            if len(cmd) > 2 and cmd[2] == "--recursive":
-                return _completed(cmd, stdout=f"{out_path}\n")
-            return _completed(
-                cmd,
-                returncode=1,
-                stderr=f"error: path '{out_path}' is not a valid store path",
-            )
-        raise AssertionError(cmd)
-
-    return runner
+    raise AssertionError("use run_preflight_subprocess patch instead of runner")
 
 
 def _write_authorized_gate(evidence: Path) -> None:
@@ -112,17 +163,14 @@ def _write_permitted_execution_review(evidence: Path) -> None:
     )
 
 
-def _passing_execution_preflight_deps():
-    from d9c_live_attribution_probe import ExecutionPreflightDeps
+def _absent_bounded_side_effect(out_path: str):
+    return _absent_preflight_side_effect(out_path)
 
-    ok = lambda *args, **kwargs: (True, "")
-    return ExecutionPreflightDeps(
-        check_resources=ok,
-        check_closed_closure=ok,
-        check_sandbox_config=ok,
-        check_no_concurrent_heavy_job=ok,
-        check_stripped_env=ok,
-    )
+
+def _probe_deadlines():
+    from d9c_supervision_contract import d9c_supervision_deadlines_from_probe_contract
+
+    return d9c_supervision_deadlines_from_probe_contract(load_probe_contract())
 
 
 def _ok_sample_and_observation():
@@ -183,7 +231,11 @@ class D9cLiveAttributionProbeP1Audit2RegressionTests(unittest.TestCase):
         self.contract = load_probe_contract()
 
     def test_all_ok_poll_yields_ok_worst_state_and_classification(self) -> None:
-        observer = ProbeAttributionRecordingObserver(PINNED_TOKEN, started_monotonic=1000.0)
+        observer = ProbeAttributionRecordingObserver(
+            PINNED_TOKEN,
+            supervision_deadlines=_probe_deadlines(),
+            started_monotonic=1000.0,
+        )
         sample, observation = _ok_sample_and_observation()
 
         with mock.patch(
@@ -206,10 +258,11 @@ class D9cLiveAttributionProbeP1Audit2RegressionTests(unittest.TestCase):
     def test_preflight_accepts_darwin_exact_path_not_valid_wording(self) -> None:
         out = f"/nix/store/{PINNED_TOKEN}-d9c-attribution-probe-stimulus"
 
-        def runner(cmd, **kwargs):
-            if cmd[:3] == ["nix-store", "-q", "--outputs"]:
-                return _completed(cmd, stdout=f"{out}\n")
-            if cmd[:2] == ["nix", "path-info"]:
+        def preflight_side_effect(cmd, **kwargs):
+            args = list(cmd)
+            if args[:3] == ["nix-store", "-q", "--outputs"]:
+                return _completed(args, stdout=f"{out}\n")
+            if args[:2] == ["nix", "path-info"]:
                 return _completed(
                     cmd,
                     returncode=1,
@@ -217,16 +270,24 @@ class D9cLiveAttributionProbeP1Audit2RegressionTests(unittest.TestCase):
                 )
             raise AssertionError(cmd)
 
-        result = preflight_probe_output_absent(PINNED_DRV, runner=runner)
+        with mock.patch(
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            side_effect=preflight_side_effect,
+        ):
+            result = preflight_probe_output_absent(
+                PINNED_DRV,
+                preflight_deadline=_preflight_deadline(),
+            )
         self.assertTrue(result.output_absent_proven)
 
     def test_preflight_rejects_broad_does_not_exist_without_invalid_store_wording(self) -> None:
         out = f"/nix/store/{PINNED_TOKEN}-d9c-attribution-probe-stimulus"
 
-        def runner(cmd, **kwargs):
-            if cmd[:3] == ["nix-store", "-q", "--outputs"]:
-                return _completed(cmd, stdout=f"{out}\n")
-            if cmd[:2] == ["nix", "path-info"]:
+        def preflight_side_effect(cmd, **kwargs):
+            args = list(cmd)
+            if args[:3] == ["nix-store", "-q", "--outputs"]:
+                return _completed(args, stdout=f"{out}\n")
+            if args[:2] == ["nix", "path-info"]:
                 return _completed(
                     cmd,
                     returncode=1,
@@ -234,7 +295,14 @@ class D9cLiveAttributionProbeP1Audit2RegressionTests(unittest.TestCase):
                 )
             raise AssertionError(cmd)
 
-        result = preflight_probe_output_absent(PINNED_DRV, runner=runner)
+        with mock.patch(
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            side_effect=preflight_side_effect,
+        ):
+            result = preflight_probe_output_absent(
+                PINNED_DRV,
+                preflight_deadline=_preflight_deadline(),
+            )
         self.assertFalse(result.output_absent_proven)
         self.assertEqual(result.outcome, HOLD_PREFLIGHT_INCONCLUSIVE)
 
@@ -244,13 +312,16 @@ class D9cLiveAttributionProbeP1Audit2RegressionTests(unittest.TestCase):
             _write_authorized_gate(evidence)
             _write_false_execution_review(evidence)
             out_path = f"/nix/store/{PINNED_TOKEN}-d9c-attribution-probe-stimulus"
-            with self.assertRaises(ProbePreflightHold) as ctx:
-                run_supervised_attribution_probe(
-                    evidence,
-                    contract=self.contract,
-                    runner=_absent_output_runner(out_path),
-                    supervise=mock.Mock(),
-                )
+            with mock.patch(
+                "d9c_subprocess_budget.run_preflight_subprocess",
+                side_effect=_absent_preflight_side_effect(out_path),
+            ):
+                with self.assertRaises(ProbePreflightHold) as ctx:
+                    run_supervised_attribution_probe(
+                        evidence,
+                        contract=self.contract,
+                        supervise=mock.Mock(),
+                    )
             self.assertEqual(ctx.exception.outcome, HOLD_EXECUTION_REVIEW)
 
     def test_run_supervised_permitted_with_execution_review_fixture(self) -> None:
@@ -288,13 +359,15 @@ class D9cLiveAttributionProbeP1Audit2RegressionTests(unittest.TestCase):
             _write_authorized_gate(evidence)
             _write_permitted_execution_review(evidence)
             out_path = f"/nix/store/{PINNED_TOKEN}-d9c-attribution-probe-stimulus"
-            payload = run_supervised_attribution_probe(
-                evidence,
-                contract=self.contract,
-                supervise=supervise_fn,
-                runner=_absent_output_runner(out_path),
-                execution_preflight_deps=_passing_execution_preflight_deps(),
-            )
+            with mock.patch(
+                "d9c_subprocess_budget.run_preflight_subprocess",
+                side_effect=_absent_preflight_side_effect(out_path),
+            ):
+                payload = run_supervised_attribution_probe(
+                    evidence,
+                    contract=self.contract,
+                    supervise=supervise_fn,
+                )
         self.assertNotEqual(payload["outcome"], "probe-complete")
         self.assertIsNone(payload["client_cleanup"])
 
@@ -325,18 +398,24 @@ class D9cLiveAttributionProbeP1Audit2RegressionTests(unittest.TestCase):
             _write_authorized_gate(evidence)
             _write_permitted_execution_review(evidence)
             out_path = f"/nix/store/{PINNED_TOKEN}-d9c-attribution-probe-stimulus"
-            run_supervised_attribution_probe(
-                evidence,
-                contract=self.contract,
-                supervise=supervise_fn,
-                runner=_absent_output_runner(out_path),
-                execution_preflight_deps=_passing_execution_preflight_deps(),
-            )
+            with mock.patch(
+                "d9c_subprocess_budget.run_preflight_subprocess",
+                side_effect=_absent_preflight_side_effect(out_path),
+            ):
+                run_supervised_attribution_probe(
+                    evidence,
+                    contract=self.contract,
+                    supervise=supervise_fn,
+                )
             self.assertTrue((evidence / DISCOVERY_TRACE_NAME).is_file())
             self.assertTrue((evidence / PROCESS_SHAPE_NAME).is_file())
 
     def test_external_builder_polls_exclude_daemon_itself(self) -> None:
-        observer = ProbeAttributionRecordingObserver(PINNED_TOKEN, started_monotonic=1000.0)
+        observer = ProbeAttributionRecordingObserver(
+            PINNED_TOKEN,
+            supervision_deadlines=_probe_deadlines(),
+            started_monotonic=1000.0,
+        )
         sample, observation = _ok_sample_and_observation()
         # Only client + daemon in tree; daemon descendant 9100 is outside client PGID.
         with mock.patch(
@@ -375,7 +454,11 @@ class D9cLiveAttributionProbeP1Audit2RegressionTests(unittest.TestCase):
             ),
             identity_snapshots={},
         )
-        observer2 = ProbeAttributionRecordingObserver(PINNED_TOKEN, started_monotonic=1000.0)
+        observer2 = ProbeAttributionRecordingObserver(
+            PINNED_TOKEN,
+            supervision_deadlines=_probe_deadlines(),
+            started_monotonic=1000.0,
+        )
         with mock.patch(
             "d9c_live_attribution_probe.sample_ps_rows_bounded",
             return_value=daemon_only_sample,
@@ -387,26 +470,22 @@ class D9cLiveAttributionProbeP1Audit2RegressionTests(unittest.TestCase):
         self.assertEqual(observer2.polls_with_external_builder_pids, 0)
 
     def test_execution_preflight_hold_without_passing_resource_check(self) -> None:
-        from d9c_live_attribution_probe import ExecutionPreflightDeps
-
         with tempfile.TemporaryDirectory() as tmp:
             evidence = Path(tmp)
             _write_authorized_gate(evidence)
             _write_permitted_execution_review(evidence)
             out_path = f"/nix/store/{PINNED_TOKEN}-d9c-attribution-probe-stimulus"
-            deps = ExecutionPreflightDeps(
-                check_resources=lambda: (False, "memory over budget"),
-                check_closed_closure=lambda *a, **k: (True, ""),
-                check_sandbox_config=lambda: (True, ""),
-                check_no_concurrent_heavy_job=lambda: (True, ""),
-                check_stripped_env=lambda *a, **k: (True, ""),
-            )
-            result = preflight_probe_execution(
-                evidence,
-                self.contract,
-                runner=_absent_output_runner(out_path),
-                execution_preflight_deps=deps,
-            )
+            with mock.patch(
+                "d9c_subprocess_budget.run_preflight_subprocess",
+                side_effect=_absent_preflight_side_effect(out_path),
+            ), mock.patch(
+                "d9c_probe_execution_preflight.check_probe_resources",
+                return_value=(False, "memory over budget"),
+            ):
+                result = preflight_probe_execution(
+                    evidence,
+                    self.contract,
+                )
         self.assertNotEqual(result.launch_decision, "LAUNCH_OK")
         self.assertEqual(result.outcome, "execution-preflight-hold")
 

@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import re
 import subprocess
+import time
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Iterable, Mapping, Sequence
+from typing import Callable, Iterable, Mapping, Sequence
 
 NIX_BASE32_ALPHABET = "0123456789abcdfghijklmnpqrsvwxyz"
 ALLOWED_NIX_COMM_BASENAMES = frozenset({"nix", "nix-build", "nix-daemon"})
@@ -95,6 +96,7 @@ class BoundedSampleResult:
     identity_snapshots: Mapping[int, ProcessIdentitySnapshot] = field(
         default_factory=dict
     )
+    budget_telemetry: Mapping[str, object] | None = None
 
 
 class _BoundedParseError(ValueError):
@@ -313,6 +315,7 @@ def _bounded_sample_fail(
     daemon_desc: list[int] | None = None,
     complete: list[int] | None = None,
     identity_snapshots: Mapping[int, ProcessIdentitySnapshot] | None = None,
+    budget_telemetry: Mapping[str, object] | None = None,
 ) -> BoundedSampleResult:
     return BoundedSampleResult(
         rows=rows or [],
@@ -331,6 +334,24 @@ def _bounded_sample_fail(
         note=note,
         pid_reuse_detected=pid_reuse,
         identity_snapshots=identity_snapshots or {},
+        budget_telemetry=budget_telemetry,
+    )
+
+
+def sample_ps_rows_legacy_unbounded(
+    client_pid: int,
+    drv_token: str | None = None,
+    *,
+    prior_identities: Mapping[int, ProcessIdentitySnapshot] | None = None,
+    monotonic_now: Callable[[], float] = time.monotonic,
+) -> BoundedSampleResult:
+    """Non-D9c design-test API with unbounded ps subprocesses."""
+    return _sample_ps_rows_impl(
+        client_pid,
+        drv_token,
+        prior_identities=prior_identities,
+        command_budget=None,
+        monotonic_now=monotonic_now,
     )
 
 
@@ -339,10 +360,38 @@ def sample_ps_rows_bounded(
     drv_token: str | None = None,
     *,
     prior_identities: Mapping[int, ProcessIdentitySnapshot] | None = None,
+    command_budget: object,
+    monotonic_now: Callable[[], float] = time.monotonic,
+) -> BoundedSampleResult:
+    from d9c_subprocess_budget import ObserverCommandBudget
+
+    if command_budget is None or not isinstance(command_budget, ObserverCommandBudget):
+        raise TypeError("ObserverCommandBudget is required")
+    return _sample_ps_rows_impl(
+        client_pid,
+        drv_token,
+        prior_identities=prior_identities,
+        command_budget=command_budget,
+        monotonic_now=monotonic_now,
+    )
+
+
+def _sample_ps_rows_impl(
+    client_pid: int,
+    drv_token: str | None = None,
+    *,
+    prior_identities: Mapping[int, ProcessIdentitySnapshot] | None = None,
+    command_budget: object | None = None,
+    monotonic_now: Callable[[], float] = time.monotonic,
 ) -> BoundedSampleResult:
     priors = prior_identities or {}
     step_1 = ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]
     trace_candidates: list[dict[str, object]] = []
+
+    def budget_telemetry() -> Mapping[str, object] | None:
+        if command_budget is None:
+            return None
+        return command_budget.as_telemetry(monotonic_now=monotonic_now)
 
     def fail(
         state: AttributionState,
@@ -374,24 +423,62 @@ def sample_ps_rows_bounded(
             daemon_desc=daemon_desc,
             complete=complete,
             identity_snapshots=identity_snapshots,
+            budget_telemetry=budget_telemetry(),
         )
 
-    comm_out = _ps_fail_closed(step_1)
+    def run_ps(args: list[str], *, required: bool = False) -> str | None:
+        if command_budget is None:
+            if required:
+                try:
+                    return _ps(args)
+                except subprocess.CalledProcessError:
+                    return None
+            return _ps_fail_closed(args)
+        from d9c_subprocess_budget import run_ps_with_budget
+
+        out, _telemetry = run_ps_with_budget(
+            args,
+            command_budget,
+            monotonic_now=monotonic_now,
+        )
+        if out is None and command_budget.stopped_early:
+            return None
+        return out
+
+    comm_out = run_ps(step_1)
     if comm_out is None:
-        return fail(AttributionState.UNAVAILABLE, "comm discovery failed")
+        reason = "comm discovery failed"
+        if command_budget is not None and command_budget.stop_reason:
+            reason = command_budget.stop_reason
+        return fail(AttributionState.UNAVAILABLE, reason)
     try:
-        nix_candidates = _parse_comm_discovery(comm_out)
+        from d9c_subprocess_budget import ObserverBudgetExceeded, bounded_ps_output
+
+        parsed_comm = (
+            bounded_ps_output(comm_out, command_budget, monotonic_now=monotonic_now)
+            if command_budget is not None
+            else comm_out
+        )
+        nix_candidates = _parse_comm_discovery(parsed_comm)
+    except ObserverBudgetExceeded as exc:
+        reason = command_budget.stop_reason if command_budget is not None else str(exc)
+        return fail(AttributionState.UNAVAILABLE, reason or str(exc))
     except _BoundedParseError as exc:
         return fail(AttributionState.ERROR, str(exc))
+    if command_budget is not None and len(nix_candidates) > command_budget.max_nix_candidates:
+        command_budget.stop("nix_candidate_overflow")
+        return fail(AttributionState.ERROR, "nix candidate overflow")
     trace_candidates = [
         {"pid": pid, "raw_comm": raw, "normalized_comm": norm}
         for pid, raw, norm in nix_candidates
     ]
 
-    try:
-        client_out = _ps(["ps", "-p", str(client_pid), "-o", BOUNDED_PS_IDENTITY])
-    except subprocess.CalledProcessError:
-        return fail(AttributionState.UNAVAILABLE, "client pid disappeared")
+    client_out = run_ps(["ps", "-p", str(client_pid), "-o", BOUNDED_PS_IDENTITY], required=True)
+    if client_out is None:
+        reason = "client pid disappeared"
+        if command_budget is not None and command_budget.stop_reason:
+            reason = command_budget.stop_reason
+        return fail(AttributionState.UNAVAILABLE, reason)
 
     client_fields = _parse_bounded_line(client_out.strip(), with_args=True)
     if client_fields is None:
@@ -405,11 +492,14 @@ def sample_ps_rows_bounded(
 
     client_pgid = client_fields.pgid
     step_3 = ["ps", "-g", str(client_pgid), "-o", BOUNDED_PS_GROUP]
-    group_out = _ps_fail_closed(step_3)
+    group_out = run_ps(step_3)
     if group_out is None:
+        reason = "client pgid scan failed"
+        if command_budget is not None and command_budget.stop_reason:
+            reason = command_budget.stop_reason
         return fail(
             AttributionState.UNAVAILABLE,
-            "client pgid scan failed",
+            reason,
             step_2_pgid=client_pgid,
             step_3=step_3,
         )
@@ -456,13 +546,25 @@ def sample_ps_rows_bounded(
     for pid, _raw, discovery_norm in nix_candidates:
         if pid == client_pid:
             continue
-        step_4_pids.append(pid)
-        try:
-            out = _ps(["ps", "-p", str(pid), "-o", BOUNDED_PS_IDENTITY])
-        except subprocess.CalledProcessError:
+        if command_budget is not None and not command_budget.can_run_ps(monotonic_now()):
+            command_budget.stop(command_budget.stop_reason or "observer_ps_command_budget_exhausted")
             return fail(
                 AttributionState.UNAVAILABLE,
-                "nix candidate disappeared",
+                command_budget.stop_reason or "observer ps budget exhausted",
+                step_2_pgid=client_pgid,
+                step_3=step_3,
+                step_4=step_4_pids,
+                identity_snapshots=identities,
+            )
+        step_4_pids.append(pid)
+        out = run_ps(["ps", "-p", str(pid), "-o", BOUNDED_PS_IDENTITY], required=True)
+        if out is None:
+            reason = "nix candidate disappeared"
+            if command_budget is not None and command_budget.stop_reason:
+                reason = command_budget.stop_reason
+            return fail(
+                AttributionState.UNAVAILABLE,
+                reason,
                 step_2_pgid=client_pgid,
                 step_3=step_3,
                 step_4=step_4_pids,
@@ -542,11 +644,14 @@ def sample_ps_rows_bounded(
         associated_daemon_pid = matches[0].pid
 
     step_5 = ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]
-    topo_out = _ps_fail_closed(step_5)
+    topo_out = run_ps(step_5)
     if topo_out is None:
+        reason = "topology snapshot failed"
+        if command_budget is not None and command_budget.stop_reason:
+            reason = command_budget.stop_reason
         return fail(
             AttributionState.UNAVAILABLE,
-            "topology snapshot failed",
+            reason,
             step_2_pgid=client_pgid,
             step_3=step_3,
             step_4=step_4_pids,
@@ -654,6 +759,7 @@ def sample_ps_rows_bounded(
             complete_tree_pids=sorted(complete),
         ),
         identity_snapshots=dict(identities),
+        budget_telemetry=budget_telemetry(),
     )
 
 
@@ -902,18 +1008,42 @@ def sample_ps_rows() -> list[PsRow]:
     return parse_ps_rows(["PID PPID PGID COMM ARGS", *out.splitlines()])
 
 
-def make_complete_tree_process_cap_observer(drv_token: str):
+def make_complete_tree_process_cap_observer(
+    drv_token: str,
+    *,
+    supervision_deadlines: object,
+    observer_session: object | None = None,
+    monotonic_now: Callable[[], float] = time.monotonic,
+):
+    if supervision_deadlines is None:
+        raise ValueError("supervision_deadlines is required")
     from agent_supervisor import ProcessCapSample
 
     prior_identities: dict[int, ProcessIdentitySnapshot] = {}
+    session = observer_session
+    if supervision_deadlines is not None and session is None:
+        from d9c_subprocess_budget import ObserverSession
+
+        session = ObserverSession.start(monotonic_now=monotonic_now)
 
     def observer(client_pid: int) -> ProcessCapSample:
         nonlocal prior_identities
         priors = prior_identities if prior_identities else None
+        command_budget = None
+        if supervision_deadlines is not None:
+            from d9c_subprocess_budget import ObserverCommandBudget
+
+            command_budget = ObserverCommandBudget.from_deadlines(
+                supervision_deadlines,
+                session=session,
+                monotonic_now=monotonic_now,
+            )
         sample = sample_ps_rows_bounded(
             client_pid,
             drv_token=drv_token,
             prior_identities=priors,
+            command_budget=command_budget,
+            monotonic_now=monotonic_now,
         )
         if sample.worst_state != AttributionState.OK:
             return ProcessCapSample(

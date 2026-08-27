@@ -1,0 +1,277 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice1_adversarial_rejection_history",
+  "parent_commit": "a21f049d2af0a46f14cabe04c805e195742e46ee",
+  "slice_id": "d9c-p0-slice1-subprocess-deadlines",
+  "evidence_id": "2026-08-27T052800Z-0020-rev47-d9c-p0-slice1-subprocess-deadlines",
+  "rejections": [
+    {
+      "review": "first",
+      "reviewed_at": null,
+      "status": "rejected_first_review",
+      "commit_permitted": false,
+      "findings": [
+        "P0-1: run_ps_with_budget runner parameter allowed injected subprocess.run bypass",
+        "P0-1: sample_ps_rows_bounded ps_runner bypass when command_budget set",
+        "P0-2: ProbeAttributionRecordingObserver accepted supervision_deadlines=None (unbounded poll)",
+        "P0-2: run_supervised_d9c_check fell back to unbounded observer on contract parse failure",
+        "P0-3: execution_preflight_deps injection seam on operational preflight path",
+        "P0-3: ps_runner on operational process enumeration",
+        "P0-4: preflight_probe_output_absent did not map PreflightDeadlineExceeded to HOLD"
+      ],
+      "verdict": "First adversarial review rejected slice for observer/preflight bypass seams and invalid-contract unbounded fallback.",
+      "reviewed_at_status": "unknown"
+    },
+    {
+      "review": "second",
+      "reviewed_at": null,
+      "status": "rejected_second_review",
+      "commit_permitted": false,
+      "findings": [
+        "P0-1: _bounded_communicate used ThreadPoolExecutor with per-future timeout instead of one selectors loop",
+        "P0-1: run_bounded_subprocess used proc.kill() not killpg on owned session",
+        "P0-1: text-mode pipes counted characters not bytes; overflow not fail-closed on byte budget",
+        "P0-1: executor tests mocked _bounded_communicate instead of real Popen path",
+        "P0-3: run_preflight_subprocess retained deadline=None unbounded subprocess.run fallback",
+        "P0-3: preflight helpers kept Optional preflight_deadline=None on operational paths",
+        "P1: validate_d9c_supervision_enforcement did not require schema_version==3 or execution-v3 evidence id"
+      ],
+      "verdict": "Second adversarial review rejected staged remediation for unbounded preflight fallback and non-fail-closed bounded executor.",
+      "reviewed_at_status": "unknown"
+    },
+    {
+      "review": "third",
+      "reviewed_at": null,
+      "status": "rejected_third_review",
+      "commit_permitted": false,
+      "findings": [
+        "P0-1: selectors executor, killpg cleanup, and byte-count overflow required before claiming bounded executor fixed",
+        "P0-1: run_ps_with_budget must persist per-command telemetry in observer discovery trace",
+        "P0-3: PreflightDeadline must be mandatory on all operational preflight helpers",
+        "P1: contract validation must pin schema_version==3 and execution-v3 required_execution_evidence_id",
+        "Evidence: remove false bounded-executor green claims until faithful executor tests pass"
+      ],
+      "verdict": "Third adversarial review rejected premature bounded-executor claims; remediation staged pending fourth review.",
+      "reviewed_at_status": "unknown"
+    },
+    {
+      "review": "fourth",
+      "reviewed_at": null,
+      "status": "rejected_fourth_review",
+      "commit_permitted": false,
+      "findings": [
+        "P0-1: tests still used timeout= on run_bounded_subprocess after deadline_monotonic API cutover",
+        "P0-3: runner= injection seams remained in preflight and supervised probe tests",
+        "P0-3: check_probe_closed_closure tests passed obsolete None env positional",
+        "P0-1: _cleanup_bounded_subprocess skipped killpg when cleanup ran at/after absolute deadline",
+        "P0-1: mocks returned CompletedProcess without executor_telemetry on bounded ps path",
+        "Evidence: fourth-review executor tests and FakeClock holds required before claiming optional deadlines gone"
+      ],
+      "verdict": "Fourth adversarial review rejected staged snapshot for test/API drift and post-deadline killpg gap; remediation staged pending fifth review.",
+      "reviewed_at_status": "unknown"
+    },
+    {
+      "review": "fifth",
+      "reviewed_at": null,
+      "status": "rejected_fifth_review",
+      "commit_permitted": false,
+      "findings": [
+        "P0-1: run_ps_with_budget passed poll_deadline not command_deadline to run_bounded_subprocess",
+        "P0-1: no work_deadline/hard_deadline cleanup_reserve split; post-hard-deadline wait(timeout=0.2) remained",
+        "P0-1: killpg skipped when proc.poll() ran before abnormal cleanup; reap ordering wrong",
+        "P0-1: StreamReadStatus.ERROR treated as EOF not executor failure",
+        "P0-1: all-streams-EOF child-alive loop slept to false timeout",
+        "P0-3: contract or load_probe_contract() silent fallback on explicit empty/invalid contract",
+        "P0-3: preflight_probe_output_absent/launch lacked PreflightDeadline isinstance guard",
+        "Evidence: FifthReviewExecutorTests required before claiming command deadline and fail-closed contract"
+      ],
+      "verdict": "Fifth adversarial review rejected fourth-review staged executor for poll-vs-command deadline drift, cleanup reserve gaps, and contract fallback; remediation staged pending sixth review.",
+      "reviewed_at_status": "unknown"
+    },
+    {
+      "review": "sixth",
+      "reviewed_at": null,
+      "status": "rejected_sixth_review",
+      "commit_permitted": false,
+      "findings": [
+        "P0-1: _child_reaped/_waitpid_with_deadline reaped behind Popen instead of proc.wait only",
+        "P0-1: dual-EOF broke communicate before work deadline while child still executing",
+        "P0-1: leader exit with live same-group child succeeded instead of timeout/signal-before-reap",
+        "P0-1: abnormal cleanup polled/reaped before signal; owned_process_group_gone missing",
+        "P0-1: ResourceWarning from unreaped Popen.__del__ not gated via unraisablehook",
+        "P0-1: PreflightDeadlineExceeded dropped executor_result attribute from TimeoutExpired",
+        "P0-1: zombies treated as group-gone; PermissionError treated as proof group gone",
+        "P0-3: d9c_supervision_deadlines_from_probe_contract({}) did not fail closed",
+        "P0-3: public preflight APIs still typed preflight_deadline: object",
+        "Evidence: SixthReviewExecutorTests required before claiming executor reap/EOF semantics fixed"
+      ],
+      "verdict": "Sixth adversarial review rejected fifth-review staged executor for waitpid-behind-Popen reap, dual-EOF false success, and group/telemetry gaps; remediation staged pending seventh review.",
+      "reviewed_at_status": "unknown"
+    },
+    {
+      "review": "seventh",
+      "reviewed_at": null,
+      "status": "rejected_seventh_review",
+      "commit_permitted": false,
+      "findings": [
+        "P0-1: executor-internal subprocess.run ps observation (_process_table_state/_pgid_has_live_member/_ChildExitObserver) instead of kernel anchor",
+        "P0-1: no Darwin kqueue EVFILT_PROC NOTE_EXIT registration; no pid==pgid==sid ownership proof before signal",
+        "P0-1: duplicate cleanup paths (_cleanup_bounded_subprocess/_finalize_normal_popen/finally)",
+        "P0-1: _read_one_chunk treated read None as EOF not EAGAIN",
+        "P0-1: original/cleanup exception telemetry not preserved separately for all Exception types",
+        "P0-1: no bounded reaper registry for forced-unreaped retention",
+        "P0-3: _live_heavy_build_processes did not catch executor SubprocessError for HOLD",
+        "Evidence: SeventhReviewExecutorTests and static no-internal-ps regression required"
+      ],
+      "verdict": "Seventh adversarial review rejected sixth-review staged executor for missing kqueue anchor and internal ps observer; remediation staged pending eighth review.",
+      "reviewed_at_status": "unknown"
+    },
+    {
+      "review": "eighth",
+      "reviewed_at": null,
+      "status": "rejected_eighth_review",
+      "commit_permitted": false,
+      "findings": [
+        "P0-1: _communicate_complete signaled/waited instead of pure observation",
+        "P0-1: cleanup could killpg after Popen.wait; timeout could finish with group live",
+        "P0-1: drop-after-launch reaper registry instead of pre-launch admission",
+        "P0-1: production gc.collect; sleeps not hard-clamped; missing cleanup stage aggregation",
+        "P0-2: preflight hooks lacked deadline check before LAUNCH_OK",
+        "P0-2: preflight ps missing observer-equivalent bounds; empty/malformed not HOLD",
+        "Evidence: kqueue registration wording incorrect; partial contract raised KeyError",
+        "Evidence: EighthReviewExecutorTests required"
+      ],
+      "verdict": "Eighth adversarial review rejected seventh-review staged executor for communicate side effects, post-wait signaling, and reaper admission gaps; remediation staged pending ninth review.",
+      "reviewed_at_status": "unknown"
+    },
+    {
+      "review": "ninth",
+      "reviewed_at": null,
+      "status": "rejected_ninth_review",
+      "commit_permitted": false,
+      "findings": [
+        "P0-1: _drain_once self-deadlock via non-reentrant lock and nested release_slot",
+        "P0-1: slot released while owned group remained live; Popen failure leaked reservation",
+        "P0-1: group probe aborted on transient permission_denied before hard deadline",
+        "P0-2: preflight ps accepted mixed valid+malformed rows; missing combined stdout+stderr capture budget",
+        "P1: test tearDown popped _REAPER._slots masking production lifecycle bugs",
+        "Evidence: artifact-hashes.json self-included; README and red counts stale"
+      ],
+      "verdict": "Ninth adversarial review rejected eighth-review staged executor for reaper lifecycle, group probe, and preflight ps gaps; remediation staged pending tenth review.",
+      "reviewed_at_status": "unknown"
+    },
+    {
+      "review": "tenth",
+      "reviewed_at": null,
+      "status": "rejected_tenth_review",
+      "commit_permitted": false,
+      "findings": [
+        "P0-1: killpg on already-returncoded proc; anchor_valid unused",
+        "P0-2: cleanup stages not all guarded; original exception not always re-raised",
+        "P0-3: verify failure after Popen released admission slot",
+        "P0-4: _drain_once stale _retained snapshot race",
+        "P0-5: unbounded admission lock acquire",
+        "P0-6: filesystem preflight missing per-op deadlines",
+        "Evidence: manifest mutual-inclusion cycle"
+      ],
+      "verdict": "Tenth adversarial review rejected ninth-review staged executor for signal-after-reap, ownership, reaper race, and evidence manifest gaps; remediation staged pending eleventh review.",
+      "reviewed_at_status": "unknown"
+    },
+    {
+      "review": "eleventh",
+      "reviewed_at": null,
+      "reviewed_at_status": "unknown",
+      "status": "rejected_eleventh_review",
+      "commit_permitted": false,
+      "findings": [
+        "P0-1: original exception not re-raised by identity when group not proven gone",
+        "P0-2: pipe close not independent; kqueue leak on registration failure",
+        "P0-3: is_file/deadline ordering; missing LAUNCH_OK hold; supervised_jobs deadline optional",
+        "P0-4: fake-clock group observe infinite spin",
+        "P0-5: ResourceWarning pipe leak; no module unraisable gate; shutdown void",
+        "Evidence: tenth red was setup incompatibility not behavioral"
+      ],
+      "verdict": "Eleventh adversarial review rejected tenth-remediation staged executor for original identity, cleanup totality, preflight holds, fake-clock spin, and ResourceWarning truth; remediation staged pending twelfth review."
+    },
+    {
+      "review": "twelfth",
+      "reviewed_at": null,
+      "reviewed_at_status": "unknown",
+      "status": "rejected_twelfth_review",
+      "commit_permitted": false,
+      "findings": [
+        "P0-1: detach stages not independent; kqueue close could replace registration failure; finally try_finalize bypassed cleanup machine",
+        "P0-2: PreflightDeadline not mandatory through authorized gate, execution review load, stripped-env check",
+        "P0-3: LAUNCH_OK test at entry guard; reaper race did not force completed-slot-before-lock; wait_drained fake-clock spin",
+        "Evidence: whitespace failures; per-test red outputs missing from local manifest; summary counts ambiguous"
+      ],
+      "verdict": "Twelfth adversarial review rejected eleventh-remediation staged executor for cleanup totality, deadline propagation, test fidelity, and evidence manifest gaps; remediation staged pending thirteenth review."
+    },
+    {
+      "review": "thirteenth",
+      "reviewed_at": null,
+      "reviewed_at_status": "unknown",
+      "status": "rejected_thirteenth_review",
+      "commit_permitted": false,
+      "findings": [
+        "P0-1: kqueue close failure not in executor_result; reaper registered_monotonic race",
+        "P0-2: is_file/deadline ordering; verify_execution_review/probe_contract_hash missing PreflightDeadline",
+        "Evidence: unsupported historical reviewed_at; pre_fix reconstructible overclaimed"
+      ],
+      "verdict": "Thirteenth adversarial review rejected twelfth-remediation for kqueue telemetry, reaper generation guard, filesystem deadlines, and evidence chronology; remediation staged pending fourteenth review."
+    },
+    {
+      "review": "fourteenth",
+      "reviewed_at": null,
+      "reviewed_at_status": "unknown",
+      "status": "rejected_fourteenth_review",
+      "commit_permitted": false,
+      "live_probe_permitted": false,
+      "findings": [
+        "P0: marker.read_bytes() classified nonempty before post-read deadline check",
+        "P0: companion strip before post-read deadline check",
+        "P1: no faithful concurrent same-tick production try_finalize race test"
+      ],
+      "verdict": "Fourteenth adversarial review rejected thirteenth-remediation for authorized-gate read-body deadline ordering and try_finalize race coverage; remediation staged pending fifteenth review."
+    },
+    {
+      "review": "fifteenth",
+      "reviewed_at": null,
+      "reviewed_at_status": "unknown",
+      "status": "rejected_fifteenth_review",
+      "commit_permitted": false,
+      "live_probe_permitted": false,
+      "findings": [
+        "P0: preflight_probe_execution classifies hook passed/reason before post-hook shared-deadline check for all five execution preflight hooks"
+      ],
+      "verdict": "Fifteenth adversarial review rejected fourteenth-remediation for execution preflight hook deadline ordering; remediation staged pending sixteenth review."
+    }
+  ],
+  "clearances": [
+    {
+      "review": "sixteenth",
+      "reviewed_at": null,
+      "reviewed_at_status": "unknown",
+      "status": "cleared_sixteenth_review",
+      "commit_permitted": true,
+      "live_probe_permitted": false,
+      "focused_tests": "142/142",
+      "broader_tests": "329/329",
+      "make_ready_wall_cap_seconds": 600,
+      "make_ready_passed": true,
+      "reviewed_code_paths_diff_sha256": "87c0dfbb04f81f17fada35991aceb1b068d90e443d77884ca612a87caa1c89bc",
+      "frozen_v2_contract_sha256": "69ec5809e433a18e596506caaeeefa5a9c8b6204b175c5890c114a3ecced04d7",
+      "v3_execution_gate_required_execution_evidence_id": "2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-execution-v3",
+      "no_p0_p1_blocker_in_reviewed_slice": true,
+      "live_probe_blockers": [
+        "P0-01 administratively open until integration",
+        "P0-02",
+        "P0-03",
+        "105/75/180 supervision/teardown evidence",
+        "D9C-IMPL-P1-06",
+        "new immutable execution clearance"
+      ],
+      "verdict": "Sixteenth adversarial review cleared D9c P0 slice 1 for commit; live probe remains blocked."
+    }
+  ]
+}

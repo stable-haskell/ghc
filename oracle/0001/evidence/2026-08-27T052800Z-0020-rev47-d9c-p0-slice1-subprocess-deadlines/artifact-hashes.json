@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "files": {
+    "SHA256SUMS": "450c1055c3d437b18bba5df6b414e064b6d35530ebf4e823c66fc5b8bde0d24b",
+    "README.md": "1e01b7ae891c98334820635879a6d154bab28406f996782e3d5584ee378e5918",
+    "adversarial-review-record.json": "c61f4373f50458e9765a3905c1e0b8fa0187f2c5c62cc43bfee6b8d455db8c0d",
+    "eleventh-red-batch-truncated-output.txt": "b10d11e71360ff10abea47bec6325d0df430fa7dab59277c1e00898b873051f2",
+    "eleventh-red-per-test/test_group_observe_fake_clock_not_progressing.txt": "bfefd404688f4b03e7c8f35c76ce9bf0fa5869ee105e0ea649f3d59269c56864",
+    "eleventh-red-per-test/test_kqueue_registration_failure_closes_kqueue.txt": "949eb52014584f793d07ab9b2b1482c269f276db95eb580fe78e0313c3bd8d5b",
+    "eleventh-red-per-test/test_original_exception_identity_when_group_not_gone.txt": "9ca8ca86229d199dea147d17552adefd311a8b516c376a22b413b743c73e07c2",
+    "eleventh-red-per-test/test_preflight_launch_ok_deadline_hold.txt": "9428a064c9a1baefb688e1d113f8bd15ccfa550c671253dfde971a65fef140f1",
+    "eleventh-red-per-test/test_shutdown_returns_true_when_daemon_terminated.txt": "7495fe45f3608467b605f40bb45a810fe1f7985433c3310157fd4f9f5c7ac006",
+    "eleventh-red-test-output.txt": "143b16a5dabd19859ceba31326db739f6652a4d0355ea5ee662cb623fa409477",
+    "eleventh-red-test-summary.json": "5484b8fc1f517d1a4e856f7615ae05332972306588e73299b99052cf018641ae",
+    "green-broader-output.txt": "48aa858e4762d5617c0c8837a4b4af188de5030fc4394a9c7a84764b2652db9a",
+    "green-test-output.txt": "74ad1a98c7d12c5391502a209816fadebf05fcbb06e90c1ff4f43903d560058b",
+    "green-test-summary.json": "f57f0ae969761c176ca4de2f9b57925ebc76ae615995b4461591cee11f1e8579",
+    "historical-rejection-record.json": "60401ad23f4acff7a9383936af49b4027c46d01f4dd7989f74127186c543d387",
+    "parent-behavioral-red-test-output.txt": "7d04ac9d37c514fcea74e8a3de323a18cca43df4a39ac4e31ef52ee428880c2b",
+    "red-test-output.txt": "e5dc62aeca654d47c2afd8b8af6029be18528538a829893d616be8d6f813fc5f",
+    "red-test-summary.json": "d82c09ad68a60cf885e08e9d07ac32c2a978ad457ef9e6e5c591fdf36097960c",
+    "slice-record.json": "077e46bc144c6099c5574b8d4728759a572010427eabc416a4d341454a825970"
+  }
+}

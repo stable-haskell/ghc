@@ -1,0 +1,138 @@
+=== eleventh behavioral red: per-test bounded invocations against pre-fix staged production ===
+pre_fix_code_diff_sha256=309a62525c5a5d17c52cbb458fc12ae30ed57a26655e7d1c258a50afef4f83c2
+capture_status=per_test_bounded_complete
+
+--- test_original_exception_identity_when_group_not_gone (timeout 15s) ---
+test_original_exception_identity_when_group_not_gone (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... ERROR
+FAIL
+
+======================================================================
+ERROR: test_original_exception_identity_when_group_not_gone (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/d9c_subprocess_budget.py", line 1349, in run_bounded_subprocess
+    ) = _bounded_communicate(
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/mock.py", line 1093, in __call__
+    return self._mock_call(*args, **kwargs)
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/mock.py", line 1097, in _mock_call
+    return self._execute_mock_call(*args, **kwargs)
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/unittest/mock.py", line 1152, in _execute_mock_call
+    raise effect
+RuntimeError: original-failure
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py", line 2665, in test_original_exception_identity_when_group_not_gone
+    run_bounded_subprocess(
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/d9c_subprocess_budget.py", line 1425, in run_bounded_subprocess
+    result = apply_cleanup(abnormal=True, original=exc)
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/d9c_subprocess_budget.py", line 1309, in apply_cleanup
+    _raise_executor_failure(
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/d9c_subprocess_budget.py", line 1148, in _raise_executor_failure
+    raise exc from from_exc
+subprocess.SubprocessError: owned process group not proven gone after cleanup
+
+======================================================================
+FAIL: test_original_exception_identity_when_group_not_gone (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py", line 265, in tearDown
+    self.assertTrue(terminated, "isolated reaper daemon did not terminate")
+AssertionError: None is not true : isolated reaper daemon did not terminate
+
+----------------------------------------------------------------------
+Ran 1 test in 2.057s
+
+FAILED (failures=1, errors=1)
+exit_status=1
+
+--- test_kqueue_registration_failure_closes_kqueue (timeout 15s) ---
+test_kqueue_registration_failure_closes_kqueue (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... FAIL
+FAIL
+
+======================================================================
+FAIL: test_kqueue_registration_failure_closes_kqueue (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py", line 2739, in test_kqueue_registration_failure_closes_kqueue
+    self.assertEqual(closed, [True])
+AssertionError: Lists differ: [] != [True]
+
+Second list contains 1 additional elements.
+First extra element 0:
+True
+
+- []
++ [True]
+
+======================================================================
+FAIL: test_kqueue_registration_failure_closes_kqueue (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py", line 265, in tearDown
+    self.assertTrue(terminated, "isolated reaper daemon did not terminate")
+AssertionError: None is not true : isolated reaper daemon did not terminate
+
+----------------------------------------------------------------------
+Ran 1 test in 0.003s
+
+FAILED (failures=2)
+exit_status=1
+
+--- test_group_observe_fake_clock_not_progressing (timeout 5s) ---
+test_group_observe_fake_clock_not_progressing (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ...
+CAPTURE: timeout after 5s (hung or exceeded budget)
+exit_status=124
+
+--- test_preflight_launch_ok_deadline_hold (timeout 15s) ---
+test_preflight_launch_ok_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... FAIL
+FAIL
+
+======================================================================
+FAIL: test_preflight_launch_ok_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py", line 2808, in test_preflight_launch_ok_deadline_hold
+    self.assertNotEqual(result.launch_decision, "LAUNCH_OK")
+AssertionError: 'LAUNCH_OK' == 'LAUNCH_OK'
+
+======================================================================
+FAIL: test_preflight_launch_ok_deadline_hold (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py", line 265, in tearDown
+    self.assertTrue(terminated, "isolated reaper daemon did not terminate")
+AssertionError: None is not true : isolated reaper daemon did not terminate
+
+----------------------------------------------------------------------
+Ran 1 test in 0.007s
+
+FAILED (failures=2)
+exit_status=1
+
+--- test_shutdown_returns_true_when_daemon_terminated (timeout 15s) ---
+test_shutdown_returns_true_when_daemon_terminated (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests) ... FAIL
+FAIL
+
+======================================================================
+FAIL: test_shutdown_returns_true_when_daemon_terminated (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py", line 2813, in test_shutdown_returns_true_when_daemon_terminated
+    self.assertTrue(reaper.shutdown())
+AssertionError: None is not true
+
+======================================================================
+FAIL: test_shutdown_returns_true_when_daemon_terminated (tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.EleventhReviewExecutorTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py", line 265, in tearDown
+    self.assertTrue(terminated, "isolated reaper daemon did not terminate")
+AssertionError: None is not true : isolated reaper daemon did not terminate
+
+----------------------------------------------------------------------
+Ran 1 test in 0.003s
+
+FAILED (failures=2)
+exit_status=1

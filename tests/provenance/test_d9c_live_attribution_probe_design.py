@@ -68,6 +68,24 @@ class LiveAttributionProbeDesignTests(unittest.TestCase):
     def test_closes_p1_06_planning(self) -> None:
         self.assertEqual(self.contract["closes_planning_for"], "D9C-IMPL-P1-06")
 
+    def test_probe_contract_schema_version_2_at_frozen_design_path(self) -> None:
+        self.assertEqual(self.contract["schema_version"], 2)
+
+    def test_probe_supervision_deadlines_absent_at_frozen_design_path(self) -> None:
+        self.assertNotIn("supervision_deadlines", self.contract)
+
+    def test_v3_contract_has_supervision_deadlines(self) -> None:
+        v3_path = ROOT / (
+            "oracle/0001/evidence/"
+            "2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-contract-v3/probe-contract.json"
+        )
+        v3 = json.loads(v3_path.read_text(encoding="utf-8"))
+        self.assertEqual(v3["schema_version"], 3)
+        deadlines = v3["supervision_deadlines"]
+        self.assertEqual(deadlines["wall_seconds"], 180)
+        self.assertEqual(deadlines["cleanup_reserve_seconds"], 75)
+        self.assertEqual(deadlines["normal_work_deadline_seconds"], 105)
+
 
 if __name__ == "__main__":
     unittest.main()

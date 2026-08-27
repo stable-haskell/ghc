@@ -14,7 +14,7 @@ FLAKE = ROOT / "flake.nix"
 STIMULUS_NIX = ROOT / "nix/d9c-attribution-probe-stimulus.nix"
 PROBE_CONTRACT = ROOT / (
     "oracle/0001/evidence/"
-    "2026-08-26T113500Z-0020-rev47-d9c-live-attribution-probe-design/probe-contract.json"
+    "2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-contract-v3/probe-contract.json"
 )
 REV47_DRV = (
     "/nix/store/c6x86xrqcx6f5sdcdcwyzcmk8phsy82i-ghc-jvm-native-oracle-9.14.drv"
