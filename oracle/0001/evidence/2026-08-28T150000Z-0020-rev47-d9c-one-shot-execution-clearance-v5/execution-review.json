@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "kind": "one_shot_execution_review",
-  "probe_execution_permitted": true,
-  "live_probe_permitted": true,
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false,
   "one_attempt_only": true,
   "attempt_budget": 1,
   "pinned_drv_token": "gskyp8xbzsc827h12b4knl9rkbvr89w6",
@@ -46,9 +46,8 @@
   "wire20_permitted": false,
   "retry_permitted": false,
   "push_permitted": false,
-  "clearance_granted": true,
+  "clearance_granted": false,
   "staged_diff_sha256_command": "git diff --cached --binary",
-  "note": "One-attempt clearance granted by adversarial-clearance-review.json for binary-safe package. P0-03/P1-06 remain open_outcome_based_until_capture.",
-  "reviewed_staged_diff_sha256": "6d9293da0bc744fcba28256a90830ef2325826424755d62909cac14993372664",
-  "adversarial_clearance_review": "adversarial-clearance-review.json"
+  "note": "Deny-by-default after binary-SHA sequencing correction. Authoritative digest is external-only (git diff --cached --binary). Prior clearance citing 6d9293da\u2026 invalidated. No launch before exact external review.",
+  "authoritative_staged_diff_sha256_location": "external_only"
 }

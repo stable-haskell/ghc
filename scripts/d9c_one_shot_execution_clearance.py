@@ -332,15 +332,26 @@ def verify_one_shot_execution_review(
 def verify_exact_bindings_record(
     bindings: Mapping[str, object],
     *,
-    require_digest: bool = True,
+    require_digest: bool = False,
 ) -> tuple[bool, str]:
-    """Exact-bindings must name the binary-safe command and a live digest."""
+    """In-tree exact-bindings name the binary-safe command; full SHA is external-only.
+
+    When require_digest is True, ``reviewed_staged_diff_sha256`` is validated for an
+    *external* binding record (never for the staged package itself).
+    """
     if bindings.get("staged_diff_sha256_command") != STAGED_DIFF_SHA256_COMMAND:
         return False, "staged_diff_sha256_command must be git diff --cached --binary"
     if bindings.get("non_binary_staged_diff_sha256_invalidated") != NON_BINARY_STAGED_DIFF_SHA256:
         return False, "must record invalidated non-binary digest provenance"
+    if bindings.get("authoritative_staged_diff_sha256_location") not in (
+        None,
+        "external_only",
+    ):
+        return False, "authoritative_staged_diff_sha256_location must be external_only"
     digest = bindings.get("reviewed_staged_diff_sha256")
     if not require_digest:
+        if digest is not None:
+            return False, "in-tree bindings must not embed reviewed_staged_diff_sha256"
         if digest == NON_BINARY_STAGED_DIFF_SHA256:
             return False, "reviewed_staged_diff_sha256 is the invalidated non-binary digest"
         return True, ""
@@ -348,6 +359,29 @@ def verify_exact_bindings_record(
         return False, "reviewed_staged_diff_sha256 missing or malformed"
     if digest == NON_BINARY_STAGED_DIFF_SHA256:
         return False, "reviewed_staged_diff_sha256 is the invalidated non-binary digest"
+    return True, ""
+
+
+def verify_external_staged_diff_binding(
+    binding: Mapping[str, object],
+    *,
+    expected_digest: str,
+) -> tuple[bool, str]:
+    """Validate an external-only exact binding against a frozen staged digest."""
+    ok, detail = verify_exact_bindings_record(binding, require_digest=True)
+    if not ok:
+        return False, detail
+    if binding.get("authoritative_staged_diff_sha256_location") != "external_only":
+        return False, "external binding must declare authoritative_staged_diff_sha256_location=external_only"
+    if binding.get("reviewed_staged_diff_sha256") != expected_digest:
+        return False, "external reviewed_staged_diff_sha256 mismatch"
+    try:
+        assert_staged_diff_binding(
+            digest=expected_digest,
+            command=str(binding["staged_diff_sha256_command"]),
+        )
+    except OneShotClearanceError as exc:
+        return False, str(exc)
     return True, ""
 
 

@@ -336,23 +336,22 @@ class OneShotBindingProvenanceTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("staged_diff_sha256_command", detail)
 
-    def test_exact_bindings_reject_non_binary_digest_when_frozen(self) -> None:
+    def test_exact_bindings_are_external_only_no_self_embedded_digest(self) -> None:
         exact = json.loads(EXACT_BINDINGS.read_text(encoding="utf-8"))
-        digest = exact.get("reviewed_staged_diff_sha256")
-        if not isinstance(digest, str) or len(digest) != 64:
-            ok, detail = verify_exact_bindings_record(exact, require_digest=False)
-            self.assertTrue(ok, detail)
-            self.skipTest("exact bindings digest pending make-ready-stable bind")
-        ok, detail = verify_exact_bindings_record(exact, require_digest=True)
+        self.assertNotIn("reviewed_staged_diff_sha256", exact)
+        self.assertEqual(exact.get("authoritative_staged_diff_sha256_location"), "external_only")
+        ok, detail = verify_exact_bindings_record(exact, require_digest=False)
         self.assertTrue(ok, detail)
-        assert_staged_diff_binding(
-            digest=str(digest),
-            command=str(exact["staged_diff_sha256_command"]),
-        )
         self.assertEqual(
             exact["staged_diff_sha256_command"],
             " ".join(["git", "diff", "--cached", "--binary"]),
         )
+        # External binding may carry the digest; in-tree must not.
+        external = dict(exact)
+        external["reviewed_staged_diff_sha256"] = "a" * 64
+        external["authoritative_staged_diff_sha256_location"] = "external_only"
+        ok2, detail2 = verify_exact_bindings_record(external, require_digest=True)
+        self.assertTrue(ok2, detail2)
         _ = compute_staged_diff_sha256  # import surface for production helper
 
     def test_prior_non_binary_clearance_records_are_invalidated(self) -> None:
@@ -375,10 +374,20 @@ class OneShotBindingProvenanceTests(unittest.TestCase):
         invalidated = list(legacy.glob("invalidated-*-non-binary-sha.json"))
         self.assertGreaterEqual(len(invalidated), 1)
         self.assertFalse((legacy / "AUTHORIZED").exists())
+        # 150000Z sequencing-defect invalidation (if present).
+        seq = list(EVIDENCE.glob("invalidated-*-sequencing-defect.json"))
         live = json.loads(LIVE_REVIEW.read_text(encoding="utf-8"))
         if live.get("clearance_granted") is not True:
             self.assertFalse((EVIDENCE / "AUTHORIZED").exists())
             self.assertFalse((EVIDENCE / "authorized.json").exists())
+            if seq:
+                self.assertGreaterEqual(len(seq), 1)
+        # Production helper must invoke --binary, never plain cached.
+        src = (ROOT / "scripts/d9c_one_shot_execution_clearance.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('["git", "diff", "--cached", "--binary"]', src)
+        self.assertIn('STAGED_DIFF_SHA256_COMMAND = "git diff --cached --binary"', src)
 
     def test_slice1_byte_for_byte_unchanged(self) -> None:
         digest = subprocess.check_output(

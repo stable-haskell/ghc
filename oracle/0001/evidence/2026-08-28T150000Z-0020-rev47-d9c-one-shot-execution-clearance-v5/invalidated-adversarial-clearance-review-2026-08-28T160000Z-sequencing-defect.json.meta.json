@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_evidence_record",
+  "original_filename": "adversarial-clearance-review.json",
+  "invalidated_filename": "invalidated-adversarial-clearance-review-2026-08-28T160000Z-sequencing-defect.json",
+  "invalidation_reason": "Clearance sequencing defect: staged package SHA was computed, then execution-review/AUTHORIZED/adversarial records were mutated before commit, and a probe was launched. Authoritative digest must be recomputed via `git diff --cached --binary` only after all files and hashes are frozen, verified unchanged across timeout-600 make ready, then reviewed; no launch before that exact clearance verdict.",
+  "prior_reviewed_staged_diff_sha256": "6d9293da0bc744fcba28256a90830ef2325826424755d62909cac14993372664",
+  "authoritative_staged_diff_sha256_command": "git diff --cached --binary",
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false
+}

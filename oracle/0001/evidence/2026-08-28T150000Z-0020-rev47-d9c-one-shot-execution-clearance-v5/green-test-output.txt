@@ -15,4 +15,4 @@ test_attempt_caps_reject_above_standing_envelope (tests.provenance.test_d9c_one_
 test_client_argv_offline_max_jobs_cores_no_rebuild (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotStandingLimitsTests) ... ok
 test_standing_constants_match_agents_rule_14 (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotStandingLimitsTests) ... ok
 test_standing_json_and_contract_bind_14400_3600 (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotStandingLimitsTests) ... ok
-Ran 17 tests in 0.081s
+Ran 17 tests in 0.062s

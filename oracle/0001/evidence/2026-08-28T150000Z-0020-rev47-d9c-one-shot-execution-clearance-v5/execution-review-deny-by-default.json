@@ -48,5 +48,6 @@
   "push_permitted": false,
   "clearance_granted": false,
   "staged_diff_sha256_command": "git diff --cached --binary",
-  "note": "Deny-by-default. Authoritative staged SHA uses git diff --cached --binary after freeze."
+  "note": "Deny-by-default after binary-SHA sequencing correction. Authoritative digest is external-only (git diff --cached --binary). Prior clearance citing 6d9293da\u2026 invalidated. No launch before exact external review.",
+  "authoritative_staged_diff_sha256_location": "external_only"
 }

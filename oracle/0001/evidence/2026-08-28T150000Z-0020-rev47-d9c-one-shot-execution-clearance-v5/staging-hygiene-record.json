@@ -2,11 +2,15 @@
   "schema_version": 1,
   "kind": "staging_hygiene_record",
   "evidence_id": "2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
-  "parent_commit": "0b6c10f4c35be00efde7c0260275f2c266e5c631",
+  "parent_commit": "e6ece64fb86bc713bf984b33616c1650879658ec",
   "unrelated_untracked_evidence_left_alone": true,
   "no_nix": true,
-  "no_live_probe_until_clearance": true,
+  "no_live_probe_until_exact_clearance_verdict": true,
   "no_push": true,
   "staged_diff_binding_command": "git diff --cached --binary",
-  "non_binary_staged_diff_sha256_invalidated": "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6"
+  "non_binary_staged_diff_sha256_invalidated": "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6",
+  "sequencing_defect_prior_sha256_invalidated": "6d9293da0bc744fcba28256a90830ef2325826424755d62909cac14993372664",
+  "note": "Authoritative package digest is sha256(git diff --cached --binary) after freeze; plain git diff --cached is never authoritative.",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "authoritative_staged_diff_sha256_location": "external_only"
 }

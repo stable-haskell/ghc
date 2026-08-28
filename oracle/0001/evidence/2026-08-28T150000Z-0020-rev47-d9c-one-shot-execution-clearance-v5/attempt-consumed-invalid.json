@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_clearance_attempt_consumed_invalid",
+  "evidence_id": "2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "status": "consumed_invalid_do_not_reuse",
+  "reason": "Prior live attempt ended HOLD_PREFLIGHT_INCONCLUSIVE (sandbox not true) under sequencing-defective clearance; package retained as append-only hold evidence only. New clearance requires a new append-only evidence directory.",
+  "stop_reason": "HOLD_PREFLIGHT_INCONCLUSIVE",
+  "hold_diagnosis": "effective Nix sandbox was not true (host sandbox=false; argv lacked --option sandbox true)",
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false,
+  "reuse_for_launch_permitted": false,
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "authoritative_staged_diff_sha256_location": "external_only"
+}

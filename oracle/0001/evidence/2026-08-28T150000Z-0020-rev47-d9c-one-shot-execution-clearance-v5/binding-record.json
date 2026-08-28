@@ -35,15 +35,13 @@
   "d9c_impl_p1_06_status": "open_outcome_based_until_capture",
   "claims_p0_03_fixed": false,
   "claims_d9c_impl_p1_06_closed": false,
-  "probe_execution_permitted": true,
-  "live_probe_permitted": true,
-  "clearance_granted": true,
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false,
+  "clearance_granted": false,
   "staged_diff_sha256_command": "git diff --cached --binary",
   "non_binary_staged_diff_sha256_invalidated": "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6",
   "supersedes_evidence_id": "2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
   "parent_commit": "0b6c10f4c35be00efde7c0260275f2c266e5c631",
-  "reviewed_staged_diff_sha256": "6d9293da0bc744fcba28256a90830ef2325826424755d62909cac14993372664",
-  "make_ready_binary_sha_unchanged": true,
-  "make_ready_log": "/tmp/jvm-ghc-0020-150000Z-make-ready-20260828T115111Z.log",
-  "make_ready_exit": 0
+  "sequencing_defect_prior_sha256_invalidated": "6d9293da0bc744fcba28256a90830ef2325826424755d62909cac14993372664",
+  "authoritative_staged_diff_sha256_location": "external_only"
 }

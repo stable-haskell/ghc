@@ -2,15 +2,16 @@
   "schema_version": 1,
   "kind": "one_shot_execution_clearance_green_test_summary",
   "evidence_id": "2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
-  "oneshot_focused_tests": 17,
-  "oneshot_skipped": 1,
-  "exit_code": 0,
-  "probe_execution_permitted": true,
-  "live_probe_permitted": true,
-  "clearance_granted": true,
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false,
+  "clearance_granted": false,
   "staged_diff_sha256_command": "git diff --cached --binary",
+  "sequencing_defect_prior_sha256_invalidated": "6d9293da0bc744fcba28256a90830ef2325826424755d62909cac14993372664",
   "claims_p0_03_fixed": false,
   "p0_03_status": "open_outcome_based_until_capture",
   "d9c_impl_p1_06_status": "open_outcome_based_until_capture",
-  "d9c_attribution_probe_check_tests": 544
+  "oneshot_focused_tests": 17,
+  "oneshot_skipped": 1,
+  "exit_code": 0,
+  "authoritative_staged_diff_sha256_location": "external_only"
 }

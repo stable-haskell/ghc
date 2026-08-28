@@ -4,6 +4,7 @@
   "evidence_id": "2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
   "staged_diff_sha256_command": "git diff --cached --binary",
   "non_binary_staged_diff_sha256_invalidated": "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6",
+  "sequencing_defect_prior_sha256_invalidated": "6d9293da0bc744fcba28256a90830ef2325826424755d62909cac14993372664",
   "parent_v5_contract_sha256": "c7d3d0dada9158bdcab69e228b4ca4787545bf161ba79ba6a7357e9bccca7422",
   "denial_003500Z_sha256": "cdb4749af7bf952d92738bde6210b8576781fac7c9e9cec2fd7f8f4448549013",
   "oneshot_contract_sha256": "0e4406321f9822905a67f2e36a66ea1e042f223c7ef778405665d111ecd7c64e",
@@ -22,9 +23,6 @@
     "rebuild": false,
     "one_attempt": true
   },
-  "note": "reviewed_staged_diff_sha256 bound after freeze via git diff --cached --binary; must stay unchanged across make ready.",
-  "reviewed_staged_diff_sha256": "6d9293da0bc744fcba28256a90830ef2325826424755d62909cac14993372664",
-  "make_ready_binary_sha_unchanged": true,
-  "make_ready_log": "/tmp/jvm-ghc-0020-150000Z-make-ready-20260828T115111Z.log",
-  "make_ready_exit": 0
+  "note": "Authoritative staged package SHA is computed externally via `git diff --cached --binary` after freeze and make-ready-unchanged verification; it must never be self-embedded in the staged tree.",
+  "authoritative_staged_diff_sha256_location": "external_only"
 }
