@@ -20,6 +20,12 @@
   "preserved_artifacts": [
     "attribution-probe-result.json",
     "bounded-discovery-trace.json",
-    "process-shape-snapshot.json"
-  ]
+    "process-shape-snapshot.json",
+    "supervised-capture-outcome.json",
+    "probe.stdout",
+    "probe.stderr",
+    "probe.stdout.meta.json",
+    "probe.stderr.meta.json"
+  ],
+  "preserved_artifacts_policy": "Includes this supervised-capture-outcome.json record itself, plus attribution, discovery, process-shape, empty probe stdout/stderr, and their metadata files."
 }

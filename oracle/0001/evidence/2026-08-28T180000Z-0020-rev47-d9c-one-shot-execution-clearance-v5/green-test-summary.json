@@ -1,12 +1,14 @@
 {
   "schema_version": 1,
   "kind": "bounded_non_live_green_summary",
-  "tests_run": 114,
+  "tests_run": 141,
   "ok": true,
   "suites": [
     "tests.provenance.test_d9c_bounded_sampler_design",
     "tests.provenance.test_d9c_one_shot_execution_clearance",
-    "tests.provenance.test_d9c_live_attribution_probe_execution_preflight"
+    "tests.provenance.test_d9c_live_attribution_probe_execution_preflight",
+    "tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests"
   ],
-  "note": "Non-live only; no probe/build. Post-362caee rejection remediation."
+  "note": "Non-live focused green after topology-before-args redesign. Does not supersede invalidated-make-check / Slice1 protected-surface record.",
+  "invalidation_record": "invalidated-gate-slice1-protected-surface-2026-08-28T1320Z.json"
 }

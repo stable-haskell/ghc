@@ -15,4 +15,4 @@ Attempt budget consumed with probe-refused (Darwin packed-comm identity). AUTHOR
 
 ## Outcome artifacts
 
-Preserved and hashed: `attribution-probe-result.json`, `bounded-discovery-trace.json`, `process-shape-snapshot.json`, `supervised-capture-outcome.json`, empty `probe.stdout` / `probe.stderr` (with `.meta.json`). Raw `ps` stdout bytes from the attempt were not captured; Darwin packed-column diagnosis is inferred from those records plus a current read-only Darwin reproduction (`lstart` = `Fri 28 Aug 14:04:55 2026`).
+Preserved and hashed: `attribution-probe-result.json`, `bounded-discovery-trace.json`, `process-shape-snapshot.json`, `supervised-capture-outcome.json`, empty `probe.stdout` / `probe.stderr` (with `.meta.json`). Raw `ps` stdout bytes from the attempt were not captured; Darwin packed-column diagnosis is inferred from those records plus a current read-only Darwin reproduction (current Darwin `lstart` = `Fri Aug 28 14:04:55 2026`; historic packed-row truncation remains inferred, not verified).

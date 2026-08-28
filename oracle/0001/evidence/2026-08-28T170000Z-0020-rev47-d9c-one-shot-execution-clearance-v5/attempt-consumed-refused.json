@@ -16,15 +16,17 @@
         "attribution-probe-result.json (pid_reuse_detected, stop_reason)",
         "bounded-discovery-trace.json (nix_candidates, ps argv list)",
         "process-shape-snapshot.json (reason=no_process_rows_recorded, ps argv)",
-        "supervised-capture-outcome.json"
+        "supervised-capture-outcome.json",
+        "probe.stdout / probe.stderr (empty) with .meta.json"
       ],
-      "current_darwin_ps_reproduction_lstart": "Fri 28 Aug 14:04:55 2026",
-      "current_darwin_ps_reproduction_packed_comm_truncation": "/nix/store/8hznc",
-      "current_darwin_ps_reproduction_args_full_path_prefix": "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon"
+      "current_darwin_ps_reproduction_lstart": "Fri Aug 28 14:04:55 2026",
+      "current_darwin_ps_reproduction_lstart_token_order": "Fri Aug DD HH:MM:SS YYYY (month-before-day)"
     },
     "inferred": {
-      "note": "Raw 170000Z ps stdout bytes were not preserved. Causal mechanism is inferred from recorded parsed fields (candidates 81809/63990, packed identity argv, no_process_rows_recorded, pid_reuse_detected) together with a current read-only Darwin ps reproduction of the same packed -o format.",
-      "lstart_token_shape": "Fri 28 Aug HH:MM:SS YYYY (day-before-month)",
+      "note": "Raw 170000Z ps stdout bytes were not preserved. Historic packed-row shape and truncation cause are inferred from recorded parsed fields (candidates 81809/63990, packed identity argv list, no_process_rows_recorded, pid_reuse_detected) together with a current read-only Darwin reproduction of the packed -o format \u2014 not verified from attempt bytes.",
+      "packed_row_shape_and_comm_truncation": "inferred_not_verified",
+      "inferred_truncated_comm_example": "/nix/store/8hznc",
+      "inferred_args_full_path_prefix_example": "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon",
       "mechanism": "Packed identity/topology columns truncate store-path comm; args retains full path; discovery pid=,comm= can return full path; normalize(comm) alone false-positives discovery drift / pid_reuse."
     },
     "does_not_claim_exact_raw_170000Z_ps_bytes": true

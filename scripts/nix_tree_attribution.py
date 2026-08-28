@@ -260,25 +260,34 @@ def _identity_conflict(
     if prior.lstart != current.lstart or prior.uid != current.uid:
         return True
     if prior.normalized_comm == current.normalized_comm:
-        return False
-    # Topology snapshots omit ``args``; Darwin truncates packed ``comm``. Tolerate
-    # only when the truncated current string is an exact prefix of the prior's
-    # preserved canonical executable path (same process, same path).
-    if (
-        prior.canonical_executable_path is not None
-        and is_plausible_truncated_nix_store_comm(current.normalized_comm)
-        and prior.canonical_executable_path.startswith(current.normalized_comm)
-        and prior.normalized_comm in ALLOWED_NIX_COMM_BASENAMES
-    ):
-        return False
-    if (
-        current.canonical_executable_path is not None
-        and is_plausible_truncated_nix_store_comm(prior.normalized_comm)
-        and current.canonical_executable_path.startswith(prior.normalized_comm)
-        and current.normalized_comm in ALLOWED_NIX_COMM_BASENAMES
-    ):
+        # When both sides recovered a canonical store path, require exact equality.
+        # Never treat truncated ``comm`` as proof of the same executable.
+        if (
+            prior.canonical_executable_path is not None
+            and current.canonical_executable_path is not None
+            and prior.canonical_executable_path != current.canonical_executable_path
+        ):
+            return True
         return False
     return True
+
+
+def exact_full_canonical_identity_equal(
+    prior: ProcessIdentitySnapshot,
+    current: ProcessIdentitySnapshot,
+) -> bool:
+    """Exact PID/UID/lstart + full canonical executable path equality.
+
+    Used after topology: never infer sameness from a truncated ``comm`` prefix.
+    """
+    if prior.pid != current.pid or prior.uid != current.uid or prior.lstart != current.lstart:
+        return False
+    if (
+        prior.canonical_executable_path is None
+        or current.canonical_executable_path is None
+    ):
+        return False
+    return prior.canonical_executable_path == current.canonical_executable_path
 
 
 def identity_snapshot_conflict(
@@ -624,18 +633,62 @@ def _sample_ps_rows_impl(
         )
         identities[pid] = _identity_of(row)
 
+    # Take argv-free topology BEFORE per-candidate args identity so the existing
+    # args-bearing query is the post-topology exact identity check (no sixth ps).
+    step_5 = ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]
+    if command_budget is not None and not command_budget.can_run_ps(monotonic_now()):
+        command_budget.stop(
+            command_budget.stop_reason or "observer_ps_command_budget_exhausted"
+        )
+        return fail(
+            AttributionState.UNAVAILABLE,
+            command_budget.stop_reason or "observer ps budget exhausted",
+            step_2_pgid=client_pgid,
+            step_3=step_3,
+            step_5=step_5,
+            identity_snapshots=identities,
+        )
+    topo_out = run_ps(step_5)
+    if topo_out is None:
+        reason = "topology snapshot failed"
+        if command_budget is not None and command_budget.stop_reason:
+            reason = command_budget.stop_reason
+        return fail(
+            AttributionState.UNAVAILABLE,
+            reason,
+            step_2_pgid=client_pgid,
+            step_3=step_3,
+            step_5=step_5,
+            identity_snapshots=identities,
+        )
+    try:
+        topology = _parse_topology(topo_out)
+    except _BoundedParseError as exc:
+        return fail(
+            AttributionState.ERROR,
+            str(exc),
+            step_2_pgid=client_pgid,
+            step_3=step_3,
+            step_5=step_5,
+            identity_snapshots=identities,
+        )
+    topo_by_pid = {row.pid: row for row in topology}
+
     step_4_pids: list[int] = []
-    for pid, _raw, discovery_norm in nix_candidates:
+    for pid, raw_comm, discovery_norm in nix_candidates:
         if pid == client_pid:
             continue
         if command_budget is not None and not command_budget.can_run_ps(monotonic_now()):
-            command_budget.stop(command_budget.stop_reason or "observer_ps_command_budget_exhausted")
+            command_budget.stop(
+                command_budget.stop_reason or "observer_ps_command_budget_exhausted"
+            )
             return fail(
                 AttributionState.UNAVAILABLE,
                 command_budget.stop_reason or "observer ps budget exhausted",
                 step_2_pgid=client_pgid,
                 step_3=step_3,
                 step_4=step_4_pids,
+                step_5=step_5,
                 identity_snapshots=identities,
             )
         step_4_pids.append(pid)
@@ -650,6 +703,7 @@ def _sample_ps_rows_impl(
                 step_2_pgid=client_pgid,
                 step_3=step_3,
                 step_4=step_4_pids,
+                step_5=step_5,
                 identity_snapshots=identities,
             )
         fields = _parse_bounded_line(out.strip(), with_args=True)
@@ -660,6 +714,7 @@ def _sample_ps_rows_impl(
                 step_2_pgid=client_pgid,
                 step_3=step_3,
                 step_4=step_4_pids,
+                step_5=step_5,
                 identity_snapshots=identities,
             )
         if fields.pid != pid:
@@ -670,9 +725,10 @@ def _sample_ps_rows_impl(
                 step_2_pgid=client_pgid,
                 step_3=step_3,
                 step_4=step_4_pids,
+                step_5=step_5,
                 identity_snapshots=identities,
             )
-        args_norm = effective_normalized_nix_comm(
+        args_norm, args_canonical = recover_canonical_nix_executable(
             comm=fields.comm, args=fields.args
         )
         if args_norm != discovery_norm:
@@ -683,19 +739,75 @@ def _sample_ps_rows_impl(
                 step_2_pgid=client_pgid,
                 step_3=step_3,
                 step_4=step_4_pids,
+                step_5=step_5,
                 identity_snapshots=identities,
             )
-        ident = _identity_of(fields)
-        if pid in priors and _identity_conflict(priors[pid], ident):
+        _disc_norm, discovery_canonical = recover_canonical_nix_executable(
+            comm=raw_comm, args=""
+        )
+        if discovery_canonical is not None:
+            if args_canonical is None or discovery_canonical != args_canonical:
+                return fail(
+                    AttributionState.REFUSED,
+                    "discovery canonical path drift from post-topology args query",
+                    pid_reuse=True,
+                    step_2_pgid=client_pgid,
+                    step_3=step_3,
+                    step_4=step_4_pids,
+                    step_5=step_5,
+                    identity_snapshots=identities,
+                )
+        topo = topo_by_pid.get(pid)
+        if topo is not None and (topo.uid != fields.uid or topo.lstart != fields.lstart):
             return fail(
                 AttributionState.REFUSED,
-                "identity revalidation failed",
+                "topology uid/lstart drift from post-topology args identity",
                 pid_reuse=True,
                 step_2_pgid=client_pgid,
                 step_3=step_3,
                 step_4=step_4_pids,
+                step_5=step_5,
                 identity_snapshots=identities,
             )
+        ident = _identity_of(fields)
+        if args_canonical is None or ident.canonical_executable_path is None:
+            # Store-path workers must recover a full canonical path for exact checks.
+            if raw_comm.startswith("/nix/store/") or fields.comm.startswith("/nix/store/"):
+                return fail(
+                    AttributionState.REFUSED,
+                    "missing canonical executable path after topology",
+                    pid_reuse=True,
+                    step_2_pgid=client_pgid,
+                    step_3=step_3,
+                    step_4=step_4_pids,
+                    step_5=step_5,
+                    identity_snapshots=identities,
+                )
+        if pid in priors:
+            poll_prior = priors[pid]
+            if poll_prior.canonical_executable_path is not None:
+                if not exact_full_canonical_identity_equal(poll_prior, ident):
+                    return fail(
+                        AttributionState.REFUSED,
+                        "identity revalidation failed",
+                        pid_reuse=True,
+                        step_2_pgid=client_pgid,
+                        step_3=step_3,
+                        step_4=step_4_pids,
+                        step_5=step_5,
+                        identity_snapshots=identities,
+                    )
+            elif _identity_conflict(poll_prior, ident):
+                return fail(
+                    AttributionState.REFUSED,
+                    "identity revalidation failed",
+                    pid_reuse=True,
+                    step_2_pgid=client_pgid,
+                    step_3=step_3,
+                    step_4=step_4_pids,
+                    step_5=step_5,
+                    identity_snapshots=identities,
+                )
         rows_by_pid[pid] = _fields_to_row(fields)
         identities[pid] = ident
 
@@ -714,6 +826,7 @@ def _sample_ps_rows_impl(
                 step_2_pgid=client_pgid,
                 step_3=step_3,
                 step_4=step_4_pids,
+                step_5=step_5,
                 identity_snapshots=identities,
             )
         if len(matches) == 0:
@@ -723,61 +836,14 @@ def _sample_ps_rows_impl(
                 step_2_pgid=client_pgid,
                 step_3=step_3,
                 step_4=step_4_pids,
+                step_5=step_5,
                 identity_snapshots=identities,
             )
         associated_daemon_pid = matches[0].pid
-
-    step_5 = ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]
-    topo_out = run_ps(step_5)
-    if topo_out is None:
-        reason = "topology snapshot failed"
-        if command_budget is not None and command_budget.stop_reason:
-            reason = command_budget.stop_reason
-        return fail(
-            AttributionState.UNAVAILABLE,
-            reason,
-            step_2_pgid=client_pgid,
-            step_3=step_3,
-            step_4=step_4_pids,
-            step_5=step_5,
-            daemon_pid=associated_daemon_pid,
-            identity_snapshots=identities,
-        )
-    try:
-        topology = _parse_topology(topo_out)
-    except _BoundedParseError as exc:
-        return fail(
-            AttributionState.ERROR,
-            str(exc),
-            step_2_pgid=client_pgid,
-            step_3=step_3,
-            step_4=step_4_pids,
-            step_5=step_5,
-            daemon_pid=associated_daemon_pid,
-            identity_snapshots=identities,
-        )
-    topo_by_pid = {row.pid: row for row in topology}
-
-    if associated_daemon_pid is not None and associated_daemon_pid not in topo_by_pid:
-        return fail(
-            AttributionState.UNAVAILABLE,
-            "associated daemon missing from topology snapshot",
-            step_2_pgid=client_pgid,
-            step_3=step_3,
-            step_4=step_4_pids,
-            step_5=step_5,
-            daemon_pid=associated_daemon_pid,
-            identity_snapshots=identities,
-        )
-
-    if associated_daemon_pid is not None:
-        args_ident = identities[associated_daemon_pid]
-        topo_ident = _identity_of(topo_by_pid[associated_daemon_pid])
-        if _identity_conflict(args_ident, topo_ident):
+        if associated_daemon_pid not in topo_by_pid:
             return fail(
-                AttributionState.REFUSED,
-                "daemon identity drift between args and topology",
-                pid_reuse=True,
+                AttributionState.UNAVAILABLE,
+                "associated daemon missing from topology snapshot",
                 step_2_pgid=client_pgid,
                 step_3=step_3,
                 step_4=step_4_pids,
@@ -785,12 +851,11 @@ def _sample_ps_rows_impl(
                 daemon_pid=associated_daemon_pid,
                 identity_snapshots=identities,
             )
-        if associated_daemon_pid in priors and _identity_conflict(
-            priors[associated_daemon_pid], args_ident
-        ):
+        daemon_ident = identities[associated_daemon_pid]
+        if daemon_ident.canonical_executable_path is None:
             return fail(
                 AttributionState.REFUSED,
-                "identity revalidation failed",
+                "associated daemon missing canonical executable path",
                 pid_reuse=True,
                 step_2_pgid=client_pgid,
                 step_3=step_3,
@@ -845,6 +910,7 @@ def _sample_ps_rows_impl(
         identity_snapshots=dict(identities),
         budget_telemetry=budget_telemetry(),
     )
+
 
 
 def _client_pgid_rows(client_pid: int, rows: Sequence[PsRow]) -> list[PsRow]:

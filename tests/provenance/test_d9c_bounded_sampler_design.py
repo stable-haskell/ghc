@@ -200,10 +200,11 @@ class BoundedSamplerDesignTests(unittest.TestCase):
 
         self.assertEqual(result.worst_state, AttributionState.OK)
         _assert_no_system_wide_args_capture(calls)
-        self.assertEqual(
-            calls[-1],
-            ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY],
-        )
+        topo = ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]
+        ident = ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]
+        self.assertIn(topo, calls)
+        self.assertIn(ident, calls)
+        self.assertLess(calls.index(topo), calls.index(ident))
         pids = {row.pid for row in result.rows}
         self.assertIn(5000, pids)
         self.assertIn(5100, pids)
@@ -238,7 +239,7 @@ class BoundedSamplerDesignTests(unittest.TestCase):
         _assert_no_system_wide_args_capture(calls)
         self.assertEqual({row.pid for row in result.rows}, {5000, 5200})
 
-    def test_per_pid_nix_args_query_uses_single_coherent_invocation(self) -> None:
+    def test_per_pid_nix_args_query_is_post_topology_exact_identity(self) -> None:
         calls: list[list[str]] = []
 
         def fake_check_output(argv, *args, **kwargs):
@@ -246,10 +247,18 @@ class BoundedSamplerDesignTests(unittest.TestCase):
             return _standard_external_builder_ps_handler(list(argv))
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
-            nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
+            result = nta.sample_ps_rows_legacy_unbounded(client_pid=5000, drv_token=DRV_TOKEN)
 
         nix_args = [c for c in calls if c == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]]
+        # Single args-bearing query after argv-free topology (still 5 commands total).
         self.assertEqual(len(nix_args), 1)
+        self.assertLess(
+            calls.index(["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]),
+            calls.index(nix_args[0]),
+        )
+        self.assertIsNone(
+            getattr(result.discovery_trace, "step_6_daemon_post_topology_identity_command", None)
+        )
         builder_args = [c for c in calls if c[:3] == ["ps", "-p", "5101"]]
         self.assertEqual(builder_args, [])
 
@@ -313,6 +322,8 @@ class SamplerFailClosedDesignTests(unittest.TestCase):
                 return _client_identity_line()
             if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
                 return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
+                return _external_builder_topology_snapshot()
             if argv == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]:
                 raise subprocess.CalledProcessError(1, argv)
             raise AssertionError(f"unexpected ps argv: {argv}")
@@ -458,7 +469,10 @@ class SamplerFailClosedDesignTests(unittest.TestCase):
         self.assertEqual(result.worst_state, AttributionState.REFUSED)
         self.assertTrue(result.pid_reuse_detected)
 
-    def test_sampler_detects_args_topology_daemon_drift_refused(self) -> None:
+    def test_sampler_detects_post_topology_daemon_identity_drift_refused(self) -> None:
+        """Topology uid/lstart must match the post-topology args identity query."""
+        identity_calls = {"n": 0}
+
         def fake_check_output(argv, *args, **kwargs):
             if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
                 return f"5000 nix-build\n5100 {store_comm('nix-daemon')}\n"
@@ -466,12 +480,13 @@ class SamplerFailClosedDesignTests(unittest.TestCase):
                 return _client_identity_line()
             if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
                 return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
-            if argv == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]:
-                return _daemon_identity_line(lstart="Wed Aug 26 17:00:00 2026")
             if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
                 return _external_builder_topology_snapshot(
                     daemon_lstart="Wed Aug 26 18:30:00 2026"
                 )
+            if argv == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]:
+                identity_calls["n"] += 1
+                return _daemon_identity_line(lstart="Wed Aug 26 17:00:00 2026")
             raise AssertionError(f"unexpected ps argv: {argv}")
 
         with mock.patch("subprocess.check_output", side_effect=fake_check_output):
@@ -479,6 +494,8 @@ class SamplerFailClosedDesignTests(unittest.TestCase):
 
         self.assertEqual(result.worst_state, AttributionState.REFUSED)
         self.assertTrue(result.pid_reuse_detected)
+        self.assertIn("topology", (result.note or "").lower())
+        self.assertEqual(identity_calls["n"], 1)
 
 
 class AttributionFailClosedDesignTests(unittest.TestCase):
@@ -656,6 +673,8 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
                 return _client_identity_line()
             if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
                 return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
+                return _external_builder_topology_snapshot()
             if argv == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]:
                 return _daemon_identity_line().replace("5100", "9999", 1)
             raise AssertionError(f"unexpected ps argv: {argv}")
@@ -686,6 +705,10 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
                 return _client_identity_line()
             if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
                 return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
+                return _external_builder_topology_snapshot(
+                    daemon_lstart="Wed Aug 26 17:00:00 2026"
+                )
             if argv == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]:
                 return (
                     "5100 1 5100 0 Wed Aug 26 17:00:00 2026 nix-build "
@@ -726,6 +749,12 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
                 return _client_identity_line()
             if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
                 return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
+                return (
+                    "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+                    f"5100 1 5100 0 Wed Aug 26 17:00:00 2026 {store_comm('nix-daemon')}\n"
+                    f"5999 1 5999 0 Wed Aug 26 17:00:00 2026 {store_comm('nix-daemon')}\n"
+                )
             if argv == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]:
                 return _daemon_identity_line()
             if argv == ["ps", "-p", "5999", "-o", BOUNDED_PS_IDENTITY]:
@@ -842,24 +871,25 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
     def test_darwin_packed_exact_prefix_recovers_canonical_path(self) -> None:
         """Positive: truncated ``/nix/store/…`` comm is an exact prefix of valid argv0.
 
-        Fixture lstart ``Fri 28 Aug 14:04:55 2026`` matches current Darwin
-        ``ps -o lstart`` reproduction (day-before-month). Raw 170000Z ``ps``
-        bytes were not preserved; row shape is inferred from recorded parsed
-        fields plus that read-only reproduction.
+        Fixture lstart ``Fri Aug 28 14:04:55 2026`` follows the independent-review
+        Darwin ``ps -o lstart`` token order. Raw 170000Z ``ps`` bytes were not
+        preserved; packed-row truncation shape remains inferred, not verified.
         """
         full = (
             "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon"
         )
         trunc = "/nix/store/8hznc"
+        lstart = "Fri Aug 28 14:04:55 2026"
+        client_lstart = "Fri Aug 28 21:31:28 2026"
         self.assertTrue(full.startswith(trunc))
         darwin_daemon = (
-            "63990     1 63990     0 Fri 28 Aug 14:04:55 2026     "
+            f"63990     1 63990     0 {lstart}     "
             f"{trunc} {full} {DRV_TOKEN}"
         )
         fields = nta._parse_bounded_line(darwin_daemon, with_args=True)
         self.assertIsNotNone(fields)
         assert fields is not None
-        self.assertEqual(fields.lstart, "Fri 28 Aug 14:04:55 2026")
+        self.assertEqual(fields.lstart, lstart)
         self.assertEqual(fields.comm, trunc)
         self.assertTrue(nta.is_plausible_truncated_nix_store_comm(fields.comm))
         self.assertIsNone(nta.normalize_nix_comm(fields.comm))
@@ -878,17 +908,17 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
                 return f"{client} nix\n63990 {full}\n"
             if argv == ["ps", "-p", str(client), "-o", BOUNDED_PS_IDENTITY]:
                 return (
-                    f"{client} 1 {client} 501 Fri 28 Aug 21:31:28 2026     "
+                    f"{client} 1 {client} 501 {client_lstart}     "
                     f"nix nix build --no-link /nix/store/{DRV_TOKEN}-x.drv\n"
                 )
             if argv == ["ps", "-g", str(client), "-o", BOUNDED_PS_GROUP]:
-                return f"{client} 1 {client} 501 Fri 28 Aug 21:31:28 2026     nix\n"
+                return f"{client} 1 {client} 501 {client_lstart}     nix\n"
             if argv == ["ps", "-p", "63990", "-o", BOUNDED_PS_IDENTITY]:
                 return darwin_daemon + "\n"
             if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
                 return (
-                    f"{client} 1 {client} 501 Fri 28 Aug 21:31:28 2026     nix\n"
-                    f"63990 1 63990 0 Fri 28 Aug 14:04:55 2026     {trunc}\n"
+                    f"{client} 1 {client} 501 {client_lstart}     nix\n"
+                    f"63990 1 63990 0 {lstart}     {trunc}\n"
                 )
             raise AssertionError(f"unexpected ps argv: {argv}")
 
@@ -899,10 +929,138 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
         self.assertEqual(result.worst_state, AttributionState.OK)
         self.assertFalse(result.pid_reuse_detected)
         self.assertEqual(result.discovery_trace.associated_daemon_pid, 63990)
+        self.assertFalse(
+            hasattr(result.discovery_trace, "step_6_daemon_post_topology_identity_command")
+        )
         snap = result.identity_snapshots[63990]
         self.assertEqual(snap.normalized_comm, "nix-daemon")
         self.assertEqual(snap.canonical_executable_path, full)
-        self.assertEqual(snap.lstart, "Fri 28 Aug 14:04:55 2026")
+        self.assertEqual(snap.lstart, lstart)
+
+    def test_post_topology_refuses_different_canonical_same_truncated_prefix(self) -> None:
+        """Discovery full path A vs post-topology args path B (same trunc) refuses."""
+        trunc = "/nix/store/8hznc"
+        full_a = (
+            "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon"
+        )
+        full_b = (
+            "/nix/store/8hzncq3haxk8l16y480hrxkhrap926py-nix-2.35.2/bin/nix-daemon"
+        )
+        lstart = "Fri Aug 28 14:04:55 2026"
+        self.assertTrue(full_a.startswith(trunc))
+        self.assertTrue(full_b.startswith(trunc))
+        self.assertNotEqual(full_a, full_b)
+        identity_calls = {"n": 0}
+
+        def fake_check_output(argv, *args, **kwargs):
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return f"5000 nix-build\n5100 {full_a}\n"
+            if argv == ["ps", "-p", "5000", "-o", BOUNDED_PS_IDENTITY]:
+                return _client_identity_line()
+            if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
+                return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
+                return (
+                    "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+                    f"5100 1 5100 0 {lstart} {trunc}\n"
+                )
+            if argv == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]:
+                identity_calls["n"] += 1
+                return f"5100 1 5100 0 {lstart} {trunc} {full_b} {DRV_TOKEN}\n"
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_legacy_unbounded(
+                client_pid=5000, drv_token=DRV_TOKEN
+            )
+        self.assertEqual(result.worst_state, AttributionState.REFUSED)
+        self.assertTrue(result.pid_reuse_detected)
+        self.assertIn("canonical path drift", (result.note or "").lower())
+        self.assertEqual(identity_calls["n"], 1)
+
+    def test_post_topology_refuses_inplace_exec_same_pid_uid_lstart(self) -> None:
+        """In-place exec: discovery path A, post-topology args path B, same UID/lstart."""
+        trunc = "/nix/store/8hznc"
+        full_a = (
+            "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon"
+        )
+        full_b = (
+            "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix"
+        )
+        lstart = "Fri Aug 28 14:04:55 2026"
+        self.assertTrue(full_a.startswith(trunc))
+        self.assertTrue(full_b.startswith(trunc))
+        identity_calls = {"n": 0}
+
+        def fake_check_output(argv, *args, **kwargs):
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return f"5000 nix-build\n5100 {full_a}\n"
+            if argv == ["ps", "-p", "5000", "-o", BOUNDED_PS_IDENTITY]:
+                return _client_identity_line()
+            if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
+                return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
+                return (
+                    "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+                    f"5100 1 5100 0 {lstart} {trunc}\n"
+                )
+            if argv == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]:
+                identity_calls["n"] += 1
+                return f"5100 1 5100 0 {lstart} {trunc} {full_b} {DRV_TOKEN}\n"
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_legacy_unbounded(
+                client_pid=5000, drv_token=DRV_TOKEN
+            )
+        self.assertEqual(result.worst_state, AttributionState.REFUSED)
+        self.assertTrue(result.pid_reuse_detected)
+        self.assertIn("drift", (result.note or "").lower())
+        self.assertEqual(identity_calls["n"], 1)
+
+    def test_post_topology_accepts_unchanged_daemon_exact_canonical(self) -> None:
+        """Valid unchanged daemon: discovery path matches single post-topology args query."""
+        trunc = "/nix/store/8hznc"
+        full = (
+            "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon"
+        )
+        lstart = "Fri Aug 28 14:04:55 2026"
+        identity_calls = {"n": 0}
+        calls: list[list[str]] = []
+
+        def fake_check_output(argv, *args, **kwargs):
+            calls.append(list(argv))
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return f"5000 nix-build\n5100 {full}\n"
+            if argv == ["ps", "-p", "5000", "-o", BOUNDED_PS_IDENTITY]:
+                return _client_identity_line()
+            if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
+                return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
+                return (
+                    "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+                    f"5100 1 5100 0 {lstart} {trunc}\n"
+                )
+            if argv == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]:
+                identity_calls["n"] += 1
+                return f"5100 1 5100 0 {lstart} {trunc} {full} {DRV_TOKEN}\n"
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_legacy_unbounded(
+                client_pid=5000, drv_token=DRV_TOKEN
+            )
+        self.assertEqual(result.worst_state, AttributionState.OK)
+        self.assertFalse(result.pid_reuse_detected)
+        self.assertEqual(identity_calls["n"], 1)
+        self.assertEqual(len(calls), 5)
+        self.assertLess(
+            calls.index(["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]),
+            calls.index(["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]),
+        )
+        self.assertEqual(
+            result.identity_snapshots[5100].canonical_executable_path, full
+        )
 
     def test_args_fallback_rejects_unrelated_comm_with_spoofed_argv0(self) -> None:
         spoofed = (
@@ -931,7 +1089,7 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
         self.assertIsNone(norm)
         self.assertIsNone(canonical)
 
-    def test_topology_tolerance_rejects_different_store_path_same_pid_lstart_uid(
+    def test_exact_identity_rejects_different_store_path_same_pid_lstart_uid(
         self,
     ) -> None:
         full_a = (
@@ -940,23 +1098,21 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
         full_b = (
             "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-nix-2.35.2/bin/nix-daemon"
         )
-        trunc_b = "/nix/store/aaaaa"
-        self.assertTrue(full_b.startswith(trunc_b))
-        self.assertFalse(full_a.startswith(trunc_b))
         prior = nta.ProcessIdentitySnapshot(
             pid=63990,
-            lstart="Fri 28 Aug 14:04:55 2026",
+            lstart="Fri Aug 28 14:04:55 2026",
             normalized_comm="nix-daemon",
             uid=0,
             canonical_executable_path=full_a,
         )
         current = nta.ProcessIdentitySnapshot(
             pid=63990,
-            lstart="Fri 28 Aug 14:04:55 2026",
-            normalized_comm=trunc_b,
+            lstart="Fri Aug 28 14:04:55 2026",
+            normalized_comm="nix-daemon",
             uid=0,
-            canonical_executable_path=None,
+            canonical_executable_path=full_b,
         )
+        self.assertFalse(nta.exact_full_canonical_identity_equal(prior, current))
         self.assertTrue(nta.identity_snapshot_conflict(prior, current))
 
     def test_group_topology_parser_preserves_spaced_comm(self) -> None:

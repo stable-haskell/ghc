@@ -24,5 +24,16 @@
   "sandbox_option_pinned": true,
   "darwin_ps_identity_fix": true,
   "probe_execution_permitted": false,
-  "live_probe_permitted": false
+  "live_probe_permitted": false,
+  "darwin_ps_identity_remediation": {
+    "nix_tree_attribution_sha256": "648d8355a2c8a4127c9e5c50effccb5e4ca8966dfca87c34a4f1d7304f730667",
+    "exact_prefix_canonical_argv0_required": true,
+    "canonical_executable_path_in_identity_snapshot": true,
+    "topology_before_per_candidate_args_identity": true,
+    "post_topology_exact_identity_reuses_existing_args_query": true,
+    "no_sixth_ps_command": true,
+    "exact_full_canonical_pid_uid_lstart_equality_required": true,
+    "truncated_comm_alone_never_proves_equality": true,
+    "slice1_five_command_budget_preserved": true
+  }
 }
