@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_concurrent_gate_log_record",
+  "status": "invalidated_not_serial_provenance",
+  "reason": "Committed make-check and make-ready logs each contain duplicate final markers (CHECK:0 twice; READY:0 twice) because two concurrent commands wrote the same paths. Not valid serial provenance. Do not treat as authoritative gate evidence.",
+  "verified_with": "rg -n '^CHECK:0$|^READY:0$'",
+  "invalidated_logs": [
+    {
+      "path": "post-poll-reap-correction-make-check.log",
+      "sha256": "5eba2b9e6bb7d904ab1e95a35582aa0c08078a18785fc682cc84aae77708f195",
+      "marker": "CHECK:0",
+      "marker_count": 2,
+      "marker_lines": [
+        775,
+        776
+      ]
+    },
+    {
+      "path": "post-poll-reap-correction-make-ready.log",
+      "sha256": "2d32e366561bb3b138e0da84c384a8a0e5455a3d356362c9122f223d4418c96d",
+      "marker": "READY:0",
+      "marker_count": 2,
+      "marker_lines": [
+        787,
+        788
+      ]
+    }
+  ],
+  "preserves_log_bytes": true,
+  "does_not_claim_green": true,
+  "later_green_does_not_overwrite_these_logs": true,
+  "replacement_required": {
+    "make_check": "post-poll-reap-correction-make-check7.log",
+    "make_ready": "post-poll-reap-correction-make-ready7.log",
+    "serial": true,
+    "exactly_one_final_marker_each": true
+  },
+  "live_probe_permitted": false,
+  "clearance_package_permitted": false
+}

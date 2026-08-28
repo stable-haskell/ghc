@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_ACCEPT",
+  "evidence_id": "2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "baseline_head": "872e162702526fa9e265996981659c676b924ae1",
+  "verdict": "ACCEPT",
+  "commit_permitted": true,
+  "live_probe_permitted": false,
+  "soft_continue_safe": true,
+  "append_only_upgrade_sound": true,
+  "findings": [],
+  "verified_facts": [
+    "Gate triads staged and listed in package + root MANIFEST/SHA256SUMS with matching digests.",
+    "Soft-continue only for UNAVAILABLE + note 'no drv-token daemon candidate'; other UNAVAILABLE/REFUSED/ERROR hard-stop.",
+    "171500Z capture sha256 f484f04e\u2026 and probe hash 533162d7\u2026 immutable; 083000Z embeds disk probe 3dc75e78\u2026.",
+    "Slice1 git hash-object 602d20cad31cc85ea269863a8a9f24b5a34a7857.",
+    "live/clearance/launchable false; no AUTHORIZED."
+  ],
+  "remaining_uncertainty": [
+    "No dedicated unit test for ERROR hard-stop (covered by shared non-OK stop_reason path).",
+    "Whether a later poll in production would observe the drv token remains untested by 171500Z (hard-stop aborted after poll 1)."
+  ],
+  "external_staged_diff_sha256": "bf69b9e8e0c03fb1dcd68d91512eddd6b70b055ea479145a662419a0216279cc",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "note": "ACCEPT of soft-continue safety and append-only upgrade provenance. Does not authorize live retry."
+}

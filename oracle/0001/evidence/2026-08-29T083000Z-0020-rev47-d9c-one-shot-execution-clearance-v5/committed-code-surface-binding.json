@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "committed_code_surface_binding",
+  "accepted_baseline_head": "78e2aeefb788df644ddce993a290dc856ab90aa1",
+  "head_commit": "872e162702526fa9e265996981659c676b924ae1",
+  "remediated_paths_after_head": [
+    "scripts/d9c_live_attribution_probe.py",
+    "scripts/d9c_supervision_contract.py",
+    "scripts/d9c_one_shot_execution_clearance.py",
+    "tests/provenance/test_d9c_one_shot_execution_clearance.py",
+    "tests/provenance/test_d9c_first_poll_unavailable_race_171500Z.py"
+  ],
+  "d9c_subprocess_budget_sha256": "845347f421b8bcf9e7783cb19ba0aaecb9091bebaa84974e63c1cdd037527ef0",
+  "nix_tree_attribution_sha256": "2a36e24cda114a60385474440c75b0a0c552f4bac0893d82d8df00ab36ea502a",
+  "runner_supervisor_hashes": {
+    "d9c_live_attribution_probe.py": "3dc75e783e09da0032682b0145e5d97cf88abb73b6a219e206781a3a6fb63745",
+    "agent_supervisor.py": "edf2be19295073103264815ee9158d7724997e7645f4fb507822c338fdbc215e",
+    "d9c_supervision_contract.py": "58a638e06912ac8631a2e5518346c1efc0f93afd17ea48a4bdbe1a4a8598fe2b",
+    "owned_process_group_lease.py": "39ad70f478658609979c6d061ce685c96ef5fa22d89c23d14d360da72f576638"
+  },
+  "bound_integration_commits": {
+    "slice3_builder_set": "3e6105d2d787cab0e68ab1e7bf80c9bb142a9a59",
+    "slice4_daemon_tree": "b175bd029db7c2a5d31e62a0d925554732ceb72b",
+    "clearance_prep_hard_split": "90fac9da3064731c7e3d4eb4402f97cb3c6ba7d3",
+    "clearance_prep_progress": "9bcb765f2b2132b63ce4e8809c1b1e69570258b5",
+    "poll_reap_correction": "8ba1b77d556174b65476c9f750046baf6896fa89",
+    "serial_gate_replacement": "8054ac10269e6a9506775c7f2436a663969e32b1",
+    "root_manifest_bind": "78e2aeefb788df644ddce993a290dc856ab90aa1"
+  },
+  "live_probe_permitted": false,
+  "d9c_one_shot_execution_clearance_sha256": "d30afffa1ea8ea846d357ba44e62459751f85654b2ec1e695f4fe4f324f00d91",
+  "note": "head_commit is pre-remediation tip 872e162; remediated_paths cover soft-continue probe + active-binding retarget to 083000Z deny-only package."
+}

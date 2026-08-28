@@ -48,7 +48,7 @@ from d9c_supervision_contract import (  # noqa: E402
 EVIDENCE = (
     ROOT
     / "oracle/0001/evidence"
-    / "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+    / "2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
 )
 DENY_REVIEW = EVIDENCE / "execution-review-deny-by-default.json"
 LIVE_REVIEW = EVIDENCE / "execution-review.json"
@@ -505,6 +505,10 @@ class OneShotBindingProvenanceTests(unittest.TestCase):
         self.assertNotEqual(EVIDENCE.name, "2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5")
         self.assertNotEqual(EVIDENCE.name, "2026-08-28T170000Z-0020-rev47-d9c-one-shot-execution-clearance-v5")
         self.assertNotEqual(EVIDENCE.name, "2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5")
+        self.assertNotEqual(
+            EVIDENCE.name,
+            "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+        )
         self.assertFalse((EVIDENCE / "AUTHORIZED").exists())
 
     def test_resource_envelope_and_budget_bound(self) -> None:
@@ -561,6 +565,74 @@ class OneShotBindingProvenanceTests(unittest.TestCase):
                 surface["d9c_one_shot_execution_clearance_sha256"],
             )
 
+
+class OneShotAppendOnlyUpgradePathTests(unittest.TestCase):
+    """Active binding tracks disk runners; superseded 171500Z stays frozen."""
+
+    CONSUMED_171500Z = (
+        ROOT
+        / "oracle/0001/evidence"
+        / "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+    )
+    PRE_REMEDIATION_PROBE = (
+        "533162d72443edf54c9ae1636d2c2b580c828a8183a36d2b1efe8a61c147c311"
+    )
+    CAPTURE_RESULT_SHA256 = (
+        "f484f04e9833d1ef7dd1d2771f3dc2cf3d4ecfd5d25b840fb33197d639c8d8be"
+    )
+
+    def test_superseded_171500Z_runner_hashes_immutable_while_active_tracks_disk(
+        self,
+    ) -> None:
+        consumed_deny = json.loads(
+            (self.CONSUMED_171500Z / "execution-review-deny-by-default.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        active_deny = json.loads(DENY_REVIEW.read_text(encoding="utf-8"))
+        disk = runner_supervisor_hashes()
+        self.assertEqual(
+            consumed_deny["runner_supervisor_hashes"]["d9c_live_attribution_probe.py"],
+            self.PRE_REMEDIATION_PROBE,
+        )
+        self.assertEqual(
+            active_deny["runner_supervisor_hashes"]["d9c_live_attribution_probe.py"],
+            disk["d9c_live_attribution_probe.py"],
+        )
+        self.assertNotEqual(
+            consumed_deny["runner_supervisor_hashes"]["d9c_live_attribution_probe.py"],
+            active_deny["runner_supervisor_hashes"]["d9c_live_attribution_probe.py"],
+        )
+        self.assertEqual(active_deny["evidence_id"], ONE_SHOT_EVIDENCE_ID)
+        self.assertNotEqual(active_deny["evidence_id"], consumed_deny["evidence_id"])
+        self.assertIs(active_deny["live_probe_permitted"], False)
+        self.assertIs(active_deny["clearance_granted"], False)
+        self.assertFalse((EVIDENCE / "AUTHORIZED").exists())
+        self.assertFalse((self.CONSUMED_171500Z / "AUTHORIZED").exists())
+
+    def test_171500Z_capture_bytes_untouched_by_active_binding_upgrade(self) -> None:
+        raw = (self.CONSUMED_171500Z / "attribution-probe-result.json").read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), self.CAPTURE_RESULT_SHA256)
+        row = json.loads(raw.decode("utf-8"))
+        self.assertEqual(row["classification_reason"], "first_poll_unavailable_race")
+        self.assertEqual(row["outcome"], "probe-unavailable")
+
+    def test_stale_active_package_with_pre_remediation_probe_hash_is_refused(
+        self,
+    ) -> None:
+        """Seam: verify_one_shot_execution_review rejects disk≠package probe hash."""
+        deny = json.loads(DENY_REVIEW.read_text(encoding="utf-8"))
+        stale = dict(deny)
+        runners = dict(deny["runner_supervisor_hashes"])
+        runners["d9c_live_attribution_probe.py"] = self.PRE_REMEDIATION_PROBE
+        stale["runner_supervisor_hashes"] = runners
+        ok, detail = verify_one_shot_execution_review(
+            stale,
+            contract_hash=_sha(EVIDENCE / "probe-contract.json"),
+            require_permitted=False,
+        )
+        self.assertFalse(ok)
+        self.assertIn("runner hash mismatch for d9c_live_attribution_probe.py", detail)
 
 
 if __name__ == "__main__":

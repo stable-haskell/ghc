@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "kind": "serial_remediation_gates_check_ready",
+  "evidence_id": "2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "make_check": {
+    "binding": "remediation-make-check-binding-20260828T233301Z.json",
+    "log": "remediation-make-check-20260828T233301Z.log",
+    "marker": "remediation-make-check-20260828T233301Z.marker",
+    "exit": 0,
+    "log_sha256": "b0ad542b9c2aef3bdaafca56551673b0d7dd55eb06a658ac45e07136bfe745e7",
+    "marker_sha256": "cd96344dfd206d6f11e7962fd2e9391a976d31ed04cb9b358fde33eaeabc91bd",
+    "terminal_marker_count": 1,
+    "ui_wait_cancelled_but_gate_completed": true
+  },
+  "make_ready": {
+    "binding": "remediation-make-ready-binding-20260828T233733Z.json",
+    "log": "remediation-make-ready-20260828T233733Z.log",
+    "marker": "remediation-make-ready-20260828T233733Z.marker",
+    "exit": 0,
+    "log_sha256": "3401d0783a564ee130643edf5284dfc76048e412e247d341c3c44428c52ca90b",
+    "marker_sha256": "e58917b95fb8a3047c2e64152c5b044c76fcbb864adf741eb0c7059c2be9f91d",
+    "terminal_marker_count": 1
+  },
+  "sole_job_serial": true,
+  "live_probe_permitted": false
+}

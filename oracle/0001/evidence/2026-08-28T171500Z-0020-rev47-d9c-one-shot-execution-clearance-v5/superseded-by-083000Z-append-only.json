@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "kind": "append_only_supersession_pointer",
+  "evidence_id": "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "superseded_by": "2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "reason": "Active V6 binding retargeted to bind remediated probe runner after first_poll_unavailable_race. Capture artifacts and pre-remediation runner hashes in this directory remain immutable.",
+  "capture_artifacts_mutated": false,
+  "runner_hashes_rewritten_in_place": false,
+  "live_probe_permitted": false
+}

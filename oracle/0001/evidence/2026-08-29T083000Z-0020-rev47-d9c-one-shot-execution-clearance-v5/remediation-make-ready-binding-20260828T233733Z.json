@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "valid_passing_gate",
+  "gate": "make ready",
+  "label": "083000Z-remediation-make-ready",
+  "timestamp_utc": "2026-08-28T233733Z",
+  "completed_utc": "2026-08-28T234023Z",
+  "usable_as_gate": true,
+  "outcome": "pass",
+  "exit_code": 0,
+  "log_path": "remediation-make-ready-20260828T233733Z.log",
+  "marker_path": "remediation-make-ready-20260828T233733Z.marker",
+  "log_sha256": "3401d0783a564ee130643edf5284dfc76048e412e247d341c3c44428c52ca90b",
+  "marker_sha256": "e58917b95fb8a3047c2e64152c5b044c76fcbb864adf741eb0c7059c2be9f91d",
+  "terminal_marker_count": 1,
+  "terminal_marker_text": "TERMINAL_MARKER ready_exit=0 log=/tmp/jvm-ghc-083000Z-make-ready-20260828T233733Z.log utc=20260828T234023Z",
+  "sole_heavyweight_job": true,
+  "wall_cap_seconds": 2400,
+  "after_make_check_binding": "remediation-make-check-binding-20260828T233301Z.json",
+  "live_probe_permitted": false
+}

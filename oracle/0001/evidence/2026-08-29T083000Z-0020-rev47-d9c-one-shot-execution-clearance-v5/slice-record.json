@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_execution_clearance_slice_record",
+  "evidence_id": "2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "authoritative_staged_diff_sha256_location": "external_only",
+  "adversarial_status": "pending_external_exact_package_review",
+  "commit_permitted": false,
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false,
+  "launchable": false,
+  "clearance_granted": false,
+  "supersedes": "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "package_kind": "deny_only_remediation_binding"
+}

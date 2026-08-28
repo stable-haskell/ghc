@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_request",
+  "evidence_id": "2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "baseline_head": "872e162702526fa9e265996981659c676b924ae1",
+  "scope": [
+    "soft_continue_safety_no_token_unavailable",
+    "append_only_upgrade_provenance_171500Z_to_083000Z"
+  ],
+  "make_check_binding": "remediation-make-check-binding-20260828T233301Z.json",
+  "make_ready_binding": "remediation-make-ready-binding-20260828T233733Z.json",
+  "serial_gates": "serial-remediation-gates-check-ready-20260828T234023Z.json",
+  "live_probe_permitted": false,
+  "clearance_granted": false,
+  "slice1_git_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857",
+  "consumed_171500Z_capture_sha256": "f484f04e9833d1ef7dd1d2771f3dc2cf3d4ecfd5d25b840fb33197d639c8d8be",
+  "disk_probe_sha256": "3dc75e783e09da0032682b0145e5d97cf88abb73b6a219e206781a3a6fb63745"
+}

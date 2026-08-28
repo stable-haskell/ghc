@@ -60,7 +60,7 @@ REQUIRED_RUNNER_PATHS = {
 }
 
 ONE_SHOT_EVIDENCE_ID = (
-    "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+    "2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
 )
 
 # Authoritative staged-package digest command (binary-safe). Plain

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "kind": "hold_reference_from_consumed_package",
+  "source_evidence_id": "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "source_diagnosis": "first-poll-unavailable-race-diagnosis-2026-08-29T000000Z.json",
+  "source_valid_failing_gate": "remediation-make-check3-valid-failing-gate-20260828T232003Z.json",
+  "source_attribution_probe_result_sha256": "f484f04e9833d1ef7dd1d2771f3dc2cf3d4ecfd5d25b840fb33197d639c8d8be",
+  "pinned_pre_remediation_probe_hash": "533162d72443edf54c9ae1636d2c2b580c828a8183a36d2b1efe8a61c147c311",
+  "note": "171500Z capture facts remain immutable. This package binds the remediated runner deny-only.",
+  "live_probe_permitted": false
+}
