@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_one_shot_execution_clearance_adversarial_review",
+  "evidence_id": "2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "reviewed_staged_diff_sha256": "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6",
+  "parent_commit": "9bcb765f2b2132b63ce4e8809c1b1e69570258b5",
+  "commit_permitted": true,
+  "probe_execution_permitted": true,
+  "live_probe_permitted": true,
+  "one_attempt_only": true,
+  "attempt_budget": 1,
+  "retry_permitted": false,
+  "push_permitted": false,
+  "rev47_build_permitted": false,
+  "wire20_permitted": false,
+  "claims_p0_03_fixed": false,
+  "claims_d9c_impl_p1_06_closed": false,
+  "p0_03_status": "open_outcome_based_until_capture",
+  "d9c_impl_p1_06_status": "open_outcome_based_until_capture",
+  "findings": [
+    {
+      "severity": "info",
+      "id": "ONESHOT-INFO-01",
+      "summary": "P0-03 and D9C-IMPL-P1-06 remain open_outcome_based_until_capture; clearance does not pre-close them."
+    },
+    {
+      "severity": "info",
+      "id": "ONESHOT-INFO-02",
+      "summary": "Diagnostic attempt caps stay 180/180 inside standing Goal 0020 envelope 14400/3600; D9c wrapper no-output hard cap remains 1200."
+    },
+    {
+      "severity": "info",
+      "id": "ONESHOT-INFO-03",
+      "summary": "Live Nix/daemon behavior is not proven by non-live gates; one supervised capture is the outcome measurement."
+    }
+  ],
+  "verdict": "accepted_one_attempt",
+  "note": "Fresh read-only adversarial clearance of exact staged package SHA bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6. Deny-by-default package, exact v5/003500Z/runner/commit bindings, standing limits tests, and make ready EXIT=0 are satisfied. Explicitly sets probe_execution_permitted=true and live_probe_permitted=true for exactly one supervised capture attempt under standing Goal 0020 limits. Does not infer capture success."
+}

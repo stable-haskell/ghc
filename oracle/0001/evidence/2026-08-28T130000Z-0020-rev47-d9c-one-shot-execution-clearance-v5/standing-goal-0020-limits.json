@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "kind": "standing_goal_0020_limits",
+  "wall_seconds": 14400,
+  "no_output_seconds": 3600,
+  "max_jobs": 1,
+  "cores": 4,
+  "offline": true,
+  "rebuild": false,
+  "one_attempt": true,
+  "process_group_cleanup": true,
+  "preserve_incomplete_evidence": true,
+  "restore_temporary_wiring": true,
+  "post_run_gates": true,
+  "agents_md_rule": 14,
+  "note": "Outer AGENTS.md envelope; diagnostic attempt caps remain 180/180 within envelope. D9c wrapper no-output hard cap remains 1200."
+}

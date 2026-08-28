@@ -26,6 +26,7 @@ V4_PROBE_CONTRACT = ROOT / (
 REQUIRED_PROBE_CONTRACT_SCHEMA_VERSION = 3
 REQUIRED_V4_PROBE_CONTRACT_SCHEMA_VERSION = 4
 REQUIRED_V5_PROBE_CONTRACT_SCHEMA_VERSION = 5
+REQUIRED_V6_PROBE_CONTRACT_SCHEMA_VERSION = 6
 REQUIRED_EXECUTION_EVIDENCE_ID = (
     "2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-execution-v3"
 )
@@ -35,9 +36,19 @@ REQUIRED_V4_EXECUTION_EVIDENCE_ID = (
 REQUIRED_V5_EXECUTION_EVIDENCE_ID = (
     "2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-execution-v5"
 )
+REQUIRED_V6_EXECUTION_EVIDENCE_ID = (
+    "2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+)
 V5_PROBE_CONTRACT = ROOT / (
     "oracle/0001/evidence/"
     "2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-contract-v5/probe-contract.json"
+)
+V6_PROBE_CONTRACT = ROOT / (
+    "oracle/0001/evidence/"
+    "2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/probe-contract.json"
+)
+PARENT_V5_CONTRACT_SHA256 = (
+    "c7d3d0dada9158bdcab69e228b4ca4787545bf161ba79ba6a7357e9bccca7422"
 )
 
 LAUNCH_CONTRACT_SCHEMA = ROOT / (
@@ -101,6 +112,82 @@ def load_v5_probe_contract(path: Path = V5_PROBE_CONTRACT) -> dict:
     validate_d9c_v5_supervision_enforcement(data)
     d9c_supervision_deadlines_from_probe_contract(data)
     return data
+
+
+def load_v6_probe_contract(path: Path = V6_PROBE_CONTRACT) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    validate_d9c_v6_supervision_enforcement(data)
+    d9c_supervision_deadlines_from_probe_contract(data)
+    return data
+
+
+def validate_d9c_v6_supervision_enforcement(contract: Mapping[str, object]) -> None:
+    schema_version = contract.get("schema_version")
+    if schema_version != REQUIRED_V6_PROBE_CONTRACT_SCHEMA_VERSION:
+        raise D9cSupervisionContractError(
+            f"schema_version must be {REQUIRED_V6_PROBE_CONTRACT_SCHEMA_VERSION}, "
+            f"got {schema_version!r}"
+        )
+    gate = contract.get("execution_gate")
+    if not isinstance(gate, dict):
+        raise D9cSupervisionContractError("missing execution_gate")
+    evidence_id = gate.get("required_execution_evidence_id")
+    if evidence_id != REQUIRED_V6_EXECUTION_EVIDENCE_ID:
+        raise D9cSupervisionContractError(
+            "required_execution_evidence_id must be "
+            f"{REQUIRED_V6_EXECUTION_EVIDENCE_ID!r}, got {evidence_id!r}"
+        )
+    parent = contract.get("parent_v5_contract_sha256")
+    if parent != PARENT_V5_CONTRACT_SHA256:
+        raise D9cSupervisionContractError(
+            "parent_v5_contract_sha256 must bind exact immutable v5 bytes "
+            f"{PARENT_V5_CONTRACT_SHA256}"
+        )
+    raw = contract.get("supervision_enforcement")
+    if not isinstance(raw, dict):
+        raise D9cSupervisionContractError("missing supervision_enforcement")
+    if raw.get("stable_owned_client_supervisor_path") != "run_supervised_d9c_stable":
+        raise D9cSupervisionContractError(
+            "stable_owned_client_supervisor_path must be run_supervised_d9c_stable"
+        )
+    if raw.get("execution_permitted") is not False:
+        raise D9cSupervisionContractError("execution_permitted must be false")
+    if raw.get("live_probe_permitted") is not False:
+        raise D9cSupervisionContractError("live_probe_permitted must be false")
+    if raw.get("hard_105_75_180_split_enforced_by_supervisor") is not True:
+        raise D9cSupervisionContractError(
+            "hard_105_75_180_split_enforced_by_supervisor must be true on v6"
+        )
+    if raw.get("one_attempt_scope") is not True:
+        raise D9cSupervisionContractError("one_attempt_scope must be true")
+    if raw.get("attempt_budget") != 1:
+        raise D9cSupervisionContractError("attempt_budget must be 1")
+    if raw.get("p0_03_daemon_disappearance_status") != "open_outcome_based_until_capture":
+        raise D9cSupervisionContractError(
+            "p0_03_daemon_disappearance_status must remain "
+            "open_outcome_based_until_capture"
+        )
+    if raw.get("d9c_impl_p1_06_status") != "open_outcome_based_until_capture":
+        raise D9cSupervisionContractError(
+            "d9c_impl_p1_06_status must remain open_outcome_based_until_capture"
+        )
+    standing = contract.get("standing_goal_0020_limits")
+    if not isinstance(standing, Mapping):
+        raise D9cSupervisionContractError("missing standing_goal_0020_limits")
+    if standing.get("wall_seconds") != 14400:
+        raise D9cSupervisionContractError("standing wall_seconds must be 14400")
+    if standing.get("no_output_seconds") != 3600:
+        raise D9cSupervisionContractError("standing no_output_seconds must be 3600")
+    if standing.get("max_jobs") != 1:
+        raise D9cSupervisionContractError("standing max_jobs must be 1")
+    if standing.get("cores") != 4:
+        raise D9cSupervisionContractError("standing cores must be 4")
+    if standing.get("offline") is not True:
+        raise D9cSupervisionContractError("standing offline must be true")
+    if standing.get("rebuild") is not False:
+        raise D9cSupervisionContractError("standing rebuild must be false")
+    if standing.get("one_attempt") is not True:
+        raise D9cSupervisionContractError("standing one_attempt must be true")
 
 
 def validate_d9c_v5_supervision_enforcement(contract: Mapping[str, object]) -> None:
@@ -195,8 +282,11 @@ def validate_d9c_v4_supervision_enforcement(contract: Mapping[str, object]) -> N
 
 
 def validate_probe_contract_schema_aware(contract: Mapping[str, object]) -> None:
-    """Route enforcement validation by schema_version (V3 vs V4 vs V5)."""
+    """Route enforcement validation by schema_version (V3 vs V4 vs V5 vs V6)."""
     schema_version = contract.get("schema_version")
+    if schema_version == REQUIRED_V6_PROBE_CONTRACT_SCHEMA_VERSION:
+        validate_d9c_v6_supervision_enforcement(contract)
+        return
     if schema_version == REQUIRED_V5_PROBE_CONTRACT_SCHEMA_VERSION:
         validate_d9c_v5_supervision_enforcement(contract)
         return

@@ -28,12 +28,13 @@ d9c-attribution-probe-check: ## D9c live attribution probe design + implementati
 	@PYTHONWARNINGS=error::ResourceWarning $(PYTHON) -m unittest tests.provenance.test_d9c_p0_slice3_daemon_disappearance -v
 	@PYTHONWARNINGS=error::ResourceWarning $(PYTHON) -m unittest tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance -v
 	@PYTHONWARNINGS=error::ResourceWarning $(PYTHON) -m unittest tests.provenance.test_d9c_clearance_prep_105_75_180 -v
+	@PYTHONWARNINGS=error::ResourceWarning $(PYTHON) -m unittest tests.provenance.test_d9c_one_shot_execution_clearance -v
 
 d9c-attribution-probe-run: ## Supervised D9c probe (requires EVIDENCE_DIR; all gates; never creates permission files)
 ifndef EVIDENCE_DIR
 	$(error EVIDENCE_DIR is required: existing evidence directory with AUTHORIZED, authorized.json, and bound execution-review.json)
 endif
-	@$(PYTHON) scripts/d9c_live_attribution_probe.py --evidence-dir "$(EVIDENCE_DIR)"
+	@$(PYTHON) scripts/d9c_live_attribution_probe.py --evidence-dir "$(EVIDENCE_DIR)" $(if $(CONTRACT_PATH),--contract-path "$(CONTRACT_PATH)",)
 
 check: validate source-verify foundation-tests progress-report-check supervisor-launch-check d9c-attribution-probe-check ## Run all currently available checks
 	@echo "check: validation, source pins, and foundation tests passed"

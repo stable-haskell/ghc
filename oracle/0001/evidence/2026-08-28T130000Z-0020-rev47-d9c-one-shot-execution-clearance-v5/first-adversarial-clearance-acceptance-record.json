@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "kind": "first_adversarial_clearance_acceptance",
+  "evidence_id": "2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "reviewed_staged_diff_sha256": "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6",
+  "probe_execution_permitted": true,
+  "live_probe_permitted": true,
+  "one_attempt_only": true,
+  "attempt_budget": 1,
+  "verdict": "Fresh read-only adversarial clearance of exact staged package SHA bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6. Deny-by-default package, exact v5/003500Z/runner/commit bindings, standing limits tests, and make ready EXIT=0 are satisfied. Explicitly sets probe_execution_permitted=true and live_probe_permitted=true for exactly one supervised capture attempt under standing Goal 0020 limits. Does not infer capture success."
+}

@@ -638,7 +638,12 @@ def _resolve_probe_contract(
     A mapping without a path selects the schema-matching default file (V3 or V4)
     and still requires exact equality with those bound bytes.
     """
-    from d9c_supervision_contract import DEFAULT_PROBE_CONTRACT, V4_PROBE_CONTRACT
+    from d9c_supervision_contract import (
+        DEFAULT_PROBE_CONTRACT,
+        V4_PROBE_CONTRACT,
+        V5_PROBE_CONTRACT,
+        V6_PROBE_CONTRACT,
+    )
 
     if isinstance(contract, ResolvedProbeContract):
         return contract
@@ -657,7 +662,11 @@ def _resolve_probe_contract(
         )
 
     schema = dict(contract).get("schema_version")
-    if schema == 4:
+    if schema == 6:
+        path, required = V6_PROBE_CONTRACT, 6
+    elif schema == 5:
+        path, required = V5_PROBE_CONTRACT, 5
+    elif schema == 4:
         path, required = V4_PROBE_CONTRACT, 4
     elif schema == 3:
         path, required = DEFAULT_PROBE_CONTRACT, 3
@@ -906,6 +915,23 @@ def verify_execution_review(
             return False, "contract mapping does not match resolved contract bytes"
         # Authorization and hash below use only the bytes-derived mapping.
         contract = bound
+    # Schema-6 one-shot clearance: require live permission + exact one-attempt scope.
+    if contract.get("schema_version") == 6:
+        if review.get("live_probe_permitted") is not True:
+            return False, "live_probe_permitted is not true"
+        if review.get("one_attempt_only") is not True:
+            return False, "one_attempt_only must be true"
+        if review.get("attempt_budget") != 1:
+            return False, "attempt_budget must be 1"
+        if review.get("retry_permitted") is not False:
+            return False, "retry_permitted must be false"
+        if review.get("p0_03_status") != "open_outcome_based_until_capture":
+            return False, "p0_03_status must remain open_outcome_based_until_capture"
+        if review.get("d9c_impl_p1_06_status") != "open_outcome_based_until_capture":
+            return (
+                False,
+                "d9c_impl_p1_06_status must remain open_outcome_based_until_capture",
+            )
     gate = contract.get("execution_gate")
     if not isinstance(gate, dict):
         return False, "missing execution_gate in contract"
@@ -1125,6 +1151,8 @@ def preflight_probe_output_absent(
 def _launch_argv_checks(data: Mapping[str, object], client_argv: list[str]) -> None:
     if "--offline" not in client_argv:
         raise ValueError("client argv must include --offline")
+    if "--rebuild" in client_argv:
+        raise ValueError("client argv must not include --rebuild")
     if "--impure" in client_argv:
         raise ValueError("client argv must not include --impure")
     substitute_false = False
@@ -1134,11 +1162,30 @@ def _launch_argv_checks(data: Mapping[str, object], client_argv: list[str]) -> N
             break
     if not substitute_false:
         raise ValueError("client argv must include adjacent --option substitute false")
+    # Standing Goal 0020 shape for one-shot / rule-14 launches.
+    if "--max-jobs" in client_argv:
+        jobs_idx = client_argv.index("--max-jobs")
+        if jobs_idx + 1 >= len(client_argv) or client_argv[jobs_idx + 1] != "1":
+            raise ValueError("client argv --max-jobs must be 1")
+    if "--cores" in client_argv:
+        cores_idx = client_argv.index("--cores")
+        if cores_idx + 1 >= len(client_argv) or client_argv[cores_idx + 1] != "4":
+            raise ValueError("client argv --cores must be 4")
     rev47 = data.get("explicitly_not")
     if isinstance(rev47, dict):
         forbidden = rev47.get("rev47_oracle_drv")
         if isinstance(forbidden, str) and forbidden in " ".join(client_argv):
             raise ValueError("client argv must not reference Rev47 oracle drv")
+    caps = data.get("caps")
+    if isinstance(caps, dict):
+        wall = caps.get("wall_seconds")
+        no_output = caps.get("no_output_seconds")
+        if isinstance(wall, int) and wall > 14400:
+            raise ValueError("caps.wall_seconds exceeds standing Goal 0020 wall 14400")
+        if isinstance(no_output, int) and no_output > 3600:
+            raise ValueError(
+                "caps.no_output_seconds exceeds standing Goal 0020 silence 3600"
+            )
 
 
 def preflight_probe_launch(
@@ -1995,15 +2042,16 @@ def validate_probe_evidence_directory(
 
 def run_probe_cli(argv: Sequence[str] | None = None) -> int:
     """CLI entry: supervised probe with all gates; never creates permission files."""
-    from d9c_supervision_contract import V4_PROBE_CONTRACT
+    from d9c_supervision_contract import V4_PROBE_CONTRACT, V6_PROBE_CONTRACT
 
     parser = argparse.ArgumentParser(
         prog="d9c_live_attribution_probe.py",
+        allow_abbrev=False,
         description=(
             "Run bounded supervised D9c attribution probe. Requires an existing "
             "evidence directory with AUTHORIZED, authorized.json, and bound "
             "execution-review.json. Never creates permission files. "
-            "Loads the exact V4 probe contract source only."
+            "Default contract is schema v4; pass --contract-path for v5/v6."
         ),
     )
     parser.add_argument(
@@ -2015,17 +2063,40 @@ def run_probe_cli(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--contract-path",
         type=Path,
-        default=V4_PROBE_CONTRACT,
-        help="Exact probe-contract.json path (default: schema v4 contract).",
+        default=None,
+        help=(
+            "Exact probe-contract.json path. Default: schema v4 contract, or the "
+            "evidence directory's probe-contract.json when present for schema 6."
+        ),
     )
     args = parser.parse_args(list(argv) if argv is not None else None)
+    contract_path = args.contract_path
+    if contract_path is None:
+        local = args.evidence_dir / "probe-contract.json"
+        if local.is_file():
+            contract_path = local
+        else:
+            contract_path = V4_PROBE_CONTRACT
     try:
         resolved = resolve_probe_contract_source(
-            args.contract_path,
-            require_schema_version=4,
+            contract_path,
+            require_schema_version=None,
         )
     except (ValueError, OSError, json.JSONDecodeError) as exc:
-        parser.error(f"V4 probe contract required: {exc}")
+        parser.error(f"probe contract required: {exc}")
+    schema = resolved.data.get("schema_version")
+    if schema not in (3, 4, 5, 6):
+        parser.error(f"unsupported probe contract schema_version: {schema!r}")
+    if schema == 6 and resolved.path.resolve() != V6_PROBE_CONTRACT.resolve():
+        # Allow the evidence-local schema-6 contract only when it is the bound V6 path.
+        if resolved.path.resolve() != (args.evidence_dir / "probe-contract.json").resolve():
+            parser.error("schema-6 contract path must be the bound one-shot clearance contract")
+        try:
+            from d9c_supervision_contract import validate_d9c_v6_supervision_enforcement
+
+            validate_d9c_v6_supervision_enforcement(resolved.data)
+        except Exception as exc:  # noqa: BLE001 - surface as CLI error
+            parser.error(f"schema-6 contract invalid: {exc}")
     ok, detail = validate_probe_evidence_directory(args.evidence_dir, resolved.data)
     if not ok:
         parser.error(detail)

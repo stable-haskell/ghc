@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_execution_clearance_green_test_summary",
+  "evidence_id": "2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "d9c_attribution_probe_check_tests": 541,
+  "oneshot_focused_tests": 14,
+  "exit_code": 0,
+  "wall_seconds_approx": 52.32,
+  "live_probe_permitted": true,
+  "probe_execution_permitted": true,
+  "claims_p0_03_fixed": false,
+  "d9c_impl_p1_06_status": "open_outcome_based_until_capture",
+  "p0_03_status": "open_outcome_based_until_capture",
+  "clearance_granted": true,
+  "adversarial_status": "accepted_one_attempt"
+}
