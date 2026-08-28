@@ -128,6 +128,24 @@ def normalize_nix_comm(raw: str) -> str | None:
     return basename
 
 
+def effective_normalized_nix_comm(*, comm: str, args: str = "") -> str | None:
+    """Normalize worker identity from ``comm``, falling back to argv0 in ``args``.
+
+    Darwin ``ps`` truncates the packed ``comm`` column when ``lstart`` and other
+    wide fields share one ``-o`` format (e.g. ``/nix/store/8hznc``), while ``args``
+    still carries the full store path. Discovery via ``pid=,comm=`` alone can
+    return the full path, so identity comparison must use ``args`` when ``comm``
+    does not normalize.
+    """
+    norm = normalize_nix_comm(comm)
+    if norm is not None:
+        return norm
+    if not args:
+        return None
+    argv0 = args.split(None, 1)[0]
+    return normalize_nix_comm(argv0)
+
+
 def is_nix_worker_comm(raw: str) -> bool:
     return normalize_nix_comm(raw) is not None
 
@@ -186,7 +204,7 @@ def _fields_to_row(fields: _BoundedFields) -> PsRow:
 
 
 def _identity_of(fields: _BoundedFields) -> ProcessIdentitySnapshot:
-    norm = normalize_nix_comm(fields.comm)
+    norm = effective_normalized_nix_comm(comm=fields.comm, args=fields.args)
     return ProcessIdentitySnapshot(
         pid=fields.pid,
         lstart=fields.lstart,
@@ -199,11 +217,25 @@ def _identity_conflict(
     prior: ProcessIdentitySnapshot,
     current: ProcessIdentitySnapshot,
 ) -> bool:
-    return (
-        prior.lstart != current.lstart
-        or prior.normalized_comm != current.normalized_comm
-        or prior.uid != current.uid
-    )
+    if prior.lstart != current.lstart or prior.uid != current.uid:
+        return True
+    if prior.normalized_comm == current.normalized_comm:
+        return False
+    # Darwin packed ``ps`` columns (topology without ``args``) truncate store-path
+    # ``comm`` so normalize fails and the raw truncated string is retained. When
+    # lstart/uid already match a prior args-identity that resolved to a nix worker
+    # basename, that truncation is not pid reuse.
+    if (
+        prior.normalized_comm in ALLOWED_NIX_COMM_BASENAMES
+        and current.normalized_comm.startswith("/nix/store/")
+    ):
+        return False
+    if (
+        current.normalized_comm in ALLOWED_NIX_COMM_BASENAMES
+        and prior.normalized_comm.startswith("/nix/store/")
+    ):
+        return False
+    return True
 
 
 def identity_snapshot_conflict(
@@ -299,7 +331,7 @@ def _daemon_token_candidates(
     for row in rows.values():
         if row.pid == client_pid or row.pgid == client_pgid:
             continue
-        if not is_nix_worker_comm(row.comm):
+        if effective_normalized_nix_comm(comm=row.comm, args=row.args) is None:
             continue
         if drv_token in row.args:
             out.append(row)
@@ -597,7 +629,9 @@ def _sample_ps_rows_impl(
                 step_4=step_4_pids,
                 identity_snapshots=identities,
             )
-        args_norm = normalize_nix_comm(fields.comm)
+        args_norm = effective_normalized_nix_comm(
+            comm=fields.comm, args=fields.args
+        )
         if args_norm != discovery_norm:
             return fail(
                 AttributionState.REFUSED,
@@ -989,7 +1023,8 @@ def plan_owned_client_cancel_bounded(
             if (
                 drv_token in row.args
                 and row.pid not in signal_pids
-                and is_nix_worker_comm(row.comm)
+                and effective_normalized_nix_comm(comm=row.comm, args=row.args)
+                    is not None
             ):
                 token_matched.add(row.pid)
 

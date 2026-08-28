@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_clearance_attempt_consumed_refused",
+  "evidence_id": "2026-08-28T170000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "status": "consumed_refused_do_not_reuse",
+  "outcome": "probe-refused",
+  "stop_reason": "attribution-refused",
+  "classification_reason": "attribution_refused_while_alive",
+  "process_shape_reason": "no_process_rows_recorded",
+  "pid_reuse_detected": true,
+  "diagnosis": {
+    "nix_candidate_pid": 81809,
+    "daemon_pid": 63990,
+    "root_cause": "Darwin ps packed identity/topology columns truncate store-path comm (e.g. /nix/store/8hznc) while args retains the full path; discovery via pid=,comm= alone returned the full path. Identity compared normalize(comm) only, false-positive discovery comm drift / pid_reuse, leaving no process rows.",
+    "lstart_format_observed": "Fri DD Mon HH:MM:SS YYYY",
+    "remediation": "effective_normalized_nix_comm falls back to args argv0; topology conflict tolerates truncated /nix/store/ prefix when lstart/uid match"
+  },
+  "reuse_for_launch_permitted": false,
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false,
+  "attempt_budget_consumed": true,
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "authoritative_staged_diff_sha256_location": "external_only"
+}

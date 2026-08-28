@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_execution_clearance_exact_bindings",
+  "evidence_id": "2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "authoritative_staged_diff_sha256_location": "external_only",
+  "non_binary_staged_diff_sha256_invalidated": "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6",
+  "consumed_170000Z_evidence_id": "2026-08-28T170000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "parent_v5_contract_sha256": "c7d3d0dada9158bdcab69e228b4ca4787545bf161ba79ba6a7357e9bccca7422",
+  "denial_003500Z_sha256": "cdb4749af7bf952d92738bde6210b8576781fac7c9e9cec2fd7f8f4448549013",
+  "oneshot_contract_sha256": "e77a991e047f5428c9ecd6009fdf9d8c747f4e6098d4bed4861f518928544255",
+  "bound_integration_commits": {
+    "slice3_builder_set": "3e6105d2d787cab0e68ab1e7bf80c9bb142a9a59",
+    "slice4_daemon_tree": "b175bd029db7c2a5d31e62a0d925554732ceb72b",
+    "clearance_prep_hard_split": "90fac9da3064731c7e3d4eb4402f97cb3c6ba7d3",
+    "clearance_prep_progress": "9bcb765f2b2132b63ce4e8809c1b1e69570258b5"
+  },
+  "standing_goal_0020_limits": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline": true,
+    "rebuild": false,
+    "one_attempt": true
+  },
+  "note": "Authoritative staged SHA is external-only via git diff --cached --binary."
+}

@@ -48,7 +48,7 @@ from d9c_supervision_contract import (  # noqa: E402
 EVIDENCE = (
     ROOT
     / "oracle/0001/evidence"
-    / "2026-08-28T170000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+    / "2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
 )
 DENY_REVIEW = EVIDENCE / "execution-review-deny-by-default.json"
 LIVE_REVIEW = EVIDENCE / "execution-review.json"

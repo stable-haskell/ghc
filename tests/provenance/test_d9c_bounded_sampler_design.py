@@ -839,7 +839,72 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
         self.assertFalse(result.pid_reuse_detected)
         self.assertEqual({row.pid for row in result.rows}, {5000, 5300})
 
+    def test_darwin_packed_lstart_truncated_store_comm_identity(self) -> None:
+        """Exact Darwin packed-row shape from 170000Z: lstart tokens + truncated comm.
+
+        ``ps -p -o pid=,ppid=,pgid=,uid=,lstart=,comm=,args=`` on Darwin yields
+        ``Fri DD Mon HH:MM:SS YYYY`` and truncates ``comm`` to e.g. ``/nix/store/8hznc``
+        while ``args`` retains the full store path. Discovery via ``pid=,comm=`` alone
+        can return the full path; identity must not false-positive pid_reuse.
+        """
+        darwin_daemon = (
+            "63990     1 63990     0 Fri 28 Aug 14:04:55 2026     "
+            "/nix/store/8hznc "
+            "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon "
+            f"{DRV_TOKEN}"
+        )
+        full = (
+            "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon"
+        )
+        fields = nta._parse_bounded_line(darwin_daemon, with_args=True)
+        self.assertIsNotNone(fields)
+        assert fields is not None
+        self.assertEqual(fields.lstart, "Fri 28 Aug 14:04:55 2026")
+        self.assertEqual(fields.comm, "/nix/store/8hznc")
+        self.assertIsNone(nta.normalize_nix_comm(fields.comm))
+        self.assertEqual(
+            nta.effective_normalized_nix_comm(comm=fields.comm, args=fields.args),
+            "nix-daemon",
+        )
+        self.assertEqual(nta._identity_of(fields).normalized_comm, "nix-daemon")
+
+        client = 81809
+
+        def fake_check_output(argv, *args, **kwargs):
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return f"{client} nix\n63990 {full}\n"
+            if argv == ["ps", "-p", str(client), "-o", BOUNDED_PS_IDENTITY]:
+                return (
+                    f"{client} 1 {client} 501 Fri 28 Aug 21:31:28 2026     "
+                    f"nix nix build --no-link /nix/store/{DRV_TOKEN}-x.drv\n"
+                )
+            if argv == ["ps", "-g", str(client), "-o", BOUNDED_PS_GROUP]:
+                return f"{client} 1 {client} 501 Fri 28 Aug 21:31:28 2026     nix\n"
+            if argv == ["ps", "-p", "63990", "-o", BOUNDED_PS_IDENTITY]:
+                return darwin_daemon + "\n"
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
+                return (
+                    f"{client} 1 {client} 501 Fri 28 Aug 21:31:28 2026     nix\n"
+                    "63990 1 63990 0 Fri 28 Aug 14:04:55 2026     /nix/store/8hznc\n"
+                )
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_legacy_unbounded(
+                client_pid=client, drv_token=DRV_TOKEN
+            )
+        self.assertEqual(result.worst_state, AttributionState.OK)
+        self.assertFalse(result.pid_reuse_detected)
+        self.assertEqual(result.discovery_trace.associated_daemon_pid, 63990)
+        self.assertEqual(
+            result.identity_snapshots[63990].normalized_comm, "nix-daemon"
+        )
+        self.assertEqual(
+            result.identity_snapshots[63990].lstart, "Fri 28 Aug 14:04:55 2026"
+        )
+
     def test_group_topology_parser_preserves_spaced_comm(self) -> None:
+
         line = "5200 5000 5000 501 Wed Aug 26 18:00:02 2026 my spaced comm"
         fields = nta._parse_bounded_line(line, with_args=False)
         self.assertIsNotNone(fields)

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_staging_hygiene_record",
+  "evidence_id": "2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "staged_diff_binding_command": "git diff --cached --binary",
+  "authoritative_staged_diff_sha256_location": "external_only",
+  "no_self_embedded_staged_sha": true,
+  "hold_evidence_170000Z_preserved": true
+}
