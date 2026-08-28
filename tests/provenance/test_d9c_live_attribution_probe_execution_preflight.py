@@ -36,7 +36,10 @@ from d9c_probe_execution_preflight import (  # noqa: E402
     check_probe_closed_closure,
     check_probe_no_concurrent_heavy_job,
     check_probe_resources,
+    NIX_SANDBOX_TRUE_OPTION_ARGV,
+    argv_includes_nix_sandbox_true,
     check_probe_sandbox_config,
+    show_config_argv_for_client,
     check_probe_stripped_env,
     physical_memory_used_fraction,
     resolve_subprocess_env,
@@ -334,12 +337,71 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
         with mock.patch(
             "d9c_subprocess_budget.run_preflight_subprocess",
             return_value=_completed(["nix", "show-config"], stdout="sandbox = true\n"),
-        ):
+        ) as runner:
             ok, detail = check_probe_sandbox_config(
                 preflight_deadline=_preflight_deadline(),
             )
         self.assertTrue(ok)
         self.assertEqual(detail, "")
+        self.assertEqual(list(runner.call_args.args[0]), ["nix", "show-config"])
+
+    def test_check_probe_sandbox_config_requires_option_when_pinned_and_fails_without(self) -> None:
+        ok, detail = check_probe_sandbox_config(
+            client_argv=["nix", "build", "--offline"],
+            require_sandbox_true_option=True,
+            preflight_deadline=_preflight_deadline(),
+        )
+        self.assertFalse(ok)
+        self.assertIn("--option sandbox true", detail)
+
+    def test_check_probe_sandbox_config_uses_pinned_option_in_show_config_argv(self) -> None:
+        client = [
+            "nix",
+            "build",
+            "--option",
+            "sandbox",
+            "true",
+            "/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv",
+        ]
+        self.assertTrue(argv_includes_nix_sandbox_true(client))
+        self.assertEqual(
+            show_config_argv_for_client(client),
+            ["nix", "show-config", *NIX_SANDBOX_TRUE_OPTION_ARGV],
+        )
+        with mock.patch(
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            return_value=_completed(
+                ["nix", "show-config", "--option", "sandbox", "true"],
+                stdout="sandbox = true\n",
+            ),
+        ) as runner:
+            ok, detail = check_probe_sandbox_config(
+                client_argv=client,
+                require_sandbox_true_option=True,
+                preflight_deadline=_preflight_deadline(),
+            )
+        self.assertTrue(ok, detail)
+        self.assertEqual(
+            list(runner.call_args.args[0]),
+            ["nix", "show-config", "--option", "sandbox", "true"],
+        )
+
+    def test_check_probe_sandbox_config_fails_when_effective_false_even_with_option_query(self) -> None:
+        client = ["nix", "build", "--option", "sandbox", "true"]
+        with mock.patch(
+            "d9c_subprocess_budget.run_preflight_subprocess",
+            return_value=_completed(
+                ["nix", "show-config", "--option", "sandbox", "true"],
+                stdout="sandbox = false\n",
+            ),
+        ):
+            ok, detail = check_probe_sandbox_config(
+                client_argv=client,
+                require_sandbox_true_option=True,
+                preflight_deadline=_preflight_deadline(),
+            )
+        self.assertFalse(ok)
+        self.assertIn("sandbox not true", detail)
 
     def test_check_probe_sandbox_config_fails_when_show_config_unavailable(self) -> None:
         with mock.patch(

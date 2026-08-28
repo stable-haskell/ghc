@@ -1148,6 +1148,17 @@ def preflight_probe_output_absent(
     )
 
 
+def _requires_pinned_sandbox_true_option(data: Mapping[str, object]) -> bool:
+    """Schema-6 / Goal 0020 rule-14 captures must pin sandbox via argv."""
+    schema = data.get("schema_version")
+    if isinstance(schema, int) and schema >= 6:
+        return True
+    gate = data.get("authorized_gate")
+    if isinstance(gate, dict) and gate.get("agents_rule_14_applies") is True:
+        return True
+    return False
+
+
 def _launch_argv_checks(data: Mapping[str, object], client_argv: list[str]) -> None:
     if "--offline" not in client_argv:
         raise ValueError("client argv must include --offline")
@@ -1156,12 +1167,19 @@ def _launch_argv_checks(data: Mapping[str, object], client_argv: list[str]) -> N
     if "--impure" in client_argv:
         raise ValueError("client argv must not include --impure")
     substitute_false = False
+    sandbox_true = False
     for index in range(len(client_argv) - 2):
         if client_argv[index : index + 3] == ["--option", "substitute", "false"]:
             substitute_false = True
-            break
+        if client_argv[index : index + 3] == ["--option", "sandbox", "true"]:
+            sandbox_true = True
     if not substitute_false:
         raise ValueError("client argv must include adjacent --option substitute false")
+    if _requires_pinned_sandbox_true_option(data) and not sandbox_true:
+        raise ValueError(
+            "client argv must include adjacent --option sandbox true "
+            "(effective sandbox without host-wide nix config change)"
+        )
     # Standing Goal 0020 shape for one-shot / rule-14 launches.
     if "--max-jobs" in client_argv:
         jobs_idx = client_argv.index("--max-jobs")
@@ -1423,6 +1441,8 @@ def preflight_probe_execution(
 
     deps = build_default_execution_preflight_deps(
         launch_env=launch_env,
+        client_argv=list(launch.client_argv),
+        require_sandbox_true_option=_requires_pinned_sandbox_true_option(data),
         preflight_deadline=preflight_deadline,
         monotonic_now=monotonic_now,
     )

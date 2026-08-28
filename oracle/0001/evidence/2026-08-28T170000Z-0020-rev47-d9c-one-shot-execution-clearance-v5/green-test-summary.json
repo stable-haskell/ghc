@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_green_test_summary",
+  "evidence_id": "2026-08-28T170000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "authoritative_staged_diff_sha256_location": "external_only",
+  "status": "green",
+  "tests": [
+    "tests.provenance.test_d9c_one_shot_execution_clearance",
+    "tests.provenance.test_d9c_live_attribution_probe_execution_preflight"
+  ],
+  "result": "OK"
+}

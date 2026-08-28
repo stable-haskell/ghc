@@ -37,7 +37,7 @@ REQUIRED_V5_EXECUTION_EVIDENCE_ID = (
     "2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-execution-v5"
 )
 REQUIRED_V6_EXECUTION_EVIDENCE_ID = (
-    "2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+    "2026-08-28T170000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
 )
 V5_PROBE_CONTRACT = ROOT / (
     "oracle/0001/evidence/"
@@ -45,7 +45,7 @@ V5_PROBE_CONTRACT = ROOT / (
 )
 V6_PROBE_CONTRACT = ROOT / (
     "oracle/0001/evidence/"
-    "2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/probe-contract.json"
+    "2026-08-28T170000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/probe-contract.json"
 )
 PARENT_V5_CONTRACT_SHA256 = (
     "c7d3d0dada9158bdcab69e228b4ca4787545bf161ba79ba6a7357e9bccca7422"

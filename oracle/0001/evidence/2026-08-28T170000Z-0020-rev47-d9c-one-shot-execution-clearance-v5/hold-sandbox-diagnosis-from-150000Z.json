@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "kind": "hold_preflight_inconclusive_sandbox_diagnosis",
+  "source_evidence_id": "2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "stop_reason": "HOLD_PREFLIGHT_INCONCLUSIVE",
+  "host_effective_sandbox_without_option": "false",
+  "host_effective_sandbox_with_option_sandbox_true": "true",
+  "root_cause": "supervised capture argv lacked --option sandbox true; preflight queried bare nix show-config which reported sandbox=false",
+  "remediation_summary": "pin --option sandbox true in schema-6 client_argv; preflight verifies effective sandbox via nix show-config --option sandbox true; do not change host-wide nix config; do not reuse 150000Z",
+  "preserved_hold_artifacts": [
+    "attribution-probe-result.json",
+    "bounded-discovery-trace.json",
+    "process-shape-snapshot.json",
+    "supervised-capture-monitor.log",
+    "supervised-capture-outcome.json"
+  ]
+}

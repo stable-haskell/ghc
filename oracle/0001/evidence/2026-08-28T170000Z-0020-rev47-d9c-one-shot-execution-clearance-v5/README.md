@@ -1,0 +1,10 @@
+# One-shot D9c execution clearance (170000Z)
+
+Append-only successor to consumed/invalid `2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5`.
+
+- Deny-by-default until exact external review permits live+execution.
+- Client argv pins `--option sandbox true`.
+- Preflight verifies effective sandbox with the same option.
+- Authoritative staged digest: external-only `git diff --cached --binary` (never self-embedded).
+- Standing envelope: wall 14400 / no-output 3600 / jobs 1 / cores 4 / offline / no rebuild / one attempt.
+- P0-03 and D9C-IMPL-P1-06 remain open_outcome_based_until_capture.

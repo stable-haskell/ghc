@@ -48,7 +48,7 @@ from d9c_supervision_contract import (  # noqa: E402
 EVIDENCE = (
     ROOT
     / "oracle/0001/evidence"
-    / "2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+    / "2026-08-28T170000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
 )
 DENY_REVIEW = EVIDENCE / "execution-review-deny-by-default.json"
 LIVE_REVIEW = EVIDENCE / "execution-review.json"
@@ -70,6 +70,9 @@ CLIENT_ARGV = [
     "--option",
     "substitute",
     "false",
+    "--option",
+    "sandbox",
+    "true",
     "/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv",
 ]
 
@@ -196,6 +199,20 @@ class OneShotStandingLimitsTests(unittest.TestCase):
         offline_missing = [a for a in CLIENT_ARGV if a != "--offline"]
         with self.assertRaises(OneShotClearanceError):
             assert_client_argv_standing_shape(offline_missing)
+
+        no_sandbox = [a for a in CLIENT_ARGV if a not in ("sandbox",) ]
+        # Remove the three-token option properly
+        no_sandbox = list(CLIENT_ARGV)
+        idx = no_sandbox.index("--option")
+        # find sandbox option triple
+        for i in range(len(no_sandbox) - 2):
+            if no_sandbox[i : i + 3] == ["--option", "sandbox", "true"]:
+                del no_sandbox[i : i + 3]
+                break
+        with self.assertRaises(OneShotClearanceError):
+            assert_client_argv_standing_shape(no_sandbox)
+        with self.assertRaises(ValueError):
+            _launch_argv_checks(contract, no_sandbox)
 
 
 class OneShotBindingProvenanceTests(unittest.TestCase):

@@ -205,17 +205,50 @@ def check_probe_closed_closure(
     return True, ""
 
 
+# Pinned argv tokens that make sandbox=true effective for the supervised capture
+# without mutating host-wide Nix configuration.
+NIX_SANDBOX_TRUE_OPTION_ARGV: tuple[str, ...] = ("--option", "sandbox", "true")
+
+
+def argv_includes_nix_sandbox_true(client_argv: Sequence[str] | None) -> bool:
+    if not client_argv:
+        return False
+    argv = list(client_argv)
+    needle = list(NIX_SANDBOX_TRUE_OPTION_ARGV)
+    for index in range(len(argv) - 2):
+        if argv[index : index + 3] == needle:
+            return True
+    return False
+
+
+def show_config_argv_for_client(client_argv: Sequence[str] | None) -> list[str]:
+    """Build ``nix show-config`` argv matching the launch's effective sandbox options."""
+    cmd = ["nix", "show-config"]
+    if argv_includes_nix_sandbox_true(client_argv):
+        cmd.extend(NIX_SANDBOX_TRUE_OPTION_ARGV)
+    return cmd
+
+
 def check_probe_sandbox_config(
     *,
     env: Mapping[str, str] | None = None,
+    client_argv: Sequence[str] | None = None,
+    require_sandbox_true_option: bool = False,
     preflight_deadline: PreflightDeadline,
     monotonic_now: Callable[[], float] = time.monotonic,
 ) -> tuple[bool, str]:
     if preflight_deadline.expired(monotonic_now()):
         return False, "preflight deadline exceeded before sandbox config"
+    if require_sandbox_true_option and not argv_includes_nix_sandbox_true(client_argv):
+        return (
+            False,
+            "client argv missing adjacent --option sandbox true "
+            "(required for effective sandbox without host-wide nix config change)",
+        )
+    cmd = show_config_argv_for_client(client_argv)
     try:
         proc = _invoke_subprocess_runner(
-            ["nix", "show-config"],
+            cmd,
             env=env,
             preflight_deadline=preflight_deadline,
             monotonic_now=monotonic_now,
@@ -570,6 +603,8 @@ def build_default_execution_preflight_deps(
     launch_env: Mapping[str, str] | None = None,
     leases_path: Path | None = None,
     allow_pids: frozenset[int] | None = None,
+    client_argv: Sequence[str] | None = None,
+    require_sandbox_true_option: bool = False,
     preflight_deadline: PreflightDeadline,
     monotonic_now: Callable[[], float] = time.monotonic,
 ) -> "ExecutionPreflightDeps":
@@ -597,6 +632,8 @@ def build_default_execution_preflight_deps(
         check_closed_closure=closure,
         check_sandbox_config=lambda: check_probe_sandbox_config(
             env=env,
+            client_argv=client_argv,
+            require_sandbox_true_option=require_sandbox_true_option,
             preflight_deadline=preflight_deadline,
             monotonic_now=monotonic_now,
         ),

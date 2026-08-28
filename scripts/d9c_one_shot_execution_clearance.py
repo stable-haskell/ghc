@@ -57,7 +57,7 @@ REQUIRED_RUNNER_PATHS = {
 }
 
 ONE_SHOT_EVIDENCE_ID = (
-    "2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+    "2026-08-28T170000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
 )
 
 # Authoritative staged-package digest command (binary-safe). Plain
@@ -206,6 +206,16 @@ def assert_client_argv_standing_shape(client_argv: Sequence[str]) -> None:
             raise OneShotClearanceError(
                 "client argv must include --option substitute false"
             )
+
+    sandbox_ok = False
+    for i in range(len(argv) - 2):
+        if argv[i : i + 3] == ["--option", "sandbox", "true"]:
+            sandbox_ok = True
+            break
+    if not sandbox_ok:
+        raise OneShotClearanceError(
+            "client argv must include --option sandbox true"
+        )
 
 
 def verify_one_shot_execution_review(
