@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "bounded_non_live_green_summary",
-  "tests_run": 142,
+  "tests_run": 143,
   "ok": true,
   "suites": [
     "tests.provenance.test_d9c_bounded_sampler_design",
@@ -9,5 +9,7 @@
     "tests.provenance.test_d9c_live_attribution_probe_execution_preflight",
     "tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests"
   ],
-  "note": "Post-110907d rejection: topology full canonical path equality; Slice1 unchanged."
+  "note": "Post-f1443fc rejection: sampler SHA pin matches committed nix_tree_attribution.py; invalidation cross-links restored. Focused green does not supersede Slice1 protected-surface invalidation or the distinct LaunchBindingError make-check flake record.",
+  "invalidation_record": "invalidated-gate-slice1-protected-surface-2026-08-28T1320Z.json",
+  "preflight_flake_invalidation_record": "invalidated-gate-preflight-launchbinding-flake-2026-08-28T135600Z.json"
 }

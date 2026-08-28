@@ -412,6 +412,47 @@ class OneShotBindingProvenanceTests(unittest.TestCase):
         ).strip()
         self.assertEqual(digest, "602d20cad31cc85ea269863a8a9f24b5a34a7857")
 
+    def test_darwin_ps_remediation_pins_committed_sampler_and_invalidation(self) -> None:
+        """Clearance fingerprints must bind the committed sampler, not a mid-edit hash."""
+        sampler = ROOT / "scripts/nix_tree_attribution.py"
+        expected = _sha(sampler)
+        deny = json.loads(DENY_REVIEW.read_text(encoding="utf-8"))
+        live = json.loads(LIVE_REVIEW.read_text(encoding="utf-8"))
+        binding = json.loads(BINDING.read_text(encoding="utf-8"))
+        for row in (deny, live, binding):
+            rem = row["darwin_ps_identity_remediation"]
+            self.assertEqual(rem["nix_tree_attribution_sha256"], expected)
+            self.assertIs(rem["topology_full_canonical_path_equality_required"], True)
+            self.assertIs(rem["same_second_observability_limit_documented"], True)
+            self.assertIs(rem["basename_only_daemon_fail_closed_documented"], True)
+            self.assertIs(rem["slice1_five_command_budget_preserved"], True)
+        green = json.loads((EVIDENCE / "green-test-summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            green["invalidation_record"],
+            "invalidated-gate-slice1-protected-surface-2026-08-28T1320Z.json",
+        )
+        self.assertTrue(
+            (EVIDENCE / green["invalidation_record"]).is_file(),
+            green["invalidation_record"],
+        )
+        flake = green["preflight_flake_invalidation_record"]
+        self.assertEqual(
+            flake,
+            "invalidated-gate-preflight-launchbinding-flake-2026-08-28T135600Z.json",
+        )
+        flake_row = json.loads((EVIDENCE / flake).read_text(encoding="utf-8"))
+        self.assertEqual(flake_row["status"], "invalidated_not_green")
+        self.assertIs(flake_row["does_not_claim_green"], True)
+        self.assertIs(flake_row["later_green_does_not_overwrite_this_record"], True)
+        self.assertEqual(
+            flake_row["error_class"],
+            "d9c_subprocess_budget.LaunchBindingError",
+        )
+        log_path = EVIDENCE / flake_row["make_check_log"]
+        self.assertTrue(log_path.is_file(), flake_row["make_check_log"])
+        self.assertEqual(_sha(log_path), flake_row["make_check_log_sha256"])
+        self.assertIn(b"LaunchBindingError", log_path.read_bytes())
+
 
 if __name__ == "__main__":
     unittest.main()

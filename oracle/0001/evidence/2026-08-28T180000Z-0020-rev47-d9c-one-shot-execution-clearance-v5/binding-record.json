@@ -26,7 +26,7 @@
   "probe_execution_permitted": false,
   "live_probe_permitted": false,
   "darwin_ps_identity_remediation": {
-    "nix_tree_attribution_sha256": "49c395044df0bc5bba41b096d57e5a3c8f220324a5d64eb421bfaa0c85bdcfec",
+    "nix_tree_attribution_sha256": "2a36e24cda114a60385474440c75b0a0c552f4bac0893d82d8df00ab36ea502a",
     "exact_prefix_canonical_argv0_required": true,
     "canonical_executable_path_in_identity_snapshot": true,
     "topology_before_per_candidate_args_identity": true,
