@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 3739,
+  "file_count": 3743,
   "files": [
     {
       "path": ".envrc",
@@ -17330,6 +17330,11 @@
       "sha256": "9773ed3a36c302de3c96150df97eb5647fe39a8f6896434e922c678f5e70e5df"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/invalidated-concurrent-gate-logs-check-ready-2026-08-28T163000Z.json",
+      "bytes": 1395,
+      "sha256": "46c4ad5a557172610194af86ba0674e21f61037dd81e3ec6c785b769ea4ab1a7"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/launchbinding-stress-preflight.log",
       "bytes": 9749,
       "sha256": "662f77dc89c790eaad667879aff3e8a22ebe184c9d319fdb55b56ef7f4ea1196"
@@ -17375,9 +17380,24 @@
       "sha256": "5eba2b9e6bb7d904ab1e95a35582aa0c08078a18785fc682cc84aae77708f195"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/post-poll-reap-correction-make-check7.log",
+      "bytes": 98650,
+      "sha256": "582d1177b6fffbd3a0bfde83eeeb9804cb3fe0531d473d2bdc20dd83b7e6d80c"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/post-poll-reap-correction-make-ready.log",
       "bytes": 99120,
       "sha256": "2d32e366561bb3b138e0da84c384a8a0e5455a3d356362c9122f223d4418c96d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/post-poll-reap-correction-make-ready7.log",
+      "bytes": 99079,
+      "sha256": "1115ff74a908915d47d83f3f5e67f33dab2d03b585684e27971088d91e5b82eb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/serial-gate-replacement-check7-ready7-2026-08-28T163500Z.json",
+      "bytes": 1071,
+      "sha256": "019f67a67a6cecb5c245dcd205ff235b69b2b6ff86f6eec6e55f747829c0255e"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/probe-contract.json",
