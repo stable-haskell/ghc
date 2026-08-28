@@ -23,8 +23,10 @@
     "inferred_args_full_path_prefix_example": "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon",
     "mechanism": "Packed identity/topology columns truncate store-path comm; args retains full path; discovery pid=,comm= can return full path; normalize(comm) alone false-positives discovery drift / pid_reuse."
   },
-  "remediation": "Reorder argv-free topology before the existing per-candidate args identity query so that query is the post-topology exact canonical/PID/UID/lstart check without a sixth ps command. Discovery canonical path, topology membership (associated daemon) + uid/lstart, and args identity must agree fail-closed. Slice1 5-command budget preserved.",
+  "remediation": "Topology-before-args retained (5 commands). When topology comm is a fully canonical store path, require exact equality with discovery and post-topology args canonical paths. Document P2 same-second observability limit and P3 basename-only daemon fail-closed portability limitation.",
   "review_of_362caee": "rejected",
   "review_of_60f19aa": "rejected; live execution remains prohibited",
-  "protected_surface_note": "Attempted Slice1 budget-test edit invalidated; file restored byte-for-byte from 60f19aa."
+  "protected_surface_note": "Attempted Slice1 budget-test edit invalidated; file restored byte-for-byte from 60f19aa.",
+  "review_of_110907d": "rejected; live_probe_permitted false",
+  "residual_limits_record": "residual-identity-observability-limits.json"
 }

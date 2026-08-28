@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "darwin_ps_identity_residual_limits",
+  "parent_commit_rejected": "110907d6132feeb0d6b41728aaa8337c3a59c21d",
+  "p2_same_second_observability_limit": {
+    "statement": "When executable path, UID, PID, and second-resolution lstart are identical, an in-place reuse of that identity within the same one-second lstart bucket is indistinguishable from process continuity. Identity checks do not claim proof beyond what ps columns observe.",
+    "does_not_claim_proof_beyond_observability": true
+  },
+  "p3_basename_only_associated_daemon": {
+    "statement": "Associated daemons whose identity has no recoverable full store executable path are fail-closed (REFUSED). This is a portability limitation for basename-only Linux-style workers.",
+    "blocks_pinned_darwin_package": false,
+    "reason_not_blocking_darwin": "Preserved 170000Z discovery recorded the full store executable path for the associated daemon candidate (not basename-only)."
+  },
+  "p1_topology_full_canonical_path": {
+    "statement": "When topology comm is itself a fully canonical store executable, require exact path equality with discovery canonical (when present) and post-topology args canonical; mismatch REFUSED with pid_reuse."
+  },
+  "live_probe_permitted": false,
+  "probe_execution_permitted": false
+}

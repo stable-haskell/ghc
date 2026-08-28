@@ -1062,6 +1062,60 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
             result.identity_snapshots[5100].canonical_executable_path, full
         )
 
+    def test_topology_full_canonical_path_mismatch_refused_five_commands(self) -> None:
+        """Topology full store path must equal discovery and post-topology args paths.
+
+        Exact 5-command poll: discovery+args use ``8hzn…/nix-daemon`` while
+        topology uses ``aaaa…/nix-daemon`` → REFUSED with ``pid_reuse``.
+        """
+        full_8hzn = (
+            "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon"
+        )
+        full_aaaa = (
+            "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-nix-2.35.2/bin/nix-daemon"
+        )
+        lstart = "Fri Aug 28 14:04:55 2026"
+        self.assertNotEqual(full_8hzn, full_aaaa)
+        self.assertEqual(
+            nta.recover_canonical_nix_executable(comm=full_aaaa, args="")[1],
+            full_aaaa,
+        )
+        calls: list[list[str]] = []
+
+        def fake_check_output(argv, *args, **kwargs):
+            calls.append(list(argv))
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_COMM_ONLY]:
+                return f"5000 nix-build\n5100 {full_8hzn}\n"
+            if argv == ["ps", "-p", "5000", "-o", BOUNDED_PS_IDENTITY]:
+                return _client_identity_line()
+            if argv == ["ps", "-g", "5000", "-o", BOUNDED_PS_GROUP]:
+                return "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+            if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
+                return (
+                    "5000 4999 5000 501 Wed Aug 26 18:00:00 2026 nix-build\n"
+                    f"5100 1 5100 0 {lstart} {full_aaaa}\n"
+                )
+            if argv == ["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]:
+                return (
+                    f"5100 1 5100 0 {lstart} {full_8hzn} "
+                    f"{full_8hzn} {DRV_TOKEN}\n"
+                )
+            raise AssertionError(f"unexpected ps argv: {argv}")
+
+        with mock.patch("subprocess.check_output", side_effect=fake_check_output):
+            result = nta.sample_ps_rows_legacy_unbounded(
+                client_pid=5000, drv_token=DRV_TOKEN
+            )
+        self.assertEqual(result.worst_state, AttributionState.REFUSED)
+        self.assertTrue(result.pid_reuse_detected)
+        self.assertIn("topology", (result.note or "").lower())
+        self.assertIn("canonical", (result.note or "").lower())
+        self.assertEqual(len(calls), 5)
+        self.assertLess(
+            calls.index(["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]),
+            calls.index(["ps", "-p", "5100", "-o", BOUNDED_PS_IDENTITY]),
+        )
+
     def test_args_fallback_rejects_unrelated_comm_with_spoofed_argv0(self) -> None:
         spoofed = (
             "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon"

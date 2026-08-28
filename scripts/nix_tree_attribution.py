@@ -279,6 +279,11 @@ def exact_full_canonical_identity_equal(
     """Exact PID/UID/lstart + full canonical executable path equality.
 
     Used after topology: never infer sameness from a truncated ``comm`` prefix.
+
+    Observability residual (P2): when executable path, UID, PID, and
+    second-resolution ``lstart`` are identical, a same-second in-place reuse
+    of that identity is indistinguishable from continuity. This check does not
+    claim proof beyond what ``ps`` columns observe.
     """
     if prior.pid != current.pid or prior.uid != current.uid or prior.lstart != current.lstart:
         return False
@@ -769,6 +774,38 @@ def _sample_ps_rows_impl(
                 step_5=step_5,
                 identity_snapshots=identities,
             )
+        if topo is not None:
+            _topo_norm, topo_canonical = recover_canonical_nix_executable(
+                comm=topo.comm, args=""
+            )
+            # When topology ``comm`` is itself a fully canonical store executable,
+            # require exact path equality with discovery (when known) and args.
+            if topo_canonical is not None:
+                if args_canonical is None or topo_canonical != args_canonical:
+                    return fail(
+                        AttributionState.REFUSED,
+                        "topology canonical path drift from post-topology args identity",
+                        pid_reuse=True,
+                        step_2_pgid=client_pgid,
+                        step_3=step_3,
+                        step_4=step_4_pids,
+                        step_5=step_5,
+                        identity_snapshots=identities,
+                    )
+                if (
+                    discovery_canonical is not None
+                    and topo_canonical != discovery_canonical
+                ):
+                    return fail(
+                        AttributionState.REFUSED,
+                        "topology canonical path drift from discovery",
+                        pid_reuse=True,
+                        step_2_pgid=client_pgid,
+                        step_3=step_3,
+                        step_4=step_4_pids,
+                        step_5=step_5,
+                        identity_snapshots=identities,
+                    )
         ident = _identity_of(fields)
         if args_canonical is None or ident.canonical_executable_path is None:
             # Store-path workers must recover a full canonical path for exact checks.
@@ -852,6 +889,9 @@ def _sample_ps_rows_impl(
                 identity_snapshots=identities,
             )
         daemon_ident = identities[associated_daemon_pid]
+        # P3 portability: basename-only associated daemons (no recoverable store
+        # path) are fail-closed here. Does not block the pinned Darwin D9c package:
+        # preserved 170000Z discovery recorded the full store executable path.
         if daemon_ident.canonical_executable_path is None:
             return fail(
                 AttributionState.REFUSED,

@@ -10,3 +10,5 @@ Append-only successor to consumed/refused `2026-08-28T170000Z-0020-rev47-d9c-one
 - Authoritative staged digest: external-only `git diff --cached --binary`.
 - Standing envelope: 14400/3600, jobs1, cores4, offline, no rebuild, one attempt.
 - P0-03 / D9C-IMPL-P1-06 remain open_outcome_based_until_capture.
+- Residual limits: `residual-identity-observability-limits.json` (P2 same-second observability; P3 basename-only daemon portability).
+- Post-`110907d` rejection: topology full canonical path must match discovery + args canonical paths.
