@@ -22,5 +22,7 @@
   "p0_03_status": "open_outcome_based_until_capture",
   "d9c_impl_p1_06_status": "open_outcome_based_until_capture",
   "sandbox_option_pinned": true,
-  "darwin_ps_identity_fix": true
+  "darwin_ps_identity_fix": true,
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false
 }

@@ -1,18 +1,26 @@
 {
   "schema_version": 1,
   "files": {
-    "README.md": "df70ac4b7f791e978e300fcb23ce65f9ae25f959553ae4cd310ebfeadac0b967",
-    "attempt-consumed-refused.json": "974844dfdf50a1ad47a5e35e6feaeefd20b2d97eecc36630558e7baa873bb631",
+    "README.md": "e9e92976097708a22e6e01f7408c6f694ca25d7b08a5c769dacbd576e51d3cae",
+    "attempt-consumed-refused.json": "d03dcb1c6c9c1026992ebb1ba7413997ef6f41e5bb61880496033c21862fbd9d",
+    "attribution-probe-result.json": "a4bc4092e6b785ad3f907d599519e1d10fcef0bd092d58162922ee3522407015",
+    "bounded-discovery-trace.json": "1063622f4cac2d9adc151b49421e31d1aca410b19f91a94101714cb4b8bc7156",
     "binding-record.json": "96c7698ee89456855f9849f216016d0ab8e2737dfe1d847be8973330a1a30c00",
     "exact-bindings.json": "6007784c30b6c6d6d27b3e0cbe2bb6aad920619e0dd1f77b9fa6a92d89d22eee",
     "execution-review-deny-by-default.json": "1f024d41ef818cd01c2bbd8bcc7f95d4736deae3f5e9dd53af17ec3de5925816",
     "execution-review.json": "42d625b7ca6f3a2a3e7b60ea9ec1697c5041b999c263306c3c5537610f92dbba",
     "green-test-output.txt": "0cb79aa8e372978c3a7e895b60741c6b0762fec558c8c6175cfede2a6f3004d5",
     "green-test-summary.json": "e8f0d7b32669c0cc15708bbda717b11b18f074e7cddeaf6477993262efbde9b4",
+    "hold-sandbox-diagnosis-from-150000Z.json": "f65779a7cd776241fa2c53c68f16ead2e238fe0f91b6a51c357172fbe8c3be49",
     "probe-contract.json": "5d099a10af65ae28e80b6de17b09b33305f706138f4a5898dcc9a10abf232088",
+    "probe.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "probe.stderr.meta.json": "dcf348adb83b9575b3e60cbcf8c3fa0d6951a10c6464f0ca19a5c7e38fea5b3c",
+    "probe.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "probe.stdout.meta.json": "3460c92711dc3d3faa8fdc1f2ce593d1ee342fd46dcf174d146560f44bfc7839",
+    "process-shape-snapshot.json": "699bda33d0653f3353fcb6b6bed026fc0bc272ebad0ca791eb10952464fa622f",
     "slice-record.json": "c6e07d115321d7f28eb447a63a193f97ffc32ee20199fa5f49c504f6a06fc394",
     "standing-goal-0020-limits.json": "52359a54b2791198481c8b8817d2c78daf0ee716e1cc1fa87322494912a2f869",
     "staging-hygiene-record.json": "a8f0f2f1891f392d208e67630079461ad131671da37aa5e10c06871f8e8f5f10",
-    "hold-sandbox-diagnosis-from-150000Z.json": "f65779a7cd776241fa2c53c68f16ead2e238fe0f91b6a51c357172fbe8c3be49"
+    "supervised-capture-outcome.json": "01b1b7b6de0a2a2e0070e766b420328aaa33046c3a3c78ff6c742b7ad0320e69"
   }
 }

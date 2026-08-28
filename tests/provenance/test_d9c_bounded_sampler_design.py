@@ -839,34 +839,37 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
         self.assertFalse(result.pid_reuse_detected)
         self.assertEqual({row.pid for row in result.rows}, {5000, 5300})
 
-    def test_darwin_packed_lstart_truncated_store_comm_identity(self) -> None:
-        """Exact Darwin packed-row shape from 170000Z: lstart tokens + truncated comm.
+    def test_darwin_packed_exact_prefix_recovers_canonical_path(self) -> None:
+        """Positive: truncated ``/nix/store/…`` comm is an exact prefix of valid argv0.
 
-        ``ps -p -o pid=,ppid=,pgid=,uid=,lstart=,comm=,args=`` on Darwin yields
-        ``Fri DD Mon HH:MM:SS YYYY`` and truncates ``comm`` to e.g. ``/nix/store/8hznc``
-        while ``args`` retains the full store path. Discovery via ``pid=,comm=`` alone
-        can return the full path; identity must not false-positive pid_reuse.
+        Fixture lstart ``Fri 28 Aug 14:04:55 2026`` matches current Darwin
+        ``ps -o lstart`` reproduction (day-before-month). Raw 170000Z ``ps``
+        bytes were not preserved; row shape is inferred from recorded parsed
+        fields plus that read-only reproduction.
         """
-        darwin_daemon = (
-            "63990     1 63990     0 Fri 28 Aug 14:04:55 2026     "
-            "/nix/store/8hznc "
-            "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon "
-            f"{DRV_TOKEN}"
-        )
         full = (
             "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon"
+        )
+        trunc = "/nix/store/8hznc"
+        self.assertTrue(full.startswith(trunc))
+        darwin_daemon = (
+            "63990     1 63990     0 Fri 28 Aug 14:04:55 2026     "
+            f"{trunc} {full} {DRV_TOKEN}"
         )
         fields = nta._parse_bounded_line(darwin_daemon, with_args=True)
         self.assertIsNotNone(fields)
         assert fields is not None
         self.assertEqual(fields.lstart, "Fri 28 Aug 14:04:55 2026")
-        self.assertEqual(fields.comm, "/nix/store/8hznc")
+        self.assertEqual(fields.comm, trunc)
+        self.assertTrue(nta.is_plausible_truncated_nix_store_comm(fields.comm))
         self.assertIsNone(nta.normalize_nix_comm(fields.comm))
         self.assertEqual(
             nta.effective_normalized_nix_comm(comm=fields.comm, args=fields.args),
             "nix-daemon",
         )
-        self.assertEqual(nta._identity_of(fields).normalized_comm, "nix-daemon")
+        ident = nta._identity_of(fields)
+        self.assertEqual(ident.normalized_comm, "nix-daemon")
+        self.assertEqual(ident.canonical_executable_path, full)
 
         client = 81809
 
@@ -885,7 +888,7 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
             if argv == ["ps", "-ax", "-o", BOUNDED_PS_TOPOLOGY]:
                 return (
                     f"{client} 1 {client} 501 Fri 28 Aug 21:31:28 2026     nix\n"
-                    "63990 1 63990 0 Fri 28 Aug 14:04:55 2026     /nix/store/8hznc\n"
+                    f"63990 1 63990 0 Fri 28 Aug 14:04:55 2026     {trunc}\n"
                 )
             raise AssertionError(f"unexpected ps argv: {argv}")
 
@@ -896,15 +899,67 @@ class ImplementationReviewRegressionTests(unittest.TestCase):
         self.assertEqual(result.worst_state, AttributionState.OK)
         self.assertFalse(result.pid_reuse_detected)
         self.assertEqual(result.discovery_trace.associated_daemon_pid, 63990)
-        self.assertEqual(
-            result.identity_snapshots[63990].normalized_comm, "nix-daemon"
+        snap = result.identity_snapshots[63990]
+        self.assertEqual(snap.normalized_comm, "nix-daemon")
+        self.assertEqual(snap.canonical_executable_path, full)
+        self.assertEqual(snap.lstart, "Fri 28 Aug 14:04:55 2026")
+
+    def test_args_fallback_rejects_unrelated_comm_with_spoofed_argv0(self) -> None:
+        spoofed = (
+            "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon"
         )
-        self.assertEqual(
-            result.identity_snapshots[63990].lstart, "Fri 28 Aug 14:04:55 2026"
+        norm, canonical = nta.recover_canonical_nix_executable(
+            comm="bash", args=f"{spoofed} --evil"
         )
+        self.assertIsNone(norm)
+        self.assertIsNone(canonical)
+        self.assertIsNone(
+            nta.effective_normalized_nix_comm(comm="bash", args=f"{spoofed} --evil")
+        )
+
+    def test_args_fallback_rejects_nonmatching_truncated_prefix(self) -> None:
+        full = (
+            "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon"
+        )
+        # Same length class but not a prefix of this argv0.
+        bad_trunc = "/nix/store/zzzzz"
+        self.assertTrue(nta.is_plausible_truncated_nix_store_comm(bad_trunc))
+        self.assertFalse(full.startswith(bad_trunc))
+        norm, canonical = nta.recover_canonical_nix_executable(
+            comm=bad_trunc, args=f"{full} {DRV_TOKEN}"
+        )
+        self.assertIsNone(norm)
+        self.assertIsNone(canonical)
+
+    def test_topology_tolerance_rejects_different_store_path_same_pid_lstart_uid(
+        self,
+    ) -> None:
+        full_a = (
+            "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon"
+        )
+        full_b = (
+            "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-nix-2.35.2/bin/nix-daemon"
+        )
+        trunc_b = "/nix/store/aaaaa"
+        self.assertTrue(full_b.startswith(trunc_b))
+        self.assertFalse(full_a.startswith(trunc_b))
+        prior = nta.ProcessIdentitySnapshot(
+            pid=63990,
+            lstart="Fri 28 Aug 14:04:55 2026",
+            normalized_comm="nix-daemon",
+            uid=0,
+            canonical_executable_path=full_a,
+        )
+        current = nta.ProcessIdentitySnapshot(
+            pid=63990,
+            lstart="Fri 28 Aug 14:04:55 2026",
+            normalized_comm=trunc_b,
+            uid=0,
+            canonical_executable_path=None,
+        )
+        self.assertTrue(nta.identity_snapshot_conflict(prior, current))
 
     def test_group_topology_parser_preserves_spaced_comm(self) -> None:
-
         line = "5200 5000 5000 501 Wed Aug 26 18:00:02 2026 my spaced comm"
         fields = nta._parse_bounded_line(line, with_args=False)
         self.assertIsNotNone(fields)

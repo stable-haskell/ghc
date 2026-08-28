@@ -50,9 +50,10 @@
   "staged_diff_sha256_command": "git diff --cached --binary",
   "authoritative_staged_diff_sha256_location": "external_only",
   "darwin_ps_identity_remediation": {
-    "nix_tree_attribution_sha256": "cb250cca20c147d33974a2c890f979918f0eda282a6e31ca004f4dfeaec53dfe",
-    "effective_normalized_nix_comm_args_fallback": true,
-    "topology_truncated_store_comm_tolerance": true
+    "nix_tree_attribution_sha256": "b3ec0da11ad9e105a2f23bbd117d593b2631cc1c7dabec10ce8e78a89fb8beb7",
+    "exact_prefix_canonical_argv0_required": true,
+    "canonical_executable_path_in_identity_snapshot": true,
+    "topology_tolerance_requires_canonical_path_prefix": true
   },
   "supersedes_evidence_id": "2026-08-28T170000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
   "note": "Deny-by-default one-shot clearance after Darwin ps identity fix. External-only staged SHA."

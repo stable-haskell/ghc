@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_supervised_capture_outcome_record",
+  "evidence_id": "2026-08-28T170000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "clearance_commit": "71542660ac23420728aec4870c167299664ef75c",
+  "external_reviewed_staged_diff_sha256": "033774f028abf8e09c3760633e7f2123f38cb511a698371c4ec17eae51fff80c",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "authoritative_staged_diff_sha256_location": "external_only",
+  "attempt_budget": 1,
+  "attempt_index": 1,
+  "probe_exit_code": 0,
+  "does_not_infer_success": true,
+  "claims_p0_03_fixed": false,
+  "claims_d9c_impl_p1_06_closed": false,
+  "p0_03_status": "open_outcome_based_until_capture",
+  "d9c_impl_p1_06_status": "open_outcome_based_until_capture",
+  "sidecar_outcome": "probe-refused",
+  "stop_reason": "attribution-refused",
+  "attribution_probe_result_sha256": "a4bc4092e6b785ad3f907d599519e1d10fcef0bd092d58162922ee3522407015",
+  "preserved_artifacts": [
+    "attribution-probe-result.json",
+    "bounded-discovery-trace.json",
+    "process-shape-snapshot.json"
+  ]
+}

@@ -11,9 +11,23 @@
   "diagnosis": {
     "nix_candidate_pid": 81809,
     "daemon_pid": 63990,
-    "root_cause": "Darwin ps packed identity/topology columns truncate store-path comm (e.g. /nix/store/8hznc) while args retains the full path; discovery via pid=,comm= alone returned the full path. Identity compared normalize(comm) only, false-positive discovery comm drift / pid_reuse, leaving no process rows.",
-    "lstart_format_observed": "Fri DD Mon HH:MM:SS YYYY",
-    "remediation": "effective_normalized_nix_comm falls back to args argv0; topology conflict tolerates truncated /nix/store/ prefix when lstart/uid match"
+    "verified": {
+      "from_preserved_records": [
+        "attribution-probe-result.json (pid_reuse_detected, stop_reason)",
+        "bounded-discovery-trace.json (nix_candidates, ps argv list)",
+        "process-shape-snapshot.json (reason=no_process_rows_recorded, ps argv)",
+        "supervised-capture-outcome.json"
+      ],
+      "current_darwin_ps_reproduction_lstart": "Fri 28 Aug 14:04:55 2026",
+      "current_darwin_ps_reproduction_packed_comm_truncation": "/nix/store/8hznc",
+      "current_darwin_ps_reproduction_args_full_path_prefix": "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon"
+    },
+    "inferred": {
+      "note": "Raw 170000Z ps stdout bytes were not preserved. Causal mechanism is inferred from recorded parsed fields (candidates 81809/63990, packed identity argv, no_process_rows_recorded, pid_reuse_detected) together with a current read-only Darwin ps reproduction of the same packed -o format.",
+      "lstart_token_shape": "Fri 28 Aug HH:MM:SS YYYY (day-before-month)",
+      "mechanism": "Packed identity/topology columns truncate store-path comm; args retains full path; discovery pid=,comm= can return full path; normalize(comm) alone false-positives discovery drift / pid_reuse."
+    },
+    "does_not_claim_exact_raw_170000Z_ps_bytes": true
   },
   "reuse_for_launch_permitted": false,
   "probe_execution_permitted": false,

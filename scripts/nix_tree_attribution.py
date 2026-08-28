@@ -71,6 +71,9 @@ class ProcessIdentitySnapshot:
     lstart: str
     normalized_comm: str
     uid: int
+    # Full canonical store executable path when recovered from packed-ps args;
+    # None when identity is a bare basename (e.g. ``nix``) or unrecovered.
+    canonical_executable_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -128,22 +131,56 @@ def normalize_nix_comm(raw: str) -> str | None:
     return basename
 
 
-def effective_normalized_nix_comm(*, comm: str, args: str = "") -> str | None:
-    """Normalize worker identity from ``comm``, falling back to argv0 in ``args``.
+def is_plausible_truncated_nix_store_comm(comm: str) -> bool:
+    """True when ``comm`` looks like a truncated ``/nix/store/…`` path, not a full path."""
+    if not isinstance(comm, str) or not comm.startswith("/nix/store/"):
+        return False
+    # A fully valid canonical store path is not "truncated".
+    if normalize_nix_comm(comm) is not None:
+        return False
+    rest = comm[len("/nix/store/") :]
+    if not rest:
+        return False
+    # Truncation mid-hash or mid-name: only nix base32 / hyphen / dot fragments.
+    for ch in rest:
+        if ch in NIX_BASE32_ALPHABET or ch in "-.":
+            continue
+        return False
+    return True
 
-    Darwin ``ps`` truncates the packed ``comm`` column when ``lstart`` and other
-    wide fields share one ``-o`` format (e.g. ``/nix/store/8hznc``), while ``args``
-    still carries the full store path. Discovery via ``pid=,comm=`` alone can
-    return the full path, so identity comparison must use ``args`` when ``comm``
-    does not normalize.
+
+def recover_canonical_nix_executable(
+    *,
+    comm: str,
+    args: str = "",
+) -> tuple[str | None, str | None]:
+    """Return ``(normalized_basename, canonical_executable_path)``.
+
+    Args argv0 is used only when raw ``comm`` is a plausible truncated
+    ``/nix/store`` path **and** that truncated string is an exact prefix of a
+    fully valid canonical argv0 store executable path.
     """
-    norm = normalize_nix_comm(comm)
-    if norm is not None:
-        return norm
-    if not args:
-        return None
+    direct = normalize_nix_comm(comm)
+    if direct is not None:
+        if _STORE_COMM_RE.match(comm):
+            return direct, comm
+        return direct, None
+    if not args or not is_plausible_truncated_nix_store_comm(comm):
+        return None, None
     argv0 = args.split(None, 1)[0]
-    return normalize_nix_comm(argv0)
+    argv_norm = normalize_nix_comm(argv0)
+    if argv_norm is None:
+        return None, None
+    # Exact prefix: truncated comm is a prefix of the canonical argv0 path.
+    if not argv0.startswith(comm):
+        return None, None
+    return argv_norm, argv0
+
+
+def effective_normalized_nix_comm(*, comm: str, args: str = "") -> str | None:
+    """Normalize worker identity; see ``recover_canonical_nix_executable``."""
+    norm, _canonical = recover_canonical_nix_executable(comm=comm, args=args)
+    return norm
 
 
 def is_nix_worker_comm(raw: str) -> bool:
@@ -204,12 +241,15 @@ def _fields_to_row(fields: _BoundedFields) -> PsRow:
 
 
 def _identity_of(fields: _BoundedFields) -> ProcessIdentitySnapshot:
-    norm = effective_normalized_nix_comm(comm=fields.comm, args=fields.args)
+    norm, canonical = recover_canonical_nix_executable(
+        comm=fields.comm, args=fields.args
+    )
     return ProcessIdentitySnapshot(
         pid=fields.pid,
         lstart=fields.lstart,
         normalized_comm=norm if norm is not None else fields.comm,
         uid=fields.uid,
+        canonical_executable_path=canonical,
     )
 
 
@@ -221,18 +261,21 @@ def _identity_conflict(
         return True
     if prior.normalized_comm == current.normalized_comm:
         return False
-    # Darwin packed ``ps`` columns (topology without ``args``) truncate store-path
-    # ``comm`` so normalize fails and the raw truncated string is retained. When
-    # lstart/uid already match a prior args-identity that resolved to a nix worker
-    # basename, that truncation is not pid reuse.
+    # Topology snapshots omit ``args``; Darwin truncates packed ``comm``. Tolerate
+    # only when the truncated current string is an exact prefix of the prior's
+    # preserved canonical executable path (same process, same path).
     if (
-        prior.normalized_comm in ALLOWED_NIX_COMM_BASENAMES
-        and current.normalized_comm.startswith("/nix/store/")
+        prior.canonical_executable_path is not None
+        and is_plausible_truncated_nix_store_comm(current.normalized_comm)
+        and prior.canonical_executable_path.startswith(current.normalized_comm)
+        and prior.normalized_comm in ALLOWED_NIX_COMM_BASENAMES
     ):
         return False
     if (
-        current.normalized_comm in ALLOWED_NIX_COMM_BASENAMES
-        and prior.normalized_comm.startswith("/nix/store/")
+        current.canonical_executable_path is not None
+        and is_plausible_truncated_nix_store_comm(prior.normalized_comm)
+        and current.canonical_executable_path.startswith(prior.normalized_comm)
+        and current.normalized_comm in ALLOWED_NIX_COMM_BASENAMES
     ):
         return False
     return True
