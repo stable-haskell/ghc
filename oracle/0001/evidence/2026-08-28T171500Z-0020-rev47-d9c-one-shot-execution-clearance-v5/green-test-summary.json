@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "bounded_non_live_green_summary",
-  "tests_run": 145,
+  "tests_run": 147,
   "ok": true,
   "suites": [
     "tests.provenance.test_d9c_bounded_sampler_design",
@@ -9,8 +9,10 @@
     "tests.provenance.test_d9c_live_attribution_probe_execution_preflight",
     "tests.provenance.test_d9c_p0_slice1_subprocess_deadlines.ObserverBudgetTests"
   ],
-  "note": "171500Z deny-by-default package focused green after wiring from accepted HEAD 78e2aee. Binds serial check7/ready7; does not supersede Slice1 protected-surface or LaunchBindingError invalidation records.",
+  "note": "Post-REJECT remediation green: deny verifier enforces clearance_granted/launchable; surface head_commit bound to 3f00cfb with remediated oneshot/tests paths; progress clearance identity clarified.",
   "invalidation_record": "invalidated-gate-slice1-protected-surface-2026-08-28T1320Z.json",
   "preflight_flake_invalidation_record": "invalidated-gate-preflight-launchbinding-flake-2026-08-28T135600Z.json",
-  "serial_check7_ready7_binding": "serial-check7-ready7-binding.json"
+  "serial_check7_ready7_binding": "serial-check7-ready7-binding.json",
+  "adversarial_reject_record": "adversarial-review-REJECT-2026-08-28T171500Z.json",
+  "green_output": "green-test-output-post-reject-remediation.txt"
 }

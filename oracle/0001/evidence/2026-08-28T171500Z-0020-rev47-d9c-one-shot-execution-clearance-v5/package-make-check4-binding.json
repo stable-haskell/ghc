@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "kind": "package_serial_gate_log_binding",
+  "gate": "make_check",
+  "path": "package-make-check4.log",
+  "sha256": "45bec8d67e607c8872a1708e3ac40eebaa04af21391b76b56841ebee0c4c2205",
+  "exit": 0,
+  "final_marker": "CHECK:0",
+  "final_marker_count": 1,
+  "wall_timeout_seconds": 900,
+  "sole_heavyweight_job": true,
+  "phase": "post_reject_remediation",
+  "external_capture": "/tmp/jvm-ghc-171500Z-package-make-check4.log",
+  "live_probe_permitted": false
+}

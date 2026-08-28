@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "kind": "package_serial_gate_replacement_record",
+  "status": "serial_package_gates_captured_post_reject",
+  "make_check": {
+    "schema_version": 1,
+    "kind": "package_serial_gate_log_binding",
+    "gate": "make_check",
+    "path": "package-make-check4.log",
+    "sha256": "45bec8d67e607c8872a1708e3ac40eebaa04af21391b76b56841ebee0c4c2205",
+    "exit": 0,
+    "final_marker": "CHECK:0",
+    "final_marker_count": 1,
+    "wall_timeout_seconds": 900,
+    "sole_heavyweight_job": true,
+    "phase": "post_reject_remediation",
+    "external_capture": "/tmp/jvm-ghc-171500Z-package-make-check4.log",
+    "live_probe_permitted": false
+  },
+  "make_ready": {
+    "path": "package-make-ready5.log",
+    "sha256": "f77b3d0302413c94fe90bd9e8bc14c1ff59ebe4a649587a3740430a08af5c9cd",
+    "exit": 0,
+    "final_marker": "READY:0",
+    "final_marker_count": 1
+  },
+  "serial_order": [
+    "make_check4",
+    "make_ready5"
+  ],
+  "invalidated_prior_attempts": [
+    "invalidated-package-make-check-2026-08-28T171500Z-ui-cancel-stale-manifest.json",
+    "invalidated-package-make-check2-2026-08-28T171500Z-harness-systemexit-double-marker.json",
+    "invalidated-package-make-ready4-2026-08-28T171500Z-slice2-identity-enrich-fail.json"
+  ],
+  "adversarial_reject": "adversarial-review-REJECT-2026-08-28T171500Z.json",
+  "live_probe_permitted": false,
+  "clearance_granted": false
+}

@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_clearance_adversarial_review_request",
+  "evidence_id": "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "commit": "3f00cfb89bdd63eea6138c1ea904f957347fefc8",
+  "parent_commit": "78e2aeefb788df644ddce993a290dc856ab90aa1",
+  "reviewed_staged_diff_sha256": "15f52448819b9f437ca866ef87b50c6382f1cd480af0b1cce9f1db0ac8061516",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "verification_command": "git diff 78e2aeefb788df644ddce993a290dc856ab90aa1 3f00cfb89bdd63eea6138c1ea904f957347fefc8 --binary | shasum -a 256",
+  "authoritative_staged_diff_sha256_location": "external_only",
+  "deny_defaults_required": true,
+  "live_probe_permitted_initial": false,
+  "clearance_granted_initial": false,
+  "launchable_initial": false,
+  "authorized_marker_must_be_absent": true,
+  "standing_rule_14": true,
+  "may_set_live_true_only_on_explicit_accept": true,
+  "protected_slice1_git_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857",
+  "serial_check7_sha256": "582d1177b6fffbd3a0bfde83eeeb9804cb3fe0531d473d2bdc20dd83b7e6d80c",
+  "serial_ready7_sha256": "1115ff74a908915d47d83f3f5e67f33dab2d03b585684e27971088d91e5b82eb",
+  "package_gates": {
+    "focused_green": 145,
+    "check3": "CHECK:0",
+    "ready3": "READY:0"
+  },
+  "invalidated_not_gates": [
+    "invalidated-package-make-check-2026-08-28T171500Z-ui-cancel-stale-manifest.json",
+    "invalidated-package-make-check2-2026-08-28T171500Z-harness-systemexit-double-marker.json"
+  ]
+}

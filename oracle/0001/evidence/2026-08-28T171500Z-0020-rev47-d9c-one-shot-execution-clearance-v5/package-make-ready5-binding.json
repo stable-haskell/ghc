@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "package_serial_gate_log_binding",
+  "gate": "make_ready",
+  "path": "package-make-ready5.log",
+  "sha256": "f77b3d0302413c94fe90bd9e8bc14c1ff59ebe4a649587a3740430a08af5c9cd",
+  "exit": 0,
+  "final_marker": "READY:0",
+  "final_marker_count": 1,
+  "wall_timeout_seconds": 900,
+  "sole_heavyweight_job": true,
+  "phase": "post_reject_remediation",
+  "ran_after": "package-make-check4.log",
+  "external_capture": "/tmp/jvm-ghc-171500Z-package-make-ready5.log",
+  "live_probe_permitted": false
+}

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate_log",
+  "status": "failed_not_a_gate",
+  "preserved_as": "invalidated-package-make-ready4-2026-08-28T171500Z-slice2-identity-enrich-fail.log",
+  "sha256": "fec24251224317273da72b23a6a68a16a5c49f05b79998064ef1d3a9d52a3940",
+  "final_marker": "READY:2",
+  "final_marker_count": 1,
+  "failure_class": "d9c_attribution_probe_check_NinthAdversarialRemediationTests.test_identity_verification_failure_enriches_exact_proc",
+  "does_not_claim_green": true,
+  "not_authoritative_package_gate": true,
+  "live_probe_permitted": false
+}

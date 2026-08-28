@@ -92,11 +92,27 @@ class OneShotDenyByDefaultTests(unittest.TestCase):
         self.assertTrue(ok, detail)
         self.assertIs(deny["probe_execution_permitted"], False)
         self.assertIs(deny["live_probe_permitted"], False)
+        self.assertIs(deny["clearance_granted"], False)
+        self.assertIs(deny["launchable"], False)
         # Until adversarial clearance flips only execution-review.json, live must
         # still match deny defaults (no pre-authorization in the package).
         if not live.get("clearance_granted"):
             self.assertIs(live["probe_execution_permitted"], False)
             self.assertIs(live["live_probe_permitted"], False)
+            self.assertIs(live["clearance_granted"], False)
+            self.assertIs(live["launchable"], False)
+
+    def test_deny_mode_rejects_clearance_or_launchable_true(self) -> None:
+        deny = json.loads(DENY_REVIEW.read_text(encoding="utf-8"))
+        contract_hash = _sha(EVIDENCE / "probe-contract.json")
+        for field in ("clearance_granted", "launchable"):
+            bumped = dict(deny)
+            bumped[field] = True
+            ok, detail = verify_one_shot_execution_review(
+                bumped, contract_hash=contract_hash, require_permitted=False
+            )
+            self.assertFalse(ok, field)
+            self.assertIn(field, detail)
 
     def test_require_permitted_rejects_deny_defaults(self) -> None:
         deny = json.loads(DENY_REVIEW.read_text(encoding="utf-8"))
@@ -503,6 +519,48 @@ class OneShotBindingProvenanceTests(unittest.TestCase):
             deny["d9c_subprocess_budget_sha256"],
             _sha(ROOT / "scripts/d9c_subprocess_budget.py"),
         )
+
+    def test_committed_code_surface_head_matches_embedded_hashes(self) -> None:
+        surface = json.loads(
+            (EVIDENCE / "committed-code-surface-binding.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            surface["accepted_baseline_head"],
+            "78e2aeefb788df644ddce993a290dc856ab90aa1",
+        )
+        head = surface["head_commit"]
+        tip = subprocess.check_output(
+            ["git", "rev-parse", head], text=True, cwd=ROOT
+        ).strip()
+        self.assertEqual(tip, head)
+        remediated = set(surface.get("remediated_paths_after_head") or [])
+        # Working tree must match the bound surface (no mid-edit drift).
+        expected = runner_supervisor_hashes()
+        for name, digest in expected.items():
+            self.assertEqual(surface["runner_supervisor_hashes"][name], digest, name)
+        self.assertEqual(
+            surface["d9c_one_shot_execution_clearance_sha256"],
+            _sha(ROOT / "scripts/d9c_one_shot_execution_clearance.py"),
+        )
+        # Named head_commit tree must reproduce every non-remediated path hash.
+        for name, digest in surface["runner_supervisor_hashes"].items():
+            rel = f"scripts/{name}"
+            if rel in remediated:
+                continue
+            blob = subprocess.check_output(
+                ["git", "show", f"{head}:{rel}"], cwd=ROOT
+            )
+            self.assertEqual(hashlib.sha256(blob).hexdigest(), digest, rel)
+        oneshot_rel = "scripts/d9c_one_shot_execution_clearance.py"
+        if oneshot_rel not in remediated:
+            blob = subprocess.check_output(
+                ["git", "show", f"{head}:{oneshot_rel}"], cwd=ROOT
+            )
+            self.assertEqual(
+                hashlib.sha256(blob).hexdigest(),
+                surface["d9c_one_shot_execution_clearance_sha256"],
+            )
+
 
 
 if __name__ == "__main__":

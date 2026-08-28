@@ -1,7 +1,12 @@
 {
   "schema_version": 1,
   "kind": "committed_code_surface_binding",
-  "head_commit": "78e2aeefb788df644ddce993a290dc856ab90aa1",
+  "accepted_baseline_head": "78e2aeefb788df644ddce993a290dc856ab90aa1",
+  "head_commit": "3f00cfb89bdd63eea6138c1ea904f957347fefc8",
+  "remediated_paths_after_head": [
+    "scripts/d9c_one_shot_execution_clearance.py",
+    "tests/provenance/test_d9c_one_shot_execution_clearance.py"
+  ],
   "d9c_subprocess_budget_sha256": "845347f421b8bcf9e7783cb19ba0aaecb9091bebaa84974e63c1cdd037527ef0",
   "nix_tree_attribution_sha256": "2a36e24cda114a60385474440c75b0a0c552f4bac0893d82d8df00ab36ea502a",
   "runner_supervisor_hashes": {
@@ -20,5 +25,6 @@
     "root_manifest_bind": "78e2aeefb788df644ddce993a290dc856ab90aa1"
   },
   "live_probe_permitted": false,
-  "d9c_one_shot_execution_clearance_sha256": "1445d344101b3d1b7ca1a5faa7f98afb9214656b8ca92bbe37400200b4e7f503"
+  "d9c_one_shot_execution_clearance_sha256": "adf38ec98da09bcf741a65a19d666085fe6051abf00e4705f1515d121f40d81f",
+  "note": "head_commit is package tip 3f00cfb; oneshot/tests remediated after REJECT for deny-verifier + surface binding."
 }

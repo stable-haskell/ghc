@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 99838,
-      "sha256": "a8929b06a028c2170030c432c6856e712e58ed39c18b52251990f806351b41a8"
+      "bytes": 99806,
+      "sha256": "790468c2faef16b1dda8583fb44197913b654473268a72170972eea047df498f"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -17241,13 +17241,13 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/SHA256SUMS",
-      "bytes": 3778,
-      "sha256": "051d86901aa5191f4086c0e4ef56c184aee37f87a45f1a93e57907ffd6fd4d25"
+      "bytes": 4925,
+      "sha256": "5c786ac727fbfaa3c465f7787b8ca1c877bfcc900f5433e0c511c3362dc3a169"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/artifact-hashes.json",
-      "bytes": 4213,
-      "sha256": "912977a2b14a050a2efa5dc1dee2049e1e6e81d4b16694bf166133e424529eb3"
+      "bytes": 5450,
+      "sha256": "bdd560c932e5c98fb7a4b8e7b26ea2b70163e712ed3a07b7a942d2c089666f8c"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/binding-record.json",
@@ -17256,8 +17256,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/committed-code-surface-binding.json",
-      "bytes": 1469,
-      "sha256": "927d4728f1fe783d9f1fc062bcc018ebbc32a5b75e35c6f2dcd9095789943ab0"
+      "bytes": 1820,
+      "sha256": "b7883eccd783399887b2596cee9b3c369d13f7e798e62ba665159ac38d095398"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/exact-bindings.json",
@@ -17281,8 +17281,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/green-test-summary.json",
-      "bytes": 894,
-      "sha256": "738b7f96147148aaeaa690d5afc64455dc010fe15d38a8dd58a4ca84367f65bb"
+      "bytes": 1039,
+      "sha256": "ee8dc495947e7305c9794cb525cf05a2e207b3f61c5dde077f73f78342176ca4"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/hold-darwin-ps-diagnosis-from-170000Z.json",
@@ -17761,8 +17761,8 @@
     },
     {
       "path": "scripts/d9c_one_shot_execution_clearance.py",
-      "bytes": 15965,
-      "sha256": "1445d344101b3d1b7ca1a5faa7f98afb9214656b8ca92bbe37400200b4e7f503"
+      "bytes": 16441,
+      "sha256": "adf38ec98da09bcf741a65a19d666085fe6051abf00e4705f1515d121f40d81f"
     },
     {
       "path": "scripts/d9c_probe_execution_preflight.py",
@@ -18156,8 +18156,8 @@
     },
     {
       "path": "tests/provenance/test_d9c_one_shot_execution_clearance.py",
-      "bytes": 23501,
-      "sha256": "dff44c77286d9dee83b77a62c40d8a5988fe34bc1dfe838ed72d32c57d72b68e"
+      "bytes": 26158,
+      "sha256": "5c8df9269b89bdedb968d4733224bb9cae8078d8daf036611fdbc429c511025d"
     },
     {
       "path": "tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py",

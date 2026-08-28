@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_clearance_review",
+  "verdict": "REJECT",
+  "live_probe_permitted": false,
+  "clearance_granted_recommended": false,
+  "reviewed_commit": "3f00cfb89bdd63eea6138c1ea904f957347fefc8",
+  "reviewed_staged_diff_sha256": "15f52448819b9f437ca866ef87b50c6382f1cd480af0b1cce9f1db0ac8061516",
+  "reviewed_staged_diff_sha256_verified": true,
+  "findings": [
+    {
+      "severity": "P1",
+      "title": "committed-code-surface head_commit does not match embedded script hashes",
+      "path": "committed-code-surface-binding.json"
+    },
+    {
+      "severity": "P1",
+      "title": "Deny-mode verifier ignores clearance_granted/launchable",
+      "path": "scripts/d9c_one_shot_execution_clearance.py"
+    },
+    {
+      "severity": "P2",
+      "title": "Unreachable non-binary digest check after early return",
+      "path": "scripts/d9c_one_shot_execution_clearance.py"
+    },
+    {
+      "severity": "P2",
+      "title": "Progress header Clearance none vs 171500Z package ambiguity",
+      "path": "docs/progress/index.html"
+    }
+  ],
+  "note": "Independent review REJECT. Remediate before re-review. No AUTHORIZED/live."
+}

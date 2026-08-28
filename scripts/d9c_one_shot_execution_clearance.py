@@ -260,11 +260,19 @@ def verify_one_shot_execution_review(
             return False, "probe_execution_permitted is not true"
         if not live_ok:
             return False, "live_probe_permitted is not true"
+        if review.get("clearance_granted") is not True:
+            return False, "clearance_granted is not true"
+        if review.get("launchable") is not True:
+            return False, "launchable is not true"
     else:
         if review.get("probe_execution_permitted") is not False:
             return False, "deny-by-default: probe_execution_permitted must be false"
         if review.get("live_probe_permitted") is not False:
             return False, "deny-by-default: live_probe_permitted must be false"
+        if review.get("clearance_granted") is not False:
+            return False, "deny-by-default: clearance_granted must be false"
+        if review.get("launchable") is not False:
+            return False, "deny-by-default: launchable must be false"
 
     # Outcome-based open obligations — never pre-closed by clearance paperwork.
     if review.get("p0_03_status") != "open_outcome_based_until_capture":
@@ -335,9 +343,9 @@ def verify_one_shot_execution_review(
         return False, "authoritative_staged_diff_sha256_location must be external_only"
     digest = review.get("reviewed_staged_diff_sha256")
     if digest is not None:
+        if digest == NON_BINARY_STAGED_DIFF_SHA256:
+            return False, "reviewed_staged_diff_sha256 is the invalidated non-binary digest"
         return False, "in-tree review must not embed reviewed_staged_diff_sha256"
-    if digest == NON_BINARY_STAGED_DIFF_SHA256:
-        return False, "reviewed_staged_diff_sha256 is the invalidated non-binary digest"
 
     return True, ""
 
