@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_clearance_prep_adversarial_review_record",
+  "evidence_id": "2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180",
+  "reviewed_staged_diff_sha256": "25562e1288fa05bf82723be594bfdbf8c28b7ad87fe5f0a3747d5eceed630b48",
+  "integrated_commit": "90fac9da3064731c7e3d4eb4402f97cb3c6ba7d3",
+  "commit_permitted": true,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "claims_p0_03_fixed": false,
+  "findings": [],
+  "verdict": "accepted",
+  "note": "Post-review acceptance/progress hygiene is coordinator-authorized after exact-package permission."
+}

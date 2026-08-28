@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_clearance_prep_adversarial_acceptance",
+  "review_sequence": 1,
+  "recorded_at": "2026-08-28T111500Z",
+  "evidence_id": "2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180",
+  "parent_commit": "776ee25703f2fbe5e92456af8b47ec934eb498c0",
+  "staged_diff_sha256": "25562e1288fa05bf82723be594bfdbf8c28b7ad87fe5f0a3747d5eceed630b48",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "staged_path_count": 31,
+  "external_bindings": "/tmp/clearance-prep-first-review-bindings.json",
+  "integrated_commit": "90fac9da3064731c7e3d4eb4402f97cb3c6ba7d3",
+  "commit_permitted": true,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "claims_p0_03_fixed": false,
+  "v4_p0_03_daemon_disappearance_status": "open",
+  "d9c_impl_p1_06_status": "open_blocks_launch",
+  "open_p0": [
+    "operator_p0_03"
+  ],
+  "open_p1": [
+    "D9C-IMPL-P1-06",
+    "003500Z_P1_01_through_P1_09"
+  ],
+  "open_p2": [],
+  "status": "clearance_prep_first_review_accepted",
+  "note": "Non-live clearance-prep only. Hard 105/75/180 enforced. Append-only v5 does not authorize capture. No Nix/live/push."
+}

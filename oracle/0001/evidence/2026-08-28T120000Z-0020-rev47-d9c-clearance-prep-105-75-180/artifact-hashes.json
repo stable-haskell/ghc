@@ -1,14 +1,16 @@
 {
   "README.md": "8a6d14ae152e90c6a5a3af3b452e2dcda71997d750e092b6d8c356412ab9869a",
-  "SHA256SUMS": "57f3aec99eb331d92e153f0590ede3639b19a5f5496516d255f3c76284ff184f",
+  "SHA256SUMS": "b2b57a8a3136e661c2dbcdc281badd01c5016b3b1a375cb77f263398ef698d09",
+  "adversarial-review-record.json": "7c21630a88247488b2036b8f4b648084119932a4cfdd0c21064f48796ef29a5f",
   "blocker-matrix.json": "57a553c255b5075ebae0d089a35e0034194d261a7dc0386a7888f95555a9748c",
   "d9c-attribution-probe-check-output.txt": "575062b80536dc4309c441f36c6be6af795992814915e72951d5077284e4c0ff",
+  "first-adversarial-acceptance-record.json": "18a64a27bc67898374037b25d04bfa3e5976c39044cc6040bc58806e0371428e",
   "green-clearance-prep-output.txt": "55326fcd6db352c7a2b7c22c369369caa4550997b13c59970cb04765f6e04bbb",
   "green-slice1-regression-output.txt": "c9cd65557ab491a2106adb1827348c222c6af3896b36300f653b5805f0627e12",
   "green-slice2-regression-output.txt": "a5e1ff62977fbc3034957b6d8eff52269c3d1e5b7fb0b93a81fa67be5adffca3",
   "green-slice2-timeline-output.txt": "d8989d5e8a1b0a2d1fb95f13e4708b1e92c51176b3505a6a0dce46a8022035ed",
   "green-slice3-slice4-regression-output.txt": "17dc0ab568a804e10b92d820bbb6691989ab6ff0e5be40a0cbcd0c138b8d924c",
-  "green-test-summary.json": "fec77b2de3db49483d99017894f899ff0d7ee5e1fc216531fdb477d8cd890db0",
-  "slice-record.json": "8a0ce15b4e108c5f6b4b0669a908db6438183002288b111ee0404c31cbeb6e87",
+  "green-test-summary.json": "31444a7486988a2b4e15ffd93e091b2103f8a194dc173c42ce2f9d597b80285d",
+  "slice-record.json": "d5273524a09a7fc2d5e602cac5f93a9fe49384dd5224259e22e358a12eae0d0c",
   "staging-hygiene-record.json": "28034bd6aa25022aa011bde7a5604ec36c946f232d99336ad372cb5274d68d2a"
 }

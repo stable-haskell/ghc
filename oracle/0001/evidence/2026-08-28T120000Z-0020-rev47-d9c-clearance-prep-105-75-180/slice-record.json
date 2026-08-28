@@ -16,10 +16,10 @@
   "append_only_v5_contract": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-contract-v5/probe-contract.json",
   "append_only_v5_execution_evidence": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-execution-v5",
   "v5_execution_live_default_false": true,
-  "commit_permitted": false,
+  "commit_permitted": true,
   "live_probe_permitted": false,
   "execution_permitted": false,
-  "adversarial_status": "clearance_prep_awaiting_first_review",
+  "adversarial_status": "clearance_prep_first_review_accepted",
   "focused_tests": 12,
   "broader_tests": 527,
   "production_paths": [
@@ -31,5 +31,8 @@
   "test_paths": [
     "tests/provenance/test_d9c_clearance_prep_105_75_180.py",
     "tests/provenance/test_d9c_p0_slice2_stable_supervisor.py"
-  ]
+  ],
+  "integrated_commit": "90fac9da3064731c7e3d4eb4402f97cb3c6ba7d3",
+  "reviewed_staged_diff_sha256": "25562e1288fa05bf82723be594bfdbf8c28b7ad87fe5f0a3747d5eceed630b48",
+  "first_adversarial_acceptance": "first-adversarial-acceptance-record.json"
 }

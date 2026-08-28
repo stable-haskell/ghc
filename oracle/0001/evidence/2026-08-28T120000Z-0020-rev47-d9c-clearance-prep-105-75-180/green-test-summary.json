@@ -28,6 +28,11 @@
   "v4_immutable_untouched": true,
   "denial_003500Z_untouched": true,
   "hard_105_75_180_non_live_enforced": true,
-  "commit_permitted": false,
-  "adversarial_status": "clearance_prep_awaiting_first_review"
+  "commit_permitted": true,
+  "adversarial_status": "clearance_prep_first_review_accepted",
+  "first_acceptance_record": "first-adversarial-acceptance-record.json",
+  "make_ready_exit_code": 0,
+  "make_ready_capture_sha256": "2f3637115f898435f72785628674fc0f8a541dc8e0e6cbcda3c88d04ea02db5c",
+  "staged_sha_at_make_ready": "25562e1288fa05bf82723be594bfdbf8c28b7ad87fe5f0a3747d5eceed630b48",
+  "staged_sha_unchanged_after_make_ready": true
 }

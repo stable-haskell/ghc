@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 94526,
-      "sha256": "c6a18b310487ed93d416d91586f09d6a7c7fe8f736e83e9352d2eb5e0646c40e"
+      "bytes": 94781,
+      "sha256": "f913b8f533b35756bac5c959e8148b99ba4d272e8354f47e69a716c399274723"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -16701,13 +16701,13 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/SHA256SUMS",
-      "bytes": 1042,
-      "sha256": "57f3aec99eb331d92e153f0590ede3639b19a5f5496516d255f3c76284ff184f"
+      "bytes": 1246,
+      "sha256": "b2b57a8a3136e661c2dbcdc281badd01c5016b3b1a375cb77f263398ef698d09"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/artifact-hashes.json",
-      "bytes": 1206,
-      "sha256": "82c77c125bb6242e4ff72efaaff628fcc62d509d511dfc7fb97fc42c1af8b9b4"
+      "bytes": 1424,
+      "sha256": "d1949f57dde5dcc94eacf059ff56cea441235c358b80b26f3fae0a7c9901a4e7"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/blocker-matrix.json",
@@ -16746,13 +16746,13 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/green-test-summary.json",
-      "bytes": 1299,
-      "sha256": "fec77b2de3db49483d99017894f899ff0d7ee5e1fc216531fdb477d8cd890db0"
+      "bytes": 1646,
+      "sha256": "31444a7486988a2b4e15ffd93e091b2103f8a194dc173c42ce2f9d597b80285d"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/slice-record.json",
-      "bytes": 1673,
-      "sha256": "8a0ce15b4e108c5f6b4b0669a908db6438183002288b111ee0404c31cbeb6e87"
+      "bytes": 1918,
+      "sha256": "d5273524a09a7fc2d5e602cac5f93a9fe49384dd5224259e22e358a12eae0d0c"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/staging-hygiene-record.json",
