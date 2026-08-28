@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "launchbinding_race_diagnosis",
-  "status": "poll_reap_correction_awaiting_review",
+  "status": "poll_reap_correction_serial_gates_captured",
   "related_flake_record": "invalidated-gate-preflight-launchbinding-flake-2026-08-28T135600Z.json",
   "verified_facts": [
     "Preserved make-check traceback: LaunchBindingError during physical_memory_used_fraction -> run_preflight_subprocess(vm_stat) -> launch_on_reserved_slot.",
@@ -37,12 +37,23 @@
     "poll-reap-forced-hook-stress-2026-08-28T151200Z.log": "5a48b76d032e3344f3a728b95938f1078081eb8b3aca5803d6dc5de9f807fe96",
     "post-poll-reap-correction-make-check.log": "5eba2b9e6bb7d904ab1e95a35582aa0c08078a18785fc682cc84aae77708f195",
     "post-poll-reap-correction-make-ready.log": "2d32e366561bb3b138e0da84c384a8a0e5455a3d356362c9122f223d4418c96d",
-    "2e79a40-package-gate-gap-2026-08-28T151200Z.json": "dcfe0f65929e08b0ffe11ed0fcd6db70c6a1a5d0e26118772c47dea2a84f917b"
+    "2e79a40-package-gate-gap-2026-08-28T151200Z.json": "dcfe0f65929e08b0ffe11ed0fcd6db70c6a1a5d0e26118772c47dea2a84f917b",
+    "invalidated-concurrent-gate-logs-check-ready-2026-08-28T163000Z.json": "46c4ad5a557172610194af86ba0674e21f61037dd81e3ec6c785b769ea4ab1a7",
+    "post-poll-reap-correction-make-check7.log": "582d1177b6fffbd3a0bfde83eeeb9804cb3fe0531d473d2bdc20dd83b7e6d80c",
+    "post-poll-reap-correction-make-ready7.log": "1115ff74a908915d47d83f3f5e67f33dab2d03b585684e27971088d91e5b82eb",
+    "serial-gate-replacement-check7-ready7-2026-08-28T163500Z.json": "019f67a67a6cecb5c245dcd205ff235b69b2b6ff86f6eec6e55f747829c0255e"
   },
   "independent_review_of_2e79a40": "REJECTED",
   "independent_review_of_b73e9f8": "REJECTED",
   "superseding_correction": "poll-reap-correction-after-2e79a40-rejection-2026-08-28T151200Z.json",
   "old_red_classification": "failing-first-red-classification-2026-08-28T151200Z.json",
   "correction_record": "poll-reap-correction-after-2e79a40-rejection-2026-08-28T151200Z.json",
-  "correction_record_sha256_location": "nested_package_SHA256SUMS_and_root_manifest"
+  "correction_record_sha256_location": "nested_package_SHA256SUMS_and_root_manifest",
+  "invalidated_concurrent_gate_logs": "invalidated-concurrent-gate-logs-check-ready-2026-08-28T163000Z.json",
+  "authoritative_make_check_log": "post-poll-reap-correction-make-check7.log",
+  "authoritative_make_ready_log": "post-poll-reap-correction-make-ready7.log",
+  "note_serial_gates": "post-poll-reap-correction-make-check.log and make-ready.log invalidated: duplicate final markers from concurrent writers; replacement check7/ready7 required.",
+  "authoritative_make_check_exit": 0,
+  "authoritative_make_ready_exit": 0,
+  "serial_gate_replacement_record": "serial-gate-replacement-check7-ready7-2026-08-28T163500Z.json"
 }

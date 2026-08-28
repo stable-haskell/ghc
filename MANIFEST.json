@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 99650,
-      "sha256": "e178795db9ca0b52ad12b29f28d0ddafa527bd8a5f409daad3c4e18de4b0bb75"
+      "bytes": 99743,
+      "sha256": "65d17e34bfe84757634d6af3798b9bc225626755229bed1711efad664e358a3c"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -17241,13 +17241,13 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/SHA256SUMS",
-      "bytes": 4159,
-      "sha256": "b27623d4f05a9e50e00cacae7976a1a9bea198d8f56bf499bbb43db4bc029cda"
+      "bytes": 4830,
+      "sha256": "07d7548904ff131d43b2e9ac7687079b2b36c5aa1100b801cec752a8ff923039"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/artifact-hashes.json",
-      "bytes": 4490,
-      "sha256": "e5ee0ccf2426f21aa13cd12749117edcff064c9d90f8d733030c74ebea674f3e"
+      "bytes": 5197,
+      "sha256": "47a66740c72e43ca8af28db6a77312dc79d6e1ef475835bb2eddc1326bd840bb"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/binding-record.json",
@@ -17316,8 +17316,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/diagnosis.json",
-      "bytes": 4212,
-      "sha256": "35e29940e9bfa6cd006a5cc5bb663a5584d8ce4ddae4d2e9f009e181bb57c765"
+      "bytes": 5362,
+      "sha256": "196e12714d8c6748bb2cd9237a4d561fca5e9bb734b4c51ebc06d320830e8e18"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/failing-first-red-classification-2026-08-28T151200Z.json",
@@ -17341,13 +17341,13 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/poll-reap-correction-after-2e79a40-rejection-2026-08-28T151200Z.json",
-      "bytes": 5529,
-      "sha256": "628578840c58c404483aa27e050f487e5b847f55c3777c6cea32d7db29ed2ee7"
+      "bytes": 6985,
+      "sha256": "71675229c00aa7efae32ae1702a57d59b528519b1947bdc446457e3603f3a8f1"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/poll-reap-correction-external-staged-binding-2026-08-28T152000Z.json",
       "bytes": 584,
-      "sha256": "6e810b8175f11de19c8e03c50dd28e0882193cd924f8596eb6d48178c2c86ca1"
+      "sha256": "c40679a8ed6f16c24cc2b2a676ced5879b3f4095316dea51b2f3f34a7d6ea9f9"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/poll-reap-correction-review-request-2026-08-28T152000Z.json",
