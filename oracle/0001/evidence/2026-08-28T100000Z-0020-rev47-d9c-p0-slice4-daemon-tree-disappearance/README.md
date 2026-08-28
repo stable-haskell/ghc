@@ -27,6 +27,10 @@ Parent integration: `cb7a48c` (Slice 3 fifth package + progress note).
 - `SHA256SUMS` excludes itself and `artifact-hashes.json`.
 - `artifact-hashes.json` excludes itself; includes digest of `SHA256SUMS`.
 
+## Status
+
+First adversarial review **accepted** exact package SHA `6d8942bd…9c01`. Integrated/history-corrected to `b175bd0`. v4 `p0_03_daemon_disappearance_status` remains **open**. **claims_p0_03_fixed false**. live/execution remain false.
+
 ## Hard false
 
 live probe / nix / execution clearance / push / claim P0-03 closed / weaken Slice 3 or Slice1 / LLM authorship / delete unrelated untracked evidence

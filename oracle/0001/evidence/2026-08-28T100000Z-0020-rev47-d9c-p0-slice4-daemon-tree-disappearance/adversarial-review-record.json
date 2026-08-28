@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice4_adversarial_review_record",
+  "evidence_id": "2026-08-28T100000Z-0020-rev47-d9c-p0-slice4-daemon-tree-disappearance",
+  "parent_commit": "cb7a48ccf20ccee4ba90337b9b062bb2ec550dad",
+  "reviewed_staged_diff_sha256": "6d8942bd61937cd166097d346d68cb02d0ddc61a7c62551e2fa993a1b1eb9c01",
+  "integrated_commit": "b175bd029db7c2a5d31e62a0d925554732ceb72b",
+  "commit_permitted": true,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "claims_p0_03_fixed": false,
+  "v4_p0_03_daemon_disappearance_status": "open",
+  "findings": [],
+  "verdict": "accepted",
+  "note": "Authoritative first-package SHA verified at review acceptance. Post-review acceptance/progress hygiene is coordinator-authorized after exact-package permission."
+}

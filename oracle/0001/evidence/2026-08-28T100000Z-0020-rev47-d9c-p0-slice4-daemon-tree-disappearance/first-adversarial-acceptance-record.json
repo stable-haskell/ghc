@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice4_adversarial_acceptance",
+  "review_sequence": 1,
+  "recorded_at": "2026-08-28T103500Z",
+  "evidence_id": "2026-08-28T100000Z-0020-rev47-d9c-p0-slice4-daemon-tree-disappearance",
+  "parent_commit": "cb7a48ccf20ccee4ba90337b9b062bb2ec550dad",
+  "staged_diff_sha256": "6d8942bd61937cd166097d346d68cb02d0ddc61a7c62551e2fa993a1b1eb9c01",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "reviewed_code_paths_diff_sha256": "6d8942bd61937cd166097d346d68cb02d0ddc61a7c62551e2fa993a1b1eb9c01",
+  "reviewed_digest_equals_full_staged": true,
+  "staged_path_count": 20,
+  "external_bindings": "/tmp/slice4-first-review-bindings.json",
+  "integrated_commit": "b175bd029db7c2a5d31e62a0d925554732ceb72b",
+  "commit_permitted": true,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "First Slice 4 adversarial review accepted exact staged SHA 6d8942bd\u20269c01 (20 paths). commit_permitted true; live_probe_permitted false; execution_permitted false.",
+  "open_p0": [],
+  "open_p1": [],
+  "open_p2": [],
+  "claims_p0_03_fixed": false,
+  "v4_p0_03_daemon_disappearance_status": "open",
+  "slice1": {
+    "diff_bytes": 0,
+    "git_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857"
+  },
+  "gate_capture_sha256": {
+    "make_ready_bounded_authoritative": "d1ae924a85c2449f278ee808f7c9f0b4c5ae48c566e0ce08ca56ac30f5e8b3dc",
+    "make_ready_exit_code": 0,
+    "make_ready_footer": "ready: all scaffold gates passed",
+    "staged_sha_unchanged_after_make_ready": true
+  },
+  "status": "slice4_first_review_accepted",
+  "note": "Integration permitted for this exact package. Tree content history-corrected to b175bd0 after forbidden Cursor co-author trailer removal under standing authorization. v4 P0-03 remains open. No live probe, execution clearance, Nix, or push."
+}

@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 94435,
-      "sha256": "0d10a88121f60389032fced89fc8ad1f7eb0f44a68126b31bdc421855c86e957"
+      "bytes": 94482,
+      "sha256": "717eea23268bf41366558b71636301c6d4896a26e27d831561b368b07f99a24d"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -16631,18 +16631,18 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T100000Z-0020-rev47-d9c-p0-slice4-daemon-tree-disappearance/README.md",
-      "bytes": 1903,
-      "sha256": "2623d9f7b83fe718fd3f9270e0650f440e6ba071c4afeb65d1adea0e2642c59a"
+      "bytes": 2149,
+      "sha256": "06d03c8f0a8e07ca3523a72f04a20f94c630473e042fa23c565066aded36f265"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T100000Z-0020-rev47-d9c-p0-slice4-daemon-tree-disappearance/SHA256SUMS",
-      "bytes": 842,
-      "sha256": "7edf8dfcd4c32fd940b5f8a58666cb1af6ddef99bf4ae40330f4a04aeb2c6030"
+      "bytes": 1046,
+      "sha256": "f8348dd0a8bc90bfeb01baad9bb83baafec61b369245d32006f49039fd69b355"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T100000Z-0020-rev47-d9c-p0-slice4-daemon-tree-disappearance/artifact-hashes.json",
-      "bytes": 992,
-      "sha256": "55254a3238de022819d84e3e4105283411947283fc0a8d27d5216c9c76d5bf92"
+      "bytes": 1210,
+      "sha256": "c2c0cce3bc07ea5c9b7612bc429b7501e0c0cc406ce5f183cf73ed45b970ed3d"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T100000Z-0020-rev47-d9c-p0-slice4-daemon-tree-disappearance/d9c-attribution-probe-check-output.txt",
@@ -16671,13 +16671,13 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T100000Z-0020-rev47-d9c-p0-slice4-daemon-tree-disappearance/green-test-summary.json",
-      "bytes": 1527,
-      "sha256": "92c31bc2ac9a09dba01a1b120fdf2b5b877248843dfac994ef33bc753f6fd819"
+      "bytes": 1874,
+      "sha256": "aef6713e94d58199fda4cd0cfde01b19a54d8fa9fcfed8dfc255f4ed116dfaae"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T100000Z-0020-rev47-d9c-p0-slice4-daemon-tree-disappearance/slice-record.json",
-      "bytes": 1951,
-      "sha256": "a0c8ca63b21d081a116afadfc7563fd907a3c3f8433b96b346d1b6c108bf7c58"
+      "bytes": 2196,
+      "sha256": "89b3b583d364b931cb7dcfffb286d3b4f9dd30a7e0287abbd5f70d9fea798dfb"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T100000Z-0020-rev47-d9c-p0-slice4-daemon-tree-disappearance/staging-hygiene-record.json",

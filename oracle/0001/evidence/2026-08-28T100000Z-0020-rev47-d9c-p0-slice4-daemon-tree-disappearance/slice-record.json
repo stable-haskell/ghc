@@ -11,10 +11,10 @@
   "v4_contract_sha256": "bd2a9896f317bb4eb762c457441c1763f677f991e78f1ea63ef0047c94dfea42",
   "v4_p0_03_daemon_disappearance_status": "open",
   "claims_p0_03_fixed": false,
-  "commit_permitted": false,
+  "commit_permitted": true,
   "live_probe_permitted": false,
   "execution_permitted": false,
-  "adversarial_status": "slice4_awaiting_first_review",
+  "adversarial_status": "slice4_first_review_accepted",
   "focused_tests": 17,
   "separate_process_slice3_tests": 36,
   "separate_process_slice2_with_parent_tests": 133,
@@ -41,5 +41,8 @@
     "p0_slice2_modules": 133,
     "p0_slice3_daemon_disappearance": 36,
     "p0_slice4_daemon_tree_disappearance": 17
-  }
+  },
+  "first_adversarial_acceptance": "first-adversarial-acceptance-record.json",
+  "integrated_commit": "b175bd029db7c2a5d31e62a0d925554732ceb72b",
+  "reviewed_staged_diff_sha256": "6d8942bd61937cd166097d346d68cb02d0ddc61a7c62551e2fa993a1b1eb9c01"
 }
