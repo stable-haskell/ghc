@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_invalidated_gate_capture",
+  "recorded_at": "2026-08-28T061500Z",
+  "capture_path": "/tmp/slice2-fifteenth-full-bounded.out",
+  "state_command": "timeout 300 env PYTHONWARNINGS=error::ResourceWarning python3 -m unittest tests.provenance.test_d9c_p0_slice2_stable_supervisor tests.provenance.test_d9c_p0_slice2_parent_red_characterization -v",
+  "known_exit_code": 1,
+  "failure_class": "suite_completed_with_failures_pre_fifteenth_cleanup_returncode_fix",
+  "observed_summary": "Ran 131 tests; FAILED (failures=1) — FifthAdversarialRemediationTests.test_duplicate_lease_activation_rejects cleanup helper refused mock returncode mutation",
+  "bytes_and_hash_unavailable_reason": "capture overwritten by subsequent green replacement at same /tmp path",
+  "successful_replacement": {
+    "capture_path": "/tmp/slice2-fifteenth-full-bounded.out",
+    "exit_code": 0,
+    "tests_completed": 131,
+    "sha256": "ce1421d7691ef36888b838b41a597f1761801688c5e6f08c8d468311459234a9"
+  },
+  "distinction_from_fourteenth_timeout_meta_only": [
+    "invalidated-full-bounded-fourteenth-2026-08-28T054400Z-timeout-180-truncated.meta.json",
+    "invalidated-full-bounded-fourteenth-2026-08-28T054600Z-timeout-200-truncated.meta.json",
+    "invalidated-full-bounded-fourteenth-2026-08-28T054800Z-timeout-240-truncated.meta.json"
+  ],
+  "related_pre_fix_diag": {
+    "path": "/tmp/slice2-fifteenth-diag-duplicate-lease.out",
+    "sha256": "960ca64fdecee76d1ffc5db009b776fd084d6e8cdc821e759a530bea7f6a7df8"
+  },
+  "note": "Meta-only invalidation for completed-but-failed pre-remediation run; not an EXIT-124 wall timeout."
+}

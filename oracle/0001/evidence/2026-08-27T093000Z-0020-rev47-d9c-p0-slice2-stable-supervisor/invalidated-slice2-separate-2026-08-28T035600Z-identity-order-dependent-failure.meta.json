@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate_capture",
+  "invalidated_at": "2026-08-28T035600Z",
+  "invalidation_reason": "Full Slice2+parent suite order-dependent failure: NinthAdversarialRemediationTests.test_identity_verification_failure_enriches_exact_proc failed at line 4425 (retain_incomplete on exact launch proc) after EighthAdversarialRemediationTests leaked global _REAPER pending Popen binds from isolated-reaper Popen calls without _REAPER patch.",
+  "command": "timeout 180 env PYTHONWARNINGS=error::ResourceWarning python3 -m unittest tests.provenance.test_d9c_p0_slice2_stable_supervisor tests.provenance.test_d9c_p0_slice2_parent_red_characterization -v > /tmp/slice2-separate-twelfth-prep.out 2>&1",
+  "failure_class": "global_reaper_pending_popen_pollution",
+  "preceding_test_class": "EighthAdversarialRemediationTests",
+  "preceding_test_method": "test_launch_registration_close_failure_cleans_pending_kqueue",
+  "failing_test_class": "NinthAdversarialRemediationTests",
+  "failing_test_method": "test_identity_verification_failure_enriches_exact_proc",
+  "outcome": "EXIT:1 (1 failure in 121 tests)",
+  "remediation": "Patch _REAPER during isolated Popen in _reserve_enriched_slot; scrub global pending in launch_registration_close finally; clear pending on enrich; TwelfthAdversarialRemediationTests bind_on_popen=False negatives.",
+  "single_test_passes_alone": true,
+  "authoritative_capture": false
+}

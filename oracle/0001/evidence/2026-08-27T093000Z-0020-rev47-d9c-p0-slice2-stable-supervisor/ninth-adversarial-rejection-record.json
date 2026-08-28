@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_adversarial_rejection",
+  "review_sequence": 9,
+  "recorded_at": "2026-08-28T013600Z",
+  "evidence_id": "2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "staged_diff_sha256": "698ede492aa3249d0858167d6ae56ca14cae30f0a5f9b547cde1b6e70895e11e",
+  "reviewed_code_paths_diff_sha256": "afc4e8d71a6acab379519af0a836fcffbb1ba9d715f4cd601c8d94682211a766",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Ninth adversarial review rejected the staged slice at exact staged SHA 698ede49\u202611e / reviewed digest afc4e8d7\u2021766. commit_permitted false; live_probe_permitted false; execution_permitted false.",
+  "open_p1": [
+    "P1-1 _slot_proc_matches: must never accept slot.proc=None; enrich every post-Popen slot with exact proc including identity-verification failures; require slot.proc is proc in complete_lease_cleanup_transition and retain_incomplete; tests for active registered unenriched slot with unrelated proc.",
+    "P1-2 registration-kqueue close failure: transfer PendingKqueueClose to persistent reaper before launch raises; retry under pre-wait deadline; retain incomplete until close succeeds; launch-level multi-failure regression."
+  ],
+  "additional_required_fixes": [
+    "Record all three invalid ninth make-ready attempts under distinct invalidated names",
+    "External tenth bindings with hashes for every gate capture after one bounded make ready handoff"
+  ],
+  "ninth_observed_gate_capture_sha256": {
+    "make_ready_bounded": "4278832a9d2800fac874bafc8c01cd1ca08f1952cb6ca2f20ac0b2fb4b60c656",
+    "slice1": "e5d123a525421d26f4326e980d22e0cb5cc3e3bc80f350c2d21a13800a0b4c5d",
+    "slice2": "3a473784c32af4db74b135289e06f70cda611b68a43ab2e2d623f8427acdf430",
+    "d9c_attribution_probe_check": "45ea87854533f01782e046613baed1903d30838f2b74230a617902bb0b72949e"
+  },
+  "invalid_ninth_make_ready_captures": [
+    "invalidated-make-ready-ninth-2026-08-28T012413Z-unbounded-or-truncated.txt",
+    "invalidated-make-ready-ninth-2026-08-28T012927Z-terminated-unbounded-empty.txt",
+    "invalidated-make-ready-ninth-2026-08-28T013800Z-unbounded-time-truncated.txt"
+  ],
+  "evidence_notes": [
+    "Ninth bounded make ready (268.47s EXIT 0) was authoritative for ninth review freeze only; not reused for tenth bindings",
+    "Full final staged SHA remains external/non-self-embeddable in hashed evidence"
+  ],
+  "status": "ninth_rejection_remediated_awaiting_tenth_review",
+  "remediation_note": "Ninth-rejection remediations: _slot_proc_matches exact proc only; post-Popen enrich always; reaper PendingKqueueClose transfer + pre-wait retry; NinthAdversarialRemediationTests. Awaiting tenth fresh review."
+}

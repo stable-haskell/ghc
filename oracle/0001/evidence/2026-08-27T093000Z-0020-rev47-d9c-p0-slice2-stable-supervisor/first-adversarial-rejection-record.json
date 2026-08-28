@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_first_adversarial_rejection",
+  "review_sequence": 1,
+  "review_status": "final",
+  "reviewed_at": null,
+  "reviewed_at_status": "unknown",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "slice_id": "d9c-p0-slice2-stable-supervisor",
+  "evidence_id": "2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "v4_cleanup_enforcement_status": "pending_until_second_adversarial_review",
+  "v4_contract_cleanup_reserve_seconds_status_at_review": "enforced_p0_02_stable_supervisor",
+  "v4_contract_note": "Append-only v4 contract unchanged; evidence records cleanup enforcement pending until second review clears remediation.",
+  "rejection_summary": "First read-only adversarial review rejected slice 2: ownership not total (no reaper admission before Popen; Popen outside ownership machine); leader-exit TERM/KILL gated on max_processes_seen sampling; finalize not total; no production SIGTERM/SIGINT cancellation; timeline borrowed 120..180 cleanup window; live integration not fail-closed; v4 validator not operational; duplicate weaker lease cleanup vs d9c_subprocess_budget reaper machine.",
+  "required_remediation_p0": [
+    "total ownership machine with autonomous-reaper admission before Popen",
+    "leader exit TERM then KILL when group not ESRCH regardless of max_processes_seen",
+    "total finalize with guarded stages, reaper retention, structured HOLD on incomplete cleanup",
+    "production SIGTERM/SIGINT cancellation before launch through same cleanup machine",
+    "timeline client cleanup never later than t0+120 without borrowing 120..178 or 178..180",
+    "live integration fail-closed on incomplete supervisor telemetry",
+    "operational v4 validator with exact execution-v4 evidence ID",
+    "consolidate ownership/reaper via d9c_subprocess_budget without weaker duplicates"
+  ],
+  "remediation_status": "implemented_pending_second_adversarial_review",
+  "next_review_sequence": 2
+}

@@ -373,8 +373,11 @@ class D9cExecutionReviewBindingTests(unittest.TestCase):
                 supervised.assert_not_called()
 
     def test_cli_never_creates_permission_files(self) -> None:
+        from d9c_supervision_contract import load_v4_probe_contract
+
+        v4 = load_v4_probe_contract()
         with _patched_oracle_evidence_root() as root:
-            with _temporary_execution_evidence_dir(self.contract, root=root) as evidence:
+            with _temporary_execution_evidence_dir(v4, root=root) as evidence:
                 before = {p.name for p in evidence.iterdir()}
                 with mock.patch(
                     "d9c_live_attribution_probe.run_supervised_attribution_probe",

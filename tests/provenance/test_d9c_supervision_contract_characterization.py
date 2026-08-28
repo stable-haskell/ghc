@@ -158,7 +158,7 @@ class D9cCompleteTreeAttributionTests(unittest.TestCase):
         self.assertEqual(D9C_PROCESS_CAP_METRIC, "complete_tree")
 
     def test_run_supervised_d9c_check_wires_complete_tree_process_cap(self) -> None:
-        with mock.patch("agent_supervisor.run_supervised") as run_supervised:
+        with mock.patch("agent_supervisor.run_supervised_d9c_stable") as run_supervised:
             from agent_supervisor import SupervisorResult
 
             run_supervised.return_value = SupervisorResult(
@@ -179,16 +179,17 @@ class D9cCompleteTreeAttributionTests(unittest.TestCase):
                     stdout_path=tmp_path / "out.log",
                     stderr_path=tmp_path / "err.log",
                     max_processes=2,
+                    drv_token=DRV_TOKEN,
                 )
             kwargs = run_supervised.call_args.kwargs
-            self.assertEqual(kwargs.get("process_cap_metric"), "complete_tree")
+            self.assertIsNotNone(kwargs.get("process_cap_observer"))
 
 
 class D9cNoOutputEnforcementTests(unittest.TestCase):
     def test_run_supervised_d9c_default_no_output_is_1200(self) -> None:
         caps = d9c_caps_from_schema()
         self.assertEqual(caps.no_output_seconds, 1200)
-        with mock.patch("agent_supervisor.run_supervised") as run_supervised:
+        with mock.patch("agent_supervisor.run_supervised_d9c_stable") as run_supervised:
             from agent_supervisor import SupervisorResult
 
             run_supervised.return_value = SupervisorResult(

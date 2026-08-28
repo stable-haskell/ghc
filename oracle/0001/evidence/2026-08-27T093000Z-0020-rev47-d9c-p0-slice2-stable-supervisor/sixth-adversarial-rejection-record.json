@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_adversarial_rejection",
+  "review_sequence": 6,
+  "recorded_at": "2026-08-28T083500Z",
+  "evidence_id": "2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "staged_diff_sha256": "81fcc8cd3976940511e83934d86c4945f00e3a30b7bb8d0516588d8e702a36cf",
+  "reviewed_code_paths_diff_sha256": "8ed59903c4b8d83b84827be432de649b4c35651266be428c8d04dbeed2a788d7",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Sixth adversarial review rejected the staged slice at exact staged SHA 81fcc8cd\u2026 / reviewed digest 8ed59903\u2026. commit_permitted false; live_probe_permitted false; execution_permitted false.",
+  "open_p0": [
+    "preflight_probe_execution resolves one ResolvedProbeContract but passes only data to preflight_probe_launch, which rereads V4; pass the original resolved object through every preflight/launch boundary with no reread or mapping reconstruction; add byte-distinct but parsed-equal contract regression proving one raw source/digest/argv and no second read before Popen"
+  ],
+  "open_p1": [
+    "_DarwinProcessExitAnchor.close sets _closed before _kq.close succeeds; set _closed only after success; _attempt_anchor_close must release its claim and propagate the actual close exception (never silently return success); add real anchor with fail-once fake kqueue regression"
+  ],
+  "evidence_notes": [
+    "Latest full handoff is external/non-self-embeddable; do not cite concrete final make-ready timings in staged progress HTML",
+    "Prior 224s@74b35127 handoff was invalidated by post-handoff staged edits",
+    "Second adversarial rejection: standalone record absent; theme count unavailable; reconstructibility false"
+  ],
+  "status": "sixth_rejection_remediated_awaiting_seventh_review",
+  "remediation_note": "Sixth-rejection remediations implemented: ResolvedProbeContract passed through every preflight/launch boundary without V4 reread; DarwinProcessExitAnchor._closed set only after successful kqueue.close; _attempt_anchor_close releases claim and propagates close exceptions; byte-distinct parsed-equal and fail-once kqueue regressions added. Awaiting seventh fresh review."
+}

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_invalidated_gate_capture",
+  "recorded_at": "2026-08-28T070600Z",
+  "capture_path": "/tmp/slice2-make-ready-sixteenth-authoritative-bounded.out",
+  "preserved_capture_path": "/tmp/slice2-make-ready-sixteenth-incomplete-manifest-2026-08-28T070600Z.out",
+  "state_command": "timeout 600 make ready",
+  "known_exit_code": 2,
+  "failure_class": "incomplete_manifest_new_files_hashed_before_git_add",
+  "failure_detail": "make hashes uses git ls-files; invalidated-make-ready-sixteenth-* existed on disk and in evidence SHA256SUMS but were not yet in the git index when make hashes ran, so MANIFEST omitted them. validate reported missing files + file_count mismatch.",
+  "capture_sha256": "e812c9b514b271b4279c4c32e3e679e4ebde7ed2fda39135f512007a17dc15fd",
+  "prior_related_invalidation": "invalidated-make-ready-sixteenth-2026-08-28T065200Z-stale-manifest.meta.json",
+  "note": "Invalid handoff; not authoritative. Correct freeze: git add content first, then make hashes, then git add MANIFEST/SHA256SUMS, then make ready."
+}

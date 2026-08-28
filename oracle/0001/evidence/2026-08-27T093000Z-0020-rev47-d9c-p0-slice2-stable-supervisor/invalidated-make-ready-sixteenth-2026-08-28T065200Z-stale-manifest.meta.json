@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_invalidated_gate_capture",
+  "recorded_at": "2026-08-28T065200Z",
+  "capture_path": "/tmp/slice2-make-ready-sixteenth-authoritative-bounded.out",
+  "preserved_capture_path": "/tmp/slice2-make-ready-sixteenth-stale-manifest-2026-08-28T065200Z.out",
+  "evidence_relative_path": "invalidated-make-ready-sixteenth-2026-08-28T065200Z-stale-manifest.txt",
+  "state_command": "make hashes && git add MANIFEST.json SHA256SUMS docs/progress/index.html oracle/0001/evidence/2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor/ && timeout 600 make ready",
+  "known_exit_code": 2,
+  "failure_class": "stale_manifest_progress_edited_after_make_hashes",
+  "failure_detail": "docs/progress/index.html was edited after make hashes; validate reported manifest size/hash mismatch for that path. Cursor AwaitShell on the same shell was later interrupted after the process had already exited EXIT:2.",
+  "capture_sha256": "ec032e54c33ca10c7688e398dc5143380b65fda7076b72a23127326a9c54d5ef",
+  "note": "Invalid handoff; not authoritative. Successful replacement requires finish-all-edits then one make hashes + stage + timeout 600 make ready."
+}

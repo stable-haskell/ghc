@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_evidence_record",
+  "original_filename": "make-ready-output.txt",
+  "invalidated_at": "2026-08-28T02:00:00+09:00",
+  "invalidation_reason": "Evidence self-reference: make-ready capture wrote into the hashed evidence tree before manifest recompute, causing validate handoff manifest size/hash mismatch on make-ready-output.txt itself. Prior session also used invalid tail-only pipeline.",
+  "outcome": "FAILED (EXIT_MAKE_READY=2; handoff validation FAILED manifest size/hash mismatch)",
+  "wall_cap_seconds": 600,
+  "preserved_as": "invalidated-make-ready-output-2026-08-28T020000Z-manifest-self-reference-failed.txt"
+}

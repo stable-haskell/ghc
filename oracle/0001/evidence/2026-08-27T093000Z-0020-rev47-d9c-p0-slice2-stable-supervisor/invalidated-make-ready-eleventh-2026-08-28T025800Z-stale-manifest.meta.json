@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate_capture",
+  "invalidated_at": "2026-08-28T025800Z",
+  "invalidation_reason": "First bounded eleventh make-ready attempt failed validate: MANIFEST.json missing four invalidated-incident files staged after initial make hashes; file_count mismatch.",
+  "command": "timeout 600 make ready > /tmp/slice2-make-ready-eleventh-immutable-bounded.out 2>&1",
+  "failure_class": "stale_manifest_before_full_staging",
+  "outcome": "EXIT:2 (make validate Error 1)",
+  "capture_bytes_available": false,
+  "capture_hash_available": false,
+  "capture_note": "Output file overwritten by successful replacement run; bytes and hash unavailable; do not reconstruct.",
+  "successful_replacement_command": "make hashes after full staging, then timeout 600 make ready > /tmp/slice2-make-ready-eleventh-immutable-bounded.out 2>&1",
+  "successful_replacement_outcome": "EXIT:0",
+  "authoritative_capture": false
+}

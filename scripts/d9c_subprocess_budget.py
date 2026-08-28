@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import suppress
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -24,6 +25,8 @@ DEFAULT_SUBPROCESS_CAPTURE_BYTES = 64 * 1024 * 1024
 READ_CHUNK_BYTES = 65536
 DEFAULT_SUBPROCESS_CLEANUP_RESERVE_SECONDS = 0.05
 _MAX_REAPER_SLOTS = 8
+_PENDING_KQUEUE_MAX_CLOSE_ATTEMPTS = 128
+_REAL_SUBPROCESS_POPEN = subprocess.Popen
 
 # Darwin kqueue process-exit filter (EVFILT_PROC / NOTE_EXIT).
 _EVFILT_PROC = -5
@@ -46,6 +49,18 @@ class BoundedSubprocessOverflow(Exception):
 
 class ExecutorAdmissionRejected(subprocess.SubprocessError):
     """Bounded executor rejected launch before Popen because reaper slots are full."""
+
+
+class OwnedClientCleanupIncomplete(subprocess.SubprocessError):
+    """Structured HOLD when owned-client cleanup cannot complete safely."""
+
+    stage_errors: list[dict[str, str]]
+    telemetry: dict[str, object]
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.stage_errors = []
+        self.telemetry = {}
 
 
 class StreamReadStatus(Enum):
@@ -298,14 +313,62 @@ class PreflightDeadline:
         return self.remaining(now) <= 0.0
 
 
+_DRAIN_ONCE_WORK_BUDGET_SECONDS = 0.25
+
+
 @dataclass
 class _ReaperSlot:
-    """Persistent admission reservation; enriched with proc/pgid after Popen."""
+    """Persistent admission reservation; enriched with proc/pgid/anchor after Popen."""
 
     proc: subprocess.Popen[bytes] | None = None
     owned_pgid: int | None = None
+    anchor: _DarwinProcessExitAnchor | None = None
+    sole_wait_claimed: bool = False
+    wait_invoked: bool = False
+    anchor_closed: bool = False
+    anchor_close_claimed: bool = False
+    lease_cleanup_active: bool = False
+    signal_claim_owner: str | None = None
+    signal_claim_token: int | None = None
+    identity_proven: bool = False
     incomplete: bool = False
     generation: int = 0
+    pending_kqueue_close: _PendingKqueueClose | None = None
+    launch_bind_pending: bool = False
+    launch_in_progress: bool = False
+    launch_nonce: int = 0
+
+    @property
+    def signal_claimed(self) -> bool:
+        return self.signal_claim_token is not None
+
+
+def _proc_exited_unwaited(proc: subprocess.Popen[bytes]) -> bool:
+    """True when the child has exited but Popen.returncode was not set via wait/poll."""
+    if proc.returncode is not None:
+        return True
+    if not isinstance(proc, _REAL_SUBPROCESS_POPEN):
+        return False
+    try:
+        pid, _status = os.waitpid(proc.pid, os.WNOHANG)
+    except ChildProcessError:
+        return True
+    except ProcessLookupError:
+        return False
+    return pid != 0
+
+
+def _anchor_bound_to_proc(slot: _ReaperSlot) -> bool:
+    """Anchor gates drain/close only when its child_pid matches the slot proc."""
+    anchor = slot.anchor
+    proc = slot.proc
+    if anchor is None or proc is None:
+        return False
+    return anchor.child_pid == proc.pid
+
+
+class LaunchBindingError(RuntimeError):
+    """Reserved slot launch/bind refused (exited proc, foreign slot, or double bind)."""
 
 
 class _AutonomousReaper:
@@ -319,6 +382,13 @@ class _AutonomousReaper:
         self._thread: threading.Thread | None = None
         self._before_drain_removal: Callable[[], None] | None = None
         self._before_try_finalize_completion: Callable[[], None] | None = None
+        self._before_daemon_sole_wait: Callable[[], None] | None = None
+        self._before_lease_sole_wait: Callable[[], None] | None = None
+        self._before_lease_activation: Callable[[], None] | None = None
+        self._before_lease_killpg: Callable[[], None] | None = None
+        self._before_daemon_killpg: Callable[[], None] | None = None
+        self._after_popen_before_bind: Callable[[], None] | None = None
+        self._next_launch_nonce = 1
         if start_daemon:
             self._start_daemon()
 
@@ -346,11 +416,179 @@ class _AutonomousReaper:
         with self._lock:
             return sum(1 for slot in self._slots if slot.incomplete)
 
+    def _slot_ready_for_launch(self, slot: _ReaperSlot) -> bool:
+        if slot.launch_in_progress:
+            return False
+        if slot.pending_kqueue_close is not None:
+            return False
+        if slot.proc is not None:
+            return False
+        if slot.incomplete:
+            return False
+        if slot.lease_cleanup_active:
+            return False
+        if self._slot_has_active_claims(slot):
+            return False
+        return True
+
+    def _retain_and_reap_exact_proc_after_bind_failure(
+        self,
+        slot: _ReaperSlot,
+        proc: subprocess.Popen[bytes],
+        *,
+        monotonic_now: Callable[[], float] | None = None,
+    ) -> None:
+        """Retain the exact launched child when post-Popen binding fails; then reap."""
+        clock = monotonic_now or time.monotonic
+        with self._lock:
+            if self._slot_registered_here(slot) and slot.proc is None:
+                self._enrich_slot_after_launch_locked(
+                    slot,
+                    proc,
+                    owned_pgid=None,
+                    identity_proven=False,
+                )
+                slot.incomplete = True
+        deadline = clock() + 2.0
+        try:
+            if proc.returncode is None and not _proc_exited_unwaited(proc):
+                with suppress(ProcessLookupError, PermissionError):
+                    os.killpg(proc.pid, signal.SIGTERM)
+            _wait_proc_clamped(
+                proc,
+                deadline_monotonic=deadline,
+                monotonic_now=clock,
+            )
+        except BaseException:
+            if proc.returncode is None:
+                with suppress(BaseException):
+                    if _proc_exited_unwaited(proc):
+                        os.waitpid(proc.pid, 0)
+                    else:
+                        proc.terminate()
+                        proc.wait(timeout=1.0)
+
+    def bind_proc_to_reserved_slot(
+        self,
+        slot: _ReaperSlot,
+        proc: subprocess.Popen[bytes],
+    ) -> None:
+        """Explicit harness bind of an external Popen to a pristine reservation."""
+        if _proc_exited_unwaited(proc):
+            raise LaunchBindingError(
+                "exited-but-unwaited child cannot bind to reserved slot"
+            )
+        with self._lock:
+            if not self._slot_registered_here(slot):
+                raise LaunchBindingError("slot not registered")
+            if slot.launch_in_progress:
+                raise LaunchBindingError("slot launch in progress")
+            if not self._slot_ready_for_launch(slot):
+                raise LaunchBindingError("slot not launch-ready")
+            slot.launch_bind_pending = False
+            self._enrich_slot_after_launch_locked(
+                slot,
+                proc,
+                owned_pgid=None,
+                identity_proven=False,
+            )
+
+    def launch_on_reserved_slot(
+        self,
+        slot: _ReaperSlot,
+        args: Sequence[str | bytes],
+        *,
+        popen_kwargs: Mapping[str, object] | None = None,
+        monotonic_now: Callable[[], float] | None = None,
+        **kwargs: object,
+    ) -> subprocess.Popen[bytes]:
+        """Atomically Popen and enrich the exact proc on a reserved slot."""
+        merged: dict[str, object] = {}
+        if popen_kwargs is not None:
+            merged.update(popen_kwargs)
+        merged.update(kwargs)
+        with self._lock:
+            if not self._slot_registered_here(slot):
+                raise LaunchBindingError("slot not registered")
+            if not self._slot_ready_for_launch(slot):
+                raise LaunchBindingError("slot not launch-ready")
+            slot.launch_in_progress = True
+        proc: subprocess.Popen[bytes] | None = None
+        try:
+            proc = subprocess.Popen(list(args), **merged)  # type: ignore[arg-type]
+            after_popen = self._after_popen_before_bind
+            if after_popen is not None:
+                after_popen()
+            with self._lock:
+                if not self._slot_registered_here(slot):
+                    raise LaunchBindingError("slot removed during launch")
+                if slot.proc is not None:
+                    raise LaunchBindingError("slot bound during launch")
+                if _proc_exited_unwaited(proc):
+                    raise LaunchBindingError(
+                        "exited child cannot bind to reserved slot"
+                    )
+                slot.launch_bind_pending = False
+                self._enrich_slot_after_launch_locked(
+                    slot,
+                    proc,
+                    owned_pgid=None,
+                    identity_proven=False,
+                )
+                # Clear only after successful bind; retain path keeps the claim.
+                slot.launch_in_progress = False
+        except BaseException:
+            # Any post-Popen failure (bind try or outside it) must retain+reap
+            # the exact child before clearing the launch claim.
+            if proc is not None:
+                try:
+                    self._retain_and_reap_exact_proc_after_bind_failure(
+                        slot,
+                        proc,
+                        monotonic_now=monotonic_now,
+                    )
+                finally:
+                    with self._lock:
+                        slot.launch_in_progress = False
+            else:
+                with self._lock:
+                    slot.launch_in_progress = False
+            raise
+        return proc
+
+    def update_slot_identity_after_launch(
+        self,
+        slot: _ReaperSlot,
+        proc: subprocess.Popen[bytes],
+        *,
+        owned_pgid: int | None,
+        anchor: _DarwinProcessExitAnchor | None = None,
+        identity_proven: bool = False,
+    ) -> None:
+        """Post-launch identity/anchor update; proc must already be bound on the slot."""
+        with self._lock:
+            if slot.launch_in_progress:
+                raise LaunchBindingError("slot launch in progress")
+            if not self._require_exact_slot_proc(
+                slot,
+                proc,
+                owned_pgid=owned_pgid,
+                anchor=anchor,
+                identity_proven=identity_proven,
+            ):
+                raise LaunchBindingError("identity update requires exact bound proc")
+            slot.owned_pgid = owned_pgid
+            slot.anchor = anchor
+            slot.identity_proven = identity_proven
+            self._generation += 1
+            slot.generation = self._generation
+
     def reserve_slot(
         self,
         *,
         admission_deadline_monotonic: float,
         monotonic_now: Callable[[], float],
+        launch_bind: bool = True,
     ) -> _ReaperSlot:
         remaining = admission_deadline_monotonic - monotonic_now()
         if remaining <= 0:
@@ -371,16 +609,65 @@ class _AutonomousReaper:
                 raise ExecutorAdmissionRejected(
                     f"executor admission rejected: {_MAX_REAPER_SLOTS} slots in use"
                 )
-            slot = _ReaperSlot()
+            slot = _ReaperSlot(
+                launch_bind_pending=launch_bind,
+                launch_nonce=self._next_launch_nonce,
+            )
+            self._next_launch_nonce += 1
             self._slots.append(slot)
             return slot
         finally:
             self._lock.release()
 
-    def release_slot(self, slot: _ReaperSlot) -> None:
+    def _slot_pristine_for_release(self, slot: _ReaperSlot) -> bool:
+        """True only for empty pre-launch admission reservations."""
+        if slot.launch_in_progress:
+            return False
+        if slot.pending_kqueue_close is not None:
+            return False
+        if slot.proc is not None:
+            return False
+        if slot.owned_pgid is not None:
+            return False
+        if slot.anchor is not None:
+            return False
+        if slot.identity_proven:
+            return False
+        if slot.incomplete:
+            return False
+        if slot.lease_cleanup_active:
+            return False
+        if slot.signal_claimed:
+            return False
+        if self._slot_has_active_claims(slot):
+            return False
+        return True
+
+    def release_slot(self, slot: _ReaperSlot) -> bool:
         with self._lock:
-            if slot in self._slots:
-                self._slots.remove(slot)
+            if slot not in self._slots:
+                return False
+            if not self._slot_pristine_for_release(slot):
+                return False
+            self._slots.remove(slot)
+            return True
+
+    def _enrich_slot_after_launch_locked(
+        self,
+        slot: _ReaperSlot,
+        proc: subprocess.Popen[bytes],
+        *,
+        owned_pgid: int | None,
+        anchor: _DarwinProcessExitAnchor | None = None,
+        identity_proven: bool = False,
+    ) -> None:
+        """Caller must hold ``self._lock``."""
+        slot.proc = proc
+        slot.owned_pgid = owned_pgid
+        slot.anchor = anchor
+        slot.identity_proven = identity_proven
+        self._generation += 1
+        slot.generation = self._generation
 
     def enrich_slot_after_launch(
         self,
@@ -388,12 +675,31 @@ class _AutonomousReaper:
         proc: subprocess.Popen[bytes],
         *,
         owned_pgid: int | None,
+        anchor: _DarwinProcessExitAnchor | None = None,
+        identity_proven: bool = False,
     ) -> None:
+        """First-bind only. Post-bind identity updates must use update_slot_identity_after_launch."""
         with self._lock:
-            slot.proc = proc
-            slot.owned_pgid = owned_pgid
-            self._generation += 1
-            slot.generation = self._generation
+            if not self._slot_registered_here(slot):
+                raise LaunchBindingError("slot not registered")
+            if slot.proc is not None:
+                raise LaunchBindingError(
+                    "slot already bound; use update_slot_identity_after_launch"
+                )
+            if slot.launch_in_progress:
+                raise LaunchBindingError(
+                    "slot launch in progress; refuse foreign enrich bind"
+                )
+            # Harness/tests may bind an already-exited child; launch_on_reserved_slot
+            # and bind_proc_to_reserved_slot enforce exited-unwaited refusal.
+            slot.launch_bind_pending = False
+            self._enrich_slot_after_launch_locked(
+                slot,
+                proc,
+                owned_pgid=owned_pgid,
+                anchor=anchor,
+                identity_proven=identity_proven,
+            )
 
     def _slot_complete(
         self,
@@ -401,15 +707,372 @@ class _AutonomousReaper:
         *,
         monotonic_now: Callable[[], float],
     ) -> bool:
+        del monotonic_now
+        pending = slot.pending_kqueue_close
+        if pending is not None and not pending.closed:
+            return False
         proc = slot.proc
         if proc is None:
             return not slot.incomplete
         if proc.returncode is None:
             return False
+        if _anchor_bound_to_proc(slot) and not slot.anchor_closed:
+            return False
         if slot.owned_pgid is None:
             return True
         gone, _status = _owned_process_group_gone(slot.owned_pgid)
         return gone is True
+
+    def _attempt_pending_kqueue_close(
+        self,
+        slot: _ReaperSlot,
+        *,
+        work_deadline_monotonic: float,
+        monotonic_now: Callable[[], float],
+    ) -> None:
+        pending = slot.pending_kqueue_close
+        if pending is None or pending.closed:
+            return
+        self.close_pending_kqueue_until(
+            slot,
+            deadline_monotonic=work_deadline_monotonic,
+            monotonic_now=monotonic_now,
+        )
+
+    def try_claim_sole_wait(self, slot: _ReaperSlot, *, owner: str) -> bool:
+        with self._lock:
+            if slot.signal_claimed:
+                return False
+            if owner == "daemon":
+                if slot.lease_cleanup_active:
+                    return False
+            elif owner == "lease":
+                if not slot.lease_cleanup_active:
+                    return False
+            else:
+                raise ValueError(f"unknown sole-wait owner: {owner}")
+            if slot.wait_invoked or slot.sole_wait_claimed:
+                return False
+            slot.sole_wait_claimed = True
+            return True
+
+    def sole_wait_completed(self, slot: _ReaperSlot) -> bool:
+        with self._lock:
+            return slot.wait_invoked
+
+    def release_sole_wait_claim(self, slot: _ReaperSlot) -> None:
+        with self._lock:
+            if not slot.wait_invoked:
+                slot.sole_wait_claimed = False
+
+    def mark_sole_wait_completed(self, slot: _ReaperSlot) -> None:
+        with self._lock:
+            slot.wait_invoked = True
+            slot.sole_wait_claimed = True
+
+    def try_claim_anchor_close(
+        self, slot: _ReaperSlot, *, owner: str
+    ) -> _DarwinProcessExitAnchor | None:
+        with self._lock:
+            if slot.signal_claimed:
+                return None
+            if owner == "daemon":
+                if slot.lease_cleanup_active:
+                    return None
+            elif owner == "lease":
+                if not slot.lease_cleanup_active:
+                    return None
+            else:
+                raise ValueError(f"unknown anchor-close owner: {owner}")
+            proc = slot.proc
+            if (
+                slot.anchor_closed
+                or slot.anchor_close_claimed
+                or slot.anchor is None
+                or not _anchor_bound_to_proc(slot)
+            ):
+                return None
+            if proc is not None and proc.returncode is None and not slot.wait_invoked:
+                return None
+            slot.anchor_close_claimed = True
+            return slot.anchor
+
+    def try_activate_lease_cleanup(self, slot: _ReaperSlot) -> bool:
+        before_activation = self._before_lease_activation
+        if before_activation is not None:
+            before_activation()
+        with self._lock:
+            if slot.lease_cleanup_active:
+                return False
+            if (
+                slot.signal_claimed
+                or slot.sole_wait_claimed
+                or slot.wait_invoked
+                or slot.anchor_close_claimed
+                or slot.anchor_closed
+            ):
+                return False
+            slot.lease_cleanup_active = True
+            slot.incomplete = True
+            self._generation += 1
+            slot.generation = self._generation
+            return True
+
+    def mark_lease_cleanup_active(self, slot: _ReaperSlot) -> None:
+        if not self.try_activate_lease_cleanup(slot):
+            raise RuntimeError("lease cleanup activation refused: daemon wait/close claimed")
+
+    def clear_lease_cleanup_active(self, slot: _ReaperSlot) -> bool:
+        """Clear lease ownership only while the exact slot remains registered here."""
+        with self._lock:
+            if not any(registered is slot for registered in self._slots):
+                return False
+            slot.lease_cleanup_active = False
+            if slot.proc is None and not slot.identity_proven:
+                slot.incomplete = False
+            return True
+
+    @staticmethod
+    def _slot_has_active_claims(slot: _ReaperSlot) -> bool:
+        if slot.signal_claimed:
+            return True
+        if slot.sole_wait_claimed and not slot.wait_invoked:
+            return True
+        if slot.anchor_close_claimed and not slot.anchor_closed:
+            return True
+        return False
+
+    def _slot_registered_here(self, slot: _ReaperSlot) -> bool:
+        return any(registered is slot for registered in self._slots)
+
+    def _slot_proc_matches(
+        self, slot: _ReaperSlot, proc: subprocess.Popen[bytes]
+    ) -> bool:
+        return slot.proc is proc
+
+    def _require_exact_slot_proc(
+        self,
+        slot: _ReaperSlot,
+        proc: subprocess.Popen[bytes],
+        *,
+        owned_pgid: int | None,
+        anchor: _DarwinProcessExitAnchor | None,
+        identity_proven: bool,
+    ) -> bool:
+        """Atomic transitions require prior post-Popen enrichment; caller holds lock."""
+        del owned_pgid, anchor, identity_proven
+        return self._slot_proc_matches(slot, proc)
+
+    def transfer_pending_kqueue_close(
+        self,
+        slot: _ReaperSlot,
+        pending: _PendingKqueueClose,
+        proc: subprocess.Popen[bytes],
+        *,
+        owned_pgid: int | None,
+        identity_proven: bool,
+    ) -> None:
+        """Move registration-failure kqueue to persistent reaper before launch raises."""
+        with self._lock:
+            if not self._slot_registered_here(slot):
+                raise RuntimeError(
+                    "pending kqueue transfer refused: slot not registered"
+                )
+            slot.proc = proc
+            slot.owned_pgid = owned_pgid
+            slot.identity_proven = identity_proven
+            slot.pending_kqueue_close = pending
+            slot.incomplete = True
+            self._generation += 1
+            slot.generation = self._generation
+
+    def close_pending_kqueue_until(
+        self,
+        slot: _ReaperSlot,
+        *,
+        deadline_monotonic: float,
+        monotonic_now: Callable[[], float],
+        sleeper: Callable[[float], None] | None = None,
+    ) -> tuple[bool, list[dict[str, str]]]:
+        """Retry pending registration kqueue close until deadline or success."""
+        with self._lock:
+            pending = slot.pending_kqueue_close
+        if pending is None or pending.closed:
+            return True, []
+        closed, stage_errors = close_pending_kqueue_bounded(
+            pending,
+            deadline_monotonic=deadline_monotonic,
+            monotonic_now=monotonic_now,
+            sleeper=sleeper,
+        )
+        if closed:
+            with self._lock:
+                if slot.pending_kqueue_close is pending:
+                    slot.pending_kqueue_close = None
+            return True, stage_errors
+        if not pending.closed:
+            with self._lock:
+                if slot.pending_kqueue_close is pending:
+                    slot.incomplete = True
+        return False, stage_errors
+
+    def complete_lease_cleanup_transition(
+        self,
+        proc: subprocess.Popen[bytes],
+        *,
+        owned_pgid: int | None,
+        slot: _ReaperSlot,
+        monotonic_now: Callable[[], float],
+        anchor: _DarwinProcessExitAnchor | None = None,
+        wait_invoked: bool = False,
+        anchor_closed: bool = False,
+        identity_proven: bool = False,
+        finalize_if_complete: bool,
+    ) -> str:
+        """One locked transition: lease ownership → finalize or retain incomplete."""
+        with self._lock:
+            if not self._slot_registered_here(slot):
+                return "refused"
+            if slot.launch_in_progress:
+                return "refused"
+            if not self._require_exact_slot_proc(
+                slot,
+                proc,
+                owned_pgid=owned_pgid,
+                anchor=anchor,
+                identity_proven=identity_proven,
+            ):
+                return "refused"
+            if not slot.lease_cleanup_active:
+                return "refused"
+            if self._slot_has_active_claims(slot):
+                return "refused"
+            slot.lease_cleanup_active = False
+            slot.proc = proc
+            slot.owned_pgid = owned_pgid
+            slot.anchor = anchor
+            if wait_invoked or proc.returncode is not None:
+                slot.wait_invoked = True
+                slot.sole_wait_claimed = True
+            slot.anchor_closed = anchor_closed
+            slot.identity_proven = identity_proven
+            if finalize_if_complete and self._slot_complete(
+                slot, monotonic_now=monotonic_now
+            ):
+                slot.incomplete = False
+                self._slots.remove(slot)
+                return "finalized"
+            slot.incomplete = True
+            self._generation += 1
+            slot.generation = self._generation
+            return "retained"
+
+    def slot_state_snapshot(self, slot: _ReaperSlot) -> dict[str, object]:
+        with self._lock:
+            proc = slot.proc
+            return {
+                "lease_cleanup_active": slot.lease_cleanup_active,
+                "wait_invoked": slot.wait_invoked,
+                "sole_wait_claimed": slot.sole_wait_claimed,
+                "signal_claimed": slot.signal_claimed,
+                "anchor_closed": slot.anchor_closed,
+                "anchor_close_claimed": slot.anchor_close_claimed,
+                "returncode": proc.returncode if proc is not None else None,
+            }
+
+    def try_claim_killpg(self, slot: _ReaperSlot, *, owner: str) -> int | None:
+        """Durable locked signal claim; returns claim token or None."""
+        before_killpg: Callable[[], None] | None = None
+        token: int | None = None
+        with self._lock:
+            if owner == "daemon":
+                if slot.lease_cleanup_active:
+                    return None
+                before_killpg = self._before_daemon_killpg
+            elif owner == "lease":
+                if not slot.lease_cleanup_active:
+                    return None
+                before_killpg = self._before_lease_killpg
+            else:
+                raise ValueError(f"unknown killpg owner: {owner}")
+            if (
+                slot.signal_claimed
+                or slot.wait_invoked
+                or slot.sole_wait_claimed
+                or slot.anchor_close_claimed
+                or slot.anchor_closed
+            ):
+                return None
+            if slot.owned_pgid is None or not slot.identity_proven:
+                return None
+            if not _anchor_bound_to_proc(slot):
+                return None
+            if slot.anchor is None:
+                return None
+            self._generation += 1
+            token = self._generation
+            slot.signal_claim_owner = owner
+            slot.signal_claim_token = token
+        if before_killpg is not None:
+            try:
+                before_killpg()
+            except BaseException:
+                # Barrier runs after claim but before caller finally; release or leak.
+                assert token is not None
+                self.release_killpg_claim(slot, owner=owner, token=token)
+                raise
+        return token
+
+    def release_killpg_claim(
+        self, slot: _ReaperSlot, *, owner: str, token: int
+    ) -> None:
+        with self._lock:
+            if (
+                slot.signal_claim_owner != owner
+                or slot.signal_claim_token != token
+            ):
+                raise RuntimeError(
+                    "killpg claim release refused: owner/token mismatch"
+                )
+            slot.signal_claim_owner = None
+            slot.signal_claim_token = None
+
+    def try_permit_killpg(self, slot: _ReaperSlot, *, owner: str) -> int | None:
+        """Backward-compatible name: durable claim (caller must release via finally)."""
+        return self.try_claim_killpg(slot, owner=owner)
+
+    def _slot_skipped_for_lease_cleanup(self, slot: _ReaperSlot) -> bool:
+        with self._lock:
+            return slot.lease_cleanup_active
+
+    def _signal_slot_group_if_permitted(self, slot: _ReaperSlot) -> str | None:
+        token = self.try_claim_killpg(slot, owner="daemon")
+        if token is None:
+            return None
+        try:
+            with self._lock:
+                owned_pgid = slot.owned_pgid
+            if owned_pgid is None:
+                return None
+            gone, _status = _owned_process_group_gone(owned_pgid)
+            if gone is True:
+                return None
+            return _signal_owned_process_group(owned_pgid)
+        finally:
+            self.release_killpg_claim(slot, owner="daemon", token=token)
+
+    def sync_slot_completion(
+        self,
+        slot: _ReaperSlot,
+        *,
+        wait_invoked: bool,
+        anchor_closed: bool,
+    ) -> None:
+        with self._lock:
+            if wait_invoked:
+                slot.wait_invoked = True
+                slot.sole_wait_claimed = True
+            slot.anchor_closed = anchor_closed
 
     def retain_incomplete(
         self,
@@ -418,15 +1081,113 @@ class _AutonomousReaper:
         owned_pgid: int | None,
         slot: _ReaperSlot,
         monotonic_now: Callable[[], float],
+        anchor: _DarwinProcessExitAnchor | None = None,
+        wait_invoked: bool = False,
+        anchor_closed: bool = False,
+        identity_proven: bool = False,
     ) -> bool:
         del monotonic_now
         with self._lock:
+            if not self._slot_registered_here(slot):
+                return False
+            if slot.launch_in_progress:
+                return False
+            if slot.proc is None:
+                if owned_pgid is None or not slot.launch_bind_pending:
+                    return False
+                if _proc_exited_unwaited(proc):
+                    return False
+                if not self._slot_ready_for_launch(slot):
+                    return False
+                slot.launch_bind_pending = False
+                self._enrich_slot_after_launch_locked(
+                    slot,
+                    proc,
+                    owned_pgid=owned_pgid,
+                    anchor=anchor,
+                    identity_proven=identity_proven,
+                )
+            elif not self._require_exact_slot_proc(
+                slot,
+                proc,
+                owned_pgid=owned_pgid,
+                anchor=anchor,
+                identity_proven=identity_proven,
+            ):
+                return False
+            if slot.lease_cleanup_active:
+                return False
+            if self._slot_has_active_claims(slot):
+                return False
             slot.proc = proc
             slot.owned_pgid = owned_pgid
+            slot.anchor = anchor
+            if wait_invoked or proc.returncode is not None:
+                slot.wait_invoked = True
+                slot.sole_wait_claimed = True
+            slot.anchor_closed = anchor_closed
+            slot.identity_proven = identity_proven
             slot.incomplete = True
             self._generation += 1
             slot.generation = self._generation
             return True
+
+    def _attempt_sole_wait(
+        self,
+        slot: _ReaperSlot,
+        proc: subprocess.Popen[bytes],
+        *,
+        owner: str,
+        deadline_monotonic: float,
+        monotonic_now: Callable[[], float],
+    ) -> int | None:
+        if not self.try_claim_sole_wait(slot, owner=owner):
+            with self._lock:
+                if proc.returncode is not None:
+                    if not slot.wait_invoked:
+                        slot.wait_invoked = True
+                        slot.sole_wait_claimed = True
+                    return proc.returncode
+            return None
+        before_wait = (
+            self._before_daemon_sole_wait
+            if owner == "daemon"
+            else self._before_lease_sole_wait
+        )
+        if before_wait is not None:
+            try:
+                before_wait()
+            except BaseException:
+                self.release_sole_wait_claim(slot)
+                raise
+        try:
+            returncode = _wait_proc_clamped(
+                proc,
+                deadline_monotonic=deadline_monotonic,
+                monotonic_now=monotonic_now,
+            )
+        except subprocess.TimeoutExpired:
+            self.release_sole_wait_claim(slot)
+            return None
+        except BaseException:
+            self.release_sole_wait_claim(slot)
+            raise
+        self.mark_sole_wait_completed(slot)
+        return returncode
+
+    def _attempt_anchor_close(self, slot: _ReaperSlot, *, owner: str) -> bool:
+        anchor = self.try_claim_anchor_close(slot, owner=owner)
+        if anchor is None:
+            return slot.anchor_closed
+        try:
+            anchor.close()
+        except BaseException:
+            with self._lock:
+                slot.anchor_close_claimed = False
+            raise
+        with self._lock:
+            slot.anchor_closed = True
+        return True
 
     def try_finalize(
         self,
@@ -439,6 +1200,8 @@ class _AutonomousReaper:
         if slot is None:
             return False
         with self._lock:
+            if slot.launch_in_progress:
+                return False
             generation_at_discovery = slot.generation
             if owned_pgid is not None:
                 slot.owned_pgid = owned_pgid
@@ -446,6 +1209,9 @@ class _AutonomousReaper:
         if before_completion is not None:
             before_completion()
         if not self._slot_complete(slot, monotonic_now=monotonic_now):
+            with self._lock:
+                if slot in self._slots and slot.proc is not None:
+                    slot.incomplete = True
             return False
         with self._lock:
             if slot not in self._slots:
@@ -472,19 +1238,94 @@ class _AutonomousReaper:
             ]
         completed_slots: list[tuple[_ReaperSlot, int]] = []
         for slot, generation_at_discovery in pending:
+            if self._slot_skipped_for_lease_cleanup(slot):
+                continue
             proc = slot.proc
             assert proc is not None
-            try:
+            self._attempt_pending_kqueue_close(
+                slot,
+                work_deadline_monotonic=work_deadline_monotonic,
+                monotonic_now=monotonic_now,
+            )
+            if not _anchor_bound_to_proc(slot):
+                if self._slot_skipped_for_lease_cleanup(slot):
+                    continue
+                if not slot.incomplete or proc is None:
+                    continue
                 if monotonic_now() >= work_deadline_monotonic:
                     continue
+                if self._slot_complete(slot, monotonic_now=monotonic_now):
+                    completed_slots.append((slot, generation_at_discovery))
+                    continue
                 if proc.returncode is None:
+                    if not slot.sole_wait_claimed:
+                        self._signal_slot_group_if_permitted(slot)
                     remaining = work_deadline_monotonic - monotonic_now()
                     if remaining <= 0:
                         continue
-                    try:
-                        proc.wait(timeout=remaining)
-                    except (subprocess.TimeoutExpired, OSError):
+                    returncode = self._attempt_sole_wait(
+                        slot,
+                        proc,
+                        owner="daemon",
+                        deadline_monotonic=work_deadline_monotonic,
+                        monotonic_now=monotonic_now,
+                    )
+                    if returncode is None:
                         continue
+                elif not slot.wait_invoked:
+                    self.mark_sole_wait_completed(slot)
+                if self._slot_complete(slot, monotonic_now=monotonic_now):
+                    completed_slots.append((slot, generation_at_discovery))
+                continue
+            anchor = slot.anchor
+            assert anchor is not None
+            try:
+                if self._slot_skipped_for_lease_cleanup(slot):
+                    continue
+                if monotonic_now() >= work_deadline_monotonic:
+                    continue
+                if self._slot_complete(slot, monotonic_now=monotonic_now):
+                    completed_slots.append((slot, generation_at_discovery))
+                    continue
+                try:
+                    leader_exited = anchor.poll_leader_exit()
+                except BaseException:
+                    continue
+                if not leader_exited and (
+                    proc.returncode is not None or slot.anchor_closed
+                ):
+                    leader_exited = True
+                if not leader_exited:
+                    if self._slot_skipped_for_lease_cleanup(slot):
+                        continue
+                    if (
+                        slot.incomplete
+                        and not slot.wait_invoked
+                        and not slot.sole_wait_claimed
+                    ):
+                        self._signal_slot_group_if_permitted(slot)
+                    remaining = work_deadline_monotonic - monotonic_now()
+                    if remaining <= 0:
+                        continue
+                    _clamp_sleep(
+                        min(0.05, remaining),
+                        sleeper=_resolve_sleeper(monotonic_now, None),
+                    )
+                    continue
+                if self._slot_skipped_for_lease_cleanup(slot):
+                    continue
+                returncode = self._attempt_sole_wait(
+                    slot,
+                    proc,
+                    owner="daemon",
+                    deadline_monotonic=work_deadline_monotonic,
+                    monotonic_now=monotonic_now,
+                )
+                if returncode is None and not slot.wait_invoked:
+                    continue
+                if self._slot_skipped_for_lease_cleanup(slot):
+                    continue
+                self._attempt_anchor_close(slot, owner="daemon")
                 if self._slot_complete(slot, monotonic_now=monotonic_now):
                     completed_slots.append((slot, generation_at_discovery))
             except BaseException:
@@ -513,23 +1354,23 @@ class _AutonomousReaper:
     ) -> bool:
         sleeper = _resolve_sleeper(monotonic_now, None)
         while monotonic_now() < deadline_monotonic:
+            now = monotonic_now()
             self._drain_once(
-                work_deadline_monotonic=deadline_monotonic,
+                work_deadline_monotonic=min(
+                    deadline_monotonic,
+                    now + _DRAIN_ONCE_WORK_BUDGET_SECONDS,
+                ),
                 monotonic_now=monotonic_now,
             )
             with self._lock:
                 drained = not self._slots
             if drained:
                 return True
-            before = monotonic_now()
+            before = now
             sleeper(0.02)
             after = monotonic_now()
             if not _uses_real_monotonic(monotonic_now) and after <= before:
                 return False
-        self._drain_once(
-            work_deadline_monotonic=deadline_monotonic,
-            monotonic_now=monotonic_now,
-        )
         with self._lock:
             return not self._slots
 
@@ -538,7 +1379,7 @@ class _AutonomousReaper:
             try:
                 now = time.monotonic()
                 self._drain_once(
-                    work_deadline_monotonic=now + 0.25,
+                    work_deadline_monotonic=now + _DRAIN_ONCE_WORK_BUDGET_SECONDS,
                     monotonic_now=time.monotonic,
                 )
             except BaseException:
@@ -668,38 +1509,15 @@ class _DarwinProcessExitAnchor:
     """Kernel exit notification via kqueue EVFILT_PROC NOTE_EXIT."""
 
     def __init__(self, child_pid: int) -> None:
-        if not hasattr(select, "kqueue"):
-            raise OSError("Darwin kqueue process-exit anchor is required")
-        self.child_pid = child_pid
-        self._kq = select.kqueue()
-        self._leader_exited = False
-        self._closed = False
-        kev = select.kevent(
-            child_pid,
-            filter=_EVFILT_PROC,
-            flags=select.KQ_EV_ADD,
-            fflags=_NOTE_EXIT,
-        )
-        try:
-            self._kq.control([kev], 0)
-        except BaseException as registration_exc:
-            close_stage_errors: list[dict[str, str]] = []
-            try:
-                self._kq.close()
-            except BaseException as close_exc:
-                _record_stage_error(
-                    close_stage_errors,
-                    "anchor_registration_close",
-                    close_exc,
-                )
-            self._closed = True
-            if close_stage_errors:
-                setattr(
-                    registration_exc,
-                    _ANCHOR_REGISTRATION_STAGE_ERRORS_ATTR,
-                    close_stage_errors,
-                )
-            raise registration_exc
+        registration = register_darwin_process_exit_anchor(child_pid)
+        if registration.error is not None:
+            raise registration.error
+        assert registration.anchor is not None
+        registered = registration.anchor
+        self.child_pid = registered.child_pid
+        self._kq = registered._kq
+        self._leader_exited = registered._leader_exited
+        self._closed = registered._closed
 
     def poll_leader_exit(self) -> bool:
         if self._leader_exited:
@@ -714,8 +1532,170 @@ class _DarwinProcessExitAnchor:
     def close(self) -> None:
         if self._closed:
             return
-        self._closed = True
         self._kq.close()
+        self._closed = True
+
+
+class _PendingKqueueClose:
+    """Cleanup-only kqueue retained after failed registration close."""
+
+    def __init__(self, kq: object, *, child_pid: int) -> None:
+        self._kq = kq
+        self.child_pid = child_pid
+        self._closed = False
+
+    def close(self) -> bool:
+        if self._closed:
+            return True
+        try:
+            self._kq.close()  # type: ignore[union-attr]
+        except BaseException:
+            return False
+        self._closed = True
+        return True
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+
+@dataclass
+class _DarwinProcessExitAnchorRegistration:
+    anchor: _DarwinProcessExitAnchor | None
+    error: BaseException | None = None
+    pending_kqueue_close: _PendingKqueueClose | None = None
+
+
+def register_darwin_process_exit_anchor(
+    child_pid: int,
+) -> _DarwinProcessExitAnchorRegistration:
+    """Register kqueue anchor; retain cleanup-only kqueue when close fails."""
+    if not hasattr(select, "kqueue"):
+        return _DarwinProcessExitAnchorRegistration(
+            anchor=None,
+            error=OSError("Darwin kqueue process-exit anchor is required"),
+        )
+    kq = select.kqueue()
+    kev = select.kevent(
+        child_pid,
+        filter=_EVFILT_PROC,
+        flags=select.KQ_EV_ADD,
+        fflags=_NOTE_EXIT,
+    )
+    try:
+        kq.control([kev], 0)
+    except BaseException as registration_exc:
+        close_stage_errors: list[dict[str, str]] = []
+        try:
+            kq.close()
+        except BaseException as close_exc:
+            _record_stage_error(
+                close_stage_errors,
+                "anchor_registration_close",
+                close_exc,
+            )
+            pending = _PendingKqueueClose(kq, child_pid=child_pid)
+            if close_stage_errors:
+                setattr(
+                    registration_exc,
+                    _ANCHOR_REGISTRATION_STAGE_ERRORS_ATTR,
+                    close_stage_errors,
+                )
+            return _DarwinProcessExitAnchorRegistration(
+                anchor=None,
+                error=registration_exc,
+                pending_kqueue_close=pending,
+            )
+        if close_stage_errors:
+            setattr(
+                registration_exc,
+                _ANCHOR_REGISTRATION_STAGE_ERRORS_ATTR,
+                close_stage_errors,
+            )
+        return _DarwinProcessExitAnchorRegistration(
+            anchor=None,
+            error=registration_exc,
+        )
+    anchor = _DarwinProcessExitAnchor.__new__(_DarwinProcessExitAnchor)
+    anchor.child_pid = child_pid
+    anchor._kq = kq
+    anchor._leader_exited = False
+    anchor._closed = False
+    return _DarwinProcessExitAnchorRegistration(anchor=anchor, error=None)
+
+
+def close_pending_kqueue_bounded(
+    pending: _PendingKqueueClose,
+    *,
+    deadline_monotonic: float,
+    monotonic_now: Callable[[], float],
+    sleeper: Callable[[float], None] | None = None,
+    max_attempts: int = _PENDING_KQUEUE_MAX_CLOSE_ATTEMPTS,
+) -> tuple[bool, list[dict[str, str]]]:
+    """Shared bounded kqueue close: deadline, iteration cap, clock/sleeper injection."""
+    sleep_fn = _resolve_sleeper(monotonic_now, sleeper)
+    stage_errors: list[dict[str, str]] = []
+    if pending.closed:
+        return True, stage_errors
+    attempts = 0
+    while monotonic_now() < deadline_monotonic and attempts < max_attempts:
+        attempts += 1
+        closed, errors = close_pending_kqueue_registration(pending)
+        stage_errors.extend(errors)
+        if closed:
+            return True, stage_errors
+        remaining = deadline_monotonic - monotonic_now()
+        if remaining <= 0:
+            break
+        before = monotonic_now()
+        sleep_fn(min(remaining, 0.01))
+        after = monotonic_now()
+        if after <= before and not _uses_real_monotonic(monotonic_now):
+            _record_stage_error(
+                stage_errors,
+                "clock_not_progressing",
+                RuntimeError(
+                    "pending kqueue close sleeper did not advance monotonic clock"
+                ),
+            )
+            return False, stage_errors
+    if not pending.closed:
+        if attempts >= max_attempts:
+            _record_stage_error(
+                stage_errors,
+                "retry_budget_exhausted",
+                RuntimeError("pending kqueue close retry budget exhausted"),
+            )
+        else:
+            _record_stage_error(
+                stage_errors,
+                "anchor_registration_close",
+                OSError("pending kqueue close incomplete before deadline"),
+            )
+        return False, stage_errors
+    return True, stage_errors
+
+
+def close_pending_kqueue_registration(
+    pending: _PendingKqueueClose,
+) -> tuple[bool, list[dict[str, str]]]:
+    """Bounded retry owner for cleanup-only kqueue after registration failure."""
+    stage_errors: list[dict[str, str]] = []
+    if pending.closed:
+        return True, stage_errors
+    try:
+        closed = pending.close()
+    except BaseException as exc:
+        _record_stage_error(stage_errors, "anchor_registration_close", exc)
+        return False, stage_errors
+    if not closed:
+        _record_stage_error(
+            stage_errors,
+            "anchor_registration_close",
+            OSError("pending kqueue close failed"),
+        )
+        return False, stage_errors
+    return True, stage_errors
 
 
 def _detach_popen_streams(
@@ -790,6 +1770,198 @@ def _observe_communication_complete(
     """Pure observation: pipe EOF plus leader exit anchor; no group finalization."""
     del owned_pgid
     return stdout_eof and stderr_eof and leader_exit_observed
+
+
+def observe_term_grace_until(
+    owned_pgid: int,
+    *,
+    sample_until_monotonic: float,
+    monotonic_now: Callable[[], float],
+    sleeper: Callable[[float], None],
+    leader_exit_poll: Callable[[], bool] | None = None,
+) -> None:
+    """Poll group/leader through typed TERM grace deadline."""
+    while monotonic_now() < sample_until_monotonic:
+        try:
+            gone, _status = _owned_process_group_gone(owned_pgid)
+            if gone is True:
+                return
+            if leader_exit_poll is not None and leader_exit_poll():
+                return
+        except BaseException:
+            return
+        before = monotonic_now()
+        remaining = sample_until_monotonic - before
+        if remaining <= 0:
+            return
+        _clamp_sleep(min(0.05, remaining), sleeper=sleeper)
+        after = monotonic_now()
+        if not _uses_real_monotonic(monotonic_now) and after <= before:
+            return
+
+
+def drain_owned_client_reaper(
+    *,
+    deadline_monotonic: float,
+    monotonic_now: Callable[[], float] = time.monotonic,
+) -> bool:
+    return _REAPER.wait_drained(
+        deadline_monotonic=deadline_monotonic,
+        monotonic_now=monotonic_now,
+    )
+
+
+def owned_client_reaper_incomplete_count() -> int:
+    return _REAPER.incomplete_slot_count()
+
+
+def owned_client_reaper_active_count() -> int:
+    return _REAPER.active_slot_count()
+
+
+def mark_owned_client_lease_cleanup_active(slot: _ReaperSlot) -> None:
+    _REAPER.mark_lease_cleanup_active(slot)
+
+
+def try_activate_owned_client_lease_cleanup(slot: _ReaperSlot) -> bool:
+    return _REAPER.try_activate_lease_cleanup(slot)
+
+
+def owned_client_slot_state_snapshot(slot: _ReaperSlot) -> dict[str, object]:
+    return _REAPER.slot_state_snapshot(slot)
+
+
+def clear_owned_client_lease_cleanup_active(slot: _ReaperSlot) -> bool:
+    return _REAPER.clear_lease_cleanup_active(slot)
+
+
+def launch_owned_client_on_reserved_slot(
+    slot: _ReaperSlot,
+    args: Sequence[str | bytes],
+    *,
+    popen_kwargs: Mapping[str, object] | None = None,
+    **kwargs: object,
+) -> subprocess.Popen[bytes]:
+    return _REAPER.launch_on_reserved_slot(
+        slot,
+        args,
+        popen_kwargs=popen_kwargs,
+        **kwargs,
+    )
+
+
+def bind_proc_to_owned_client_reaper_slot(
+    slot: _ReaperSlot,
+    proc: subprocess.Popen[bytes],
+) -> None:
+    _REAPER.bind_proc_to_reserved_slot(slot, proc)
+
+
+def complete_owned_client_lease_cleanup(
+    proc: subprocess.Popen[bytes],
+    *,
+    owned_pgid: int | None,
+    slot: _ReaperSlot,
+    monotonic_now: Callable[[], float],
+    anchor: _DarwinProcessExitAnchor | None = None,
+    wait_invoked: bool = False,
+    anchor_closed: bool = False,
+    identity_proven: bool = False,
+    finalize_if_complete: bool,
+) -> str:
+    return _REAPER.complete_lease_cleanup_transition(
+        proc,
+        owned_pgid=owned_pgid,
+        slot=slot,
+        monotonic_now=monotonic_now,
+        anchor=anchor,
+        wait_invoked=wait_invoked,
+        anchor_closed=anchor_closed,
+        identity_proven=identity_proven,
+        finalize_if_complete=finalize_if_complete,
+    )
+
+
+def owned_client_sole_wait_completed(slot: _ReaperSlot) -> bool:
+    return _REAPER.sole_wait_completed(slot)
+
+
+def set_owned_client_daemon_sole_wait_barrier(callback: Callable[[], None] | None) -> None:
+    _REAPER._before_daemon_sole_wait = callback
+
+
+def set_owned_client_lease_sole_wait_barrier(callback: Callable[[], None] | None) -> None:
+    _REAPER._before_lease_sole_wait = callback
+
+
+def set_owned_client_lease_activation_barrier(callback: Callable[[], None] | None) -> None:
+    _REAPER._before_lease_activation = callback
+
+
+def set_owned_client_lease_killpg_barrier(callback: Callable[[], None] | None) -> None:
+    _REAPER._before_lease_killpg = callback
+
+
+def set_owned_client_daemon_killpg_barrier(callback: Callable[[], None] | None) -> None:
+    _REAPER._before_daemon_killpg = callback
+
+
+def owned_client_barrier_hooks_clear() -> bool:
+    return (
+        _REAPER._before_daemon_sole_wait is None
+        and _REAPER._before_lease_sole_wait is None
+        and _REAPER._before_lease_activation is None
+        and _REAPER._before_lease_killpg is None
+        and _REAPER._before_daemon_killpg is None
+        and _REAPER._after_popen_before_bind is None
+    )
+
+
+def set_owned_client_sole_wait_barrier(callback: Callable[[], None] | None) -> None:
+    set_owned_client_daemon_sole_wait_barrier(callback)
+
+
+def try_claim_owned_client_sole_wait(slot: _ReaperSlot, *, owner: str = "lease") -> bool:
+    return _REAPER.try_claim_sole_wait(slot, owner=owner)
+
+
+def mark_owned_client_sole_wait_completed(slot: _ReaperSlot) -> None:
+    _REAPER.mark_sole_wait_completed(slot)
+
+
+def try_claim_owned_client_lease_killpg(slot: _ReaperSlot) -> int | None:
+    return _REAPER.try_claim_killpg(slot, owner="lease")
+
+
+def try_permit_owned_client_lease_killpg(slot: _ReaperSlot) -> int | None:
+    """Alias: durable lease killpg claim (must release_killpg_claim in finally)."""
+    return try_claim_owned_client_lease_killpg(slot)
+
+
+def release_owned_client_killpg_claim(
+    slot: _ReaperSlot, *, owner: str = "lease", token: int
+) -> None:
+    _REAPER.release_killpg_claim(slot, owner=owner, token=token)
+
+
+def attempt_owned_client_sole_wait(
+    slot: _ReaperSlot,
+    proc: subprocess.Popen[bytes],
+    *,
+    deadline_monotonic: float,
+    monotonic_now: Callable[[], float],
+) -> int | None:
+    return _REAPER._attempt_sole_wait(
+        slot,
+        proc,
+        owner="lease",
+        deadline_monotonic=deadline_monotonic,
+        monotonic_now=monotonic_now,
+    )
+
+
+def close_owned_client_anchor_once(slot: _ReaperSlot) -> bool:
+    return _REAPER._attempt_anchor_close(slot, owner="lease")
 
 
 def _observe_group_gone_until(
@@ -924,6 +2096,7 @@ def _run_owned_cleanup(
             cleanup_exception = cleanup_exception or exc
 
     retained_in_reaper = False
+    completed_without_retention = False
     try:
         if not reaped or (owned_pgid is not None and owned_group_gone is not True):
             if reaper_slot is not None:
@@ -932,6 +2105,10 @@ def _run_owned_cleanup(
                     owned_pgid=owned_pgid,
                     slot=reaper_slot,
                     monotonic_now=monotonic_now,
+                    anchor=anchor,
+                    wait_invoked=proc.returncode is not None,
+                    anchor_closed=False,
+                    identity_proven=owned_pgid is not None,
                 )
                 if not retained_in_reaper:
                     _record_stage_error(
@@ -940,21 +2117,75 @@ def _run_owned_cleanup(
                         RuntimeError("reaper retention failed"),
                     )
         elif reaper_slot is not None:
+            # Wait state only here; finalize after optional anchor close.
+            completed_without_retention = True
+            _REAPER.sync_slot_completion(
+                reaper_slot,
+                wait_invoked=proc.returncode is not None,
+                anchor_closed=False,
+            )
+    except BaseException as exc:
+        _record_stage_error(stage_errors, "registry", exc)
+        cleanup_exception = cleanup_exception or exc
+
+    if anchor is not None and not retained_in_reaper:
+        anchor_close_ok = False
+        try:
+            anchor.close()
+            anchor_close_ok = True
+        except BaseException as exc:
+            _record_stage_error(stage_errors, "anchor", exc)
+            cleanup_exception = cleanup_exception or exc
+            # Never mark anchor_closed or finalize after a failed close.
+            if reaper_slot is not None:
+                try:
+                    retained_in_reaper = _REAPER.retain_incomplete(
+                        proc,
+                        owned_pgid=owned_pgid,
+                        slot=reaper_slot,
+                        monotonic_now=monotonic_now,
+                        anchor=anchor,
+                        wait_invoked=proc.returncode is not None,
+                        anchor_closed=False,
+                        identity_proven=owned_pgid is not None,
+                    )
+                    if not retained_in_reaper:
+                        _record_stage_error(
+                            stage_errors,
+                            "registry",
+                            RuntimeError(
+                                "reaper retention failed after anchor close error"
+                            ),
+                        )
+                except BaseException as retain_exc:
+                    _record_stage_error(stage_errors, "registry", retain_exc)
+                    cleanup_exception = cleanup_exception or retain_exc
+            completed_without_retention = False
+        if (
+            reaper_slot is not None
+            and completed_without_retention
+            and anchor_close_ok
+        ):
+            try:
+                _REAPER.sync_slot_completion(
+                    reaper_slot,
+                    wait_invoked=proc.returncode is not None,
+                    anchor_closed=True,
+                )
+            except BaseException as exc:
+                _record_stage_error(stage_errors, "registry", exc)
+                cleanup_exception = cleanup_exception or exc
+
+    if completed_without_retention and reaper_slot is not None:
+        try:
             _REAPER.try_finalize(
                 proc,
                 owned_pgid=owned_pgid,
                 slot=reaper_slot,
                 monotonic_now=monotonic_now,
             )
-    except BaseException as exc:
-        _record_stage_error(stage_errors, "registry", exc)
-        cleanup_exception = cleanup_exception or exc
-
-    if anchor is not None:
-        try:
-            anchor.close()
         except BaseException as exc:
-            _record_stage_error(stage_errors, "anchor", exc)
+            _record_stage_error(stage_errors, "registry", exc)
             cleanup_exception = cleanup_exception or exc
 
     return _CleanupOutcome(
@@ -1434,22 +2665,26 @@ def run_bounded_subprocess(
             monotonic_now=monotonic_now,
         )
         try:
-            proc = subprocess.Popen(
+            proc = _REAPER.launch_on_reserved_slot(
+                reaper_slot,
                 list(cmd),
                 stdout=subprocess.PIPE if capture_output else None,
                 stderr=subprocess.PIPE if capture_output else None,
                 env=dict(env) if env is not None else None,
                 text=False,
                 start_new_session=True,
+                monotonic_now=monotonic_now,
             )
             child_pid = proc.pid
             owned_pgid = _verify_owned_session(child_pid)
-            _REAPER.enrich_slot_after_launch(
+            anchor = _DarwinProcessExitAnchor(child_pid)
+            _REAPER.update_slot_identity_after_launch(
                 reaper_slot,
                 proc,
                 owned_pgid=owned_pgid,
+                anchor=anchor,
+                identity_proven=True,
             )
-            anchor = _DarwinProcessExitAnchor(child_pid)
             prelaunch_complete = True
         except BaseException:
             if proc is None:
@@ -1744,3 +2979,139 @@ def run_preflight_subprocess(
         )
         _copy_executor_result(exc, pde)
         raise pde from exc
+
+
+# Public lifecycle primitives for OwnedProcessGroupLease (P0-02 slice).
+verify_owned_session = _verify_owned_session
+DarwinProcessExitAnchor = _DarwinProcessExitAnchor
+PendingKqueueClose = _PendingKqueueClose
+register_darwin_process_exit_anchor = register_darwin_process_exit_anchor
+close_pending_kqueue_registration = close_pending_kqueue_registration
+close_pending_kqueue_bounded = close_pending_kqueue_bounded
+
+
+def transfer_pending_kqueue_to_reaper_slot(
+    slot: _ReaperSlot,
+    pending: _PendingKqueueClose,
+    proc: subprocess.Popen[bytes],
+    *,
+    owned_pgid: int | None,
+    identity_proven: bool,
+) -> None:
+    _REAPER.transfer_pending_kqueue_close(
+        slot,
+        pending,
+        proc,
+        owned_pgid=owned_pgid,
+        identity_proven=identity_proven,
+    )
+
+
+def close_reaper_slot_pending_kqueue_until(
+    slot: _ReaperSlot,
+    *,
+    deadline_monotonic: float,
+    monotonic_now: Callable[[], float],
+    sleeper: Callable[[float], None] | None = None,
+) -> tuple[bool, list[dict[str, str]]]:
+    return _REAPER.close_pending_kqueue_until(
+        slot,
+        deadline_monotonic=deadline_monotonic,
+        monotonic_now=monotonic_now,
+        sleeper=sleeper,
+    )
+
+
+probe_owned_process_group_gone = _owned_process_group_gone
+observe_owned_process_group_gone_until = _observe_group_gone_until
+record_stage_error = _record_stage_error
+wait_proc_clamped = _wait_proc_clamped
+uses_real_monotonic = _uses_real_monotonic
+clamp_sleep = _clamp_sleep
+
+
+def reserve_owned_client_reaper_slot(
+    *,
+    admission_deadline_monotonic: float,
+    monotonic_now: Callable[[], float],
+) -> _ReaperSlot:
+    return _REAPER.reserve_slot(
+        admission_deadline_monotonic=admission_deadline_monotonic,
+        monotonic_now=monotonic_now,
+    )
+
+
+def release_owned_client_reaper_slot(slot: _ReaperSlot) -> bool:
+    return _REAPER.release_slot(slot)
+
+
+def enrich_owned_client_reaper_slot(
+    slot: _ReaperSlot,
+    proc: subprocess.Popen[bytes],
+    *,
+    owned_pgid: int | None,
+    anchor: _DarwinProcessExitAnchor | None = None,
+    identity_proven: bool = False,
+) -> None:
+    _REAPER.enrich_slot_after_launch(
+        slot,
+        proc,
+        owned_pgid=owned_pgid,
+        anchor=anchor,
+        identity_proven=identity_proven,
+    )
+
+
+def update_owned_client_reaper_slot_identity(
+    slot: _ReaperSlot,
+    proc: subprocess.Popen[bytes],
+    *,
+    owned_pgid: int | None,
+    anchor: _DarwinProcessExitAnchor | None = None,
+    identity_proven: bool = False,
+) -> None:
+    _REAPER.update_slot_identity_after_launch(
+        slot,
+        proc,
+        owned_pgid=owned_pgid,
+        anchor=anchor,
+        identity_proven=identity_proven,
+    )
+
+
+def retain_owned_client_in_reaper(
+    proc: subprocess.Popen[bytes],
+    *,
+    owned_pgid: int | None,
+    slot: _ReaperSlot,
+    monotonic_now: Callable[[], float],
+    anchor: _DarwinProcessExitAnchor | None = None,
+    wait_invoked: bool = False,
+    anchor_closed: bool = False,
+    identity_proven: bool = False,
+) -> bool:
+    return _REAPER.retain_incomplete(
+        proc,
+        owned_pgid=owned_pgid,
+        slot=slot,
+        monotonic_now=monotonic_now,
+        anchor=anchor,
+        wait_invoked=wait_invoked,
+        anchor_closed=anchor_closed,
+        identity_proven=identity_proven,
+    )
+
+
+def finalize_owned_client_reaper(
+    proc: subprocess.Popen[bytes],
+    *,
+    owned_pgid: int | None,
+    slot: _ReaperSlot,
+    monotonic_now: Callable[[], float],
+) -> bool:
+    return _REAPER.try_finalize(
+        proc,
+        owned_pgid=owned_pgid,
+        slot=slot,
+        monotonic_now=monotonic_now,
+    )

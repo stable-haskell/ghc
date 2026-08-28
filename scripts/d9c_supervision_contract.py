@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Callable, Mapping, Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -19,9 +19,17 @@ DEFAULT_PROBE_CONTRACT = ROOT / (
     "oracle/0001/evidence/"
     "2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-contract-v3/probe-contract.json"
 )
+V4_PROBE_CONTRACT = ROOT / (
+    "oracle/0001/evidence/"
+    "2026-08-27T080000Z-0020-rev47-d9c-live-attribution-probe-contract-v4/probe-contract.json"
+)
 REQUIRED_PROBE_CONTRACT_SCHEMA_VERSION = 3
+REQUIRED_V4_PROBE_CONTRACT_SCHEMA_VERSION = 4
 REQUIRED_EXECUTION_EVIDENCE_ID = (
     "2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-execution-v3"
+)
+REQUIRED_V4_EXECUTION_EVIDENCE_ID = (
+    "2026-08-27T080000Z-0020-rev47-d9c-live-attribution-probe-execution-v4"
 )
 
 LAUNCH_CONTRACT_SCHEMA = ROOT / (
@@ -71,6 +79,65 @@ def load_probe_contract(path: Path = DEFAULT_PROBE_CONTRACT) -> dict:
     validate_d9c_supervision_enforcement(data)
     d9c_supervision_deadlines_from_probe_contract(data)
     return data
+
+
+def load_v4_probe_contract(path: Path = V4_PROBE_CONTRACT) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    validate_d9c_v4_supervision_enforcement(data)
+    d9c_supervision_deadlines_from_probe_contract(data)
+    return data
+
+
+def validate_d9c_v4_supervision_enforcement(contract: Mapping[str, object]) -> None:
+    schema_version = contract.get("schema_version")
+    if schema_version != REQUIRED_V4_PROBE_CONTRACT_SCHEMA_VERSION:
+        raise D9cSupervisionContractError(
+            f"schema_version must be {REQUIRED_V4_PROBE_CONTRACT_SCHEMA_VERSION}, "
+            f"got {schema_version!r}"
+        )
+    gate = contract.get("execution_gate")
+    if not isinstance(gate, dict):
+        raise D9cSupervisionContractError("missing execution_gate")
+    evidence_id = gate.get("required_execution_evidence_id")
+    if evidence_id != REQUIRED_V4_EXECUTION_EVIDENCE_ID:
+        raise D9cSupervisionContractError(
+            "required_execution_evidence_id must be "
+            f"{REQUIRED_V4_EXECUTION_EVIDENCE_ID!r}, got {evidence_id!r}"
+        )
+    raw = contract.get("supervision_enforcement")
+    if not isinstance(raw, dict):
+        raise D9cSupervisionContractError("missing supervision_enforcement")
+    if raw.get("stable_owned_client_supervisor_path") != "run_supervised_d9c_stable":
+        raise D9cSupervisionContractError(
+            "stable_owned_client_supervisor_path must be run_supervised_d9c_stable"
+        )
+    if raw.get("execution_permitted") is not False:
+        raise D9cSupervisionContractError("execution_permitted must be false")
+    if raw.get("live_probe_permitted") is not False:
+        raise D9cSupervisionContractError("live_probe_permitted must be false")
+    cleanup_status = raw.get("cleanup_reserve_seconds_status")
+    if cleanup_status != "pending_p0_02_adversarial_review":
+        raise D9cSupervisionContractError(
+            "cleanup_reserve_seconds_status must be pending_p0_02_adversarial_review"
+        )
+    if raw.get("p0_03_daemon_disappearance_status") != "open":
+        raise D9cSupervisionContractError(
+            "p0_03_daemon_disappearance_status must be open"
+        )
+
+
+def validate_probe_contract_schema_aware(contract: Mapping[str, object]) -> None:
+    """Route enforcement validation by schema_version (V3 vs V4)."""
+    schema_version = contract.get("schema_version")
+    if schema_version == REQUIRED_V4_PROBE_CONTRACT_SCHEMA_VERSION:
+        validate_d9c_v4_supervision_enforcement(contract)
+        return
+    if schema_version == REQUIRED_PROBE_CONTRACT_SCHEMA_VERSION:
+        validate_d9c_supervision_enforcement(contract)
+        return
+    raise D9cSupervisionContractError(
+        f"unsupported probe contract schema_version: {schema_version!r}"
+    )
 
 
 def d9c_caps_from_schema(schema: Mapping[str, object] | None = None) -> D9cSupervisionCaps:
@@ -236,6 +303,16 @@ def effective_d9c_no_output_seconds(no_output_seconds: int | None) -> int:
     return d9c_caps_from_schema().no_output_seconds
 
 
+def validate_d9c_required_cleanup_policy(cleanup_policy: str) -> None:
+    from agent_supervisor import STABLE_OWNED_CLIENT_CLEANUP_POLICY
+
+    if cleanup_policy != STABLE_OWNED_CLIENT_CLEANUP_POLICY:
+        raise D9cSupervisionContractError(
+            "D9c requires supervision cleanup policy "
+            f"{STABLE_OWNED_CLIENT_CLEANUP_POLICY!r}, got {cleanup_policy!r}"
+        )
+
+
 def run_supervised_d9c_check(
     argv: Sequence[str],
     cwd: Path,
@@ -250,25 +327,58 @@ def run_supervised_d9c_check(
     poll_seconds: float = 0.2,
     drv_token: str | None = None,
     process_cap_observer: object | None = None,
+    observer_session: object | None = None,
+    monotonic_now: Callable[[], float] | None = None,
+    probe_contract: Mapping[str, object] | None = None,
 ) -> object:
-    """Bounded D9c wrapper: 1200s no-output default, complete-tree process cap."""
-    from agent_supervisor import run_supervised
+    """Bounded D9c wrapper: stable owned-client path + complete-tree process cap."""
+    import time as _time
+
+    from agent_supervisor import (
+        STABLE_OWNED_CLIENT_CLEANUP_POLICY,
+        fail_closed_complete_tree_process_cap_observer,
+        run_supervised,
+    )
+    from d9c_subprocess_budget import ObserverSession
+    from d9c_supervision_timeline import D9cSupervisionTimeline
     from nix_tree_attribution import make_complete_tree_process_cap_observer
 
-    caps = d9c_caps_from_schema()
-    effective_no_output = effective_d9c_no_output_seconds(no_output_seconds)
-    effective_wall = wall_seconds if wall_seconds is not None else caps.wall_seconds
+    now_fn = monotonic_now or _time.monotonic
+    contract = probe_contract
+    if contract is None:
+        contract = load_v4_probe_contract()
+    caps_raw = contract.get("caps")
+    if not isinstance(caps_raw, dict):
+        raise D9cSupervisionContractError("missing caps")
+    probe_wall = int(caps_raw["wall_seconds"])
+    probe_no_output = int(caps_raw["no_output_seconds"])
+    effective_no_output = (
+        no_output_seconds if no_output_seconds is not None else probe_no_output
+    )
+    effective_wall = wall_seconds if wall_seconds is not None else probe_wall
     validate_d9c_supervision_caps(
         no_output_seconds=effective_no_output,
         wall_seconds=effective_wall,
     )
+    session = observer_session
+    if session is None:
+        session = ObserverSession.start(monotonic_now=now_fn)
+    t0 = session.launch_started_monotonic
+    deadlines = d9c_supervision_deadlines_from_probe_contract(contract)
+    timeline = D9cSupervisionTimeline.from_d9c_supervision_deadlines(t0, deadlines)
     observer = process_cap_observer
-    if observer is None and drv_token:
-        deadlines = d9c_supervision_deadlines_from_probe_contract()
-        observer = make_complete_tree_process_cap_observer(
-            drv_token,
-            supervision_deadlines=deadlines,
-        )
+    if observer is None:
+        if drv_token:
+            observer = make_complete_tree_process_cap_observer(
+                drv_token,
+                supervision_deadlines=deadlines,
+                observer_session=session,
+                monotonic_now=now_fn,
+            )
+        else:
+            observer = fail_closed_complete_tree_process_cap_observer
+    cleanup_policy = STABLE_OWNED_CLIENT_CLEANUP_POLICY
+    validate_d9c_required_cleanup_policy(cleanup_policy)
     return run_supervised(
         argv=argv,
         cwd=cwd,
@@ -280,6 +390,10 @@ def run_supervised_d9c_check(
         max_processes=max_processes,
         max_log_bytes=max_log_bytes,
         poll_seconds=poll_seconds,
+        cleanup_policy=cleanup_policy,
         process_cap_metric=D9C_PROCESS_CAP_METRIC,
         process_cap_observer=observer,
+        launch_started_monotonic=t0,
+        supervision_timeline=timeline,
+        monotonic_now=now_fn,
     )

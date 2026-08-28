@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "files": {
+    "README.md": "a7033678b17f1e12dbf17c863b08d685792eb627a56e0061d8ffb03f5aabaa07",
+    "contract-binding-record.json": "28bfbb25f9a5224185775f4ea61eb8e71d08e2099b75fbded4d6e80c8089081b",
+    "SHA256SUMS": "79763f07c80f0e0f69cc30c238f8894d33905cb22c50d2f0f0faee285867e772"
+  }
+}

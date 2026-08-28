@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_invalidated_gate_capture",
+  "recorded_at": "2026-08-28T054800Z",
+  "capture_path": "/tmp/slice2-fourteenth-full-bounded.out",
+  "state_command": "timeout 240 env PYTHONWARNINGS=error::ResourceWarning python3 -m unittest tests.provenance.test_d9c_p0_slice2_stable_supervisor tests.provenance.test_d9c_p0_slice2_parent_red_characterization -v",
+  "known_exit_code": 124,
+  "failure_class": "wall_timeout_truncated_before_suite_complete",
+  "bytes_and_hash_unavailable_reason": "capture overwritten by subsequent attempts including pre-fix completed failure and final green replacement",
+  "successful_replacement": {
+    "capture_path": "/tmp/slice2-fourteenth-full-bounded.out",
+    "state_command": "timeout 300 env PYTHONWARNINGS=error::ResourceWarning python3 -m unittest tests.provenance.test_d9c_p0_slice2_stable_supervisor tests.provenance.test_d9c_p0_slice2_parent_red_characterization -v",
+    "exit_code": 0,
+    "tests_completed": 127,
+    "sha256": "4105961d215b03a106e5491368adae45c040da6d14e59deb58bc20a7950f2e81"
+  },
+  "note": "Meta-only invalidation; do not reconstruct missing 240s-truncated bytes."
+}

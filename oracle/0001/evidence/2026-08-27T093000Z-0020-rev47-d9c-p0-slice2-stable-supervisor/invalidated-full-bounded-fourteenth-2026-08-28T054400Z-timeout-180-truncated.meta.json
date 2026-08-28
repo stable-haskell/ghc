@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_invalidated_gate_capture",
+  "recorded_at": "2026-08-28T054400Z",
+  "capture_path": "/tmp/slice2-fourteenth-full-bounded.out",
+  "state_command": "timeout 180 env PYTHONWARNINGS=error::ResourceWarning python3 -m unittest tests.provenance.test_d9c_p0_slice2_stable_supervisor tests.provenance.test_d9c_p0_slice2_parent_red_characterization -v",
+  "known_exit_code": 124,
+  "failure_class": "wall_timeout_truncated_before_suite_complete",
+  "bytes_and_hash_unavailable_reason": "capture overwritten by subsequent 200s full-suite attempt to the same /tmp path",
+  "note": "Meta-only invalidation; do not reconstruct missing 180s-truncated bytes."
+}

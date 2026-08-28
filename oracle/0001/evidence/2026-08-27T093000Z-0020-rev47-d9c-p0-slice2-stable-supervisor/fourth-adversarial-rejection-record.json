@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_adversarial_rejection",
+  "review_sequence": 4,
+  "recorded_at": "2026-08-28T051200Z",
+  "evidence_id": "2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "staged_diff_sha256": "8781f6a05ff56f663710298c986d46819a55df7e3fa1be5ec38277d2c6eb356e",
+  "reviewed_code_paths_diff_sha256": "dcd687feff226a6c06894ed82a92552b91ba73c3d0dfd25f912c1e4be7d17bce",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Fourth adversarial review rejected the staged slice at exact staged SHA 8781f6a0\u2026 / reviewed digest dcd687fe\u2026. commit_permitted false; live_probe_permitted false.",
+  "open_p0": [
+    "P0-1 try_permit_killpg releases lock before group probe/killpg; need durable locked signal claim exclusive with lease activation, sole-wait, and anchor close until signal attempt finishes; daemon and lease barriers after claim before signal",
+    "P0-2 preflight resolves V4 then calls legacy V3-only validation; route schema-aware V4 validation",
+    "P0-3 verify_execution_review omits resolved contract path (hashes V3); pass exact resolved V4 path; positive V4 / negative V3 hash tests before Popen",
+    "P0-4 regenerate execution-v4 README/binding/SHA256SUMS/artifact-hashes; include both local hash files in reviewed-path digest; V4 bd2a9896\u2026"
+  ],
+  "open_p1": [
+    "P1 remove production orphan-slot release for lifecycle-inaccurate mocked _run_owned_cleanup; Slice2 must exercise real lifecycle owner boundary; do not claim same-process combined green under frozen Slice1 mock contamination; correct green-test-summary make-ready 196.3s binding"
+  ],
+  "status": "fourth_rejection_recorded_remediation_in_progress"
+}

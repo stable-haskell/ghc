@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_ops_incident",
+  "recorded_at": "2026-08-28T031800Z",
+  "evidence_id": "2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "review_sequence": 3,
+  "summary": "Stale test-created sleeper kept a suite capture pipe open; a later coordinator used forbidden pattern kill.",
+  "stale_test_descendant": {
+    "pid": 38809,
+    "pgid": 38809,
+    "ppid_at_discovery": 1,
+    "command": "Python -c 'import time; time.sleep(600)'",
+    "role": "orphan leftover from slice2 unittest sleeper argv; stdout/stderr still attached to a prior `tail` pipeline after the timed Python parent exited",
+    "operator_action": "validated exact PID/PGID/command then terminated only PGID 38809 (no pattern kill)",
+    "status": "terminated_by_operator"
+  },
+  "accidental_broad_pkill": {
+    "forbidden_action": "pkill -f / pkill pattern kill against test_d9c_p0_slice2 / unittest process names",
+    "when": "2026-08-28T03:08Z coordinator follow-up after hung full-suite pipelines",
+    "why_forbidden": "AGENTS/ops rule: resolve exact owned PID/PGID first; never pattern-kill. Broad pkill can hit unrelated monitors and unrelated sleepers.",
+    "prior_related_note": "docs/progress Operations note already records a coordinator pkill -f that killed an independent sleep 600 monitor (2026-08-27).",
+    "remediation": "no pkill/pkill -f; external-file verbose/per-test runs without tail pipelines; local finally cleanup of exact owned pgid; tearDownModule asserts only"
+  },
+  "follow_on_orphan_same_class": {
+    "pid": 71024,
+    "pgid": 71024,
+    "command": "Python -c import time; time.sleep(600)",
+    "discovered_at": "2026-08-28T03:23Z",
+    "action": "validated exact PID==PGID and command substring sleep(600); terminated only PGID 71024 via kill -TERM/-KILL -71024",
+    "status": "terminated_after_validation"
+  },
+  "capture_hygiene": {
+    "forbidden": [
+      "tail pipelines that inherit pipes children can keep open",
+      "pkill / pkill -f / any pattern kill",
+      "module-level tearDown repair of barrier hooks or reaper slots"
+    ],
+    "required": [
+      "bounded per-test or verbose unittest writing directly to an external file",
+      "resolve exact owned PIDs/PGIDs before cleanup",
+      "each barrier/sleeper test finally: release Events, clear hooks, join threads with timeout+assert, terminate exact owned pgid"
+    ]
+  }
+}

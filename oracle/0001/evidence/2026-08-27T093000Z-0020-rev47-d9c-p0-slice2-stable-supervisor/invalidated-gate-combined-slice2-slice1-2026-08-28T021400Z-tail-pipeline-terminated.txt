@@ -1,0 +1,1 @@
+Invalid combined gate capture (tail pipeline). Operator terminated exact PGID 84759 after Slice1 ran unbounded >3 minutes. No authoritative test output retained.

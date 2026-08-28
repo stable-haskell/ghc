@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_adversarial_rejection",
+  "review_sequence": 12,
+  "recorded_at": "2026-08-28T043000Z",
+  "evidence_id": "2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "staged_diff_sha256": "d3c35021bf61c68c25d806925377210471aae12a77f97cf55dd0f464046cf9d8",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "reviewed_code_paths_diff_sha256": "d99df55e6bf9e86c712718a12edd30fe3e9c852d724f34b60dc7e463f60be3c6",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Twelfth adversarial review rejected the staged slice at exact staged SHA d3c35021…cf9d8 / reviewed digest d99df55e…be3c6. commit_permitted false; live_probe_permitted false; execution_permitted false.",
+  "open_p1": [
+    "P1-1 Remove module-wide subprocess.Popen replacement and global pending-unbound-proc queue. Add reservation-bound launch helper (launch_on_reserved_slot / bind_proc_to_reserved_slot) that Popen-enriches atomically. Migrate every production launch path. Tests: exited-but-unwaited child cannot bind; unrelated concurrent Popen cannot bind slot; two simultaneous reservations bind exact procs. Preserve strict transition identity and protected Slice1 byte-identical behavior.",
+    "P1-2 close_pending_kqueue_until must use injected or consistently resolved sleeper with monotonic_now and detect non-progressing clock after sleep; return false with structured stage error clock_not_progressing; never loop past deadline. Add constant-clock regression."
+  ],
+  "open_p2": [],
+  "twelfth_observed_gate_capture_sha256": {
+    "make_ready_bounded_authoritative": "21b7b91a23949e56cfaa002f7d657839a47a59a9de0c36682bbcfc7605d3f2fd",
+    "slice2_failfast": "81ec6b71185e69a3f7b92439e075ad5866cc1d3ef7cba738b63681870cfd06d7",
+    "slice2_separate_with_parent": "01251b3a9cc32f6eb60c801c17cdf2a4568913adcfe2a3e436ba2fce6e32604a",
+    "slice1_separate": "ae286732887264b9e01053cca7204746b6b047c15a398b99af6da5ea29f5af75",
+    "slice1_protected_pair": "845360feb6a2f57bac88ab8dc077b8f6c12222e113ad460dde3df465daf55311",
+    "d9c_attribution_probe_check": "89fe10bfbcc148fd72258db11a3cec21872b1eca11bad1da17045e474a4c97a7"
+  },
+  "status": "twelfth_rejection_remediated_awaiting_thirteenth_review",
+  "remediation_note": "Thirteenth remediation: reservation-bound launch_on_reserved_slot + bind_proc_to_reserved_slot; launch_bind_pending harness retain path for byte-identical Slice1; close_pending_kqueue_until clock_not_progressing; ThirteenthAdversarialRemediationTests; production paths migrated (run_bounded_subprocess, OwnedProcessGroupLease.launch). Protected Slice1 142/142 green; Slice2 121 failfast / 127 with parent."
+}

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_diagnostic_record",
+  "original_external_path": "/tmp/slice2-orphan-slot-green-sameproc.out",
+  "invalidated_at": "2026-08-28T04:21:00+09:00",
+  "invalidation_reason": "Harness error, not behavioral lifecycle result: spawned child lacked scripts/ on sys.path / PYTHONPATH, raising ModuleNotFoundError: No module named 'd9c_subprocess_budget' before any Slice1/Slice2 same-process sequence ran. Must not be treated as red/green for the apply_cleanup orphan-slot release path. Original /tmp file was later overwritten by a path-corrected attempt; bytes below are restored from the session capture of the failed harness run (pid=11036).",
+  "outcome": "EXIT:1 (ModuleNotFoundError harness)",
+  "pid": 11036,
+  "pgid": 11036,
+  "wall_cap_seconds": 120,
+  "preserved_as": "invalidated-diagnostic-output-2026-08-28T042100Z-orphan-slot-sameproc-harness-import-path-failed.txt",
+  "behavioral_judgment_permitted": false
+}

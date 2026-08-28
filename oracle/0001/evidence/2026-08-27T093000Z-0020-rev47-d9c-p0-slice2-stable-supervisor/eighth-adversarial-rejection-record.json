@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_adversarial_rejection",
+  "review_sequence": 8,
+  "recorded_at": "2026-08-28T010100Z",
+  "evidence_id": "2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "staged_diff_sha256": "ecc0487ed36234b4cc15b990a1f24f68267cfa4f6a33e24de8abf6f3b059e76a",
+  "reviewed_code_paths_diff_sha256": "def5dc077780a2f5fb1c066ca233484fc8359a8c5f5ff6eaa643315d59a30c91",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Eighth adversarial review rejected the staged slice at exact staged SHA ecc0487e\u2026e76a / reviewed digest def5dc07\u20260c91. commit_permitted false; live_probe_permitted false; execution_permitted false.",
+  "open_p1": [
+    "P1-1 retain_incomplete: checks only exact registration/proc identity and accepts active signal/wait/anchor-close/lease lifecycle states. Replace clear-then-retain with one locked reaper transition requiring exact registration, exact proc, active lease ownership, and no conflicting wait/signal/close claim; atomically clear lease ownership and either finalize or mark incomplete. Negative tests for every conflicting state, especially active daemon signal claim. Correct evidence claims that invalid states are rejected.",
+    "P1-2 registration-failure kqueue close: constructor raises before OwnedProcessGroupLease.launch assigns anchor; failed close loses cleanup ownership; test-only partial-object capture via monkey-patched __init__. Use factory/explicit result exposing cleanup ownership on registration failure; retain cleanup-only kqueue until close succeeds; verified-session launch failure gets bounded pre-wait cleanup route. Integration regression through OwnedProcessGroupLease.launch without test-only partial-object capture."
+  ],
+  "additional_required_fixes": [
+    "Replace vacuous assertTrue(... or True) near Slice2 test line 3731",
+    "Hash-bind all external gate captures in ninth bindings"
+  ],
+  "eighth_observed_gate_capture_sha256": {
+    "make_ready": "43bad36c292460e47f14c82ab18ac396388dca1d3e4f7505ccae446bae134bbc",
+    "slice1": "48a6425cc835509629b5d6574a253458a5fafa765d1fb1269c0d222815bac606",
+    "slice2": "5fa5b73160bb54919a1d5144fd401d3d16498e49004c4d17b2f696e6b5158b3b",
+    "d9c_attribution_probe_check": "77a6b899491da8bb1ed753cb383e3dfabdbb6b3e51513ee5536fbac604b0c514"
+  },
+  "evidence_notes": [
+    "Seventh-rejection remediations were under eighth review package",
+    "Full final staged SHA remains external/non-self-embeddable in hashed evidence",
+    "Second adversarial rejection: standalone record absent; theme count unavailable; reconstructibility false"
+  ],
+  "status": "eighth_rejection_remediated_awaiting_ninth_review",
+  "remediation_note": "Eighth-rejection remediations: complete_lease_cleanup_transition atomic path when lease owns cleanup; retain_incomplete rejects in-progress signal/wait/close claims and active lease ownership; register_darwin_process_exit_anchor factory with PendingKqueueClose cleanup owner; launch integration regression; vacuous assert fixed. Awaiting ninth fresh review."
+}

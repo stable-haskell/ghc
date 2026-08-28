@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_adversarial_rejection",
+  "review_sequence": 5,
+  "recorded_at": "2026-08-28T064600Z",
+  "evidence_id": "2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "staged_diff_sha256": "b0d0bdb6e4ceecb95f21964b420f509a18611e4974edafd58014e5f8bd93f87b",
+  "reviewed_code_paths_diff_sha256": "b09e3fda6156c180f3f825b84929e987b26cc6debb12d79b26a7cff8676484b6",
+  "staged_file_count": 49,
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Fifth adversarial review rejected the staged slice at exact staged SHA b0d0bdb6… / reviewed digest b09e3fda…. commit_permitted false; live_probe_permitted false; execution_permitted false.",
+  "open_p0": [
+    "P0-1 run_probe_cli calls load_probe_contract() default V3; CLI must explicitly load one exact V4 source; CLI default-V4 plus V3-rejection-before-Popen tests",
+    "P0-2 review hashes a schema-selected file while launch accepts separate in-memory mapping; refactor to one resolved contract source read (same bytes for digest, parse, validation, authorization, argv); injected mapping must match bound bytes or HOLD before Popen; modified client_argv --impure rejection and TOCTOU/path ambiguity tests"
+  ],
+  "open_p1": [
+    "P1 _run_owned_cleanup must never set anchor_closed true after close raises or finalize/remove; retain/HOLD with truthful stage error for autonomous retry; failed-close then retry-close test"
+  ],
+  "open_proactive": [
+    "Replace Boolean signal_claimed with owner+generation/token claim; release requires matching owner/token; duplicate lease activation rejects; wrong-owner/stale-token/duplicate-activation tests"
+  ],
+  "evidence_notes": [
+    "Final package must bind the future final handoff, not stale 204.5s/215.8s make-ready claims",
+    "Actual staged file count at rejection was 49",
+    "Second adversarial rejection: no standalone preserved record found under 093000Z; reconstructibility false — do not invent a record"
+  ],
+  "remediation_note": "Fifth-rejection remediations implemented: CLI exact V4 ResolvedProbeContract; single-source byte binding with fresh-from-bytes data and verify_execution_review mapping equality; failed anchor-close retain/HOLD + retry; owner+token killpg claim and duplicate lease activation rejection. Awaiting sixth fresh review on immutable post-gate bytes.",
+  "status": "fifth_rejection_remediated_awaiting_sixth_review"
+}

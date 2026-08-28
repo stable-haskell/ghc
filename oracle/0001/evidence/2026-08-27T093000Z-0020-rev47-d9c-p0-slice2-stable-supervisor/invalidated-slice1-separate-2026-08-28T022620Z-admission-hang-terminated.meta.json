@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate_capture",
+  "invalidated_at": "2026-08-28T02:26:20Z",
+  "invalidation_reason": "Separate Slice1 gate hung >9 minutes at 128 dots with no exit file; root cause diagnosed as retain_incomplete deadlock re-entering reaper lock via enrich_slot_after_launch inside _require_exact_slot_proc; operator terminated exact PGID 94847.",
+  "command": "PYTHONWARNINGS=error::ResourceWarning python3 -m unittest tests.provenance.test_d9c_p0_slice1_subprocess_deadlines > /tmp/slice1-separate-eleventh-prep.out 2>&1",
+  "terminated_pgid": 94847,
+  "partial_output_bytes": 128,
+  "partial_output_note": "128 unittest progress dots only; test_admission_denied_while_slot_held_by_incomplete_child never completed",
+  "authoritative_capture": false
+}

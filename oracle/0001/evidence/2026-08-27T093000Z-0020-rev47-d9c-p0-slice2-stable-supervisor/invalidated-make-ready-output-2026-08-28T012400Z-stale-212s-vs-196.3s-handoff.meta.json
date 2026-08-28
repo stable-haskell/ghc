@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_make_ready_capture",
+  "original_filename": "make-ready-output.txt",
+  "invalidation_reason": "Stale ELAPSED_SECONDS=212 capture retained after the authoritative pre-fourth-review handoff make ready completed EXIT:0 in 196.3s at /tmp/slice2-make-ready-final.out with staged SHA 8781f6a0\u2026 identical. Must not be cited as the bound final make-ready run.",
+  "authoritative_handoff_external_capture": "/tmp/slice2-make-ready-final.out",
+  "authoritative_handoff_elapsed_seconds": 196.3,
+  "authoritative_handoff_staged_sha256": "8781f6a05ff56f663710298c986d46819a55df7e3fa1be5ec38277d2c6eb356e",
+  "preserved_as": "invalidated-make-ready-output-2026-08-28T012400Z-stale-212s-vs-196.3s-handoff.txt"
+}

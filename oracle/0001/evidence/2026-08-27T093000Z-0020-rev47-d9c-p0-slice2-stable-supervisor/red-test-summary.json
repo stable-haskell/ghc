@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_red_summary",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "parent_tree": "/tmp/jvm-ghc-p0-slice2-red (detached worktree at f8798c9; parent tree unmodified)",
+  "test_module": "tests.provenance.test_d9c_p0_slice2_parent_red_characterization",
+  "structural_command": "PYTHONWARNINGS=error::ResourceWarning python3 -m unittest tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentLegacyD9cStructuralRedTests -v",
+  "behavioral_command": "PYTHONWARNINGS=error::ResourceWarning python3 -m unittest tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentLegacyD9cBehavioralRedTests -v",
+  "structural_exit_status": 1,
+  "behavioral_exit_status": 1,
+  "structural_tests_run": 4,
+  "structural_tests_failed": 4,
+  "behavioral_tests_run": 1,
+  "behavioral_tests_failed": 1,
+  "failure_kind": "legacy_d9c_proc_poll_leader_only_completion_and_missing_stable_path",
+  "pre_fix_code_diff_captured_at_red_run": false,
+  "pre_fix_code_diff_reconstructible": false,
+  "pre_fix_code_diff_note": "Parent red captured via detached f8798c9 worktree characterization; exact pre-fix patch bytes not retained.",
+  "structural_raw_output_path": "structural-red-test-output.txt",
+  "behavioral_raw_output_path": "behavioral-red-test-output.txt",
+  "note": "Truthful failing-first red: parent-compatible characterization imports only parent modules and proves legacy D9c proc.poll wiring plus leader-exit/group-live behavioral defect. Structural and behavioral outputs are separate.",
+  "raw_output_path": "red-test-output.txt"
+}

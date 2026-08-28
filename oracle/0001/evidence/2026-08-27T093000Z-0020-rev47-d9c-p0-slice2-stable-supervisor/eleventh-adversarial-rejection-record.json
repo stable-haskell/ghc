@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_adversarial_rejection",
+  "review_sequence": 11,
+  "recorded_at": "2026-08-28T031100Z",
+  "evidence_id": "2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "staged_diff_sha256": "7449f122fd6b01910d2e4a0f5b0956896a44543bb28e02268187fd2645e05a8a",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "reviewed_code_paths_diff_sha256": "61c4063faf22df6a5e8569606c4e03aed559db3f6e66c4dce9e11d31fdfba863",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Eleventh adversarial review rejected the staged slice at exact staged SHA 7449f122…05a8a / reviewed digest 61c4063f…ba863. commit_permitted false; live_probe_permitted false; execution_permitted false.",
+  "open_p1": [
+    "P1-1 strict proc-only atomic transitions: retain_incomplete and complete_lease_cleanup_transition refuse unless slot.proc is proc; no first-bind via owned_pgid or anchor; enrich only at immediate post-Popen launch boundary; Slice2 admission regression enriches before retain; negative tests for unenriched slot with owned_pgid equal proc.pid and matching anchor.",
+    "P1-2 release_slot refuses non-pristine reservations (pending close, proc, identity fields, active claims); regression that unresolved PendingKqueueClose remains registered.",
+    "P1-3 meta-only invalidation for first bounded eleventh make-ready stale-manifest failure; bytes/hash unavailable (overwritten); record command, failure class, successful replacement."
+  ],
+  "open_p2": [],
+  "eleventh_observed_gate_capture_sha256": {
+    "make_ready_bounded": "10335cc2c8e3d6fefcc069c2e47c427822da61c4f45a123cb5a168df201fe423",
+    "slice1_admission_single": "21ee3813f4b295759b82f84d35e797dac446dfaca44b78a65b4165c89f4fff4e",
+    "slice1_separate": "1a6edc378d153ba9b101552576315408f12b7d81e854d4621eb07a7cc2ecd551",
+    "slice2_separate": "b2237effc5e9f5c9bb0ca29e36f56be3a47d8aed7d6ca8c89ab849e3736dd87e",
+    "d9c_attribution_probe_check": "d658e14b32bfd22b4ea4a81ac5ea00592b9c0cd292b36ddea9a85f80406c5a7d"
+  },
+  "status": "eleventh_rejection_remediated_awaiting_twelfth_review",
+  "remediation_note": "Twelfth remediation complete: _BudgetTrackingPopen post-Popen bind; pending queue; bind_on_popen; strict _require_exact_slot_proc; pristine-only release_slot; global reaper pollution scrub in Eighth/Ninth tests; TwelfthAdversarialRemediationTests generic launch boundary. Protected Slice1 142/142 green byte-identical."
+}

@@ -38,6 +38,82 @@ DEFAULT_CONTRACT_EVIDENCE = ROOT / (
     "2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-contract-v3"
 )
 DEFAULT_CONTRACT_PATH = DEFAULT_CONTRACT_EVIDENCE / "probe-contract.json"
+
+
+def parse_probe_contract_bytes(raw: bytes) -> dict:
+    """Parse contract mapping from exact bound bytes (fresh dict every call)."""
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"probe contract is not valid UTF-8 JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("probe contract root must be an object")
+    return data
+
+
+@dataclass(frozen=True)
+class ResolvedProbeContract:
+    """One filesystem read: path, raw bytes, and digest.
+
+    Parsed mapping is never stored. ``data`` always derives a fresh dict from
+    ``raw_bytes``, so mutating a previously returned mapping cannot retarget
+    digest, validation, authorization, or argv binding.
+    """
+
+    path: Path
+    raw_bytes: bytes
+    sha256: str
+
+    @property
+    def data(self) -> dict:
+        return parse_probe_contract_bytes(self.raw_bytes)
+
+
+def resolve_probe_contract_source(
+    path: Path,
+    *,
+    require_schema_version: int | None = 4,
+) -> ResolvedProbeContract:
+    """Read exactly one contract path once; digest and parse the same bytes."""
+    from d9c_supervision_contract import (
+        D9cSupervisionContractError,
+        d9c_supervision_deadlines_from_probe_contract,
+        validate_probe_contract_schema_aware,
+    )
+
+    resolved_path = path.resolve()
+    raw = resolved_path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    data = parse_probe_contract_bytes(raw)
+    if require_schema_version is not None:
+        if data.get("schema_version") != require_schema_version:
+            raise ValueError(
+                "probe contract schema_version must be "
+                f"{require_schema_version}, got {data.get('schema_version')!r}"
+            )
+    try:
+        validate_probe_contract_schema_aware(data)
+        d9c_supervision_deadlines_from_probe_contract(data)
+    except (D9cSupervisionContractError, ValueError, TypeError) as exc:
+        raise ValueError(f"invalid probe contract: {exc}") from exc
+    return ResolvedProbeContract(
+        path=resolved_path,
+        raw_bytes=raw,
+        sha256=digest,
+    )
+
+
+def assert_mapping_matches_resolved(
+    resolved: ResolvedProbeContract,
+    mapping: Mapping[str, object],
+) -> dict:
+    """Injected mapping must equal the bytes-derived mapping or fail closed."""
+    bound = parse_probe_contract_bytes(resolved.raw_bytes)
+    if dict(mapping) != bound:
+        raise ValueError(
+            "injected contract mapping does not match bound contract bytes"
+        )
+    return bound
 SIDECAR_NAME = "attribution-probe-result.json"
 DISCOVERY_TRACE_NAME = "bounded-discovery-trace.json"
 PROCESS_SHAPE_NAME = "process-shape-snapshot.json"
@@ -422,38 +498,72 @@ class ProbeAttributionRecordingObserver:
 
 
 def load_probe_contract(path: Path | None = None, *, validate: bool = True) -> dict:
+    """Load a probe contract path. Prefer resolve_probe_contract_source for V4 CLI."""
     contract_path = path or DEFAULT_CONTRACT_PATH
     data = json.loads(contract_path.read_text(encoding="utf-8"))
     if validate:
         from d9c_supervision_contract import (
             d9c_supervision_deadlines_from_probe_contract,
-            validate_d9c_supervision_enforcement,
+            validate_probe_contract_schema_aware,
         )
 
-        validate_d9c_supervision_enforcement(data)
+        validate_probe_contract_schema_aware(data)
         d9c_supervision_deadlines_from_probe_contract(data)
     return data
 
 
-def _resolve_probe_contract(contract: Mapping[str, object] | None) -> dict:
-    """Resolve probe contract; explicit empty or invalid contract fails closed."""
-    from d9c_supervision_contract import (
-        D9cSupervisionContractError,
-        d9c_supervision_deadlines_from_probe_contract,
-        validate_d9c_supervision_enforcement,
-    )
+def _resolve_probe_contract(
+    contract: Mapping[str, object] | ResolvedProbeContract | None,
+    *,
+    contract_path: Path | None = None,
+) -> ResolvedProbeContract:
+    """Resolve one exact contract source; injected mapping must match those bytes.
+
+    Production default (contract is None, no path) is the exact V4 file.
+    An explicit ``contract_path`` binds that file's bytes.
+    A mapping without a path selects the schema-matching default file (V3 or V4)
+    and still requires exact equality with those bound bytes.
+    """
+    from d9c_supervision_contract import DEFAULT_PROBE_CONTRACT, V4_PROBE_CONTRACT
+
+    if isinstance(contract, ResolvedProbeContract):
+        return contract
+
+    if contract_path is not None:
+        resolved = resolve_probe_contract_source(
+            contract_path, require_schema_version=None
+        )
+        if contract is not None:
+            assert_mapping_matches_resolved(resolved, contract)
+        return resolved
 
     if contract is None:
-        return dict(load_probe_contract())
-    if not isinstance(contract, Mapping) or not contract:
-        raise ValueError("explicit contract required and must be non-empty")
-    data = dict(contract)
-    try:
-        validate_d9c_supervision_enforcement(data)
-        d9c_supervision_deadlines_from_probe_contract(data)
-    except (D9cSupervisionContractError, ValueError, TypeError) as exc:
-        raise ValueError(f"invalid explicit contract: {exc}") from exc
-    return data
+        return resolve_probe_contract_source(
+            V4_PROBE_CONTRACT, require_schema_version=4
+        )
+
+    schema = dict(contract).get("schema_version")
+    if schema == 4:
+        path, required = V4_PROBE_CONTRACT, 4
+    elif schema == 3:
+        path, required = DEFAULT_PROBE_CONTRACT, 3
+    else:
+        raise ValueError(
+            "unsupported or missing schema_version for contract resolve: "
+            f"{schema!r}"
+        )
+    resolved = resolve_probe_contract_source(path, require_schema_version=required)
+    assert_mapping_matches_resolved(resolved, contract)
+    return resolved
+
+
+def _resolve_probe_contract_path(
+    contract: Mapping[str, object] | ResolvedProbeContract | None,
+) -> Path:
+    """Filesystem path whose bytes must match verify_execution_review contract_hash."""
+    if isinstance(contract, ResolvedProbeContract):
+        return contract.path
+    return _resolve_probe_contract(contract).path
 
 
 def probe_contract_hash(
@@ -461,18 +571,22 @@ def probe_contract_hash(
     *,
     preflight_deadline: PreflightDeadline,
     monotonic_now: Callable[[], float] = time.monotonic,
+    raw_bytes: bytes | None = None,
 ) -> str:
     from d9c_probe_execution_preflight import _preflight_hold_if_expired
 
     if not isinstance(preflight_deadline, PreflightDeadline):
         raise TypeError("PreflightDeadline is required")
-    path = contract_path or DEFAULT_CONTRACT_PATH
     hold = _preflight_hold_if_expired(
         preflight_deadline, stage="contract_hash", monotonic_now=monotonic_now
     )
     if hold is not None:
         raise ValueError(hold[1])
-    raw = path.read_bytes()
+    if raw_bytes is not None:
+        raw = raw_bytes
+    else:
+        path = contract_path or DEFAULT_CONTRACT_PATH
+        raw = path.read_bytes()
     hold = _preflight_hold_if_expired(
         preflight_deadline, stage="contract_hash", monotonic_now=monotonic_now
     )
@@ -651,6 +765,7 @@ def verify_execution_review(
     drv_token: str,
     preflight_deadline: PreflightDeadline,
     contract_path: Path | None = None,
+    resolved: ResolvedProbeContract | None = None,
     monotonic_now: Callable[[], float] = time.monotonic,
 ) -> tuple[bool, str]:
     from d9c_probe_execution_preflight import _preflight_hold_if_expired
@@ -668,6 +783,15 @@ def verify_execution_review(
         return False, "probe_execution_permitted is not true"
     if review.get("pinned_drv_token") != drv_token:
         return False, "pinned_drv_token mismatch"
+    if resolved is not None:
+        try:
+            bound = parse_probe_contract_bytes(resolved.raw_bytes)
+        except ValueError as exc:
+            return False, f"resolved contract bytes unreadable: {exc}"
+        if dict(contract) != bound:
+            return False, "contract mapping does not match resolved contract bytes"
+        # Authorization and hash below use only the bytes-derived mapping.
+        contract = bound
     gate = contract.get("execution_gate")
     if not isinstance(gate, dict):
         return False, "missing execution_gate in contract"
@@ -682,11 +806,19 @@ def verify_execution_review(
     )
     if hold is not None:
         return hold
-    expected_hash = probe_contract_hash(
-        contract_path,
-        preflight_deadline=preflight_deadline,
-        monotonic_now=monotonic_now,
-    )
+    if resolved is not None:
+        expected_hash = probe_contract_hash(
+            resolved.path,
+            preflight_deadline=preflight_deadline,
+            monotonic_now=monotonic_now,
+            raw_bytes=resolved.raw_bytes,
+        )
+    else:
+        expected_hash = probe_contract_hash(
+            contract_path,
+            preflight_deadline=preflight_deadline,
+            monotonic_now=monotonic_now,
+        )
     hold = _preflight_hold_if_expired(
         preflight_deadline, stage="execution_review_verify", monotonic_now=monotonic_now
     )
@@ -879,6 +1011,8 @@ def preflight_probe_output_absent(
 def _launch_argv_checks(data: Mapping[str, object], client_argv: list[str]) -> None:
     if "--offline" not in client_argv:
         raise ValueError("client argv must include --offline")
+    if "--impure" in client_argv:
+        raise ValueError("client argv must not include --impure")
     substitute_false = False
     for index in range(len(client_argv) - 2):
         if client_argv[index : index + 3] == ["--option", "substitute", "false"]:
@@ -895,7 +1029,7 @@ def _launch_argv_checks(data: Mapping[str, object], client_argv: list[str]) -> N
 
 def preflight_probe_launch(
     evidence_dir: Path,
-    contract: Mapping[str, object] | None = None,
+    contract: Mapping[str, object] | ResolvedProbeContract | None = None,
     *,
     preflight_deadline: PreflightDeadline,
     launch_env: Mapping[str, str] | None = None,
@@ -920,7 +1054,9 @@ def preflight_probe_launch(
         )
 
     env = dict(launch_env if launch_env is not None else sanitize_probe_launch_env(None))
-    data = _resolve_probe_contract(contract)
+    # Prefer an already-resolved object: never reread or reconstruct from a mapping.
+    resolved = _resolve_probe_contract(contract)
+    data = resolved.data
     gate = data.get("authorized_gate")
     if not isinstance(gate, dict):
         raise ValueError("missing authorized_gate")
@@ -1010,8 +1146,9 @@ def preflight_probe_launch(
 
 def preflight_probe_execution(
     evidence_dir: Path,
-    contract: Mapping[str, object] | None = None,
+    contract: Mapping[str, object] | ResolvedProbeContract | None = None,
     *,
+    contract_path: Path | None = None,
     env: Mapping[str, str] | None = None,
     monotonic_now: Callable[[], float] = time.monotonic,
 ) -> PreflightLaunchResult:
@@ -1025,13 +1162,14 @@ def preflight_probe_execution(
     from d9c_supervision_contract import (
         D9cSupervisionContractError,
         d9c_supervision_deadlines_from_probe_contract,
-        validate_d9c_supervision_enforcement,
+        validate_probe_contract_schema_aware,
     )
 
     entry_monotonic = monotonic_now()
     try:
-        data = _resolve_probe_contract(contract)
-        validate_d9c_supervision_enforcement(data)
+        resolved = _resolve_probe_contract(contract, contract_path=contract_path)
+        data = resolved.data
+        validate_probe_contract_schema_aware(data)
         deadlines = d9c_supervision_deadlines_from_probe_contract(data)
     except (D9cSupervisionContractError, ValueError, OSError, json.JSONDecodeError) as exc:
         return PreflightLaunchResult(
@@ -1075,7 +1213,7 @@ def preflight_probe_execution(
         )
     launch = preflight_probe_launch(
         evidence_dir,
-        data,
+        resolved,
         launch_env=launch_env,
         preflight_deadline=preflight_deadline,
         monotonic_now=monotonic_now,
@@ -1105,6 +1243,8 @@ def preflight_probe_execution(
         data,
         drv_token=str(launch.drv_token),
         preflight_deadline=preflight_deadline,
+        contract_path=resolved.path,
+        resolved=resolved,
         monotonic_now=monotonic_now,
     )
     if not ok:
@@ -1303,6 +1443,74 @@ def classify_builder_window(
     return ("ok", "stimulus_window_and_daemon_candidate_ok")
 
 
+def _supervision_cleanup_complete(supervisor_result: object | None) -> bool:
+    if supervisor_result is None:
+        return False
+    if getattr(supervisor_result, "client_cleanup", None) is not True:
+        return False
+    telemetry = getattr(supervisor_result, "cleanup_telemetry", None)
+    if not isinstance(telemetry, dict):
+        return False
+    if telemetry.get("wait_count") != 1:
+        return False
+    if telemetry.get("anchor_registered") is not True:
+        return False
+    if telemetry.get("anchor_closed") is not True:
+        return False
+    if telemetry.get("owned_process_group_gone") is not True:
+        return False
+    if telemetry.get("group_probe_status") != "gone":
+        return False
+    return True
+
+
+def _supervisor_cleanup_telemetry_incomplete(supervisor_result: object | None) -> bool:
+    if supervisor_result is None:
+        return True
+    telemetry = getattr(supervisor_result, "cleanup_telemetry", None)
+    if not isinstance(telemetry, dict):
+        return True
+    required = (
+        "wait_count",
+        "anchor_registered",
+        "anchor_closed",
+        "owned_process_group_gone",
+        "group_probe_status",
+        "child_pid",
+        "owned_pgid",
+        "cleanup_invoked",
+    )
+    if any(field not in telemetry for field in required):
+        return True
+    if telemetry.get("wait_count") != 1:
+        return True
+    if telemetry.get("anchor_registered") is not True:
+        return True
+    if telemetry.get("anchor_closed") is not True:
+        return True
+    if telemetry.get("owned_process_group_gone") is not True:
+        return True
+    if telemetry.get("group_probe_status") != "gone":
+        return True
+    if telemetry.get("cleanup_invoked") is not True:
+        return True
+    return False
+
+
+def _injected_supervisor_incomplete(supervisor_result: object | None) -> bool:
+    """Refuse only when cleanup telemetry is explicitly present and incomplete.
+
+    Stubs without a cleanup_telemetry attribute (legacy stop-reason fixtures) are
+    not treated as injected incomplete telemetry. Explicit None / wrong-type /
+    partial / false-field telemetry on a real supervisor payload still refuses.
+    """
+    if supervisor_result is None:
+        return False
+    if not hasattr(supervisor_result, "cleanup_telemetry"):
+        return False
+    return _supervisor_cleanup_telemetry_incomplete(supervisor_result)
+
+
 def derive_probe_outcome(
     *,
     preflight: PreflightLaunchResult,
@@ -1314,6 +1522,8 @@ def derive_probe_outcome(
 ) -> str:
     if preflight.outcome:
         return preflight.outcome
+    if _injected_supervisor_incomplete(supervisor_result):
+        return "probe-refused"
     if stop_reason in _SUPERVISOR_STOP_REASONS:
         return "supervisor-stop"
     if stop_reason in _ATTRIBUTION_STOP_OUTCOMES:
@@ -1337,6 +1547,7 @@ def derive_probe_outcome(
         builder_classification == "ok"
         and preflight.output_absent_proven
         and associated_daemon_pid is not None
+        and _supervision_cleanup_complete(supervisor_result)
     ):
         return "probe-success"
     if builder_classification == "ok":
@@ -1397,6 +1608,12 @@ def build_attribution_probe_sidecar(
 
     if client_cleanup is None and supervisor_result is not None:
         client_cleanup = getattr(supervisor_result, "client_cleanup", None)
+    if client_cleanup is not True and resolved_outcome == "probe-success":
+        resolved_outcome = "supervisor-stop"
+    if external_signal_safety_verified is None and supervisor_result is not None:
+        telemetry = getattr(supervisor_result, "cleanup_telemetry", None)
+        if isinstance(telemetry, dict):
+            external_signal_safety_verified = telemetry.get("external_signal_safety_verified")
 
     payload: dict[str, object] = {
         "peak_nproc_client_pgid": peak_nproc_client_pgid,
@@ -1446,9 +1663,16 @@ def write_probe_artifacts(
     recorder: ProbeAttributionRecordingObserver | None = None,
 ) -> None:
     if recorder is None:
-        from d9c_supervision_contract import d9c_supervision_deadlines_from_probe_contract
+        from d9c_supervision_contract import (
+            V4_PROBE_CONTRACT,
+            d9c_supervision_deadlines_from_probe_contract,
+        )
 
-        deadlines = d9c_supervision_deadlines_from_probe_contract(load_probe_contract())
+        deadlines = d9c_supervision_deadlines_from_probe_contract(
+            resolve_probe_contract_source(
+                V4_PROBE_CONTRACT, require_schema_version=4
+            ).data
+        )
         observer = ProbeAttributionRecordingObserver(
             "",
             supervision_deadlines=deadlines,
@@ -1468,7 +1692,7 @@ def write_probe_artifacts(
 def run_supervised_attribution_probe(
     evidence_dir: Path,
     *,
-    contract: Mapping[str, object] | None = None,
+    contract: Mapping[str, object] | ResolvedProbeContract | None = None,
     cwd: Path | None = None,
     env: Mapping[str, str] | None = None,
     stdout_path: Path | None = None,
@@ -1481,7 +1705,8 @@ def run_supervised_attribution_probe(
     from d9c_supervision_contract import D9cSupervisionContractError
 
     try:
-        data = _resolve_probe_contract(contract)
+        resolved = _resolve_probe_contract(contract)
+        data = resolved.data
     except (D9cSupervisionContractError, ValueError, OSError, json.JSONDecodeError) as exc:
         sidecar = sidecar_path or (evidence_dir / SIDECAR_NAME)
         hold = PreflightLaunchResult(
@@ -1507,7 +1732,7 @@ def run_supervised_attribution_probe(
 
     preflight = preflight_probe_execution(
         evidence_dir,
-        data,
+        resolved,
         env=env,
     )
     sidecar = sidecar_path or (evidence_dir / SIDECAR_NAME)
@@ -1528,7 +1753,11 @@ def run_supervised_attribution_probe(
     scripts_dir = Path(__file__).resolve().parent
     if str(scripts_dir) not in sys.path:
         sys.path.insert(0, str(scripts_dir))
-    from d9c_supervision_contract import d9c_supervision_deadlines_from_probe_contract, run_supervised_d9c_check
+    from d9c_subprocess_budget import ObserverSession
+    from d9c_supervision_contract import (
+        d9c_supervision_deadlines_from_probe_contract,
+        run_supervised_d9c_check,
+    )
 
     caps = data.get("caps")
     if not isinstance(caps, dict):
@@ -1538,10 +1767,12 @@ def run_supervised_attribution_probe(
     out = stdout_path or (evidence_dir / "probe.stdout")
     err = stderr_path or (evidence_dir / "probe.stderr")
     supervise_fn = supervise or run_supervised_d9c_check
+    observer_session = ObserverSession.start()
     recorder = recording_observer or ProbeAttributionRecordingObserver(
         str(preflight.drv_token),
         supervision_deadlines=deadlines,
-        started_monotonic=time.monotonic(),
+        observer_session=observer_session,
+        started_monotonic=observer_session.launch_started_monotonic,
     )
     result = supervise_fn(
         preflight.client_argv,
@@ -1556,6 +1787,8 @@ def run_supervised_attribution_probe(
         poll_seconds=float(caps.get("poll_seconds", 0.2)),
         drv_token=str(preflight.drv_token),
         process_cap_observer=recorder,
+        observer_session=observer_session,
+        probe_contract=data,
     )
     build_phase = 45
     stim = data.get("stimulus_derivation")
@@ -1575,6 +1808,10 @@ def run_supervised_attribution_probe(
         associated_daemon_pid=recorder.associated_daemon_pid,
     )
     cancel_plan = recorder._last_cancel_plan
+    cleanup_telemetry = getattr(result, "cleanup_telemetry", None)
+    external_verified = None
+    if isinstance(cleanup_telemetry, dict):
+        external_verified = cleanup_telemetry.get("external_signal_safety_verified")
     payload = build_attribution_probe_sidecar(
         data,
         preflight=preflight,
@@ -1590,7 +1827,7 @@ def run_supervised_attribution_probe(
         outcome=resolved_outcome,
         stop_reason=getattr(result, "stop_reason", None),
         first_poll_unavailable_race=recorder.first_poll_unavailable_race,
-        external_signal_safety_verified=None,
+        external_signal_safety_verified=external_verified,
         cancel_plan=cancel_plan,
     )
     write_attribution_probe_result(sidecar, payload)
@@ -1644,12 +1881,15 @@ def validate_probe_evidence_directory(
 
 def run_probe_cli(argv: Sequence[str] | None = None) -> int:
     """CLI entry: supervised probe with all gates; never creates permission files."""
+    from d9c_supervision_contract import V4_PROBE_CONTRACT
+
     parser = argparse.ArgumentParser(
         prog="d9c_live_attribution_probe.py",
         description=(
             "Run bounded supervised D9c attribution probe. Requires an existing "
             "evidence directory with AUTHORIZED, authorized.json, and bound "
-            "execution-review.json. Never creates permission files."
+            "execution-review.json. Never creates permission files. "
+            "Loads the exact V4 probe contract source only."
         ),
     )
     parser.add_argument(
@@ -1658,14 +1898,26 @@ def run_probe_cli(argv: Sequence[str] | None = None) -> int:
         required=True,
         help="Existing oracle/0001/evidence child directory (required).",
     )
+    parser.add_argument(
+        "--contract-path",
+        type=Path,
+        default=V4_PROBE_CONTRACT,
+        help="Exact probe-contract.json path (default: schema v4 contract).",
+    )
     args = parser.parse_args(list(argv) if argv is not None else None)
-    contract = load_probe_contract()
-    ok, detail = validate_probe_evidence_directory(args.evidence_dir, contract)
+    try:
+        resolved = resolve_probe_contract_source(
+            args.contract_path,
+            require_schema_version=4,
+        )
+    except (ValueError, OSError, json.JSONDecodeError) as exc:
+        parser.error(f"V4 probe contract required: {exc}")
+    ok, detail = validate_probe_evidence_directory(args.evidence_dir, resolved.data)
     if not ok:
         parser.error(detail)
     evidence = args.evidence_dir.resolve()
     try:
-        run_supervised_attribution_probe(evidence, contract=contract)
+        run_supervised_attribution_probe(evidence, contract=resolved)
     except ProbePreflightHold as exc:
         print(f"preflight hold: {exc.outcome}: {exc}", file=sys.stderr)
         return 2

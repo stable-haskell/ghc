@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate_capture",
+  "invalidated_at": "2026-08-28T033400Z",
+  "invalidation_reason": "Slice2 failfast diagnostic tearDownModule stale reaper slot after test_sole_wait_claim_is_exclusive_under_slot_lock; isolated slot not cleaned before module teardown.",
+  "command": "timeout 90 env PYTHONWARNINGS=error::ResourceWarning python3 -m unittest tests.provenance.test_d9c_p0_slice2_stable_supervisor --failfast -v > /tmp/slice2-twelfth-failfast-diagnostic.out 2>&1",
+  "failure_class": "tearDownModule_stale_reaper_slot",
+  "outcome": "113/113 tests OK but tearDownModule assertion on stale slot (pre-_cleanup_global_reaper_test_slot fix)",
+  "companion_capture": "invalidated-failfast-diagnostic-2026-08-28T033400Z-tearDownModule-stale-slot.txt",
+  "remediation": "_cleanup_global_reaper_test_slot in sole-wait claim test finally block.",
+  "authoritative_capture": false
+}

@@ -256,7 +256,7 @@ class D9cExecutionPreflightHookTests(unittest.TestCase):
             _write_authorized_gate(evidence)
             result = preflight_probe_execution(evidence, drifted)
         self.assertEqual(result.launch_decision, HOLD_PREFLIGHT_INCONCLUSIVE)
-        self.assertIn("execution_preflight_hooks mismatch", result.detail)
+        self.assertIn("does not match bound contract bytes", result.detail)
 
     def test_check_probe_resources_fails_disk_soft_threshold(self) -> None:
         with mock.patch(

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_make_ready_capture",
+  "original_capture_path": null,
+  "invalidated_at": "2026-08-28T01:38:00Z",
+  "invalidation_reason": "First ninth make ready attempt: unbounded /usr/bin/time make ready; terminated after operator STOP (PGID 43119 during intermediate timeout 600 attempt); output not retained as authoritative capture.",
+  "wall_timeout_seconds": null,
+  "size_bytes": 0,
+  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "note": "Third invalid ninth pre-handoff attempt; meta-only preservation because capture bytes were not retained."
+}

@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_adversarial_rejection",
+  "review_sequence": 13,
+  "recorded_at": "2026-08-28T055000Z",
+  "evidence_id": "2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "staged_diff_sha256": "077e18d86fdb957f692c3cf4a1a454e7c64e390c549030fda0266986dd5fddb4",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "reviewed_code_paths_diff_sha256": "1c24078b8ac34b99ddb42ae8b35f5f6484885213e16a783ce54357dc73df6bd6",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Thirteenth adversarial review rejected the staged slice at exact staged SHA 077e18d8…ddb4 / reviewed digest 1c24078b…bd6. commit_permitted false; live_probe_permitted false; execution_permitted false.",
+  "open_p1": [
+    "P1-1 Truly atomic launch_on_reserved_slot: launch_in_progress claim; on post-Popen bind failure retain+reap exact child without raw kill-without-wait; interleaving regression; no external post-Popen enrich outside update_slot_identity_after_launch.",
+    "P1-2 Replace invalid exited-unwaited characterization with _proc_exited_unwaited (waitpid WNOHANG without requiring poll first); bind failure must not treat mock/non-Popen handles as exited via ProcessLookupError alone.",
+    "P1-3 Shared close_pending_kqueue_bounded with deadline, iteration cap, clock_not_progressing, and retry_budget_exhausted; migrate reaper and lease registration close paths."
+  ],
+  "open_p2": [
+    "P2 Test cleanup helpers must not mutate returncode or directly remove internal _slots; use public finalize/drain/release APIs and fail on retained slots."
+  ],
+  "thirteenth_observed_gate_capture_sha256": {
+    "make_ready_bounded_authoritative": "c1f5e9ae3a7a43474cd606e2d375e28594d10de1a6c92812d872b01d36bbe217",
+    "slice2_failfast": "9ee5ba563782af5e0649dfb7a708ba0a5242ea78a5392c68a84dd8679807e254",
+    "slice2_separate_with_parent": "976228e6c5ec20f07860da04e45134d7f138956d42c3fb30733ed26273e539d9",
+    "slice1_separate": "1b24ba9651f0ae19403dfcce1b8b252dfd5912072da5196b46d606db907dc7a6",
+    "slice1_protected_pair": "55e2e744f8cca2230a205aae343cd9ee06185f2d3473fcb3fc2a4a3984787747",
+    "d9c_attribution_probe_check": "a1749093b124c146638a4f70204b89d59f1bbf32de777521766e014f2e11dd73"
+  },
+  "status": "thirteenth_rejection_remediated_awaiting_fourteenth_review",
+  "remediation_note": "Fourteenth remediation: launch_in_progress + retain_and_reap on bind failure; _REAL_SUBPROCESS_POPEN pinned exit probe; close_pending_kqueue_bounded; public test cleanup via finalize/drain/anchor-close; clear_lease_cleanup_active clears orphaned incomplete on proc-less slots; FourteenthAdversarialRemediationTests; ThirteenthAdversarialRemediationTests superseded. Gates green: Slice2 121 failfast / 127 with parent; Slice1 142; d9c 456. Protected Slice1 byte-identical."
+}

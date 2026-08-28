@@ -206,6 +206,13 @@ def _identity_conflict(
     )
 
 
+def identity_snapshot_conflict(
+    prior: ProcessIdentitySnapshot,
+    current: ProcessIdentitySnapshot,
+) -> bool:
+    return _identity_conflict(prior, current)
+
+
 def _ps(args: list[str]) -> str:
     return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL)
 

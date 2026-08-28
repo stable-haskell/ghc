@@ -1,0 +1,14 @@
+test_identity_verification_failure_enriches_exact_proc (tests.provenance.test_d9c_p0_slice2_stable_supervisor.NinthAdversarialRemediationTests) ... FAIL
+
+======================================================================
+FAIL: test_identity_verification_failure_enriches_exact_proc (tests.provenance.test_d9c_p0_slice2_stable_supervisor.NinthAdversarialRemediationTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice2_stable_supervisor.py", line 4425, in test_identity_verification_failure_enriches_exact_proc
+    self.assertTrue(
+AssertionError: False is not true
+
+----------------------------------------------------------------------
+Ran 121 tests in 85.319s
+
+FAILED (failures=1)

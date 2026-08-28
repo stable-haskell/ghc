@@ -1,0 +1,6 @@
+handoff validation FAILED
+- manifest size mismatch oracle/0001/evidence/2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor/make-ready-output.txt
+- manifest hash mismatch oracle/0001/evidence/2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor/make-ready-output.txt
+make: *** [validate] Error 1
+EXIT_MAKE_READY=2
+EXIT_MAKE_READY_CAPTURE=2

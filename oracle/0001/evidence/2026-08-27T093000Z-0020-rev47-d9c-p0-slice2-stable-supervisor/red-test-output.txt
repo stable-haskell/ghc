@@ -1,0 +1,13 @@
+Parent f8798c9 failing-first red capture (093000Z slice 2)
+Parent tree: detached worktree at f8798c9ce90df699822d9ccaf61655f85644caad (main tree unmodified)
+Test module: tests/provenance/test_d9c_p0_slice2_parent_red_characterization.py (parent-compatible only)
+
+Structural AST red: structural-red-test-output.txt
+Behavioral red: behavioral-red-test-output.txt
+
+Summary:
+- Structural: 4 failures (legacy D9c wiring, missing stable modules/functions)
+- Behavioral: 1 failure (client_cleanup=None; same-group descendant live after leader exit)
+- No import/setup error claimed as behavioral red
+
+See red-test-summary.json and parent-behavioral-red-test-output.txt.

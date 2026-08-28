@@ -12,6 +12,14 @@ from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
 ALLOWED_PROCESS_CAP_METRICS = frozenset({"client_pgid_only", "complete_tree"})
+STABLE_OWNED_CLIENT_CLEANUP_POLICY = "stable_owned_client"
+CLIENT_PGID_ONLY_CLEANUP_POLICY = "client_pgid_only"
+ALLOWED_SUPERVISION_CLEANUP_POLICIES = frozenset(
+    {
+        STABLE_OWNED_CLIENT_CLEANUP_POLICY,
+        CLIENT_PGID_ONLY_CLEANUP_POLICY,
+    }
+)
 
 
 class SupervisorStop(RuntimeError):
@@ -29,6 +37,19 @@ class ProcessCapSample:
 ProcessCapObserver = Callable[[int], ProcessCapSample]
 
 
+def fail_closed_complete_tree_process_cap_observer(_client_pid: int) -> ProcessCapSample:
+    """Fail-closed complete-tree cap when no bounded observer can be constructed."""
+    return ProcessCapSample(count=1, stop_reason="attribution-unavailable")
+
+
+def _resolve_complete_tree_process_cap_observer(
+    process_cap_observer: ProcessCapObserver | None,
+) -> ProcessCapObserver:
+    if process_cap_observer is not None:
+        return process_cap_observer
+    return fail_closed_complete_tree_process_cap_observer
+
+
 @dataclass
 class SupervisorResult:
     exit_code: int | None
@@ -39,6 +60,11 @@ class SupervisorResult:
     stdout_path: Path
     stderr_path: Path
     child_pid: int | None = None
+    client_cleanup: bool | None = None
+    owned_pgid: int | None = None
+    group_probe_status: str | None = None
+    launch_started_monotonic: float | None = None
+    cleanup_telemetry: dict[str, object] | None = None
 
 
 def _descendant_count(pid: int) -> int:
@@ -101,6 +127,27 @@ def _validate_process_cap_metric(process_cap_metric: str) -> None:
         )
 
 
+def _validate_supervision_cleanup_policy(
+    cleanup_policy: str | None,
+    *,
+    process_cap_metric: str,
+) -> str:
+    if cleanup_policy is not None and cleanup_policy not in ALLOWED_SUPERVISION_CLEANUP_POLICIES:
+        raise ValueError(
+            f"unknown supervision cleanup policy {cleanup_policy!r}; "
+            f"expected one of {sorted(ALLOWED_SUPERVISION_CLEANUP_POLICIES)}"
+        )
+    if cleanup_policy == STABLE_OWNED_CLIENT_CLEANUP_POLICY:
+        if process_cap_metric != "complete_tree":
+            raise ValueError(
+                "stable_owned_client cleanup policy requires complete_tree process_cap_metric"
+            )
+        return cleanup_policy
+    if cleanup_policy is None:
+        return CLIENT_PGID_ONLY_CLEANUP_POLICY
+    return cleanup_policy
+
+
 def _normalize_complete_tree_sample(
     sample: object,
     *,
@@ -126,27 +173,7 @@ def _normalize_complete_tree_sample(
     return sample
 
 
-def _sample_complete_tree(
-    process_cap_observer: ProcessCapObserver | None,
-    client_pid: int,
-    fallback_count: int,
-) -> ProcessCapSample:
-    if process_cap_observer is None:
-        return ProcessCapSample(
-            count=fallback_count,
-            stop_reason="attribution-unavailable",
-        )
-    try:
-        raw = process_cap_observer(client_pid)
-    except Exception:
-        return ProcessCapSample(
-            count=fallback_count,
-            stop_reason="attribution-error",
-        )
-    return _normalize_complete_tree_sample(raw, fallback_count=fallback_count)
-
-
-def run_supervised(
+def _run_supervised_client_pgid_only(
     argv: Sequence[str],
     cwd: Path,
     env: Mapping[str, str],
@@ -161,7 +188,6 @@ def run_supervised(
     process_cap_metric: str = "client_pgid_only",
     process_cap_observer: ProcessCapObserver | None = None,
 ) -> SupervisorResult:
-    _validate_process_cap_metric(process_cap_metric)
     stdout_path.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     last_output = started
@@ -240,4 +266,408 @@ def run_supervised(
         stdout_path=stdout_path,
         stderr_path=stderr_path,
         child_pid=proc.pid,
+    )
+
+
+def _sample_complete_tree(
+    process_cap_observer: ProcessCapObserver | None,
+    client_pid: int,
+    fallback_count: int,
+    *,
+    fail_closed_without_observer: bool = True,
+) -> ProcessCapSample:
+    if process_cap_observer is None:
+        if fail_closed_without_observer:
+            return ProcessCapSample(
+                count=fallback_count,
+                stop_reason="attribution-unavailable",
+            )
+        return ProcessCapSample(count=fallback_count)
+    try:
+        raw = process_cap_observer(client_pid)
+    except Exception:
+        return ProcessCapSample(
+            count=fallback_count,
+            stop_reason="attribution-error",
+        )
+    return _normalize_complete_tree_sample(raw, fallback_count=fallback_count)
+
+
+def run_supervised(
+    argv: Sequence[str],
+    cwd: Path,
+    env: Mapping[str, str],
+    stdout_path: Path,
+    stderr_path: Path,
+    wall_seconds: int,
+    no_output_seconds: int,
+    max_processes: int,
+    max_log_bytes: int,
+    poll_seconds: float = 0.2,
+    on_child_started: Callable[[int], None] | None = None,
+    *,
+    cleanup_policy: str | None = None,
+    process_cap_metric: str = "client_pgid_only",
+    process_cap_observer: ProcessCapObserver | None = None,
+    launch_started_monotonic: float | None = None,
+    supervision_timeline: object | None = None,
+    monotonic_now: Callable[[], float] | None = None,
+    session_identity_verifier: object | None = None,
+) -> SupervisorResult:
+    _validate_process_cap_metric(process_cap_metric)
+    resolved_policy = _validate_supervision_cleanup_policy(
+        cleanup_policy,
+        process_cap_metric=process_cap_metric,
+    )
+    if resolved_policy == STABLE_OWNED_CLIENT_CLEANUP_POLICY:
+        resolved_observer = _resolve_complete_tree_process_cap_observer(
+            process_cap_observer
+        )
+        return run_supervised_d9c_stable(
+            argv=argv,
+            cwd=cwd,
+            env=env,
+            stdout_path=stdout_path,
+            stderr_path=stderr_path,
+            wall_seconds=wall_seconds,
+            no_output_seconds=no_output_seconds,
+            max_processes=max_processes,
+            max_log_bytes=max_log_bytes,
+            poll_seconds=poll_seconds,
+            on_child_started=on_child_started,
+            process_cap_observer=resolved_observer,
+            launch_started_monotonic=launch_started_monotonic,
+            supervision_timeline=supervision_timeline,
+            monotonic_now=monotonic_now or time.monotonic,
+            session_identity_verifier=session_identity_verifier,
+        )
+    return _run_supervised_client_pgid_only(
+        argv,
+        cwd,
+        env,
+        stdout_path,
+        stderr_path,
+        wall_seconds,
+        no_output_seconds,
+        max_processes,
+        max_log_bytes,
+        poll_seconds=poll_seconds,
+        on_child_started=on_child_started,
+        process_cap_metric=process_cap_metric,
+        process_cap_observer=process_cap_observer,
+    )
+
+
+def _resolve_d9c_sleeper(
+    monotonic_now: Callable[[], float],
+    sleeper: Callable[[float], None] | None,
+) -> Callable[[float], None]:
+    from d9c_subprocess_budget import _resolve_sleeper
+
+    return _resolve_sleeper(monotonic_now, sleeper)
+
+
+def run_supervised_d9c_stable(
+    argv: Sequence[str],
+    cwd: Path,
+    env: Mapping[str, str],
+    stdout_path: Path,
+    stderr_path: Path,
+    *,
+    wall_seconds: int,
+    no_output_seconds: int,
+    max_processes: int,
+    max_log_bytes: int,
+    poll_seconds: float = 0.2,
+    on_child_started: Callable[[int], None] | None = None,
+    process_cap_observer: ProcessCapObserver | None = None,
+    launch_started_monotonic: float | None = None,
+    supervision_timeline: object | None = None,
+    monotonic_now: Callable[[], float] = time.monotonic,
+    sleeper: Callable[[float], None] | None = None,
+    session_identity_verifier: object | None = None,
+) -> SupervisorResult:
+    """D9c stable owned-client supervision with group-wide completion proof."""
+    from d9c_subprocess_budget import OwnedClientCleanupIncomplete, uses_real_monotonic
+    from d9c_supervision_timeline import D9cSupervisionTimeline
+    from owned_process_group_lease import OwnedProcessGroupLease
+
+    _validate_process_cap_metric("complete_tree")
+    if process_cap_observer is None:
+        stdout_path.parent.mkdir(parents=True, exist_ok=True)
+        stderr_path.parent.mkdir(parents=True, exist_ok=True)
+        return SupervisorResult(
+            exit_code=None,
+            wall_seconds=0.0,
+            log_bytes=0,
+            max_processes=1,
+            stop_reason="attribution-unavailable",
+            stdout_path=stdout_path,
+            stderr_path=stderr_path,
+            child_pid=None,
+            client_cleanup=None,
+        )
+    sleep_fn = _resolve_d9c_sleeper(monotonic_now, sleeper)
+    t0 = launch_started_monotonic if launch_started_monotonic is not None else monotonic_now()
+    if supervision_timeline is None:
+        timeline = D9cSupervisionTimeline.from_t0(t0)
+    else:
+        timeline = supervision_timeline
+    stdout_path.parent.mkdir(parents=True, exist_ok=True)
+    started = monotonic_now()
+    last_output = started
+    last_size = 0
+    max_seen = 1
+    proc: subprocess.Popen[bytes] | None = None
+    lease: OwnedProcessGroupLease | None = None
+    stop_reason: str | None = None
+    original_exception: BaseException | None = None
+    cleanup_hold: OwnedClientCleanupIncomplete | None = None
+    cleanup_entry = t0
+    external_cancel_signum: int | None = None
+    external_signal_log: list[int] = []
+    previous_handlers: dict[int, object] = {}
+    blocked_signals: tuple[int, ...] = (signal.SIGTERM, signal.SIGINT)
+    handler_stage_errors: list[dict[str, str]] = []
+
+    def _restore_production_cancellation_handlers(self_errors: list[dict[str, str]]) -> None:
+        # Aggregate every restore attempt; never leave a later signum unrestored
+        # because an earlier signal.signal raised.
+        remaining = dict(previous_handlers)
+        previous_handlers.clear()
+        for signum, previous in remaining.items():
+            try:
+                signal.signal(signum, previous)
+            except BaseException as restore_exc:
+                self_errors.append(
+                    {
+                        "stage": "handler_restore",
+                        "signum": str(signum),
+                        "error": type(restore_exc).__name__,
+                        "error_message": str(restore_exc),
+                    }
+                )
+
+    def _install_production_cancellation_handlers() -> None:
+        def _handler(signum: int, _frame: object) -> None:
+            nonlocal external_cancel_signum
+            external_cancel_signum = signum
+            external_signal_log.append(signum)
+
+        installed: list[int] = []
+        try:
+            for signum in blocked_signals:
+                previous_handlers[signum] = signal.signal(signum, _handler)
+                installed.append(signum)
+        except BaseException:
+            # Restore any handlers already replaced before re-raising.
+            for signum in installed:
+                previous = previous_handlers.pop(signum, None)
+                if previous is not None:
+                    try:
+                        signal.signal(signum, previous)
+                    except BaseException as restore_exc:
+                        handler_stage_errors.append(
+                            {
+                                "stage": "handler_install_rollback",
+                                "signum": str(signum),
+                                "error": type(restore_exc).__name__,
+                                "error_message": str(restore_exc),
+                            }
+                        )
+            raise
+
+    def _merge_escape_telemetry(exc: BaseException) -> None:
+        """Attach/merge cleanup + handler-restore telemetry onto the escape exception."""
+        existing = getattr(exc, "supervisor_cleanup_telemetry", None)
+        if isinstance(existing, dict):
+            telemetry = dict(existing)
+        elif lease is not None:
+            telemetry = dict(lease.telemetry())
+        else:
+            telemetry = {}
+        if external_signal_log:
+            telemetry["external_signal_safety_verified"] = True
+            telemetry["external_signal_log"] = list(external_signal_log)
+            telemetry["external_cancel_signum"] = external_signal_log[-1]
+        if handler_stage_errors:
+            telemetry["handler_stage_errors"] = list(handler_stage_errors)
+        if telemetry:
+            setattr(exc, "supervisor_cleanup_telemetry", telemetry)
+
+    def _raise_after_handler_restore(exc: BaseException) -> None:
+        _merge_escape_telemetry(exc)
+        raise exc
+
+    handlers_installed = False
+    try:
+        try:
+            _install_production_cancellation_handlers()
+            handlers_installed = True
+        except BaseException as install_exc:
+            handler_stage_errors.append(
+                {"stage": "handler_install", "error": type(install_exc).__name__}
+            )
+            raise
+        with stdout_path.open("wb") as out_f, stderr_path.open("wb") as err_f:
+            lease = OwnedProcessGroupLease.launch(
+                argv,
+                cwd,
+                env,
+                out_f,
+                err_f,
+                timeline=timeline,
+                monotonic_now=monotonic_now,
+                sleeper=sleep_fn,
+                admission_deadline_monotonic=timeline.hard_end,
+                on_child_started=on_child_started,
+                session_identity_verifier=session_identity_verifier,
+            )
+            proc = lease.proc
+            abnormal = False
+            leader_pid = proc.pid
+            try:
+                while True:
+                    if external_cancel_signum is not None:
+                        stop_reason = "external-signal"
+                        abnormal = True
+                        break
+                    if lease.poll_leader_exit():
+                        break
+                    now = monotonic_now()
+                    if now >= timeline.work_end:
+                        stop_reason = "work-deadline"
+                        abnormal = True
+                        break
+                    if now >= timeline.hard_end:
+                        stop_reason = "timeout"
+                        abnormal = True
+                        break
+                    size = stdout_path.stat().st_size + stderr_path.stat().st_size
+                    if size > last_size:
+                        last_output = now
+                        last_size = size
+                    sample = _sample_complete_tree(
+                        process_cap_observer,
+                        leader_pid,
+                        max_seen,
+                    )
+                    if sample.stop_reason:
+                        stop_reason = sample.stop_reason
+                        abnormal = True
+                        break
+                    max_seen = max(max_seen, sample.count)
+                    if size > max_log_bytes:
+                        stop_reason = "log-cap"
+                        abnormal = True
+                        break
+                    if max_seen > max_processes:
+                        stop_reason = "process-cap"
+                        abnormal = True
+                        break
+                    if wall_seconds > 0 and (now - t0) > wall_seconds:
+                        stop_reason = "timeout"
+                        abnormal = True
+                        break
+                    if (now - last_output) > no_output_seconds:
+                        stop_reason = "no-output"
+                        abnormal = True
+                        break
+                    if not uses_real_monotonic(monotonic_now):
+                        before = monotonic_now()
+                        sleep_fn(poll_seconds)
+                        after = monotonic_now()
+                        if after <= before:
+                            stop_reason = "clock-not-progressing"
+                            abnormal = True
+                            break
+                    else:
+                        sleep_fn(poll_seconds)
+                cleanup_entry = monotonic_now()
+            except BaseException as exc:
+                original_exception = exc
+                cleanup_entry = monotonic_now()
+                abnormal = True
+            finally:
+                assert lease is not None and proc is not None
+                if not lease.cleanup_invoked:
+                    try:
+                        lease.finalize(
+                            abnormal=abnormal,
+                            entry_monotonic=cleanup_entry,
+                            max_processes_seen=max_seen,
+                        )
+                    except OwnedClientCleanupIncomplete as hold:
+                        cleanup_hold = hold
+                        if original_exception is None:
+                            original_exception = hold
+    except BaseException as exc:
+        # Stash only. Every escape must wait until after handler restore.
+        if original_exception is None:
+            original_exception = exc
+    finally:
+        if handlers_installed:
+            _restore_production_cancellation_handlers(handler_stage_errors)
+
+    # Single aggregate escape path after every signal-handler restore attempt.
+    if (
+        external_cancel_signum is not None
+        and lease is not None
+        and lease.client_cleanup is True
+    ):
+        _raise_after_handler_restore(SystemExit(128 + external_cancel_signum))
+
+    if cleanup_hold is not None and lease is not None and lease.client_cleanup is not True:
+        if external_signal_log:
+            cleanup_hold.telemetry = dict(cleanup_hold.telemetry)
+            cleanup_hold.telemetry["external_signal_safety_verified"] = True
+            cleanup_hold.telemetry["external_signal_log"] = list(external_signal_log)
+            cleanup_hold.telemetry["external_cancel_signum"] = external_signal_log[-1]
+        if handler_stage_errors:
+            cleanup_hold.telemetry = dict(cleanup_hold.telemetry)
+            cleanup_hold.telemetry["handler_stage_errors"] = list(handler_stage_errors)
+        if original_exception is cleanup_hold or original_exception is None:
+            _raise_after_handler_restore(cleanup_hold)
+        _raise_after_handler_restore(original_exception)
+
+    if original_exception is not None:
+        _raise_after_handler_restore(original_exception)
+
+    restore_failures = [
+        err for err in handler_stage_errors if err.get("stage") == "handler_restore"
+    ]
+    if restore_failures:
+        _raise_after_handler_restore(
+            RuntimeError(
+                "signal handler restore failed: "
+                + ",".join(err.get("error", "?") for err in restore_failures)
+            )
+        )
+
+    assert proc is not None and lease is not None
+    wall = monotonic_now() - t0
+    log_bytes = stdout_path.stat().st_size + stderr_path.stat().st_size
+    cleanup_telemetry = lease.telemetry()
+    if external_signal_log:
+        cleanup_telemetry = dict(cleanup_telemetry)
+        cleanup_telemetry["external_signal_safety_verified"] = True
+        cleanup_telemetry["external_signal_log"] = list(external_signal_log)
+        cleanup_telemetry["external_cancel_signum"] = external_signal_log[-1]
+    if handler_stage_errors:
+        cleanup_telemetry = dict(cleanup_telemetry)
+        cleanup_telemetry["handler_stage_errors"] = list(handler_stage_errors)
+    return SupervisorResult(
+        exit_code=lease.returncode,
+        wall_seconds=wall,
+        log_bytes=log_bytes,
+        max_processes=max_seen,
+        stop_reason=stop_reason,
+        stdout_path=stdout_path,
+        stderr_path=stderr_path,
+        child_pid=proc.pid,
+        client_cleanup=lease.client_cleanup,
+        owned_pgid=lease.owned_pgid,
+        group_probe_status=lease.group_probe_status,
+        launch_started_monotonic=t0,
+        cleanup_telemetry=cleanup_telemetry,
     )

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate_capture",
+  "invalidated_at": "2026-08-28T02:14:00Z",
+  "invalidation_reason": "Invalid combined gate: piped Slice2+Slice1 through tail masking first-suite exit; Slice1 left unbounded >3 minutes; operator terminated exact PGID 84759.",
+  "command": "PYTHONWARNINGS=error::ResourceWarning python3 -m unittest tests.provenance.test_d9c_p0_slice2_stable_supervisor tests.provenance.test_d9c_p0_slice2_parent_red_characterization 2>&1 | tail -3 && PYTHONWARNINGS=error::ResourceWarning python3 -m unittest tests.provenance.test_d9c_p0_slice1_subprocess_deadlines 2>&1 | tail -3",
+  "terminated_pgid": 84759,
+  "authoritative_capture": false,
+  "note": "Slice2 reported FAILED (failures=1) before pipeline masking; full failure output not retained as authoritative capture."
+}

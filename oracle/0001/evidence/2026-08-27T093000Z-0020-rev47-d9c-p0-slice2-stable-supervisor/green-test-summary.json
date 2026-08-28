@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_green_test_summary",
+  "recorded_at": "2026-08-28T070700Z",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "focused_tests": 127,
+  "focused_exit_code": 0,
+  "focused_external_capture": "/tmp/slice2-sixteenth-failfast-bounded.out",
+  "separate_process_slice2_with_parent_tests": 133,
+  "separate_process_slice2_with_parent_exit_code": 0,
+  "separate_process_slice2_with_parent_external_capture": "/tmp/slice2-sixteenth-full-bounded.out",
+  "separate_process_slice1_tests": 142,
+  "separate_process_slice1_exit_code": 0,
+  "separate_process_slice1_external_capture": "/tmp/slice2-sixteenth-slice1-bounded.out",
+  "protected_slice1_admission_test_external_capture": "/tmp/slice2-sixteenth-protected-pair.out",
+  "protected_slice1_admission_test_exit_code": 0,
+  "protected_slice1_tests": [
+    "TenthReviewExecutorTests.test_admission_denied_while_slot_held_by_incomplete_child",
+    "TenthReviewExecutorTests.test_concurrent_retain_during_drain_preserves_slot"
+  ],
+  "same_process_combined_green_claimed": false,
+  "broader_tests": 462,
+  "broader_expected_total": 462,
+  "broader_breakdown": {
+    "design_impl_preflight": 187,
+    "p0_slice1_subprocess_deadlines": 142,
+    "p0_slice2_modules": 133
+  },
+  "d9c_attribution_probe_check_tests": 462,
+  "d9c_attribution_probe_check_exit_code": 0,
+  "d9c_attribution_probe_check_external_capture": "/tmp/slice2-sixteenth-d9c-check-bounded.out",
+  "make_ready_wall_timeout_seconds": 600,
+  "make_ready_external_capture": "/tmp/slice2-make-ready-sixteenth-authoritative-bounded.out",
+  "make_ready_note": "Attempt1 EXIT:2 stale-manifest (progress edited after hashes). Attempt2 EXIT:2 incomplete-manifest (make hashes before git add of new invalidation files). Authoritative replacement after correct freeze order.",
+  "adversarial_status": "sixteenth_remediation_gated_awaiting_sixteenth_review",
+  "invalidated_gate_captures": [
+    "invalidated-full-bounded-fifteenth-2026-08-28T061500Z-pre-fix-failures.meta.json",
+    "invalidated-full-bounded-fourteenth-2026-08-28T054400Z-timeout-180-truncated.meta.json",
+    "invalidated-full-bounded-fourteenth-2026-08-28T054600Z-timeout-200-truncated.meta.json",
+    "invalidated-full-bounded-fourteenth-2026-08-28T054800Z-timeout-240-truncated.meta.json",
+    "invalidated-full-bounded-fourteenth-2026-08-28T054900Z-pre-fix-failures.meta.json",
+    "invalidated-make-ready-sixteenth-2026-08-28T065200Z-stale-manifest.meta.json",
+    "invalidated-make-ready-sixteenth-2026-08-28T065200Z-stale-manifest.txt",
+    "invalidated-make-ready-sixteenth-2026-08-28T070600Z-incomplete-manifest.meta.json",
+    "invalidated-make-ready-sixteenth-2026-08-28T070600Z-incomplete-manifest.txt"
+  ],
+  "remediation_note": "Sixteenth: enrich refuses launch_in_progress; every post-Popen failure retains+reaps before claim clears; _after_popen_before_bind hook; SixteenthAdversarialRemediationTests."
+}

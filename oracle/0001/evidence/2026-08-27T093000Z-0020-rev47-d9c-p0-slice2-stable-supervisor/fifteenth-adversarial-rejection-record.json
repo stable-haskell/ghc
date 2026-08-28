@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_adversarial_rejection",
+  "review_sequence": 15,
+  "recorded_at": "2026-08-28T064000Z",
+  "evidence_id": "2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "staged_diff_sha256": "890636b823e70badc9b737be1f7cd0181d2d2c8a032ea8bae642f667069b6f1c",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "reviewed_code_paths_diff_sha256": "bce61204f8a590b3a0d5d8ca1741f0a45358233f9e91f4ee174ddb274b58f892",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Fifteenth adversarial review rejected the staged slice at exact staged SHA 890636b8…6f1c / reviewed digest bce61204…f892. commit_permitted false; live_probe_permitted false; execution_permitted false.",
+  "open_p0": [],
+  "open_p1": [
+    "P1-a enrich_slot_after_launch ignores launch_in_progress while bind_proc_to_reserved_slot refuses it — foreign first-bind during launch claim window possible.",
+    "P1-b post-Popen retain only when bind_error is not None — exception between Popen and re-lock clears claim without retain/reap (child leak)."
+  ],
+  "open_p2": [
+    "Unused close_pending_kqueue_registration import in owned_process_group_lease.py; Fifteenth P2 test covers isolated cleanup only."
+  ],
+  "claimed_remediation_assessment": {
+    "P0_AM_skew": "holds",
+    "P1-1_launch_in_progress_until_retain": "holds_bind_failure_path",
+    "P1-1_lease_update_not_enrich": "holds",
+    "P1-1_enrich_refuses_already_bound": "holds_partial",
+    "P1-3_close_pending_kqueue_bounded": "holds",
+    "P2_cleanup_no_returncode_mutation": "holds"
+  },
+  "fifteenth_observed_gate_capture_sha256": {
+    "make_ready_bounded_authoritative": "15e54233bdcbb02a39d28f0d1bf80cfbf137a9d2bf213d09854e34f5ccfe2bc7",
+    "slice2_failfast": "cdf1f1ea1865ddb953715b7862dd1c29c54a4dd7ba6c962b36a015e83a514afe",
+    "slice2_separate_with_parent": "ce1421d7691ef36888b838b41a597f1761801688c5e6f08c8d468311459234a9",
+    "slice1_separate": "ad5c7d8f3cffb69a6833643f73f4d9f6927e195218dc9d45413f346ed986128a",
+    "slice1_protected_pair": "9b08e7b8c985aa23d52dfaa57e6828b690dcddabb3b095683e92100ecf6ab61d",
+    "d9c_attribution_probe_check": "f53ed1ceb4f3a4a77b27738fb3d6cc28e1b980d91f6426fbd7ea6ae26206877b"
+  },
+  "status": "fifteenth_review_rejected",
+  "note": "Stop: no further remediation in this turn. Next slice must close P1-a/P1-b, rebind SHA, then sixteenth review."
+}

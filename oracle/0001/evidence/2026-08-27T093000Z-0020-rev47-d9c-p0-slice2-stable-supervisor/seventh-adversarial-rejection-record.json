@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_adversarial_rejection",
+  "review_sequence": 7,
+  "recorded_at": "2026-08-28T001700Z",
+  "evidence_id": "2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "staged_diff_sha256": "3e331b9fe7a301b2e8aed7d21bf71716847ed45a2d72306d888a20207aed0b6e",
+  "reviewed_code_paths_diff_sha256": "ba2f39a91acdafea439a10c06eeeb624645d4171170fa4345c60c9a3faf7869a",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Seventh adversarial review rejected the staged slice at exact staged SHA 3e331b9f\u20260b6e / reviewed digest ba2f39a9\u20267869a. commit_permitted false; live_probe_permitted false; execution_permitted false.",
+  "open_p1": [
+    "P1-1 signal restoration: external cancellation raises SystemExit(128+signum) before restoration failure + telemetry attachment; exceptions already carrying cleanup telemetry can escape before later restoration errors merge. Route every exception/cancellation through one final aggregate path after all handler restore attempts. External SIGTERM + restore failure must escape with signum semantics and attached supervisor cleanup telemetry/stage errors; existing telemetry exception + restore failure must preserve exact original while merging restore error. Add deterministic failing-first tests.",
+    "P1-2 retention: retain_incomplete must atomically require the exact slot is still registered in this reaper and in a valid lifecycle state; released/foreign slot must fail, never return durable ownership. Close clear_lease_cleanup_active vs daemon removal race. Add released-slot, wrong-reaper, and removal-race tests using the same reaper."
+  ],
+  "additional_required_fixes": [
+    "Correct stale slice2 README review wording",
+    "Make registration-failure kqueue close truthful/retryable (_closed only after successful close)"
+  ],
+  "evidence_notes": [
+    "Seventh review ran against frozen staged SHA 3e331b9f\u20260b6e and reviewed digest ba2f39a9\u20267869a",
+    "Full final staged SHA remains external/non-self-embeddable in hashed evidence",
+    "Second adversarial rejection: standalone record absent; theme count unavailable; reconstructibility false"
+  ],
+  "status": "seventh_rejection_remediated_awaiting_eighth_review",
+  "remediation_note": "Seventh-rejection remediations implemented: every exception/cancellation routes through one final aggregate path after all signal-handler restore attempts (SIGTERM signum semantics + telemetry; exact original preserved while merging restore errors); retain_incomplete atomically rejects released/foreign/invalid slots and closes clear-vs-removal race; registration-failure kqueue close truthful/retryable; README review wording corrected. Awaiting eighth fresh review."
+}

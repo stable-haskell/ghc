@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_make_ready_capture",
+  "original_capture_path": "/tmp/slice2-make-ready-ninth-immutable.out",
+  "invalidated_at": "2026-08-28T01:29:27Z",
+  "invalidation_reason": "Unbounded make ready terminated (PGID 47907); empty 0-byte capture; no authoritative bounded handoff.",
+  "wall_timeout_seconds": null,
+  "size_bytes": 0,
+  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}

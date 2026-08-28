@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate_capture",
+  "invalidated_at": "2026-08-28T041800Z",
+  "invalidation_reason": "Second bounded twelfth make-ready attempt failed during d9c-attribution-probe-check: StableSupervisorSliceEvidenceTests.test_artifact_hashes_includes_sha256sums_excludes_self reported SHA256SUMS missing from artifact-hashes.json files map (generator excluded SHA256SUMS digest entry).",
+  "command": "timeout 600 make ready > /tmp/slice2-make-ready-twelfth-immutable-bounded.out 2>&1",
+  "failure_class": "incomplete_artifact_hashes_manifest",
+  "outcome": "EXIT:2 (make d9c-attribution-probe-check Error 1; 1 failure in StableSupervisorSliceEvidenceTests)",
+  "capture_bytes_available": false,
+  "capture_hash_available": false,
+  "capture_note": "Output file reused and overwritten by later successful replacement run; bytes and hash unavailable; do not reconstruct.",
+  "successful_replacement_command": "Include SHA256SUMS digest in artifact-hashes.json after writing SHA256SUMS; regenerate evidence hashes; restage; timeout 600 make ready > /tmp/slice2-make-ready-twelfth-immutable-bounded.out 2>&1",
+  "successful_replacement_outcome": "EXIT:0 on immutable-bounded capture (later superseded by authoritative-bounded filename for review handoff)",
+  "authoritative_capture": false
+}

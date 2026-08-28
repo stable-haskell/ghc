@@ -1,0 +1,14 @@
+test_d9c_check_leader_exit_reaps_group_before_return (tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentLegacyD9cBehavioralRedTests) ... FAIL
+
+======================================================================
+FAIL: test_d9c_check_leader_exit_reaps_group_before_return (tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentLegacyD9cBehavioralRedTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/jvm-ghc-p0-slice2-red/tests/provenance/test_d9c_p0_slice2_parent_red_characterization.py", line 149, in test_d9c_check_leader_exit_reaps_group_before_return
+    self.assertIs(getattr(result, "client_cleanup", None), True)
+AssertionError: None is not True
+
+----------------------------------------------------------------------
+Ran 1 test in 0.133s
+
+FAILED (failures=1)

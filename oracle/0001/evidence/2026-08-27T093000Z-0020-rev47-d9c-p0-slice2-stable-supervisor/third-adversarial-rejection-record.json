@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_adversarial_rejection",
+  "review_sequence": 3,
+  "recorded_at": "2026-08-28T031800Z",
+  "evidence_id": "2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Third adversarial review rejected the staged slice. First unreaped-slot producer under full-suite order was kqueue-unavailable launch HOLD leaving a reserved sleeper/slot; helper _run_stable drain/repair had been masking it. Remediation: owner-aware locked claims + barrier interleavings; producer-local finish (exact PID/PGID then autonomous reaper idle); total signal-handler install rollback + restore aggregation; no module-level repair. Ops incident recorded (stale sleeper 38809; accidental pkill; follow-on 71024). live_probe_permitted false.",
+  "open_p0": [
+    "P0-1 owner-aware sole-wait/anchor-close/killpg permits + deterministic lease-wins and daemon-wins barriers (under remediation verification)",
+    "P0-2 incomplete cleanup telemetry must probe-refused (implemented; pending gate proof)",
+    "P0-3 truthful local evidence hashes/status after bytes stabilize"
+  ],
+  "ops_incident_record": "third-adversarial-rejection-ops-incident-2026-08-28T031800Z.json",
+  "status": "third_rejection_recorded_remediation_in_progress",
+  "live_probe_permitted": false
+}

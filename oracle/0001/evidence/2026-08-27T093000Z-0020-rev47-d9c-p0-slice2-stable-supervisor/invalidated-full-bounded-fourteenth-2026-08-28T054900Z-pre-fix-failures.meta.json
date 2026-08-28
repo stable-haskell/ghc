@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_invalidated_gate_capture",
+  "recorded_at": "2026-08-28T054900Z",
+  "capture_path": "/tmp/slice2-fourteenth-full-bounded.out",
+  "state_command": "timeout 300 env PYTHONWARNINGS=error::ResourceWarning python3 -m unittest tests.provenance.test_d9c_p0_slice2_stable_supervisor tests.provenance.test_d9c_p0_slice2_parent_red_characterization -v",
+  "known_exit_code": 1,
+  "failure_class": "suite_completed_with_failures_pre_fourteenth_cleanup_remediation",
+  "observed_summary": "Ran 127 tests in 299.163s; FAILED (failures=22, errors=1, skipped=1)",
+  "bytes_and_hash_unavailable_reason": "capture overwritten by subsequent pre-fix attempt (69.936s, 8 failures/errors) and final green replacement (35.442s, OK)",
+  "distinction_from_timeout_meta_only": [
+    "invalidated-full-bounded-fourteenth-2026-08-28T054400Z-timeout-180-truncated.meta.json",
+    "invalidated-full-bounded-fourteenth-2026-08-28T054600Z-timeout-200-truncated.meta.json",
+    "invalidated-full-bounded-fourteenth-2026-08-28T054800Z-timeout-240-truncated.meta.json"
+  ],
+  "note": "Meta-only invalidation for completed-but-failed pre-remediation run; not an EXIT-124 wall timeout."
+}

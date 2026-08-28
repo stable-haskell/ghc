@@ -1,0 +1,6 @@
+handoff validation FAILED
+- manifest missing file oracle/0001/evidence/2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor/invalidated-make-ready-sixteenth-2026-08-28T065200Z-stale-manifest.meta.json
+- manifest missing file oracle/0001/evidence/2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor/invalidated-make-ready-sixteenth-2026-08-28T065200Z-stale-manifest.txt
+- manifest file_count mismatch
+make: *** [validate] Error 1
+EXIT:2

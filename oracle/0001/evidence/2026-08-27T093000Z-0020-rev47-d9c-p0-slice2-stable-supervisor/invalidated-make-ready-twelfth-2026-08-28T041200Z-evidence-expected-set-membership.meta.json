@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate_capture",
+  "invalidated_at": "2026-08-28T041200Z",
+  "invalidation_reason": "Bounded twelfth make-ready attempt failed during d9c-attribution-probe-check: StableSupervisorSliceEvidenceTests.test_sha256sums_excludes_itself_and_artifact_hashes expected-set membership mismatch after twelfth evidence expansion (51 hashed files vs 15-name frozen expected set).",
+  "command": "timeout 600 make ready > /tmp/slice2-make-ready-twelfth-immutable-bounded.out 2>&1",
+  "failure_class": "slice2_evidence_expected_set_membership_mismatch",
+  "outcome": "EXIT:2 (make d9c-attribution-probe-check Error 1; 2 failures in StableSupervisorSliceEvidenceTests)",
+  "capture_bytes_available": false,
+  "capture_hash_available": false,
+  "capture_note": "Output file reused and overwritten by subsequent twelfth make-ready attempts; bytes and hash unavailable; do not reconstruct.",
+  "successful_replacement_command": "Expand StableSupervisorSliceEvidenceTests expected SHA256SUMS membership; regenerate evidence SHA256SUMS/artifact-hashes; restage; timeout 600 make ready > /tmp/slice2-make-ready-twelfth-immutable-bounded.out 2>&1",
+  "successful_replacement_outcome": "superseded_by_second_failure_before_exit_0",
+  "authoritative_capture": false
+}

@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_adversarial_rejection",
+  "review_sequence": 14,
+  "recorded_at": "2026-08-28T060500Z",
+  "evidence_id": "2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "staged_diff_sha256": "2a034d4e3250fe549b875e87f41f0e1c8aac8d53f679acdad152dbf02240b0ff",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "reviewed_code_paths_diff_sha256": "af911b6a5ffa9cfeb813cb0488ef5920cf758a1c3034f735abe9f7cf592fab83",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Fourteenth adversarial review rejected the staged slice at exact staged SHA 2a034d4e…b0ff / reviewed digest af911b6a…ab83. commit_permitted false; live_probe_permitted false; execution_permitted false.",
+  "open_p0": [
+    "AM skew on scripts/owned_process_group_lease.py: working tree holds fourteenth remediations while index can ship hang-prone pre-remediation lease close and external enrich; green gates exercised filesystem imports, not a pure index commit.",
+    "Full staged SHA churn after handoff binding (bindings must be rebound to immutable freeze)."
+  ],
+  "open_p1": [
+    "P1-1 Staged lease still uses enrich_slot_after_launch after Popen instead of update_slot_identity_after_launch; launch_in_progress cleared in inner finally before retain_and_reap, leaving a pristine/reuse race.",
+    "P1-3 Staged OwnedProcessGroupLease._close_pending_registration_kqueue not fully migrated to close_pending_kqueue_bounded (clock_not_progressing / retry_budget_exhausted)."
+  ],
+  "open_p2": [
+    "P2 Cleanup helpers still assign returncode=0 for non-Popen mocks in _cleanup_isolated_reaper_slot / _cleanup_global_reaper_test_slot."
+  ],
+  "claimed_remediation_assessment": {
+    "P1-1": "fails_partial_budget_only",
+    "P1-2": "holds",
+    "P1-3": "fails_staged_lease_path",
+    "P2": "fails_returncode_mutation"
+  },
+  "fourteenth_observed_gate_capture_sha256": {
+    "make_ready_bounded_authoritative": "c3eb381629bc6eac4ee88c22e2b2f591927249e71ce5037186b0faecdde6f4cc",
+    "slice2_failfast": "9e211af85e8d70767ae0cdcd425a3569438519240a117bd9a8f8e891552ed7d9",
+    "slice2_separate_with_parent": "4105961d215b03a106e5491368adae45c040da6d14e59deb58bc20a7950f2e81",
+    "slice1_separate": "853601714dd5df72296bee760cd77bfe58a25fd47058b0a070b31c3bd2c27bec",
+    "slice1_protected_pair": "6c4ac72207e1510c9cfebb9f23928cebe77b5671fd0fec801defd064d086c3f7",
+    "d9c_attribution_probe_check": "537f43c66c5f8137b257c657f9179ea5d8c7faf4e9080099df1bd00a0669c000"
+  },
+  "status": "fourteenth_review_rejected",
+  "note": "Stop: no further remediation in this turn. Next slice must stage coherent lease+budget package, rebind SHA, close open_p0/p1/p2."
+}

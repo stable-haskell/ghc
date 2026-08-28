@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_adversarial_rejection",
+  "review_sequence": 10,
+  "recorded_at": "2026-08-28T020600Z",
+  "evidence_id": "2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "staged_diff_sha256": "5d0e8daf252a7c71e290c7e79ea1db1df7e8a8b86ff9d63912887469268c637e",
+  "staged_diff_sha256_command": "git diff --cached --binary (text SHA; eleventh bindings use binary-safe digest)",
+  "reviewed_code_paths_diff_sha256": "68d4765088aa9b3f56b49369dedd2d42187775c78fb9d1348e18f29a561933ae",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Tenth adversarial review rejected the staged slice at exact staged SHA 5d0e8daf\u2026c637e / reviewed digest 68d47650\u202233ae. commit_permitted false; live_probe_permitted false; execution_permitted false.",
+  "open_p1": [
+    "P1-1 strict proc identity: replace slot.proc=None exceptions in atomic transitions with unconditional refusal unless slot.proc is proc; enrich post-Popen earlier; negative tests for unenriched slots with each non-empty identity field and unrelated proc.",
+    "P1-2 durable PendingKqueueClose: include pending close in _slot_complete; autonomous reaper retries under bounded work deadline; never remove slot while pending close remains; launch regression where sync cleanup fails and daemon later succeeds without hiding ownership.",
+    "P1-3 unstage four generated oracle __pycache__ .pyc build products without deleting; regenerate MANIFEST/SHA256SUMS so they are not committed.",
+    "P1-4 bind final staged package with git diff --cached --binary; record exact command."
+  ],
+  "open_p2": [
+    "git diff --cached --check reported 41 diagnostics from raw historical dx1/oracle capture bytes; remove unintended raw artifacts from staging or record narrow truthful evidence exception preserving bytes."
+  ],
+  "tenth_observed_gate_capture_sha256": {
+    "make_ready_bounded": "e4dd8bc059c19c68c8bc4ad4f72032f6017b0a6be5f815ac2cec6ba375316efa",
+    "slice1": "70c3420fdedde27d9b908ba96a2db2ffdf7f7151785e2ee1670def1547521320",
+    "slice2": "d9931c6e2d56ba949892f508ce9175b85c992ad8067cb5280ccc8f70561053b7",
+    "d9c_attribution_probe_check": "1f7f16cbee36a8af011f43f2a036c0be3f7f21fc2d0b507c5078fb71a8a0b785"
+  },
+  "status": "eleventh_remediation_gated_awaiting_eleventh_review",
+  "remediation_note": "Tenth-rejection remediations complete: _require_exact_slot_proc with _enrich_slot_after_launch_locked (admission-deadlock fix); pending kqueue in _slot_complete + daemon retry; unstaged pyc/dx1/oracle noise; staging-hygiene-record; invalid hang incidents preserved; binary staged diff binding. Gates: Slice2 116; Slice1 142; d9c 445. Awaiting eleventh fresh review."
+}

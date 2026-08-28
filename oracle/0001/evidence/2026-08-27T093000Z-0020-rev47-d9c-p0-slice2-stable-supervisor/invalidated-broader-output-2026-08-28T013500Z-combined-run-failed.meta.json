@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_evidence_record",
+  "original_filename": "green-broader-output.txt",
+  "invalidated_at": "2026-08-28T01:35:00+09:00",
+  "invalidation_reason": "Combined Slice 1 + Slice 2 single-process run ended FAILED (failures=3, errors=1); no file named green may contain FAILED.",
+  "outcome": "FAILED (failures=3, errors=1)",
+  "tests_ran": 208,
+  "elapsed_seconds": 420.352,
+  "preserved_as": "invalidated-broader-output-2026-08-28T013500Z-combined-run-failed.txt"
+}

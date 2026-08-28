@@ -1,0 +1,30 @@
+Parent integration commit f8798c9ce90df699822d9ccaf61655f85644caad behavioral failures
+(pre-slice-2 stable owned-client teardown remediation; parent tree only):
+
+1. Legacy D9c wiring (P0-02 structural)
+   run_supervised_d9c_check imports and returns run_supervised, not
+   run_supervised_d9c_stable. No owned_process_group_lease module.
+
+2. proc.poll leader-only completion (P0-02 structural/behavioral)
+   Legacy run_supervised observes the supervised child with proc.poll/wait in
+   the main loop (agent_supervisor.py:186, 223, 229 on parent f8798c9). When the
+   leader exits early, the loop breaks on proc.poll without owned-group teardown.
+
+3. Forbidden PID fallback on legacy terminate path (P0-02 structural)
+   terminate_process_group → _kill_one tries os.killpg then os.kill(pid) fallback
+   (agent_supervisor.py:58-64 on parent f8798c9).
+
+4. Leader exit leaves same-group descendant live (P0-02 behavioral)
+   ParentLegacyD9cBehavioralRedTests.test_d9c_check_leader_exit_reaps_group_before_return
+   on detached f8798c9 worktree: run_supervised_d9c_check returns with
+   client_cleanup=None while the TERM-ignoring grandchild and owned process group
+   remain live until explicit test cleanup. See behavioral-red-test-output.txt.
+
+Red capture command (parent-compatible characterization only; parent tree unmodified):
+  cp tests/provenance/test_d9c_p0_slice2_parent_red_characterization.py <worktree>/tests/provenance/
+  cd <worktree> && PYTHONWARNINGS=error::ResourceWarning python3 -m unittest \
+    tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentLegacyD9cStructuralRedTests \
+    tests.provenance.test_d9c_p0_slice2_parent_red_characterization.ParentLegacyD9cBehavioralRedTests -v
+
+Structural AST red and behavioral red are recorded separately. No import/setup
+red is claimed as behavioral proof.
