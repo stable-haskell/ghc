@@ -73,5 +73,8 @@
   "serial_ready7_sha256": "1115ff74a908915d47d83f3f5e67f33dab2d03b585684e27971088d91e5b82eb",
   "resource_budgets_sha256": "fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530",
   "supersedes_evidence_id": "2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
-  "note": "Deny-by-default one-shot clearance after serial check7/ready7. External-only staged SHA."
+  "note": "Attempt budget consumed after ACCEPT capture (probe-unavailable). Authorization removed. No retry. P0-03/P1-06 remain open.",
+  "clearance_adversarial_review": "adversarial-review-ACCEPT-2026-08-28T171500Z.json",
+  "attempt_consumed": true,
+  "attempt_outcome": "probe-unavailable"
 }

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "package_serial_gate_log_binding",
+  "gate": "make_check",
+  "phase": "post_capture",
+  "path": "post-capture-make-check6.log",
+  "sha256": "5f979a982dab4a30330a50118d9a26c30aa2b77db2aeef49d15923b20ccb85b9",
+  "exit": 0,
+  "final_marker": "CHECK:0",
+  "final_marker_count": 1,
+  "wall_timeout_seconds": 900,
+  "sole_heavyweight_job": true,
+  "live_probe_permitted": false
+}

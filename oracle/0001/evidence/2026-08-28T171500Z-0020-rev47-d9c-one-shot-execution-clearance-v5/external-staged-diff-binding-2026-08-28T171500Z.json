@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_clearance_external_staged_binding",
+  "evidence_id": "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "phase": "post_reject_remediation",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "authoritative_staged_diff_sha256_location": "external_only",
+  "reviewed_staged_diff_sha256": "8998d62edf411b40b504da27e2c77cb5eb873bf0cbaba739658e9e769307cfc6",
+  "scope": "git diff --cached --binary with this binding file unstaged",
+  "non_binary_staged_diff_sha256_invalidated": "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6",
+  "prior_rejected_commit": "3f00cfb89bdd63eea6138c1ea904f957347fefc8",
+  "prior_rejected_digest": "15f52448819b9f437ca866ef87b50c6382f1cd480af0b1cce9f1db0ac8061516",
+  "clearance_granted": false,
+  "live_probe_permitted": false,
+  "launchable": false,
+  "probe_execution_permitted": false,
+  "note": "Post-REJECT remediation staged digest; binding file unstaged.",
+  "remediation_commit": "a94a41856d7d261418e51df39bee72d7b67824e5",
+  "parent_commit": "3f00cfb89bdd63eea6138c1ea904f957347fefc8"
+}

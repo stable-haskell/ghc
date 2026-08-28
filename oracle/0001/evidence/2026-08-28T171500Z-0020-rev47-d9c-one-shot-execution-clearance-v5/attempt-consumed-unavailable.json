@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_attempt_consumed",
+  "evidence_id": "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "attempt_budget": 1,
+  "attempt_index": 1,
+  "retry_permitted": false,
+  "outcome": "probe-unavailable",
+  "stop_reason": "attribution-unavailable",
+  "authorization_removed_after_attempt": true,
+  "live_probe_permitted_after": false
+}

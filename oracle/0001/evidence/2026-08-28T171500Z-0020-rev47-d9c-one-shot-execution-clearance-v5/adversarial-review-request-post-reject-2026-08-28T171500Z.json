@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_clearance_adversarial_review_request",
+  "phase": "post_reject_remediation",
+  "evidence_id": "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "commit": "a94a41856d7d261418e51df39bee72d7b67824e5",
+  "parent_commit": "3f00cfb89bdd63eea6138c1ea904f957347fefc8",
+  "reviewed_staged_diff_sha256": "8998d62edf411b40b504da27e2c77cb5eb873bf0cbaba739658e9e769307cfc6",
+  "prior_reject": "adversarial-review-REJECT-2026-08-28T171500Z.json",
+  "verification_command": "git diff 3f00cfb89bdd63eea6138c1ea904f957347fefc8 a94a41856d7d261418e51df39bee72d7b67824e5 --binary | shasum -a 256",
+  "deny_defaults_required": true,
+  "may_set_live_true_only_on_explicit_accept": true,
+  "standing_rule_14": true
+}
