@@ -4,9 +4,9 @@
   "evidence_id": "2026-08-28T170000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
   "staged_diff_sha256_command": "git diff --cached --binary",
   "authoritative_staged_diff_sha256_location": "external_only",
-  "adversarial_status": "pending_external_exact_package_review",
+  "adversarial_status": "pending_live_clearance_external_exact_review",
   "commit_permitted": false,
-  "probe_execution_permitted": false,
-  "live_probe_permitted": false,
+  "probe_execution_permitted": true,
+  "live_probe_permitted": true,
   "supersedes": "2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
 }

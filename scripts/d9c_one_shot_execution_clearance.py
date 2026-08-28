@@ -324,16 +324,16 @@ def verify_one_shot_execution_review(
     if command != STAGED_DIFF_SHA256_COMMAND:
         return False, "staged_diff_sha256_command must be git diff --cached --binary"
 
+    # Full staged-package SHA is external-only; in-tree reviews must not embed it.
+    if review.get("authoritative_staged_diff_sha256_location") not in (
+        None,
+        "external_only",
+    ):
+        return False, "authoritative_staged_diff_sha256_location must be external_only"
     digest = review.get("reviewed_staged_diff_sha256")
-    if require_permitted:
-        if not isinstance(digest, str) or len(digest) != 64:
-            return False, "reviewed_staged_diff_sha256 missing or malformed"
-        if digest == NON_BINARY_STAGED_DIFF_SHA256:
-            return (
-                False,
-                "reviewed_staged_diff_sha256 is the invalidated non-binary digest",
-            )
-    elif digest == NON_BINARY_STAGED_DIFF_SHA256:
+    if digest is not None:
+        return False, "in-tree review must not embed reviewed_staged_diff_sha256"
+    if digest == NON_BINARY_STAGED_DIFF_SHA256:
         return False, "reviewed_staged_diff_sha256 is the invalidated non-binary digest"
 
     return True, ""
