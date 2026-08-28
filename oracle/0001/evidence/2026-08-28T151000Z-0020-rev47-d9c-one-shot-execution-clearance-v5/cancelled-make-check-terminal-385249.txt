@@ -1,0 +1,16 @@
+---
+pid: 444
+cwd: "/Users/angerman/Projects/zw3rk/jvm-ghc"
+command: "cd /Users/angerman/Projects/zw3rk/jvm-ghc && make hashes && /usr/bin/time -p bash -lc 'make check' > /tmp/151000Z-make-check.log 2>&1; echo CHECK_EXIT:$? | tee -a /tmp/151000Z-make-check.log; rg -n \"CHECK_EXIT|FAILED|LaunchBindingError|check:|151000Z\" /tmp/151000Z-make-check.log | tail -25\n"
+title: "make hashes then make check for 151000Z"
+status: failed   
+started_at: 2026-08-28T15:10:46.275Z
+running_for_ms: 17448    
+---
+wrote manifest for 3702 files
+
+---
+exit_code: unknown
+elapsed_ms: 17448
+ended_at: 2026-08-28T15:11:03.723Z
+---

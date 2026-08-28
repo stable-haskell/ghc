@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_execution_clearance_exact_bindings",
+  "evidence_id": "2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "authoritative_staged_diff_sha256_location": "external_only",
+  "non_binary_staged_diff_sha256_invalidated": "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6",
+  "consumed_170000Z_evidence_id": "2026-08-28T170000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "superseded_180000Z_evidence_id": "2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "parent_v5_contract_sha256": "c7d3d0dada9158bdcab69e228b4ca4787545bf161ba79ba6a7357e9bccca7422",
+  "denial_003500Z_sha256": "cdb4749af7bf952d92738bde6210b8576781fac7c9e9cec2fd7f8f4448549013",
+  "oneshot_contract_sha256": "10651d8b65528e6eba3e3e11bdcda4a8f68fc28c7a953a57cae04af2db095edc",
+  "bound_integration_commits": {
+    "slice3_builder_set": "3e6105d2d787cab0e68ab1e7bf80c9bb142a9a59",
+    "slice4_daemon_tree": "b175bd029db7c2a5d31e62a0d925554732ceb72b",
+    "clearance_prep_hard_split": "90fac9da3064731c7e3d4eb4402f97cb3c6ba7d3",
+    "clearance_prep_progress": "9bcb765f2b2132b63ce4e8809c1b1e69570258b5",
+    "launchbinding_race_fix": "2e79a40e9b220146aee47fab2c830bc3464effab",
+    "progress_report_head_at_package": "b73e9f8e09f2a8efb2ea69e7baba358e5f5b0057"
+  },
+  "runner_supervisor_hashes": {
+    "d9c_live_attribution_probe.py": "533162d72443edf54c9ae1636d2c2b580c828a8183a36d2b1efe8a61c147c311",
+    "agent_supervisor.py": "edf2be19295073103264815ee9158d7724997e7645f4fb507822c338fdbc215e",
+    "d9c_supervision_contract.py": "63089343d9a03ef7d0b7da023035bb2e8a1bfa2df545d08ddfb828fa34f8f015",
+    "owned_process_group_lease.py": "39ad70f478658609979c6d061ce685c96ef5fa22d89c23d14d360da72f576638"
+  },
+  "sampler_preflight_hashes": {
+    "nix_tree_attribution.py": "2a36e24cda114a60385474440c75b0a0c552f4bac0893d82d8df00ab36ea502a",
+    "d9c_subprocess_budget.py": "0522156af3ef9442b001347c7857382861ad10bd1d2b3514d64fd142f849dcfb",
+    "d9c_probe_execution_preflight.py": "c44fe75e7095c0d43856d9ab3d8d655e2273d4bc5d95ba128a4ce735dea40acf"
+  },
+  "protected_slice1_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857",
+  "launchbinding_flake_log_sha256": "a02088afa193b9b7416559df273fa969de50e6c301e4f51dfd401337fe94f400",
+  "standing_goal_0020_limits": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline": true,
+    "rebuild": false,
+    "one_attempt": true
+  },
+  "note": "Authoritative staged SHA is external-only via git diff --cached --binary."
+}

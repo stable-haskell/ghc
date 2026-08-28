@@ -525,9 +525,10 @@ class _AutonomousReaper:
                 if slot.proc is not None:
                     raise LaunchBindingError("slot bound during launch")
                 # Own child from this Popen may already have exited (fast preflight
-                # cmds such as vm_stat). Bind anyway; sync returncode via poll.
+                # cmds such as vm_stat) and remain an unreaped zombie. Bind the exact
+                # Popen without poll/reap so identity verification can still observe
+                # the unreaped child; the sole wait path reaps later.
                 # Foreign/exited-unwaited binds remain refused in bind_proc_to_reserved_slot.
-                proc.poll()
                 slot.launch_bind_pending = False
                 self._enrich_slot_after_launch_locked(
                     slot,
@@ -1456,14 +1457,45 @@ def _record_stage_error(
     )
 
 
+def _unreaped_child_exists(child_pid: int) -> bool:
+    """True while the child remains in the process table (including zombies)."""
+    try:
+        os.kill(child_pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def _verify_owned_session(child_pid: int) -> int:
-    """Fail closed unless direct child owns its process group and session."""
-    pgid = os.getpgid(child_pid)
+    """Fail closed unless direct child owns its process group and session.
+
+    Darwin rejects getpgid/getsid for unreaped zombies while kill(0) still
+    succeeds. PID reuse is impossible until wait, and owned launches use
+    start_new_session=True, so an unreaped child retains leader identity
+    child_pid without re-querying getsid.
+    """
+    try:
+        pgid = os.getpgid(child_pid)
+    except ProcessLookupError:
+        if not _unreaped_child_exists(child_pid):
+            raise subprocess.SubprocessError(
+                f"owned child pid {child_pid} vanished before identity verification"
+            )
+        return child_pid
     if pgid != child_pid:
         raise subprocess.SubprocessError(
             f"owned child pid {child_pid} is not process-group leader (pgid={pgid})"
         )
-    sid = os.getsid(child_pid)
+    try:
+        sid = os.getsid(child_pid)
+    except ProcessLookupError:
+        if not _unreaped_child_exists(child_pid):
+            raise subprocess.SubprocessError(
+                f"owned child pid {child_pid} vanished before session verification"
+            )
+        return child_pid
     if sid != child_pid:
         raise subprocess.SubprocessError(
             f"owned child pid {child_pid} is not session leader (sid={sid})"
@@ -1512,6 +1544,14 @@ class _DarwinProcessExitAnchor:
     def __init__(self, child_pid: int) -> None:
         registration = register_darwin_process_exit_anchor(child_pid)
         if registration.error is not None:
+            if registration.pending_kqueue_close is not None:
+                # Preserve pending ownership on the exception for callers that
+                # can transfer it to a reaper slot; stage errors already attached.
+                setattr(
+                    registration.error,
+                    "_d9c_pending_kqueue_close",
+                    registration.pending_kqueue_close,
+                )
             raise registration.error
         assert registration.anchor is not None
         registered = registration.anchor
@@ -1523,6 +1563,8 @@ class _DarwinProcessExitAnchor:
     def poll_leader_exit(self) -> bool:
         if self._leader_exited:
             return True
+        if self._kq is None:
+            return False
         events = self._kq.control(None, 10, 0)
         for event in events:
             if event.ident == self.child_pid and (event.fflags & _NOTE_EXIT):
@@ -1533,7 +1575,8 @@ class _DarwinProcessExitAnchor:
     def close(self) -> None:
         if self._closed:
             return
-        self._kq.close()
+        if self._kq is not None:
+            self._kq.close()
         self._closed = True
 
 
@@ -1586,7 +1629,42 @@ def register_darwin_process_exit_anchor(
     try:
         kq.control([kev], 0)
     except BaseException as registration_exc:
-        close_stage_errors: list[dict[str, str]] = []
+        # Darwin rejects EVFILT_PROC add for unreaped zombies with ProcessLookupError
+        # (ESRCH) while kill(0) still succeeds. When the kqueue itself closes cleanly,
+        # synthesize an already-exited anchor so sole-wait can reap without an early
+        # poll. If close fails, keep PendingKqueueClose ownership (do not claim closed).
+        absent = isinstance(registration_exc, ProcessLookupError) or (
+            isinstance(registration_exc, OSError)
+            and getattr(registration_exc, "errno", None) == errno.ESRCH
+        )
+        if absent and _unreaped_child_exists(child_pid):
+            try:
+                kq.close()
+            except BaseException as close_exc:
+                close_stage_errors: list[dict[str, str]] = []
+                _record_stage_error(
+                    close_stage_errors,
+                    "anchor_registration_close",
+                    close_exc,
+                )
+                pending = _PendingKqueueClose(kq, child_pid=child_pid)
+                setattr(
+                    registration_exc,
+                    _ANCHOR_REGISTRATION_STAGE_ERRORS_ATTR,
+                    close_stage_errors,
+                )
+                return _DarwinProcessExitAnchorRegistration(
+                    anchor=None,
+                    error=registration_exc,
+                    pending_kqueue_close=pending,
+                )
+            anchor = _DarwinProcessExitAnchor.__new__(_DarwinProcessExitAnchor)
+            anchor.child_pid = child_pid
+            anchor._kq = None
+            anchor._leader_exited = True
+            anchor._closed = True
+            return _DarwinProcessExitAnchorRegistration(anchor=anchor, error=None)
+        close_stage_errors = []
         try:
             kq.close()
         except BaseException as close_exc:
@@ -2678,7 +2756,25 @@ def run_bounded_subprocess(
             )
             child_pid = proc.pid
             owned_pgid = _verify_owned_session(child_pid)
-            anchor = _DarwinProcessExitAnchor(child_pid)
+            # Construct via class so Slice1 executor harnesses can mock
+            # `_DarwinProcessExitAnchor` at the production call site.
+            try:
+                anchor = _DarwinProcessExitAnchor(child_pid)
+            except BaseException as anchor_exc:
+                # Preserve Slice1 executor semantics: identity is enriched, stage
+                # errors ride on the exception, and pending kqueue close is
+                # best-effort here (lease path transfers pending explicitly).
+                _REAPER.update_slot_identity_after_launch(
+                    reaper_slot,
+                    proc,
+                    owned_pgid=owned_pgid,
+                    identity_proven=True,
+                )
+                pending = getattr(anchor_exc, "_d9c_pending_kqueue_close", None)
+                if pending is not None:
+                    with suppress(BaseException):
+                        pending.close()
+                raise
             _REAPER.update_slot_identity_after_launch(
                 reaper_slot,
                 proc,

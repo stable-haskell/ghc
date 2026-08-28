@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 3702,
+  "file_count": 3739,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 99002,
-      "sha256": "2205ba48777cfe30357944be17262e51eabd4fa47cc4007053ba926d51055ced"
+      "bytes": 99650,
+      "sha256": "e178795db9ca0b52ad12b29f28d0ddafa527bd8a5f409daad3c4e18de4b0bb75"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -16985,6 +16985,141 @@
       "sha256": "52359a54b2791198481c8b8817d2c78daf0ee716e1cc1fa87322494912a2f869"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/README.md",
+      "bytes": 908,
+      "sha256": "6571adae6bad707a8501d6febc26023baaf0acb51814763989f0d778197d12c7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/SHA256SUMS",
+      "bytes": 2846,
+      "sha256": "0443f95b660121fca699d1b177cbe5b8f50a65e7e9b79d184cc3224cb2adce34"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/artifact-hashes.json",
+      "bytes": 3114,
+      "sha256": "20798de493d6ec220d8c9c087cf0b60c0dcac6f0f2ac6a1bc732afb8359f1d09"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/binding-record.json",
+      "bytes": 3603,
+      "sha256": "3ff84437781c5ad867bb4971eb007ceac62b8c88af72da8fa7c4f6626cab2d59"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/cancelled-make-check-2026-08-28T151100Z-interrupted-before-completion.log",
+      "bytes": 36,
+      "sha256": "692ab07a3aa4136b13ed4adb0406efe2995b4fca4151b2a34892f0f218f15f09"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/cancelled-make-check-terminal-385249.txt",
+      "bytes": 610,
+      "sha256": "3743b07b1166b19d54b8608994aee8e271de55d76319ab20351fcac569246072"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/exact-bindings.json",
+      "bytes": 2648,
+      "sha256": "df90f07e441e5c219544c70324adb449503bbe4429d679556e98e73f1cd31e04"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review-deny-by-default.json",
+      "bytes": 4495,
+      "sha256": "f3c2d5f19a3093241945e86a725ebd0239896752a5306b58f95d469f479a3bf2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review.json",
+      "bytes": 4495,
+      "sha256": "f3c2d5f19a3093241945e86a725ebd0239896752a5306b58f95d469f479a3bf2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/green-test-output.txt",
+      "bytes": 23532,
+      "sha256": "53d4e833bc3fbb5a62c785ac019b4e28d6a14eef70d9626be7ab67b46d0982d0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/green-test-summary.json",
+      "bytes": 800,
+      "sha256": "9e239099319a24403330eecb60a625136f4a5cebaf5747a9b91dc2ea65fbc055"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/hold-darwin-ps-diagnosis-from-170000Z.json",
+      "bytes": 2343,
+      "sha256": "b72a99c40444c67f6601dbb784045ca56e7979cd34ba5d22ad30331b3202ff4e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/invalidated-cancelled-clearance-package-2026-08-28T151100Z.json",
+      "bytes": 1091,
+      "sha256": "2927d821c36c0b444ab2d67b191fde890e655915e35bad3c962c5631b8807e08"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/invalidated-gate-preflight-launchbinding-flake-2026-08-28T135600Z.json",
+      "bytes": 1526,
+      "sha256": "596931f21887c6c010c47929c941618e5412d3c030154e141b22e5423951b9fd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/invalidated-gate-slice1-protected-surface-2026-08-28T1320Z.json",
+      "bytes": 1201,
+      "sha256": "5c9cbefd6d801bd0a3d5024c17ade9f23379af4462932d2202d2b7b27549b735"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/invalidated-make-check-2026-08-28T1320Z-slice1-budget-protected-surface.log",
+      "bytes": 62455,
+      "sha256": "5f8d23efacd993dad0ffd1ecebca80958cd775449a9aa9cd3a527f9bc7354765"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/invalidated-make-check-2026-08-28T135600Z-preflight-launchbinding-flake.log",
+      "bytes": 43511,
+      "sha256": "a02088afa193b9b7416559df273fa969de50e6c301e4f51dfd401337fe94f400"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/deterministic-after-popen-exit.log",
+      "bytes": 182,
+      "sha256": "232769883df9331aba444565418b49042eae8ae0412156be9cb39ecfba2c8e1f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/diagnosis.json",
+      "bytes": 2134,
+      "sha256": "c7d8232587e385fbbf1982955a85d2517153d3f64b266e79e6fe948fac820a8d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/failing-first-red-test-output.txt",
+      "bytes": 3392,
+      "sha256": "9773ed3a36c302de3c96150df97eb5647fe39a8f6896434e922c678f5e70e5df"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/launchbinding-stress-preflight.log",
+      "bytes": 9750,
+      "sha256": "768d0adfb6b1121dccb240bd0c79f5bcd8f5326741fa9b921d0577dc5e0c3b10"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/post-fix-green-test-output.txt",
+      "bytes": 1062,
+      "sha256": "fb00b65c201554e9f0672c8455762f522df52df736091a491f297be159b84b74"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/probe-contract.json",
+      "bytes": 8223,
+      "sha256": "10651d8b65528e6eba3e3e11bdcda4a8f68fc28c7a953a57cae04af2db095edc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/residual-identity-observability-limits.json",
+      "bytes": 1316,
+      "sha256": "a7835477448758f7b1632da06df6faa946cfeb4c3d57f047b157db71d8b566bf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/slice-record.json",
+      "bytes": 833,
+      "sha256": "fa1ebf3518423c035bf5542fe653ef9659aa50273c696eb2cb62747f6c6c608f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/staging-hygiene-record.json",
+      "bytes": 486,
+      "sha256": "850ce1b3c0c44aaf0b40e15682145ac1ec40a65095404c18333ac5601e2e3be3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/standing-goal-0020-limits.json",
+      "bytes": 512,
+      "sha256": "52359a54b2791198481c8b8817d2c78daf0ee716e1cc1fa87322494912a2f869"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-28T170000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/README.md",
       "bytes": 1278,
       "sha256": "94ec568dca66325bef63ca0d55073ee0416a24e8b0f90fa56c4de9a893b047ed"
@@ -17106,13 +17241,13 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/SHA256SUMS",
-      "bytes": 2556,
-      "sha256": "91e4724db05a42f552224ba80c6ca6d943720f01666340b8400d358f9a045587"
+      "bytes": 4159,
+      "sha256": "b27623d4f05a9e50e00cacae7976a1a9bea198d8f56bf499bbb43db4bc029cda"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/artifact-hashes.json",
-      "bytes": 2710,
-      "sha256": "2db931b122c413bace71c51e6af2c4bd7edbb037cde8ec9236a33e848a1dac7f"
+      "bytes": 4490,
+      "sha256": "e5ee0ccf2426f21aa13cd12749117edcff064c9d90f8d733030c74ebea674f3e"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/binding-record.json",
@@ -17170,14 +17305,24 @@
       "sha256": "a02088afa193b9b7416559df273fa969de50e6c301e4f51dfd401337fe94f400"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/2e79a40-package-gate-gap-2026-08-28T151200Z.json",
+      "bytes": 416,
+      "sha256": "dcfe0f65929e08b0ffe11ed0fcd6db70c6a1a5d0e26118772c47dea2a84f917b"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/deterministic-after-popen-exit.log",
       "bytes": 182,
       "sha256": "232769883df9331aba444565418b49042eae8ae0412156be9cb39ecfba2c8e1f"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/diagnosis.json",
-      "bytes": 2134,
-      "sha256": "c7d8232587e385fbbf1982955a85d2517153d3f64b266e79e6fe948fac820a8d"
+      "bytes": 4212,
+      "sha256": "35e29940e9bfa6cd006a5cc5bb663a5584d8ce4ddae4d2e9f009e181bb57c765"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/failing-first-red-classification-2026-08-28T151200Z.json",
+      "bytes": 1343,
+      "sha256": "ae21d45c7177e3667c2d62a10d7430845af656c342f1178e01c17df50b851d0f"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/failing-first-red-test-output.txt",
@@ -17186,13 +17331,53 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/launchbinding-stress-preflight.log",
-      "bytes": 9750,
-      "sha256": "768d0adfb6b1121dccb240bd0c79f5bcd8f5326741fa9b921d0577dc5e0c3b10"
+      "bytes": 9749,
+      "sha256": "662f77dc89c790eaad667879aff3e8a22ebe184c9d319fdb55b56ef7f4ea1196"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/poll-reap-correction-adversarial-review-2026-08-28T153000Z.json",
+      "bytes": 1142,
+      "sha256": "a1415d3e30591a05296dedad1b7dca7ca0e116cb0e08d4faa80f391f1b26130b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/poll-reap-correction-after-2e79a40-rejection-2026-08-28T151200Z.json",
+      "bytes": 5529,
+      "sha256": "628578840c58c404483aa27e050f487e5b847f55c3777c6cea32d7db29ed2ee7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/poll-reap-correction-external-staged-binding-2026-08-28T152000Z.json",
+      "bytes": 584,
+      "sha256": "6e810b8175f11de19c8e03c50dd28e0882193cd924f8596eb6d48178c2c86ca1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/poll-reap-correction-review-request-2026-08-28T152000Z.json",
+      "bytes": 452,
+      "sha256": "c3deadb50fc71fd64101ac9ce98f6ac02b0f6f2e30e4d59dd1a81c252d56cfd9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/poll-reap-forced-hook-stress-2026-08-28T151200Z.log",
+      "bytes": 28,
+      "sha256": "5a48b76d032e3344f3a728b95938f1078081eb8b3aca5803d6dc5de9f807fe96"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/post-fix-green-test-output.txt",
       "bytes": 1062,
       "sha256": "fb00b65c201554e9f0672c8455762f522df52df736091a491f297be159b84b74"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/post-poll-reap-correction-green-test-output.txt",
+      "bytes": 1791,
+      "sha256": "36f43ebddd3c98a217207c2403a6b2299c1f8cc0843e286e80d38c4ebb2fe9fc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/post-poll-reap-correction-make-check.log",
+      "bytes": 98691,
+      "sha256": "5eba2b9e6bb7d904ab1e95a35582aa0c08078a18785fc682cc84aae77708f195"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/post-poll-reap-correction-make-ready.log",
+      "bytes": 99120,
+      "sha256": "2d32e366561bb3b138e0da84c384a8a0e5455a3d356362c9122f223d4418c96d"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/probe-contract.json",
@@ -17386,8 +17571,8 @@
     },
     {
       "path": "scripts/d9c_subprocess_budget.py",
-      "bytes": 110694,
-      "sha256": "0522156af3ef9442b001347c7857382861ad10bd1d2b3514d64fd142f849dcfb"
+      "bytes": 114996,
+      "sha256": "845347f421b8bcf9e7783cb19ba0aaecb9091bebaa84974e63c1cdd037527ef0"
     },
     {
       "path": "scripts/d9c_supervision_contract.py",
@@ -17786,8 +17971,8 @@
     },
     {
       "path": "tests/provenance/test_d9c_p0_slice2_stable_supervisor.py",
-      "bytes": 231583,
-      "sha256": "ff2eb2f0d5a6877b8aed3c7c0c689ec2b650021d13c4c580028b7693a8b460f6"
+      "bytes": 237746,
+      "sha256": "2086e4a8fd44f4bf9dae1314268fdd0125ebb3ed1dc68384cf42b956307adfaa"
     },
     {
       "path": "tests/provenance/test_d9c_p0_slice3_daemon_disappearance.py",

@@ -1,0 +1,41 @@
+test_bind_proc_still_refuses_exited_unwaited_foreign_child (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Negative boundary: explicit foreign bind of exited-unwaited child stays refused. ... ok
+test_launch_binds_own_child_that_exits_before_bind (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Failing-first: /usr/bin/true exiting in the after-Popen window must still bind. ... ERROR
+test_launch_still_binds_live_slow_child (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests) ... ok
+test_preflight_resources_survive_forced_post_popen_exit_window (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Exact preserved path: check_resources must not raise LaunchBindingError. ... ERROR
+test_run_bounded_subprocess_fast_true_succeeds (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests) ... ERROR
+
+======================================================================
+ERROR: test_launch_binds_own_child_that_exits_before_bind (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Failing-first: /usr/bin/true exiting in the after-Popen window must still bind.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice2_stable_supervisor.py", line 5466, in test_launch_binds_own_child_that_exits_before_bind
+    proc = reaper.launch_on_reserved_slot(
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/d9c_subprocess_budget.py", line 528, in launch_on_reserved_slot
+    raise LaunchBindingError(
+d9c_subprocess_budget.LaunchBindingError: exited child cannot bind to reserved slot
+
+======================================================================
+ERROR: test_preflight_resources_survive_forced_post_popen_exit_window (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Exact preserved path: check_resources must not raise LaunchBindingError.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice2_stable_supervisor.py", line 5557, in test_preflight_resources_survive_forced_post_popen_exit_window
+    from d9c_probe_execution_preflight import (
+ImportError: cannot import name 'default_execution_preflight_deps' from 'd9c_probe_execution_preflight' (/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/d9c_probe_execution_preflight.py)
+
+======================================================================
+ERROR: test_run_bounded_subprocess_fast_true_succeeds (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_p0_slice2_stable_supervisor.py", line 5547, in test_run_bounded_subprocess_fast_true_succeeds
+    result = budget_mod.run_bounded_subprocess(
+TypeError: run_bounded_subprocess() got an unexpected keyword argument 'work_deadline_monotonic'
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.073s
+
+FAILED (errors=3)

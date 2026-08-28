@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "kind": "2e79a40_package_gate_gap_record",
+  "commit": "2e79a40",
+  "lacks_committed_post_fix_full_make_check_capture": true,
+  "lacks_committed_post_fix_full_make_ready_capture": true,
+  "contrast_this_correction_captures": {
+    "make_check": "post-poll-reap-correction-make-check.log",
+    "make_ready": "post-poll-reap-correction-make-ready.log"
+  },
+  "live_probe_permitted": false
+}

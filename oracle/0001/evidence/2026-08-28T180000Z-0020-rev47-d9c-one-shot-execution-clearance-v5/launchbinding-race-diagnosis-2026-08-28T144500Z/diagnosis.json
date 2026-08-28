@@ -1,30 +1,48 @@
 {
   "schema_version": 1,
   "kind": "launchbinding_race_diagnosis",
-  "status": "cause_verified_and_fixed",
+  "status": "poll_reap_correction_awaiting_review",
   "related_flake_record": "invalidated-gate-preflight-launchbinding-flake-2026-08-28T135600Z.json",
   "verified_facts": [
     "Preserved make-check traceback: LaunchBindingError during physical_memory_used_fraction -> run_preflight_subprocess(vm_stat) -> launch_on_reserved_slot.",
     "Deterministic reproduction: launch_on_reserved_slot of /usr/bin/true with _after_popen_before_bind sleep raises LaunchBindingError('exited child cannot bind to reserved slot').",
     "After exception, retain path left slot.proc bound with returncode 0 and incomplete=True while still re-raising.",
     "bind_proc_to_reserved_slot exited-unwaited refusal is a separate intentional path (adversarial test retained).",
-    "80-iteration isolated preflight test stress did not hit the race (timing-dependent under light load)."
+    "80-iteration isolated preflight test stress did not hit the race (timing-dependent under light load).",
+    "Independent review REJECTED 2e79a40/b73e9f8: proc.poll() before verify reaps zombie \u2192 ProcessLookupError.",
+    "Old failing-first red: 2/3 errors were test-authoring defects; only LaunchBindingError was causal.",
+    "2e79a40 package lacks committed post-fix full make-check/ready captures."
   ],
-  "causal_mechanism": "launch_on_reserved_slot refuses to enrich when the child it just Popened has already exited before the post-Popen bind check; short-lived preflight commands (vm_stat) can exit in that window.",
+  "causal_mechanism": "launch_on_reserved_slot historically refused exited own children; 2e79a40 bound them but proc.poll() reaped before identity verification, causing ProcessLookupError on getpgid/getsid. Darwin unreaped zombies also reject getpgid/getsid/kqueue while kill(0) succeeds. Correct fix: bind without poll; residual unreaped verify + already-exited anchor (only when kqueue closes cleanly); sole wait reaps.",
   "does_not_claim_live_probe": true,
   "live_probe_permitted": false,
   "deterministic_log": "deterministic-after-popen-exit.log",
   "deterministic_log_sha256": "232769883df9331aba444565418b49042eae8ae0412156be9cb39ecfba2c8e1f",
   "fix": {
-    "surface": "scripts/d9c_subprocess_budget.py:launch_on_reserved_slot",
-    "change": "Bind own Popen child even if it already exited; sync returncode via proc.poll(). Keep bind_proc_to_reserved_slot exited-unwaited refusal.",
+    "surface": "scripts/d9c_subprocess_budget.py:launch_on_reserved_slot+_verify_owned_session+register_darwin_process_exit_anchor",
+    "change": "Remove pre-verification poll/reap; bind unreaped zombie; Darwin residual unreaped identity + already-exited anchor; sole wait reaps. Foreign exited-unwaited bind refused.",
+    "rejected_prior_change": "proc.poll() sync before bind",
     "failing_first_red": "failing-first-red-test-output.txt",
-    "post_fix_green": "post-fix-green-test-output.txt"
+    "failing_first_red_classification": "failing-first-red-classification-2026-08-28T151200Z.json",
+    "post_fix_green": "post-poll-reap-correction-green-test-output.txt",
+    "forced_hook_stress": "poll-reap-forced-hook-stress-2026-08-28T151200Z.log"
   },
   "does_not_erase_preserved_flake_record": true,
   "artifact_sha256": {
     "failing-first-red-test-output.txt": "9773ed3a36c302de3c96150df97eb5647fe39a8f6896434e922c678f5e70e5df",
-    "post-fix-green-test-output.txt": "fb00b65c201554e9f0672c8455762f522df52df736091a491f297be159b84b74",
-    "deterministic-after-popen-exit.log": "232769883df9331aba444565418b49042eae8ae0412156be9cb39ecfba2c8e1f"
-  }
+    "failing-first-red-classification-2026-08-28T151200Z.json": "ae21d45c7177e3667c2d62a10d7430845af656c342f1178e01c17df50b851d0f",
+    "post-poll-reap-correction-green-test-output.txt": "36f43ebddd3c98a217207c2403a6b2299c1f8cc0843e286e80d38c4ebb2fe9fc",
+    "deterministic-after-popen-exit.log": "232769883df9331aba444565418b49042eae8ae0412156be9cb39ecfba2c8e1f",
+    "launchbinding-stress-preflight.log": "662f77dc89c790eaad667879aff3e8a22ebe184c9d319fdb55b56ef7f4ea1196",
+    "poll-reap-forced-hook-stress-2026-08-28T151200Z.log": "5a48b76d032e3344f3a728b95938f1078081eb8b3aca5803d6dc5de9f807fe96",
+    "post-poll-reap-correction-make-check.log": "5eba2b9e6bb7d904ab1e95a35582aa0c08078a18785fc682cc84aae77708f195",
+    "post-poll-reap-correction-make-ready.log": "2d32e366561bb3b138e0da84c384a8a0e5455a3d356362c9122f223d4418c96d",
+    "2e79a40-package-gate-gap-2026-08-28T151200Z.json": "dcfe0f65929e08b0ffe11ed0fcd6db70c6a1a5d0e26118772c47dea2a84f917b"
+  },
+  "independent_review_of_2e79a40": "REJECTED",
+  "independent_review_of_b73e9f8": "REJECTED",
+  "superseding_correction": "poll-reap-correction-after-2e79a40-rejection-2026-08-28T151200Z.json",
+  "old_red_classification": "failing-first-red-classification-2026-08-28T151200Z.json",
+  "correction_record": "poll-reap-correction-after-2e79a40-rejection-2026-08-28T151200Z.json",
+  "correction_record_sha256_location": "nested_package_SHA256SUMS_and_root_manifest"
 }

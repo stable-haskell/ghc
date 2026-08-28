@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "files": {
+    "README.md": "6571adae6bad707a8501d6febc26023baaf0acb51814763989f0d778197d12c7",
+    "binding-record.json": "3ff84437781c5ad867bb4971eb007ceac62b8c88af72da8fa7c4f6626cab2d59",
+    "cancelled-make-check-2026-08-28T151100Z-interrupted-before-completion.log": "692ab07a3aa4136b13ed4adb0406efe2995b4fca4151b2a34892f0f218f15f09",
+    "cancelled-make-check-terminal-385249.txt": "3743b07b1166b19d54b8608994aee8e271de55d76319ab20351fcac569246072",
+    "exact-bindings.json": "df90f07e441e5c219544c70324adb449503bbe4429d679556e98e73f1cd31e04",
+    "execution-review-deny-by-default.json": "f3c2d5f19a3093241945e86a725ebd0239896752a5306b58f95d469f479a3bf2",
+    "execution-review.json": "f3c2d5f19a3093241945e86a725ebd0239896752a5306b58f95d469f479a3bf2",
+    "green-test-output.txt": "53d4e833bc3fbb5a62c785ac019b4e28d6a14eef70d9626be7ab67b46d0982d0",
+    "green-test-summary.json": "9e239099319a24403330eecb60a625136f4a5cebaf5747a9b91dc2ea65fbc055",
+    "hold-darwin-ps-diagnosis-from-170000Z.json": "b72a99c40444c67f6601dbb784045ca56e7979cd34ba5d22ad30331b3202ff4e",
+    "invalidated-cancelled-clearance-package-2026-08-28T151100Z.json": "2927d821c36c0b444ab2d67b191fde890e655915e35bad3c962c5631b8807e08",
+    "invalidated-gate-preflight-launchbinding-flake-2026-08-28T135600Z.json": "596931f21887c6c010c47929c941618e5412d3c030154e141b22e5423951b9fd",
+    "invalidated-gate-slice1-protected-surface-2026-08-28T1320Z.json": "5c9cbefd6d801bd0a3d5024c17ade9f23379af4462932d2202d2b7b27549b735",
+    "invalidated-make-check-2026-08-28T1320Z-slice1-budget-protected-surface.log": "5f8d23efacd993dad0ffd1ecebca80958cd775449a9aa9cd3a527f9bc7354765",
+    "invalidated-make-check-2026-08-28T135600Z-preflight-launchbinding-flake.log": "a02088afa193b9b7416559df273fa969de50e6c301e4f51dfd401337fe94f400",
+    "launchbinding-race-diagnosis-2026-08-28T144500Z/deterministic-after-popen-exit.log": "232769883df9331aba444565418b49042eae8ae0412156be9cb39ecfba2c8e1f",
+    "launchbinding-race-diagnosis-2026-08-28T144500Z/diagnosis.json": "c7d8232587e385fbbf1982955a85d2517153d3f64b266e79e6fe948fac820a8d",
+    "launchbinding-race-diagnosis-2026-08-28T144500Z/failing-first-red-test-output.txt": "9773ed3a36c302de3c96150df97eb5647fe39a8f6896434e922c678f5e70e5df",
+    "launchbinding-race-diagnosis-2026-08-28T144500Z/launchbinding-stress-preflight.log": "768d0adfb6b1121dccb240bd0c79f5bcd8f5326741fa9b921d0577dc5e0c3b10",
+    "launchbinding-race-diagnosis-2026-08-28T144500Z/post-fix-green-test-output.txt": "fb00b65c201554e9f0672c8455762f522df52df736091a491f297be159b84b74",
+    "probe-contract.json": "10651d8b65528e6eba3e3e11bdcda4a8f68fc28c7a953a57cae04af2db095edc",
+    "residual-identity-observability-limits.json": "a7835477448758f7b1632da06df6faa946cfeb4c3d57f047b157db71d8b566bf",
+    "slice-record.json": "fa1ebf3518423c035bf5542fe653ef9659aa50273c696eb2cb62747f6c6c608f",
+    "staging-hygiene-record.json": "850ce1b3c0c44aaf0b40e15682145ac1ec40a65095404c18333ac5601e2e3be3",
+    "standing-goal-0020-limits.json": "52359a54b2791198481c8b8817d2c78daf0ee716e1cc1fa87322494912a2f869"
+  }
+}

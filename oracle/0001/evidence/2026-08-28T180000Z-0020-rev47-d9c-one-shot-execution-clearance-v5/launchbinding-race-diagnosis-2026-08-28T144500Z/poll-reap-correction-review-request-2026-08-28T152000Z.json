@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "kind": "poll_reap_correction_adversarial_review_request",
+  "live_probe_permitted": false,
+  "clearance_package_permitted": false,
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "authoritative_staged_diff_sha256_location": "external_only",
+  "external_binding": "poll-reap-correction-external-staged-binding-2026-08-28T152000Z.json",
+  "slice1_git_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857"
+}

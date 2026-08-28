@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "poll_reap_correction_adversarial_review",
+  "adversarial_status": "ACCEPT",
+  "commit_permitted": true,
+  "live_probe_permitted": false,
+  "clearance_package_permitted": false,
+  "prior_reviews": [
+    "REJECTED_close_ownership",
+    "REJECTED_provenance_catalogs",
+    "REJECTED_stale_correction_pins"
+  ],
+  "remediations_accepted": [
+    "ESRCH synthesize only after kq.close success; close-fail keeps PendingKqueueClose",
+    "nested SHA256SUMS refreshed; diagnosis does not mutually pin correction; correction excludes binding/review-request from artifact_sha256",
+    "causal_mechanism updated to poll-reap P1",
+    "Slice1 constructor mock path preserved; hash-object 602d20cad31cc85ea269863a8a9f24b5a34a7857",
+    "make check/ready EXIT 0 captured"
+  ],
+  "findings": [],
+  "note": "No new clearance package; live remains false; 151000Z invalidated cancelled not launchable.",
+  "external_binding": "poll-reap-correction-external-staged-binding-2026-08-28T152000Z.json",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "authoritative_staged_diff_sha256_location": "external_only"
+}

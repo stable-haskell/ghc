@@ -5448,10 +5448,14 @@ class SixteenthAdversarialRemediationTests(unittest.TestCase):
 
 
 class LaunchBindingFastExitRaceTests(unittest.TestCase):
-    """Preserved make-check LaunchBindingError: own child exited before post-Popen bind."""
+    """Preserved make-check LaunchBindingError: own child exited before post-Popen bind.
+
+    Independent review REJECTED 2e79a40: pre-bind proc.poll() reaped the zombie before
+    identity verification. Do not accept ProcessLookupError as success.
+    """
 
     def test_launch_binds_own_child_that_exits_before_bind(self) -> None:
-        """Failing-first: /usr/bin/true exiting in the after-Popen window must still bind."""
+        """Failing-first: /usr/bin/true exiting in the after-Popen window must still bind unreaped."""
         import d9c_subprocess_budget as budget_mod
 
         reaper = budget_mod._AutonomousReaper(start_daemon=False)
@@ -5473,8 +5477,12 @@ class LaunchBindingFastExitRaceTests(unittest.TestCase):
             self.assertIs(slot.proc, proc)
             self.assertFalse(slot.launch_in_progress)
             self.assertFalse(slot.incomplete)
-            # Child may already have exited; returncode must be observable via poll.
-            self.assertEqual(proc.poll(), 0)
+            # Must remain unreaped through bind so identity verification can observe
+            # the zombie (Darwin getpgid fails after poll/reap).
+            self.assertIsNone(proc.returncode)
+            os.kill(proc.pid, 0)
+            owned_pgid = budget_mod._verify_owned_session(proc.pid)
+            self.assertEqual(owned_pgid, proc.pid)
         finally:
             reaper._after_popen_before_bind = None
             _cleanup_isolated_reaper_slot(reaper, slot, proc=proc)
@@ -5541,15 +5549,144 @@ class LaunchBindingFastExitRaceTests(unittest.TestCase):
             self.assertTrue(reaper.release_slot(slot))
             reaper.shutdown()
 
-    def test_run_bounded_subprocess_fast_true_succeeds(self) -> None:
+    def test_run_bounded_subprocess_forced_hook_true_e2e(self) -> None:
+        """Production E2E: forced after-Popen exit window must still complete normally."""
         import d9c_subprocess_budget as budget_mod
 
-        result = budget_mod.run_bounded_subprocess(
+        reaper = budget_mod._REAPER
+        prior = reaper._after_popen_before_bind
+        reaper._after_popen_before_bind = lambda: time.sleep(0.05)
+        try:
+            before = reaper.active_slot_count()
+            result = budget_mod.run_bounded_subprocess(
+                ["/usr/bin/true"],
+                hard_deadline_monotonic=time.monotonic() + 5.0,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0)
+            self.assertTrue(result.reaped)
+            self.assertIsNone(result.stop_reason)
+            self.assertFalse(result.timeout)
+            self.assertEqual(reaper.active_slot_count(), before)
+            self.assertEqual(reaper.incomplete_slot_count(), 0)
+        finally:
+            reaper._after_popen_before_bind = prior
+
+    def test_owned_process_group_lease_forced_hook_true_boundary(self) -> None:
+        """OwnedProcessGroupLease: forced after-Popen exit must prove identity and finalize."""
+        import d9c_subprocess_budget as budget_mod
+
+        reaper = budget_mod._REAPER
+        prior = reaper._after_popen_before_bind
+        reaper._after_popen_before_bind = lambda: time.sleep(0.05)
+        lease: OwnedProcessGroupLease | None = None
+        try:
+            before = reaper.active_slot_count()
+            t0 = time.monotonic()
+            timeline = D9cSupervisionTimeline.from_t0(t0)
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                stdout_path = tmp_path / "out.log"
+                stderr_path = tmp_path / "err.log"
+                with stdout_path.open("wb") as stdout_f, stderr_path.open("wb") as stderr_f:
+                    lease = OwnedProcessGroupLease.launch(
+                        ["/usr/bin/true"],
+                        tmp_path,
+                        _stable_env(),
+                        stdout_f,
+                        stderr_f,
+                        timeline=timeline,
+                        monotonic_now=time.monotonic,
+                        sleeper=time.sleep,
+                        admission_deadline_monotonic=time.monotonic() + 5.0,
+                    )
+            self.assertIsNotNone(lease)
+            assert lease is not None
+            self.assertTrue(lease.identity_proven)
+            self.assertEqual(lease.owned_pgid, lease.proc.pid)
+            self.assertIsNotNone(lease.anchor)
+            lease._run_cleanup_once(abnormal=False, entry_monotonic=time.monotonic())
+            self.assertTrue(lease.reaped)
+            self.assertEqual(lease.returncode, 0)
+            self.assertEqual(reaper.active_slot_count(), before)
+        finally:
+            reaper._after_popen_before_bind = prior
+            if lease is not None and not lease.reaped:
+                with suppress(BaseException):
+                    lease._run_cleanup_once(
+                        abnormal=True, entry_monotonic=time.monotonic()
+                    )
+
+    def test_owned_process_group_lease_refuses_reaped_child_identity(self) -> None:
+        """Adjacent negative: reaping before verify must not be treated as success."""
+        import d9c_subprocess_budget as budget_mod
+
+        proc = subprocess.Popen(
             ["/usr/bin/true"],
-            hard_deadline_monotonic=time.monotonic() + 5.0,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
         )
-        self.assertEqual(result.returncode, 0)
+        try:
+            self.assertEqual(proc.wait(timeout=2.0), 0)
+            with self.assertRaises(subprocess.SubprocessError) as ctx:
+                budget_mod._verify_owned_session(proc.pid)
+            self.assertNotIsInstance(ctx.exception, ProcessLookupError)
+            self.assertIn("vanished", str(ctx.exception).lower())
+        finally:
+            with suppress(OSError):
+                if proc.stdout is not None:
+                    proc.stdout.close()
+                if proc.stderr is not None:
+                    proc.stderr.close()
+
+    def test_zombie_anchor_registration_close_failure_keeps_pending(self) -> None:
+        """ESRCH zombie path must not suppress kqueue close failure or claim closed."""
+        import errno
+        import select
+
+        import d9c_subprocess_budget as budget_mod
+
+        if not hasattr(select, "kqueue"):
+            self.skipTest("kqueue unavailable")
+
+        proc = subprocess.Popen(
+            ["/usr/bin/true"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        time.sleep(0.05)
+        try:
+            self.assertIsNone(proc.returncode)
+            os.kill(proc.pid, 0)
+
+            class _FailCloseKqueue:
+                def control(self, *args, **kwargs):
+                    raise ProcessLookupError(errno.ESRCH, "No such process")
+
+                def close(self):
+                    raise OSError("close failed")
+
+            with mock.patch.object(select, "kqueue", return_value=_FailCloseKqueue()):
+                registration = budget_mod.register_darwin_process_exit_anchor(proc.pid)
+            self.assertIsNone(registration.anchor)
+            self.assertIsNotNone(registration.error)
+            self.assertIsInstance(registration.error, ProcessLookupError)
+            self.assertIsNotNone(registration.pending_kqueue_close)
+            assert registration.pending_kqueue_close is not None
+            self.assertFalse(registration.pending_kqueue_close.closed)
+            # Drain pending ownership for test cleanup.
+            with suppress(BaseException):
+                registration.pending_kqueue_close.close()
+        finally:
+            with suppress(OSError):
+                if proc.stdout is not None:
+                    proc.stdout.close()
+                if proc.stderr is not None:
+                    proc.stderr.close()
+            with suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=2.0)
 
     def test_preflight_resources_survive_forced_post_popen_exit_window(self) -> None:
         """Exact preserved path: check_resources must not raise LaunchBindingError."""
@@ -5572,6 +5709,7 @@ class LaunchBindingFastExitRaceTests(unittest.TestCase):
             self.assertIsInstance(ok, bool)
             self.assertIsInstance(detail, str)
             self.assertNotIn("exited child cannot bind", detail)
+            self.assertNotIn("ProcessLookupError", detail)
         finally:
             reaper._after_popen_before_bind = prior
 

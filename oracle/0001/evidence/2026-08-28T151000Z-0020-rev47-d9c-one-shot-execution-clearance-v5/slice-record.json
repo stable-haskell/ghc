@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_execution_clearance_slice_record",
+  "evidence_id": "2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "authoritative_staged_diff_sha256_location": "external_only",
+  "adversarial_status": "not_reviewed_cancelled",
+  "commit_permitted": false,
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false,
+  "clearance_granted": false,
+  "supersedes": "2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "package_status": "invalidated_cancelled_not_launchable",
+  "note": "INVALIDATED: partial 151000Z clearance created before independent rejection of 2e79a40/b73e9f8. Preserve bytes; do not authorize, review-as-clearance, or launch. Do not reuse for clearance preparation."
+}

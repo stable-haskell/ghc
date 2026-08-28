@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "kind": "poll_reap_correction_external_staged_binding",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "authoritative_staged_diff_sha256_location": "external_only",
+  "reviewed_staged_diff_sha256": "d2daeee9c7820d8cfd9666dcd2d211dabafbe8e9ed00522d43252dd181297e82",
+  "scope": "git diff --cached --binary with this binding file unstaged",
+  "live_probe_permitted": false,
+  "clearance_package_permitted": false,
+  "note": "Digest is git diff --cached --binary with this binding file unstaged; nested SHA256SUMS may still list this file."
+}

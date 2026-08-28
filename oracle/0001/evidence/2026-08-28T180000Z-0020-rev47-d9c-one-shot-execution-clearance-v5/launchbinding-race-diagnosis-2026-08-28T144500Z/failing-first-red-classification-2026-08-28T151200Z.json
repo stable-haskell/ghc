@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "kind": "launchbinding_failing_first_red_classification",
+  "preserves_red_output_bytes": true,
+  "red_output": "failing-first-red-test-output.txt",
+  "red_output_sha256": "9773ed3a36c302de3c96150df97eb5647fe39a8f6896434e922c678f5e70e5df",
+  "classification": [
+    {
+      "test": "test_launch_binds_own_child_that_exits_before_bind",
+      "error": "LaunchBindingError: exited child cannot bind to reserved slot",
+      "class": "causal",
+      "note": "Only production-causal failure among the three red errors; preserved flake class."
+    },
+    {
+      "test": "test_preflight_resources_survive_forced_post_popen_exit_window",
+      "error": "ImportError: cannot import name 'default_execution_preflight_deps' from 'd9c_probe_execution_preflight'",
+      "class": "test_authoring_defect",
+      "note": "Wrong import module; not a production LaunchBinding failure."
+    },
+    {
+      "test": "test_run_bounded_subprocess_fast_true_succeeds",
+      "error": "TypeError: run_bounded_subprocess() got an unexpected keyword argument 'work_deadline_monotonic'",
+      "class": "test_authoring_defect",
+      "note": "Stale API keyword; not a production LaunchBinding failure."
+    }
+  ],
+  "summary": "Two of three failing-first red errors were test-authoring defects; only the old LaunchBindingError is causal."
+}

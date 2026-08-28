@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_cancelled_clearance_package_record",
+  "status": "invalidated_cancelled_not_launchable",
+  "evidence_id": "2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "reason": "Independent review REJECTED 2e79a40 and b73e9f8 before 151000Z clearance package completed; clearance prep must stop.",
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false,
+  "clearance_granted": false,
+  "authorized_marker_present": false,
+  "adversarial_review_status": "not_reviewed",
+  "launchable": false,
+  "do_not_continue_clearance_preparation": true,
+  "cancelled_make_check_log": "cancelled-make-check-2026-08-28T151100Z-interrupted-before-completion.log",
+  "cancelled_make_check_log_sha256": "692ab07a3aa4136b13ed4adb0406efe2995b4fca4151b2a34892f0f218f15f09",
+  "cancelled_make_check_terminal": "cancelled-make-check-terminal-385249.txt",
+  "cancelled_make_check_terminal_sha256": "3743b07b1166b19d54b8608994aee8e271de55d76319ab20351fcac569246072",
+  "preserves_current_package_bytes": true,
+  "does_not_claim_green": true
+}

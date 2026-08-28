@@ -1,0 +1,20 @@
+test_bind_proc_still_refuses_exited_unwaited_foreign_child (provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Negative boundary: explicit foreign bind of exited-unwaited child stays refused. ... ok
+test_launch_binds_own_child_that_exits_before_bind (provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Failing-first: /usr/bin/true exiting in the after-Popen window must still bind unreaped. ... ok
+test_launch_still_binds_live_slow_child (provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests) ... ok
+test_owned_process_group_lease_forced_hook_true_boundary (provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+OwnedProcessGroupLease: forced after-Popen exit must prove identity and finalize. ... ok
+test_owned_process_group_lease_refuses_reaped_child_identity (provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Adjacent negative: reaping before verify must not be treated as success. ... ok
+test_preflight_resources_survive_forced_post_popen_exit_window (provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Exact preserved path: check_resources must not raise LaunchBindingError. ... ok
+test_run_bounded_subprocess_forced_hook_true_e2e (provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Production E2E: forced after-Popen exit window must still complete normally. ... ok
+test_zombie_anchor_registration_close_failure_keeps_pending (provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+ESRCH zombie path must not suppress kqueue close failure or claim closed. ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.321s
+
+OK
