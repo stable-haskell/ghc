@@ -367,6 +367,26 @@ def _resolve_d9c_sleeper(
     return _resolve_sleeper(monotonic_now, sleeper)
 
 
+def bind_external_builders_from_observer(
+    lease: object,
+    process_cap_observer: object,
+) -> None:
+    """Bind daemon-disappearance cancel plan onto lease before finalize (P0-03).
+
+    Always attempts bind (including unbound None). Must run before lease.finalize.
+    """
+    binding = None
+    getter = getattr(process_cap_observer, "daemon_disappearance_binding", None)
+    if callable(getter):
+        try:
+            binding = getter()
+        except BaseException:
+            binding = None
+    recorder = getattr(lease, "record_external_builders_from_cancel_plan", None)
+    if callable(recorder):
+        recorder(binding)
+
+
 def run_supervised_d9c_stable(
     argv: Sequence[str],
     cwd: Path,
@@ -590,6 +610,7 @@ def run_supervised_d9c_stable(
                 abnormal = True
             finally:
                 assert lease is not None and proc is not None
+                bind_external_builders_from_observer(lease, process_cap_observer)
                 if not lease.cleanup_invoked:
                     try:
                         lease.finalize(

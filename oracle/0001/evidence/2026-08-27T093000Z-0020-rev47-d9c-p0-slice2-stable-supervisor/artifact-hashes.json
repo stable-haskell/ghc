@@ -3,7 +3,7 @@
   "kind": "d9c_p0_slice2_artifact_hashes",
   "files": {
     "README.md": "1f30867ff80c8ced7246c9f07c7924c8fda2a042033f4912aad988e3c1cac564",
-    "adversarial-review-record.json": "725554c42cf4851e3a85dcd2b1a83d386e03e8fc516a6330f927006168f2d966",
+    "adversarial-review-record.json": "5e3dcea24b5e9462fcd98981de06ff89a1258ec68533018b08652362527314fe",
     "behavioral-red-test-output.txt": "4950c50ddefe4fe02f44315c45c889dee9fe38dc1ed696c580b8fc5a566dab1b",
     "d9c-attribution-probe-check-output.txt": "eb9a324c6872166220db782df8227ffd9ed525875efdfd4d0511564ff68addd0",
     "eighth-adversarial-rejection-record.json": "3976cbc942cb4a1d88ceff2319db77ecce8f73bcfb11a065bb87b85c6ec49ad2",
@@ -60,8 +60,9 @@
     "red-test-output.txt": "572f7056ffc5b156187ea2cb43b0638219864b03357b359f29b36afa46bec47e",
     "red-test-summary.json": "c39050c711947ae5dae2f36d430a3706401693f531a5148ea22bf44fcaa16a0a",
     "seventh-adversarial-rejection-record.json": "df4a21b37f34bebb8342dde624abc3cc6da0dbf7e6aac8b4ea63f93fc2afea92",
+    "sixteenth-adversarial-acceptance-record.json": "9c3990d22688557637e559c0c8105f82ad75aaa210f0d7ab0eb3168dabb1d243",
     "sixth-adversarial-rejection-record.json": "9ed5705beccfd50bef99e2f3e561be0c07c8dd808fcbf0bc2234c0eaa2352725",
-    "slice-record.json": "630e07b064d582430bbe117e615abbcb9a2ef40baeb9b794c317f62b2ab7780e",
+    "slice-record.json": "e9ff54d93c4f915f9943d8207afde64207fe5a19ba96c6e5c781fe3dab8a1fa3",
     "staging-hygiene-record.json": "cd54c7f2ad8bf99cbb7c617266f0ace710c213072159819adc5d271f8d1bcb70",
     "structural-red-test-output.txt": "962feac98b78f06b79a857ffc3c383c033f45ae8bce6f0fc9a529bf0ba9cf326",
     "tenth-adversarial-rejection-record.json": "37188f4fa20d9dfc1863aaba376b7d8f73ee1ed6aeef0c461ddd24f4e70700f6",
@@ -69,6 +70,6 @@
     "third-adversarial-rejection-record.json": "85351824dc66f07094af776d67bd77302ca8a7ac3d5cf274839b6e2e527be9ea",
     "thirteenth-adversarial-rejection-record.json": "503fecc2e47b28d14a199769ae1257d870d4ad066b925a985ef24544be64b60f",
     "twelfth-adversarial-rejection-record.json": "9b6c7e233054bb65140650ec6020804bb5748f39ca071cf2c603b100669a59f6",
-    "SHA256SUMS": "96a9ba8614fecddf2234c323940031ae60df52585419639b56e1f2ff8a41911b"
+    "SHA256SUMS": "836e5120bb1c44b89ca93f906f9c9993d4f2e603a42615d61f77dd7f152ce9a4"
   }
 }

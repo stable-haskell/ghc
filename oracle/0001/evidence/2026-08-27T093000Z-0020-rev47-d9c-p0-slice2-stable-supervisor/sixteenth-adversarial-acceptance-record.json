@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice2_adversarial_acceptance",
+  "review_sequence": 16,
+  "recorded_at": "2026-08-28T072500Z",
+  "evidence_id": "2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor",
+  "parent_commit": "f8798c9ce90df699822d9ccaf61655f85644caad",
+  "staged_diff_sha256": "0760a7e0c364898e87316c0b5547ec029fb2d8cabe8238aab62cb56b7aa3d460",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "reviewed_code_paths_diff_sha256": "dd7790ba6ed355bac8fe4d90251aab40f03dcc64e5f02412928d8e101d3b150a",
+  "commit_permitted": true,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Sixteenth adversarial review accepted the staged slice at exact staged SHA 0760a7e0…d460 / reviewed digest dd7790ba…150a. commit_permitted true; live_probe_permitted false; execution_permitted false.",
+  "open_p0": [],
+  "open_p1": [],
+  "open_p2": [
+    "Unused close_pending_kqueue_registration import in owned_process_group_lease.py:16",
+    "Staged test_d9c_live_attribution_probe_execution_review_binding.py outside reviewed_code_paths digest",
+    "_retain_and_reap_exact_proc_after_bind_failure does not clear launch_bind_pending after binding exact child"
+  ],
+  "claimed_remediation_assessment": {
+    "P1-a_enrich_refuses_launch_in_progress": "holds",
+    "P1-b_any_post_popen_failure_retains_reaps": "holds",
+    "fifteenth_launch_in_progress_until_retain": "holds",
+    "fifteenth_lease_update_not_enrich": "holds",
+    "fifteenth_close_pending_kqueue_bounded": "holds",
+    "fifteenth_cleanup_no_returncode_mutation": "holds",
+    "coherent_staging_no_AM": "holds"
+  },
+  "invalidated_make_ready_sixteenth": [
+    "invalidated-make-ready-sixteenth-2026-08-28T065200Z-stale-manifest.meta.json",
+    "invalidated-make-ready-sixteenth-2026-08-28T065200Z-stale-manifest.txt",
+    "invalidated-make-ready-sixteenth-2026-08-28T070600Z-incomplete-manifest.meta.json",
+    "invalidated-make-ready-sixteenth-2026-08-28T070600Z-incomplete-manifest.txt"
+  ],
+  "integrated_commit_initial": "ecb4e28bc16fad72a834038377d4f4c7b7faa6b8",
+  "integrated_commit_corrected": "e72787da6cf8fadf4ae2ab505845bb625f5475b3",
+  "history_correction_note": "Forbidden Cursor co-author trailer removed under standing AGENTS.md authorization; tree content unchanged from accepted sixteenth review package.",
+  "post_correction_make_ready": {
+    "wall_cap_seconds": 600,
+    "reported_tests": 133,
+    "reported_skipped": 1,
+    "exit_code": 0,
+    "note": "Operator-reported post-correction timeout-600 make ready; capture path not rebound into this hashed tree."
+  },
+  "status": "sixteenth_review_accepted_corrected_integrated",
+  "note": "No push / Nix / live probe / execution clearance. Next permitted non-live work: operator P0-03 daemon disappearance."
+}

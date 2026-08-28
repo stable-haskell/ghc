@@ -46,6 +46,14 @@ from d9c_subprocess_budget import (
 from d9c_subprocess_budget import (
     finalize_owned_client_reaper as _finalize_owned_client_reaper,
 )
+from d9c_daemon_disappearance import (
+    BuilderIdentity,
+    DaemonDisappearanceProof,
+    builder_identity_from_mapping,
+    default_identity_of,
+    observe_pid_liveness,
+    prove_recorded_external_builder_pids_gone,
+)
 from d9c_supervision_timeline import D9cSupervisionTimeline
 
 
@@ -130,6 +138,15 @@ class OwnedProcessGroupLease:
     original_exception: BaseException | None = None
     lease_owns_cleanup: bool = False
     pending_kqueue_close: PendingKqueueClose | None = None
+    recorded_external_builder_pids: frozenset[int] = field(default_factory=frozenset)
+    recorded_external_builder_identities: dict[int, BuilderIdentity] = field(
+        default_factory=dict
+    )
+    daemon_builder_binding_state: str = "unbound"
+    daemon_owned_builder_set_gone: bool | None = None
+    daemon_owned_builder_set_status: str | None = None
+    daemon_builder_pid_reuse_detected: bool = False
+    recorded_observer_history_pids: frozenset[int] = field(default_factory=frozenset)
 
     def _sync_cleanup_state_from_reaper_slot(self) -> None:
         if self.reaper_slot is None:
@@ -686,6 +703,101 @@ class OwnedProcessGroupLease:
             return
         self._sync_reaped_from_slot()
 
+    def record_external_builders_from_cancel_plan(
+        self,
+        cancel_plan: Mapping[str, object] | None,
+        *,
+        identity_priors: Mapping[int, BuilderIdentity] | None = None,
+    ) -> None:
+        """Bind cancel-plan identity∪history proof set + immutable priors for P0-03."""
+        if cancel_plan is None or cancel_plan.get("plan_bound") is not True:
+            self.daemon_builder_binding_state = "unbound"
+            self.recorded_external_builder_pids = frozenset()
+            self.recorded_external_builder_identities = {}
+            self.recorded_observer_history_pids = frozenset()
+            return
+
+        def _parse_pid_set(raw: object) -> set[int]:
+            out: set[int] = set()
+            if isinstance(raw, (list, tuple, set, frozenset)):
+                for item in raw:
+                    try:
+                        out.add(int(item))
+                    except (TypeError, ValueError):
+                        continue
+            return out
+
+        identity_pids = _parse_pid_set(cancel_plan.get("external_pids", ()))
+        # Also accept explicit recorded-identity field when present.
+        identity_pids |= _parse_pid_set(
+            cancel_plan.get("external_pids_recorded_identities", ())
+        )
+        history_pids = _parse_pid_set(
+            cancel_plan.get("external_pids_observer_history_union", ())
+        )
+        # Proof set = immutable union of bound identities and polling history.
+        pids = identity_pids | history_pids
+
+        priors: dict[int, BuilderIdentity] = {}
+        if identity_priors is not None:
+            priors.update(identity_priors)
+        raw_priors = cancel_plan.get("external_identity_priors", {})
+        if isinstance(raw_priors, Mapping):
+            for key, value in raw_priors.items():
+                try:
+                    pid = int(key)
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(value, Mapping):
+                    continue
+                identity = builder_identity_from_mapping(value)
+                if identity is not None:
+                    priors[pid] = identity
+
+        self.recorded_external_builder_pids = frozenset(pids)
+        self.recorded_observer_history_pids = frozenset(history_pids)
+        self.recorded_external_builder_identities = priors
+        if not pids:
+            self.daemon_builder_binding_state = "empty"
+        else:
+            self.daemon_builder_binding_state = "bound"
+
+    def prove_daemon_owned_builder_set_gone(
+        self,
+        *,
+        pid_liveness: Callable[[int], object] | None = None,
+        identity_of: Callable[[int], BuilderIdentity | None] | None = None,
+    ) -> DaemonDisappearanceProof:
+        """Prove recorded daemon-owned builder-set PIDs are verified absent.
+
+        Claims only recorded daemon-owned builder-set disappearance — not full
+        daemon-tree disappearance (operator P0-03 remains open).
+        """
+        from d9c_daemon_disappearance import PidLiveness
+
+        plan_bound = self.daemon_builder_binding_state != "unbound"
+        liveness_fn = pid_liveness or observe_pid_liveness
+
+        def _as_liveness(pid: int) -> PidLiveness:
+            raw = liveness_fn(pid)
+            if isinstance(raw, PidLiveness):
+                return raw
+            return PidLiveness.UNVERIFIABLE
+
+        proof = prove_recorded_external_builder_pids_gone(
+            self.recorded_external_builder_pids,
+            identity_priors=self.recorded_external_builder_identities,
+            pid_liveness=_as_liveness,
+            identity_of=identity_of or default_identity_of,
+            plan_bound=plan_bound,
+            observer_history_pids=self.recorded_observer_history_pids,
+        )
+        self.daemon_owned_builder_set_gone = proof.gone
+        self.daemon_owned_builder_set_status = proof.status
+        self.daemon_builder_pid_reuse_detected = proof.pid_reuse_detected
+        return proof
+
+    # Compatibility alias removed: callers must use prove_daemon_owned_builder_set_gone.
     def prove_owned_group_gone(
         self,
         *,
@@ -1010,6 +1122,13 @@ class OwnedProcessGroupLease:
         else:
             self.owned_process_group_gone = None
 
+        try:
+            self.prove_daemon_owned_builder_set_gone()
+        except BaseException as exc:
+            record_stage_error(self.stage_errors, "daemon_owned_builder_set", exc)
+            self.daemon_owned_builder_set_gone = None
+            self.daemon_owned_builder_set_status = "prove_error"
+
         self.close_anchor()
 
     def telemetry(self) -> dict[str, object]:
@@ -1030,5 +1149,9 @@ class OwnedProcessGroupLease:
             "anchor_closed": self.anchor_closed,
             "retained_in_reaper": self.retained_in_reaper,
             "cleanup_invoked": self.cleanup_invoked,
+            "daemon_builder_binding_state": self.daemon_builder_binding_state,
+            "daemon_owned_builder_set_gone": self.daemon_owned_builder_set_gone,
+            "daemon_owned_builder_set_status": self.daemon_owned_builder_set_status,
+            "daemon_builder_pid_reuse_detected": self.daemon_builder_pid_reuse_detected,
             "stage_errors": list(self.stage_errors),
         }

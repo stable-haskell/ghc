@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice3_staging_hygiene_record",
+  "recorded_at": "2026-08-28T091700Z",
+  "evidence_id": "2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance",
+  "parent_commit": "e72787da6cf8fadf4ae2ab505845bb625f5475b3",
+  "issue": "Fifth remediation package: regenerate evidence-local checksums; include all rejection records; exclude self-hash files.",
+  "resolution": "fifth_remediation_staging_package",
+  "protected_slice1_path": "tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py",
+  "protected_slice1_diff_bytes_required": 0,
+  "protected_slice1_git_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857",
+  "reviewed_digest_includes_all_staged_paths": true,
+  "staged_diff_binding_command": "git diff --cached --binary",
+  "historical_digest_policy": "first\u2013fourth package digests are historical-only; current claims bind to fifth exact package only",
+  "self_reference_exclusions": {
+    "SHA256SUMS": [
+      "SHA256SUMS",
+      "artifact-hashes.json"
+    ],
+    "artifact-hashes.json": [
+      "artifact-hashes.json"
+    ],
+    "note": "Unavoidable: a file cannot embed its own content digest."
+  },
+  "post_remediation_git_diff_cached_check_diagnostics": 0
+}

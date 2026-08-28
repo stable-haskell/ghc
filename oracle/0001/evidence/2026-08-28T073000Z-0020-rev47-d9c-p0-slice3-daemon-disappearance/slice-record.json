@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice3_slice_record",
+  "parent_commit": "e72787da6cf8fadf4ae2ab505845bb625f5475b3",
+  "slice_id": "d9c-p0-slice3-daemon-disappearance",
+  "evidence_id": "2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance",
+  "evidence_id_note": "073000Z is an opaque evidence directory label, not a UTC timestamp.",
+  "operator_p0": "P0-03",
+  "immutable_003500Z_mapping": "P0-02 daemon-owned builder tree disappearance wording",
+  "frozen_v2_contract_sha256": "69ec5809e433a18e596506caaeeefa5a9c8b6204b175c5890c114a3ecced04d7",
+  "v4_contract_sha256": "bd2a9896f317bb4eb762c457441c1763f677f991e78f1ea63ef0047c94dfea42",
+  "v4_p0_03_daemon_disappearance_status": "open",
+  "claims_p0_03_fixed": false,
+  "commit_permitted": true,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "adversarial_status": "slice3_fifth_review_accepted",
+  "focused_tests": 36,
+  "separate_process_slice2_with_parent_tests": 133,
+  "separate_process_slice2_skipped": 1,
+  "separate_process_slice1_tests": 142,
+  "same_process_combined_green_claimed": false,
+  "production_paths": [
+    "scripts/d9c_daemon_disappearance.py",
+    "scripts/d9c_live_attribution_probe.py",
+    "scripts/owned_process_group_lease.py",
+    "scripts/agent_supervisor.py"
+  ],
+  "test_paths": [
+    "tests/provenance/test_d9c_p0_slice3_daemon_disappearance.py"
+  ],
+  "note": "Fifth remediation: proof set identity\u222ahistory; reuse blocks gone; builder-set telemetry rename. Does not claim v4 P0-03 closed.",
+  "broader_tests": 498,
+  "broader_expected_total": 498,
+  "broader_breakdown": {
+    "design_impl_preflight": 187,
+    "p0_slice1_subprocess_deadlines": 142,
+    "p0_slice2_modules": 133,
+    "p0_slice3_daemon_disappearance": 36
+  },
+  "historical_packages": {
+    "first_review_rejected_staged_sha256": "fb1e0fb90a85772748ad78c3f023a1389256e02f87c51bc8e2f111b13a86881b",
+    "second_review_rejected_staged_sha256": "5f4fe22921f89dd94a7981ed0343ce0d358c54fc1990f7c74fe794a078cb1e06",
+    "third_review_rejected_staged_sha256": "7b017416ba7a922be73b0bdce6f4d933118951bae64933d27bcdff4c0cd8b992",
+    "fourth_review_rejected_staged_sha256": "26742c16de8b85b6a300de0d954d791dec362ff2024c165aa65f74b87b50b1f4",
+    "note": "Historical only; current claims bind exclusively to the fifth exact package after freeze."
+  },
+  "first_adversarial_rejection": "first-adversarial-rejection-record.json",
+  "second_adversarial_rejection": "second-adversarial-rejection-record.json",
+  "third_adversarial_rejection": "third-adversarial-rejection-record.json",
+  "fourth_adversarial_rejection": "fourth-adversarial-rejection-record.json",
+  "remediation_note": "Fifth remediation accepted: identity\u222ahistory proof set; no auto-ABSENT; reuse blocks gone; daemon_owned_builder_set_* telemetry. v4 P0-03 remains open.",
+  "fifth_adversarial_acceptance": "fifth-adversarial-acceptance-record.json"
+}

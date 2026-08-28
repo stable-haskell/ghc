@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice3_adversarial_rejection",
+  "review_sequence": 3,
+  "recorded_at": "2026-08-28T083500Z",
+  "evidence_id": "2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance",
+  "parent_commit": "e72787da6cf8fadf4ae2ab505845bb625f5475b3",
+  "staged_diff_sha256": "7b017416ba7a922be73b0bdce6f4d933118951bae64933d27bcdff4c0cd8b992",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "reviewed_code_paths_diff_sha256": "7b017416ba7a922be73b0bdce6f4d933118951bae64933d27bcdff4c0cd8b992",
+  "reviewed_digest_equals_full_staged": true,
+  "staged_path_count": 28,
+  "external_bindings": "/tmp/slice3-third-review-bindings.json",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Third Slice 3 adversarial review rejected the staged package at exact staged SHA 7b017416…b992 (reviewed digest equals full staged; 28 paths). commit_permitted false; live_probe_permitted false; execution_permitted false.",
+  "open_p0": [
+    "default_pid_alive maps FileNotFoundError/OSError (and CalledProcessError) to not-alive; prove treats that as disappeared → gone=True while builders may still be live / probe unverifiable — fails module contract never gone=True for unverifiable."
+  ],
+  "open_p1": [
+    "Evidence-local SHA256SUMS and artifact-hashes.json are stale vs actual staged sibling blobs (9/10 listed content files mismatch); second-adversarial-rejection-record.json omitted from evidence SHA256SUMS."
+  ],
+  "open_p2": [
+    "test_default_identity_of_and_mapping_canonicalize_comm never calls default_identity_of (mapping-only).",
+    "cancel_plan.external_pids overwritten with poll-history union may mislead consumers expecting last-poll cancel externals (external_pids_last_poll exists)."
+  ],
+  "claimed_remediation_assessment": {
+    "P0_normalized_comm_vs_store_path_canonicalize": "holds",
+    "P1_multi_poll_union_and_immutable_first_seen_priors": "holds",
+    "P2_bind_before_finalize_ast_and_instrumented": "holds",
+    "P2_historical_first_second_digests_not_current_claims": "holds_for_records_but_replaced_by_stale_in_package_checksums"
+  },
+  "claims_p0_03_fixed": false,
+  "v4_p0_03_daemon_disappearance_status": "open",
+  "slice1": {
+    "diff_bytes": 0,
+    "git_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857"
+  },
+  "gate_capture_sha256": {
+    "make_ready_bounded_authoritative": "1b5867a9f55d4e82a2d033b2b8d549229cab234f87e2470123d090aa211b9610",
+    "make_ready_exit_code": 0,
+    "make_ready_footer": "ready: all scaffold gates passed",
+    "staged_sha_unchanged_after_make_ready": true
+  },
+  "status": "slice3_third_review_rejected",
+  "note": "Stop: no commit. Next remediation must fail-closed unverifiable pid_alive/OS probe errors (never gone=True) and regenerate evidence-local SHA256SUMS/artifact-hashes bound to the exact staged sibling blobs. No Nix/live/push."
+}

@@ -277,6 +277,9 @@ class ProbeAttributionRecordingObserver:
         self._last_rows: list[PsRow] = []
         self._last_cancel_plan: dict[str, object] | None = None
         self._last_budget_telemetry: Mapping[str, object] | None = None
+        self._external_builder_pid_union: set[int] = set()
+        self._external_builder_identity_priors: dict[int, object] = {}
+        self._daemon_disappearance_plan_bound = False
 
     def _note_state(
         self,
@@ -385,19 +388,55 @@ class ProbeAttributionRecordingObserver:
         )
         if external_builders:
             self.polls_with_external_builder_pids += 1
+        from d9c_daemon_disappearance import (
+            BuilderIdentity,
+            canonicalize_builder_comm,
+        )
+
+        for pid in external_builders:
+            self._external_builder_pid_union.add(pid)
+            if pid in self._external_builder_identity_priors:
+                continue
+            snap = sample.identity_snapshots.get(pid)
+            if snap is None:
+                continue
+            self._external_builder_identity_priors[pid] = BuilderIdentity(
+                pid=int(snap.pid),
+                lstart=str(snap.lstart),
+                uid=int(snap.uid),
+                comm=canonicalize_builder_comm(str(snap.normalized_comm)),
+            )
 
         cancel = plan_owned_client_cancel_bounded(
             client_pid,
             sample.rows,
             drv_token=self.drv_token,
         )
+        self._daemon_disappearance_plan_bound = True
+        # Proof-set external_pids := recorded identities ∪ observer history.
+        recorded_identity_pids = sorted(self._external_builder_identity_priors.keys())
+        history_pids = sorted(self._external_builder_pid_union)
+        proof_pids = sorted(set(recorded_identity_pids) | set(history_pids))
         self._last_cancel_plan = {
             "client_pgid": cancel.client_pgid,
             "signal_pids": sorted(cancel.signal_pids),
-            "external_pids": sorted(cancel.external_pids),
+            "external_pids": proof_pids,
+            "external_pids_recorded_identities": recorded_identity_pids,
+            "external_pids_last_poll": sorted(external_builders),
+            "external_pids_observer_history_union": history_pids,
+            "external_identity_priors": {
+                str(pid): {
+                    "pid": identity.pid,
+                    "lstart": identity.lstart,
+                    "uid": identity.uid,
+                    "comm": identity.comm,
+                }
+                for pid, identity in self._external_builder_identity_priors.items()
+            },
+            "plan_bound": True,
             "token_matched_pids": sorted(cancel.token_matched_pids),
             "external_never_signaled": not bool(
-                cancel.external_pids & cancel.signal_pids
+                set(proof_pids) & cancel.signal_pids
             ),
             "refused": cancel.refused,
             "proof_required": (
@@ -412,6 +451,29 @@ class ProbeAttributionRecordingObserver:
             count=max(1, obs.peak_nproc_complete_tree),
             stop_reason=f"attribution-{obs.worst_state.value}",
         )
+
+    def daemon_disappearance_binding(self) -> dict[str, object] | None:
+        """Identity∪history proof set + priors for recorded builder-set prove."""
+        if not self._daemon_disappearance_plan_bound:
+            return None
+        recorded_identity_pids = sorted(self._external_builder_identity_priors.keys())
+        history_pids = sorted(self._external_builder_pid_union)
+        proof_pids = sorted(set(recorded_identity_pids) | set(history_pids))
+        return {
+            "plan_bound": True,
+            "external_pids": proof_pids,
+            "external_pids_recorded_identities": recorded_identity_pids,
+            "external_pids_observer_history_union": history_pids,
+            "external_identity_priors": {
+                str(pid): {
+                    "pid": identity.pid,
+                    "lstart": identity.lstart,
+                    "uid": identity.uid,
+                    "comm": identity.comm,
+                }
+                for pid, identity in self._external_builder_identity_priors.items()
+            },
+        }
 
     def to_builder_window_telemetry(
         self,

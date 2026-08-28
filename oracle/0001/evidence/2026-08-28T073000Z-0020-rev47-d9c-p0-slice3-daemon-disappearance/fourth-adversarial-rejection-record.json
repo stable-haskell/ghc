@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice3_adversarial_rejection",
+  "review_sequence": 4,
+  "recorded_at": "2026-08-28T090600Z",
+  "evidence_id": "2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance",
+  "parent_commit": "e72787da6cf8fadf4ae2ab505845bb625f5475b3",
+  "staged_diff_sha256": "26742c16de8b85b6a300de0d954d791dec362ff2024c165aa65f74b87b50b1f4",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "reviewed_code_paths_diff_sha256": "26742c16de8b85b6a300de0d954d791dec362ff2024c165aa65f74b87b50b1f4",
+  "reviewed_digest_equals_full_staged": true,
+  "staged_path_count": 29,
+  "external_bindings": "/tmp/slice3-fourth-review-bindings.json",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Fourth Slice 3 adversarial review rejected the staged package at exact staged SHA 26742c16…b1f4 (reviewed digest equals full staged; 29 paths). commit_permitted false; live_probe_permitted false; execution_permitted false.",
+  "open_p0": [
+    "History-only external builders (observer history union minus recorded identities) are excluded from the prove set; verified absence of recorded identities alone can yield gone=True / daemon_builder_tree_gone=True while history-only daemon descendants remain live — regression vs prior missing_identity_priors fail-closed coverage."
+  ],
+  "open_p1": [],
+  "open_p2": [
+    "CalledProcessError always mapped to ABSENT in observe_pid_liveness (any non-zero ps exit counted as verified absence).",
+    "Telemetry naming overclaim: daemon_builder_tree_gone / all_external_builders_gone describe recorded-identity subset, not full observer tree."
+  ],
+  "claimed_remediation_assessment": {
+    "P0_tri_state_liveness_never_gone_on_unverifiable": "holds",
+    "P1_evidence_checksums_and_rejection_records": "holds",
+    "P2_mapping_test_rename": "holds",
+    "P2_cancel_plan_external_pids_vs_history_distinction": "holds_partial_creates_open_p0_coverage_gap"
+  },
+  "claims_p0_03_fixed": false,
+  "v4_p0_03_daemon_disappearance_status": "open",
+  "slice1": {
+    "diff_bytes": 0,
+    "git_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857"
+  },
+  "gate_capture_sha256": {
+    "make_ready_bounded_authoritative": "73c9782a5b65b8ad050307c9e7601eef58e2e25c2202ff88fa7ac1116d9694ed",
+    "make_ready_exit_code": 0,
+    "make_ready_footer": "ready: all scaffold gates passed",
+    "staged_sha_unchanged_after_make_ready": true
+  },
+  "status": "slice3_fourth_review_rejected",
+  "note": "Stop: no commit. Next remediation must fail-closed when observer history union properly contains PIDs outside the recorded-identity set (never gone=True until every observed external is identity-proven gone/reused or explicitly unverifiable). No Nix/live/push."
+}

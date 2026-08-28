@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice3_adversarial_acceptance",
+  "review_sequence": 5,
+  "recorded_at": "2026-08-28T093500Z",
+  "evidence_id": "2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance",
+  "parent_commit": "e72787da6cf8fadf4ae2ab505845bb625f5475b3",
+  "staged_diff_sha256": "10fc903cf7c5fa5186a4093f07d8935ca1df11ebfe7805afa5401002f47717e7",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "reviewed_code_paths_diff_sha256": "10fc903cf7c5fa5186a4093f07d8935ca1df11ebfe7805afa5401002f47717e7",
+  "reviewed_digest_equals_full_staged": true,
+  "staged_path_count": 30,
+  "external_bindings": "/tmp/slice3-fifth-review-bindings.json",
+  "commit_permitted": true,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Fifth Slice 3 adversarial review accepted the staged package at exact staged SHA 10fc903c…17e7 (reviewed digest equals full staged; 30 paths). commit_permitted true; live_probe_permitted false; execution_permitted false.",
+  "open_p0": [],
+  "open_p1": [],
+  "open_p2": [],
+  "claimed_remediation_assessment": {
+    "P0_proof_set_identity_union_history": "holds",
+    "P0_history_missing_priors_never_gone": "holds",
+    "P2_calledprocesserror_never_auto_absent": "holds",
+    "P2_builder_set_telemetry_rename": "holds",
+    "history_only_live_descendant_regression": "holds"
+  },
+  "claims_p0_03_fixed": false,
+  "v4_p0_03_daemon_disappearance_status": "open",
+  "slice1": {
+    "diff_bytes": 0,
+    "git_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857"
+  },
+  "gate_capture_sha256": {
+    "make_ready_bounded_authoritative": "58c236223483780bf0b35f06c9e76628e1dbf47cd39d06199e95101648d42b06",
+    "make_ready_exit_code": 0,
+    "make_ready_footer": "ready: all scaffold gates passed",
+    "staged_sha_unchanged_after_make_ready": true,
+    "d9c_attribution_probe_check": "c0f287852724be1a44f107fe9314c0dd3c4a6a22cdb895a3bc7cd99467c3e0ee"
+  },
+  "status": "slice3_fifth_review_accepted",
+  "note": "Integration permitted for this exact package after post-review acceptance/progress hygiene. Full daemon-tree P0-03 remains open. No live probe, execution clearance, Nix, or push."
+}

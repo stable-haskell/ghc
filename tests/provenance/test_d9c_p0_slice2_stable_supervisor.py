@@ -2529,6 +2529,7 @@ class StableSupervisorSliceEvidenceTests(unittest.TestCase):
             "eighth-adversarial-rejection-record.json",
             "eleventh-adversarial-rejection-record.json",
             "fifteenth-adversarial-rejection-record.json",
+            "sixteenth-adversarial-acceptance-record.json",
             "fifth-adversarial-rejection-record.json",
             "first-adversarial-rejection-record.json",
             "fourteenth-adversarial-rejection-record.json",

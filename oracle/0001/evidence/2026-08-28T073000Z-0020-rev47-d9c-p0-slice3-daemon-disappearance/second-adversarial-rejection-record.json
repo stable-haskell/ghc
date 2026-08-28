@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice3_adversarial_rejection",
+  "review_sequence": 2,
+  "recorded_at": "2026-08-28T082000Z",
+  "evidence_id": "2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance",
+  "parent_commit": "e72787da6cf8fadf4ae2ab505845bb625f5475b3",
+  "staged_diff_sha256": "5f4fe22921f89dd94a7981ed0343ce0d358c54fc1990f7c74fe794a078cb1e06",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "reviewed_code_paths_diff_sha256": "5f4fe22921f89dd94a7981ed0343ce0d358c54fc1990f7c74fe794a078cb1e06",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "Second Slice 3 adversarial review rejected the staged package at exact staged SHA 5f4fe229…1e06 (reviewed digest equals full staged). commit_permitted false; live_probe_permitted false; execution_permitted false.",
+  "open_p0": [
+    "False gone=True on normalized_comm vs raw ps comm skew — priors store snap.normalized_comm but prove uses default_identity_of raw comm; store-path nix workers can be misclassified as identity-reuse/gone while still alive."
+  ],
+  "open_p1": [
+    "Observer union/immutability not behaviorally locked — test_observer_accumulates_external_pid_union_and_immutable_priors is structural/AST-only; no multi-poll __call__ proving union growth or first-seen prior freeze."
+  ],
+  "open_p2": [
+    "Stale first-review digests remain in staged adversarial-review-record.json.",
+    "Bind-order assertion still substring-primary (func_src.find)."
+  ],
+  "claimed_remediation_assessment": {
+    "P0_vacuous_unbound_never_gone_true": "holds",
+    "P1_immutable_priors_before_cancel": "holds_partial_comm_normalization_skew",
+    "P1_poll_history_union": "holds",
+    "P1_strict_negatives_and_bind_order": "holds_partial",
+    "P2_reviewed_digest_all_staged": "holds"
+  },
+  "claims_p0_03_fixed": false,
+  "v4_p0_03_daemon_disappearance_status": "open",
+  "gate_capture_sha256": {
+    "make_ready_bounded_authoritative": "23f3efbe6ceed6a06664ba11ea9241cd99c7988b6ce022b80db20b5f26778102"
+  },
+  "status": "slice3_second_review_rejected",
+  "note": "Stop: no commit. Next remediation must align prove-time identity with recorded prior normalization (failing-first for store-path/normalized_comm skew) and add multi-poll observer union/immutability behavioral tests. No Nix/live/push."
+}

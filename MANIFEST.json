@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 3559,
+  "file_count": 3578,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 7838,
-      "sha256": "16c823404653a281c35756fe6bc857364b4c9ad86e5f2f80f76784decfb50b4a"
+      "bytes": 7960,
+      "sha256": "f5f2451d2b202b95666f4a985963afb732994a2e494582e0b469e4bc477aa1c7"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 88050,
-      "sha256": "a677700e5f9a97e76ef2e94542e1e4b8162f9368cbc50828f260abc9d65123aa"
+      "bytes": 93961,
+      "sha256": "6cf1660c8ed67c2662fc567316696dca7bbfffe08cb401cbb1caa56ff0b9894e"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -16206,18 +16206,18 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor/SHA256SUMS",
-      "bytes": 8541,
-      "sha256": "96a9ba8614fecddf2234c323940031ae60df52585419639b56e1f2ff8a41911b"
+      "bytes": 8652,
+      "sha256": "836e5120bb1c44b89ca93f906f9c9993d4f2e603a42615d61f77dd7f152ce9a4"
     },
     {
       "path": "oracle/0001/evidence/2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor/adversarial-review-record.json",
-      "bytes": 3232,
-      "sha256": "725554c42cf4851e3a85dcd2b1a83d386e03e8fc516a6330f927006168f2d966"
+      "bytes": 2295,
+      "sha256": "5e3dcea24b5e9462fcd98981de06ff89a1258ec68533018b08652362527314fe"
     },
     {
       "path": "oracle/0001/evidence/2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor/artifact-hashes.json",
-      "bytes": 9316,
-      "sha256": "a999928c7ff06ead60c3fdb8a2dcc76a599f363f4c6010d274eec3109b1270f4"
+      "bytes": 9436,
+      "sha256": "8ba7e8a003077ae1dad7e9f87f4d8da6761970fd518ba6d85b38a6ba613ad8e8"
     },
     {
       "path": "oracle/0001/evidence/2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor/behavioral-red-test-output.txt",
@@ -16500,14 +16500,19 @@
       "sha256": "df4a21b37f34bebb8342dde624abc3cc6da0dbf7e6aac8b4ea63f93fc2afea92"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor/sixteenth-adversarial-acceptance-record.json",
+      "bytes": 2800,
+      "sha256": "9c3990d22688557637e559c0c8105f82ad75aaa210f0d7ab0eb3168dabb1d243"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor/sixth-adversarial-rejection-record.json",
       "bytes": 2292,
       "sha256": "9ed5705beccfd50bef99e2f3e561be0c07c8dd808fcbf0bc2234c0eaa2352725"
     },
     {
       "path": "oracle/0001/evidence/2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor/slice-record.json",
-      "bytes": 3131,
-      "sha256": "630e07b064d582430bbe117e615abbcb9a2ef40baeb9b794c317f62b2ab7780e"
+      "bytes": 3431,
+      "sha256": "e9ff54d93c4f915f9943d8207afde64207fe5a19ba96c6e5c781fe3dab8a1fa3"
     },
     {
       "path": "oracle/0001/evidence/2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor/staging-hygiene-record.json",
@@ -16543,6 +16548,86 @@
       "path": "oracle/0001/evidence/2026-08-27T093000Z-0020-rev47-d9c-p0-slice2-stable-supervisor/twelfth-adversarial-rejection-record.json",
       "bytes": 2794,
       "sha256": "9b6c7e233054bb65140650ec6020804bb5748f39ca071cf2c603b100669a59f6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance/README.md",
+      "bytes": 1533,
+      "sha256": "6cfa07a8c35eaa6e6cb4bd5f0bbcb16628e467b85f1a7200a1d9431436df81e9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance/SHA256SUMS",
+      "bytes": 1371,
+      "sha256": "cec5e17c855137739ce90baf3c2853c02a46b377060ee272aeb9ec5831fe932c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance/adversarial-review-record.json",
+      "bytes": 2412,
+      "sha256": "c4ccdaad915d675e5849235b3c60b3246d6984b4b2b80e23ff7e7267d13ac626"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance/artifact-hashes.json",
+      "bytes": 1958,
+      "sha256": "499f56489c52a1c15bbc6ba69c9e74cbd0fc9d51d3c1fe30d9e10f746d8fd015"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance/d9c-attribution-probe-check-output.txt",
+      "bytes": 78788,
+      "sha256": "c0f287852724be1a44f107fe9314c0dd3c4a6a22cdb895a3bc7cd99467c3e0ee"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance/fifth-adversarial-acceptance-record.json",
+      "bytes": 2182,
+      "sha256": "04a4fd53477ac73b48451f4408acc8178040ec3193ac73b77575b7137d45ace9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance/first-adversarial-rejection-record.json",
+      "bytes": 2276,
+      "sha256": "abd9434e714c7871d76aa2de99b046328eedbd9b99fddec4ecae5ebcc3529422"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance/fourth-adversarial-rejection-record.json",
+      "bytes": 2787,
+      "sha256": "bd582768868e58628a5c2f4a03f2603e006066a2b51ef7786f34ec317e96cac8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance/green-slice1-regression-output.txt",
+      "bytes": 20219,
+      "sha256": "b3d0a9366190e3f28de12936d99d37f059a106e1fb00ced52bc4aa927f7003ac"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance/green-slice2-regression-output.txt",
+      "bytes": 22177,
+      "sha256": "8181ab3e96a85f15b0e7af6466394e6e292e854983a3ccd3b7d279e6fa8f6cb8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance/green-slice3-output.txt",
+      "bytes": 5903,
+      "sha256": "153b2cdc6a3b092f1d081cc52605d9c2f5cd19bb0b60184bcdf4f4a7ff37370a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance/green-test-summary.json",
+      "bytes": 2487,
+      "sha256": "616a84d3d29a84c9ce92d8685ea8c4f31d9ec8e6f571ca9747df391d54d5b8ae"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance/second-adversarial-rejection-record.json",
+      "bytes": 2365,
+      "sha256": "7a93135c6483f7aefc3077fb91a0e96823325d60ca9d30606cab0989803fbfd4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance/slice-record.json",
+      "bytes": 2912,
+      "sha256": "6b5faad34db510b15e08ad5fddc3784c01f251c2be253c5f4bf270721f1f26a3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance/staging-hygiene-record.json",
+      "bytes": 1229,
+      "sha256": "85f4db957602cb8eb6a3010c86aa323f4b4bd741a3ec26c5944f79ec31dea74b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance/third-adversarial-rejection-record.json",
+      "bytes": 2922,
+      "sha256": "5df044954bfffbb1f631a6e4e5001ce3bbab26c87deb23950bd9a18634e7e105"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -16671,8 +16756,8 @@
     },
     {
       "path": "scripts/agent_supervisor.py",
-      "bytes": 24786,
-      "sha256": "f8fa5b4a7bd429de7caa136ae5b5b84e176905b6ecf74c0ca01aaf1c7945f018"
+      "bytes": 25509,
+      "sha256": "085a8136322e6ce88e6257def6c2d93515fdf1bad42e07dfead9114cf78a22e1"
     },
     {
       "path": "scripts/build_native_ghc.sh",
@@ -16685,9 +16770,14 @@
       "sha256": "edbe54a67f3b60c01e4f9dcc700a0f01e8d31d4089aeacc1521c8945d4e9ce56"
     },
     {
+      "path": "scripts/d9c_daemon_disappearance.py",
+      "bytes": 9018,
+      "sha256": "bf5239a94cce8fc6ffa1724880a0719eb6d66fedd464bb8b0d554e559a57fb83"
+    },
+    {
       "path": "scripts/d9c_live_attribution_probe.py",
-      "bytes": 72090,
-      "sha256": "59a6e54a82a2d4f62e0d8b8ceb3c1fb0305d8d1c88f7bcf3e83ff7cf886974cb"
+      "bytes": 74956,
+      "sha256": "7662088c642d65fa45230fc0ffe927494a328f0d339704ad8390550acb04b9f9"
     },
     {
       "path": "scripts/d9c_probe_execution_preflight.py",
@@ -16731,8 +16821,8 @@
     },
     {
       "path": "scripts/owned_process_group_lease.py",
-      "bytes": 40070,
-      "sha256": "f3ea85857b481e3719044675d528b58da1e5ca3bce2d7397216768cbca925e89"
+      "bytes": 45500,
+      "sha256": "c0b74041e95984a80a82273fe24adab922235938e6ec2d92c652043925ff2a05"
     },
     {
       "path": "scripts/resources.py",
@@ -17081,8 +17171,13 @@
     },
     {
       "path": "tests/provenance/test_d9c_p0_slice2_stable_supervisor.py",
-      "bytes": 225350,
-      "sha256": "29aa9eb9a986ae12c9aa042971649f4660c5d47215134f076c2a49dd52b2c43f"
+      "bytes": 225410,
+      "sha256": "945aa7f4bdc5914260e582bd510ff54bba8e96e07e6d8b52b3061bd581bee548"
+    },
+    {
+      "path": "tests/provenance/test_d9c_p0_slice3_daemon_disappearance.py",
+      "bytes": 33872,
+      "sha256": "a5fd32a784e787bf7ba64be573c9fb4ed7083bb447ebd763fb2cb1c026d5d12b"
     },
     {
       "path": "tests/provenance/test_d9c_supervision_contract_characterization.py",

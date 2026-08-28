@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice3_adversarial_review",
+  "reviewed_at": "2026-08-28T093500Z",
+  "reviewed_at_status": "recorded",
+  "review_sequence": 5,
+  "parent_commit": "e72787da6cf8fadf4ae2ab505845bb625f5475b3",
+  "slice_id": "d9c-p0-slice3-daemon-disappearance",
+  "evidence_id": "2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance",
+  "focus": [
+    "proof set = identity union history",
+    "history-only missing priors never gone",
+    "CalledProcessError never auto-ABSENT",
+    "reuse blocks gone",
+    "builder-set telemetry rename (P0-03 tree still open)",
+    "current claims bound only to fifth exact package"
+  ],
+  "commit_permitted": true,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "status": "slice3_fifth_review_accepted",
+  "code_diff_binding": {
+    "staged_diff_sha256": "10fc903cf7c5fa5186a4093f07d8935ca1df11ebfe7805afa5401002f47717e7",
+    "reviewed_code_paths_diff_sha256": "10fc903cf7c5fa5186a4093f07d8935ca1df11ebfe7805afa5401002f47717e7",
+    "reviewed_digest_equals_full_staged": true,
+    "staged_path_count": 30,
+    "external_bindings": "/tmp/slice3-fifth-review-bindings.json",
+    "note": "Authoritative fifth-package SHA verified at review acceptance. Post-review acceptance/progress hygiene is coordinator-authorized after exact-package permission."
+  },
+  "historical_packages_only": {
+    "first_review_rejected_staged_sha256": "fb1e0fb90a85772748ad78c3f023a1389256e02f87c51bc8e2f111b13a86881b",
+    "second_review_rejected_staged_sha256": "5f4fe22921f89dd94a7981ed0343ce0d358c54fc1990f7c74fe794a078cb1e06",
+    "third_review_rejected_staged_sha256": "7b017416ba7a922be73b0bdce6f4d933118951bae64933d27bcdff4c0cd8b992",
+    "fourth_review_rejected_staged_sha256": "26742c16de8b85b6a300de0d954d791dec362ff2024c165aa65f74b87b50b1f4",
+    "note": "Historical only — not current claims."
+  },
+  "verdict": "Fifth Slice 3 adversarial review accepted staged SHA 10fc903c\u202617e7. commit_permitted true; live_probe_permitted false; claims_p0_03_fixed false.",
+  "first_rejection_record": "first-adversarial-rejection-record.json",
+  "second_rejection_record": "second-adversarial-rejection-record.json",
+  "third_rejection_record": "third-adversarial-rejection-record.json",
+  "fourth_rejection_record": "fourth-adversarial-rejection-record.json",
+  "fifth_acceptance_record": "fifth-adversarial-acceptance-record.json"
+}

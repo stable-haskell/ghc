@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice3_adversarial_rejection",
+  "review_sequence": 1,
+  "recorded_at": "2026-08-28T075500Z",
+  "evidence_id": "2026-08-28T073000Z-0020-rev47-d9c-p0-slice3-daemon-disappearance",
+  "parent_commit": "e72787da6cf8fadf4ae2ab505845bb625f5475b3",
+  "staged_diff_sha256": "fb1e0fb90a85772748ad78c3f023a1389256e02f87c51bc8e2f111b13a86881b",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "reviewed_code_paths_diff_sha256": "b5e99a69acc4bc5f94ed26ab3f8b188397bac86514a6d41939f0f1349be9f76c",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "verdict": "First Slice 3 adversarial review rejected the staged package at exact staged SHA fb1e0fb9…881b / reviewed digest b5e99a69…f76c. commit_permitted false; live_probe_permitted false; execution_permitted false.",
+  "open_p0": [
+    "Vacuous/unbound cancel-plan yields daemon_builder_tree_gone=True without proving disappearance — empty recorded set (no _last_cancel_plan or empty external_pids) returns gone=True / vacuous_no_external_builders while finalize always proves."
+  ],
+  "open_p1": [
+    "Production never records identity priors — reuse path is dead; supervisor binds cancel-plan dict only.",
+    "Last-poll-only external_pids is not full builder-tree coverage — no union across polls; post-last-sample builders unobserved.",
+    "Suite encodes vacuous-True and skips unbound/reuse-in-production/missing-prior/bind-order tests."
+  ],
+  "open_p2": [
+    "Staged MANIFEST.json / root SHA256SUMS / slice2 SHA256SUMS / slice2 artifact-hashes.json outside reviewed_code_paths digest.",
+    "test_supervisor_binds_cancel_plan_before_finalize is substring-only."
+  ],
+  "claims_p0_03_fixed": false,
+  "v4_p0_03_daemon_disappearance_status": "open",
+  "gate_capture_sha256": {
+    "make_ready_bounded_authoritative": "ff5826d04b81fa7dbc7f310be9cf1e3a1663ad4e93531254be69012bd134b97b",
+    "d9c_attribution_probe_check": null
+  },
+  "status": "slice3_first_review_rejected",
+  "note": "Stop: no commit. Next remediation must fail-closed unbound/empty (distinct status, gone not True); record identity priors at cancel-plan time; union observed external builders; lock with failing-first tests. No Nix/live/push."
+}
