@@ -387,6 +387,27 @@ def bind_external_builders_from_observer(
         recorder(binding)
 
 
+def bind_daemon_tree_from_observer(
+    lease: object,
+    process_cap_observer: object,
+) -> None:
+    """Bind full daemon-owned process-tree proof set onto lease before finalize.
+
+    Distinct from builder-set binding. Always attempts bind (including unbound
+    None). Must run before lease.finalize.
+    """
+    binding = None
+    getter = getattr(process_cap_observer, "daemon_tree_disappearance_binding", None)
+    if callable(getter):
+        try:
+            binding = getter()
+        except BaseException:
+            binding = None
+    recorder = getattr(lease, "record_daemon_tree_from_binding", None)
+    if callable(recorder):
+        recorder(binding)
+
+
 def run_supervised_d9c_stable(
     argv: Sequence[str],
     cwd: Path,
@@ -611,6 +632,7 @@ def run_supervised_d9c_stable(
             finally:
                 assert lease is not None and proc is not None
                 bind_external_builders_from_observer(lease, process_cap_observer)
+                bind_daemon_tree_from_observer(lease, process_cap_observer)
                 if not lease.cleanup_invoked:
                     try:
                         lease.finalize(

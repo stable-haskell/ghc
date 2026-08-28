@@ -280,6 +280,9 @@ class ProbeAttributionRecordingObserver:
         self._external_builder_pid_union: set[int] = set()
         self._external_builder_identity_priors: dict[int, object] = {}
         self._daemon_disappearance_plan_bound = False
+        self._daemon_owned_tree_pid_union: set[int] = set()
+        self._daemon_owned_tree_identity_priors: dict[int, object] = {}
+        self._daemon_tree_plan_bound = False
 
     def _note_state(
         self,
@@ -407,6 +410,33 @@ class ProbeAttributionRecordingObserver:
                 comm=canonicalize_builder_comm(str(snap.normalized_comm)),
             )
 
+        from d9c_daemon_tree_disappearance import daemon_owned_process_tree_pid_set
+
+        client_member_pids = {
+            row.pid for row in sample.rows if row.pgid == obs.client_pgid
+        }
+        tree_pids = daemon_owned_process_tree_pid_set(
+            associated_daemon_pid=obs.associated_daemon_pid,
+            daemon_descendant_pids=sample.discovery_trace.daemon_descendant_pids,
+            complete_tree_pids=sample.discovery_trace.complete_tree_pids,
+            client_pgid_member_pids=client_member_pids,
+            prior_tree_union=self._daemon_owned_tree_pid_union,
+        )
+        self._daemon_owned_tree_pid_union = set(tree_pids)
+        for pid in tree_pids:
+            if pid in self._daemon_owned_tree_identity_priors:
+                continue
+            snap = sample.identity_snapshots.get(pid)
+            if snap is None:
+                continue
+            self._daemon_owned_tree_identity_priors[pid] = BuilderIdentity(
+                pid=int(snap.pid),
+                lstart=str(snap.lstart),
+                uid=int(snap.uid),
+                comm=canonicalize_builder_comm(str(snap.normalized_comm)),
+            )
+        self._daemon_tree_plan_bound = True
+
         cancel = plan_owned_client_cancel_bounded(
             client_pid,
             sample.rows,
@@ -472,6 +502,28 @@ class ProbeAttributionRecordingObserver:
                     "comm": identity.comm,
                 }
                 for pid, identity in self._external_builder_identity_priors.items()
+            },
+        }
+
+    def daemon_tree_disappearance_binding(self) -> dict[str, object] | None:
+        """Full daemon-owned process-tree proof set + immutable first-seen priors.
+
+        Distinct from daemon_disappearance_binding (builder-set). Includes
+        associated daemon, descendants, and escaped/reparented history PIDs.
+        """
+        if not self._daemon_tree_plan_bound:
+            return None
+        return {
+            "plan_bound": True,
+            "tree_pids": sorted(self._daemon_owned_tree_pid_union),
+            "tree_identity_priors": {
+                str(pid): {
+                    "pid": identity.pid,
+                    "lstart": identity.lstart,
+                    "uid": identity.uid,
+                    "comm": identity.comm,
+                }
+                for pid, identity in self._daemon_owned_tree_identity_priors.items()
             },
         }
 

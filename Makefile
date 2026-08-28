@@ -26,6 +26,7 @@ d9c-attribution-probe-check: ## D9c live attribution probe design + implementati
 	@PYTHONWARNINGS=error::ResourceWarning $(PYTHON) -m unittest tests.provenance.test_d9c_p0_slice1_subprocess_deadlines -v
 	@PYTHONWARNINGS=error::ResourceWarning $(PYTHON) -m unittest tests.provenance.test_d9c_p0_slice2_stable_supervisor tests.provenance.test_d9c_p0_slice2_parent_red_characterization -v
 	@PYTHONWARNINGS=error::ResourceWarning $(PYTHON) -m unittest tests.provenance.test_d9c_p0_slice3_daemon_disappearance -v
+	@PYTHONWARNINGS=error::ResourceWarning $(PYTHON) -m unittest tests.provenance.test_d9c_p0_slice4_daemon_tree_disappearance -v
 
 d9c-attribution-probe-run: ## Supervised D9c probe (requires EVIDENCE_DIR; all gates; never creates permission files)
 ifndef EVIDENCE_DIR

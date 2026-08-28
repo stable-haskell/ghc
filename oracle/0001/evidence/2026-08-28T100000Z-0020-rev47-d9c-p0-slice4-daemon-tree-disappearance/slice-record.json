@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_p0_slice4_slice_record",
+  "parent_commit": "cb7a48ccf20ccee4ba90337b9b062bb2ec550dad",
+  "slice_id": "d9c-p0-slice4-daemon-tree-disappearance",
+  "evidence_id": "2026-08-28T100000Z-0020-rev47-d9c-p0-slice4-daemon-tree-disappearance",
+  "evidence_id_note": "100000Z is an opaque evidence directory label, not a UTC timestamp.",
+  "operator_p0": "P0-03",
+  "immutable_003500Z_mapping": "P0-02 daemon-owned builder tree disappearance wording",
+  "frozen_v2_contract_sha256": "69ec5809e433a18e596506caaeeefa5a9c8b6204b175c5890c114a3ecced04d7",
+  "v4_contract_sha256": "bd2a9896f317bb4eb762c457441c1763f677f991e78f1ea63ef0047c94dfea42",
+  "v4_p0_03_daemon_disappearance_status": "open",
+  "claims_p0_03_fixed": false,
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "adversarial_status": "slice4_awaiting_first_review",
+  "focused_tests": 17,
+  "separate_process_slice3_tests": 36,
+  "separate_process_slice2_with_parent_tests": 133,
+  "separate_process_slice2_skipped": 1,
+  "separate_process_slice1_tests": 142,
+  "same_process_combined_green_claimed": false,
+  "production_paths": [
+    "scripts/d9c_daemon_tree_disappearance.py",
+    "scripts/d9c_live_attribution_probe.py",
+    "scripts/owned_process_group_lease.py",
+    "scripts/agent_supervisor.py"
+  ],
+  "test_paths": [
+    "tests/provenance/test_d9c_p0_slice4_daemon_tree_disappearance.py"
+  ],
+  "note": "Full daemon-owned process-tree prove distinct from accepted Slice 3 builder-set. Does not claim v4 P0-03 closed.",
+  "does_not_weaken_slice3": true,
+  "slice1_byte_digest": "602d20cad31cc85ea269863a8a9f24b5a34a7857",
+  "broader_tests": 515,
+  "broader_expected_total": 515,
+  "broader_breakdown": {
+    "design_impl_preflight": 187,
+    "p0_slice1_subprocess_deadlines": 142,
+    "p0_slice2_modules": 133,
+    "p0_slice3_daemon_disappearance": 36,
+    "p0_slice4_daemon_tree_disappearance": 17
+  }
+}

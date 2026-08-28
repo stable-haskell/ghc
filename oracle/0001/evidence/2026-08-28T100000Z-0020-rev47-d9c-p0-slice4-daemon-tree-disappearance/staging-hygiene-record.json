@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "kind": "staging_hygiene_record",
+  "evidence_id": "2026-08-28T100000Z-0020-rev47-d9c-p0-slice4-daemon-tree-disappearance",
+  "parent_commit": "cb7a48ccf20ccee4ba90337b9b062bb2ec550dad",
+  "unrelated_untracked_evidence_left_alone": true,
+  "no_nix": true,
+  "no_live_probe": true,
+  "no_execution_clearance": true,
+  "no_push": true,
+  "reviewed_digest_includes_all_staged_paths": true,
+  "staged_diff_binding_command": "git diff --cached --binary",
+  "includes_root_manifest_and_sha256sums": true,
+  "sha256sums_excludes": [
+    "SHA256SUMS",
+    "artifact-hashes.json"
+  ],
+  "artifact_hashes_omits": [
+    "artifact-hashes.json"
+  ],
+  "note": "Evidence-local checksum self-exclusions; root MANIFEST/SHA256SUMS included in staged package for make ready."
+}

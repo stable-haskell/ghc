@@ -1,0 +1,46 @@
+test_full_proof_set_verified_absent_is_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FifthAdversarialRemediationTests) ... ok
+test_history_only_absent_still_requires_identity_prior (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FifthAdversarialRemediationTests) ... ok
+test_history_only_live_descendant_never_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FifthAdversarialRemediationTests)
+P0 regression: recorded identity absent + history-only live → not gone. ... ok
+test_lease_binds_history_union_into_proof_set (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FifthAdversarialRemediationTests) ... ok
+test_telemetry_names_claim_builder_set_not_full_tree (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FifthAdversarialRemediationTests) ... ok
+test_alive_but_identity_observer_failure_unverifiable_never_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_alive_matching_identity_not_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_cancel_plan_external_pids_are_identity_union_history_proof_set (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests)
+external_pids proof set = recorded identities ∪ observer history. ... ok
+test_evidence_sha256sums_matches_siblings_excludes_self_refs (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests)
+P1: evidence-local checksums match siblings; document self-exclusions. ... ok
+test_lease_unverifiable_never_sets_tree_gone_true (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_observe_pid_liveness_calledprocesserror_is_unverifiable_without_positive_absent (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_observe_pid_liveness_maps_permission_and_oserror_unverifiable (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_observe_pid_liveness_permission_error_on_kill_is_alive (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_observe_pid_liveness_process_lookup_error_is_absent (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_observe_pid_liveness_via_ps_positive_no_such_process_is_absent (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_unverifiable_liveness_never_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests)
+P0: PermissionError/OSError-class unverifiable must not yield gone=True. ... ok
+test_verified_absent_is_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.FourthAdversarialRemediationTests) ... ok
+test_contract_still_marks_p0_03_open (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.P0Slice3DaemonDisappearanceRedTests) ... ok
+test_prove_api_exists (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.P0Slice3DaemonDisappearanceRedTests) ... ok
+test_stable_cleanup_telemetry_requires_daemon_owned_builder_set_gone_field (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.P0Slice3DaemonDisappearanceRedTests) ... ok
+test_wait_process_group_gone_is_leader_only (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.P0Slice3DaemonDisappearanceRedTests) ... ok
+test_empty_external_set_is_not_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_identity_mismatch_reuse_blocks_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_lease_records_union_pids_and_priors_from_binding (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_lease_unbound_record_never_marks_gone_true (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_missing_identity_priors_fail_closed (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_pid_gone_with_prior_is_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_still_alive_matching_identity_not_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_supervisor_always_records_even_when_binding_missing (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_unbound_plan_is_not_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.SecondAdversarialRemediationTests) ... ok
+test_bind_external_builders_instrumented_before_finalize (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.ThirdAdversarialRemediationTests) ... ok
+test_builder_identity_from_mapping_canonicalizes_comm (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.ThirdAdversarialRemediationTests)
+Mapping path canonicalizes store-path comm (does not call default_identity_of). ... ok
+test_canonicalize_builder_comm_is_shared_production_function (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.ThirdAdversarialRemediationTests) ... ok
+test_observer_multi_poll_unions_pids_and_freezes_first_seen_priors (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.ThirdAdversarialRemediationTests) ... ok
+test_store_path_vs_normalized_comm_still_alive_never_gone (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.ThirdAdversarialRemediationTests) ... ok
+test_supervisor_binds_before_finalize_ast_call_order (tests.provenance.test_d9c_p0_slice3_daemon_disappearance.ThirdAdversarialRemediationTests) ... ok
+
+----------------------------------------------------------------------
+Ran 36 tests in 0.022s
+
+OK

@@ -54,6 +54,9 @@ from d9c_daemon_disappearance import (
     observe_pid_liveness,
     prove_recorded_external_builder_pids_gone,
 )
+from d9c_daemon_tree_disappearance import (
+    prove_daemon_owned_process_tree_gone as prove_tree_pids_gone,
+)
 from d9c_supervision_timeline import D9cSupervisionTimeline
 
 
@@ -147,6 +150,14 @@ class OwnedProcessGroupLease:
     daemon_owned_builder_set_status: str | None = None
     daemon_builder_pid_reuse_detected: bool = False
     recorded_observer_history_pids: frozenset[int] = field(default_factory=frozenset)
+    recorded_daemon_owned_tree_pids: frozenset[int] = field(default_factory=frozenset)
+    recorded_daemon_owned_tree_identities: dict[int, BuilderIdentity] = field(
+        default_factory=dict
+    )
+    daemon_tree_binding_state: str = "unbound"
+    daemon_owned_process_tree_gone: bool | None = None
+    daemon_owned_process_tree_status: str | None = None
+    daemon_tree_pid_reuse_detected: bool = False
 
     def _sync_cleanup_state_from_reaper_slot(self) -> None:
         if self.reaper_slot is None:
@@ -797,6 +808,91 @@ class OwnedProcessGroupLease:
         self.daemon_builder_pid_reuse_detected = proof.pid_reuse_detected
         return proof
 
+    def record_daemon_tree_from_binding(
+        self,
+        binding: Mapping[str, object] | None,
+        *,
+        identity_priors: Mapping[int, BuilderIdentity] | None = None,
+    ) -> None:
+        """Bind full daemon-owned process-tree proof set + immutable priors.
+
+        Distinct from recorded builder-set binding. Tree set includes associated
+        daemon, descendants, and escaped/reparented daemon-owned history PIDs.
+        """
+        if binding is None or binding.get("plan_bound") is not True:
+            self.daemon_tree_binding_state = "unbound"
+            self.recorded_daemon_owned_tree_pids = frozenset()
+            self.recorded_daemon_owned_tree_identities = {}
+            return
+
+        def _parse_pid_set(raw: object) -> set[int]:
+            out: set[int] = set()
+            if isinstance(raw, (list, tuple, set, frozenset)):
+                for item in raw:
+                    try:
+                        out.add(int(item))
+                    except (TypeError, ValueError):
+                        continue
+            return out
+
+        pids = _parse_pid_set(binding.get("tree_pids", ()))
+        priors: dict[int, BuilderIdentity] = {}
+        if identity_priors is not None:
+            priors.update(identity_priors)
+        raw_priors = binding.get("tree_identity_priors", {})
+        if isinstance(raw_priors, Mapping):
+            for key, value in raw_priors.items():
+                try:
+                    pid = int(key)
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(value, Mapping):
+                    continue
+                identity = builder_identity_from_mapping(value)
+                if identity is not None:
+                    priors[pid] = identity
+
+        self.recorded_daemon_owned_tree_pids = frozenset(pids)
+        self.recorded_daemon_owned_tree_identities = priors
+        if not pids:
+            self.daemon_tree_binding_state = "empty"
+        else:
+            self.daemon_tree_binding_state = "bound"
+
+    def prove_daemon_owned_process_tree_gone(
+        self,
+        *,
+        pid_liveness: Callable[[int], object] | None = None,
+        identity_of: Callable[[int], BuilderIdentity | None] | None = None,
+    ) -> DaemonDisappearanceProof:
+        """Prove every recorded daemon-owned process-tree PID is verified absent.
+
+        Does not claim Slice 3 builder-set equivalence; tree proof is a strict
+        superset obligation covering daemon + descendants + escaped history.
+        """
+        from d9c_daemon_disappearance import PidLiveness
+
+        plan_bound = self.daemon_tree_binding_state != "unbound"
+        liveness_fn = pid_liveness or observe_pid_liveness
+
+        def _as_liveness(pid: int) -> PidLiveness:
+            raw = liveness_fn(pid)
+            if isinstance(raw, PidLiveness):
+                return raw
+            return PidLiveness.UNVERIFIABLE
+
+        proof = prove_tree_pids_gone(
+            self.recorded_daemon_owned_tree_pids,
+            identity_priors=self.recorded_daemon_owned_tree_identities,
+            pid_liveness=_as_liveness,
+            identity_of=identity_of or default_identity_of,
+            plan_bound=plan_bound,
+        )
+        self.daemon_owned_process_tree_gone = proof.gone
+        self.daemon_owned_process_tree_status = proof.status
+        self.daemon_tree_pid_reuse_detected = proof.pid_reuse_detected
+        return proof
+
     # Compatibility alias removed: callers must use prove_daemon_owned_builder_set_gone.
     def prove_owned_group_gone(
         self,
@@ -1129,6 +1225,13 @@ class OwnedProcessGroupLease:
             self.daemon_owned_builder_set_gone = None
             self.daemon_owned_builder_set_status = "prove_error"
 
+        try:
+            self.prove_daemon_owned_process_tree_gone()
+        except BaseException as exc:
+            record_stage_error(self.stage_errors, "daemon_owned_process_tree", exc)
+            self.daemon_owned_process_tree_gone = None
+            self.daemon_owned_process_tree_status = "prove_error"
+
         self.close_anchor()
 
     def telemetry(self) -> dict[str, object]:
@@ -1153,5 +1256,9 @@ class OwnedProcessGroupLease:
             "daemon_owned_builder_set_gone": self.daemon_owned_builder_set_gone,
             "daemon_owned_builder_set_status": self.daemon_owned_builder_set_status,
             "daemon_builder_pid_reuse_detected": self.daemon_builder_pid_reuse_detected,
+            "daemon_tree_binding_state": self.daemon_tree_binding_state,
+            "daemon_owned_process_tree_gone": self.daemon_owned_process_tree_gone,
+            "daemon_owned_process_tree_status": self.daemon_owned_process_tree_status,
+            "daemon_tree_pid_reuse_detected": self.daemon_tree_pid_reuse_detected,
             "stage_errors": list(self.stage_errors),
         }
