@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "staging_hygiene_record",
+  "evidence_id": "2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180",
+  "parent_commit": "776ee25703f2fbe5e92456af8b47ec934eb498c0",
+  "unrelated_untracked_evidence_left_alone": true,
+  "no_nix": true,
+  "no_live_probe": true,
+  "no_execution_clearance_capture": true,
+  "no_push": true,
+  "sha256sums_excludes": [
+    "SHA256SUMS",
+    "artifact-hashes.json"
+  ],
+  "artifact_hashes_omits": [
+    "artifact-hashes.json"
+  ]
+}

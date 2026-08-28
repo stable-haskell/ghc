@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_clearance_prep_green_test_summary",
+  "recorded_at": "2026-08-28T110000Z",
+  "parent_commit": "776ee25703f2fbe5e92456af8b47ec934eb498c0",
+  "focused_clearance_prep_tests": 12,
+  "focused_exit_code": 0,
+  "separate_process_slice2_with_parent_tests": 133,
+  "separate_process_slice2_skipped": 1,
+  "separate_process_slice1_tests": 142,
+  "separate_process_slice3_tests": 36,
+  "separate_process_slice4_tests": 17,
+  "protected_slice1_git_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857",
+  "d9c_attribution_probe_check_tests": 527,
+  "d9c_attribution_probe_check_exit_code": 0,
+  "d9c_attribution_probe_check_sha256": "575062b80536dc4309c441f36c6be6af795992814915e72951d5077284e4c0ff",
+  "broader_breakdown": {
+    "design_impl_preflight": 187,
+    "p0_slice1_subprocess_deadlines": 142,
+    "p0_slice2_modules": 133,
+    "p0_slice3_daemon_disappearance": 36,
+    "p0_slice4_daemon_tree_disappearance": 17,
+    "clearance_prep_105_75_180": 12
+  },
+  "claims_p0_03_fixed": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "v4_immutable_untouched": true,
+  "denial_003500Z_untouched": true,
+  "hard_105_75_180_non_live_enforced": true,
+  "commit_permitted": false,
+  "adversarial_status": "clearance_prep_awaiting_first_review"
+}

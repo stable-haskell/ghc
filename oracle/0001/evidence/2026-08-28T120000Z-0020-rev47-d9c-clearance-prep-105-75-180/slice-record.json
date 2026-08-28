@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_clearance_prep_slice_record",
+  "parent_commit": "776ee25703f2fbe5e92456af8b47ec934eb498c0",
+  "slice_id": "d9c-clearance-prep-105-75-180",
+  "evidence_id": "2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180",
+  "evidence_id_note": "120000Z is an opaque evidence directory label, not a UTC timestamp.",
+  "v4_contract_sha256": "bd2a9896f317bb4eb762c457441c1763f677f991e78f1ea63ef0047c94dfea42",
+  "denial_003500Z_sha256": "cdb4749af7bf952d92738bde6210b8576781fac7c9e9cec2fd7f8f4448549013",
+  "does_not_edit_v4_or_denial": true,
+  "slice4_does_not_close_p0_03": true,
+  "claims_p0_03_fixed": false,
+  "v4_p0_03_daemon_disappearance_status": "open",
+  "d9c_impl_p1_06_status": "open_blocks_launch",
+  "hard_105_75_180_split_enforced_non_live": true,
+  "append_only_v5_contract": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-contract-v5/probe-contract.json",
+  "append_only_v5_execution_evidence": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-execution-v5",
+  "v5_execution_live_default_false": true,
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "adversarial_status": "clearance_prep_awaiting_first_review",
+  "focused_tests": 12,
+  "broader_tests": 527,
+  "production_paths": [
+    "scripts/d9c_supervision_timeline.py",
+    "scripts/d9c_supervision_hard_split.py",
+    "scripts/d9c_supervision_contract.py",
+    "scripts/owned_process_group_lease.py"
+  ],
+  "test_paths": [
+    "tests/provenance/test_d9c_clearance_prep_105_75_180.py",
+    "tests/provenance/test_d9c_p0_slice2_stable_supervisor.py"
+  ]
+}

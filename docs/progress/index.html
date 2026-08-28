@@ -346,8 +346,8 @@
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: remaining P0 supervision/teardown before live probe</h3>
-          <p>Slice 4 full daemon-owned process-tree prove integrated at corrected <code>b175bd0</code> (reviewed SHA <code>6d8942bd…9c01</code>). Operator <strong>P0-03</strong> non-live tree mechanism is present; v4 status remains <strong>open</strong> until live clearance. Live probe / execution / Nix / push remain false. 003500Z remains a frozen denial record. <code>D9C-IMPL-P1-06</code> open until new execution clearance.</p>
+          <h3>Current gate: clearance-prep hard 105/75/180 + append-only v5 (non-live)</h3>
+          <p>Slice 4 tree prove integrated at <code>b175bd0</code>. Next non-live clearance-prep: verified blocker matrix; enforce supervisor 105 work + 75 cleanup = 180 wall with final-evidence reserve; draft append-only v5 (execution/live default false). Operator P0-03 and <code>D9C-IMPL-P1-06</code> remain open. Immutable 003500Z and v4 unedited. No Nix / live / push.</p>
         </div>
         <span class="badge">DENIAL RECORD · CORRECTED · NO LIVE EXEC</span>
       </div>
@@ -496,7 +496,7 @@
         <li class="done"><span class="state">done</span><h3>P0 slice 3 fifth remediation gated for fifth review (073000Z)</h3><p>Proof set = identity∪history; history-only missing priors fail-closed; <code>CalledProcessError</code> never auto-ABSENT; reuse blocks gone; telemetry <code>daemon_owned_builder_set_gone</code> (not full tree); <code>FifthAdversarialRemediationTests</code>. Narrow <strong>36</strong>; d9c <strong>498</strong>. Authoritative make-ready EXIT 0 (<code>58c23622…</code>); staged SHA <code>10fc903c…17e7</code> (30 paths) unchanged after ready.</p></li>
         <li class="done"><span class="state">done</span><h3>P0 slice 3 fifth adversarial acceptance + corrected integration (073000Z)</h3><p>Fifth review accepted reviewed package SHA <code>10fc903c…17e7</code>: <strong>commit_permitted true</strong>; <strong>live_probe_permitted false</strong>; <strong>claims_p0_03_fixed false</strong>. Integrated then history-corrected to <code>3e6105d</code> (forbidden Cursor co-author trailer removed under standing authorization; tree content unchanged). v4 full daemon-tree P0-03 remains open.</p></li>
         <li class="done"><span class="state">done</span><h3>P0 slice 4 full daemon-owned process-tree disappearance accepted + integrated (100000Z)</h3><p>First review accepted exact staged SHA <code>6d8942bd…9c01</code> (20 paths): <strong>commit_permitted true</strong>; <strong>live_probe_permitted false</strong>; <strong>claims_p0_03_fixed false</strong>. Integrated/history-corrected to <code>b175bd0</code>. Gates: Slice4 <strong>17</strong>; Slice3 <strong>36</strong>; Slice2 <strong>133</strong> (1 skipped); Slice1 <strong>142</strong>; d9c <strong>515</strong>. Distinct from Slice 3 builder-set; v4 P0-03 remains open.</p></li>
-        <li class="current"><span class="state">now</span><h3>P0 remaining supervision/teardown before live probe</h3><p>Slice 4 full daemon-owned process-tree prove integrated; v4 P0-03 still open pending live clearance and remaining supervision/teardown evidence. No Nix / live probe / push without clearance.</p></li>
+        <li class="current"><span class="state">now</span><h3>Clearance-prep: hard 105/75/180 + append-only v5 (120000Z)</h3><p>Verified blocker matrix; non-live remediation of supervisor hard split and final-evidence reserve; draft v5 contract + execution evidence dir defaulting live/execution false. Slice4 does not close P0-03. No Nix / live / push.</p></li>
         <li class="done"><span class="state">done</span><h3>Immutable denied-clearance record (003500Z)</h3><p>Operator denial at <code>27d4a3b</code> (3 P0 / 9 P1 / 2 P2); corrections review permits integrating corrected immutable denial record after independent review; historical <code>commit_permitted</code>/<code>staged_evidence_integration_as_is</code> false for proposal/pre-correction package only; binding tests remediated to isolated temp roots; this directory will not receive live artifacts or <code>execution-review.json</code>.</p></li>
         <li class="pending"><span class="state">pending</span><h3>P0 remediation + new evidence directory before live probe</h3><p>Requires P0-03 daemon disappearance + remaining supervision/teardown evidence, revised contract with new <code>required_execution_evidence_id</code>, fresh adversarial clearance, then operator execution review in a <strong>new</strong> evidence directory; not Rev47 build.</p></li>
         <li class="done"><span class="state">done</span><h3>Design bounded includes/$out fix</h3><p>Address both Cabal <code>-I$out</code> and outdir/stubdir→includes. Failing-first tests. Implemented as Revision 42.</p></li>
@@ -643,9 +643,9 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next required action</span>
-        <p class="step">P0 slice 4 package <strong>integrated</strong> at <code>b175bd0</code> (reviewed SHA <code>6d8942bd…9c01</code>). v4 <code>p0_03_daemon_disappearance_status</code> remains <strong>open</strong>. <strong>live_probe_permitted false</strong>; no Nix / push.</p>
+        <p class="step">Clearance-prep package gated for review (evidence <code>120000Z</code>): hard 105/75/180 supervisor prove + append-only v5 defaults. Operator P0-03 and <code>D9C-IMPL-P1-06</code> remain <strong>open</strong>. <strong>live_probe_permitted false</strong>; no Nix / push.</p>
         <div class="guardrails" aria-label="Next-step guardrails">
-          <span class="badge">slice4_integrated</span><span class="badge">P0-03 open</span><span class="badge">live_probe_permitted false</span><span class="badge">no live exec</span><span class="badge">no Nix</span><span class="badge">no push</span>
+          <span class="badge">clearance_prep_gated</span><span class="badge">P0-03 open</span><span class="badge">P1-06 open</span><span class="badge">live_probe_permitted false</span><span class="badge">no live exec</span><span class="badge">no Nix</span><span class="badge">no push</span>
         </div>
       </div>
       <p class="muted" style="margin-top:1rem">

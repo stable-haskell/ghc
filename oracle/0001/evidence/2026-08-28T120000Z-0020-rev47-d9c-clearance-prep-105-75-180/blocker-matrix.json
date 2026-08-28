@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_clearance_prep_blocker_matrix",
+  "evidence_id": "2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180",
+  "parent_commit": "776ee25703f2fbe5e92456af8b47ec934eb498c0",
+  "immutable_sources": {
+    "denial_003500Z": "oracle/0001/evidence/2026-08-27T003500Z-0020-rev47-d9c-live-attribution-probe-execution/execution-clearance-findings.json",
+    "v4_contract": "oracle/0001/evidence/2026-08-27T080000Z-0020-rev47-d9c-live-attribution-probe-contract-v4/probe-contract.json",
+    "v4_contract_sha256": "bd2a9896f317bb4eb762c457441c1763f677f991e78f1ea63ef0047c94dfea42",
+    "does_not_edit_denial_or_v4": true
+  },
+  "label_mapping": {
+    "operator_p0_02": "stable owned-client teardown (003500Z P0-03 wording)",
+    "operator_p0_03": "daemon-owned builder tree disappearance (003500Z P0-02 wording)"
+  },
+  "blockers": [
+    {
+      "id": "operator_p0_01",
+      "status": "mitigated_slice1_claims_not_fixed",
+      "non_live_closeable": false,
+      "note": "Slice1 subprocess budgets accepted; claims_p0_01_fixed remains false"
+    },
+    {
+      "id": "operator_p0_02",
+      "status": "slice2_claims_fixed_owned_client",
+      "non_live_closeable": true,
+      "note": "claims_p0_02_fixed true for owned-client path; not 003500Z daemon-tree wording"
+    },
+    {
+      "id": "operator_p0_03",
+      "status": "open",
+      "non_live_closeable": false,
+      "note": "Slice3 builder-set + Slice4 tree prove are non-live only; v4 p0_03 open; claims_p0_03_fixed false; Slice4 alone does not close"
+    },
+    {
+      "id": "hard_105_75_180_supervision_teardown",
+      "status": "remediated_non_live",
+      "non_live_closeable": true,
+      "v4_field": "hard_105_75_180_split_enforced_by_supervisor",
+      "v4_value": false,
+      "v4_immutable": true,
+      "production_proof": "D9cSupervisionTimeline uses cleanup_reserve_seconds=75; lease finalize caps at p0_03_reserve_end; prove_hard_105_75_180_split",
+      "defect_was": "timeline client_cleanup_cap used +15s not +75s cleanup_reserve; finalize ignored p0_03_reserve_end"
+    },
+    {
+      "id": "cleanup_reserve_seconds_status",
+      "status": "recorded_on_v5_only",
+      "non_live_closeable": false,
+      "note": "Immutable v4 keeps pending_p0_02_adversarial_review; v5 records enforced_hard_split_non_live"
+    },
+    {
+      "id": "final_evidence_reserve_seconds_status",
+      "status": "remediated_non_live",
+      "non_live_closeable": true,
+      "note": "Finalize uses p0_03_reserve_end; v5 records enforced_non_live_pending_live_p0_03; live P0-03 still open"
+    },
+    {
+      "id": "D9C-IMPL-P1-06",
+      "status": "open_blocks_launch",
+      "non_live_closeable": false,
+      "note": "Live Darwin drv-token association unvalidated"
+    },
+    {
+      "id": "new_immutable_execution_clearance",
+      "status": "absent",
+      "non_live_closeable": false,
+      "note": "Draft only after supervision/teardown blockers proven; default live/execution false"
+    },
+    {
+      "id": "003500Z_P1_01_through_P1_09",
+      "status": "carry_forward",
+      "non_live_closeable": false,
+      "note": "Listed in README; outside hard 105/75/180 remediation scope"
+    }
+  ],
+  "slice4_does_not_close_p0_03": true,
+  "live_probe_permitted": false,
+  "execution_permitted": false
+}

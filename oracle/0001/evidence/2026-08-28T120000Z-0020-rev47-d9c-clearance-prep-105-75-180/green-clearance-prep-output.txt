@@ -1,0 +1,17 @@
+test_finalize_operation_deadline_respects_final_evidence_reserve (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepHardSplitRedTests) ... ok
+test_from_t0_matches_contract_105_75_180 (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepHardSplitRedTests) ... ok
+test_hard_split_proof_helper_reports_enforced (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepHardSplitRedTests) ... ok
+test_timeline_uses_full_cleanup_reserve_not_plus_fifteen (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepHardSplitRedTests) ... ok
+test_v5_append_only_defaults_live_false_and_hard_split_true (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepHardSplitRedTests) ... ok
+test_003500Z_denial_untouched_hash (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepOpenBlockerMatrixTests) ... ok
+test_blocker_matrix_exists_and_marks_105_75_180_open_pre_remediation (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepOpenBlockerMatrixTests) ... ok
+test_d9c_impl_p1_06_still_open_blocks_launch (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepOpenBlockerMatrixTests) ... ok
+test_slice1_byte_for_byte_unchanged (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepOpenBlockerMatrixTests) ... ok
+test_slice4_does_not_claim_p0_03_fixed (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepOpenBlockerMatrixTests) ... ok
+test_v4_deadlines_are_105_75_180_with_final_reserve_2 (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepOpenBlockerMatrixTests) ... ok
+test_v4_immutable_hard_split_still_false (tests.provenance.test_d9c_clearance_prep_105_75_180.ClearancePrepOpenBlockerMatrixTests) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 0.028s
+
+OK

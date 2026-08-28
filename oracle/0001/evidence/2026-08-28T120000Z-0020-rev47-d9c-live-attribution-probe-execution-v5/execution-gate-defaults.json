@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_execution_gate_defaults",
+  "evidence_id": "2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-execution-v5",
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false,
+  "execution_permitted": false,
+  "authorized_present": false,
+  "d9c_impl_p1_06_status": "open_blocks_launch",
+  "p0_03_daemon_disappearance_status": "open",
+  "note": "Defaults false until exact-package adversarial clearance permits one supervised capture."
+}

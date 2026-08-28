@@ -25,11 +25,19 @@ V4_PROBE_CONTRACT = ROOT / (
 )
 REQUIRED_PROBE_CONTRACT_SCHEMA_VERSION = 3
 REQUIRED_V4_PROBE_CONTRACT_SCHEMA_VERSION = 4
+REQUIRED_V5_PROBE_CONTRACT_SCHEMA_VERSION = 5
 REQUIRED_EXECUTION_EVIDENCE_ID = (
     "2026-08-27T061000Z-0020-rev47-d9c-live-attribution-probe-execution-v3"
 )
 REQUIRED_V4_EXECUTION_EVIDENCE_ID = (
     "2026-08-27T080000Z-0020-rev47-d9c-live-attribution-probe-execution-v4"
+)
+REQUIRED_V5_EXECUTION_EVIDENCE_ID = (
+    "2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-execution-v5"
+)
+V5_PROBE_CONTRACT = ROOT / (
+    "oracle/0001/evidence/"
+    "2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-contract-v5/probe-contract.json"
 )
 
 LAUNCH_CONTRACT_SCHEMA = ROOT / (
@@ -88,6 +96,66 @@ def load_v4_probe_contract(path: Path = V4_PROBE_CONTRACT) -> dict:
     return data
 
 
+def load_v5_probe_contract(path: Path = V5_PROBE_CONTRACT) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    validate_d9c_v5_supervision_enforcement(data)
+    d9c_supervision_deadlines_from_probe_contract(data)
+    return data
+
+
+def validate_d9c_v5_supervision_enforcement(contract: Mapping[str, object]) -> None:
+    schema_version = contract.get("schema_version")
+    if schema_version != REQUIRED_V5_PROBE_CONTRACT_SCHEMA_VERSION:
+        raise D9cSupervisionContractError(
+            f"schema_version must be {REQUIRED_V5_PROBE_CONTRACT_SCHEMA_VERSION}, "
+            f"got {schema_version!r}"
+        )
+    gate = contract.get("execution_gate")
+    if not isinstance(gate, dict):
+        raise D9cSupervisionContractError("missing execution_gate")
+    evidence_id = gate.get("required_execution_evidence_id")
+    if evidence_id != REQUIRED_V5_EXECUTION_EVIDENCE_ID:
+        raise D9cSupervisionContractError(
+            "required_execution_evidence_id must be "
+            f"{REQUIRED_V5_EXECUTION_EVIDENCE_ID!r}, got {evidence_id!r}"
+        )
+    raw = contract.get("supervision_enforcement")
+    if not isinstance(raw, dict):
+        raise D9cSupervisionContractError("missing supervision_enforcement")
+    if raw.get("stable_owned_client_supervisor_path") != "run_supervised_d9c_stable":
+        raise D9cSupervisionContractError(
+            "stable_owned_client_supervisor_path must be run_supervised_d9c_stable"
+        )
+    if raw.get("execution_permitted") is not False:
+        raise D9cSupervisionContractError("execution_permitted must be false")
+    if raw.get("live_probe_permitted") is not False:
+        raise D9cSupervisionContractError("live_probe_permitted must be false")
+    if raw.get("hard_105_75_180_split_enforced_by_supervisor") is not True:
+        raise D9cSupervisionContractError(
+            "hard_105_75_180_split_enforced_by_supervisor must be true on v5"
+        )
+    if raw.get("cleanup_reserve_seconds_status") != "enforced_hard_split_non_live":
+        raise D9cSupervisionContractError(
+            "cleanup_reserve_seconds_status must be enforced_hard_split_non_live"
+        )
+    if (
+        raw.get("final_evidence_reserve_seconds_status")
+        != "enforced_non_live_pending_live_p0_03"
+    ):
+        raise D9cSupervisionContractError(
+            "final_evidence_reserve_seconds_status must be "
+            "enforced_non_live_pending_live_p0_03"
+        )
+    if raw.get("p0_03_daemon_disappearance_status") != "open":
+        raise D9cSupervisionContractError(
+            "p0_03_daemon_disappearance_status must remain open"
+        )
+    if raw.get("d9c_impl_p1_06_status") != "open_blocks_launch":
+        raise D9cSupervisionContractError(
+            "d9c_impl_p1_06_status must be open_blocks_launch"
+        )
+
+
 def validate_d9c_v4_supervision_enforcement(contract: Mapping[str, object]) -> None:
     schema_version = contract.get("schema_version")
     if schema_version != REQUIRED_V4_PROBE_CONTRACT_SCHEMA_VERSION:
@@ -127,8 +195,11 @@ def validate_d9c_v4_supervision_enforcement(contract: Mapping[str, object]) -> N
 
 
 def validate_probe_contract_schema_aware(contract: Mapping[str, object]) -> None:
-    """Route enforcement validation by schema_version (V3 vs V4)."""
+    """Route enforcement validation by schema_version (V3 vs V4 vs V5)."""
     schema_version = contract.get("schema_version")
+    if schema_version == REQUIRED_V5_PROBE_CONTRACT_SCHEMA_VERSION:
+        validate_d9c_v5_supervision_enforcement(contract)
+        return
     if schema_version == REQUIRED_V4_PROBE_CONTRACT_SCHEMA_VERSION:
         validate_d9c_v4_supervision_enforcement(contract)
         return

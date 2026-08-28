@@ -12,7 +12,10 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class D9cSupervisionTimeline:
-    """105/110/120/178/180 split from single launch anchor t0."""
+    """Hard 105 work / 75 cleanup / 180 wall split from single launch anchor t0.
+
+    final_evidence_reserve (default 2s) ends at p0_03_reserve_end before hard_end.
+    """
 
     t0: float
     work_end: float
@@ -26,6 +29,7 @@ class D9cSupervisionTimeline:
         return cls.from_supervision_deadlines(
             t0,
             normal_work_deadline_seconds=105,
+            cleanup_reserve_seconds=75,
             wall_seconds=180,
             final_evidence_reserve_seconds=2.0,
         )
@@ -36,19 +40,23 @@ class D9cSupervisionTimeline:
         t0: float,
         *,
         normal_work_deadline_seconds: int,
+        cleanup_reserve_seconds: int,
         wall_seconds: int,
         final_evidence_reserve_seconds: float,
     ) -> D9cSupervisionTimeline:
         normal = float(normal_work_deadline_seconds)
+        cleanup = float(cleanup_reserve_seconds)
         wall = float(wall_seconds)
         final_reserve = float(final_evidence_reserve_seconds)
+        hard_end = t0 + wall
+        work_end = t0 + normal
         return cls(
             t0=t0,
-            work_end=t0 + normal,
-            term_cap=t0 + normal + 5.0,
-            client_cleanup_cap=t0 + normal + 15.0,
-            p0_03_reserve_end=t0 + wall - final_reserve,
-            hard_end=t0 + wall,
+            work_end=work_end,
+            term_cap=work_end + 5.0,
+            client_cleanup_cap=work_end + cleanup,
+            p0_03_reserve_end=hard_end - final_reserve,
+            hard_end=hard_end,
         )
 
     @classmethod
@@ -60,12 +68,19 @@ class D9cSupervisionTimeline:
         return cls.from_supervision_deadlines(
             t0,
             normal_work_deadline_seconds=deadlines.normal_work_deadline_seconds,
+            cleanup_reserve_seconds=deadlines.cleanup_reserve_seconds,
             wall_seconds=deadlines.wall_seconds,
             final_evidence_reserve_seconds=deadlines.final_evidence_reserve_seconds,
         )
 
     def term_deadline_for_entry(self, entry_monotonic: float) -> float:
-        return min(entry_monotonic + 5.0, self.term_cap)
+        return min(entry_monotonic + 5.0, self.term_cap, self.p0_03_reserve_end)
 
     def client_cleanup_deadline_for_entry(self, entry_monotonic: float) -> float:
-        return min(entry_monotonic + 15.0, self.client_cleanup_cap)
+        # Operational slice remains 15s per entry, capped by full cleanup reserve
+        # and the final-evidence reserve boundary.
+        return min(
+            entry_monotonic + 15.0,
+            self.client_cleanup_cap,
+            self.p0_03_reserve_end,
+        )

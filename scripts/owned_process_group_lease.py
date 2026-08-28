@@ -1136,7 +1136,11 @@ class OwnedProcessGroupLease:
             cleanup_deadline = self.timeline.client_cleanup_deadline_for_entry(
                 entry_monotonic
             )
-            operation_deadline = min(cleanup_deadline, self.timeline.hard_end)
+            operation_deadline = min(
+                cleanup_deadline,
+                self.timeline.p0_03_reserve_end,
+                self.timeline.hard_end,
+            )
             term_grace_deadline = min(
                 self.timeline.term_deadline_for_entry(entry_monotonic),
                 operation_deadline,

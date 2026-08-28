@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 3591,
+  "file_count": 3616,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 8087,
-      "sha256": "d2c08fe5c3a00646037a42d8d865f35748e332f9483b318d793bedf5c8e6875f"
+      "bytes": 8204,
+      "sha256": "a7eaae510f1d419e9b0142ddf402df124beb6d0bda6f02a679855e297945eb96"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 94482,
-      "sha256": "717eea23268bf41366558b71636301c6d4896a26e27d831561b368b07f99a24d"
+      "bytes": 94526,
+      "sha256": "c6a18b310487ed93d416d91586f09d6a7c7fe8f736e83e9352d2eb5e0646c40e"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -16640,6 +16640,11 @@
       "sha256": "f8348dd0a8bc90bfeb01baad9bb83baafec61b369245d32006f49039fd69b355"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-28T100000Z-0020-rev47-d9c-p0-slice4-daemon-tree-disappearance/adversarial-review-record.json",
+      "bytes": 791,
+      "sha256": "62b4c47e5a2a9b97720393686ac06618d621671743846e21a7bacebf3cc32e8b"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-28T100000Z-0020-rev47-d9c-p0-slice4-daemon-tree-disappearance/artifact-hashes.json",
       "bytes": 1210,
       "sha256": "c2c0cce3bc07ea5c9b7612bc429b7501e0c0cc406ce5f183cf73ed45b970ed3d"
@@ -16648,6 +16653,11 @@
       "path": "oracle/0001/evidence/2026-08-28T100000Z-0020-rev47-d9c-p0-slice4-daemon-tree-disappearance/d9c-attribution-probe-check-output.txt",
       "bytes": 81635,
       "sha256": "b602a8fc69bfa28ac082efae4224ef918d05771ca1131f7bb2162d51d433e00d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T100000Z-0020-rev47-d9c-p0-slice4-daemon-tree-disappearance/first-adversarial-acceptance-record.json",
+      "bytes": 1850,
+      "sha256": "33195611e8417850f29d00ec95eb2d01efaf1dfc9a4fda7ce1c8bb56bf81986a"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T100000Z-0020-rev47-d9c-p0-slice4-daemon-tree-disappearance/green-slice1-regression-output.txt",
@@ -16683,6 +16693,111 @@
       "path": "oracle/0001/evidence/2026-08-28T100000Z-0020-rev47-d9c-p0-slice4-daemon-tree-disappearance/staging-hygiene-record.json",
       "bytes": 787,
       "sha256": "27595640b556c67051adc0d73f35f1bcfa12ede5bbebd04ec020a935ee3bcf39"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/README.md",
+      "bytes": 3749,
+      "sha256": "8a6d14ae152e90c6a5a3af3b452e2dcda71997d750e092b6d8c356412ab9869a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/SHA256SUMS",
+      "bytes": 1042,
+      "sha256": "57f3aec99eb331d92e153f0590ede3639b19a5f5496516d255f3c76284ff184f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/artifact-hashes.json",
+      "bytes": 1206,
+      "sha256": "82c77c125bb6242e4ff72efaaff628fcc62d509d511dfc7fb97fc42c1af8b9b4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/blocker-matrix.json",
+      "bytes": 3294,
+      "sha256": "57a553c255b5075ebae0d089a35e0034194d261a7dc0386a7888f95555a9748c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/d9c-attribution-probe-check-output.txt",
+      "bytes": 83461,
+      "sha256": "575062b80536dc4309c441f36c6be6af795992814915e72951d5077284e4c0ff"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/green-clearance-prep-output.txt",
+      "bytes": 1826,
+      "sha256": "55326fcd6db352c7a2b7c22c369369caa4550997b13c59970cb04765f6e04bbb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/green-slice1-regression-output.txt",
+      "bytes": 20219,
+      "sha256": "c9cd65557ab491a2106adb1827348c222c6af3896b36300f653b5805f0627e12"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/green-slice2-regression-output.txt",
+      "bytes": 22177,
+      "sha256": "a5e1ff62977fbc3034957b6d8eff52269c3d1e5b7fb0b93a81fa67be5adffca3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/green-slice2-timeline-output.txt",
+      "bytes": 510,
+      "sha256": "d8989d5e8a1b0a2d1fb95f13e4708b1e92c51176b3505a6a0dce46a8022035ed"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/green-slice3-slice4-regression-output.txt",
+      "bytes": 8651,
+      "sha256": "17dc0ab568a804e10b92d820bbb6691989ab6ff0e5be40a0cbcd0c138b8d924c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/green-test-summary.json",
+      "bytes": 1299,
+      "sha256": "fec77b2de3db49483d99017894f899ff0d7ee5e1fc216531fdb477d8cd890db0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/slice-record.json",
+      "bytes": 1673,
+      "sha256": "8a0ce15b4e108c5f6b4b0669a908db6438183002288b111ee0404c31cbeb6e87"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-clearance-prep-105-75-180/staging-hygiene-record.json",
+      "bytes": 498,
+      "sha256": "28034bd6aa25022aa011bde7a5604ec36c946f232d99336ad372cb5274d68d2a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-contract-v5/README.md",
+      "bytes": 407,
+      "sha256": "b251a4a70725e0c9537301e88e49f29369c0375abfc2c88e1bc578269d5ff937"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-contract-v5/SHA256SUMS",
+      "bytes": 162,
+      "sha256": "a1e5a5e8f952e6c73e05b1a389516d7cde671d1eae0344327e2f7a861b25d781"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-contract-v5/artifact-hashes.json",
+      "bytes": 263,
+      "sha256": "57823b4de01ae61ce9eab086ad604bd9fe4a2a0126055bca0bcfd98f85e827e9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-contract-v5/probe-contract.json",
+      "bytes": 6677,
+      "sha256": "c7d3d0dada9158bdcab69e228b4ca4787545bf161ba79ba6a7357e9bccca7422"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-execution-v5/README.md",
+      "bytes": 382,
+      "sha256": "2ce77355a805cfc58fcd888946430ec66de1ecf359a988434e1961708044343b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-execution-v5/SHA256SUMS",
+      "bytes": 171,
+      "sha256": "4d04455a6d552da5c2518f1f1bfdc1a50acfa11c51c8fbc8bd651e51be13c94f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-execution-v5/artifact-hashes.json",
+      "bytes": 272,
+      "sha256": "c8d2e4ba3d653d206b560745f772208afac056a6ebcdd85dfbc499e3da4a803c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T120000Z-0020-rev47-d9c-live-attribution-probe-execution-v5/execution-gate-defaults.json",
+      "bytes": 489,
+      "sha256": "93b75e52a0190962287ecc27e7f8a9d7c7eca49c897c8d5fe82f7b157e0d15cc"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -16851,13 +16966,18 @@
     },
     {
       "path": "scripts/d9c_supervision_contract.py",
-      "bytes": 15732,
-      "sha256": "5183eb7b2c9f475b8704dfc2828e20eb95799975cb365fd575918477b8d1cc26"
+      "bytes": 18993,
+      "sha256": "a165ad3dec9b2d1ef3c8e700620f01c0a1f239caae608bd2201aa312ec1bd0ce"
+    },
+    {
+      "path": "scripts/d9c_supervision_hard_split.py",
+      "bytes": 1799,
+      "sha256": "c68b873b6a306626b1efa8db9b63eeeb4ff90990c4e673b1db726d72a585923b"
     },
     {
       "path": "scripts/d9c_supervision_timeline.py",
-      "bytes": 2253,
-      "sha256": "4d93d8391357870795d4390cacd29ff11685d3ca6eefad05d3f13c7261f78dd0"
+      "bytes": 2838,
+      "sha256": "3cc6f90d426aeb7c1fbd7a6ea53d6be31dc68d9922b47597ba61f24c8c4d88c0"
     },
     {
       "path": "scripts/doctor.py",
@@ -16881,8 +17001,8 @@
     },
     {
       "path": "scripts/owned_process_group_lease.py",
-      "bytes": 50100,
-      "sha256": "f83160e319600d754ebed28f863ca36e06e1b031c38e9d51b88772a6b1d89d1e"
+      "bytes": 50196,
+      "sha256": "39ad70f478658609979c6d061ce685c96ef5fa22d89c23d14d360da72f576638"
     },
     {
       "path": "scripts/resources.py",
@@ -17175,6 +17295,11 @@
       "sha256": "590067c534dc4338761c8435f95384e917cf6477fe6cc49b8b48e57678c6b662"
     },
     {
+      "path": "tests/provenance/test_d9c_clearance_prep_105_75_180.py",
+      "bytes": 8629,
+      "sha256": "af5640238eefb09eec359581650b1d13d3417428d3382500bae6f0abc83f01c4"
+    },
+    {
       "path": "tests/provenance/test_d9c_live_attribution_probe_design.py",
       "bytes": 3594,
       "sha256": "f192e01d965b212015a039d6f02c3db3b45fefdb3c0237b849f0bc183258c001"
@@ -17231,8 +17356,8 @@
     },
     {
       "path": "tests/provenance/test_d9c_p0_slice2_stable_supervisor.py",
-      "bytes": 225410,
-      "sha256": "945aa7f4bdc5914260e582bd510ff54bba8e96e07e6d8b52b3061bd581bee548"
+      "bytes": 226000,
+      "sha256": "8e057be0105895fe625b3666d0398663bacaac2af25bc632dc6b144ab8d420e9"
     },
     {
       "path": "tests/provenance/test_d9c_p0_slice3_daemon_disappearance.py",

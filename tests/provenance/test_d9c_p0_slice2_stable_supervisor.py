@@ -1578,7 +1578,8 @@ class StableSupervisorTimelineTests(unittest.TestCase):
         timeline = D9cSupervisionTimeline.from_t0(10.0)
         self.assertEqual(timeline.work_end, 115.0)
         self.assertEqual(timeline.term_cap, 120.0)
-        self.assertEqual(timeline.client_cleanup_cap, 130.0)
+        # Hard 105/75/180: cleanup cap is work_end + 75 == hard_end.
+        self.assertEqual(timeline.client_cleanup_cap, 190.0)
         self.assertEqual(timeline.p0_03_reserve_end, 188.0)
         self.assertEqual(timeline.hard_end, 190.0)
 
@@ -1587,8 +1588,10 @@ class StableSupervisorTimelineTests(unittest.TestCase):
         self.assertEqual(timeline.term_deadline_for_entry(100.0), 105.0)
         self.assertEqual(timeline.term_deadline_for_entry(106.0), 110.0)
         self.assertEqual(timeline.client_cleanup_deadline_for_entry(100.0), 115.0)
-        self.assertEqual(timeline.client_cleanup_deadline_for_entry(106.0), 120.0)
-        self.assertEqual(timeline.client_cleanup_deadline_for_entry(178.0), 120.0)
+        self.assertEqual(timeline.client_cleanup_deadline_for_entry(106.0), 121.0)
+        # Absolute cleanup ceiling is hard_end; final-evidence reserve clamps ops.
+        self.assertEqual(timeline.client_cleanup_deadline_for_entry(178.0), 178.0)
+        self.assertEqual(timeline.client_cleanup_deadline_for_entry(170.0), 178.0)
 
     def test_work_deadline_at_105_triggers_stable_cleanup(self) -> None:
         clock = FakeClock(0.0)
@@ -2450,9 +2453,21 @@ class StableSupervisorP0RemediationTests(unittest.TestCase):
 
     def test_cleanup_deadline_at_hard_end_never_borrows_p0_03_window(self) -> None:
         timeline = D9cSupervisionTimeline.from_t0(0.0)
-        self.assertEqual(timeline.client_cleanup_deadline_for_entry(178.0), 120.0)
-        self.assertEqual(timeline.client_cleanup_deadline_for_entry(179.0), 120.0)
-        self.assertLess(timeline.client_cleanup_deadline_for_entry(178.0), timeline.p0_03_reserve_end)
+        # Full cleanup reserve may reach p0_03_reserve_end; never past it into
+        # the final-evidence window before hard_end.
+        self.assertEqual(
+            timeline.client_cleanup_deadline_for_entry(178.0),
+            timeline.p0_03_reserve_end,
+        )
+        self.assertEqual(
+            timeline.client_cleanup_deadline_for_entry(179.0),
+            timeline.p0_03_reserve_end,
+        )
+        self.assertLessEqual(
+            timeline.client_cleanup_deadline_for_entry(178.0),
+            timeline.p0_03_reserve_end,
+        )
+        self.assertLess(timeline.p0_03_reserve_end, timeline.hard_end)
 
     def test_v4_probe_contract_loads_with_exact_execution_id(self) -> None:
         contract = load_v4_probe_contract()

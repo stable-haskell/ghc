@@ -1,0 +1,8 @@
+test_fake_clock_clamps_term_and_cleanup_deadlines (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorTimelineTests) ... ok
+test_timeline_boundaries_from_t0 (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorTimelineTests) ... ok
+test_work_deadline_at_105_triggers_stable_cleanup (tests.provenance.test_d9c_p0_slice2_stable_supervisor.StableSupervisorTimelineTests) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.006s
+
+OK
