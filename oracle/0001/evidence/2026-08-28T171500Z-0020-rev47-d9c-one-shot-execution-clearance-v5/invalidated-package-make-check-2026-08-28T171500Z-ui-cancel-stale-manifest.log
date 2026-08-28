@@ -1,0 +1,10 @@
+handoff validation FAILED
+- manifest size mismatch docs/progress/index.html
+- manifest hash mismatch docs/progress/index.html
+- manifest size mismatch scripts/d9c_one_shot_execution_clearance.py
+- manifest hash mismatch scripts/d9c_one_shot_execution_clearance.py
+- manifest hash mismatch scripts/d9c_supervision_contract.py
+- manifest size mismatch tests/provenance/test_d9c_one_shot_execution_clearance.py
+- manifest hash mismatch tests/provenance/test_d9c_one_shot_execution_clearance.py
+make: *** [validate] Error 1
+CHECK:2

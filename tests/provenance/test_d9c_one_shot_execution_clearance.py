@@ -48,7 +48,7 @@ from d9c_supervision_contract import (  # noqa: E402
 EVIDENCE = (
     ROOT
     / "oracle/0001/evidence"
-    / "2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+    / "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
 )
 DENY_REVIEW = EVIDENCE / "execution-review-deny-by-default.json"
 LIVE_REVIEW = EVIDENCE / "execution-review.json"
@@ -452,6 +452,57 @@ class OneShotBindingProvenanceTests(unittest.TestCase):
         self.assertTrue(log_path.is_file(), flake_row["make_check_log"])
         self.assertEqual(_sha(log_path), flake_row["make_check_log_sha256"])
         self.assertIn(b"LaunchBindingError", log_path.read_bytes())
+
+    def test_serial_check7_ready7_and_slice1_bound_in_package(self) -> None:
+        serial = json.loads(
+            (EVIDENCE / "serial-check7-ready7-binding.json").read_text(encoding="utf-8")
+        )
+        check = EVIDENCE / serial["make_check7"]["path"]
+        ready = EVIDENCE / serial["make_ready7"]["path"]
+        self.assertTrue(check.is_file())
+        self.assertTrue(ready.is_file())
+        self.assertEqual(_sha(check), serial["make_check7"]["sha256"])
+        self.assertEqual(_sha(ready), serial["make_ready7"]["sha256"])
+        self.assertEqual(serial["make_check7"]["final_marker_count"], 1)
+        self.assertEqual(serial["make_ready7"]["final_marker_count"], 1)
+        self.assertEqual(
+            sum(1 for ln in check.read_text(errors="replace").splitlines() if ln.startswith("CHECK:")),
+            1,
+        )
+        self.assertEqual(
+            sum(1 for ln in ready.read_text(errors="replace").splitlines() if ln.startswith("READY:")),
+            1,
+        )
+        slice1 = json.loads(
+            (EVIDENCE / "protected-slice1-binding.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(slice1["git_hash_object"], "602d20cad31cc85ea269863a8a9f24b5a34a7857")
+        deny = json.loads(DENY_REVIEW.read_text(encoding="utf-8"))
+        self.assertEqual(deny["serial_check7_sha256"], serial["make_check7"]["sha256"])
+        self.assertEqual(deny["serial_ready7_sha256"], serial["make_ready7"]["sha256"])
+        self.assertEqual(
+            deny["protected_slice1_git_hash_object"],
+            "602d20cad31cc85ea269863a8a9f24b5a34a7857",
+        )
+        self.assertIs(deny.get("launchable"), False)
+        self.assertIs(deny.get("clearance_granted"), False)
+        self.assertNotEqual(EVIDENCE.name, "2026-08-28T151000Z-0020-rev47-d9c-one-shot-execution-clearance-v5")
+        self.assertNotEqual(EVIDENCE.name, "2026-08-28T170000Z-0020-rev47-d9c-one-shot-execution-clearance-v5")
+        self.assertNotEqual(EVIDENCE.name, "2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5")
+        self.assertFalse((EVIDENCE / "AUTHORIZED").exists())
+
+    def test_resource_envelope_and_budget_bound(self) -> None:
+        env = json.loads(
+            (EVIDENCE / "resource-envelope-binding.json").read_text(encoding="utf-8")
+        )
+        budgets = ROOT / "docs/operations/RESOURCE-BUDGETS.md"
+        self.assertEqual(env["resource_budgets_sha256"], _sha(budgets))
+        deny = json.loads(DENY_REVIEW.read_text(encoding="utf-8"))
+        self.assertEqual(deny["resource_budgets_sha256"], _sha(budgets))
+        self.assertEqual(
+            deny["d9c_subprocess_budget_sha256"],
+            _sha(ROOT / "scripts/d9c_subprocess_budget.py"),
+        )
 
 
 if __name__ == "__main__":

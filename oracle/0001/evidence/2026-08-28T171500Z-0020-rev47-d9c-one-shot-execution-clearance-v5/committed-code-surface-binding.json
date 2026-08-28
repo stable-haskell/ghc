@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "committed_code_surface_binding",
+  "head_commit": "78e2aeefb788df644ddce993a290dc856ab90aa1",
+  "d9c_subprocess_budget_sha256": "845347f421b8bcf9e7783cb19ba0aaecb9091bebaa84974e63c1cdd037527ef0",
+  "nix_tree_attribution_sha256": "2a36e24cda114a60385474440c75b0a0c552f4bac0893d82d8df00ab36ea502a",
+  "runner_supervisor_hashes": {
+    "d9c_live_attribution_probe.py": "533162d72443edf54c9ae1636d2c2b580c828a8183a36d2b1efe8a61c147c311",
+    "agent_supervisor.py": "edf2be19295073103264815ee9158d7724997e7645f4fb507822c338fdbc215e",
+    "d9c_supervision_contract.py": "867e2bad3c50c121364dcf16eaddac67e358f55c21d7183938a1f5dcd2601180",
+    "owned_process_group_lease.py": "39ad70f478658609979c6d061ce685c96ef5fa22d89c23d14d360da72f576638"
+  },
+  "bound_integration_commits": {
+    "slice3_builder_set": "3e6105d2d787cab0e68ab1e7bf80c9bb142a9a59",
+    "slice4_daemon_tree": "b175bd029db7c2a5d31e62a0d925554732ceb72b",
+    "clearance_prep_hard_split": "90fac9da3064731c7e3d4eb4402f97cb3c6ba7d3",
+    "clearance_prep_progress": "9bcb765f2b2132b63ce4e8809c1b1e69570258b5",
+    "poll_reap_correction": "8ba1b77d556174b65476c9f750046baf6896fa89",
+    "serial_gate_replacement": "8054ac10269e6a9506775c7f2436a663969e32b1",
+    "root_manifest_bind": "78e2aeefb788df644ddce993a290dc856ab90aa1"
+  },
+  "live_probe_permitted": false,
+  "d9c_one_shot_execution_clearance_sha256": "1445d344101b3d1b7ca1a5faa7f98afb9214656b8ca92bbe37400200b4e7f503"
+}

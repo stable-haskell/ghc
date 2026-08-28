@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "kind": "package_serial_gate_replacement_record",
+  "status": "serial_package_gates_captured",
+  "make_check": {
+    "schema_version": 1,
+    "kind": "package_serial_gate_log_binding",
+    "gate": "make_check",
+    "path": "package-make-check3.log",
+    "sha256": "ccd14cb92e17f945410c2ee9a912f1933bca9427f4800a69c78ba87d56320613",
+    "exit": 0,
+    "final_marker": "CHECK:0",
+    "final_marker_count": 1,
+    "wall_timeout_seconds": 900,
+    "sole_heavyweight_job": true,
+    "external_capture": "/tmp/jvm-ghc-171500Z-package-make-check3.log",
+    "supersedes_invalidated": [
+      "invalidated-package-make-check-2026-08-28T171500Z-ui-cancel-stale-manifest.json",
+      "invalidated-package-make-check2-2026-08-28T171500Z-harness-systemexit-double-marker.json"
+    ],
+    "live_probe_permitted": false
+  },
+  "make_ready": {
+    "path": "package-make-ready3.log",
+    "sha256": "7adea63cf33b7124286226ef862abc9aa4f3afd69993eec62f4d6eabd4794af0",
+    "exit": 0,
+    "final_marker": "READY:0",
+    "final_marker_count": 1,
+    "wall_timeout_seconds": 900,
+    "sole_heavyweight_job": true,
+    "ran_after_make_check": true
+  },
+  "serial_order": [
+    "make_check3",
+    "make_ready3"
+  ],
+  "invalidated_prior_attempts": [
+    "invalidated-package-make-check-2026-08-28T171500Z-ui-cancel-stale-manifest.json",
+    "invalidated-package-make-check2-2026-08-28T171500Z-harness-systemexit-double-marker.json"
+  ],
+  "bound_serial_check7_ready7": "serial-check7-ready7-binding.json",
+  "live_probe_permitted": false,
+  "clearance_granted": false
+}

@@ -317,9 +317,9 @@
       <li class="active">Status · active</li>
       <li>Branch · master</li>
       <li>Profile · stable-ghc-9.14</li>
-      <li>Updated · 2026-08-29 01:40 KST</li>
+      <li>Updated · 2026-08-29 02:35 KST</li>
       <li>Clearance · none (151000Z invalidated)</li>
-      <li>Serial gates · check7/ready7</li>
+      <li>Clearance package · <code>171500Z</code> deny-by-default</li>
       <li>Live probe · prohibited</li>
     </ul>
   </header>
@@ -346,10 +346,10 @@
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: serial check7/ready7 provenance (no clearance)</h3>
-          <p>Committed check/ready logs under <code>8ba1b77</code> invalidated: duplicate <code>CHECK:0</code>/<code>READY:0</code> from concurrent writers (not serial provenance). Replacement sole-job logs <code>make-check7</code>/<code>make-ready7</code> each have exactly one final marker and exit 0. Poll-reap fix remains; <code>151000Z</code> still invalidated. No Nix / live / clearance / push.</p>
+          <h3>Current gate: <code>171500Z</code> deny-by-default one-shot clearance</h3>
+          <p>New append-only evidence ID (not 151/170/180). Binds HEAD <code>78e2aee</code>, poll-reap, serial check7/ready7, Slice1 <code>602d20ca…</code>, sampler/runners/budget, resource envelope, standing 14400/3600. <code>clearance_granted</code>/<code>live_probe_permitted</code>/<code>launchable</code> false; no AUTHORIZED. External binary review pending.</p>
         </div>
-        <span class="badge">serial check7/ready7 · concurrent logs INVALIDATED · live false · NO CLEARANCE</span>
+        <span class="badge">171500Z DENY · staged binary bound · adversarial review pending · live false · NO AUTH</span>
       </div>
       <p class="muted" style="margin-top:1rem">
         063400Z rts race (base <code>2c780da1…</code>, fix <code>e7282a3d…</code>); 073400Z package-env fixed in 081200Z (<code>b8c58f6f…</code>); 082400Z dash-relative <code>-isrc</code>; 092800Z offline fix in <code>11071dc8…</code>; 094800Z in <code>77d5aae8…</code>; 095500Z infrastructure-invalid; 100800Z valid supervised wire; 101500Z in <code>2ac2acc0…</code>; 102900Z wire 6; 103000Z separate split falsified on wire 7 (<code>2208328d…</code>); 113200Z wire 7; 120900Z attached <code>-i&#123;abs&#125;</code> in <code>8e49b028…</code>; 122900Z wire 8 H2010 ord=1 <code>dest_root_not_writable</code>; 085500Z <code>h2010_abi_hash_install</code> in <code>ef2a80fb…</code>; 090600Z wire 9 Cabal-syntax held, hpc-bin <code>app/Main.hs</code>; 101800Z wire 10 falsified 101500Z; 103500Z relative main-is abs in <code>a8dcd96f…</code>; 111800Z wire 11 infrastructure-invalid; 114700Z review-246 reassessment (51 commits, freeze); <code>review-296</code> on <code>50be060</code> lifts freeze; 120500Z wire 12 valid supervision, libffi-clib fail, 103500Z unevaluated; 123900Z C keep-relative <code>14c75b4d…</code>; 124800Z wire 13 libffi+hpc-bin held, hsc2hs fail; 131500Z Revision 37 production-falsified wire 14; 138000Z relative <code>-source/src</code> discover (Revision 38); 144500Z wire 15 production-falsified Revision 38;         155200Z hold opened; 161600Z adversarial review result + errata; 162700Z hsc2hs diagnostic capture + wire 16; 170000Z wire 16 capture analysis — bare-<code>-i</code> consumes <code>-isrc/</code>; 174500Z Revision 40 bare-<code>-i</code> reset; 174600Z semantic wire 17 (<code>i1dm2zny…</code>) — GHC-82272 cleared, OptPOutStableError on <code>cbits/utils.c</code> Cc <code>@rsp</code> (<code>response file shadow root not writable</code>);         175100Z Revision 41 <code>writable_rsp_root</code> <code>-odir</code> fallback + confined absolute <code>@</code> (<code>84af39af…</code>); 102400Z semantic wire 18 success — out <code>1jsdhs6s…</code> / drv <code>4wma2186…</code> / exit 0 (one realization; not AC6);         112500Z wire 19 check-rebuild — Nix proved nondeterminism (<code>vpfkzw57…</code> vs <code>1jsdhs6s…</code>; 13556 file diffs; <code>bin/ghc</code> UUID+codesig only); 220000Z adversarial review hold — fix/retry/wire20 forbidden until <code>.hi</code> census and causal isolation.
@@ -507,7 +507,8 @@
         <li class="done"><span class="state">done</span><h3>LaunchBinding fast-exit race fix (<code>2e79a40</code>) REJECTED</h3><p>Independent review REJECTED <code>2e79a40</code>/<code>b73e9f8</code>. Pre-bind <code>poll()</code> reaps before verify → <code>ProcessLookupError</code>. False ACCEPT claims withdrawn. Package lacked committed post-fix full make-check/ready captures. <code>live_probe_permitted</code> false.</p></li>
         <li class="done"><span class="state">done</span><h3><code>151000Z</code> partial clearance INVALIDATED</h3><p>Created before rejection; bytes + cancelled make-check preserved; deny/no-auth/not reviewed/not launchable. Clearance preparation stopped. Contract pointers restored to <code>180000Z</code>.</p></li>
         <li class="done"><span class="state">done</span><h3>Poll-reap correction committed (<code>8ba1b77</code>)</h3><p>Pre-verify poll removed; forced-hook E2E; <code>151000Z</code> invalidated. Concurrent check/ready log markers later found invalid for serial provenance.</p></li>
-        <li class="current"><span class="state">now</span><h3>Serial check7/ready7 gate provenance</h3><p>Invalidate duplicated <code>CHECK:0</code>×2 / <code>READY:0</code>×2 logs; sole-job wall-capped replacements with exactly one final marker each; update hashes + progress. No clearance / live / push.</p></li>
+        <li class="done"><span class="state">done</span><h3>Serial check7/ready7 gate provenance</h3><p>Invalidated concurrent logs; sole-job check7/ready7; root manifests bound at <code>78e2aee</code>.</p></li>
+        <li class="current"><span class="state">now</span><h3><code>171500Z</code> deny-by-default clearance package</h3><p>Fresh evidence ID; bind code/serial gates/Slice1/limits; focused + serial package gates; external binary review. No AUTHORIZED until accepted live.</p></li>
         <li class="done"><span class="state">done</span><h3>Immutable denied-clearance record (003500Z)</h3><p>Operator denial at <code>27d4a3b</code> (3 P0 / 9 P1 / 2 P2); corrections review permits integrating corrected immutable denial record after independent review; historical <code>commit_permitted</code>/<code>staged_evidence_integration_as_is</code> false for proposal/pre-correction package only; binding tests remediated to isolated temp roots; this directory will not receive live artifacts or <code>execution-review.json</code>.</p></li>
         <li class="pending"><span class="state">pending</span><h3>P0 remediation + new evidence directory before live probe</h3><p>Requires P0-03 daemon disappearance + remaining supervision/teardown evidence, revised contract with new <code>required_execution_evidence_id</code>, fresh adversarial clearance, then operator execution review in a <strong>new</strong> evidence directory; not Rev47 build.</p></li>
         <li class="done"><span class="state">done</span><h3>Design bounded includes/$out fix</h3><p>Address both Cabal <code>-I$out</code> and outdir/stubdir→includes. Failing-first tests. Implemented as Revision 42.</p></li>
@@ -656,9 +657,9 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next required action</span>
-        <p class="step">After independent review of serial check7/ready7 provenance: only then consider a <strong>new</strong> deny-by-default clearance directory. Until then: no AUTHORIZED, no launch, no Nix/push.</p>
+        <p class="step">Package serial check3/ready3 captured. Stage package, bind external binary digest (binding file unstaged), open progress, commit, fresh read-only adversarial review. Live only if review ACCEPT sets live true under rule 14. No push.</p>
         <div class="guardrails" aria-label="Next-step guardrails">
-          <span class="badge">serial check7/ready7</span><span class="badge">live_probe_permitted false</span><span class="badge">no clearance package</span><span class="badge">151000Z invalidated</span><span class="badge">Slice1 untouched</span><span class="badge">no live exec</span><span class="badge">no Nix</span><span class="badge">no push</span>
+          <span class="badge">171500Z deny</span><span class="badge">live_probe_permitted false</span><span class="badge">no AUTHORIZED</span><span class="badge">Slice1 untouched</span><span class="badge">no push</span>
         </div>
       </div>
       <p class="muted" style="margin-top:1rem">

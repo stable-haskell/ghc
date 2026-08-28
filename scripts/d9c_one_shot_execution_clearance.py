@@ -47,6 +47,9 @@ BOUND_INTEGRATION_COMMITS = {
     "slice4_daemon_tree": "b175bd029db7c2a5d31e62a0d925554732ceb72b",
     "clearance_prep_hard_split": "90fac9da3064731c7e3d4eb4402f97cb3c6ba7d3",
     "clearance_prep_progress": "9bcb765f2b2132b63ce4e8809c1b1e69570258b5",
+    "poll_reap_correction": "8ba1b77d556174b65476c9f750046baf6896fa89",
+    "serial_gate_replacement": "8054ac10269e6a9506775c7f2436a663969e32b1",
+    "root_manifest_bind": "78e2aeefb788df644ddce993a290dc856ab90aa1",
 }
 
 REQUIRED_RUNNER_PATHS = {
@@ -57,7 +60,7 @@ REQUIRED_RUNNER_PATHS = {
 }
 
 ONE_SHOT_EVIDENCE_ID = (
-    "2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+    "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
 )
 
 # Authoritative staged-package digest command (binary-safe). Plain

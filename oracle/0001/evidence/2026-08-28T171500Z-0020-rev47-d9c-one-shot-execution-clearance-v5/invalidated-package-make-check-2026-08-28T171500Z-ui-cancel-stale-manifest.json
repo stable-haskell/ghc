@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate_log",
+  "status": "cancelled_not_a_gate",
+  "original_external_path": "/tmp/jvm-ghc-171500Z-package-make-check.log",
+  "preserved_as": "invalidated-package-make-check-2026-08-28T171500Z-ui-cancel-stale-manifest.log",
+  "sha256": "1882f1b6018c4edb5cf5ede274d181341e1f876345ae15f8783fc1668c54fde5",
+  "final_marker": "CHECK:2",
+  "final_marker_count": 1,
+  "exit_code": 2,
+  "terminal_shell_id": "385251",
+  "terminal_pid": 11095,
+  "terminal_status": "failed",
+  "elapsed_ms": 39014,
+  "process_cleanup": {
+    "pid_11095_gone": true,
+    "no_orphan_make_check_ready": true,
+    "no_children_of_11095": true
+  },
+  "failure_class": "stale_root_manifest_before_package_hash_refresh",
+  "ui_note": "Operator C-c cleared stale UI wait; shell had already exited with CHECK:2 after validate manifest mismatches. Not treated as successful gate.",
+  "does_not_claim_green": true,
+  "not_authoritative_package_gate": true,
+  "live_probe_permitted": false
+}

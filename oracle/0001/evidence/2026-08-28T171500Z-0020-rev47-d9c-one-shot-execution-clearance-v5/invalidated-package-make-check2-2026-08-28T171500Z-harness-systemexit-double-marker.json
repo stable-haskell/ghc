@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate_log",
+  "status": "invalidated_harness_defect_not_a_gate",
+  "original_external_path": "/tmp/jvm-ghc-171500Z-package-make-check2.log",
+  "preserved_as": "invalidated-package-make-check2-2026-08-28T171500Z-harness-systemexit-double-marker.log",
+  "sha256": "9267b99b035cadc619e58a8304bccb449fc06b078777b720c5cec7d786b84417",
+  "final_markers": [
+    "CHECK:0",
+    "CHECK:1"
+  ],
+  "final_marker_count": 2,
+  "underlying_make_check_passed": true,
+  "underlying_first_marker": "CHECK:0",
+  "defect": "Python harness except BaseException caught SystemExit(0) after successful make check and appended CHECK:1; duplicate markers void serial provenance.",
+  "does_not_claim_green": true,
+  "not_authoritative_package_gate": true,
+  "live_probe_permitted": false
+}
