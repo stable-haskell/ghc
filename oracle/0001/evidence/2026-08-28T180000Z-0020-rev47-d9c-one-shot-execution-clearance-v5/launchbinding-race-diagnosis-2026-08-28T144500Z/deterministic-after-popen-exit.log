@@ -1,0 +1,2 @@
+LaunchBindingError: LaunchBindingError('exited child cannot bind to reserved slot')
+slot.proc=<Popen: returncode: 0 args: ['/usr/bin/true']> incomplete=True launch_in_progress=False

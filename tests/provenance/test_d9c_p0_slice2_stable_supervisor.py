@@ -5447,5 +5447,133 @@ class SixteenthAdversarialRemediationTests(unittest.TestCase):
             reaper.shutdown()
 
 
+class LaunchBindingFastExitRaceTests(unittest.TestCase):
+    """Preserved make-check LaunchBindingError: own child exited before post-Popen bind."""
+
+    def test_launch_binds_own_child_that_exits_before_bind(self) -> None:
+        """Failing-first: /usr/bin/true exiting in the after-Popen window must still bind."""
+        import d9c_subprocess_budget as budget_mod
+
+        reaper = budget_mod._AutonomousReaper(start_daemon=False)
+        slot = reaper.reserve_slot(
+            admission_deadline_monotonic=time.monotonic() + 5.0,
+            monotonic_now=time.monotonic,
+        )
+        # Deterministic race window used in diagnosis: sleep after Popen so true exits.
+        reaper._after_popen_before_bind = lambda: time.sleep(0.05)
+        proc: subprocess.Popen[bytes] | None = None
+        try:
+            proc = reaper.launch_on_reserved_slot(
+                slot,
+                ["/usr/bin/true"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+            self.assertIs(slot.proc, proc)
+            self.assertFalse(slot.launch_in_progress)
+            self.assertFalse(slot.incomplete)
+            # Child may already have exited; returncode must be observable via poll.
+            self.assertEqual(proc.poll(), 0)
+        finally:
+            reaper._after_popen_before_bind = None
+            _cleanup_isolated_reaper_slot(reaper, slot, proc=proc)
+
+    def test_launch_still_binds_live_slow_child(self) -> None:
+        import d9c_subprocess_budget as budget_mod
+
+        reaper = budget_mod._AutonomousReaper(start_daemon=False)
+        slot = reaper.reserve_slot(
+            admission_deadline_monotonic=time.monotonic() + 5.0,
+            monotonic_now=time.monotonic,
+        )
+        proc: subprocess.Popen[bytes] | None = None
+        try:
+            proc = reaper.launch_on_reserved_slot(
+                slot,
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+            self.assertIs(slot.proc, proc)
+            self.assertIsNone(proc.poll())
+            self.assertFalse(slot.incomplete)
+        finally:
+            _cleanup_isolated_reaper_slot(reaper, slot, proc=proc)
+
+    def test_bind_proc_still_refuses_exited_unwaited_foreign_child(self) -> None:
+        """Negative boundary: explicit foreign bind of exited-unwaited child stays refused."""
+        import d9c_subprocess_budget as budget_mod
+
+        reaper = budget_mod._AutonomousReaper(start_daemon=False)
+        slot = reaper.reserve_slot(
+            admission_deadline_monotonic=time.monotonic() + 5.0,
+            monotonic_now=time.monotonic,
+        )
+        proc = subprocess.Popen(
+            ["/usr/bin/true"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if budget_mod._proc_exited_unwaited(proc):
+                break
+            time.sleep(0.01)
+        try:
+            self.assertTrue(budget_mod._proc_exited_unwaited(proc))
+            with self.assertRaises(budget_mod.LaunchBindingError) as ctx:
+                reaper.bind_proc_to_reserved_slot(slot, proc)
+            self.assertIn("exited", str(ctx.exception))
+            self.assertIsNone(slot.proc)
+        finally:
+            with suppress(OSError):
+                if proc.stdout is not None:
+                    proc.stdout.close()
+                if proc.stderr is not None:
+                    proc.stderr.close()
+            with suppress(ChildProcessError):
+                os.waitpid(proc.pid, 0)
+            with suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=2.0)
+            self.assertTrue(reaper.release_slot(slot))
+            reaper.shutdown()
+
+    def test_run_bounded_subprocess_fast_true_succeeds(self) -> None:
+        import d9c_subprocess_budget as budget_mod
+
+        result = budget_mod.run_bounded_subprocess(
+            ["/usr/bin/true"],
+            hard_deadline_monotonic=time.monotonic() + 5.0,
+            capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0)
+
+    def test_preflight_resources_survive_forced_post_popen_exit_window(self) -> None:
+        """Exact preserved path: check_resources must not raise LaunchBindingError."""
+        import d9c_subprocess_budget as budget_mod
+        from d9c_live_attribution_probe import default_execution_preflight_deps
+        from d9c_subprocess_budget import PreflightDeadline
+        from d9c_supervision_contract import d9c_supervision_deadlines_from_probe_contract
+        from d9c_live_attribution_probe import load_probe_contract
+
+        deadlines = d9c_supervision_deadlines_from_probe_contract(load_probe_contract())
+        deadline = PreflightDeadline.from_deadlines(
+            deadlines, started_monotonic=time.monotonic()
+        )
+        reaper = budget_mod._REAPER
+        prior = reaper._after_popen_before_bind
+        reaper._after_popen_before_bind = lambda: time.sleep(0.05)
+        try:
+            deps = default_execution_preflight_deps(preflight_deadline=deadline)
+            ok, detail = deps.check_resources()
+            self.assertIsInstance(ok, bool)
+            self.assertIsInstance(detail, str)
+            self.assertNotIn("exited child cannot bind", detail)
+        finally:
+            reaper._after_popen_before_bind = prior
+
 if __name__ == "__main__":
     unittest.main()

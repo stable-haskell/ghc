@@ -1,0 +1,13 @@
+test_bind_proc_still_refuses_exited_unwaited_foreign_child (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Negative boundary: explicit foreign bind of exited-unwaited child stays refused. ... ok
+test_launch_binds_own_child_that_exits_before_bind (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Failing-first: /usr/bin/true exiting in the after-Popen window must still bind. ... ok
+test_launch_still_binds_live_slow_child (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests) ... ok
+test_preflight_resources_survive_forced_post_popen_exit_window (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests)
+Exact preserved path: check_resources must not raise LaunchBindingError. ... ok
+test_run_bounded_subprocess_fast_true_succeeds (tests.provenance.test_d9c_p0_slice2_stable_supervisor.LaunchBindingFastExitRaceTests) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.153s
+
+OK

@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "kind": "launchbinding_race_diagnosis",
+  "status": "cause_verified_and_fixed",
+  "related_flake_record": "invalidated-gate-preflight-launchbinding-flake-2026-08-28T135600Z.json",
+  "verified_facts": [
+    "Preserved make-check traceback: LaunchBindingError during physical_memory_used_fraction -> run_preflight_subprocess(vm_stat) -> launch_on_reserved_slot.",
+    "Deterministic reproduction: launch_on_reserved_slot of /usr/bin/true with _after_popen_before_bind sleep raises LaunchBindingError('exited child cannot bind to reserved slot').",
+    "After exception, retain path left slot.proc bound with returncode 0 and incomplete=True while still re-raising.",
+    "bind_proc_to_reserved_slot exited-unwaited refusal is a separate intentional path (adversarial test retained).",
+    "80-iteration isolated preflight test stress did not hit the race (timing-dependent under light load)."
+  ],
+  "causal_mechanism": "launch_on_reserved_slot refuses to enrich when the child it just Popened has already exited before the post-Popen bind check; short-lived preflight commands (vm_stat) can exit in that window.",
+  "does_not_claim_live_probe": true,
+  "live_probe_permitted": false,
+  "deterministic_log": "deterministic-after-popen-exit.log",
+  "deterministic_log_sha256": "232769883df9331aba444565418b49042eae8ae0412156be9cb39ecfba2c8e1f",
+  "fix": {
+    "surface": "scripts/d9c_subprocess_budget.py:launch_on_reserved_slot",
+    "change": "Bind own Popen child even if it already exited; sync returncode via proc.poll(). Keep bind_proc_to_reserved_slot exited-unwaited refusal.",
+    "failing_first_red": "failing-first-red-test-output.txt",
+    "post_fix_green": "post-fix-green-test-output.txt"
+  },
+  "does_not_erase_preserved_flake_record": true,
+  "artifact_sha256": {
+    "failing-first-red-test-output.txt": "9773ed3a36c302de3c96150df97eb5647fe39a8f6896434e922c678f5e70e5df",
+    "post-fix-green-test-output.txt": "fb00b65c201554e9f0672c8455762f522df52df736091a491f297be159b84b74",
+    "deterministic-after-popen-exit.log": "232769883df9331aba444565418b49042eae8ae0412156be9cb39ecfba2c8e1f"
+  }
+}

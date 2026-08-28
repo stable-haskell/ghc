@@ -524,10 +524,10 @@ class _AutonomousReaper:
                     raise LaunchBindingError("slot removed during launch")
                 if slot.proc is not None:
                     raise LaunchBindingError("slot bound during launch")
-                if _proc_exited_unwaited(proc):
-                    raise LaunchBindingError(
-                        "exited child cannot bind to reserved slot"
-                    )
+                # Own child from this Popen may already have exited (fast preflight
+                # cmds such as vm_stat). Bind anyway; sync returncode via poll.
+                # Foreign/exited-unwaited binds remain refused in bind_proc_to_reserved_slot.
+                proc.poll()
                 slot.launch_bind_pending = False
                 self._enrich_slot_after_launch_locked(
                     slot,
@@ -690,8 +690,9 @@ class _AutonomousReaper:
                 raise LaunchBindingError(
                     "slot launch in progress; refuse foreign enrich bind"
                 )
-            # Harness/tests may bind an already-exited child; launch_on_reserved_slot
-            # and bind_proc_to_reserved_slot enforce exited-unwaited refusal.
+            # Harness/tests may bind an already-exited child via enrich_slot_after_launch.
+            # bind_proc_to_reserved_slot still refuses exited-unwaited foreign binds.
+            # launch_on_reserved_slot binds its own Popen child even if already exited.
             slot.launch_bind_pending = False
             self._enrich_slot_after_launch_locked(
                 slot,

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 3697,
+  "file_count": 3702,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 98804,
-      "sha256": "36b85169c28cbc38e9fff0675d81a9c0fedad00bbbcd68260fd9797e4b2ab6e3"
+      "bytes": 98846,
+      "sha256": "bdc10d744e32aaf99f393c661f9f10f0b3b84015e78b37c9ebf217cdc8863e29"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -17106,13 +17106,13 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/SHA256SUMS",
-      "bytes": 1836,
-      "sha256": "272cb796b97bd86550053f0e76a7fcdeadcd75a6faec9b4365a8b9334d710cf1"
+      "bytes": 2556,
+      "sha256": "91e4724db05a42f552224ba80c6ca6d943720f01666340b8400d358f9a045587"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/artifact-hashes.json",
-      "bytes": 1945,
-      "sha256": "deb51ad8c2d0bfd108b99dea9dc1b9f3557c83dd2b05da754d0f20af92dba604"
+      "bytes": 2710,
+      "sha256": "2db931b122c413bace71c51e6af2c4bd7edbb037cde8ec9236a33e848a1dac7f"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/binding-record.json",
@@ -17168,6 +17168,31 @@
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/invalidated-make-check-2026-08-28T135600Z-preflight-launchbinding-flake.log",
       "bytes": 43511,
       "sha256": "a02088afa193b9b7416559df273fa969de50e6c301e4f51dfd401337fe94f400"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/deterministic-after-popen-exit.log",
+      "bytes": 182,
+      "sha256": "232769883df9331aba444565418b49042eae8ae0412156be9cb39ecfba2c8e1f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/diagnosis.json",
+      "bytes": 2134,
+      "sha256": "c7d8232587e385fbbf1982955a85d2517153d3f64b266e79e6fe948fac820a8d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/failing-first-red-test-output.txt",
+      "bytes": 3392,
+      "sha256": "9773ed3a36c302de3c96150df97eb5647fe39a8f6896434e922c678f5e70e5df"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/launchbinding-stress-preflight.log",
+      "bytes": 9750,
+      "sha256": "768d0adfb6b1121dccb240bd0c79f5bcd8f5326741fa9b921d0577dc5e0c3b10"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/launchbinding-race-diagnosis-2026-08-28T144500Z/post-fix-green-test-output.txt",
+      "bytes": 1062,
+      "sha256": "fb00b65c201554e9f0672c8455762f522df52df736091a491f297be159b84b74"
     },
     {
       "path": "oracle/0001/evidence/2026-08-28T180000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/probe-contract.json",
@@ -17361,8 +17386,8 @@
     },
     {
       "path": "scripts/d9c_subprocess_budget.py",
-      "bytes": 110491,
-      "sha256": "679a4951ef97f53f9e45f62794e5baaa59fff8834afed34234f69e0ad6d781d4"
+      "bytes": 110694,
+      "sha256": "0522156af3ef9442b001347c7857382861ad10bd1d2b3514d64fd142f849dcfb"
     },
     {
       "path": "scripts/d9c_supervision_contract.py",
@@ -17761,8 +17786,8 @@
     },
     {
       "path": "tests/provenance/test_d9c_p0_slice2_stable_supervisor.py",
-      "bytes": 226000,
-      "sha256": "8e057be0105895fe625b3666d0398663bacaac2af25bc632dc6b144ab8d420e9"
+      "bytes": 231583,
+      "sha256": "ff2eb2f0d5a6877b8aed3c7c0c689ec2b650021d13c4c580028b7693a8b460f6"
     },
     {
       "path": "tests/provenance/test_d9c_p0_slice3_daemon_disappearance.py",
