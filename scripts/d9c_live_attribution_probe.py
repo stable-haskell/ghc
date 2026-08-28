@@ -346,6 +346,17 @@ class ProbeAttributionRecordingObserver:
         ):
             self.first_poll_unavailable_race = True
 
+        # 171500Z: early polls often see a live client + nix-daemon before the
+        # drv token appears in daemon args. Hard-stopping (or sticky-noting
+        # UNAVAILABLE) on that specific note aborts/poisons the 45s stimulus
+        # before any token window. Soft-continue without updating worst-state;
+        # other UNAVAILABLE notes and REFUSED/ERROR remain fail-closed.
+        if (
+            sample.worst_state == AttributionState.UNAVAILABLE
+            and sample.note == "no drv-token daemon candidate"
+        ):
+            return ProcessCapSample(count=max(1, len(sample.rows)))
+
         self._note_state(
             sample.worst_state,
             pid_reuse=sample.pid_reuse_detected,

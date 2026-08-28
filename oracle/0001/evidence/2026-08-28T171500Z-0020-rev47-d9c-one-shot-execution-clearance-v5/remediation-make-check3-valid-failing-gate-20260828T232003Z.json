@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "kind": "valid_failing_gate",
+  "gate": "make check",
+  "label": "remediation-make-check3",
+  "timestamp_utc": "2026-08-28T232003Z",
+  "usable_as_gate": true,
+  "outcome": "fail",
+  "exit_code": 2,
+  "log_path": "remediation-make-check3-20260828T232003Z.log",
+  "marker_path": "remediation-make-check3-20260828T232003Z.marker",
+  "log_sha256": "6e39eb19071615ddbf2122318eb883ef6c858dfb5786373009f5c636f4f33b16",
+  "marker_sha256": "409aec1cc9bf83cdaddb6e6ad6b4915723edafb69c80fded4a88ef6f0c64ef97",
+  "terminal_marker_count": 1,
+  "terminal_marker_text": "TERMINAL_MARKER check_exit=2 log=/tmp/jvm-ghc-fp-race-remediation-make-check3-20260828T232003Z.log utc=20260828T232346Z",
+  "failure_class": "active_one_shot_package_pins_pre_remediation_runner_hash",
+  "verified_failures": [
+    "test_bound_commits_and_runner_hashes",
+    "test_committed_code_surface_head_matches_embedded_hashes",
+    "test_staged_diff_binding_requires_binary_command",
+    "test_deny_fixture_and_live_review_start_denied"
+  ],
+  "pinned_probe_hash_in_171500Z": "533162d72443edf54c9ae1636d2c2b580c828a8183a36d2b1efe8a61c147c311",
+  "disk_probe_hash_at_gate": "3dc75e783e09da0032682b0145e5d97cf88abb73b6a219e206781a3a6fb63745",
+  "note": "Valid failing remediation gate. Do not overwrite this log. Do not rewrite 171500Z runner hashes in place; append-only successor package required.",
+  "live_probe_permitted": false,
+  "not_a_clearance_retry": true
+}

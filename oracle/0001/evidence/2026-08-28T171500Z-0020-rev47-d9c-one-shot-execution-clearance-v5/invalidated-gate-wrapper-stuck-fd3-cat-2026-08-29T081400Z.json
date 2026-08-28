@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_non_gate_cancellation",
+  "evidence_id": "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "timestamp_utc": "2026-08-29T081400Z",
+  "classification": "not_a_gate",
+  "reason": "Harness wrapper stuck ~12 minutes in initial fd3 cat; no make process ever started. Operator cancelled. Do not treat as make-check failure or serial gate provenance.",
+  "intended_command": "make check",
+  "make_descendant_observed": false,
+  "log_grew": false,
+  "usable_as_gate": false
+}

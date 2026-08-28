@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "kind": "first_poll_unavailable_race_diagnosis",
+  "evidence_id": "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "baseline_head": "872e162702526fa9e265996981659c676b924ae1",
+  "reproducer_preserved": true,
+  "attribution_probe_result_sha256": "f484f04e9833d1ef7dd1d2771f3dc2cf3d4ecfd5d25b840fb33197d639c8d8be",
+  "verified_facts": [
+    {
+      "fact": "Committed attribution-probe-result.json records client_exit_elapsed_seconds=0.13390220799999986 and first_poll_elapsed_seconds=0.012414999999999843 with polls_while_client_alive=1.",
+      "source": "attribution-probe-result.json"
+    },
+    {
+      "fact": "classification_reason is first_poll_unavailable_race; outcome probe-unavailable; stop_reason attribution-unavailable; first_poll_unavailable_race true.",
+      "source": "attribution-probe-result.json"
+    },
+    {
+      "fact": "Committed bounded-discovery-trace.json shows step_2_client_pgid=17983, step_4_nix_args_pids=[63990], step_5_topology_command present, associated_daemon_pid=null, complete_tree_pids=[], daemon_descendant_pids=[].",
+      "source": "bounded-discovery-trace.json"
+    },
+    {
+      "fact": "nix_candidates at first poll were pid 17983 (normalized_comm nix, client) and pid 63990 (nix-daemon with full store path).",
+      "source": "bounded-discovery-trace.json"
+    },
+    {
+      "fact": "Production sample_ps_rows_bounded returns AttributionState.UNAVAILABLE with note 'no drv-token daemon candidate' when _daemon_token_candidates is empty after completed topology; that fail path leaves associated_daemon_pid unset and complete_tree_pids empty — matching the committed trace shape.",
+      "source": "scripts/nix_tree_attribution.py:_sample_ps_rows_impl"
+    },
+    {
+      "fact": "ProbeAttributionRecordingObserver sets first_poll_unavailable_race on poll 1 UNAVAILABLE and returns ProcessCapSample(stop_reason='attribution-unavailable'), which run_supervised_d9c_stable treats as abnormal and breaks the poll loop to clean up the client.",
+      "source": "scripts/d9c_live_attribution_probe.py; scripts/agent_supervisor.py"
+    },
+    {
+      "fact": "Stimulus derivation nix/d9c-attribution-probe-stimulus.nix runs sleep 45 before writing $out; a natural successful build cannot complete in ~0.13s.",
+      "source": "nix/d9c-attribution-probe-stimulus.nix"
+    },
+    {
+      "fact": "probe.stdout and probe.stderr are empty (0 bytes) in committed evidence.",
+      "source": "probe.stdout; probe.stderr"
+    },
+    {
+      "fact": "output_absent_proven true; peak_nproc_client_pgid=0; peak_nproc_complete_tree=0; polls_with_daemon_candidate=0.",
+      "source": "attribution-probe-result.json"
+    }
+  ],
+  "ruled_out": [
+    {
+      "claim": "Client exited because argv omitted --offline / used --rebuild / wrong jobs/cores.",
+      "why_ruled_out": "Committed probe-contract.json client_argv_exact includes --offline, --max-jobs 1, --cores 4, --option sandbox true, and the pinned drv; no --rebuild. Preflight reached LAUNCH_OK with that argv (artifacts written)."
+    },
+    {
+      "claim": "Natural stimulus completion caused the 0.13s exit.",
+      "why_ruled_out": "Stimulus sleep is 45s; committed wall is 0.13s with empty stdout/stderr."
+    },
+    {
+      "claim": "Slice1 deadline budget exhausted the first poll.",
+      "why_ruled_out": "observer_budget_telemetry.stopped_early=false, stop_reason=null, ps_commands_used=5 with returncode 0 on each recorded command."
+    }
+  ],
+  "causal_chain": [
+    "First observer poll (~12ms) completed bounded discovery against live client pid 17983.",
+    "Identity query on nix-daemon 63990 did not yield drv_token gskyp8xbzsc827h12b4knl9rkbvr89w6 in args (associated_daemon_pid remained null).",
+    "sample_ps_rows_bounded returned UNAVAILABLE (no drv-token daemon candidate).",
+    "Recording observer fail-closed with stop_reason attribution-unavailable on that first poll.",
+    "Stable supervisor aborted and cleaned up the client (~0.13s wall) before the 45s build phase could expose a token-bearing daemon.",
+    "classify_builder_window mapped first_poll_unavailable_race + polls_while_client_alive==1 to no_builder_window / first_poll_unavailable_race."
+  ],
+  "remaining_uncertainty": [
+    "Exact nix-daemon args bytes at the first poll were not captured in evidence; token absence is inferred from associated_daemon_pid=null after the completed no-match fail path.",
+    "Whether a later poll would have observed the token is untested by this capture (only one poll occurred because of the hard stop)."
+  ],
+  "not_claimed": [
+    "P0-03 fixed",
+    "D9C-IMPL-P1-06 closed",
+    "probe-success"
+  ],
+  "live_probe_permitted": false,
+  "new_clearance_package_permitted": false
+}
