@@ -47,5 +47,6 @@
   "retry_permitted": false,
   "push_permitted": false,
   "clearance_granted": false,
-  "note": "Deny-by-default. P0-03 and D9C-IMPL-P1-06 remain open_outcome_based_until_capture. Fresh adversarial clearance must set probe_execution_permitted and live_probe_permitted true for exactly one attempt before launch."
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "note": "Superseded by 150000Z binary-safe clearance package. Deny-by-default."
 }

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "kind": "first_adversarial_clearance_acceptance",
+  "evidence_id": "2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "staged_diff_sha256": "6d9293da0bc744fcba28256a90830ef2325826424755d62909cac14993372664",
+  "probe_execution_permitted": true,
+  "live_probe_permitted": true,
+  "one_attempt_only": true,
+  "attempt_budget": 1,
+  "verdict": "Fresh read-only adversarial clearance of binary-safe staged package SHA 6d9293da0bc744fcba28256a90830ef2325826424755d62909cac14993372664 (command `git diff --cached --binary`). Deny-by-default package, exact v5/003500Z/runner/commit bindings, standing limits, and make ready EXIT=0 with unchanged binary SHA are satisfied. Explicitly sets probe_execution_permitted=true and live_probe_permitted=true for exactly one supervised capture attempt."
+}

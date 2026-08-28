@@ -18,35 +18,29 @@
     "agent_supervisor.py": "edf2be19295073103264815ee9158d7724997e7645f4fb507822c338fdbc215e",
     "d9c_supervision_contract.py": "dc526cc5eded5d97c4a669e1b54c3718b225f68ede05bfc4850c1d009e834438",
     "owned_process_group_lease.py": "39ad70f478658609979c6d061ce685c96ef5fa22d89c23d14d360da72f576638",
-    "d9c_one_shot_execution_clearance.py": "b43f4a089bb56c5fa27867f1995d0eecfb600854559e3900a46818109af0b000"
+    "d9c_one_shot_execution_clearance.py": "90e3560ac81a747ccdd117e8fb9702833429bcc897c29cfa134ac69c55cfb658"
   },
   "immutable_source_pins": {
     "flake.lock_sha256": "af3770c606020fd9ad7fd78e440ab1f0e0c4599b44441c5126e9c413f52b0a81",
     "note": "MANIFEST.json intentionally omitted from immutable pins to avoid self-reference after make hashes."
   },
   "standing_goal_0020_limits": {
-    "schema_version": 1,
-    "kind": "standing_goal_0020_limits",
     "wall_seconds": 14400,
     "no_output_seconds": 3600,
     "max_jobs": 1,
     "cores": 4,
     "offline": true,
     "rebuild": false,
-    "one_attempt": true,
-    "process_group_cleanup": true,
-    "preserve_incomplete_evidence": true,
-    "restore_temporary_wiring": true,
-    "post_run_gates": true,
-    "agents_md_rule": 14,
-    "note": "Outer AGENTS.md envelope; diagnostic attempt caps remain 180/180 within envelope. D9c wrapper no-output hard cap remains 1200."
+    "one_attempt": true
   },
   "p0_03_status": "open_outcome_based_until_capture",
   "d9c_impl_p1_06_status": "open_outcome_based_until_capture",
   "claims_p0_03_fixed": false,
   "claims_d9c_impl_p1_06_closed": false,
-  "probe_execution_permitted": true,
-  "live_probe_permitted": true,
-  "clearance_granted": true,
-  "reviewed_staged_diff_sha256": "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6"
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false,
+  "clearance_granted": false,
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "non_binary_staged_diff_sha256_invalidated": "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6",
+  "prior_oneshot_commit": "0b6c10f4c35be00efde7c0260275f2c266e5c631"
 }

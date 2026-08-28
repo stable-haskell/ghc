@@ -19,4 +19,8 @@ Directory label `130000Z` is opaque.
 
 ## Clearance status
 
-Adversarial clearance accepted **one attempt** (`probe_execution_permitted=true`, `live_probe_permitted=true`). P0-03 and D9C-IMPL-P1-06 remain `open_outcome_based_until_capture`. Deny fixture stays false.
+Prior clearance bound non-binary digest `bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6` via plain `git diff --cached` and is **invalidated**.
+
+Authoritative command: `git diff --cached --binary`.
+
+Defaults restored: `probe_execution_permitted=false`, `live_probe_permitted=false`. No AUTHORIZED until a fresh binary-safe adversarial clearance verdict.

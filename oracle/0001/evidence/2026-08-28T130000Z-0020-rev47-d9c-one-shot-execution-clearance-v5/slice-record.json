@@ -1,46 +1,20 @@
 {
   "schema_version": 1,
   "kind": "d9c_one_shot_execution_clearance_slice_record",
-  "parent_commit": "9bcb765f2b2132b63ce4e8809c1b1e69570258b5",
-  "slice_id": "d9c-one-shot-execution-clearance-v5",
+  "parent_commit": "0b6c10f4c35be00efde7c0260275f2c266e5c631",
+  "slice_id": "d9c-one-shot-execution-clearance-v5-binary-sha-correction",
   "evidence_id": "2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
   "evidence_id_note": "130000Z is an opaque evidence directory label, not a UTC timestamp.",
-  "bound_integration_commits": {
-    "slice3_builder_set": "3e6105d2d787cab0e68ab1e7bf80c9bb142a9a59",
-    "slice4_daemon_tree": "b175bd029db7c2a5d31e62a0d925554732ceb72b",
-    "clearance_prep_hard_split": "90fac9da3064731c7e3d4eb4402f97cb3c6ba7d3",
-    "clearance_prep_progress": "9bcb765f2b2132b63ce4e8809c1b1e69570258b5"
-  },
-  "parent_v5_contract_sha256": "c7d3d0dada9158bdcab69e228b4ca4787545bf161ba79ba6a7357e9bccca7422",
-  "denial_003500Z_sha256": "cdb4749af7bf952d92738bde6210b8576781fac7c9e9cec2fd7f8f4448549013",
-  "oneshot_contract_sha256": "814dcd02389455da0521864ab228fb5629b9b157063cd1131e6f27836b054059",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "non_binary_staged_diff_sha256_invalidated": "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6",
+  "prior_oneshot_commit": "0b6c10f4c35be00efde7c0260275f2c266e5c631",
   "claims_p0_03_fixed": false,
   "claims_d9c_impl_p1_06_closed": false,
   "p0_03_status": "open_outcome_based_until_capture",
   "d9c_impl_p1_06_status": "open_outcome_based_until_capture",
-  "standing_goal_0020_limits": {
-    "wall_seconds": 14400,
-    "no_output_seconds": 3600,
-    "max_jobs": 1,
-    "cores": 4,
-    "offline": true,
-    "rebuild": false,
-    "one_attempt": true
-  },
-  "probe_execution_permitted": true,
-  "live_probe_permitted": true,
-  "commit_permitted": true,
-  "adversarial_status": "one_shot_clearance_accepted",
-  "focused_tests": 14,
-  "broader_tests": 541,
-  "production_paths": [
-    "scripts/d9c_one_shot_execution_clearance.py",
-    "scripts/d9c_supervision_contract.py",
-    "scripts/d9c_live_attribution_probe.py",
-    "Makefile"
-  ],
-  "test_paths": [
-    "tests/provenance/test_d9c_one_shot_execution_clearance.py"
-  ],
-  "reviewed_staged_diff_sha256": "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6"
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false,
+  "commit_permitted": false,
+  "adversarial_status": "pending_binary_safe_clearance_review",
+  "oneshot_contract_sha256": "814dcd02389455da0521864ab228fb5629b9b157063cd1131e6f27836b054059"
 }

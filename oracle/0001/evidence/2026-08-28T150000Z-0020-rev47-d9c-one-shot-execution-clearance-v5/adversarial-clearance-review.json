@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_one_shot_execution_clearance_adversarial_review",
+  "evidence_id": "2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "reviewed_staged_diff_sha256": "6d9293da0bc744fcba28256a90830ef2325826424755d62909cac14993372664",
+  "non_binary_staged_diff_sha256_invalidated": "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6",
+  "parent_commit": "0b6c10f4c35be00efde7c0260275f2c266e5c631",
+  "commit_permitted": true,
+  "probe_execution_permitted": true,
+  "live_probe_permitted": true,
+  "one_attempt_only": true,
+  "attempt_budget": 1,
+  "retry_permitted": false,
+  "push_permitted": false,
+  "rev47_build_permitted": false,
+  "wire20_permitted": false,
+  "claims_p0_03_fixed": false,
+  "claims_d9c_impl_p1_06_closed": false,
+  "p0_03_status": "open_outcome_based_until_capture",
+  "d9c_impl_p1_06_status": "open_outcome_based_until_capture",
+  "findings": [
+    {
+      "severity": "info",
+      "id": "ONESHOT-BIN-01",
+      "summary": "Authoritative staged digest uses git diff --cached --binary and was unchanged across timeout-600 make ready."
+    },
+    {
+      "severity": "info",
+      "id": "ONESHOT-BIN-02",
+      "summary": "P0-03 and D9C-IMPL-P1-06 remain open_outcome_based_until_capture; not pre-closed."
+    },
+    {
+      "severity": "info",
+      "id": "ONESHOT-BIN-03",
+      "summary": "Prior 130000Z non-binary clearance invalidated; live Nix/sandbox outcome not inferred from non-live gates."
+    }
+  ],
+  "verdict": "accepted_one_attempt",
+  "note": "Fresh read-only adversarial clearance of binary-safe staged package SHA 6d9293da0bc744fcba28256a90830ef2325826424755d62909cac14993372664 (command `git diff --cached --binary`). Deny-by-default package, exact v5/003500Z/runner/commit bindings, standing limits, and make ready EXIT=0 with unchanged binary SHA are satisfied. Explicitly sets probe_execution_permitted=true and live_probe_permitted=true for exactly one supervised capture attempt."
+}

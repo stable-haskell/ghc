@@ -1,19 +1,20 @@
 {
   "schema_version": 1,
   "files": {
-    "README.md": "d5f9d875930c37084c2fd25224ad333815e127e9b5c7c8ec8a5453c96ec99a52",
-    "AUTHORIZED": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "adversarial-clearance-review.json": "77b7a78627264e1ce504a56d7ca93e3afdad3841b5fa17a11740db5aa00fed6b",
-    "authorized.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
-    "binding-record.json": "dd33fabadf76cce14cf0f586d66a37fd11a93ecc5d7a4e0e436527bd4f316660",
-    "exact-bindings.json": "c414e89630bd09eceda2637aab3dbea68a4d06623ace6d13b7527ae8a9044342",
-    "execution-review-deny-by-default.json": "c5bf48a9128395ff347c0a23f2435506121feda296853cd9c0ef104c26bcd9ee",
-    "execution-review.json": "782f43c77c7f26866190413cd0e3fef4b88ec603a8905e1abaea53554c489ecf",
-    "first-adversarial-clearance-acceptance-record.json": "e8c0e99cc55c4b6c4e2c7ef7a3fb833e97895561800342f203d34214ea32457c",
-    "green-test-output.txt": "399aff2588f6eaf65786b61b916c48139e2c0c14adb59dc564b2de858e97eee8",
-    "green-test-summary.json": "4748ae901e3a6129e34eba7365c4ff4f3cbd0e17062e66d1990ac283aeb4d129",
+    "README.md": "d16418f511806e1aa24876a030802f133942efc97029aa31b38331dc6db2c40b",
+    "binding-record.json": "4c993ed98bddc417a8d4d9df51aa7a04bcfa0f6114a1add563edad3824e98d45",
+    "exact-bindings.json": "fd93091da972c93346dc3465253e5e13f423e706c76c76a5539a4281740971c1",
+    "execution-review-deny-by-default.json": "a26ef77b4cc39902f1aeaf8b3559fda4a6309e374bdd4508bd450408daab2008",
+    "execution-review.json": "a26ef77b4cc39902f1aeaf8b3559fda4a6309e374bdd4508bd450408daab2008",
+    "green-test-output.txt": "f7c4345367c6bf566eb209db206b966dde57a166e36227a6502d805cb0fd959a",
+    "green-test-summary.json": "64512d62295d165bfdbc1610813baf6bc179df0f5ce20dccc27214d03ca7a86f",
     "probe-contract.json": "814dcd02389455da0521864ab228fb5629b9b157063cd1131e6f27836b054059",
-    "slice-record.json": "d513200eceb8fe9cfdbf3f342511cc3beaefa4e6fb57a99addd08770d46fde34",
-    "standing-goal-0020-limits.json": "550f943523bebcbfdbb964d42bb596ae102254b755bdae95ecfeea1bfb101334"
+    "slice-record.json": "e0e9e5b7ea35f0fb0e265d66e20b536e10b685cd623285e2770bddc5461ea6ae",
+    "standing-goal-0020-limits.json": "550f943523bebcbfdbb964d42bb596ae102254b755bdae95ecfeea1bfb101334",
+    "staging-hygiene-record.json": "15b3fe37d64318630f5f923b1fdfff17253f62135927dbb123a6ed90f7b7ad97",
+    "invalidated-adversarial-clearance-review-2026-08-28T140000Z-non-binary-sha.json": "77b7a78627264e1ce504a56d7ca93e3afdad3841b5fa17a11740db5aa00fed6b",
+    "invalidated-adversarial-clearance-review-2026-08-28T140000Z-non-binary-sha.json.meta.json": "96ad9fd5cd3b9cbbb7615fa118aa7d2d76bd397180b809f898389827641f8aa0",
+    "invalidated-first-adversarial-clearance-acceptance-2026-08-28T140000Z-non-binary-sha.json": "e8c0e99cc55c4b6c4e2c7ef7a3fb833e97895561800342f203d34214ea32457c",
+    "invalidated-first-adversarial-clearance-acceptance-2026-08-28T140000Z-non-binary-sha.json.meta.json": "1ccc77f3e954ba7258b3d83287ceca58cfb88e3578b30e64d4c7db62568a8f24"
   }
 }

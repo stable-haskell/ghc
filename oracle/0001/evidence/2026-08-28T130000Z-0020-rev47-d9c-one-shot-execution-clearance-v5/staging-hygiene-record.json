@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "staging_hygiene_record",
+  "evidence_id": "2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "parent_commit": "0b6c10f4c35be00efde7c0260275f2c266e5c631",
+  "unrelated_untracked_evidence_left_alone": true,
+  "no_nix": true,
+  "no_live_probe_until_binary_safe_clearance": true,
+  "no_push": true,
+  "staged_diff_binding_command": "git diff --cached --binary",
+  "non_binary_staged_diff_sha256_invalidated": "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6",
+  "premature_launch_preserved_as_incomplete": true,
+  "note": "Authoritative package digest is sha256(git diff --cached --binary). Prior plain cached digest invalidated."
+}

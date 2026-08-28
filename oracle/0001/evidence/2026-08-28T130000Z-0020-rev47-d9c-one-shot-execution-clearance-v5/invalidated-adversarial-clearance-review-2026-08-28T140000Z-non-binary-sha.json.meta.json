@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_evidence_record",
+  "original_filename": "adversarial-clearance-review.json",
+  "invalidated_filename": "invalidated-adversarial-clearance-review-2026-08-28T140000Z-non-binary-sha.json",
+  "invalidation_reason": "Prior clearance used plain git diff --cached (non-binary) digest bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6. Authoritative staged package SHA must use git diff --cached --binary. Clearance and launch before binary-safe review are void.",
+  "invalidated_staged_diff_sha256": "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6",
+  "authoritative_staged_diff_sha256_command": "git diff --cached --binary",
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false
+}

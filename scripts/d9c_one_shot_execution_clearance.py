@@ -57,7 +57,14 @@ REQUIRED_RUNNER_PATHS = {
 }
 
 ONE_SHOT_EVIDENCE_ID = (
-    "2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+    "2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+)
+
+# Authoritative staged-package digest command (binary-safe). Plain
+# ``git diff --cached`` without ``--binary`` is never authoritative.
+STAGED_DIFF_SHA256_COMMAND = "git diff --cached --binary"
+NON_BINARY_STAGED_DIFF_SHA256 = (
+    "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6"
 )
 
 
@@ -78,6 +85,41 @@ class StandingGoal0020Limits:
 
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def compute_staged_diff_sha256(
+    *,
+    cwd: Path | None = None,
+) -> str:
+    """SHA-256 of ``git diff --cached --binary`` bytes (authoritative package digest)."""
+    import subprocess
+
+    root = cwd if cwd is not None else ROOT
+    patch = subprocess.check_output(
+        ["git", "diff", "--cached", "--binary"],
+        cwd=root,
+    )
+    return hashlib.sha256(patch).hexdigest()
+
+
+def assert_staged_diff_binding(
+    *,
+    digest: str,
+    command: str,
+    rejected_non_binary_digest: str | None = NON_BINARY_STAGED_DIFF_SHA256,
+) -> None:
+    if command != STAGED_DIFF_SHA256_COMMAND:
+        raise OneShotClearanceError(
+            "staged_diff_sha256_command must be exactly "
+            f"{STAGED_DIFF_SHA256_COMMAND!r}, got {command!r}"
+        )
+    if not isinstance(digest, str) or len(digest) != 64:
+        raise OneShotClearanceError("staged_diff_sha256 must be a 64-char hex digest")
+    if rejected_non_binary_digest is not None and digest == rejected_non_binary_digest:
+        raise OneShotClearanceError(
+            "staged_diff_sha256 must not reuse the invalidated non-binary digest "
+            f"{rejected_non_binary_digest}"
+        )
 
 
 def standing_goal_0020_limits() -> StandingGoal0020Limits:
@@ -268,6 +310,44 @@ def verify_one_shot_execution_review(
         if ops.get(key) is not True:
             return False, f"operational_obligations.{key} must be true"
 
+    command = review.get("staged_diff_sha256_command")
+    if command != STAGED_DIFF_SHA256_COMMAND:
+        return False, "staged_diff_sha256_command must be git diff --cached --binary"
+
+    digest = review.get("reviewed_staged_diff_sha256")
+    if require_permitted:
+        if not isinstance(digest, str) or len(digest) != 64:
+            return False, "reviewed_staged_diff_sha256 missing or malformed"
+        if digest == NON_BINARY_STAGED_DIFF_SHA256:
+            return (
+                False,
+                "reviewed_staged_diff_sha256 is the invalidated non-binary digest",
+            )
+    elif digest == NON_BINARY_STAGED_DIFF_SHA256:
+        return False, "reviewed_staged_diff_sha256 is the invalidated non-binary digest"
+
+    return True, ""
+
+
+def verify_exact_bindings_record(
+    bindings: Mapping[str, object],
+    *,
+    require_digest: bool = True,
+) -> tuple[bool, str]:
+    """Exact-bindings must name the binary-safe command and a live digest."""
+    if bindings.get("staged_diff_sha256_command") != STAGED_DIFF_SHA256_COMMAND:
+        return False, "staged_diff_sha256_command must be git diff --cached --binary"
+    if bindings.get("non_binary_staged_diff_sha256_invalidated") != NON_BINARY_STAGED_DIFF_SHA256:
+        return False, "must record invalidated non-binary digest provenance"
+    digest = bindings.get("reviewed_staged_diff_sha256")
+    if not require_digest:
+        if digest == NON_BINARY_STAGED_DIFF_SHA256:
+            return False, "reviewed_staged_diff_sha256 is the invalidated non-binary digest"
+        return True, ""
+    if not isinstance(digest, str) or len(digest) != 64:
+        return False, "reviewed_staged_diff_sha256 missing or malformed"
+    if digest == NON_BINARY_STAGED_DIFF_SHA256:
+        return False, "reviewed_staged_diff_sha256 is the invalidated non-binary digest"
     return True, ""
 
 

@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "kind": "one_shot_execution_review",
-  "probe_execution_permitted": true,
-  "live_probe_permitted": true,
+  "probe_execution_permitted": false,
+  "live_probe_permitted": false,
   "one_attempt_only": true,
   "attempt_budget": 1,
   "pinned_drv_token": "gskyp8xbzsc827h12b4knl9rkbvr89w6",
@@ -46,8 +46,7 @@
   "wire20_permitted": false,
   "retry_permitted": false,
   "push_permitted": false,
-  "clearance_granted": true,
-  "note": "One-attempt clearance granted by adversarial-clearance-review.json. P0-03 and D9C-IMPL-P1-06 remain open_outcome_based_until_capture. Deny-by-default fixture execution-review-deny-by-default.json stays false.",
-  "adversarial_clearance_review": "adversarial-clearance-review.json",
-  "reviewed_staged_diff_sha256": "bbd6b3e71a6c865e9f2ee20966b27897c0412663a0307583339ee354d90e67b6"
+  "clearance_granted": false,
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "note": "Superseded by 150000Z binary-safe clearance package. Deny-by-default."
 }

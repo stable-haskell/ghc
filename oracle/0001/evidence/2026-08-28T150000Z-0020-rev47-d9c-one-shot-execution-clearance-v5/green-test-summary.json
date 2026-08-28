@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_execution_clearance_green_test_summary",
+  "evidence_id": "2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "oneshot_focused_tests": 17,
+  "oneshot_skipped": 1,
+  "exit_code": 0,
+  "probe_execution_permitted": true,
+  "live_probe_permitted": true,
+  "clearance_granted": true,
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "claims_p0_03_fixed": false,
+  "p0_03_status": "open_outcome_based_until_capture",
+  "d9c_impl_p1_06_status": "open_outcome_based_until_capture",
+  "d9c_attribution_probe_check_tests": 544
+}

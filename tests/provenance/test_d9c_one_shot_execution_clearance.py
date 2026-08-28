@@ -16,18 +16,23 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from d9c_one_shot_execution_clearance import (  # noqa: E402
     BOUND_INTEGRATION_COMMITS,
     DENIAL_003500Z_SHA256,
+    NON_BINARY_STAGED_DIFF_SHA256,
     ONE_SHOT_EVIDENCE_ID,
     PARENT_V5_CONTRACT_SHA256,
     STANDING_GOAL_0020_CORES,
     STANDING_GOAL_0020_MAX_JOBS,
     STANDING_GOAL_0020_NO_OUTPUT_SECONDS,
     STANDING_GOAL_0020_WALL_SECONDS,
+    STAGED_DIFF_SHA256_COMMAND,
     OneShotClearanceError,
     assert_attempt_caps_within_standing_envelope,
     assert_client_argv_standing_shape,
+    assert_staged_diff_binding,
+    compute_staged_diff_sha256,
     runner_supervisor_hashes,
     standing_goal_0020_limits,
     verify_denial_003500Z_provenance,
+    verify_exact_bindings_record,
     verify_one_shot_execution_review,
     verify_parent_v5_contract_bytes,
 )
@@ -43,12 +48,14 @@ from d9c_supervision_contract import (  # noqa: E402
 EVIDENCE = (
     ROOT
     / "oracle/0001/evidence"
-    / "2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+    / "2026-08-28T150000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
 )
 DENY_REVIEW = EVIDENCE / "execution-review-deny-by-default.json"
 LIVE_REVIEW = EVIDENCE / "execution-review.json"
 BINDING = EVIDENCE / "binding-record.json"
 STANDING = EVIDENCE / "standing-goal-0020-limits.json"
+EXACT_BINDINGS = EVIDENCE / "exact-bindings.json"
+STAGING_HYGIENE = EVIDENCE / "staging-hygiene-record.json"
 SLICE1_TEST = ROOT / "tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py"
 
 CLIENT_ARGV = [
@@ -275,11 +282,103 @@ class OneShotBindingProvenanceTests(unittest.TestCase):
             self.assertIs(live["probe_execution_permitted"], True)
             self.assertIs(live["live_probe_permitted"], True)
             self.assertEqual(live["attempt_budget"], 1)
+            self.assertEqual(
+                live.get("staged_diff_sha256_command"), STAGED_DIFF_SHA256_COMMAND
+            )
+            self.assertNotEqual(
+                live.get("reviewed_staged_diff_sha256"),
+                NON_BINARY_STAGED_DIFF_SHA256,
+            )
         else:
             self.assertFalse((EVIDENCE / "AUTHORIZED").exists())
             self.assertFalse((EVIDENCE / "authorized.json").exists())
             self.assertIs(live["probe_execution_permitted"], False)
             self.assertIs(live["live_probe_permitted"], False)
+
+    def test_staged_diff_binding_requires_binary_command(self) -> None:
+        self.assertEqual(STAGED_DIFF_SHA256_COMMAND, "git diff --cached --binary")
+        deny = json.loads(DENY_REVIEW.read_text(encoding="utf-8"))
+        live = json.loads(LIVE_REVIEW.read_text(encoding="utf-8"))
+        binding = json.loads(BINDING.read_text(encoding="utf-8"))
+        hygiene = json.loads(STAGING_HYGIENE.read_text(encoding="utf-8"))
+        exact = json.loads(EXACT_BINDINGS.read_text(encoding="utf-8"))
+        for row in (deny, live, binding, hygiene, exact):
+            cmd = row.get("staged_diff_sha256_command") or row.get(
+                "staged_diff_binding_command"
+            )
+            self.assertEqual(cmd, STAGED_DIFF_SHA256_COMMAND)
+        self.assertEqual(
+            exact["non_binary_staged_diff_sha256_invalidated"],
+            NON_BINARY_STAGED_DIFF_SHA256,
+        )
+        self.assertEqual(
+            binding["non_binary_staged_diff_sha256_invalidated"],
+            NON_BINARY_STAGED_DIFF_SHA256,
+        )
+        with self.assertRaises(OneShotClearanceError):
+            assert_staged_diff_binding(
+                digest=NON_BINARY_STAGED_DIFF_SHA256,
+                command=STAGED_DIFF_SHA256_COMMAND,
+            )
+        with self.assertRaises(OneShotClearanceError):
+            assert_staged_diff_binding(
+                digest="a" * 64,
+                command="git diff --cached",
+            )
+        # Plain cached without --binary must not be accepted as the command.
+        bad = dict(deny)
+        bad["staged_diff_sha256_command"] = "git diff --cached"
+        ok, detail = verify_one_shot_execution_review(
+            bad,
+            contract_hash=_sha(EVIDENCE / "probe-contract.json"),
+            require_permitted=False,
+        )
+        self.assertFalse(ok)
+        self.assertIn("staged_diff_sha256_command", detail)
+
+    def test_exact_bindings_reject_non_binary_digest_when_frozen(self) -> None:
+        exact = json.loads(EXACT_BINDINGS.read_text(encoding="utf-8"))
+        digest = exact.get("reviewed_staged_diff_sha256")
+        if not isinstance(digest, str) or len(digest) != 64:
+            ok, detail = verify_exact_bindings_record(exact, require_digest=False)
+            self.assertTrue(ok, detail)
+            self.skipTest("exact bindings digest pending make-ready-stable bind")
+        ok, detail = verify_exact_bindings_record(exact, require_digest=True)
+        self.assertTrue(ok, detail)
+        assert_staged_diff_binding(
+            digest=str(digest),
+            command=str(exact["staged_diff_sha256_command"]),
+        )
+        self.assertEqual(
+            exact["staged_diff_sha256_command"],
+            " ".join(["git", "diff", "--cached", "--binary"]),
+        )
+        _ = compute_staged_diff_sha256  # import surface for production helper
+
+    def test_prior_non_binary_clearance_records_are_invalidated(self) -> None:
+        exact = json.loads(EXACT_BINDINGS.read_text(encoding="utf-8"))
+        binding = json.loads(BINDING.read_text(encoding="utf-8"))
+        self.assertEqual(
+            exact["non_binary_staged_diff_sha256_invalidated"],
+            NON_BINARY_STAGED_DIFF_SHA256,
+        )
+        self.assertEqual(
+            binding["non_binary_staged_diff_sha256_invalidated"],
+            NON_BINARY_STAGED_DIFF_SHA256,
+        )
+        # Superseded 130000Z package retains append-only invalidation records.
+        legacy = (
+            ROOT
+            / "oracle/0001/evidence"
+            / "2026-08-28T130000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+        )
+        invalidated = list(legacy.glob("invalidated-*-non-binary-sha.json"))
+        self.assertGreaterEqual(len(invalidated), 1)
+        self.assertFalse((legacy / "AUTHORIZED").exists())
+        live = json.loads(LIVE_REVIEW.read_text(encoding="utf-8"))
+        if live.get("clearance_granted") is not True:
+            self.assertFalse((EVIDENCE / "AUTHORIZED").exists())
+            self.assertFalse((EVIDENCE / "authorized.json").exists())
 
     def test_slice1_byte_for_byte_unchanged(self) -> None:
         digest = subprocess.check_output(
