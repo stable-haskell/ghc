@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package",
+  "label": "rev48_bootstrap_optp_first_realization",
+  "not_wire_20": true,
+  "wire20_permitted": false,
+  "authorizing_launch_review": "2026-08-29T071500Z-0020-rev48-standing-auth-launch-package-review",
+  "standing_operator_authorization": "AGENTS.md rule 14",
+  "bound_head": "8e73f3602607a2078c886fac2a4153bfd3ac4a27",
+  "argv": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev48-first"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "no_rebuild": true,
+    "substitute": false
+  },
+  "recorded_at_utc": "2026-08-29T07:15:21Z"
+}

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package",
+  "decision": "STOP",
+  "heavy_retry_permitted": false,
+  "wire20_permitted": false,
+  "ac6": false,
+  "next": "bounded diagnosis of stage1 build:directory HsDirectoryConfig.h include visibility under Rev48 bootstrap optp; failing-first tests; fresh standing-auth package + independent review before any retry",
+  "recorded_at_utc": "2026-08-29T07:22:33Z"
+}

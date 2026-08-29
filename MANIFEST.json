@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4234,
+  "file_count": 4236,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 110352,
-      "sha256": "fb9c9c3fa4d5a434612d2a868259686402830d1db32bee06be4b5374ac6aa332"
+      "bytes": 110485,
+      "sha256": "8971a12ffa13f69268f79d68d4991906fe532b0254ef1916f0bbd319fbb4b372"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -19100,29 +19100,24 @@
       "sha256": "a92e7c3afe4c7e80fe6538059fc7e05b7e92350dc340894ccdc5afd3cbb5edbc"
     },
     {
-      "path": "oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/AUTHORIZED",
-      "bytes": 166,
-      "sha256": "9bf0881dac51bc600dea1f99bf367dab449105568a05068b077a11bb55a07811"
-    },
-    {
       "path": "oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/CHECK-SEMANTICS.md",
       "bytes": 303,
       "sha256": "6060c7df4624fedf72cb1c4bd94eb2b26c45b7fc72598003af08b68ea45f2ac4"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/README.md",
-      "bytes": 427,
-      "sha256": "50f1c8f3266dfe29faf8dc7ffe4c2fab8339603ebdc932c58c0cfb919994ad5b"
+      "bytes": 681,
+      "sha256": "f5a2eb5e0ab0008d719f4f017897a5ca388475d7ab2f7420246620d2c712287d"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/SHA256SUMS",
-      "bytes": 567,
-      "sha256": "d0cf06c90b756f4c560356ed44eb508b2e5d0b770de3e934e1da685bb2b95ef3"
+      "bytes": 824,
+      "sha256": "309c4cd945e5117058d5a51273dffa1dd28262f2a44ac3c9d3a889eca7ba3b82"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/retry-package.json",
-      "bytes": 3172,
-      "sha256": "7929aa16e0b1eb3188c80f7b894aadee82e96e9dd94e02c8ddae9e6a723be134"
+      "bytes": 3608,
+      "sha256": "08ca18e4e9708e25a7a756cfe8366dae38a290b27b4951c653aa5c0f69313ab3"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/serial-gates/package-make-check-20260829T065330Z.marker",
@@ -19178,6 +19173,21 @@
       "path": "oracle/0001/evidence/2026-08-29T065500Z-0020-rev48-independent-adversarial-rereview-accept/review.json",
       "bytes": 1028,
       "sha256": "f476c3af062c9b2ba3396873f5b066a89e65318b9bf5d3f634610e38a74c2d60"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T071500Z-0020-rev48-standing-auth-launch-package-review/README.md",
+      "bytes": 255,
+      "sha256": "4139419e499a20d0fd7dca23b7b43427b5f55e3cbc84113ea8c75d6c2fca915b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T071500Z-0020-rev48-standing-auth-launch-package-review/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "351378f2fa84b5166e77c338c01d31feb072db66088aea82fbc6641451be03d6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T071500Z-0020-rev48-standing-auth-launch-package-review/review.json",
+      "bytes": 1163,
+      "sha256": "22841d095ed63713476e83342dda401c8f4d5d1b8409fdf14f20c178a22797a1"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/README.md",

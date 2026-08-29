@@ -1,0 +1,8 @@
+2026-08-29T07:15:21Z rev48-bootstrap-optp-first-realization-standing-auth supervisor_pid=53986 wall=14400s no_output=3600s bound_head=8e73f36 launch_review=071500Z not_wire_20=true network=offline_substitute_false argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --option substitute false --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev48-first
+2026-08-29T07:15:21Z child_started pid=53988 pgid=53988
+2026-08-29T07:16:21Z heartbeat wall=60s log_bytes=7040 supervisor_pid=53986 child_pid=53988
+2026-08-29T07:17:21Z heartbeat wall=120s log_bytes=43049 supervisor_pid=53986 child_pid=53988
+2026-08-29T07:18:21Z heartbeat wall=180s log_bytes=46187 supervisor_pid=53986 child_pid=53988
+2026-08-29T07:19:21Z heartbeat wall=240s log_bytes=55473 supervisor_pid=53986 child_pid=53988
+2026-08-29T07:20:21Z heartbeat wall=300s log_bytes=59315 supervisor_pid=53986 child_pid=53988
+2026-08-29T07:21:12Z done exit=1 stop=None wall=351.2s log_bytes=73724 peak_nproc=1 child_pid=53988 supervisor_pid=53986

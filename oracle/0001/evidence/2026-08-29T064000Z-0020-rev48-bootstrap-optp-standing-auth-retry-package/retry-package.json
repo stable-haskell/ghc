@@ -56,9 +56,11 @@
     "ac6": false,
     "wire20_permitted": false,
     "heavy_build_started": true,
-    "authorized_file_present": true,
-    "launch_permitted": true,
-    "launch_permitted_by": "2026-08-29T071500Z-0020-rev48-standing-auth-launch-package-review"
+    "authorized_file_present": false,
+    "launch_permitted": false,
+    "launch_permitted_by": "2026-08-29T071500Z-0020-rev48-standing-auth-launch-package-review",
+    "attempt_consumed": true,
+    "reason_launch_false": "064000Z attempt consumed: exit=1 stage1 build:directory HsDirectoryConfig.h; no retry until diagnosis/fix/fresh review"
   },
   "preflight_required": [
     "make doctor",
@@ -76,5 +78,12 @@
   ],
   "prior_independent_reject": "2026-08-29T065000Z-0020-rev48-independent-adversarial-review",
   "authorizing_launch_review": "2026-08-29T071500Z-0020-rev48-standing-auth-launch-package-review",
-  "heavy_build_started_at_utc": "2026-08-29T07:15:21Z"
+  "heavy_build_started_at_utc": "2026-08-29T07:15:21Z",
+  "attempt_outcome": {
+    "done_exit": 1,
+    "wall_seconds": 351.2,
+    "failure_class": "stage1_build_directory_hsdirectoryconfig_h_not_found",
+    "drv": "w4ar79dwcrnxk0h8lv9wg1792sn90r0s",
+    "out_attempted": "byc198j13qi83w6mmb2ladkb0id3bxkd"
+  }
 }
