@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4428,
+  "file_count": 4440,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 115955,
-      "sha256": "2276d3998d82e307f3db6254ec49eb88ae192250121fd61c40c10042142c09bb"
+      "bytes": 116235,
+      "sha256": "49998b478759ae7ab66198b9af4af43e5e953196efc3f3d8b7f8bb1cdd19b724"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -201,8 +201,8 @@
     },
     {
       "path": "flake.nix",
-      "bytes": 3684,
-      "sha256": "bf2d908e57efb433490dfe9868a066143e078c881ad387cac5d6d82fc984059f"
+      "bytes": 3669,
+      "sha256": "717abc1c0bc37bf63184e28dfb06104b6bb3cef412cebe22f9a9bd9c936bc7a7"
     },
     {
       "path": "goal-prompts/0000-repository-foundation-and-pins.goal",
@@ -20773,6 +20773,66 @@
       "path": "oracle/0001/evidence/2026-08-29T130000Z-0020-rev49-host-bootstrap-with-compiler-wrap-adversarial-review/review.json",
       "bytes": 2302,
       "sha256": "32cf2d4beecd364a33ab1cbef262480d45cf5d5179352f508ea59f7d1b1a0d48"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/AUTHORIZED",
+      "bytes": 281,
+      "sha256": "25eeafe9152a9b8905d53d0ad22d3a0c09388a561eeee947fd5727d426269e61"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/README.md",
+      "bytes": 497,
+      "sha256": "62a39e21fa8f8f5a9ef653895a265fb55ccfe357211cd5b5c0ae1ab41d7198f6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/SHA256SUMS",
+      "bytes": 825,
+      "sha256": "d0914af0670a2f02e9c6a5cc446876f356fc3184e9e276cd5fcfcb3e16063f1e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/retry-package.json",
+      "bytes": 3384,
+      "sha256": "5f940dd5ec676d16bfe37b4803aea477b60c56205c0136644e577fc3fccfb158"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/serial-gates/package-make-check-20260829T131131Z.log",
+      "bytes": 99790,
+      "sha256": "a7570dae562eea9a68c9c6ee398bb1fca534c908efbf1a8fa6ac308a4175d4a6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/serial-gates/package-make-check-20260829T131131Z.marker",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/serial-gates/package-make-ready-20260829T131539Z.log",
+      "bytes": 100220,
+      "sha256": "2407ecadcd45535f412621d4f1df2b5989b7154232d8ae500a256aa498ae300e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/serial-gates/package-make-ready-20260829T131539Z.marker",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/supervise_nix_build.py",
+      "bytes": 5536,
+      "sha256": "dcc76e7ec37065ebd8c4c8ca6e84bff14c45536bcdc59ec2ceeac457633e81b5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T132500Z-0020-rev49-host-cg-argv-capture-launch-review/README.md",
+      "bytes": 252,
+      "sha256": "65f9c827c65f69e6b593ea8ee8acfc3890e93a95757bdd89b2179a1b2746286f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T132500Z-0020-rev49-host-cg-argv-capture-launch-review/SHA256SUMS",
+      "bytes": 158,
+      "sha256": "18342fd51e12a899bff3deb8d6926329621c1a27876717595b64cb5a8c4df3b2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T132500Z-0020-rev49-host-cg-argv-capture-launch-review/review.json",
+      "bytes": 874,
+      "sha256": "29e3d26c4aa2c364b32bf54adcb782ca91e182a65c4d0ad948a1c92eb82cf882"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

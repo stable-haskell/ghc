@@ -26,7 +26,7 @@ b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f  docs/architect
 fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530  docs/operations/RESOURCE-BUDGETS.md
 d463cbf4dec23ef38abbff053a4c4c32cd0e1dae4a59a303a7ac76a2d92608ab  docs/operations/REVIEW-CHECKLIST.md
 7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe  docs/operations/SECURITY-AND-SUPPLY-CHAIN.md
-2276d3998d82e307f3db6254ec49eb88ae192250121fd61c40c10042142c09bb  docs/progress/index.html
+49998b478759ae7ab66198b9af4af43e5e953196efc3f3d8b7f8bb1cdd19b724  docs/progress/index.html
 c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/SOURCE-REGISTER.md
 5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3  docs/roadmap/FILE-OWNERSHIP.md
 52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09  docs/roadmap/INTERFACE-MAP.md
@@ -37,7 +37,7 @@ cd9e2e25e0f67b611d32aa946841c61e069f7700e392f9ff2011584d5cd556e4  docs/testing/G
 dbf32c64ebd082cfb05607f4f742699cf82130d8d14330994846f1f518ce59f1  docs/testing/ORACLE-POLICY.md
 774f6bf10d5a200c4fb8068225dd96e7853ce4c3ebe2d0991e5808cc2f78d1bf  docs/testing/RISK-REGISTER.md
 af3770c606020fd9ad7fd78e440ab1f0e0c4599b44441c5126e9c413f52b0a81  flake.lock
-bf2d908e57efb433490dfe9868a066143e078c881ad387cac5d6d82fc984059f  flake.nix
+717abc1c0bc37bf63184e28dfb06104b6bb3cef412cebe22f9a9bd9c936bc7a7  flake.nix
 a14d37b7f9687cee850472ab50573742d05403673441635e64e98a82d923639e  goal-prompts/0000-repository-foundation-and-pins.goal
 2f18d5811e67e5d7c1418fb4675150c491fae078b26bd4801f8257cf6760aa51  goal-prompts/0001-architecture-falsification-spikes.goal
 a6ede12833c3c83bd702aa49e1ca1c8ebc226057234948c7b5fbdba115605498  goal-prompts/0002-ghc-to-jstg-adapter.goal
@@ -4152,6 +4152,18 @@ f906d494fd35147d2e220796864db672c4130c89701c09cb6f839f8ef368024b  oracle/0001/ev
 678306caa9fd44a9c3b15b9f279d7a10c0592d68ac406e15511efc928e5b0ecf  oracle/0001/evidence/2026-08-29T130000Z-0020-rev49-host-bootstrap-with-compiler-wrap-adversarial-review/README.md
 ef2d8491cef4c0a58e46e211824f4a0ec78420e81bf80df59b04a78effdfe818  oracle/0001/evidence/2026-08-29T130000Z-0020-rev49-host-bootstrap-with-compiler-wrap-adversarial-review/SHA256SUMS
 32cf2d4beecd364a33ab1cbef262480d45cf5d5179352f508ea59f7d1b1a0d48  oracle/0001/evidence/2026-08-29T130000Z-0020-rev49-host-bootstrap-with-compiler-wrap-adversarial-review/review.json
+25eeafe9152a9b8905d53d0ad22d3a0c09388a561eeee947fd5727d426269e61  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/AUTHORIZED
+62a39e21fa8f8f5a9ef653895a265fb55ccfe357211cd5b5c0ae1ab41d7198f6  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/README.md
+d0914af0670a2f02e9c6a5cc446876f356fc3184e9e276cd5fcfcb3e16063f1e  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/SHA256SUMS
+5f940dd5ec676d16bfe37b4803aea477b60c56205c0136644e577fc3fccfb158  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/retry-package.json
+a7570dae562eea9a68c9c6ee398bb1fca534c908efbf1a8fa6ac308a4175d4a6  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/serial-gates/package-make-check-20260829T131131Z.log
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/serial-gates/package-make-check-20260829T131131Z.marker
+2407ecadcd45535f412621d4f1df2b5989b7154232d8ae500a256aa498ae300e  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/serial-gates/package-make-ready-20260829T131539Z.log
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/serial-gates/package-make-ready-20260829T131539Z.marker
+dcc76e7ec37065ebd8c4c8ca6e84bff14c45536bcdc59ec2ceeac457633e81b5  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/supervise_nix_build.py
+65f9c827c65f69e6b593ea8ee8acfc3890e93a95757bdd89b2179a1b2746286f  oracle/0001/evidence/2026-08-29T132500Z-0020-rev49-host-cg-argv-capture-launch-review/README.md
+18342fd51e12a899bff3deb8d6926329621c1a27876717595b64cb5a8c4df3b2  oracle/0001/evidence/2026-08-29T132500Z-0020-rev49-host-cg-argv-capture-launch-review/SHA256SUMS
+29e3d26c4aa2c364b32bf54adcb782ca91e182a65c4d0ad948a1c92eb82cf882  oracle/0001/evidence/2026-08-29T132500Z-0020-rev49-host-cg-argv-capture-launch-review/review.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
