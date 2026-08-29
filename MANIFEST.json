@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4055,
+  "file_count": 4061,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 105330,
-      "sha256": "e98bca90f7c855c14eb99a57859640a4c659c3a3b0877789d444d441193e5c6d"
+      "bytes": 105343,
+      "sha256": "4c0209a786e39700660866f348b5970676621efb4acccc1f33457696da29d918"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -18276,13 +18276,18 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/SHA256SUMS",
-      "bytes": 1000,
-      "sha256": "e1593eedab652a3f8a9667ef3fefd35784193a185896eca22bfbf2d0d1dec4bf"
+      "bytes": 1667,
+      "sha256": "5bcb7632c0450af24e7532823adc9be037c4305938d534ca4eac4e78581425b0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/adversarial-review-ACCEPT-2026-08-29T034000Z.json",
+      "bytes": 1505,
+      "sha256": "549457b22a8078b487fc89ee800a44045cad6e266c19ddb303cda033931181a3"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/artifact-hashes.json",
-      "bytes": 1336,
-      "sha256": "bc36ec0de887cd0ee6cabe266efda541ae893eaa8298ea0edd0927022d681c77"
+      "bytes": 2057,
+      "sha256": "98c9b689b46f7015101046b4658634e75853cf72e74792869025f80b9289113a"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/diagnosis.json",
@@ -18318,6 +18323,31 @@
       "path": "oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/invalidated-package-make-check-20260829T031419Z-sampler-hash-drift.marker",
       "bytes": 231,
       "sha256": "e7ddd1ac23bbab4a56b7a278480d76b24781a6051be9146fba22fc4857223d17"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/package-make-check-20260829T032750Z.log",
+      "bytes": 99811,
+      "sha256": "158afa3a9022bf9652cef929e937ad55b4ccb8c41d4c30d75bebd208b5536e80"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/package-make-check-20260829T032750Z.marker",
+      "bytes": 231,
+      "sha256": "a971f0ee24cddaa41b51c1e37a09b8b5366c73afe533703031a7222ef1c77d11"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/package-make-ready-20260829T033134Z.log",
+      "bytes": 100242,
+      "sha256": "69123a254fc6ee623d87766e043df0beb055348fda09fb5b872414c67f4358c0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/package-make-ready-20260829T033134Z.marker",
+      "bytes": 231,
+      "sha256": "30e6138addced7c48c4483e0195a3a28a1c215a40b4d2ed4fd12db2cd63c4b0d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/serial-package-gates-check-ready-20260829T033134Z.json",
+      "bytes": 1070,
+      "sha256": "22f14fcc74ef62f5535ad7372b382a95fd7720eb7b1d0c960c571a3150442963"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/README.md",
