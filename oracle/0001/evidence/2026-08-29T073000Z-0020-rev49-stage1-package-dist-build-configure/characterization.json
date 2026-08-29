@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "kind": "characterization",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-29T073000Z-0020-rev49-stage1-package-dist-build-configure",
+  "goal_id": "0020",
+  "revision": 49,
+  "parent_failure": "2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package",
+  "stale_post_check_ignored": "20260829T072252Z (handoff manifest incomplete vs preserved run files; not a test defect)",
+  "production_facts": {
+    "host_directory_completed": true,
+    "build_directory_failed": true,
+    "configure_wrote_hsdirectoryconfig": true,
+    "header_topology": "stage1/build/build/<platform>/<package>/build/HsDirectoryConfig.h",
+    "failure_class": "stage1_build_directory_hsdirectoryconfig_h_not_found",
+    "optp_out_stable_error_seen": false,
+    "drv": "w4ar79dwcrnxk0h8lv9wg1792sn90r0s",
+    "out_attempted": "byc198j13qi83w6mmb2ladkb0id3bxkd"
+  },
+  "causal_mechanism": {
+    "label": "bootstrap_optp_shadow_stage1_package_dist_build_unmaterialized",
+    "detail": "Rev48 wrapped bootstrap GHC with optp_out_stable. Stage1 build:directory -I$out/stage1/build/build/.../build rewrites to SHADOW; _is_stage2_package_dist_build_suffix matched only stage2, so materialize_package_dist_build_configure_headers was skipped and shadow stayed empty while the real configure header existed."
+  },
+  "local_replay": {
+    "pre_fix_stage1_predicate": false,
+    "pre_fix_stage1_shadow_header": false,
+    "pre_fix_stage2_predicate": true,
+    "post_fix_stage1_predicate": true,
+    "post_fix_stage1_shadow_header": true,
+    "post_fix_stage2_regression": true,
+    "parent_helper_sha256": "2e9da9f924cece59439071e3be10a55d688806d15c659ad91c8485719702c0c0",
+    "rev49_helper_sha256": "f982f9f8ea58a07809c46b7fd7fa20058564172184e98dc4ae0bc403906afd15"
+  },
+  "bounded_fix": {
+    "change": "Accept stage1|stage2 in _is_stage2_package_dist_build_suffix (six-part package dist build/ topology)",
+    "reuses": "materialize_package_dist_build_configure_headers",
+    "no_new_logger": true,
+    "no_new_flag_family": true,
+    "no_new_materializer": true
+  },
+  "recorded_at_utc": "2026-08-29T07:35:36Z"
+}

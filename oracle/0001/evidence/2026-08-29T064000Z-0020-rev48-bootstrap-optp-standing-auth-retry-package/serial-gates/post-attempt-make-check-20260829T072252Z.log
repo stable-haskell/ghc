@@ -1,0 +1,14 @@
+handoff validation FAILED
+- manifest missing file oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/AUTHORIZED.consumed
+- manifest missing file oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/conclusion.json
+- manifest missing file oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/decision.json
+- manifest missing file oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/launch-command.json
+- manifest missing file oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/nix-build.stderr.log
+- manifest missing file oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/supervise.pid
+- manifest missing file oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/supervise.stdout
+- manifest missing file oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/supervise_nix_build.py
+- manifest missing file oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/wrapper.log
+- manifest file_count mismatch
+make: *** [validate] Error 1
+CHECK_EXIT:2
+CHECK:2

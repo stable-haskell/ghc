@@ -206,6 +206,16 @@ fix: extend ``materialize_package_dist_build_configure_headers`` to also copy
 top-level regular ``*.hs-incl`` (``name.endswith('.hs-incl')``); still no
 ``.hs``, bare ``.incl``, objects, nested trees, or arbitrary suffixes.
 
+Revision 49 (073000Z semantic): P-DET-OPTP-STAGE1-PACKAGE-DIST-BUILD-CONFIGURE.
+064000Z FACT: after Rev48 bootstrap optp reuse, stage1 ``build:directory``
+HsCpp failed with HsDirectoryConfig.h not found while ``host:directory``
+completed and configure wrote the header under real
+``stage1/build/build/<platform>/<package>/build``. Bounded fix: extend
+``_is_stage2_package_dist_build_suffix`` to accept ``stage1`` as well as
+``stage2`` (same six-part role/platform/package/build topology). Reuses
+existing ``materialize_package_dist_build_configure_headers``. No new
+materializer, logger, or flag family.
+
 Revision 44 (080000Z semantic): P-DET-OPTP-BUILD-LIB-INCLUDE-MATERIALIZE.
 070000Z FACT: time-1.15 HsCpp failed with HsTimeConfig.h not found after Rev43
 redirected ``-I$out/.../build/lib/include`` to an empty SHADOW tree (configure-
@@ -2976,15 +2986,20 @@ def _is_stage2_src_lib_include_suffix(suffix: str) -> bool:
     )
 
 
+_PACKAGE_DIST_BUILD_STAGES = frozenset({"stage1", "stage2"})
 _STAGE2_PACKAGE_DIST_BUILD_ROLES = frozenset({"host", "build"})
 
 
 def _is_stage2_package_dist_build_suffix(suffix: str) -> bool:
-    """Exact ``stage2/build/<role>/<platform>/<package>/build`` (six parts)."""
+    """Exact ``stage{1|2}/build/<role>/<platform>/<package>/build`` (six parts).
+
+    Name retained for call-site stability. Rev49: stage1 accepted as well as
+    stage2 after bootstrap optp reuse emptied stage1 package-dist shadows.
+    """
     parts = [p for p in suffix.split("/") if p]
     return (
         len(parts) == 6
-        and parts[0] == "stage2"
+        and parts[0] in _PACKAGE_DIST_BUILD_STAGES
         and parts[1] == "build"
         and parts[2] in _STAGE2_PACKAGE_DIST_BUILD_ROLES
         and parts[-1] == "build"
@@ -3121,7 +3136,7 @@ def stabilize_out_rooted_includes_and_outdirs(
     Returns (new_argv, copyback_pairs, exec_cwd_override). Non-$out paths
     stay unchanged.     Autogen/global-autogen, ``.../build/include``, ``.../build/lib/include``,
     ``stage2/src/<package>/lib/include``, and exact six-part
-    ``stage2/build/<role>/<platform>/<package>/build`` include dirs are
+    ``stage{1|2}/build/<role>/<platform>/<package>/build`` include dirs are
     materialized (top-level regular ``.h`` and ``*.hs-incl`` on package dist
     ``build/``); other build-tree -I maps onto the shadow outdir without copying
     store .hi/.o.

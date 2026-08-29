@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-retry-package",
+  "not_an_oracle": true,
+  "package_id": "2026-08-29T073000Z-0020-rev49-stage1-package-dist-build-configure",
+  "goal_id": "0020",
+  "revision": 49,
+  "helper_sha256": "f982f9f8ea58a07809c46b7fd7fa20058564172184e98dc4ae0bc403906afd15",
+  "cabal_e1_sha256": "f0a5675fea3026121da8a09445480f7a85ded3675e78216892a5870e372e98a5",
+  "parent_consumed_attempt": "2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package",
+  "fix_summary": "stage1|stage2 package-dist build/ configure-header materialize predicate",
+  "gates": {
+    "ac6": false,
+    "wire20_permitted": false,
+    "heavy_build_started": false,
+    "authorized_file_present": false,
+    "launch_permitted": false,
+    "reason_launch_false": "Await independent review ACCEPT and green serial gates before any AUTHORIZED"
+  },
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true
+  }
+}
