@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "independent_launch_package_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-29T114500Z-0020-rev49-cg-argv-capture-launch-review",
+  "package_id": "2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package",
+  "verdict": "ACCEPT",
+  "package_accepted": true,
+  "launch_permitted": true,
+  "heavy_build_permitted": true,
+  "wire20_permitted": false,
+  "ac6": false,
+  "p0": [],
+  "p1": [],
+  "p2": [
+    "bound_head vs HEAD metadata drift (non-nix)",
+    "supervise header bound_head telemetry stale"
+  ],
+  "verdict_text": "ACCEPT one Rule-14 supervised offline CG argv capture realization; restore flake toggle after."
+}

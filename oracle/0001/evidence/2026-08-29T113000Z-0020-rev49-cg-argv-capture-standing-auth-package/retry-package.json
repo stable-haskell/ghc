@@ -42,10 +42,11 @@
   "gates": {
     "ac6": false,
     "wire20_permitted": false,
-    "heavy_build_started": false,
+    "heavy_build_started": true,
     "authorized_file_present": true,
-    "launch_permitted": false,
-    "attempt_consumed": false
+    "launch_permitted": true,
+    "attempt_consumed": false,
+    "launch_permitted_by": "2026-08-29T114500Z-0020-rev49-cg-argv-capture-launch-review"
   },
   "preflight_required": [
     "make doctor",
@@ -71,5 +72,7 @@
       "ready_exit": 0,
       "log": "serial-gates/package-make-ready-20260829T114230Z.log"
     }
-  }
+  },
+  "authorizing_launch_review": "2026-08-29T114500Z-0020-rev49-cg-argv-capture-launch-review",
+  "heavy_build_started_at_utc": "2026-08-29T11:49:55Z"
 }
