@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4115,
+  "file_count": 4116,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 106269,
-      "sha256": "b58b5aebc7e44e98d7e5976229320b54d5c92fc6e75e6196cb86d1aa69c3d8af"
+      "bytes": 106381,
+      "sha256": "fe0ee9c8fd29912ba6e204461b3007b40d20f1c75c4a26224faf2f2a68559e31"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -18356,13 +18356,13 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/README.md",
-      "bytes": 656,
-      "sha256": "95194cf20a061eeff49bcfd57c1bc978301d74e7f45c35ca47579b148ecfe7f2"
+      "bytes": 888,
+      "sha256": "45f3fe2f22efcd82bbb47e3b15f5c3e74b74bb6d8f48553adf2cc45fb246111d"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/SHA256SUMS",
-      "bytes": 5379,
-      "sha256": "c1f1e82651381246d62e1166d849bb11632025b63c8f63d4aef295a3b033ae2d"
+      "bytes": 5730,
+      "sha256": "d90ee5108a07ecd0c63b17c92c6075d0ea3620341ed16589984bc5cd077414d8"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/adversarial-review-ACCEPT-2026-08-29T034800Z.json",
@@ -18371,8 +18371,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/artifact-hashes.json",
-      "bytes": 5978,
-      "sha256": "a1e37b1ef55989c832ff93fe811e2bfc77d4f2653694e7693a60457c5e96bd15"
+      "bytes": 6356,
+      "sha256": "837552e287bdc4bc223dde2ce8687d0766669691d6d5dff3fbd5e5bf3f86e0dd"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/attempt-consumed.json",
@@ -18588,6 +18588,11 @@
       "path": "oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/serial-package-gates-check-ready-20260829T022014Z.json",
       "bytes": 2751,
       "sha256": "4807045c8c9813ef63a271ff206376828a33d857cd98f6324cfdbbaaaedad9c2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/serial-post-capture-gates-check-ready-20260829T040351Z.json",
+      "bytes": 868,
+      "sha256": "8bfe11adf943d7458ac25be899051590481b0be106e7d0ba9c5a051fc38b3803"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/slice-record.json",
