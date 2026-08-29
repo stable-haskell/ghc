@@ -4115,9 +4115,14 @@ cfb0b61a74fd961441df1db2f6c4ef2679fddbfac66e6b14f02509bb06fd5b30  oracle/0001/ev
 09b5a2d62f55c915b2c3146e11f5b2efbb841a76594b80f39f41664fa5366f5f  oracle/0001/evidence/2026-08-29T112600Z-0020-review-gate-51-since-review-446/SHA256SUMS
 e3d57e9760193d88b812c9d4ab6acd4f82efd9db9cced1061ea57ca2d74d697d  oracle/0001/evidence/2026-08-29T112600Z-0020-review-gate-51-since-review-446/findings.json
 e0eca221940ab43304b0e2e59862424abb58ca029417acce7b8adc759fe7b6f1  oracle/0001/evidence/2026-08-29T112600Z-0020-review-gate-51-since-review-446/review.json
-3f515058095b36cdeb297f824f2f2d12baff3682ebd11d9922e2e05d85f5b0fb  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/AUTHORIZED
+d18ac836931ef8909fcd6fb550de84eafbd7eb67d42bbbf380616eda33337033  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/AUTHORIZED
 fe5e0c2b6c69b04fbf7b7c08904b7faaf03788c41558286dc6cee0f286fce4f1  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/README.md
-97cf9c2b67d2bf8b0f212eb8222036acaa1895933142cab3cb1da622d38fb754  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/retry-package.json
+57bb52505210a8fdf1df99e1b2cd02189ed23136be4218845378c50c39feb9aa  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/retry-package.json
+412d69ff4f3ebf3952e0a96ad75d7ca6a42e28d5c0634b931a6339b7ef0b1c10  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/serial-gates/package-make-check-20260829T113819Z.log
+0ecffe77bed05589511eb701b9895815a5b886247524526e3a297b0fc749848e  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/serial-gates/package-make-check-20260829T113913Z.log
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/serial-gates/package-make-check-20260829T113913Z.marker
+e44efe426035d1fe7b35289d60af2a79e1eab9681f0182cca3fcead86cdedb6a  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/serial-gates/package-make-ready-20260829T114230Z.log
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/serial-gates/package-make-ready-20260829T114230Z.marker
 f67f0571f3d7fe462b3a3b1e069ed657a3195ac3e8eda79b61642005fb3d7ab5  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/serial-gates/preflight-20260829T113433Z.marker
 8b54cabe72f411fb4a40bcfee1473fbd209e75526089ff6066111367dcb5b61f  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/supervise_nix_build.py
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs

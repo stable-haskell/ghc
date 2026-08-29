@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4395,
+  "file_count": 4400,
   "files": [
     {
       "path": ".envrc",
@@ -20591,8 +20591,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/AUTHORIZED",
-      "bytes": 208,
-      "sha256": "3f515058095b36cdeb297f824f2f2d12baff3682ebd11d9922e2e05d85f5b0fb"
+      "bytes": 254,
+      "sha256": "d18ac836931ef8909fcd6fb550de84eafbd7eb67d42bbbf380616eda33337033"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/README.md",
@@ -20601,8 +20601,33 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/retry-package.json",
-      "bytes": 2306,
-      "sha256": "97cf9c2b67d2bf8b0f212eb8222036acaa1895933142cab3cb1da622d38fb754"
+      "bytes": 2785,
+      "sha256": "57bb52505210a8fdf1df99e1b2cd02189ed23136be4218845378c50c39feb9aa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/serial-gates/package-make-check-20260829T113819Z.log",
+      "bytes": 125,
+      "sha256": "412d69ff4f3ebf3952e0a96ad75d7ca6a42e28d5c0634b931a6339b7ef0b1c10"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/serial-gates/package-make-check-20260829T113913Z.log",
+      "bytes": 99790,
+      "sha256": "0ecffe77bed05589511eb701b9895815a5b886247524526e3a297b0fc749848e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/serial-gates/package-make-check-20260829T113913Z.marker",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/serial-gates/package-make-ready-20260829T114230Z.log",
+      "bytes": 100218,
+      "sha256": "e44efe426035d1fe7b35289d60af2a79e1eab9681f0182cca3fcead86cdedb6a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/serial-gates/package-make-ready-20260829T114230Z.marker",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/serial-gates/preflight-20260829T113433Z.marker",

@@ -5,8 +5,8 @@
   "package_id": "2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package",
   "goal_id": "0020",
   "revision": 49,
-  "bound_head": "537ab20782ee027b57bb77144c264636be0ca559",
-  "bound_head_short": "537ab20",
+  "bound_head": "fa43535b19779a8d827fcb97a72625add8088dd4",
+  "bound_head_short": "fa43535",
   "authorizing_design_review": "2026-08-29T112500Z-0020-rev49-cg-argv-capture-design-adversarial-review",
   "architecture_review_tag": "review-496",
   "closes_gap": "evidence_gap_live_stage1_componentsgraph_argv",
@@ -43,7 +43,7 @@
     "ac6": false,
     "wire20_permitted": false,
     "heavy_build_started": false,
-    "authorized_file_present": false,
+    "authorized_file_present": true,
     "launch_permitted": false,
     "attempt_consumed": false
   },
@@ -57,5 +57,19 @@
   ],
   "implement_commit": "de079fa",
   "flake_toggle": "optpCgArgvCaptureBuild=true (temporary; restore false after attempt)",
-  "authorized_file": "AUTHORIZED"
+  "authorized_file": "AUTHORIZED",
+  "serial_gates": {
+    "make_check": {
+      "stamp": "20260829T113913Z",
+      "marker": "serial-gates/package-make-check-20260829T113913Z.marker",
+      "check_exit": 0,
+      "log": "serial-gates/package-make-check-20260829T113913Z.log"
+    },
+    "make_ready": {
+      "stamp": "20260829T114230Z",
+      "marker": "serial-gates/package-make-ready-20260829T114230Z.marker",
+      "ready_exit": 0,
+      "log": "serial-gates/package-make-ready-20260829T114230Z.log"
+    }
+  }
 }

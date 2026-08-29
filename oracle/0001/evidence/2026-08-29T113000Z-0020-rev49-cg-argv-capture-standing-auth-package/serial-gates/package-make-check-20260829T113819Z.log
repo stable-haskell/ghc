@@ -1,0 +1,4 @@
+handoff validation FAILED
+- manifest size mismatch flake.nix
+- manifest hash mismatch flake.nix
+make: *** [validate] Error 1

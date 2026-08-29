@@ -1,3 +1,4 @@
 standing-operator-authorized AGENTS.md rule 14
 2026-08-29T113000Z rev49 cg-argv-capture diagnostic realization (NOT wire 20)
-bound_head=537ab20 implement=de079fa design_review=112500Z architecture=review-496
+bound_head=fa43535 implement=de079fa design_review=112500Z architecture=review-496
+check=20260829T113913Z ready=20260829T114230Z
