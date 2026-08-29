@@ -2,7 +2,7 @@
   "evidence_id": "2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
   "files": {
     "README.md": "99442241bc9d8fc01dee8b103525acc9ee0f21f799e2cc8e252cacdcb5612a66",
-    "SHA256SUMS": "01711cd4b9108d513683f534ee85fba8aedddda9747c21c61dc01340d8efbdac",
+    "SHA256SUMS": "b4319c5a9d12331247667b77b33d1b4860ddd58228a7754eaf460a5a5fb9d25a",
     "adversarial-review-ACCEPT-2026-08-29T024300Z.json": "b3144fc2ba3a602ab3fab5ddc3f3f39b73298b70bc7aa05292f88bec1de85777",
     "append-only-sampler-hash-refreeze-20260829T032700Z.json": "ca8596a2ab3f8f060526f37195445d654b06a37e7c8596943f7e9fa7069fcf49",
     "attempt-consumed.json": "a6ac4dabbdc03668aa6f9b5130d7abe5e56b3d06356d89542ea341db85a1198b",
@@ -52,6 +52,7 @@
     "slice-record.json": "b1bb4664a808ee1cfe17a5fdbd5966f873ecfb90512e42e1ae09a064a0fefba3",
     "staging-hygiene-record.json": "910052f515dd84c4422a0d3fb653653078c1a2349dfb172883a3a5d5bbc06be1",
     "standing-goal-0020-limits.json": "52359a54b2791198481c8b8817d2c78daf0ee716e1cc1fa87322494912a2f869",
+    "superseded-by-034500Z-append-only.json": "e731e2ed9bd70b2fe8f622839080980af309b0a9dd0f3c15d5064c70549f5aba",
     "supervised-capture-20260829T024541Z.log": "4a22de9b1021ff344beb59d98c54e830ea42fca72e5c6fcd47aa82fc0a984ee0",
     "supervised-capture-20260829T024541Z.marker": "2539c85de9466d4a7f571340aaf04e2d4dbfd5050179a8cade532e15d666f057",
     "supervised-capture-outcome.json": "897b6de402c1f663cc84a411f700bc8d6213d1cdea570bee8dec189b73457a76"

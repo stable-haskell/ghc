@@ -55,6 +55,7 @@ BOUND_INTEGRATION_COMMITS = {
     "review_446": "69c40007fef6dc08917f97293d9f10a223245d54",
     "fast_client_exit_diagnosis": "f5527eabaa4a2c873f2f97dbded43ee705fbe0a4",
     "boundary_harness_correction": "758d2f5b76a904f110aa3399b3c10dac4ff6adfa",
+    "candidate_identity_abort_fix": "5a934f820aa76b466aaeb9c4f9ea1c785a44f16e",
 }
 
 REQUIRED_RUNNER_PATHS = {
@@ -65,7 +66,7 @@ REQUIRED_RUNNER_PATHS = {
 }
 
 ONE_SHOT_EVIDENCE_ID = (
-    "2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+    "2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
 )
 
 # Authoritative staged-package digest command (binary-safe). Plain

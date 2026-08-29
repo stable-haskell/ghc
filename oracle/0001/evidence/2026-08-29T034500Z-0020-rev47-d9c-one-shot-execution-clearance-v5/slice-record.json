@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "kind": "slice_record",
+  "evidence_id": "2026-08-29T014500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "parent_evidence_id": "2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "slice": "output-installable-drv-out-deny-only",
+  "live_probe_permitted": false
+}

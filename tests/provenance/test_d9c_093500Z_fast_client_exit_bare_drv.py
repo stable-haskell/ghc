@@ -55,7 +55,7 @@ CONSUMED_093500Z = (
 ACTIVE = (
     ROOT
     / "oracle/0001/evidence"
-    / "2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+    / "2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
 )
 BOUNDARY_014500Z = (
     ROOT

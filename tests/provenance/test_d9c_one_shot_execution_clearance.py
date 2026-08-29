@@ -560,6 +560,10 @@ class OneShotBindingProvenanceTests(unittest.TestCase):
             EVIDENCE.name,
             "2026-08-29T014500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
         )
+        self.assertNotEqual(
+            EVIDENCE.name,
+            "2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+        )
         self.assertFalse((EVIDENCE / "AUTHORIZED").exists())
 
     def test_resource_envelope_and_budget_bound(self) -> None:

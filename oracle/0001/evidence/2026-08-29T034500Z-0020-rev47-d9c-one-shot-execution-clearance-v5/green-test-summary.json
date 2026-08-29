@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "kind": "green_test_summary",
+  "evidence_id": "2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "focused_tests_pending_package_commit": false,
+  "invalidation_record": "invalidated-gate-slice1-protected-surface-2026-08-28T1320Z.json",
+  "preflight_flake_invalidation_record": "invalidated-gate-preflight-launchbinding-flake-2026-08-28T135600Z.json",
+  "note": "034500Z deny-only; focused oneshot+093500Z+023500Z suites green; live false.",
+  "fix_accept_review": "../2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/adversarial-review-ACCEPT-2026-08-29T034000Z.json",
+  "oneshot_focused_ok": true
+}

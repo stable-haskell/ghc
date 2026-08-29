@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "kind": "superseded_by_append_only",
+  "evidence_id": "2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "superseded_by": "2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "reason": "Consumed capture + candidate-identity abort fix; active deny moves to 034500Z",
+  "capture_result_sha256_immutable": "6ac5e648dc28c736bf2a5ca88d4eac2998e1f1d237694f7d96142743a91289f0",
+  "live_reuse_forbidden": true,
+  "same_package_retry_forbidden": true
+}

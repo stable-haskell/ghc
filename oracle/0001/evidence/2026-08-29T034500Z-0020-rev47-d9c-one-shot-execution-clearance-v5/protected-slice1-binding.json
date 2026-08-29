@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "kind": "protected_slice1_binding",
+  "path": "tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py",
+  "git_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857",
+  "byte_identical_required": true,
+  "live_probe_permitted": false
+}

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_flaky_gate_record",
+  "status": "invalidated_not_green",
+  "classification": "timing_flake_unresolved",
+  "parent_commit": "110907d6132feeb0d6b41728aaa8337c3a59c21d",
+  "package_context": "topology full-path equality remediation that became f1443fc; first make check failed, later green rerun separate",
+  "failed_gate": "make check",
+  "failed_target": "d9c-attribution-probe-check",
+  "failure_summary": "test_default_execution_preflight_deps_are_concrete raised d9c_subprocess_budget.LaunchBindingError: exited child cannot bind to reserved slot during check_probe_resources / physical_memory_used_fraction preflight subprocess launch.",
+  "error_class": "d9c_subprocess_budget.LaunchBindingError",
+  "error_message": "exited child cannot bind to reserved slot",
+  "failing_test": "tests.provenance.test_d9c_live_attribution_probe_execution_preflight.D9cExecutionPreflightHookTests.test_default_execution_preflight_deps_are_concrete",
+  "make_check_log": "invalidated-make-check-2026-08-28T135600Z-preflight-launchbinding-flake.log",
+  "make_check_log_sha256": "a02088afa193b9b7416559df273fa969de50e6c301e4f51dfd401337fe94f400",
+  "source_external_path": "/tmp/110907d-remediation-make-check.log",
+  "later_green_rerun_external_path": "/tmp/110907d-remediation-make-check-2.log",
+  "later_green_does_not_overwrite_this_record": true,
+  "does_not_claim_green": true,
+  "does_not_claim_root_cause": true,
+  "live_probe_permitted": false,
+  "probe_execution_permitted": false
+}
