@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "attempt-outcome",
+  "not_an_oracle": true,
+  "package_id": "2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package",
+  "done_exit": 0,
+  "wall_seconds": 2503.4,
+  "out": "2qr8q28vd0gjccmlj2iwkmic5zns9z2w-ghc-jvm-native-oracle-9.14",
+  "capture_records": 2,
+  "capture_files": [
+    "cg-argv-7053-1788004600892383000-a7a9641d.json",
+    "cg-argv-9587-1788004602084228000-7100f12f.json"
+  ],
+  "flake_restored": true,
+  "authorized_consumed": true,
+  "ac6": false,
+  "note": "Two OptPCgArgvCapture records; post-rewrite -I/-optP/-outputdir under .p-det-optp-out-stable/stage1/... relative shadows."
+}

@@ -43,9 +43,9 @@
     "ac6": false,
     "wire20_permitted": false,
     "heavy_build_started": true,
-    "authorized_file_present": true,
-    "launch_permitted": true,
-    "attempt_consumed": false,
+    "authorized_file_present": false,
+    "launch_permitted": false,
+    "attempt_consumed": true,
     "launch_permitted_by": "2026-08-29T114500Z-0020-rev49-cg-argv-capture-launch-review"
   },
   "preflight_required": [
@@ -74,5 +74,11 @@
     }
   },
   "authorizing_launch_review": "2026-08-29T114500Z-0020-rev49-cg-argv-capture-launch-review",
-  "heavy_build_started_at_utc": "2026-08-29T11:49:55Z"
+  "heavy_build_started_at_utc": "2026-08-29T11:49:55Z",
+  "attempt_outcome": {
+    "done_exit": 0,
+    "wall_seconds": 2503.4,
+    "out": "2qr8q28vd0gjccmlj2iwkmic5zns9z2w",
+    "capture_records": 2
+  }
 }

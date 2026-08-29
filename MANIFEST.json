@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4403,
+  "file_count": 4411,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 113365,
-      "sha256": "2f487421f2113e0c71cc6f86746e677f71f0cac4cab91bfd2e422839b72cdfee"
+      "bytes": 113971,
+      "sha256": "9aedcf823d010c0ddac9b1da36200e0fdce7d5f745fe28a4bd2668682567f1bc"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -202,7 +202,7 @@
     {
       "path": "flake.nix",
       "bytes": 3684,
-      "sha256": "645e9921c854c2920e91af80817125b1969219fa7b17bc55f3ee1f31cdfecf54"
+      "sha256": "bf2d908e57efb433490dfe9868a066143e078c881ad387cac5d6d82fc984059f"
     },
     {
       "path": "goal-prompts/0000-repository-foundation-and-pins.goal",
@@ -20590,7 +20590,7 @@
       "sha256": "e0eca221940ab43304b0e2e59862424abb58ca029417acce7b8adc759fe7b6f1"
     },
     {
-      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/AUTHORIZED",
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/AUTHORIZED.consumed",
       "bytes": 254,
       "sha256": "c0a39062e5f6ece62b3063a1bdd47adb828e77295577a416959a35dfd29b984c"
     },
@@ -20600,9 +20600,34 @@
       "sha256": "fe5e0c2b6c69b04fbf7b7c08904b7faaf03788c41558286dc6cee0f286fce4f1"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/conclusion.json",
+      "bytes": 648,
+      "sha256": "2eb824bc30e473d8e1ce287d17b7419723a0e19503e967faaf350a945511525e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/harvested-cg-argv-capture/cg-argv-7053-1788004600892383000-a7a9641d.json",
+      "bytes": 8797,
+      "sha256": "6b4de36d805583fa612398c51ce4054bc2b3a1130c62cd071a40f071efb99112"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/harvested-cg-argv-capture/cg-argv-9587-1788004602084228000-7100f12f.json",
+      "bytes": 7813,
+      "sha256": "02cad3791a33552f0b2e4abf54ae460499f2cdff28ed40c4554ce91c8835f209"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/nix-build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/nix-build.stderr.log",
+      "bytes": 278701,
+      "sha256": "0bdd29c7e351a7cc9780de6143f2ff59cb8c46900bf15cf355dc23050f642f16"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/retry-package.json",
-      "bytes": 3023,
-      "sha256": "be453e55ab9a1f28e5d5b52446c9c8eaf4091a5c114ac305b21091eda5043555"
+      "bytes": 3172,
+      "sha256": "bcc22f825b057fd00e2296e0040c333444f53f3089bc61837a238f5f3a8fae61"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/serial-gates/package-make-check-20260829T113819Z.log",
@@ -20635,9 +20660,24 @@
       "sha256": "f67f0571f3d7fe462b3a3b1e069ed657a3195ac3e8eda79b61642005fb3d7ab5"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/supervise.pid",
+      "bytes": 5,
+      "sha256": "6b2361a84616299275442f6e0921943594cdad889c2e8e504ed7e8ed46d072c3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/supervise.stdout",
+      "bytes": 4483,
+      "sha256": "c4561308c4d028dfa34daefe8815dd681a8f62c7aa9bd30c0ae45b3986effa6d"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/supervise_nix_build.py",
       "bytes": 5560,
       "sha256": "8b54cabe72f411fb4a40bcfee1473fbd209e75526089ff6066111367dcb5b61f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/wrapper.log",
+      "bytes": 4483,
+      "sha256": "c4561308c4d028dfa34daefe8815dd681a8f62c7aa9bd30c0ae45b3986effa6d"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T114500Z-0020-rev49-cg-argv-capture-launch-review/README.md",
