@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "kind": "cross_realization_host_argv_comparison",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T015500Z-0020-rev49-host-cg-argv-same-drv-check-standing-auth-package/comparison",
+  "goal_id": "0020",
+  "revision": 49,
+  "pair": {
+    "drv": "cqdyhxrjf47gfqc6bccgf1m0wrc32v2r-ghc-jvm-native-oracle-9.14.drv",
+    "baseline_out": "3h1j8bps6mh9gj1ba3ah2a5jpbim2g78-ghc-jvm-native-oracle-9.14",
+    "check_out": "yw2v17c59hxrfkzi2gfl3yg1572j7l7d-ghc-jvm-native-oracle-9.14",
+    "check_exit": 1,
+    "wall_seconds": 2926.9,
+    "baseline_preserved": true
+  },
+  "hi_facts": {
+    "host_flag_hash_baseline": "e1be0f6453b1decb51f5ebdefeb69580",
+    "host_flag_hash_check": "e1be0f6453b1decb51f5ebdefeb69580",
+    "host_flag_hash_equal": true,
+    "build_flag_hash_both": "f2e34e3ef9598400b130957c88ccb4d3",
+    "host_iface_hash_both": "1285936c54fff4999cb5344f6617a2a1"
+  },
+  "primary_host_records": {
+    "baseline": "2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/harvested-cg-argv-capture/cg-argv-60466-1788010990451347000-c657defe.json",
+    "check": "harvested-cg-argv-capture-check/cg-argv-89148-1788055967069088000-0f35caab.json"
+  },
+  "d12_comparison": {
+    "tokens_equal": true,
+    "class_diffs": {},
+    "d12_token_sha256_both": "2989fdb6d020981ec5cc31320e959767f892c57d20664fbf6aa71c46cb149fb1",
+    "includePaths_via_dash_I": [
+      ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen",
+      ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/global-autogen",
+      ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build"
+    ],
+    "opt_P_signature_via_optP": [
+      ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h"
+    ],
+    "outdir_family": ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "picPOpts": "ABSENT"
+  },
+  "non_cpp_diffs": {
+    "full_rsp_sha_differs": true,
+    "cause": "sandbox -optc-ffile-prefix-map and -ghcversion-file build-nonce paths differ; not D12 fingerprintDynFlags cpp members"
+  },
+  "verdict": {
+    "exact_member_named": false,
+    "exact_member": null,
+    "reason": "Host D12-mapped post-rewrite tokens are byte-identical across baseline/check and host ComponentsGraph flag hashes are equal (e1be0f64). Fail-closed naming rule requires exactly one differing D12 class — none differ. Same-drv nondeterminism (exit=1, alternate out yw2v17c) is therefore NOT explained by host ComponentsGraph fingerprintDynFlags cpp path strings on this pair.",
+    "remaining_evidence_gap": "same_drv_nondeterminism_outside_host_componentsgraph_d12_tokens",
+    "prior_gap_status": "cross_realization_host_componentsgraph_live_argv_comparison closed for the capture-enabled cqdyhxrj pair without naming a D12 member; historical residual hashes b43d8aa3/13aa0237/b839a31c still lack live argv from those outs",
+    "ac6": false,
+    "fix_permitted": false,
+    "launch_permitted_now": false
+  }
+}

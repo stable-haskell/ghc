@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-30T030500Z-0020-rev49-host-cg-argv-same-drv-compare-adversarial-review",
+  "subject": "2026-08-30T015500Z-0020-rev49-host-cg-argv-same-drv-check-standing-auth-package/comparison+conclusion",
+  "verdict": "ACCEPT",
+  "exact_member_named": false,
+  "gap_label_accepted": true,
+  "remaining_evidence_gap": "same_drv_nondeterminism_outside_host_componentsgraph_d12_tokens",
+  "ac6": false,
+  "fix_permitted": false,
+  "launch_permitted_now": false,
+  "p0": [],
+  "p1": [
+    "discarded unreproducible blob_sha256; use d12_token_sha256 2989fdb6…"
+  ],
+  "p2": [
+    "wrapper check_out empty; yw2v17c from nix stderr/store",
+    "check harvest embeds baseline store hash in -i paths (LBI-sticky pattern)"
+  ],
+  "p0_count": 0,
+  "p1_count": 1,
+  "p2_count": 2,
+  "text": "ACCEPT. Host D12 tokens and flag hash e1be0f64 equal across same-drv pair; exact member unnamed; nondeterminism outside that surface; permissions false."
+}
