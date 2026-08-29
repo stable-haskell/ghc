@@ -4152,10 +4152,10 @@ f906d494fd35147d2e220796864db672c4130c89701c09cb6f839f8ef368024b  oracle/0001/ev
 678306caa9fd44a9c3b15b9f279d7a10c0592d68ac406e15511efc928e5b0ecf  oracle/0001/evidence/2026-08-29T130000Z-0020-rev49-host-bootstrap-with-compiler-wrap-adversarial-review/README.md
 ef2d8491cef4c0a58e46e211824f4a0ec78420e81bf80df59b04a78effdfe818  oracle/0001/evidence/2026-08-29T130000Z-0020-rev49-host-bootstrap-with-compiler-wrap-adversarial-review/SHA256SUMS
 32cf2d4beecd364a33ab1cbef262480d45cf5d5179352f508ea59f7d1b1a0d48  oracle/0001/evidence/2026-08-29T130000Z-0020-rev49-host-bootstrap-with-compiler-wrap-adversarial-review/review.json
-fa77431004194ad07de8f87a0eb37c459b943a4dd3503e096fffe51768b49af4  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/AUTHORIZED
+73f8d5acfaf62b78d4afb61e74f7ed85cfbf232179157e84c1a8b91229bc2a5c  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/AUTHORIZED
 62a39e21fa8f8f5a9ef653895a265fb55ccfe357211cd5b5c0ae1ab41d7198f6  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/README.md
-993bc9c5c799d3462007aa7070619c90fab7591843d3b5d7bb9582bb054b0191  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/SHA256SUMS
-015fe1dd75a74558d4019f3d55c6d887d54c5f67d314850a2884e5b6e1383bf7  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/retry-package.json
+9c42c21e1e013e1ea9ed6c059ed4b9f43e76d8aa0161f11a7b5405ffa36d1f14  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/SHA256SUMS
+a1fd8183426916af8478234415b258b75a511286faf37bd3805ff48e74e3df9e  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/retry-package.json
 a7570dae562eea9a68c9c6ee398bb1fca534c908efbf1a8fa6ac308a4175d4a6  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/serial-gates/package-make-check-20260829T131131Z.log
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/serial-gates/package-make-check-20260829T131131Z.marker
 2407ecadcd45535f412621d4f1df2b5989b7154232d8ae500a256aa498ae300e  oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/serial-gates/package-make-ready-20260829T131539Z.log

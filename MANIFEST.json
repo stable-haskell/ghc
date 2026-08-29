@@ -20777,7 +20777,7 @@
     {
       "path": "oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/AUTHORIZED",
       "bytes": 281,
-      "sha256": "fa77431004194ad07de8f87a0eb37c459b943a4dd3503e096fffe51768b49af4"
+      "sha256": "73f8d5acfaf62b78d4afb61e74f7ed85cfbf232179157e84c1a8b91229bc2a5c"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/README.md",
@@ -20787,12 +20787,12 @@
     {
       "path": "oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/SHA256SUMS",
       "bytes": 825,
-      "sha256": "993bc9c5c799d3462007aa7070619c90fab7591843d3b5d7bb9582bb054b0191"
+      "sha256": "9c42c21e1e013e1ea9ed6c059ed4b9f43e76d8aa0161f11a7b5405ffa36d1f14"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/retry-package.json",
       "bytes": 3384,
-      "sha256": "015fe1dd75a74558d4019f3d55c6d887d54c5f67d314850a2884e5b6e1383bf7"
+      "sha256": "a1fd8183426916af8478234415b258b75a511286faf37bd3805ff48e74e3df9e"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/serial-gates/package-make-check-20260829T131131Z.log",
