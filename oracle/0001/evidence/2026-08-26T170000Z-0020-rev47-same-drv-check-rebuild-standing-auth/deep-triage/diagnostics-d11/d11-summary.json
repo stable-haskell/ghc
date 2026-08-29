@@ -1,0 +1,185 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "diagnostic": "D11",
+  "evidence_id": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth",
+  "baseline_out": "rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14",
+  "check_out": "mbc1anadgvqxnf2rpl25cxp9rzwq3njm-ghc-jvm-native-oracle-9.14",
+  "method": "Reuse committed show-iface-deep dumps + hi-census-summary; strip decl fingerprint hex lines and Self-Recomp/ABI header hash lines; normalize /nix/store/<32>-; classify remaining diffs.",
+  "census_facts": {
+    "changed_hi_and_hi_boot": 9558,
+    "primary_class_counts": {
+      "flags_fingerprint_class": 3473,
+      "abi_or_src_changed": 3905,
+      "parse_failed_excluded": 1257,
+      "interface_hash_only": 923
+    },
+    "flags_fingerprint_only_iface_stable": 2937,
+    "abi_or_src_with_src_flags_stable_abi_iface_orphan": 3858,
+    "abi_or_src_with_src_hash_in_differing_fields": 11,
+    "note_3858": "Counted from hi-census.ndjson: primary=abi_or_src_changed, src_equal=true, flags_equal=true, differing_fields=['ABI hash','interface hash','orphan hash']."
+  },
+  "targets": [
+    {
+      "id": "stage1_Cabal_ComponentsGraph",
+      "role": "stage1_flags_fingerprint_class_representative",
+      "stem": "cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi",
+      "hi_rel": "cabal-store/stage1/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/ComponentsGraph.hi",
+      "orig_show_iface": "deep-triage/show-iface-deep/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.orig.txt",
+      "check_show_iface": "deep-triage/show-iface-deep/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.check.txt",
+      "header_field_compare": {
+        "differing": {
+          "flag hash": {
+            "orig": "3cf19e75df7e84b0b93c2469dad44b41",
+            "check": "9931b7bab8523600e0c4331eed153fed"
+          },
+          "flags: fingerprint": {
+            "orig": "3cf19e75df7e84b0b93c2469dad44b41",
+            "check": "9931b7bab8523600e0c4331eed153fed"
+          }
+        },
+        "equal": {
+          "ABI hash": "9917dcefedf74a04eacf57a370b9e746",
+          "interface hash": "46e448616a5470b774cd87aa0e3c9f25",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+        }
+      },
+      "body_compare": {
+        "body_line_count_orig": 251,
+        "body_line_count_check": 251,
+        "body_equal_after_hash_strip_and_store_norm": true,
+        "remaining_diff_count": 0,
+        "remaining_orphan_like_lines": 0,
+        "remaining_usage_or_import_fp_lines": 0,
+        "remaining_other_lines": 0,
+        "remaining_store_path_string_diffs": 0,
+        "other_samples": [],
+        "line_count_mismatch": false
+      }
+    },
+    {
+      "id": "lib_Cabal_ComponentsGraph",
+      "role": "stage2_lib_abi_orphan_cascade_representative",
+      "stem": "lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi",
+      "hi_rel": "lib/aarch64-apple-darwin/Cabal-3.17.0.1/Distribution/Backpack/ComponentsGraph.hi",
+      "orig_show_iface": "deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.orig.txt",
+      "check_show_iface": "deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.check.txt",
+      "header_field_compare": {
+        "differing": {
+          "ABI hash": {
+            "orig": "f944ecda5bc85de8d13ccc48f4d54cc1",
+            "check": "2b9592392edaf5800160eed2807ae14e"
+          },
+          "interface hash": {
+            "orig": "2b0cd134384d2aa13361ca3e9800f77c",
+            "check": "6f99328b72c5a987d61930e815ad1820"
+          },
+          "orphan-like hash": {
+            "orig": "da51e9a0c0141d002a02107fc3cbb069",
+            "check": "a460884932a01a5377dc35ea63c4fa6a"
+          }
+        },
+        "equal": {
+          "export avails hash": "4c4aa66901fb66ee976705e3f1595215",
+          "flags: fingerprint": "fingerprint: 535a1535304ffa93679cef9fa46468bc",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "opt hash": "8f956f4cc63b417158715e07db9d0546",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007",
+          "src hash": "fe6b9b4e6492d6be031c48ed57f741a0"
+        }
+      },
+      "body_compare": {
+        "body_line_count_orig": 266,
+        "body_line_count_check": 266,
+        "body_equal_after_hash_strip_and_store_norm": false,
+        "remaining_diff_count": 18,
+        "remaining_orphan_like_lines": 0,
+        "remaining_usage_or_import_fp_lines": 18,
+        "remaining_other_lines": 0,
+        "remaining_store_path_string_diffs": 0,
+        "other_samples": [],
+        "line_count_mismatch": false
+      }
+    },
+    {
+      "id": "lib_Paths_Cabal",
+      "role": "paths_src_abi_special_case",
+      "stem": "lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi",
+      "hi_rel": "lib/aarch64-apple-darwin/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "orig_show_iface": "deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+      "check_show_iface": "deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+      "header_field_compare": {
+        "differing": {
+          "ABI hash": {
+            "orig": "5a1e8a6177468c1410fe1db4fed68f3d",
+            "check": "fcd16916bea598cdcc1a64bacb3bfd8c"
+          },
+          "interface hash": {
+            "orig": "dfd8bd09841877cc2f262bad49442060",
+            "check": "416c3bf2f6980e728e2f9fb512a9aaa0"
+          },
+          "src hash": {
+            "orig": "eafa2c921a78178169d018b0f386ab51",
+            "check": "569b96ae469fabf37c7da88f942da80b"
+          }
+        },
+        "equal": {
+          "export avails hash": "df36350d52843c8670a2386cfe6386b2",
+          "flags: fingerprint": "fingerprint: 4f8ef17ca3346740914e8ace07e0131b",
+          "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+          "opt hash": "8f956f4cc63b417158715e07db9d0546",
+          "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+          "orphan-like hash": "31427dcccd228f16c90eaac199127c6f",
+          "plugin hash": "ad164012d6b1e14942349d58b1132007"
+        }
+      },
+      "body_compare": {
+        "body_line_count_orig": 746,
+        "body_line_count_check": 746,
+        "body_equal_after_hash_strip_and_store_norm": true,
+        "remaining_diff_count": 0,
+        "remaining_orphan_like_lines": 0,
+        "remaining_usage_or_import_fp_lines": 0,
+        "remaining_other_lines": 0,
+        "remaining_store_path_string_diffs": 0,
+        "other_samples": [],
+        "line_count_mismatch": false
+      }
+    }
+  ],
+  "facts": [
+    "FACT: Out paths rrrvffhf\u2026 vs mbc1anad\u2026 are the Nix content-addressed pair for the 170000Z same-drv check-rebuild MISMATCH.",
+    "FACT: Census primary classes \u2014 abi_or_src_changed 3905; flags_fingerprint_class 3473; interface_hash_only 923; parse_failed_excluded 1257.",
+    "FACT: 3473/3473 flags_fingerprint_class rows have abi_equal and src_equal; 2937 differ only in flag hash / flags fingerprint.",
+    "FACT: 3858/3905 abi_or_src_changed rows have src_equal and flags_equal and differ in ABI + interface + orphan hashes only (not src).",
+    "FACT: stage1 ComponentsGraph show-iface body is equal after hash-line strip; sole header drift is flag hash (3cf19e75\u2026 vs 9931b7ba\u2026).",
+    "FACT: lib ComponentsGraph show-iface \u2014 src hash and flags fingerprint equal; header drifts ABI + interface + orphan-like; remaining body diffs after hash-line strip are exclusively imported usage/module fingerprints (18 lines); zero store-path string diffs in those lines.",
+    "FACT: lib Paths_Cabal show-iface body (Core/usages text) is equal after hash-line strip; header drifts are ABI + interface + src; flags fingerprint equal; binary embeds rrrvffhf on both sides (0 mbc1anad).",
+    "FACT (prior D6/D7): check Paths_Cabal mi_sr_src_hash 569b96ae\u2026 is not MD5 of any preserved post-build file scanned; preserved Paths_Cabal.hs MD5 equals baseline src hash eafa2c92\u2026."
+  ],
+  "hypotheses": [
+    "HYPOTHESIS: Stage1 flag-hash drift is fingerprintDynFlags input that is not printed in GHC 9.8.4 show-iface (flag hash only).",
+    "HYPOTHESIS: Stage2/lib ABI+orphan cascade is driven by upstream module fingerprint drift (including Paths-like equal-ppr ABI drift and/or orphan-instance fingerprint nondeterminism), not by local source or flags on the representative Cabal modules.",
+    "HYPOTHESIS: Equal printed Core with unequal decl ABI fingerprints implies unprinted fingerprint inputs and/or nondeterministic fingerprinting (D6 open item); not resolved here."
+  ],
+  "leading_cause_characterization": {
+    "label": "hi_fingerprint_hash_drift_with_equal_printed_core",
+    "smallest_falsifiable_observable": "Decoded .hi show-iface differs in Self-Recomp/ABI fingerprint fields (stage1: flag hash only with equal body; stage2/lib: ABI/interface/orphan-like header drift plus imported usage fingerprint cascade with otherwise equal body; Paths: ABI/interface/src with equal body) while printed Core matches after stripping hash lines; check-out hash mbc1anad is not embedded as a differing store-path string in the representative dumps.",
+    "not_supported_as_leading": [
+      "check-out path mbc1anad embedded in representative .hi / Paths.hs",
+      "sandbox nonce OptP path class (wire-19 historical; zero here)",
+      "Cabal post-iface Paths rewrite (D9a falsified)"
+    ]
+  },
+  "gates": {
+    "ac6": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "characterization_sufficient_for_fix": false,
+    "heavy_build_permitted": false,
+    "reason_no_fix": "Leading observable is fingerprint/hash drift with equal printed Core; causal DynFlags / orphan / decl fingerprint input still unnamed. No deterministic recipe edit is justified."
+  }
+}
