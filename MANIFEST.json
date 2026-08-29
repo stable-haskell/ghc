@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4231,
+  "file_count": 4234,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 110690,
-      "sha256": "a0ce0a1a94ab9c5f7dbe9e93fa23087caa9513bf295413778567bd95709ae7d0"
+      "bytes": 110352,
+      "sha256": "fb9c9c3fa4d5a434612d2a868259686402830d1db32bee06be4b5374ac6aa332"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -19100,6 +19100,11 @@
       "sha256": "a92e7c3afe4c7e80fe6538059fc7e05b7e92350dc340894ccdc5afd3cbb5edbc"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/AUTHORIZED",
+      "bytes": 166,
+      "sha256": "9bf0881dac51bc600dea1f99bf367dab449105568a05068b077a11bb55a07811"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/CHECK-SEMANTICS.md",
       "bytes": 303,
       "sha256": "6060c7df4624fedf72cb1c4bd94eb2b26c45b7fc72598003af08b68ea45f2ac4"
@@ -19112,12 +19117,22 @@
     {
       "path": "oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/SHA256SUMS",
       "bytes": 567,
-      "sha256": "eae90f8c02797662ee34c6fdb393692af7e9df24a25a465a2c1d863de5bb1e47"
+      "sha256": "d0cf06c90b756f4c560356ed44eb508b2e5d0b770de3e934e1da685bb2b95ef3"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/retry-package.json",
-      "bytes": 3095,
-      "sha256": "eda2348b147248e71255cb089f3663768e0c971217172825bfa142b8f28064ac"
+      "bytes": 3172,
+      "sha256": "7929aa16e0b1eb3188c80f7b894aadee82e96e9dd94e02c8ddae9e6a723be134"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/serial-gates/package-make-check-20260829T065330Z.marker",
+      "bytes": 240,
+      "sha256": "1dd656f814dfb76c61a299d51cc457e9a798b6f59b4608a05b753097ab0d9ad2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/serial-gates/package-make-ready-20260829T070419Z.marker",
+      "bytes": 240,
+      "sha256": "6feaff5ae019b2b7f004a87213ff0e410d0ef4cf2896c0ad5ea9c63330dbcd8e"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T064500Z-0020-rev48-standing-auth-retry-package-review/README.md",

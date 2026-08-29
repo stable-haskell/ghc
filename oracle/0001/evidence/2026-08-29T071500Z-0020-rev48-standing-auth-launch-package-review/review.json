@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "kind": "independent_launch_package_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-29T071500Z-0020-rev48-standing-auth-launch-package-review",
+  "reviewer": "independent-subagent",
+  "agent_id": "e10103f4-78fe-4f11-b717-d862a0adc995",
+  "package_id": "2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package",
+  "bound_head_verified": true,
+  "serial_gates_verified": true,
+  "authorized_present": true,
+  "helper_sha_match": true,
+  "caps_match_rule14": true,
+  "not_same_drv_check_of_pre_rev48": true,
+  "wire20_permitted": false,
+  "ac6": false,
+  "package_accepted": true,
+  "launch_permitted": true,
+  "heavy_build_permitted": true,
+  "p0": [],
+  "p1": [],
+  "p2": [
+    "Untracked residual serial-gates/package-make-check-20260829T064519Z.{marker,log} (check_exit=2) remain in the package directory; not cited as the green gate and not in SHA256SUMS."
+  ],
+  "verdict_text": "ACCEPT one Rule-14 supervised offline first realization of .#native-ghc. Re-verified bound_head, helpers, 065500Z design ACCEPT, AUTHORIZED, Rule-14 caps, and green 065330Z/070419Z markers."
+}
