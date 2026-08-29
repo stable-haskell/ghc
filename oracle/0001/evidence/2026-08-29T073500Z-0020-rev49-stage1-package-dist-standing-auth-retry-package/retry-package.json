@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-retry-package",
+  "not_an_oracle": true,
+  "package_id": "2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package",
+  "goal_id": "0020",
+  "revision": 49,
+  "bound_head": "7d154b54fed11e4c88b9f3ad41abeb84d965e2a7",
+  "bound_head_short": "7d154b5",
+  "authorizing_design_review": "2026-08-29T074000Z-0020-rev49-stage1-package-dist-configure-adversarial-review",
+  "characterization": "2026-08-29T073000Z-0020-rev49-stage1-package-dist-build-configure",
+  "parent_consumed_attempt": "2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package",
+  "standing_operator_authorization": "AGENTS.md rule 14 (after package/launch review ACCEPT + AUTHORIZED file)",
+  "helper_sha256": "f982f9f8ea58a07809c46b7fd7fa20058564172184e98dc4ae0bc403906afd15",
+  "cabal_e1_sha256": "f0a5675fea3026121da8a09445480f7a85ded3675e78216892a5870e372e98a5",
+  "fix_summary": "Accept stage1|stage2 in package-dist build/ configure-header materialize predicate",
+  "why_not_same_drv_check": "Rev49 changes optp helper; prior Rev48 drv w4ar79dw\u2026 failed. First action after AUTHORIZED is one new supervised offline realization, not --check of the failed/incomplete out.",
+  "stale_post_check_note": "072252Z was incomplete MANIFEST vs preserved run files; not a gate for this package",
+  "permitted_action_after_authorized": "exactly one supervised offline nix build of .#native-ghc (--max-jobs 1 --cores 4; substitute false; no --rebuild; wall 14400; no-output 3600)",
+  "immutable_argv_template": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev49-first"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true
+  },
+  "gates": {
+    "ac6": false,
+    "wire20_permitted": false,
+    "heavy_build_started": false,
+    "authorized_file_present": false,
+    "launch_permitted": false,
+    "reason_launch_false": "Design ACCEPT 074000Z recorded; launch_permitted false until independent launch-package review ACCEPT and AUTHORIZED"
+  },
+  "preflight_required": [
+    "make doctor",
+    "make validate",
+    "make check",
+    "make ready",
+    "no nix orphans",
+    "resources under hard caps"
+  ]
+}
