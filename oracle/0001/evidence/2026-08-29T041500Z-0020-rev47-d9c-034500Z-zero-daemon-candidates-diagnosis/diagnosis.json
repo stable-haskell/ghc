@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "kind": "zero_daemon_candidates_while_alive_diagnosis",
+  "evidence_id": "2026-08-29T041500Z-0020-rev47-d9c-034500Z-zero-daemon-candidates-diagnosis",
+  "consumed_capture_evidence_id": "2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "attribution_probe_result_sha256": "78784d49bd5578e51d32881c27014d7044c535d5ecd6f210776e34137914e831",
+  "bounded_discovery_trace_sha256": "d3b22733f628518a9eadf007999f93c1cf985aa35697b95002041e808b9884f1",
+  "process_shape_snapshot_sha256": "a23ea3949b5d69d2de60d661f627078e7f660d5b89022bae787f75460ab742f4",
+  "verified_facts": [
+    {
+      "fact": "attribution-probe-result.json: outcome token-association-failure; classification_reason zero_daemon_candidates_while_alive; attribution_worst_state ok; stop_reason null; pid_reuse_detected false; polls_while_client_alive 169; polls_with_daemon_candidate 0; associated_daemon_pid null; client_exit_elapsed_seconds ~45.698; stimulus_window_observed true; supervisor_exit_code 0.",
+      "source": "034500Z/attribution-probe-result.json"
+    },
+    {
+      "fact": "probe.stderr shows the stimulus .drv was listed and building started; build completed (store out was present after the attempt before baseline restore delete).",
+      "source": "034500Z/probe.stderr; attempt-consumed.json"
+    },
+    {
+      "fact": "Final bounded-discovery-trace status ok; step_2_client_pgid 94604; nix_candidates [63990 nix-daemon, 94604 nix/client, 94611 nix-daemon]; step_4_nix_args_pids [63990, 94611]; associated_daemon_pid null; complete_tree_pids []; daemon_descendant_pids [].",
+      "source": "034500Z/bounded-discovery-trace.json"
+    },
+    {
+      "fact": "Observer budget telemetry on the last poll: ps_commands_used 6; stopped_early false; stop_reason null; both step_4 identity queries returncode 0.",
+      "source": "034500Z/bounded-discovery-trace.json observer_budget_telemetry"
+    },
+    {
+      "fact": "process-shape-snapshot status unavailable reason no_process_rows_recorded despite step_4 querying two daemons.",
+      "source": "034500Z/process-shape-snapshot.json"
+    },
+    {
+      "fact": "Soft-continue path: ProbeAttributionRecordingObserver returns without fail-closed stop when sample.note is exactly 'no drv-token daemon candidate', leaving attribution_worst_state ok across many polls.",
+      "source": "scripts/d9c_live_attribution_probe.py"
+    },
+    {
+      "fact": "sample_ps_rows_bounded no-token path calls fail(UNAVAILABLE, 'no drv-token daemon candidate') without rows=; _bounded_sample_fail defaults rows to []. That empty list is what process_shape_payload maps to no_process_rows_recorded.",
+      "source": "scripts/nix_tree_attribution.py:_sample_ps_rows_impl; d9c_live_attribution_probe.py:process_shape_payload"
+    },
+    {
+      "fact": "polls_with_daemon_candidate increments only after AttributionState.OK sample + observe_nix_build_tree_bounded sees associated_daemon_pid or observed_daemon_pids; soft-continue returns before that increment.",
+      "source": "scripts/d9c_live_attribution_probe.py"
+    },
+    {
+      "fact": "Idle Darwin nix-daemon 63990 (same pid class as capture) currently shows args equal to its store executable path only — no drv token — matching the idle-daemon role in discovery.",
+      "source": "host ps read-only; 034500Z nix_candidates"
+    },
+    {
+      "fact": "No committed attribution-probe-result.json under oracle/0001/evidence has polls_with_daemon_candidate>0 or non-null associated_daemon_pid.",
+      "source": "oracle evidence scan"
+    }
+  ],
+  "ruled_out": [
+    {
+      "claim": "023500Z-style early identity REFUSED abort hid a later token daemon.",
+      "why_ruled_out": "pid_reuse_detected false; attribution_worst_state ok; step_4 queried both discovered non-client daemons [63990, 94611]; soft-continue held for 169 polls."
+    },
+    {
+      "claim": "Bare-.drv fast client exit (093500Z class).",
+      "why_ruled_out": "client_argv ends with .drv^out; client_exit ~45.7s; stderr shows building the drv; stimulus sleep window observed."
+    },
+    {
+      "claim": "First-poll hard-stop (171500Z class) prevented the build window.",
+      "why_ruled_out": "polls_while_client_alive 169; soft-continue remediation kept the client alive through the ~45s build."
+    }
+  ],
+  "causal_chain": [
+    "Soft-continue allowed 169 polls while the .drv^out stimulus built (~45.7s).",
+    "Each completed sampler poll that reached the drv-token match step found zero matches among identity-retained rows (note no drv-token daemon candidate).",
+    "That UNAVAILABLE fail returned rows=[] discarding any args-queried daemon rows already in rows_by_pid.",
+    "Observer soft-continued without incrementing polls_with_daemon_candidate and without retaining process rows.",
+    "Final process-shape recorded no_process_rows_recorded; classification mapped to token_association_failure / zero_daemon_candidates_while_alive."
+  ],
+  "remaining_uncertainty": [
+    "Exact argv bytes of worker nix-daemon 94611 during the build were not preserved because the no-token fail path discarded rows; whether the token never appeared in daemon args, or appeared only on a non-nix-comm builder child never args-queried, is not decidable from committed 034500Z bytes alone."
+  ],
+  "smallest_justified_fix": {
+    "summary": "On UNAVAILABLE 'no drv-token daemon candidate', return the args-queried identity rows already collected (and retain args rows excluded only for non-token local identity failure) so process-shape can record drv_token_present_in_argv. Association remains fail-closed (no associated_daemon_pid). Soft-continue semantics unchanged.",
+    "not_claimed": [
+      "That preserving rows alone yields a live token association on Darwin",
+      "P0-03 fixed",
+      "D9C-IMPL-P1-06 closed"
+    ]
+  },
+  "capture_034500Z_immutable": true,
+  "same_package_retry_forbidden": true,
+  "live_probe_permitted": false
+}

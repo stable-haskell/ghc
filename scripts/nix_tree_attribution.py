@@ -630,6 +630,11 @@ def _sample_ps_rows_impl(
     identities: dict[int, ProcessIdentitySnapshot] = {
         client_fields.pid: _identity_of(client_fields)
     }
+    # Args-queried rows retained for observability even when a non-token candidate
+    # is identity-excluded before association (034500Z process-shape gap).
+    args_queried_rows: dict[int, PsRow] = {
+        client_fields.pid: rows_by_pid[client_fields.pid]
+    }
     for pid, row in group_by_pid.items():
         if pid == client_pid:
             continue
@@ -637,6 +642,7 @@ def _sample_ps_rows_impl(
             _BoundedFields(row.pid, row.ppid, row.pgid, row.uid, row.lstart, row.comm, "")
         )
         identities[pid] = _identity_of(row)
+        args_queried_rows[pid] = rows_by_pid[pid]
 
     # Take argv-free topology BEFORE per-candidate args identity so the existing
     # args-bearing query is the post-topology exact identity check (no sixth ps).
@@ -749,6 +755,8 @@ def _sample_ps_rows_impl(
                     step_5=step_5,
                     identity_snapshots=identities,
                 )
+            # Non-token: keep args row for process-shape; do not associate.
+            args_queried_rows[pid] = _fields_to_row(fields)
             return None
 
         args_norm, args_canonical = recover_canonical_nix_executable(
@@ -832,6 +840,7 @@ def _sample_ps_rows_impl(
                     return refused
                 continue
         rows_by_pid[pid] = _fields_to_row(fields)
+        args_queried_rows[pid] = rows_by_pid[pid]
         identities[pid] = ident
 
     associated_daemon_pid: int | None = None
@@ -853,9 +862,12 @@ def _sample_ps_rows_impl(
                 identity_snapshots=identities,
             )
         if len(matches) == 0:
+            # 034500Z: retain args-queried rows so process-shape can record
+            # drv_token_present_in_argv; association stays fail-closed.
             return fail(
                 AttributionState.UNAVAILABLE,
                 "no drv-token daemon candidate",
+                rows=[args_queried_rows[pid] for pid in sorted(args_queried_rows)],
                 step_2_pgid=client_pgid,
                 step_3=step_3,
                 step_4=step_4_pids,

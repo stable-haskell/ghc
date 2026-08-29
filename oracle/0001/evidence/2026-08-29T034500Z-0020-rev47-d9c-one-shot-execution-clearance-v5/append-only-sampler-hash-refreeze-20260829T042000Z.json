@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "kind": "append_only_sampler_hash_refreeze",
+  "stamp": "20260829T042000Z",
+  "field": "darwin_ps_identity_remediation.nix_tree_attribution_sha256",
+  "previous": "ee8f0b8f001a27d8dcd290f6b651d816cb2fa42513e1b6a97a7d7a6704f5f6aa",
+  "current": "52dd666ca02d19541daee88098adcd4df4477845a5db052a24aa50119998d86c",
+  "capture_result_sha256_immutable": "78784d49bd5578e51d32881c27014d7044c535d5ecd6f210776e34137914e831",
+  "reason": "zero-daemon row-retention fix changed scripts/nix_tree_attribution.py; capture bytes unchanged",
+  "same_package_retry_forbidden": true
+}

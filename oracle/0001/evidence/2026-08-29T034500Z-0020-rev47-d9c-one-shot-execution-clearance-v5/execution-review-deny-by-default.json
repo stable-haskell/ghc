@@ -60,7 +60,7 @@
   "staged_diff_sha256_command": "git diff --cached --binary",
   "authoritative_staged_diff_sha256_location": "external_only",
   "darwin_ps_identity_remediation": {
-    "nix_tree_attribution_sha256": "ee8f0b8f001a27d8dcd290f6b651d816cb2fa42513e1b6a97a7d7a6704f5f6aa",
+    "nix_tree_attribution_sha256": "52dd666ca02d19541daee88098adcd4df4477845a5db052a24aa50119998d86c",
     "exact_prefix_canonical_argv0_required": true,
     "canonical_executable_path_in_identity_snapshot": true,
     "topology_before_per_candidate_args_identity": true,

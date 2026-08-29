@@ -4,15 +4,16 @@
   "files": {
     "README.md": "45f3fe2f22efcd82bbb47e3b15f5c3e74b74bb6d8f48553adf2cc45fb246111d",
     "adversarial-review-ACCEPT-2026-08-29T034800Z.json": "a79e9179d42e43792abdf6efca9404143e6d30ae0d4dec8745df2b20ca6c2b81",
+    "append-only-sampler-hash-refreeze-20260829T042000Z.json": "7120e733a88b109b7f17622d62c290aad0797c78fce3d982e1677407b1639484",
     "attempt-consumed.json": "90be9c49611100f0946aa90f4ad315ed9a715d50c5c89830bc10ea99db41ef3a",
     "attribution-probe-result.json": "78784d49bd5578e51d32881c27014d7044c535d5ecd6f210776e34137914e831",
-    "binding-record.json": "2661b9c1c7cb2f41b08657ad0228cb87c5cf58552f20eec9b736f7efd62de238",
+    "binding-record.json": "4969f0d6bc4fc09c4f304a7b757ccbda2a8d3545368774029422afb5491bcce6",
     "bounded-discovery-trace.json": "d3b22733f628518a9eadf007999f93c1cf985aa35697b95002041e808b9884f1",
-    "committed-code-surface-binding.json": "715bf3d9d5c07b54f194b77d7bf8131388f9364dafdb0c05261e46f18fc567a4",
+    "committed-code-surface-binding.json": "9d2e0dd86119e7153d04baecf3294fb324c9ba8b46b4fdd38168a8183c2b8cb0",
     "exact-bindings.json": "39a7d9c389456cbeba47359b455ac5304f20c0914aae7d3fc2861e512d0e18a6",
-    "execution-review-deny-by-default.json": "4deb2b1fa6db7c350501b1fabfbbc998888a6d9ed2bd4039dc0d6226bd0b1d25",
-    "execution-review-pre-launch-deny.json": "4deb2b1fa6db7c350501b1fabfbbc998888a6d9ed2bd4039dc0d6226bd0b1d25",
-    "execution-review.json": "4deb2b1fa6db7c350501b1fabfbbc998888a6d9ed2bd4039dc0d6226bd0b1d25",
+    "execution-review-deny-by-default.json": "b235acad83aa03b157339ed2ba07b022014c50fc4b7effa24b6e943c0d1bcf98",
+    "execution-review-pre-launch-deny.json": "b235acad83aa03b157339ed2ba07b022014c50fc4b7effa24b6e943c0d1bcf98",
+    "execution-review.json": "b235acad83aa03b157339ed2ba07b022014c50fc4b7effa24b6e943c0d1bcf98",
     "green-test-output-focused.txt": "db926dd39db3e92ccfe8600d897406bdadfcd270798ca35b6af983fb2d67d5bd",
     "green-test-summary.json": "662333d3e7ee790d73aa9a274b46e316c577595507c5a7c7598491d66ff99847",
     "hold-prior-packages.json": "576098747b31444c9940a8d7d552e412a58780b82093784c0d48eeb25c601eda",
@@ -54,6 +55,6 @@
     "supervised-capture-20260829T035334Z.log": "02b9bc37560b2aed6ba70f4770cb032b7405d0828f6dc05b81f9b763d8879bdc",
     "supervised-capture-20260829T035334Z.marker": "5537fae6a0b5a990cbf86689544a99509a1b1ada899888efb081efdb717c52cd",
     "supervised-capture-outcome.json": "2c640b3c6a158c6e25c405432b67804770e4b961423516573d4ef6b782497d0f",
-    "SHA256SUMS": "d90ee5108a07ecd0c63b17c92c6075d0ea3620341ed16589984bc5cd077414d8"
+    "SHA256SUMS": "759a7fd7f6b673d47d60e232e52cfdf15e5b13779dc50d0d694e3568e8760498"
   }
 }
