@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "kind": "valid_passing_gate",
+  "gate": "make check",
+  "label": "014500Z-boundary-correction-serial-make-check",
+  "timestamp_utc": "20260829T021648Z",
+  "usable_as_gate": true,
+  "outcome": "pass",
+  "exit_code": 0,
+  "log_path": "package-make-check-20260829T021648Z.log",
+  "marker_path": "package-make-check-20260829T021648Z.marker",
+  "log_sha256": "b22a5aa3b8201240cf89fbd79a470ca87c55d9f48a51ff34e13e4b5c2f931c2e",
+  "marker_sha256": "50ec0a59f12d0aca65f3a6b9e612f553cf69e2a13053eed35b3e5b51fc3624e7",
+  "terminal_marker_count": 1,
+  "terminal_marker_text": "TERMINAL_MARKER check_exit=0 log=/private/tmp/jvm-ghc-014500Z-serial-make-check-20260829T021648Z.log utc=20260829T021648Z",
+  "check_marker_count": 1,
+  "check_markers": [
+    "CHECK:0"
+  ],
+  "numeric_exit_line_count": 1,
+  "numeric_exit_line": "CHECK_EXIT:0",
+  "sole_heavyweight_job": true,
+  "wall_cap_seconds": 2400,
+  "harness": "scripts/d9c_serial_gate_harness.py",
+  "prior_invalidated_harness_marker": "invalidated-gate-package-make-check-20260829T015900Z-harness-marker-literal-exit.json",
+  "prior_invalidated_resolve_selector": "invalidated-gate-package-make-check-20260829T014325Z-resolve-output-selector.json",
+  "live_probe_permitted": false
+}

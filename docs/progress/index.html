@@ -520,6 +520,8 @@
         <li class="done"><span class="state">done</span><h3>Bounded <code>.drv^out</code> fix + deny-only <code>014500Z</code></h3><p>Standing/preflight fail-closed; 093500Z immutable; focused green.</p></li>
         <li class="done"><span class="state">done</span><h3>Output-selector boundary correction</h3><p><code>.drv^out</code> enforcement moved off generic resolve onto schema-6 AUTHORIZED preflight / pre-Popen; historical bare-<code>.drv</code> remains readable; CHECK:2 resolve regression preserved.</p></li>
         <li class="done"><span class="state">done</span><h3>Serial harness numeric-exit fix</h3><p>Literal <code>check_exit=CHECK_EXIT</code>/<code>ready_exit=READY_EXIT</code> sidecars invalidated; <code>d9c_serial_gate_harness.py</code> proved on <code>/usr/bin/true</code>; corrected serial check/ready bound only.</p></li>
+        <li class="done"><span class="state">done</span><h3>014500Z boundary correction committed</h3><p><code>758d2f5</code> (LLM trailer stripped); schema-6 pre-Popen <code>.drv^out</code>; numeric serial gates bound.</p></li>
+        <li class="done"><span class="state">done</span><h3>023500Z deny-only clearance ACCEPT</h3><p>Independent re-review ACCEPT (0 P0/P1); package remains deny until launch flip. Do not reuse 014500Z for live.</p></li>
         <li class="current"><span class="state">now</span><h3>Serial gates + adversarial review of fix</h3><p>Wall-capped check/ready; review Nix semantics/fail-closed/provenance/Slice1. No live until ACCEPT. No push.</p></li>
         <li class="done"><span class="state">done</span><h3>Immutable denied-clearance record (003500Z)</h3><p>Operator denial at <code>27d4a3b</code> (3 P0 / 9 P1 / 2 P2); corrections review permits integrating corrected immutable denial record after independent review; historical <code>commit_permitted</code>/<code>staged_evidence_integration_as_is</code> false for proposal/pre-correction package only; binding tests remediated to isolated temp roots; this directory will not receive live artifacts or <code>execution-review.json</code>.</p></li>
         <li class="pending"><span class="state">pending</span><h3>P0 remediation + new evidence directory before live probe</h3><p>Requires P0-03 daemon disappearance + remaining supervision/teardown evidence, revised contract with new <code>required_execution_evidence_id</code>, fresh adversarial clearance, then operator execution review in a <strong>new</strong> evidence directory; not Rev47 build.</p></li>
@@ -669,9 +671,9 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next required action</span>
-        <p class="step">Correction commit next after adversarial ACCEPT of boundary+harness package. Deny-only; no clearance; no live; no push. <span class="sr-only">Freeze lifted</span></p>
+        <p class="step">Commit deny-only <code>023500Z</code>, then one Goal 0020 rule-14 supervised capture with <code>.drv^out</code> (launch flip + AUTHORIZED). Preserve evidence; restore deny; serial post-capture gates. No same-package retry. No push. <span class="sr-only">Freeze lifted</span></p>
         <div class="guardrails" aria-label="Next-step guardrails">
-          <span class="badge">014500Z deny</span><span class="badge">boundary fixed</span><span class="badge">numeric harness</span><span class="badge">serial bound</span><span class="badge">no live</span><span class="badge">no push</span>
+          <span class="badge">023500Z</span><span class="badge">.drv^out</span><span class="badge">one attempt</span><span class="badge">rule 14</span><span class="badge">no 014500Z live</span><span class="badge">no push</span>
         </div>
       </div>
       <p class="muted" style="margin-top:1rem">

@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "serial_gate_replacement_record",
+  "status": "serial_gates_captured",
+  "invalidated_concurrent_record": "invalidated-concurrent-gate-logs-check-ready-2026-08-28T163000Z.json",
+  "make_check": {
+    "path": "post-poll-reap-correction-make-check7.log",
+    "sha256": "582d1177b6fffbd3a0bfde83eeeb9804cb3fe0531d473d2bdc20dd83b7e6d80c",
+    "exit": 0,
+    "final_marker": "CHECK:0",
+    "final_marker_count": 1,
+    "wall_timeout_seconds": 900,
+    "preflight_no_heavy_children": true,
+    "sole_heavyweight_job": true
+  },
+  "make_ready": {
+    "path": "post-poll-reap-correction-make-ready7.log",
+    "sha256": "1115ff74a908915d47d83f3f5e67f33dab2d03b585684e27971088d91e5b82eb",
+    "exit": 0,
+    "final_marker": "READY:0",
+    "final_marker_count": 1,
+    "wall_timeout_seconds": 900,
+    "preflight_no_heavy_children": true,
+    "sole_heavyweight_job": true,
+    "ran_after_make_check": true
+  },
+  "serial_order": [
+    "make_check7",
+    "make_ready7"
+  ],
+  "live_probe_permitted": false,
+  "clearance_package_permitted": false
+}

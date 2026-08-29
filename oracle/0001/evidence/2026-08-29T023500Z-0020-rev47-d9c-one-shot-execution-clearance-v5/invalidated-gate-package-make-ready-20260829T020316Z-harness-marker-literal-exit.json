@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate",
+  "gate": "make ready",
+  "label": "014500Z-boundary-ready-harness-marker-literal-exit",
+  "timestamp_utc": "20260829T020316Z",
+  "usable_as_gate": false,
+  "outcome": "invalidated_harness_defect",
+  "underlying_command_exit_numeric_in_log": 0,
+  "underlying_log_final_marker": "READY:0",
+  "exit_code": null,
+  "log_path": "invalidated-package-make-ready-20260829T020316Z-harness-marker-literal-exit.log",
+  "log_sha256": "8eadfcf52d4145b6807a0a3ffc52929465edf6e09aa821c5773aecbb4c75fdc3",
+  "marker_path": "invalidated-package-make-ready-20260829T020316Z-harness-marker-literal-exit.marker",
+  "marker_sha256": "d02d996b5320212b2ae57ef75b62873cd02a8a2cb7f1df5b187143fa9758e0fc",
+  "terminal_marker_text": "TERMINAL_MARKER ready_exit=READY_EXIT log=/tmp/jvm-ghc-014500Z-boundary-make-ready-20260829T020316Z.log utc=20260829T020316Z",
+  "defect": "Sidecar marker used rg -n + cut -d: -f2 on LINE:PREFIX_EXIT:N, producing literal ready_exit=READY_EXIT instead of numeric exit=0. Logs remain green for underlying make; markers void serial provenance.",
+  "does_not_claim_green": true,
+  "not_authoritative_package_gate": true,
+  "live_probe_permitted": false
+}

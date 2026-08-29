@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "committed_code_surface_binding",
+  "head_commit": "758d2f5b76a904f110aa3399b3c10dac4ff6adfa",
+  "accepted_baseline_head": "78e2aeefb788df644ddce993a290dc856ab90aa1",
+  "runner_supervisor_hashes": {
+    "d9c_live_attribution_probe.py": "1a5ad538d71b29b554f395111d529c4fc7bf6634862f7cb6334501820e713d12",
+    "agent_supervisor.py": "edf2be19295073103264815ee9158d7724997e7645f4fb507822c338fdbc215e",
+    "d9c_supervision_contract.py": "991db292411655bcc9b97ae151da42d35046a9224f4bffc7cd976eb0502cc406",
+    "owned_process_group_lease.py": "39ad70f478658609979c6d061ce685c96ef5fa22d89c23d14d360da72f576638"
+  },
+  "d9c_one_shot_execution_clearance_sha256": "502fd9eab7bc2b3ca58be22665bccaa9e7398978aaa750c52d92e9cb97855b71",
+  "remediated_paths_after_head": [
+    "scripts/d9c_supervision_contract.py",
+    "scripts/d9c_one_shot_execution_clearance.py",
+    "tests/provenance/test_d9c_one_shot_execution_clearance.py",
+    "tests/provenance/test_d9c_093500Z_fast_client_exit_bare_drv.py"
+  ],
+  "d9c_serial_gate_harness_sha256": "7a19bb08eee31103f0b69eb9463f50f40ed30472376212bc68de59aa90d7dec8",
+  "note": "Deny-only 023500Z clearance for corrected .drv^out after boundary+harness 758d2f5; live false until independent ACCEPT; 014500Z not for live."
+}

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_accept",
+  "label": "023500Z-deny-only-clearance-drv-out",
+  "timestamp_utc": "2026-08-29T024300Z",
+  "verdict": "ACCEPT",
+  "commit_permitted": true,
+  "live_probe_permitted": true,
+  "clearance_granted_recommended": true,
+  "open_p0": 0,
+  "open_p1": 0,
+  "findings": [],
+  "prior_reject_remediated": [
+    "binding/exact contract_hash aligned to probe-contract",
+    "exact-bindings bound_integration_commits complete",
+    "probe-contract supersedes 014500Z",
+    "_v6_deadline started_monotonic=None; focused 50/50 reproducible"
+  ],
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "staged_diff_sha256": "dc85712ec29767bc0c081388c0b2b7d9d19cb676522260a1ad16a86bb186af97",
+  "package_execution_review_remains_deny_until_launch_flip": true,
+  "not_reuse_014500Z_for_live": true,
+  "note": "Independent re-review ACCEPT after REJECT remediations. live_probe_permitted true under Goal 0020 rule 14 for exactly one supervised capture after deny-package commit + launch flip. No push."
+}

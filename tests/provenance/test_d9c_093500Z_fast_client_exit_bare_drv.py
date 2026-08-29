@@ -55,6 +55,11 @@ CONSUMED_093500Z = (
 ACTIVE = (
     ROOT
     / "oracle/0001/evidence"
+    / "2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+)
+BOUNDARY_014500Z = (
+    ROOT
+    / "oracle/0001/evidence"
     / "2026-08-29T014500Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
 )
 DIAG = CONSUMED_093500Z / "fast-client-exit-diagnosis-2026-08-29T012100Z"
@@ -174,7 +179,7 @@ def _write_authorized_gate(evidence: Path) -> None:
 def _v6_deadline(contract: dict) -> PreflightDeadline:
     return PreflightDeadline.from_deadlines(
         d9c_supervision_deadlines_from_probe_contract(contract),
-        started_monotonic=0.0,
+        started_monotonic=None,
     )
 
 
@@ -422,14 +427,14 @@ class OutputInstallableLaunchBoundaryTests(unittest.TestCase):
 
 class ResolveOutputSelectorRegressionGateTests(unittest.TestCase):
     def test_preserved_014325Z_make_check_log_and_marker(self) -> None:
-        gate = json.loads((ACTIVE / INVALIDATED_RESOLVE_GATE).read_text(encoding="utf-8"))
+        gate = json.loads((BOUNDARY_014500Z / INVALIDATED_RESOLVE_GATE).read_text(encoding="utf-8"))
         self.assertEqual(gate["final_markers"], ["CHECK:2"])
         self.assertEqual(gate["error_count"], 20)
         self.assertEqual(gate["exit_code"], 2)
         self.assertIs(gate["usable_as_gate"], False)
         self.assertIs(gate["live_probe_permitted"], False)
-        log_path = ACTIVE / gate["log_path"]
-        marker_path = ACTIVE / gate["marker_path"]
+        log_path = BOUNDARY_014500Z / gate["log_path"]
+        marker_path = BOUNDARY_014500Z / gate["marker_path"]
         self.assertEqual(log_path.name, INVALIDATED_RESOLVE_LOG)
         self.assertEqual(marker_path.name, INVALIDATED_RESOLVE_MARKER)
         self.assertEqual(_sha(log_path), INVALIDATED_RESOLVE_LOG_SHA256)

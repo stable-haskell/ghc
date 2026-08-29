@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "kind": "bounded_non_live_green_summary",
+  "tests_run": 50,
+  "ok": true,
+  "suites": [
+    "tests.provenance.test_d9c_one_shot_execution_clearance",
+    "tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv",
+    "tests.provenance.test_d9c_serial_gate_harness"
+  ],
+  "note": "023500Z deny-only after binding/digest/deadline remediation; live false; 014500Z not for live.",
+  "invalidation_record": "invalidated-gate-slice1-protected-surface-2026-08-28T1320Z.json",
+  "preflight_flake_invalidation_record": "invalidated-gate-preflight-launchbinding-flake-2026-08-28T135600Z.json",
+  "harness_marker_literal_exit_check_invalidation": "invalidated-gate-package-make-check-20260829T015900Z-harness-marker-literal-exit.json",
+  "harness_marker_literal_exit_ready_invalidation": "invalidated-gate-package-make-ready-20260829T020316Z-harness-marker-literal-exit.json",
+  "serial_check7_ready7_binding": "serial-check7-ready7-binding.json",
+  "hold_prior": "hold-prior-packages.json",
+  "green_output": "green-test-output-focused.txt",
+  "focused_output_sha256": "9adea012eb2677566b806052a045122d2c74e445e27190f6e28d30a8b799bf1a",
+  "parent_boundary_package": "2026-08-29T014500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "live_probe_permitted": false
+}

@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "kind": "serial_check7_ready7_binding",
+  "make_check7": {
+    "path": "package-make-check-20260829T021648Z.log",
+    "marker_path": "package-make-check-20260829T021648Z.marker",
+    "binding": "package-make-check-binding-20260829T021648Z.json",
+    "sha256": "b22a5aa3b8201240cf89fbd79a470ca87c55d9f48a51ff34e13e4b5c2f931c2e",
+    "marker_sha256": "50ec0a59f12d0aca65f3a6b9e612f553cf69e2a13053eed35b3e5b51fc3624e7",
+    "exit": 0,
+    "final_marker": "CHECK:0",
+    "final_marker_count": 1,
+    "numeric_exit_line": "CHECK_EXIT:0",
+    "numeric_exit_line_count": 1,
+    "terminal_marker_text": "TERMINAL_MARKER check_exit=0 log=/private/tmp/jvm-ghc-014500Z-serial-make-check-20260829T021648Z.log utc=20260829T021648Z"
+  },
+  "make_ready7": {
+    "path": "package-make-ready-20260829T022014Z.log",
+    "marker_path": "package-make-ready-20260829T022014Z.marker",
+    "binding": "package-make-ready-binding-20260829T022014Z.json",
+    "sha256": "a4b9ea18996130c507c253e3bd2a60cfff132c3b9cf3cdcdcb040bfc7d235516",
+    "marker_sha256": "828da4c7beb3646dc71f5c1113df0f0c10a6207328fad5d72e8f2a0e12f0befa",
+    "exit": 0,
+    "final_marker": "READY:0",
+    "final_marker_count": 1,
+    "numeric_exit_line": "READY_EXIT:0",
+    "numeric_exit_line_count": 1,
+    "terminal_marker_text": "TERMINAL_MARKER ready_exit=0 log=/private/tmp/jvm-ghc-014500Z-serial-make-ready-20260829T022014Z.log utc=20260829T022014Z"
+  },
+  "serial_record": "serial-package-gates-check-ready-20260829T022014Z.json",
+  "historical_serial_gate_replacement_record": "serial-gates/serial-gate-replacement-check7-ready7-2026-08-28T163500Z.json",
+  "invalidated_concurrent_record": "serial-gates/invalidated-concurrent-gate-logs-check-ready-2026-08-28T163000Z.json",
+  "invalidated_harness_marker_check": "invalidated-gate-package-make-check-20260829T015900Z-harness-marker-literal-exit.json",
+  "invalidated_harness_marker_ready": "invalidated-gate-package-make-ready-20260829T020316Z-harness-marker-literal-exit.json",
+  "harness": "scripts/d9c_serial_gate_harness.py",
+  "live_probe_permitted": false,
+  "active_evidence_id": "2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+}

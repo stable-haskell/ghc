@@ -48,7 +48,7 @@ from d9c_supervision_contract import (  # noqa: E402
 EVIDENCE = (
     ROOT
     / "oracle/0001/evidence"
-    / "2026-08-29T014500Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+    / ONE_SHOT_EVIDENCE_ID
 )
 DENY_REVIEW = EVIDENCE / "execution-review-deny-by-default.json"
 LIVE_REVIEW = EVIDENCE / "execution-review.json"
@@ -555,6 +555,10 @@ class OneShotBindingProvenanceTests(unittest.TestCase):
         self.assertNotEqual(
             EVIDENCE.name,
             "2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+        )
+        self.assertNotEqual(
+            EVIDENCE.name,
+            "2026-08-29T014500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
         )
         self.assertFalse((EVIDENCE / "AUTHORIZED").exists())
 

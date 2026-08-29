@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "kind": "append_only_supersession",
+  "from_evidence_id": "2026-08-29T014500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "to_evidence_id": "2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "reason": "Fresh clearance package for corrected .drv^out; 014500Z not for live",
+  "boundary_harness_correction_commit": "758d2f5b76a904f110aa3399b3c10dac4ff6adfa",
+  "live_probe_permitted": false
+}
