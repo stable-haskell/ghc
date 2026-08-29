@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-same-drv-check-package",
+  "not_an_oracle": true,
+  "package_id": "2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package",
+  "goal_id": "0020",
+  "revision": 49,
+  "bound_head": "001f3b15c7e59ea9e5ebc82c43fd76f72fcf1e10",
+  "bound_head_short": "001f3b1",
+  "success_evidence": "2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package",
+  "success_commit": "001f3b15c7e59ea9e5ebc82c43fd76f72fcf1e10",
+  "authorizing_design_review": "2026-08-29T074000Z-0020-rev49-stage1-package-dist-configure-adversarial-review",
+  "authorizing_first_realization_launch_review": "2026-08-29T080500Z-0020-rev49-standing-auth-launch-package-review",
+  "standing_operator_authorization": "AGENTS.md rule 14 (after check-rebuild review ACCEPT + AUTHORIZED file)",
+  "helper_sha256": "f982f9f8ea58a07809c46b7fd7fa20058564172184e98dc4ae0bc403906afd15",
+  "cabal_e1_sha256": "f0a5675fea3026121da8a09445480f7a85ded3675e78216892a5870e372e98a5",
+  "drv": "/nix/store/4k1kwii8r1h5n41gx6n74w3q77hqksqi-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14",
+  "baseline_out_valid": true,
+  "not_wire_20": true,
+  "check_rebuild_is_wire20": false,
+  "ac6_claim_before_comparison": false,
+  "serial_gates": {
+    "make_check": {
+      "stamp": "20260829T091853Z",
+      "marker": "2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/serial-gates/post-success-make-check-20260829T091853Z.marker",
+      "check_exit": 0
+    },
+    "make_ready": {
+      "stamp": "20260829T092332Z",
+      "marker": "2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/serial-gates/post-success-make-ready-20260829T092332Z.marker",
+      "ready_exit": 0
+    }
+  },
+  "permitted_action_after_authorized": "exactly one supervised offline nix-build --check of the exact Rev49 drv (preserve baseline out; --max-jobs 1 --cores 4; substitute false; no --rebuild; wall 14400; no-output 3600; process-group cleanup)",
+  "immutable_argv_template": [
+    "nix-build",
+    "/nix/store/4k1kwii8r1h5n41gx6n74w3q77hqksqi-ghc-jvm-native-oracle-9.14.drv",
+    "--check",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "-o",
+    ".cache/native-ghc-standing-auth-rev49-check"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "check": true
+  },
+  "gates": {
+    "ac6": false,
+    "wire20_permitted": false,
+    "heavy_build_started": false,
+    "authorized_file_present": false,
+    "check_rebuild_permitted": false,
+    "launch_permitted": false,
+    "reason_false": "Package prepared after post-success gates 091853Z/092332Z; check_rebuild_permitted false until independent success/AC6 review ACCEPT + AUTHORIZED"
+  },
+  "success_criteria": [
+    "supervised done recorded",
+    "baseline out vbraz0ir preserved",
+    "check out path recorded if produced",
+    "byte/output comparison before any AC6 claim"
+  ]
+}
