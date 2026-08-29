@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4543,
+  "file_count": 4555,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 119281,
-      "sha256": "222478613c2f834dcc27b59e76e37de1c133bd0f5f22d0b791c71be562539740"
+      "bytes": 119956,
+      "sha256": "d60b30cbe2fdaff227596127f029745f7ac5838b50071b5b93ce98c3b3ba8aa4"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -21345,6 +21345,66 @@
       "sha256": "fc11a1bc6a84d4406501fd3779d8f3917cba47b14c18ca3cfa4ef7eedb0c0303"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T035000Z-0020-rev49-stage1-iface-hash-utils-deep-triage/README.md",
+      "bytes": 701,
+      "sha256": "de67d6467b0012c51a58b37f39b511fdcb588fcd65ee80ce3f0773c90a8f5ace"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T035000Z-0020-rev49-stage1-iface-hash-utils-deep-triage/SHA256SUMS",
+      "bytes": 764,
+      "sha256": "07abe007e43e9e12fa8fe63cfdbcb481132673d8e715e52c7ca19d845b44d9b0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T035000Z-0020-rev49-stage1-iface-hash-utils-deep-triage/characterization.json",
+      "bytes": 3697,
+      "sha256": "e06ecb4bffb885cf77f309afcfc09c4f95600b0665bb5affd97c13fe97b08571"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T035000Z-0020-rev49-stage1-iface-hash-utils-deep-triage/paths-cabal-iface-diff.json",
+      "bytes": 4718,
+      "sha256": "2821f00d653d93186e16d82623d4234c2e4212ab352bf125b685f49c957667af"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T035000Z-0020-rev49-stage1-iface-hash-utils-deep-triage/show-iface/Paths_Cabal.hi.baseline.txt",
+      "bytes": 29136,
+      "sha256": "5a2d46c41ef50f8963b98ad83e293e13e9161dc09a1b808ec87bd97012de8893"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T035000Z-0020-rev49-stage1-iface-hash-utils-deep-triage/show-iface/Paths_Cabal.hi.check.txt",
+      "bytes": 29136,
+      "sha256": "dbf1f5536545e728d8095afbdaa2c851965455b2708778ae80aaddf6c52bde46"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T035000Z-0020-rev49-stage1-iface-hash-utils-deep-triage/show-iface/Utils.hi.baseline.txt",
+      "bytes": 487297,
+      "sha256": "4c17866f67e3a0b469408a4a5dc9947f0b9f7dbf0eeefc60ba20438a59442552"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T035000Z-0020-rev49-stage1-iface-hash-utils-deep-triage/show-iface/Utils.hi.check.txt",
+      "bytes": 487297,
+      "sha256": "fb8e19958a29aaf86697d3de37e5b0105334689c0663938b3e3767c1326282e2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T035000Z-0020-rev49-stage1-iface-hash-utils-deep-triage/utils-iface-diff.json",
+      "bytes": 2404,
+      "sha256": "9a9bc733c31cebcf8e480543623c345a895d5710234a9caab48fd4359b206333"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T040000Z-0020-rev49-paths-cabal-out-hash-causal-adversarial-review/README.md",
+      "bytes": 207,
+      "sha256": "c60ae01b722e3d5847a15ab2bbf6b1faee2d0516790938fa7080cae518081027"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T040000Z-0020-rev49-paths-cabal-out-hash-causal-adversarial-review/SHA256SUMS",
+      "bytes": 158,
+      "sha256": "488cd6df17a694387caf468509c918fae4243003c8a65dbdcbda5fb96dae07f9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T040000Z-0020-rev49-paths-cabal-out-hash-causal-adversarial-review/review.json",
+      "bytes": 1165,
+      "sha256": "09dad91a61ab7fe2f97444b46cf067ebd7372a9f7a3e17f7b9d88dd52154fa0c"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -21636,8 +21696,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 9104,
-      "sha256": "67f56f581c638c4b6326d91f3d0ee7214e50c34071ed458e450f2188c68ecb9f"
+      "bytes": 9283,
+      "sha256": "50581860ccac1d9cf5871adf776b5c6ea6fdc1a213234472276b18458c2f2c2c"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",

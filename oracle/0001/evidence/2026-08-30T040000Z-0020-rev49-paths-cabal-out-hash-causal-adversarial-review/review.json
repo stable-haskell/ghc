@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-30T040000Z-0020-rev49-paths-cabal-out-hash-causal-adversarial-review",
+  "subject": "2026-08-30T035000Z-0020-rev49-stage1-iface-hash-utils-deep-triage",
+  "verdict": "ACCEPT",
+  "exact_member_named": false,
+  "ac6": false,
+  "fix_permitted": false,
+  "launch_permitted_now": false,
+  "causal_class_id": "stage1_paths_cabal_out_store_hash_self_reference",
+  "p0": [],
+  "p1": [],
+  "p2": [
+    "yw2v17c compile-time paths inferred from src_hash md5, not residual .hi string bytes (both show 3h1j8bps)",
+    "empty string_literal_pair_diffs must not be read as no path-related divergence",
+    "sticky rewrite is post-state inference; rewrite agent unlabeled"
+  ],
+  "p0_count": 0,
+  "p1_count": 0,
+  "p2_count": 3,
+  "next": "Design-only remediation options for host Paths_* $out self-reference; no build/fix until separate reviewed decision",
+  "text": "ACCEPT. Utils→Paths_Cabal ABI→check src_hash=md5(hs with yw2 out) chain holds. Causal class stage1_paths_cabal_out_store_hash_self_reference. Permissions false."
+}

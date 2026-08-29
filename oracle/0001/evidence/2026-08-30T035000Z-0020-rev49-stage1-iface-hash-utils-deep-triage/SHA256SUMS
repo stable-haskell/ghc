@@ -1,0 +1,8 @@
+de67d6467b0012c51a58b37f39b511fdcb588fcd65ee80ce3f0773c90a8f5ace  ./README.md
+e06ecb4bffb885cf77f309afcfc09c4f95600b0665bb5affd97c13fe97b08571  ./characterization.json
+2821f00d653d93186e16d82623d4234c2e4212ab352bf125b685f49c957667af  ./paths-cabal-iface-diff.json
+5a2d46c41ef50f8963b98ad83e293e13e9161dc09a1b808ec87bd97012de8893  ./show-iface/Paths_Cabal.hi.baseline.txt
+dbf1f5536545e728d8095afbdaa2c851965455b2708778ae80aaddf6c52bde46  ./show-iface/Paths_Cabal.hi.check.txt
+4c17866f67e3a0b469408a4a5dc9947f0b9f7dbf0eeefc60ba20438a59442552  ./show-iface/Utils.hi.baseline.txt
+fb8e19958a29aaf86697d3de37e5b0105334689c0663938b3e3767c1326282e2  ./show-iface/Utils.hi.check.txt
+9a9bc733c31cebcf8e480543623c345a895d5710234a9caab48fd4359b206333  ./utils-iface-diff.json

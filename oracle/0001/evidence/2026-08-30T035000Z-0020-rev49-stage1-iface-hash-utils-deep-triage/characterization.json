@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "kind": "characterization",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T035000Z-0020-rev49-stage1-iface-hash-utils-deep-triage",
+  "goal_id": "0020",
+  "revision": 49,
+  "parent_residual": "2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization",
+  "parent_review": "2026-08-30T034500Z-0020-rev49-host-cg-same-drv-residual-hi-characterization-adversarial-review",
+  "baseline_out": "/nix/store/3h1j8bps6mh9gj1ba3ah2a5jpbim2g78-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/yw2v17c59hxrfkzi2gfl3yg1572j7l7d-ghc-jvm-native-oracle-9.14",
+  "representative_start": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Simple/Utils.hi",
+  "facts": {
+    "utils_differing_show_iface_fields": ["interface hash"],
+    "utils_norm_ppr_equal_after_iface_strip_except": 1,
+    "utils_sole_remaining_ppr_diff": {
+      "line_kind": "import Paths_Cabal abi/iface fingerprint",
+      "baseline": "import  -/  Cabal-3.17.0.1:Paths_Cabal 554fa4a0dcbda91c2b9cf9d9fa171855",
+      "check": "import  -/  Cabal-3.17.0.1:Paths_Cabal 7c3b9ec8b9655a8d0f8dc4b7e5292c46",
+      "matches_paths_cabal_abi_hash": true
+    },
+    "paths_cabal_hi": {
+      "path": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "differing_fields": ["ABI hash", "interface hash", "src_hash"],
+      "abi_baseline": "554fa4a0dcbda91c2b9cf9d9fa171855",
+      "abi_check": "7c3b9ec8b9655a8d0f8dc4b7e5292c46",
+      "src_hash_baseline": "c969e97e3b55199d3b61b42302edaad5",
+      "src_hash_check": "6772684c13e5514489cc49026c18c110",
+      "flag_hash_equal": true
+    },
+    "paths_cabal_hs_on_disk": {
+      "path": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+      "byte_identical_across_outs": true,
+      "md5": "c969e97e3b55199d3b61b42302edaad5",
+      "md5_equals_baseline_src_hash": true,
+      "embedded_out_hash_both": "3h1j8bps6mh9gj1ba3ah2a5jpbim2g78",
+      "md5_of_hs_with_yw2v17c_substitution": "6772684c13e5514489cc49026c18c110",
+      "yw2_substitution_md5_equals_check_src_hash": true
+    }
+  },
+  "causal_chain": [
+    "stage1_interface_hash_only Utils.hi differs only via Paths_Cabal import fingerprint",
+    "that fingerprint equals Paths_Cabal.hi ABI hash on each out",
+    "check Paths_Cabal.hi src_hash equals md5(Paths_Cabal.hs with out hash yw2v17c)",
+    "on-disk Paths_Cabal.hs in both outs is the 3h1j8bps variant (byte-identical; sticky rewrite after check compile)"
+  ],
+  "smallest_verified_causal_class": {
+    "id": "stage1_paths_cabal_out_store_hash_self_reference",
+    "statement": "Check realization compiled host Paths_Cabal against $out=yw2v17c path literals; baseline used $out=3h1j8bps. Post-build on-disk .hs converged to baseline out hash, but .hi ABI/iface/src hashes retain the compile-time divergence, cascading into importers such as Utils.hi.",
+    "representative_files": [
+      "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+      "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Simple/Utils.hi"
+    ]
+  },
+  "excluded": {
+    "host_componentsgraph_d12": "equal / .hi byte-identical",
+    "flags_fingerprint_class": "count 0 on this pair"
+  },
+  "not_claimed": {
+    "ac6": false,
+    "fix_permitted": false,
+    "d12_member_named": false,
+    "recipe_change": false
+  },
+  "next": "Independent review of this causal class; then smallest reviewed remediation design for Paths_* $out self-reference (no heavy build until authorized).",
+  "recorded_at_utc": "2026-08-30T03:55:00Z"
+}

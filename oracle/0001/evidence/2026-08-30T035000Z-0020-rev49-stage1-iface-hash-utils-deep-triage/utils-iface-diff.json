@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "kind": "characterization",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T035000Z-0020-rev49-stage1-iface-hash-utils-deep-triage",
+  "representative": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Simple/Utils.hi",
+  "compiler": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc",
+  "fields_baseline": {
+    "ABI hash": "407d5195c134811bbc9ac202b4f51d49",
+    "interface hash": "b12a63f643a07515f51c7ce6f37da46c",
+    "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+    "opt hash": "a22f3e7c8b5b9a1a6d68f35684a52e69",
+    "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+    "flag hash": "f27368d28da392c49a687a497582d529"
+  },
+  "fields_check": {
+    "ABI hash": "407d5195c134811bbc9ac202b4f51d49",
+    "interface hash": "0717c6493af7987083bdf5240b9e731a",
+    "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+    "opt hash": "a22f3e7c8b5b9a1a6d68f35684a52e69",
+    "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+    "flag hash": "f27368d28da392c49a687a497582d529"
+  },
+  "differing_fields": {
+    "interface hash": [
+      "b12a63f643a07515f51c7ce6f37da46c",
+      "0717c6493af7987083bdf5240b9e731a"
+    ]
+  },
+  "norm_ppr_equal": false,
+  "norm_ppr_equal_after_iface_strip": false,
+  "sha256_norm_ppr_minus_iface_baseline": "c4e0d8f29a712724257508b96ebc57e1de8b802cd558f884c704fbef347d98b5",
+  "sha256_norm_ppr_minus_iface_check": "1f4e499eb6995e3a6166066434a7b4ba413ec6a9d36ea61a91731d9a6b3c8eef",
+  "ordered_line_diffs_count": 2,
+  "ordered_line_diffs_after_iface_strip_count": 1,
+  "ordered_line_diffs_after_iface_strip_sample": [
+    [
+      335,
+      "import  -/  Cabal-3.17.0.1:Paths_Cabal 554fa4a0dcbda91c2b9cf9d9fa171855",
+      "import  -/  Cabal-3.17.0.1:Paths_Cabal 7c3b9ec8b9655a8d0f8dc4b7e5292c46"
+    ]
+  ],
+  "only_baseline_lines_after_iface_strip_count": 1,
+  "only_check_lines_after_iface_strip_count": 1,
+  "only_baseline_sample": [
+    "import  -/  Cabal-3.17.0.1:Paths_Cabal 554fa4a0dcbda91c2b9cf9d9fa171855"
+  ],
+  "only_check_sample": [
+    "import  -/  Cabal-3.17.0.1:Paths_Cabal 7c3b9ec8b9655a8d0f8dc4b7e5292c46"
+  ],
+  "addDependentFile_baseline_n": 1,
+  "addDependentFile_check_n": 1,
+  "addDependentFile_norm_equal": true,
+  "addDependentFile_diffs": [],
+  "section_keywords_present": [
+    "module dependencies",
+    "orphans",
+    "instance"
+  ],
+  "ac6": false,
+  "fix_permitted": false
+}
