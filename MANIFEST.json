@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 3921,
+  "file_count": 3939,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 101580,
-      "sha256": "cfe5b579d2f42f22bb26669b3e49e7e261df118aa31f993b555890d33216d270"
+      "bytes": 101988,
+      "sha256": "ec4a8a26c47a3e13cf3e9473c2b6fa1e9068887461407ed4401b42ca03ef6f91"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -18036,8 +18036,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/SHA256SUMS",
-      "bytes": 5856,
-      "sha256": "10c3707ff31fd616b01654633e9e6cd6600603adf839e7e89d92a48f7c1861fb"
+      "bytes": 8169,
+      "sha256": "485f6bb90e50dd290b78f65af62334ddd399929c1f856d6227e70c420dcd23ae"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/adversarial-review-ACCEPT-2026-08-29T093500Z.json",
@@ -18056,8 +18056,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/artifact-hashes.json",
-      "bytes": 6500,
-      "sha256": "08ae38291889645c5e0dd568e926d52ea66c067306cb39050709beb082aa2b0e"
+      "bytes": 8966,
+      "sha256": "7de22d224c26026f76eafd68d55b554a107064da178a4f8b15971c462987d73c"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/attempt-consumed.json",
@@ -18108,6 +18108,91 @@
       "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/external-staged-diff-binding-2026-08-29T093500Z.json",
       "bytes": 1184,
       "sha256": "3cae4a3e937b6dca9ec1dbaded616d0a0597ae86061e5bbdc515c3c67a41faee"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/fast-client-exit-diagnosis-2026-08-29T012100Z/README.md",
+      "bytes": 396,
+      "sha256": "4d814b379bc1353fdf830d16ccd8258da7723fd04fa83101289daae5234df3a6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/fast-client-exit-diagnosis-2026-08-29T012100Z/diagnosis.json",
+      "bytes": 5802,
+      "sha256": "b6c889955d53a9b215c38a60432a85f8c6e6f9a0732e40e4276bab76f179abba"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/fast-client-exit-diagnosis-2026-08-29T012100Z/dry-run-bare-drv.exit",
+      "bytes": 12,
+      "sha256": "08a76fb65662da8419a4accd25e4141b6561eb73617274f3d12b399735237756"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/fast-client-exit-diagnosis-2026-08-29T012100Z/dry-run-bare-drv.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/fast-client-exit-diagnosis-2026-08-29T012100Z/dry-run-bare-drv.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/fast-client-exit-diagnosis-2026-08-29T012100Z/dry-run-drv-out.exit",
+      "bytes": 11,
+      "sha256": "585786396bac937dc5cac309bd5f538fb393ddff1ca488241eb255f3dfc92473"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/fast-client-exit-diagnosis-2026-08-29T012100Z/dry-run-drv-out.stderr",
+      "bytes": 112,
+      "sha256": "9c7c3e11d1b1a3e4dcc646433b22b349a1e19e2f69d4354139022174683fdaf3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/fast-client-exit-diagnosis-2026-08-29T012100Z/dry-run-drv-out.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/fast-client-exit-diagnosis-2026-08-29T012100Z/dry-run-drv-star.exit",
+      "bytes": 12,
+      "sha256": "6cc13a0e1b021a3379fcd645c6b07a8ac481871d222a5faff04eff8369beaa46"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/fast-client-exit-diagnosis-2026-08-29T012100Z/dry-run-drv-star.stderr",
+      "bytes": 112,
+      "sha256": "9c7c3e11d1b1a3e4dcc646433b22b349a1e19e2f69d4354139022174683fdaf3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/fast-client-exit-diagnosis-2026-08-29T012100Z/dry-run-drv-star.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/fast-client-exit-diagnosis-2026-08-29T012100Z/failing-first-unittest-output.txt",
+      "bytes": 3093,
+      "sha256": "7a9d302218a852a01c5aa0ab1406c0a7a3c1b173d11917a29d6b47fba20d7975"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/fast-client-exit-diagnosis-2026-08-29T012100Z/immutable-capture-pins.json",
+      "bytes": 714,
+      "sha256": "cb0910aece3bb8cf7b7aba7845ca953dc5432b97129ceda85c8c8a82b5a64030"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/fast-client-exit-diagnosis-2026-08-29T012100Z/nix-build-bare-drv-time.stderr",
+      "bytes": 29,
+      "sha256": "d30f80be14a6832b66d80e63ab1cde45ad3d339bb561e6adf0fcc72d91b31853"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/fast-client-exit-diagnosis-2026-08-29T012100Z/nix-build-bare-drv-time.stdout",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/fast-client-exit-diagnosis-2026-08-29T012100Z/nix-build-bare-drv-vvv.stderr",
+      "bytes": 925,
+      "sha256": "09948eaaeeeb6f0213b1ed5ae7339561c3cd7dd22c94f370d00c242df5dff2ea"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/fast-client-exit-diagnosis-2026-08-29T012100Z/store-state-facts.json",
+      "bytes": 534,
+      "sha256": "bce0d19da3c1c2323792248721640898ecd17add32e8cc1174b1e7aa962a7f4b"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/green-test-output-focused.txt",
@@ -18466,8 +18551,8 @@
     },
     {
       "path": "scripts/d9c_one_shot_execution_clearance.py",
-      "bytes": 16649,
-      "sha256": "0c63b1c833988cd9aa50738bb74b6171556cbdc56df1345dd61609aa761296b0"
+      "bytes": 18219,
+      "sha256": "f8430586ad871a82b79d5a91ce64b111dd7973ec3f7e9dd2dc9f981d1895cca6"
     },
     {
       "path": "scripts/d9c_probe_execution_preflight.py",
@@ -18798,6 +18883,11 @@
       "path": "tests/provenance/test_ci_solver_matrix.py",
       "bytes": 8056,
       "sha256": "0840ddf93c198f59bd7c6e7af086ad5018ff9f5c69310e352b56571e8624252f"
+    },
+    {
+      "path": "tests/provenance/test_d9c_093500Z_fast_client_exit_bare_drv.py",
+      "bytes": 6629,
+      "sha256": "009110acf19c47b98e915cdaca399b102e98f8348973c7e3fb8e087c52c7be6e"
     },
     {
       "path": "tests/provenance/test_d9c_attribution_probe_stimulus_recipe.py",

@@ -224,6 +224,46 @@ def assert_client_argv_standing_shape(client_argv: Sequence[str]) -> None:
         )
 
 
+def nix_installable_is_bare_store_drv(installable: str) -> bool:
+    """True when *installable* is a store ``.drv`` path with no output selector.
+
+    Verified against Nix 2.35 ``nix build <store-path.drv>``: the client treats
+    the path as an already-present store object to substitute/ensure, not as a
+    request to realise derivation outputs. Output installables use ``^``
+    selectors (for example ``.drv^*`` or ``.drv^out``).
+    """
+    if not isinstance(installable, str) or not installable:
+        return False
+    if "^" in installable:
+        return False
+    return installable.endswith(".drv")
+
+
+def client_argv_final_installable(client_argv: Sequence[str]) -> str:
+    if not client_argv:
+        raise OneShotClearanceError("client argv is empty")
+    last = client_argv[-1]
+    if not isinstance(last, str) or not last:
+        raise OneShotClearanceError("client argv final installable missing")
+    return last
+
+
+def assert_client_argv_requests_derivation_outputs(
+    client_argv: Sequence[str],
+) -> None:
+    """Fail closed unless the final installable requests derivation outputs.
+
+    Not yet wired into ``assert_client_argv_standing_shape``; failing-first
+    provenance tests call this directly until a fix is accepted.
+    """
+    installable = client_argv_final_installable(client_argv)
+    if nix_installable_is_bare_store_drv(installable):
+        raise OneShotClearanceError(
+            "client argv final installable is a bare store .drv path; "
+            "nix build will not realise outputs (need .drv^* or .drv^out)"
+        )
+
+
 def verify_one_shot_execution_review(
     review: Mapping[str, object],
     *,

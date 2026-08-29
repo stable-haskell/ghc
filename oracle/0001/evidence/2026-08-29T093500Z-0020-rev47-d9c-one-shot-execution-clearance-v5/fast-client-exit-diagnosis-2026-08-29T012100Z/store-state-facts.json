@@ -1,0 +1,9 @@
+{
+  "out_path_exists_on_disk": false,
+  "out_path_nix_valid": false,
+  "drv_exists_on_disk": true,
+  "out_path_nix_query_exit": 1,
+  "out_path_nix_query_stderr": "error: path '/nix/store/0sdwkdlnfp62qb9mdz24r0yhxlg7l1d4-d9c-attribution-probe-stimulus' is not valid",
+  "path_info_exit": 1,
+  "path_info_stderr": "don't know how to build these paths:\n  /nix/store/0sdwkdlnfp62qb9mdz24r0yhxlg7l1d4-d9c-attribution-probe-stimulus\nerror: path '/nix/store/0sdwkdlnfp62qb9mdz24r0yhxlg7l1d4-d9c-attribution-probe-stimulus' is not valid"
+}

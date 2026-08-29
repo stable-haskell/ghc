@@ -1,0 +1,33 @@
+test_bare_drv_classified (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.BareDrvInstallableBoundaryTests) ... ok
+test_drv_out_not_bare (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.BareDrvInstallableBoundaryTests) ... ok
+test_drv_star_not_bare (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.BareDrvInstallableBoundaryTests) ... ok
+test_empty_and_caret_edge (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.BareDrvInstallableBoundaryTests) ... ok
+test_output_store_path_not_bare_drv (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.BareDrvInstallableBoundaryTests) ... ok
+test_active_contract_must_request_derivation_outputs (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.FailingFirstOutputInstallableRequirementTests)
+RED until client_argv_exact uses an output installable (.drv^* / ^out). ... FAIL
+test_helper_rejects_bare_drv_and_accepts_selectors (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.FailingFirstOutputInstallableRequirementTests) ... ok
+test_capture_result_bytes_and_timing_shape (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.Preserved093500ZFastExitReproducerTests) ... ok
+test_contract_argv_ends_with_bare_drv_reproducer (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.Preserved093500ZFastExitReproducerTests) ... ok
+test_diagnosis_dry_run_contrast_preserved (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.Preserved093500ZFastExitReproducerTests) ... ok
+test_slice1_byte_identical (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.Preserved093500ZFastExitReproducerTests) ... ok
+
+======================================================================
+FAIL: test_active_contract_must_request_derivation_outputs (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.FailingFirstOutputInstallableRequirementTests)
+RED until client_argv_exact uses an output installable (.drv^* / ^out).
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_093500Z_fast_client_exit_bare_drv.py", line 134, in test_active_contract_must_request_derivation_outputs
+    assert_client_argv_requests_derivation_outputs(argv)
+d9c_one_shot_execution_clearance.OneShotClearanceError: client argv final installable is a bare store .drv path; nix build will not realise outputs (need .drv^* or .drv^out)
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/provenance/test_d9c_093500Z_fast_client_exit_bare_drv.py", line 136, in test_active_contract_must_request_derivation_outputs
+    self.fail(f"RED until output installable fix: {exc}")
+AssertionError: RED until output installable fix: client argv final installable is a bare store .drv path; nix build will not realise outputs (need .drv^* or .drv^out)
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.018s
+
+FAILED (failures=1)

@@ -1,0 +1,13 @@
+negotiated feature 'delete-dead-specific-referrers'
+negotiated feature 'realisation-with-path-not-hash'
+performing daemon worker op: 40
+querying info about missing paths...
+performing daemon worker op: 46
+substitution of '/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv': created
+substitution of '/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv': woken up
+entered goal loop
+substitution of '/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv': init
+acquiring write lock on "/nix/var/nix/temproots/64847"
+substitution of '/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv': done
+substitution of '/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv': in final_awaiter
+substitution of '/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv': goal destroyed

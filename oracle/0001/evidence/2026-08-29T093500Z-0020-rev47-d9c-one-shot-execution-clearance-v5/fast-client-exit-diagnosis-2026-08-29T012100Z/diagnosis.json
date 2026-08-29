@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "kind": "fast_client_exit_diagnosis",
+  "evidence_id": "2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "recorded_utc": "2026-08-29T012100Z",
+  "head_at_diagnosis": "89573627905619fc49927c89b76c470ef2214c1f",
+  "live_probe_permitted": false,
+  "same_package_retry_forbidden": true,
+  "fix_permitted": false,
+  "clearance_permitted": false,
+  "immutable_capture_pins": {
+    "attribution_probe_result_sha256": "b0f6f2fcb1b2479b3d822af3ff99af8663f1e99b6b0d805568ee3a2d9ff51677",
+    "bounded_discovery_trace_sha256": "008aaaf942cc2cbe4ada9d5c275d4d28886ddc49cc747f2ab4acafa745befdf8",
+    "process_shape_snapshot_sha256": "b7a5d08c72edb83f5d0556932aedba389dad36aab4f8fbdc72c4e085b2e6702c",
+    "probe_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "probe_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "supervised_capture_log_sha256": "e02fe8857c7a7b3c57fa35b44106231e0e55172a2026093f519e13d2bbf7a4eb",
+    "nix_build_bare_drv_vvv_stderr_sha256": "09948eaaeeeb6f0213b1ed5ae7339561c3cd7dd22c94f370d00c242df5dff2ea"
+  },
+  "verified_capture_facts": {
+    "supervisor_stop_reason": null,
+    "stop_reason": null,
+    "attribution_worst_state": "ok",
+    "outcome": "no-builder-window",
+    "classification_reason": "first_poll_unavailable_race",
+    "first_poll_unavailable_race": true,
+    "client_exit_elapsed_seconds": 0.26232408400000007,
+    "polls_while_client_alive": 1,
+    "supervisor_exit_code": 0,
+    "output_absent_proven": true,
+    "probe_stdout_bytes": 0,
+    "probe_stderr_bytes": 0,
+    "supervised_capture_wall_seconds_from_time_p": 0.66,
+    "client_argv_exact": [
+      "nix",
+      "build",
+      "--no-link",
+      "--max-jobs",
+      "1",
+      "--cores",
+      "4",
+      "--offline",
+      "--option",
+      "substitute",
+      "false",
+      "--option",
+      "sandbox",
+      "true",
+      "/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv"
+    ]
+  },
+  "verified_stimulus_drv_facts": {
+    "pinned_drv_path": "/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv",
+    "buildCommand": "set -eu\\nsleep 45\\nmkdir -p \"$out\"\\necho probe-stimulus > \"$out/probe-stimulus.txt\"\\n",
+    "build_phase_seconds_contract": 45,
+    "output_out_path": "/nix/store/0sdwkdlnfp62qb9mdz24r0yhxlg7l1d4-d9c-attribution-probe-stimulus",
+    "store_state": {
+      "out_path_exists_on_disk": false,
+      "out_path_nix_valid": false,
+      "drv_exists_on_disk": true,
+      "out_path_nix_query_exit": 1,
+      "out_path_nix_query_stderr": "error: path '/nix/store/0sdwkdlnfp62qb9mdz24r0yhxlg7l1d4-d9c-attribution-probe-stimulus' is not valid",
+      "path_info_exit": 1,
+      "path_info_stderr": "don't know how to build these paths:\n  /nix/store/0sdwkdlnfp62qb9mdz24r0yhxlg7l1d4-d9c-attribution-probe-stimulus\nerror: path '/nix/store/0sdwkdlnfp62qb9mdz24r0yhxlg7l1d4-d9c-attribution-probe-stimulus' is not valid"
+    }
+  },
+  "verified_nix_client_behavior": {
+    "exact_repro_argv": [
+      "nix",
+      "build",
+      "--no-link",
+      "--max-jobs",
+      "1",
+      "--cores",
+      "4",
+      "--offline",
+      "--option",
+      "substitute",
+      "false",
+      "--option",
+      "sandbox",
+      "true",
+      "/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv"
+    ],
+    "bare_drv_wall_seconds": 0.09,
+    "bare_drv_exit_code": 0,
+    "bare_drv_stdout_bytes": 0,
+    "bare_drv_vvv_stderr_sha256": "09948eaaeeeb6f0213b1ed5ae7339561c3cd7dd22c94f370d00c242df5dff2ea",
+    "bare_drv_vvv_observed_goals": [
+      "substitution of '/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv'"
+    ],
+    "bare_drv_vvv_contains_build_goal": false,
+    "bare_drv_dry_run_stderr": "",
+    "bare_drv_dry_run_lists_derivation_to_build": false,
+    "drv_star_dry_run_stderr": "this derivation will be built:\n  /nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv",
+    "drv_star_dry_run_lists_derivation_to_build": true,
+    "drv_out_dry_run_stderr": "this derivation will be built:\n  /nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv",
+    "drv_out_dry_run_lists_derivation_to_build": true,
+    "out_path_still_absent_after_bare_drv_exit_0": true
+  },
+  "causal_chain": [
+    "Contract client_argv_exact ends with the bare store path \u2026-d9c-attribution-probe-stimulus.drv (no ^ output selector).",
+    "Exact argv `nix build \u2026 <bare.drv>` exits 0 in ~0.09s with empty stdout; -vvv shows only substitution of the .drv store object, not a build of its outputs.",
+    "`nix build --dry-run` on the bare .drv prints no 'this derivation will be built'; the same command on `.drv^*` / `.drv^out` does.",
+    "Output path \u2026-d9c-attribution-probe-stimulus is not valid / absent on disk after bare `nix build` exit 0.",
+    "Supervised capture therefore observes client_exit_elapsed_seconds\u22480.262 with supervisor stop_reason null and attribution_worst_state ok (soft-continue held), but only one poll while the client is alive and no builder window."
+  ],
+  "related_immutable_prior": {
+    "evidence_id": "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+    "client_argv_final_installable": "/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv",
+    "client_exit_elapsed_seconds": 0.13390220799999986,
+    "classification_reason": "first_poll_unavailable_race",
+    "note": "Same bare .drv final installable as 093500Z; prior hard-stop differed before soft-continue remediation."
+  },
+  "non_goals": [
+    "No same-package live retry.",
+    "No clearance package until diagnosis/fix accepted.",
+    "No weakening of oracles/tests."
+  ]
+}
