@@ -1,0 +1,6 @@
+package=Cabal-3.17.0.1
+compiler=ghc-9.8.4
+compilerFlavor=GHC
+hostPlatform=Platform AArch64 OSX
+buildDir=/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build
+setupConfig=/nix/store/9v0a56s87rrs90298662cr34k1svr75r-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/setup-config

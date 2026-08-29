@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-29T110500Z-0020-rev49-stage1-componentsgraph-flags-member-adversarial-review",
+  "subject_evidence": "oracle/0001/evidence/2026-08-29T110000Z-0020-rev49-stage1-componentsgraph-flags-member",
+  "review_question": "Can preserved vbraz0ir vs 9v0a56s stage1 ComponentsGraph .hi + LBI/setup-config name the exact differing fingerprintDynFlags member?",
+  "independent_checks_this_review": {
+    "flag_hash_only_hi_confirmed": true,
+    "lbi_argv_byte_identical_host_and_build": true,
+    "lbi_cpp_members_equal_embed_vbraz0ir_both_sides": true,
+    "setup_config_only_sandbox_optc_ghcversion_not_cpp_members": true,
+    "live_argv_absent": true,
+    "no_overclaim_of_dash_I_optP_or_setStubDir": true,
+    "no_heavy_build_no_code_change": true
+  },
+  "verdict": {
+    "characterization_accepted": true,
+    "exact_member_identified": false,
+    "member_level_label": "evidence_gap_live_stage1_componentsgraph_argv",
+    "ac6": false,
+    "fix_permitted": false,
+    "code_change_authorized": false,
+    "text": "ACCEPT. Exact fingerprintDynFlags member still unverified. LBI cpp members equal; setup-config sandbox diffs are not cpp inputs; live argv absent. Fix closed."
+  },
+  "ac6": false,
+  "fix_permitted": false,
+  "code_change_authorized": false,
+  "p0_count": 0,
+  "p1_count": 0,
+  "p2_count": 0
+}
