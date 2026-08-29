@@ -60,10 +60,12 @@
     "ac6": false,
     "wire20_permitted": false,
     "heavy_build_started": true,
-    "authorized_file_present": true,
-    "check_rebuild_permitted": true,
-    "launch_permitted": true,
-    "check_rebuild_permitted_by": "2026-08-29T094000Z-0020-rev49-same-drv-check-rebuild-adversarial-review"
+    "authorized_file_present": false,
+    "check_rebuild_permitted": false,
+    "launch_permitted": false,
+    "check_rebuild_permitted_by": "2026-08-29T094000Z-0020-rev49-same-drv-check-rebuild-adversarial-review",
+    "attempt_consumed": true,
+    "reason_false": "093500Z same-drv --check consumed: exit=1 nondeterminism vbraz0ir vs 9v0a56s; AC6 false"
   },
   "success_criteria": [
     "supervised done recorded",
@@ -73,5 +75,13 @@
   ],
   "authorizing_check_review": "2026-08-29T094000Z-0020-rev49-same-drv-check-rebuild-adversarial-review",
   "authorized_file": "AUTHORIZED",
-  "heavy_build_started_at_utc": "2026-08-29T09:38:53Z"
+  "heavy_build_started_at_utc": "2026-08-29T09:38:53Z",
+  "attempt_outcome": {
+    "done_exit": 1,
+    "wall_seconds": 2309.9,
+    "baseline_out": "vbraz0ir7mx6v7bf332g3cmgrzbxx70y",
+    "check_out": "9v0a56s87rrs90298662cr34k1svr75r",
+    "outputs_equal": false,
+    "ac6": false
+  }
 }

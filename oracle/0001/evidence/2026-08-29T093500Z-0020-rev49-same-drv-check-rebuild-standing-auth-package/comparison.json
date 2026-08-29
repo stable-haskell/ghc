@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package",
+  "label": "rev49_same_drv_check_output_comparison",
+  "baseline_out": "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/9v0a56s87rrs90298662cr34k1svr75r-ghc-jvm-native-oracle-9.14",
+  "baseline_exists": true,
+  "check_out_exists": true,
+  "outputs_equal": false,
+  "nix_reported_nondeterminism": true,
+  "nix_message": "derivation may not be deterministic: output vbraz0ir\u2026 differs",
+  "baseline_bin_ghc_sha256": "c9b9ceb68185b2767ae448f4e65b925b56e65e8828fd43e8799a47628806be3a",
+  "check_bin_ghc_sha256": "e4ee34c7387a6b9e7c9127b0b2cfc54bcbf1360257978bcc1a1067bd6aad98f5",
+  "bin_ghc_equal": false,
+  "ac6": false,
+  "recorded_at_utc": "2026-08-29T10:18:13Z"
+}
