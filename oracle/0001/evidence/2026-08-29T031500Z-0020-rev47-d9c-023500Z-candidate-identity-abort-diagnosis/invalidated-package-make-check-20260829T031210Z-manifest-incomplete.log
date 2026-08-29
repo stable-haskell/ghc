@@ -1,0 +1,10 @@
+handoff validation FAILED
+- manifest missing file oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/README.md
+- manifest missing file oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/SHA256SUMS
+- manifest missing file oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/artifact-hashes.json
+- manifest missing file oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/diagnosis.json
+- manifest missing file tests/provenance/test_d9c_023500Z_candidate_identity_abort.py
+- manifest file_count mismatch
+make: *** [validate] Error 1
+CHECK_EXIT:2
+CHECK:2

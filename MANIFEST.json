@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4043,
+  "file_count": 4048,
   "files": [
     {
       "path": ".envrc",
@@ -18265,6 +18265,26 @@
       "sha256": "897b6de402c1f663cc84a411f700bc8d6213d1cdea570bee8dec189b73457a76"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/README.md",
+      "bytes": 156,
+      "sha256": "90c8b4a556611e6563432f96a1b91f5db8139e3bb3123a07142274301ea2547a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/SHA256SUMS",
+      "bytes": 580,
+      "sha256": "9b27eaec9da9233ee6126062dbed2ff06bde6f7eccf868dc91cae4b52634d5c6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/artifact-hashes.json",
+      "bytes": 889,
+      "sha256": "41b5a85092d3a5f65d5296a7e7f76e70fcb1ca170c0279031850b8bdd4ee40d5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/diagnosis.json",
+      "bytes": 2396,
+      "sha256": "545e611af7d31cb072fca4bc7e8f9622b094a3666519743d454e3aeb07ede4ec"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/README.md",
       "bytes": 608,
       "sha256": "7080995999d0581a5df91f396853eecea40be9adc4663baa03cda0a3e1b6ac23"
@@ -19398,6 +19418,11 @@
       "path": "tests/provenance/test_ci_solver_matrix.py",
       "bytes": 8056,
       "sha256": "0840ddf93c198f59bd7c6e7af086ad5018ff9f5c69310e352b56571e8624252f"
+    },
+    {
+      "path": "tests/provenance/test_d9c_023500Z_candidate_identity_abort.py",
+      "bytes": 12852,
+      "sha256": "d51d05f64d5b57c899b59905f2bd291a52f0f2c0e4d22196f910f0f1ba7d2f51"
     },
     {
       "path": "tests/provenance/test_d9c_093500Z_fast_client_exit_bare_drv.py",

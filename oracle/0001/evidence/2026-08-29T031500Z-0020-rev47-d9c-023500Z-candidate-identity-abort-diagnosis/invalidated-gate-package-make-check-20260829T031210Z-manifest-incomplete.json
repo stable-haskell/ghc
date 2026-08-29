@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate_capture",
+  "reason": "committed MANIFEST omitted new diagnosis/test paths; not green",
+  "not_green": true,
+  "check_exit": 2
+}
