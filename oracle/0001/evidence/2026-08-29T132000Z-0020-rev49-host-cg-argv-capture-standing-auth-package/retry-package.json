@@ -44,10 +44,10 @@
   "gates": {
     "ac6": false,
     "wire20_permitted": false,
-    "heavy_build_started": false,
-    "authorized_file_present": true,
+    "heavy_build_started": true,
+    "authorized_file_present": false,
     "launch_permitted": true,
-    "attempt_consumed": false,
+    "attempt_consumed": true,
     "launch_permitted_by": "2026-08-29T132500Z-0020-rev49-host-cg-argv-capture-launch-review"
   },
   "authorizing_launch_review": "2026-08-29T132500Z-0020-rev49-host-cg-argv-capture-launch-review",
@@ -59,7 +59,7 @@
     "no nix orphans",
     "resources under hard caps"
   ],
-  "flake_toggle": "optpCgArgvCaptureBuild=true (temporary; restore false after attempt)",
+  "flake_toggle": "optpCgArgvCaptureBuild=false (restored after attempt)",
   "authorized_file": "AUTHORIZED",
   "serial_gates": {
     "make_check": {
@@ -82,5 +82,15 @@
     "push",
     "wire20",
     "AC6 claim from one realization"
-  ]
+  ],
+  "heavy_build_started_at_utc": "2026-08-29T13:35:45Z",
+  "attempt_outcome": {
+    "done_exit": 0,
+    "wall_seconds_attach_monitor": 2255.1,
+    "out": "3h1j8bps6mh9gj1ba3ah2a5jpbim2g78",
+    "drv": "cqdyhxrjf47gfqc6bccgf1m0wrc32v2r",
+    "capture_records": 4,
+    "capture_host_records": 2,
+    "capture_build_records": 2
+  }
 }

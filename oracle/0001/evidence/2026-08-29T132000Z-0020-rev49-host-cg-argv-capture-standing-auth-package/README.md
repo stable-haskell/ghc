@@ -9,3 +9,9 @@ One Rule-14 supervised offline realization with:
 
 Restore flake toggle after attempt. Not AC6. Not wire 20. No `--rebuild`.
 No new wrapper/logger/telemetry.
+
+## Outcome
+
+SUCCESS exit=0 out `3h1j8bps…` / drv `cqdyhxrj…`. Harvest: 2 host + 2 build
+`OptPCgArgvCapture` records. Host setup-config now embeds `e4-bootstrap-ghc`.
+Flake restored false. AUTHORIZED consumed. AC6 still false.
