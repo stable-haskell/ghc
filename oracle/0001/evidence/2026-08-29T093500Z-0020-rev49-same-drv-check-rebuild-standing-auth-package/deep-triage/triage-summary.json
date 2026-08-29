@@ -1,0 +1,31 @@
+{
+  "hi_primary": {
+    "interface_hash_only": 936,
+    "abi_or_src_changed": 3911,
+    "flags_fingerprint_class": 2634,
+    "parse_failed_excluded": 905
+  },
+  "parse_ok": 7481,
+  "parse_fail": 905,
+  "ppr_norm_eq": 0,
+  "paths_primary": {
+    "abi_or_src_changed": 24,
+    "parse_failed_excluded": 10
+  },
+  "macho": {
+    "payload_or_codegen": 7,
+    "uuid_and_or_codesig_only": 14,
+    "size_differs": 18
+  },
+  "o_sampled": {
+    "size_differs": 11,
+    "payload_or_codegen": 389
+  },
+  "a": {
+    "size_differs": 12,
+    "payload_or_codegen": 10
+  },
+  "setup_config": 83,
+  "setup_under_lib_bin": 0,
+  "wall_seconds": 907.4
+}

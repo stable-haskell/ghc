@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-26T015200Z",
+  "head": "b5cfab3c0e7b51e307280a6f7024efc1eaa52877",
+  "third_build": false,
+  "tools_used": [
+    "python3",
+    "otool",
+    "codesign",
+    "shasum/hashlib",
+    "nix-hash",
+    "nix-store --query",
+    "baseline bin/ghc --show-iface",
+    "baseline bin/ghc --info"
+  ],
+  "outputs_altered": false,
+  "gc": false,
+  "preservation": {
+    "out": "/nix/store/9v0a56s87rrs90298662cr34k1svr75r-ghc-jvm-native-oracle-9.14",
+    "compared_tree": "/nix/store/9v0a56s87rrs90298662cr34k1svr75r-ghc-jvm-native-oracle-9.14",
+    "nix_store_valid": false,
+    "nix_hash_path_sri": "sha256-WmqaL0myYDwP3WyP/Yxh7XFO7mEU5ARSClLnmp3FJe0=",
+    "nix_hash_path_base32": "1v95qnfrmrsj19909r0lc7p4wwgdc66gv3vcvl7kqq5j94prlsjs",
+    "binary_sha256_ghc": "a442c5e6c9545bdccdb9bbf3cc154c74fe9f2fff5b5acf7f2c82a3b642d2f580",
+    "preserved_copy": ".cache/forensics/rev49-093500Z/9v0a56s87rrs90298662cr34k1svr75r-ghc-jvm-native-oracle-9.14",
+    "preserved_copy_binary_sha256_match": false
+  },
+  "identities": {
+    "schema_version": 1,
+    "kind": "host-measurement",
+    "not_an_oracle": true,
+    "evidence_id": "2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package",
+    "wire19_shaped": true,
+    "not_wire_20": true,
+    "wire": null,
+    "drv": "/nix/store/4q5aj1ps08fs65r8pgq6d52lf8jsgjzc-ghc-jvm-native-oracle-9.14.drv",
+    "baseline": {
+      "out": "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14",
+      "nix_store_query_hash": "sha256:172nmfw9l2s3sz7yl1ana46s8zvb4slrj3s2hc2pl9qj9dqjrpxw",
+      "nix_hash_path_sri": null,
+      "nix_hash_path_base32": "172nmfw9l2s3sz7yl1ana46s8zvb4slrj3s2hc2pl9qj9dqjrpxw",
+      "binary_sha256_ghc": "87f81d5627f8af89a2e0fb6a9a35b8302440b73095496ec3558d6d20edafa10c",
+      "nix_store_valid": true,
+      "gc_root": ".cache/native-ghc-standing-auth-rev47-first"
+    },
+    "check": {
+      "out": "/nix/store/9v0a56s87rrs90298662cr34k1svr75r-ghc-jvm-native-oracle-9.14",
+      "compared_tree": "/nix/store/9v0a56s87rrs90298662cr34k1svr75r-ghc-jvm-native-oracle-9.14",
+      "nix_store_valid": false,
+      "nix_hash_path_sri": "sha256-WmqaL0myYDwP3WyP/Yxh7XFO7mEU5ARSClLnmp3FJe0=",
+      "nix_hash_path_base32": "1v95qnfrmrsj19909r0lc7p4wwgdc66gv3vcvl7kqq5j94prlsjs",
+      "binary_sha256_ghc": "a442c5e6c9545bdccdb9bbf3cc154c74fe9f2fff5b5acf7f2c82a3b642d2f580",
+      "preserved_copy": ".cache/forensics/rev49-093500Z/9v0a56s87rrs90298662cr34k1svr75r-ghc-jvm-native-oracle-9.14",
+      "preserved_copy_binary_sha256_match": false
+    },
+    "nix_error": "derivation '/nix/store/4q5aj1ps08fs65r8pgq6d52lf8jsgjzc-ghc-jvm-native-oracle-9.14.drv' may not be deterministic: output \"/nix/store/vbraz0irj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14\" differs",
+    "check_rebuild_wall_s": 7091.6,
+    "supervise_exit": 1,
+    "ac6_second_build_reproduces": false,
+    "semantic_change": false,
+    "check_ghc_executed": false,
+    "heartbeat_silent_field_defect": "wrapper.log silent= equals wall (reporting only); run_supervised enforces real no-output via log byte growth"
+  },
+  "recipe_sha256_native_ghc_nix": "557cd344406827a6cf639d7da8c70f7c72990840bd7244c57f1875bf16c7b3ac",
+  "facts": {
+    "valid_supervised_check_rebuild": true,
+    "nix_proved_nondeterminism": true,
+    "baseline_preserved": true,
+    "check_output_preserved_copy": false,
+    "ac6": false,
+    "semantic_change": false,
+    "wire20_started": false,
+    "check_ghc_executed": false
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "check_ghc_executed": false,
+  "byte_len_equal": true,
+  "byte_len": 160999632,
+  "byte_delta": 0,
+  "first_diff_offset": 1864,
+  "original": {
+    "sha256": "c9b9ceb68185b2767ae448f4e65b925b56e65e8828fd43e8799a47628806be3a",
+    "lc_uuid": "E6EA986C-0EDC-30C5-B984-4DB8EBCE706F",
+    "cdhash": "2ade35844685c12defcc075c74217963bf674861"
+  },
+  "rebuild": {
+    "sha256": "e4ee34c7387a6b9e7c9127b0b2cfc54bcbf1360257978bcc1a1067bd6aad98f5",
+    "lc_uuid": "81B59979-D0A6-352C-8957-871A269531F4",
+    "cdhash": "ac57fb91e7800d6460a63606a8447c09cd26c301"
+  }
+}

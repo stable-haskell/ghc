@@ -1,0 +1,2613 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "facts": {
+    "setup_config_changed": 83,
+    "setup_config_under_lib_bin": [],
+    "log_changed": 19,
+    "log_under_lib_bin": [],
+    "final_lib_bin_changed_count": 1427,
+    "final_lib_bin_by_suffix": {
+      ".hi": 1414,
+      ".conf": 11,
+      "ghc": 1,
+      ".cache": 1
+    }
+  },
+  "classes": {
+    "setup-config": {
+      "changed_count": 83,
+      "equal_after_store_nonce_norm": 0,
+      "with_store_refs": 83,
+      "with_nonces": 62,
+      "under_final_lib_or_bin": [],
+      "rows_head": [
+        {
+          "status": "differ",
+          "size_orig": 300879,
+          "size_check": 300875,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 6,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 740,
+          "path": "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 245383,
+          "size_check": 245379,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 6,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 768,
+          "path": "stage1/build/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 205292,
+          "size_check": 205287,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 7,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 120,
+          "path": "stage1/build/build/aarch64-apple-darwin/deriveConstants-0.1-deriveConstants/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 104730,
+          "size_check": 104725,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 5,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 118,
+          "path": "stage1/build/build/aarch64-apple-darwin/genprimopcode-0.1-genprimopcode/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 187781,
+          "size_check": 187781,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 57223,
+          "path": "stage1/build/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 187941,
+          "size_check": 187941,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 62393,
+          "path": "stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-c0881ee9340552eb62d11deda2a5489f2bcf6503c43201a9c02919927a007c6c/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 145918,
+          "size_check": 145918,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 59119,
+          "path": "stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 145954,
+          "size_check": 145954,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 59154,
+          "path": "stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 300673,
+          "size_check": 300669,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 6,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 677,
+          "path": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 245211,
+          "size_check": 245207,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 6,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 705,
+          "path": "stage1/build/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 205102,
+          "size_check": 205097,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 7,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 120,
+          "path": "stage1/build/host/aarch64-apple-darwin/deriveConstants-0.1-deriveConstants/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 101650,
+          "size_check": 101645,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 5,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 113,
+          "path": "stage1/build/host/aarch64-apple-darwin/genapply-0.1-genapply/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 104640,
+          "size_check": 104635,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 5,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 118,
+          "path": "stage1/build/host/aarch64-apple-darwin/genprimopcode-0.1-genprimopcode/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 404705,
+          "size_check": 404700,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 7,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 109,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 335094,
+          "size_check": 335089,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 7,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 113,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-bin-9.14-ghc/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 274172,
+          "size_check": 274167,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 7,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 114,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-boot-9.14/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 103195,
+          "size_check": 103190,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 5,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 122,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-boot-th-next-9.14/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 306606,
+          "size_check": 306601,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 7,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 113,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-pkg-9.14-ghc-pkg/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 92398,
+          "size_check": 92393,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 5,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 121,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-platform-0.1.0.0/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 225487,
+          "size_check": 225482,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 7,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 122,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-toolchain-0.1.0.0/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 229621,
+          "size_check": 229616,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 7,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 126,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-toolchain-bin-0.1.0.0-ghc-toolchain-bin/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 256964,
+          "size_check": 256959,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 7,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 110,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghci-9.14/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 206483,
+          "size_check": 206479,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 6,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 679,
+          "path": "stage1/build/host/aarch64-apple-darwin/hsc2hs-0.68.10-hsc2hs/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 52227,
+          "size_check": 52222,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 5,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 115,
+          "path": "stage1/build/host/aarch64-apple-darwin/rts-fs-1.0.0.0/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 52687,
+          "size_check": 52682,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 5,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 118,
+          "path": "stage1/build/host/aarch64-apple-darwin/rts-headers-1.0.3/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 54837,
+          "size_check": 54832,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 5,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 110,
+          "path": "stage1/build/host/aarch64-apple-darwin/unlit-0.1-unlit/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 313973,
+          "size_check": 313969,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 6,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 740,
+          "path": "stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 258300,
+          "size_check": 258296,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 6,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 768,
+          "path": "stage2/build/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 208946,
+          "size_check": 208946,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 2,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 51135,
+          "path": "stage2/build/build/aarch64-apple-darwin/alex-3.5.2.0-e-alex-0d88d94aaf180449b565d90292d37f0219cddf7355f0fab304a2bcb4fe8c064d/setup-config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 212769,
+          "size_check": 212764,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 7,
+          "timestamp_like_hits_check": 2,
+          "first_diff_offset": 120,
+          "path": "stage2/build/build/aarch64-apple-darwin/deriveConstants-0.1-deriveConstants/setup-config"
+        }
+      ]
+    },
+    "log": {
+      "changed_count": 19,
+      "equal_after_store_nonce_norm": 0,
+      "with_store_refs": 19,
+      "with_nonces": 2,
+      "under_final_lib_or_bin": [],
+      "rows_head": [
+        {
+          "status": "differ",
+          "size_orig": 20586,
+          "size_check": 20585,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2255,
+          "path": "stage1/build/build/aarch64-apple-darwin/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 40938,
+          "size_check": 40937,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2245,
+          "path": "stage1/build/build/aarch64-apple-darwin/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 228592,
+          "size_check": 228592,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2226,
+          "path": "stage1/build/build/aarch64-apple-darwin/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 20574,
+          "size_check": 20573,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2249,
+          "path": "stage1/build/host/aarch64-apple-darwin/directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 52678,
+          "size_check": 52677,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2228,
+          "path": "stage1/build/host/aarch64-apple-darwin/libffi-clib-3.5.2-f19d9f4766d2a49fd10065295588e2d1604f621b36d6a89f1ccaa8afd08a2de4/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 40926,
+          "size_check": 40925,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2239,
+          "path": "stage1/build/host/aarch64-apple-darwin/process-1.6.29.0-8f1cfbfc9ebc20ab533e47e2d584f604747d9230330693fafb51d37b72c1b568/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 228580,
+          "size_check": 228580,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2220,
+          "path": "stage1/build/host/aarch64-apple-darwin/unix-2.8.8.0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 20585,
+          "size_check": 20585,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2255,
+          "path": "stage2/build/build/aarch64-apple-darwin/directory-1.3.10.0-2b87fbedfd60f8b255de7fad3a26baaf24dcbc9658f5aa92f1b447f4a18a13af/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 40937,
+          "size_check": 40937,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2245,
+          "path": "stage2/build/build/aarch64-apple-darwin/process-1.6.29.0-eb672c4c69300d56e55fe5631de98372b0b8bff3a765c72422853f6c5f8c0059/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 23607,
+          "size_check": 23606,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2215,
+          "path": "stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 228591,
+          "size_check": 228591,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2226,
+          "path": "stage2/build/build/aarch64-apple-darwin/unix-2.8.8.0-839018578c1c6322478f6d048e63f95ab0c5bdac1227bde52108736f201ad1f0/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 20285,
+          "size_check": 20285,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2054,
+          "path": "stage2/build/host/aarch64-apple-darwin/directory-1.3.10.0/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 322682,
+          "size_check": 322325,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 356,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 289,
+          "path": "stage2/build/host/aarch64-apple-darwin/ghc-internal-9.1400.0/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 52899,
+          "size_check": 52899,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2228,
+          "path": "stage2/build/host/aarch64-apple-darwin/libffi-clib-3.5.2-5b7136032210c6a6043f23c131f562aec81019d6d7a720d6a992c62205c9977d/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 40694,
+          "size_check": 40694,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2044,
+          "path": "stage2/build/host/aarch64-apple-darwin/process-1.6.29.0/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 272681,
+          "size_check": 272665,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 16,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 282,
+          "path": "stage2/build/host/aarch64-apple-darwin/rts-1.0.3/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 13144,
+          "size_check": 13144,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2045,
+          "path": "stage2/build/host/aarch64-apple-darwin/terminfo-0.4.1.7/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 23334,
+          "size_check": 23333,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2014,
+          "path": "stage2/build/host/aarch64-apple-darwin/time-1.15/build/config.log"
+        },
+        {
+          "status": "differ",
+          "size_orig": 228786,
+          "size_check": 228786,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2025,
+          "path": "stage2/build/host/aarch64-apple-darwin/unix-2.8.8.0/build/config.log"
+        }
+      ]
+    },
+    "conf": {
+      "changed_count": 36,
+      "equal_after_store_nonce_norm": 4,
+      "with_store_refs": 36,
+      "with_nonces": 4,
+      "under_final_lib_or_bin": [
+        "lib/package.conf.d/Cabal-3.17.0.1.conf",
+        "lib/package.conf.d/Cabal-syntax-3.17.0.0.conf",
+        "lib/package.conf.d/directory-1.3.10.0.conf",
+        "lib/package.conf.d/ghc-9.14.conf",
+        "lib/package.conf.d/ghc-boot-9.14.conf",
+        "lib/package.conf.d/ghc-toolchain-0.1.0.0.conf",
+        "lib/package.conf.d/ghci-9.14.conf",
+        "lib/package.conf.d/haddock-api-2.33.0.conf",
+        "lib/package.conf.d/haskeline-0.8.3.0.conf",
+        "lib/package.conf.d/hpc-0.7.0.2.conf",
+        "lib/package.conf.d/time-1.15.conf"
+      ],
+      "rows_head": [
+        {
+          "status": "differ",
+          "size_orig": 3749,
+          "size_check": 3749,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 1709,
+          "path": "cabal-store/stage1/build/aarch64-apple-darwin/package.conf.d/happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3763,
+          "size_check": 3763,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 1713,
+          "path": "cabal-store/stage1/build/aarch64-apple-darwin/package.conf.d/happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3828,
+          "size_check": 3828,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 1693,
+          "path": "cabal-store/stage1/build/aarch64-apple-darwin/package.conf.d/happy-lib-2.1.7-l-tabular-f6c6d9a86b8355bdf59d404cbe4d5e009aa6276ebc2be4bb59fce274c0e56478.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 21461,
+          "size_check": 21461,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 917,
+          "path": "cabal-store/stage2/build/aarch64-apple-darwin/package.conf.d/Cabal-3.17.0.1.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 7453,
+          "size_check": 7453,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 684,
+          "path": "cabal-store/stage2/build/aarch64-apple-darwin/package.conf.d/Cabal-syntax-3.17.0.0.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3061,
+          "size_check": 3061,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 611,
+          "path": "cabal-store/stage2/build/aarch64-apple-darwin/package.conf.d/directory-1.3.10.0-2b87fbedfd60f8b255de7fad3a26baaf24dcbc9658f5aa92f1b447f4a18a13af.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3749,
+          "size_check": 3749,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 1709,
+          "path": "cabal-store/stage2/build/aarch64-apple-darwin/package.conf.d/happy-lib-2.1.5-l-backend-glr-c59ba8169e77ce8461f2aec13f46cdea4b626386ba0505ea281e74b27f65a08d.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3763,
+          "size_check": 3763,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 1713,
+          "path": "cabal-store/stage2/build/aarch64-apple-darwin/package.conf.d/happy-lib-2.1.5-l-backend-lalr-23bc1ffa0bf41a7f975d1e8c28805e734e8bb56941a04803615f6f50b944d1f4.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3890,
+          "size_check": 3890,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 1693,
+          "path": "cabal-store/stage2/build/aarch64-apple-darwin/package.conf.d/happy-lib-2.1.5-l-tabular-36d62379aac9a71120ab39f08ec8543f5dd085242be5ef7006298d034dac050a.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 4015,
+          "size_check": 4015,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 586,
+          "path": "cabal-store/stage2/build/aarch64-apple-darwin/package.conf.d/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 20945,
+          "size_check": 20945,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 917,
+          "path": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/Cabal-3.17.0.1.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 7002,
+          "size_check": 7002,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 684,
+          "path": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/Cabal-syntax-3.17.0.0.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 2151,
+          "size_check": 2151,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 506,
+          "path": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/directory-1.3.10.0.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 22016,
+          "size_check": 22016,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 1019,
+          "path": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/ghc-9.14.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 2994,
+          "size_check": 2994,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 971,
+          "path": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/ghc-boot-9.14.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 2301,
+          "size_check": 2301,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 389,
+          "path": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/ghc-toolchain-0.1.0.0.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 2296,
+          "size_check": 2296,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 524,
+          "path": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/ghci-9.14.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3255,
+          "size_check": 3255,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 619,
+          "path": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/haddock-api-2.33.0.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3302,
+          "size_check": 3302,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 888,
+          "path": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/haskeline-0.8.3.0.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 1902,
+          "size_check": 1902,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 548,
+          "path": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/hpc-0.7.0.2.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3366,
+          "size_check": 3366,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 481,
+          "path": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/time-1.15.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 20945,
+          "size_check": 20945,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 917,
+          "path": "lib/package.conf.d/Cabal-3.17.0.1.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 7002,
+          "size_check": 7002,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 684,
+          "path": "lib/package.conf.d/Cabal-syntax-3.17.0.0.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 2151,
+          "size_check": 2151,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 506,
+          "path": "lib/package.conf.d/directory-1.3.10.0.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 22016,
+          "size_check": 22016,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 1019,
+          "path": "lib/package.conf.d/ghc-9.14.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 2994,
+          "size_check": 2994,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 971,
+          "path": "lib/package.conf.d/ghc-boot-9.14.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 2301,
+          "size_check": 2301,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 389,
+          "path": "lib/package.conf.d/ghc-toolchain-0.1.0.0.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 2296,
+          "size_check": 2296,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 524,
+          "path": "lib/package.conf.d/ghci-9.14.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3255,
+          "size_check": 3255,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 619,
+          "path": "lib/package.conf.d/haddock-api-2.33.0.conf"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3302,
+          "size_check": 3302,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 888,
+          "path": "lib/package.conf.d/haskeline-0.8.3.0.conf"
+        }
+      ]
+    },
+    "config": {
+      "changed_count": 137,
+      "equal_after_store_nonce_norm": 0,
+      "with_store_refs": 136,
+      "with_nonces": 64,
+      "under_final_lib_or_bin": [],
+      "rows_head": [
+        {
+          "status": "differ",
+          "size_orig": 126394,
+          "size_check": 126394,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 126329,
+          "path": "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/cache/build"
+        },
+        {
+          "status": "differ",
+          "size_orig": 100737,
+          "size_check": 100735,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 2,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 88851,
+          "path": "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 64450,
+          "size_check": 64448,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 2,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 52619,
+          "path": "stage1/build/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 33772,
+          "size_check": 33769,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 3,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2489,
+          "path": "stage1/build/build/aarch64-apple-darwin/deriveConstants-0.1-deriveConstants/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 34482,
+          "size_check": 34479,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 3,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 3408,
+          "path": "stage1/build/build/aarch64-apple-darwin/genprimopcode-0.1-genprimopcode/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 126393,
+          "size_check": 126393,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 126328,
+          "path": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/cache/build"
+        },
+        {
+          "status": "differ",
+          "size_orig": 100701,
+          "size_check": 100699,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 2,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 88808,
+          "path": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 64414,
+          "size_check": 64412,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 2,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 52576,
+          "path": "stage1/build/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 33736,
+          "size_check": 33733,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 3,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2489,
+          "path": "stage1/build/host/aarch64-apple-darwin/deriveConstants-0.1-deriveConstants/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 32384,
+          "size_check": 32381,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 3,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2201,
+          "path": "stage1/build/host/aarch64-apple-darwin/genapply-0.1-genapply/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 34446,
+          "size_check": 34443,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 3,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 3408,
+          "path": "stage1/build/host/aarch64-apple-darwin/genprimopcode-0.1-genprimopcode/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 76779,
+          "size_check": 76779,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 12203,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/cache/build"
+        },
+        {
+          "status": "differ",
+          "size_orig": 161509,
+          "size_check": 161506,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 3,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 128072,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 2027,
+          "size_check": 2027,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 1757,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-bin-9.14-ghc/cache/build"
+        },
+        {
+          "status": "differ",
+          "size_orig": 41886,
+          "size_check": 41883,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 3,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 9972,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-bin-9.14-ghc/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 2378,
+          "size_check": 2378,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 1309,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-boot-9.14/cache/build"
+        },
+        {
+          "status": "differ",
+          "size_orig": 40121,
+          "size_check": 40118,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 3,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 8962,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-boot-9.14/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 19897,
+          "size_check": 19897,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [],
+          "store_refs_check": [],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 50,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-boot-th-next-9.14/cache/build"
+        },
+        {
+          "status": "differ",
+          "size_orig": 35936,
+          "size_check": 35933,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 3,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 5651,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-boot-th-next-9.14/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 861,
+          "size_check": 861,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 385,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-pkg-9.14-ghc-pkg/cache/build"
+        },
+        {
+          "status": "differ",
+          "size_orig": 35696,
+          "size_check": 35693,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 3,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 3720,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-pkg-9.14-ghc-pkg/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 32054,
+          "size_check": 32051,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 3,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2020,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-platform-0.1.0.0/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 14569,
+          "size_check": 14569,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 14504,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-toolchain-0.1.0.0/cache/build"
+        },
+        {
+          "status": "differ",
+          "size_orig": 36883,
+          "size_check": 36880,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 3,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 5553,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-toolchain-0.1.0.0/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 683,
+          "size_check": 683,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 391,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-toolchain-bin-0.1.0.0-ghc-toolchain-bin/cache/build"
+        },
+        {
+          "status": "differ",
+          "size_orig": 34018,
+          "size_check": 34015,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 3,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 2431,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghc-toolchain-bin-0.1.0.0-ghc-toolchain-bin/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 4365,
+          "size_check": 4365,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 4098,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghci-9.14/cache/build"
+        },
+        {
+          "status": "differ",
+          "size_orig": 41714,
+          "size_check": 41711,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 3,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 9676,
+          "path": "stage1/build/host/aarch64-apple-darwin/ghci-9.14/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 37991,
+          "size_check": 37989,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 2,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 27385,
+          "path": "stage1/build/host/aarch64-apple-darwin/hsc2hs-0.68.10-hsc2hs/cache/config"
+        },
+        {
+          "status": "differ",
+          "size_orig": 31741,
+          "size_check": 31738,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [
+            "/nix/var/nix/builds/nix-94744-2529893551"
+          ],
+          "nonces_check": [
+            "/nix/var/nix/builds/nix-82855-492588763"
+          ],
+          "timestamp_like_hits_orig": 3,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 1883,
+          "path": "stage1/build/host/aarch64-apple-darwin/rts-fs-1.0.0.0/cache/config"
+        }
+      ]
+    },
+    "registration": {
+      "changed_count": 21,
+      "equal_after_store_nonce_norm": 0,
+      "with_store_refs": 21,
+      "with_nonces": 0,
+      "under_final_lib_or_bin": [],
+      "rows_head": [
+        {
+          "status": "differ",
+          "size_orig": 3575,
+          "size_check": 3575,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 1467,
+          "path": "stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3588,
+          "size_check": 3588,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 1470,
+          "path": "stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3699,
+          "size_check": 3699,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 1455,
+          "path": "stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-tabular-f6c6d9a86b8355bdf59d404cbe4d5e009aa6276ebc2be4bb59fce274c0e56478/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 23865,
+          "size_check": 23865,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 729,
+          "path": "stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 8109,
+          "size_check": 8109,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 508,
+          "path": "stage2/build/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3040,
+          "size_check": 3040,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 529,
+          "path": "stage2/build/build/aarch64-apple-darwin/directory-1.3.10.0-2b87fbedfd60f8b255de7fad3a26baaf24dcbc9658f5aa92f1b447f4a18a13af/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3575,
+          "size_check": 3575,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 1467,
+          "path": "stage2/build/build/aarch64-apple-darwin/happy-lib-2.1.5-l-backend-glr-c59ba8169e77ce8461f2aec13f46cdea4b626386ba0505ea281e74b27f65a08d/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3588,
+          "size_check": 3588,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 1470,
+          "path": "stage2/build/build/aarch64-apple-darwin/happy-lib-2.1.5-l-backend-lalr-23bc1ffa0bf41a7f975d1e8c28805e734e8bb56941a04803615f6f50b944d1f4/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3757,
+          "size_check": 3757,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 1455,
+          "path": "stage2/build/build/aarch64-apple-darwin/happy-lib-2.1.5-l-tabular-36d62379aac9a71120ab39f08ec8543f5dd085242be5ef7006298d034dac050a/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 4098,
+          "size_check": 4098,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 439,
+          "path": "stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 23373,
+          "size_check": 23373,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 729,
+          "path": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 7682,
+          "size_check": 7682,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 508,
+          "path": "stage2/build/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 2118,
+          "size_check": 2118,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 399,
+          "path": "stage2/build/host/aarch64-apple-darwin/directory-1.3.10.0/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 26550,
+          "size_check": 26550,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 834,
+          "path": "stage2/build/host/aarch64-apple-darwin/ghc-9.14/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3038,
+          "size_check": 3038,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 828,
+          "path": "stage2/build/host/aarch64-apple-darwin/ghc-boot-9.14/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 2396,
+          "size_check": 2396,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 313,
+          "path": "stage2/build/host/aarch64-apple-darwin/ghc-toolchain-0.1.0.0/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 2407,
+          "size_check": 2407,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 417,
+          "path": "stage2/build/host/aarch64-apple-darwin/ghci-9.14/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3385,
+          "size_check": 3385,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 445,
+          "path": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3265,
+          "size_check": 3265,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 685,
+          "path": "stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 1841,
+          "size_check": 1841,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 415,
+          "path": "stage2/build/host/aarch64-apple-darwin/hpc-0.7.0.2/cache/registration"
+        },
+        {
+          "status": "differ",
+          "size_orig": 3425,
+          "size_check": 3425,
+          "equal_after_store_nonce_norm": false,
+          "store_refs_orig": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "store_refs_check": [
+            "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14"
+          ],
+          "nonces_orig": [],
+          "nonces_check": [],
+          "timestamp_like_hits_orig": 0,
+          "timestamp_like_hits_check": 0,
+          "first_diff_offset": 309,
+          "path": "stage2/build/host/aarch64-apple-darwin/time-1.15/cache/registration"
+        }
+      ]
+    }
+  },
+  "hypotheses": [
+    {
+      "id": "H-setup-config-path",
+      "claim": "setup-config diffs are absolute path / build-dir embeddings and do not appear under final lib/bin",
+      "status": "to_be_evaluated_from_facts"
+    },
+    {
+      "id": "H-lib-hi-independent",
+      "claim": "final lib/*.hi diffs are independent of setup-config byte content (causal isolation still required)",
+      "status": "open"
+    }
+  ]
+}

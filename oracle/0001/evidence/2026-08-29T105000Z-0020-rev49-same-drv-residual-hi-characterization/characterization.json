@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "kind": "characterization",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-29T105000Z-0020-rev49-same-drv-residual-hi-characterization",
+  "goal_id": "0020",
+  "revision": 49,
+  "parent_check_package": "2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package",
+  "baseline_out": "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/9v0a56s87rrs90298662cr34k1svr75r-ghc-jvm-native-oracle-9.14",
+  "tools_reused": [
+    "2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/run_forensics.py",
+    "2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/run_deep_triage.py"
+  ],
+  "tool_lineage": "copied from 2026-08-26T170000Z run_forensics.py / run_deep_triage.py with ORIG/CHECK path bind only",
+  "tree_inventory": {
+    "common_files": 25792,
+    "content_changed": 10979,
+    "identical_files": 14813,
+    "only_orig": 0,
+    "only_check": 0,
+    "changed_by_suffix_hi": 8322,
+    "changed_by_suffix_o": 2208,
+    "changed_by_top": {
+      "stage2": 3359,
+      "stage1": 3137,
+      "cabal-store": 3056,
+      "lib": 1426,
+      "bin": 1
+    }
+  },
+  "hi_census": {
+    "changed_hi_and_hi_boot": 8386,
+    "parse_ok": 7481,
+    "primary_class_counts": {
+      "interface_hash_only": 936,
+      "abi_or_src_changed": 3911,
+      "flags_fingerprint_class": 2634,
+      "parse_failed_excluded": 905
+    },
+    "label_counts": {
+      "flags_fingerprint_class": 2634,
+      "flags_fingerprint_only_iface_stable": 2263,
+      "flags_fingerprint_and_iface_hash": 371,
+      "abi_or_src_changed": 3911,
+      "interface_hash_only": 936,
+      "parse_failed_excluded": 905
+    },
+    "primary_by_location": {
+      "cabal-store/stage1": {
+        "interface_hash_only": 3,
+        "abi_or_src_changed": 5,
+        "flags_fingerprint_class": 1273
+      },
+      "cabal-store/stage2": {
+        "parse_failed_excluded": 298,
+        "abi_or_src_changed": 1173,
+        "interface_hash_only": 241
+      },
+      "lib": {
+        "abi_or_src_changed": 1173,
+        "interface_hash_only": 241
+      },
+      "stage1": {
+        "interface_hash_only": 10,
+        "abi_or_src_changed": 14,
+        "flags_fingerprint_class": 1361
+      },
+      "stage2": {
+        "parse_failed_excluded": 607,
+        "abi_or_src_changed": 1546,
+        "interface_hash_only": 441
+      }
+    }
+  },
+  "smallest_verified_residual_class": {
+    "id": "stage1_flags_fingerprint_only_iface_stable",
+    "label": "flags_fingerprint_only_iface_stable",
+    "count": 2263,
+    "locations": [
+      "stage1",
+      "cabal-store/stage1"
+    ],
+    "rationale": "Stage1 trees are almost entirely flags_fingerprint_class (stage1 1361; cabal-store/stage1 1273) with 2263 flags_fingerprint_only_iface_stable rows confined to stage1 locations. Stage2/lib are dominated by abi_or_src_changed (cascade). Representative stage1 ComponentsGraph.hi: abi=src=iface equal, flags unequal (same D11 entry shape). Overall abi_or_src_changed is larger in absolute count but is not the smallest residual root class.",
+    "representative": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Backpack/ComponentsGraph.hi"
+  },
+  "not_claimed": {
+    "ac6": false,
+    "fix_permitted": false,
+    "causal_member_named": false
+  },
+  "post_gates": {
+    "make_check": "20260829T101825Z",
+    "make_ready": "20260829T102123Z"
+  },
+  "recorded_at_utc": "2026-08-29T10:50:06Z"
+}

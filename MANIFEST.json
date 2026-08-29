@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4295,
+  "file_count": 4344,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 111392,
-      "sha256": "66ea711fa3648c04bc0034509005982d072fa6ab7af0174293ef746a9577ab50"
+      "bytes": 111664,
+      "sha256": "32bfd3c4eb9ba65beff40d621e3f0c8f131086cca7875343c582a8fccdff2b52"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -20056,8 +20056,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/comparison.json",
-      "bytes": 895,
-      "sha256": "1eaaa4845c2579f5ab0f4fbf87c2329edc61c2660deeb4e1b1209d6dd275a0ce"
+      "bytes": 8238,
+      "sha256": "83d28dafcc00b1df637e43976debb25c74407cf86574264b8c2a119d8a98536f"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/conclusion.json",
@@ -20068,6 +20068,216 @@
       "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/decision.json",
       "bytes": 497,
       "sha256": "bbdaf28e8230141d67ef3c0e038c76def72c58332080bb037e7635caf6d6d197"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/deep-triage-run.log",
+      "bytes": 1151,
+      "sha256": "f00f64e83ca61461d7e286304b97ccf81f3f1f0bf018bf47b34e7ff2a51fd45a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/deep-triage/contaminants.json",
+      "bytes": 100529,
+      "sha256": "018663918f83f96fad68409e920582428d71dd130d7318f6abbc66ad7625dd25"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/deep-triage/hi-census-summary.json",
+      "bytes": 65205,
+      "sha256": "bdef482b8c5ecdb8837d96e157efcd8c48c8b328903e45365661c0b24b0ae1de"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/deep-triage/hi-census.ndjson",
+      "bytes": 18861571,
+      "sha256": "94ee7ba25d5cb2d0dad4eb18db3f6ffb96777d33f80adee45b309c2c8ab36cc6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/deep-triage/hi-deep-samples.json",
+      "bytes": 10248,
+      "sha256": "15919c72fe6f6d81eaf6cb526b2b2ebb1bfe307bcc0cfdb4b40fbf049d2a7b57"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/deep-triage/macho-exec-census.json",
+      "bytes": 30536,
+      "sha256": "56dc10d9ec08dd2bbb6ebda1c057543f6f444c9a1309f5c63a0d7382576bca34"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/deep-triage/object-archive-census.json",
+      "bytes": 54163,
+      "sha256": "9efbf616a098f7d2607bf61e9e2a9813862cb0f1e4f53b6c0ba9df33d85ae659"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/deep-triage/show-iface-deep/cabal-store_stage1_host_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.check.txt",
+      "bytes": 14983,
+      "sha256": "0ea1d79b4c2e81c98fb6c1c24c6439daa73905546944b24bb7d9fa9aa74e388e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/deep-triage/show-iface-deep/cabal-store_stage1_host_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.orig.txt",
+      "bytes": 14983,
+      "sha256": "8beeb8069c551582d24fe6fb325ecad535e4e96e793d5e854ad5d17d915523e0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.check.txt",
+      "bytes": 17386,
+      "sha256": "b375c7ff72aee871e30e468695ef606c050c97196afb67f910b41b68bcb911f8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.orig.txt",
+      "bytes": 17386,
+      "sha256": "0a85666c0405e74a9ceaa025b2439cf1afb116c304a007904653070931a9b8b5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+      "bytes": 39591,
+      "sha256": "2a6561fb0bae64bd0b21278366c550209e8eaec2d31af441897071af6f21052f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+      "bytes": 39591,
+      "sha256": "e07ec8a0ae08ffc96dabd677eeba5e43c770368772173a4bc526283526553606"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt",
+      "bytes": 39202,
+      "sha256": "4ebf4438e748a16e8d81ba5d0e996e2d1fee127a64b18a1fb6bf86ff36f88cdd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt",
+      "bytes": 39202,
+      "sha256": "205ba6ae8ccd249c9cae10123acdfd8f47d5be5d5a13bf8316bc0f24f464bb3c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/deep-triage/triage-summary.json",
+      "bytes": 633,
+      "sha256": "678943d3b15bf0bf3ac6d569a1bc8f9d11b938fa451c667661a829147f203e8a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics-run.log",
+      "bytes": 1068,
+      "sha256": "462dbdc2b160c17626b4d4249916bb5d8f931732c9208954723728c8eab84815"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/changed-files.txt",
+      "bytes": 1073722,
+      "sha256": "e684fa72010acb14458ceaaaf2f57b870d985ad7914614ed16c8aa053d4ac214"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/comparison.json",
+      "bytes": 8238,
+      "sha256": "83d28dafcc00b1df637e43976debb25c74407cf86574264b8c2a119d8a98536f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/embedded-paths.json",
+      "bytes": 7052,
+      "sha256": "817b2567191c4fe161ae42ff6aada7d2b4eec31c22f0455d3e9e5ed2b31f88be"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/ghc-info.json",
+      "bytes": 4420,
+      "sha256": "12e38020a59172217dac5eb7e1d61485574ab55e4c2548fce576bb9c3214da36"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/hi-header.json",
+      "bytes": 5031,
+      "sha256": "c1f516750b757925d9988f69ac2b61d497cd97afdd5686237500346baac9f14c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/identities.json",
+      "bytes": 1996,
+      "sha256": "9548e7a811dafb067132dc15c4fb428d922fef3ae660b54b23c2bb456edd092b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/inventory.json",
+      "bytes": 24529,
+      "sha256": "3332484e3a083dfdcb44086765fe095d7d15b88787d798ffc42d132095ea8403"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/mach-o.json",
+      "bytes": 640,
+      "sha256": "44a1cfcde8561271b8b5e015f2ac21e9d7b892227b4b1a55bc49d56859d8befc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/measurements.json",
+      "bytes": 3567,
+      "sha256": "e2c3f9494ca0cbeb3d3304e0c5216098fe1adb3668000df423127d0acb6f80df"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Simple_Utils.hi.check.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Simple_Utils.hi.orig.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1_Happy_Backend_GLR.hi.check.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1_Happy_Backend_GLR.hi.orig.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1_Happy_Backend_GLR_ProduceCode.hi.check.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1_Happy_Backend_GLR_ProduceCode.hi.orig.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803_Happy_Backend_LALR.hi.check.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803_Happy_Backend_LALR.hi.orig.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803_Happy_Backend_LALR_ProduceCode.hi.check.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803_Happy_Backend_LALR_ProduceCode.hi.orig.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+      "bytes": 39591,
+      "sha256": "2a6561fb0bae64bd0b21278366c550209e8eaec2d31af441897071af6f21052f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+      "bytes": 39591,
+      "sha256": "e07ec8a0ae08ffc96dabd677eeba5e43c770368772173a4bc526283526553606"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt",
+      "bytes": 39202,
+      "sha256": "4ebf4438e748a16e8d81ba5d0e996e2d1fee127a64b18a1fb6bf86ff36f88cdd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/forensics/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt",
+      "bytes": 39202,
+      "sha256": "205ba6ae8ccd249c9cae10123acdfd8f47d5be5d5a13bf8316bc0f24f464bb3c"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/launch-command.json",
@@ -20083,6 +20293,26 @@
       "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/retry-package.json",
       "bytes": 3647,
       "sha256": "c985a67d13d3ce52d01caafd0d19a440f26d12c8d27c5ca1603ec9eaef6b46df"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/run_deep_triage.py",
+      "bytes": 33739,
+      "sha256": "7415c5bffcaf7d3b990f41995eb9b91f36f62051ddb0ae92cbd7a8bc7539064e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/run_forensics.py",
+      "bytes": 23458,
+      "sha256": "096a892b04714f10e13587878cc0c38d6840825f014d58dc4b74fd0abb627c6b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/serial-gates/post-check-make-check-20260829T101825Z.marker",
+      "bytes": 245,
+      "sha256": "a49efa0bb0228c8a943bdaa52837983090c20a32cca50f22e855428cdd9e355e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/serial-gates/post-check-make-ready-20260829T102123Z.marker",
+      "bytes": 245,
+      "sha256": "9b5f65302ad3667e871b6dd66c87d12245dd7cec67dba099e227b20d14758c4b"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/supervise.pid",
@@ -20118,6 +20348,21 @@
       "path": "oracle/0001/evidence/2026-08-29T094000Z-0020-rev49-same-drv-check-rebuild-adversarial-review/review.json",
       "bytes": 1066,
       "sha256": "ace7610b8823a988a8ca7a6979f13a619637a1d1890e371cb81797ab5e122ae7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T105000Z-0020-rev49-same-drv-residual-hi-characterization/README.md",
+      "bytes": 765,
+      "sha256": "b1b50286bf86cc0c315c028ccf0cca910a07c56c4ea67019ca86c0cfdcf2e8c6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T105000Z-0020-rev49-same-drv-residual-hi-characterization/SHA256SUMS",
+      "bytes": 164,
+      "sha256": "dc67ae66450ee626432c94f65220b1452c14c88da790607aec406072e457994e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T105000Z-0020-rev49-same-drv-residual-hi-characterization/characterization.json",
+      "bytes": 3486,
+      "sha256": "953c5c73b7af72916bc8e353f2b5ad7b5747e04ac725f794dcb9a59a4ec71f42"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
