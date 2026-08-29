@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "kind": "characterization",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-29T123500Z-0020-rev49-cg-argv-one-realization-analysis",
+  "goal_id": "0020",
+  "revision": 49,
+  "question": "From one capture-enabled realization, can we name the exact fingerprintDynFlags member? Is the remaining gap a paired live-argv comparison?",
+  "outs": {
+    "vbraz0ir": {
+      "out": "vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14",
+      "flag_hash": "b43d8aa3e5f3f2e853326b75fcc189ae",
+      "live_argv": false
+    },
+    "9v0a56s": {
+      "out": "9v0a56s87rrs90298662cr34k1svr75r-ghc-jvm-native-oracle-9.14",
+      "flag_hash": "13aa02373592ca12a33d0f495c649949",
+      "live_argv": false
+    },
+    "2qr8q28v": {
+      "out": "2qr8q28vd0gjccmlj2iwkmic5zns9z2w-ghc-jvm-native-oracle-9.14",
+      "drv": "5p3rhmxbbnpb58a8f7vfd41hvqrixm11-ghc-jvm-native-oracle-9.14.drv",
+      "flag_hash": "b839a31c154edc98d089accbad352d80",
+      "live_argv": true
+    }
+  },
+  "hi_header_facts": {
+    "module": "Distribution.Backpack.ComponentsGraph",
+    "host_flag_hash_vbraz0ir": "b43d8aa3e5f3f2e853326b75fcc189ae",
+    "host_flag_hash_9v0a56s": "13aa02373592ca12a33d0f495c649949",
+    "host_flag_hash_2qr8q28v": "b839a31c154edc98d089accbad352d80",
+    "build_flag_hash_all_three": "f2e34e3ef9598400b130957c88ccb4d3",
+    "abi_iface_src_equal_host_all_three": true,
+    "fact_host": "Host ComponentsGraph flag hash b839a31c\u2026 differs from BOTH prior host hashes b43d8aa3\u2026 and 13aa0237\u2026",
+    "fact_build": "Build ComponentsGraph flag hash f2e34e3e\u2026 is identical across vbraz0ir / 9v0a56s / 2qr8q28v (no drift)."
+  },
+  "d12_fingerprintDynFlags_cpp_tuple": [
+    "flattenIncludes includePathsMinusImplicit",
+    "picPOpts",
+    "opt_P_signature"
+  ],
+  "harvested_live_argv_map": {
+    "primary_compile_record": "cg-argv-7053-1788004600892383000-a7a9641d.json",
+    "mode": "--make (via rewritten @rsp)",
+    "cpp_path_carrying_members_observed": {
+      "includePaths_via_dash_I": [
+        ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen",
+        ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/global-autogen",
+        ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build"
+      ],
+      "includePaths_via_setStubDir_implied_by": {
+        "outputdir": ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+        "odir": ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+        "hidir": ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+        "stubdir": ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build"
+      },
+      "opt_P_signature_via_optP": [
+        ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h"
+      ],
+      "picPOpts_distinct_tokens": "ABSENT"
+    },
+    "non_cpp_sandbox_tokens_in_rsp": [
+      "-optc-ffile-prefix-map=/nix/var/nix/builds/nix-54065-1695452762=/build",
+      "-ghcversion-file/nix/var/nix/builds/nix-54065-1695452762/source/rts/include/ghcversion.h"
+    ],
+    "note_non_cpp": "sandbox -optc-ffile-prefix-map and -ghcversion-file appear in rsp but are NOT fingerprintDynFlags cpp members per D12/9.8.4 Flags.hs",
+    "secondary_abi_hash_record": "cg-argv-9587-1788004602084228000-7100f12f.json",
+    "secondary_note": "--make rsp is the BUILD Cabal library compile; it does NOT seal the host residual flag hash b839a31c\u2026. Host stage1 Cabal ComponentsGraph produced no OptPCgArgvCapture record.",
+    "compile_tree": "stage1/build/build (BUILD compiler Cabal)",
+    "seals_host_residual_flag_hash": false,
+    "seals_build_flag_hash": "f2e34e3ef9598400b130957c88ccb4d3"
+  },
+  "verdict": {
+    "exact_member_named_from_one_realization": false,
+    "cross_realization_live_argv_comparison_is_the_remaining_gap_for_host_residual": false,
+    "remaining_evidence_gap": "host_stage1_componentsgraph_live_argv_absent",
+    "reason": "Harvested captures are build-tree only; build flag hash does not drift. Host residual (b43d8aa3/13aa0237/b839a31c) still has no live post-rewrite argv. A same-drv --check of 5p3rhmxb\u2026 would re-sample BUILD argv, not close the HOST gap.",
+    "same_drv_check_of_5p3rhmxb_proposed": false,
+    "proposed_next": {
+      "action": "none until a reviewed host-capture design (separate from this analysis)",
+      "code_change": false,
+      "note": "Do not launch same-drv --check of current capture drv for the host residual."
+    },
+    "ac6": false,
+    "fix_permitted": false,
+    "launch_permitted_now": false
+  }
+}

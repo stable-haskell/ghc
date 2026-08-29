@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-check-proposal",
+  "not_an_oracle": true,
+  "proposal_id": "2026-08-29T123500Z-0020-rev49-cg-argv-same-drv-check-proposal",
+  "status": "WITHDRAWN",
+  "withdrawn_reason": "Harvest is build-only; host residual flag hashes drift while build hashes are equal. Same-drv --check of 5p3rhmxb\u2026 does not obtain host live argv.",
+  "launch_permitted": false,
+  "code_change": false
+}

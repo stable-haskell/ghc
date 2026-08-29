@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4411,
+  "file_count": 4418,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 113971,
-      "sha256": "9aedcf823d010c0ddac9b1da36200e0fdce7d5f745fe28a4bd2668682567f1bc"
+      "bytes": 114583,
+      "sha256": "7c0290d2307a6384505342c0dd599f787e50353a839278dca6546d3c6acd94a6"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -20693,6 +20693,41 @@
       "path": "oracle/0001/evidence/2026-08-29T114500Z-0020-rev49-cg-argv-capture-launch-review/review.json",
       "bytes": 709,
       "sha256": "d39536b1c79d1d67274d7a84c6c463d9f133bd2dad5224c34e507ea5b5628bf5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T123500Z-0020-rev49-cg-argv-one-realization-analysis/README.md",
+      "bytes": 807,
+      "sha256": "ea938ead355334e8534016bcf7bfcf31ea59c72a8d3f5cf59b9780efe8c1583a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T123500Z-0020-rev49-cg-argv-one-realization-analysis/SHA256SUMS",
+      "bytes": 251,
+      "sha256": "adb599f2ffcdd081da202c9315409e9aff3cfb20fa9610708ad092eaa4180978"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T123500Z-0020-rev49-cg-argv-one-realization-analysis/analysis.json",
+      "bytes": 4754,
+      "sha256": "7567807dca929ceac6d2a293933a1182e11c2f3da69085a6646d7651e004b08c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T123500Z-0020-rev49-cg-argv-one-realization-analysis/same-drv-check-proposal.json",
+      "bytes": 430,
+      "sha256": "65aa4a2e6a5a9a2c3739caea3d935856d08e8e28eccbc5a700c3145f60fc8929"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T124000Z-0020-rev49-cg-argv-one-realization-adversarial-review/README.md",
+      "bytes": 147,
+      "sha256": "b2672faa3a250e3e0c6ce9b5fb362f40109c8e2cc02cb69ecf3b5166557a3e77"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T124000Z-0020-rev49-cg-argv-one-realization-adversarial-review/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "6c827d9dfed89bdfede512102cfcbc4a64075dfd10470eef66d2bc440f55b040"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T124000Z-0020-rev49-cg-argv-one-realization-adversarial-review/review.json",
+      "bytes": 946,
+      "sha256": "4292bae9fa6d906ca3adab6745dc6c2519750f715073a642462ef28a2fdb4608"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
