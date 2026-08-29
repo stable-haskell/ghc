@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "kind": "fix_design",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "design_id": "2026-08-29T125500Z-0020-rev49-host-bootstrap-with-compiler-wrap-design",
+  "title": "Route stage1 host Cabal through existing e4-bootstrap optp (wrap bootstrap --with-compiler)",
+  "parent_facts": [
+    "125000Z boundary map: host setup-config → raw fddf91; build → e4-bootstrap",
+    "124000Z: gap host_stage1_componentsgraph_live_argv_absent; harvest build-only",
+    "Rev48: --with-build-compiler only; dual GHC0 Makefile stage1"
+  ],
+  "objective": "Smallest cabal-e1 change so host Cabal ComponentsGraph compiles through existing e4-bootstrap optp, enabling existing OptPCgArgvCapture for host post-rewrite argv.",
+  "non_goals": [
+    "New wrapper module",
+    "Daemon attribution / generic logging",
+    "Normalize unrelated DynFlags / flag families",
+    "Claim AC6 or host flag-hash equalization from this routing alone",
+    "E6/E7 knobs",
+    "Heavy build / push in this design step",
+    "Inject -fobject-determinism into bootstrap 9.8.4",
+    "Route host residual via e4-host-ghc (wrong GHC)"
+  ],
+  "exact_design": {
+    "wiring_file": "nix/cabal-e1-storedir-wrapper.py only",
+    "boundary": "Independently rewrite --with-compiler and --with-build-compiler when is_bootstrap_ghc984(that_flag) to $out/e4-bootstrap-ghc/bin/ghc",
+    "materialize": "materialize_bootstrap_farm when either flag still names raw bootstrap 9.8.4 (do not early-return solely on build-compiler wrap state)",
+    "order": "apply_host_farm then apply_bootstrap_farm (unchanged)",
+    "host_farm_unchanged": "stage1 9.14 --with-compiler still owned by apply_host_farm / e4-host-ghc",
+    "capture": "Reuse existing OptPCgArgvCapture (GHC_JVM_OPTP_CG_ARGV_CAPTURE); no new capture schema",
+    "wrap_script": "Unchanged e4-bootstrap script shape (--no-object-determinism)"
+  },
+  "acceptance_for_implement": [
+    "Independent adversarial review ACCEPT of this exact design (P1 independent-flag plan/apply spelled)",
+    "Failing-first dual-GHC0 plan tests; cabal-store stage1 --with-compiler non-touch preserved",
+    "Focused tests green; no heavy build"
+  ],
+  "gates_after_implement_before_heavy": {
+    "focused_tests": true,
+    "capture_enabled_retry_package": "prepare only after separate review; do not start heavy build here",
+    "push": false,
+    "launch_permitted_now": false
+  },
+  "parent_boundary_map": "2026-08-29T125000Z-0020-rev49-host-bootstrap-compiler-boundary-map"
+}

@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "kind": "boundary_map",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-29T125000Z-0020-rev49-host-bootstrap-compiler-boundary-map",
+  "goal_id": "0020",
+  "revision": 49,
+  "question": "Why does stage1/build/host Cabal ComponentsGraph bypass optp while stage1/build/build reaches it?",
+  "realized_out": "2qr8q28vd0gjccmlj2iwkmic5zns9z2w-ghc-jvm-native-oracle-9.14",
+  "facts": {
+    "makefile_stage1": "tests/provenance/fixtures/ghc-src/Makefile.stage1.fragment sets --with-compiler=$(GHC0) and --with-build-compiler=$(GHC0)",
+    "rev48_wrap_scope": "plan_bootstrap_farm/apply_bootstrap_farm rewrote only --with-build-compiler → $out/e4-bootstrap-ghc/bin/ghc",
+    "apply_host_farm_scope": "rewrites --with-compiler only when is_stage1_ghc14_given (not bootstrap 9.8.4)",
+    "e4_bootstrap_script": "exec optp_out_stable.py --real-ghc fddf91s2…/bin/ghc-9.8.4 --out $out --no-object-determinism",
+    "e4_host_script": "exec optp_out_stable.py --real-ghc $out/cabal-store/stage1/host/…/bin/ghc (stage1 9.14; not the host Cabal residual compiler)",
+    "setup_config_host_cabal": {
+      "path": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/setup-config",
+      "unique_bin_ghc": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc",
+      "e4_bootstrap_ghc_count": 0
+    },
+    "setup_config_build_cabal": {
+      "path": "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/setup-config",
+      "unique_bin_ghc": "$out/e4-bootstrap-ghc/bin/ghc",
+      "e4_bootstrap_ghc_count": 8
+    },
+    "cg_capture_gate": "OptPCgArgvCapture fires for any stage1 ComponentsGraph once argv enters optp; no host/build split"
+  },
+  "inference": {
+    "host_bypass_cause": "Host package tree uses Cabal --with-compiler (raw GHC0); Rev48 left that flag unwrapped",
+    "build_hits_optp_cause": "Build package tree uses Cabal --with-build-compiler, rewritten to e4-bootstrap"
+  },
+  "smallest_existing_invocation_boundary": {
+    "id": "cabal_e1_bootstrap_with_compiler_wrap",
+    "file": "nix/cabal-e1-storedir-wrapper.py",
+    "change": "Independently rewrite bootstrap --with-compiler to the same $out/e4-bootstrap-ghc/bin/ghc already used for --with-build-compiler; materialize when either flag needs the wrap",
+    "reuses": [
+      "e4-bootstrap-ghc farm",
+      "optp_out_stable --no-object-determinism",
+      "existing OptPCgArgvCapture env gate"
+    ],
+    "non_goals": [
+      "new wrapper module",
+      "daemon attribution / generic logging",
+      "e4-host for host Cabal residual",
+      "OBJDET on 9.8.4",
+      "heavy build in this step"
+    ]
+  },
+  "closes_gap_label": "host_stage1_componentsgraph_live_argv_absent",
+  "closes_as": "routing so host post-rewrite argv can be captured; does not by itself equalize host flag hashes / AC6",
+  "launch_permitted_now": false
+}

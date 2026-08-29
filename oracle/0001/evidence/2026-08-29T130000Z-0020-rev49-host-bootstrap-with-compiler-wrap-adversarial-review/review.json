@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_design_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-29T130000Z-0020-rev49-host-bootstrap-with-compiler-wrap-adversarial-review",
+  "subject": "2026-08-29T125500Z-0020-rev49-host-bootstrap-with-compiler-wrap-design",
+  "gap_targeted": "host_stage1_componentsgraph_live_argv_absent",
+  "review_scope": "capture/routing boundary adequacy only; not AC6 / flag-hash equalization",
+  "verdict": "ACCEPT",
+  "launch_permitted_now": false,
+  "fix_permitted": true,
+  "smallest_existing_invocation_boundary_for_host_post_rewrite_argv": true,
+  "rationale": "Realized 2qr8q28v setup-config asymmetry (host→raw fddf91; build→e4-bootstrap) shows host Cabal compiles bypass optp solely because Rev48 rewrote only --with-build-compiler. Extending the existing bootstrap farm to also rewrite bootstrap --with-compiler to the same e4-bootstrap path is the smallest reuse that places host post-rewrite argv on the existing OptPCgArgvCapture path.",
+  "p0": [],
+  "p1": [
+    {
+      "id": "independent-flag-plan-apply",
+      "title": "plan/apply must treat --with-compiler and --with-build-compiler independently",
+      "detail": "No early-return that skips --with-compiler rewrite when build is already wrap; materialize when either flag needs the wrap.",
+      "status": "required_in_implement"
+    },
+    {
+      "id": "failing-first-dual-ghc0-tests",
+      "title": "Acceptance tests must use dual-GHC0 argv",
+      "detail": "Both flags raw fddf91 → both e4-bootstrap; cabal-store stage1 --with-compiler remains untouched.",
+      "status": "required_in_implement"
+    }
+  ],
+  "p2": [
+    {
+      "id": "scope-label",
+      "title": "Do not overclaim AC6",
+      "detail": "Routing enables later host capture; does not prove host flag-hash equalization."
+    },
+    {
+      "id": "docstring-stale",
+      "title": "Update plan_bootstrap_farm docstring",
+      "detail": "Document both bootstrap flags and non-goals."
+    }
+  ],
+  "ac6": false,
+  "p0_count": 0,
+  "p1_count": 2,
+  "p2_count": 2,
+  "fix_accepted": true,
+  "text": "ACCEPT design. Implement independent per-flag rewrite + dual-GHC0 failing-first tests. launch_permitted_now false until a separate capture-enabled retry package is reviewed."
+}

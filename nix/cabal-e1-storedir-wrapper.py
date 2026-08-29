@@ -16,7 +16,9 @@ $out -optP files to a stable relative shadow. DX1 fwrite is removed.
 Never CLI --ghc-options fwrite. Never add -I. / -iquote .
 Rev48: bootstrap GHC 9.8.4 is wrapped at $out/e4-bootstrap-ghc/bin for
 the same optp out-rooted cpp stabilize path with --no-object-determinism
-(9.8.4 rejects -fobject-determinism). No recursive wrap. Do not add E6-E7 knobs.
+(9.8.4 rejects -fobject-determinism). Rev49 host routing: the same farm
+also rewrites bootstrap --with-compiler (stage1 host Cabal), not only
+--with-build-compiler. No recursive wrap. Do not add E6-E7 knobs.
 """
 from __future__ import annotations
 
@@ -468,28 +470,55 @@ def materialize_bootstrap_farm(given_ghc: str, wrap_bin: str, out: str) -> dict:
     return {"real_ghc": real_ghc, "siblings": linked}
 
 
+def _bootstrap_raw_ghc_for_materialize(argv: list[str], out: str) -> str | None:
+    """First bootstrap 9.8.4 ghc path among build/host compiler flags, else None.
+
+    Each flag is considered independently. Already-wrapped e4-bootstrap paths
+    are skipped. Stage1 9.14 / e4-host paths are not bootstrap.
+    """
+    for value in (with_build_compiler_value(argv), with_compiler_value(argv)):
+        if is_bootstrap_wrap_ghc_path(value, out):
+            continue
+        if is_bootstrap_ghc984(value):
+            return value
+    return None
+
+
 def plan_bootstrap_farm(argv: list[str], out: str) -> list[str]:
-    """Pure argv transform for --with-build-compiler bootstrap wrap."""
+    """Pure argv transform for bootstrap 9.8.4 --with-build-compiler and
+    --with-compiler → $out/e4-bootstrap-ghc/bin/ghc.
+
+    Flags are rewritten independently. Stage1 9.14 / e4-host --with-compiler
+    is left to plan_host_farm. No -fobject-determinism injection here.
+    """
     if not is_build_invocation(argv):
         return list(argv)
-    build_compiler = with_build_compiler_value(argv)
-    if is_bootstrap_wrap_ghc_path(build_compiler, out):
-        return list(argv)
-    if not is_bootstrap_ghc984(build_compiler):
-        return list(argv)
-    return _replace_flag(list(argv), "--with-build-compiler", bootstrap_wrap_ghc_path(out))
+    new = list(argv)
+    wrap = bootstrap_wrap_ghc_path(out)
+    build_compiler = with_build_compiler_value(new)
+    if (
+        build_compiler is not None
+        and not is_bootstrap_wrap_ghc_path(build_compiler, out)
+        and is_bootstrap_ghc984(build_compiler)
+    ):
+        new = _replace_flag(new, "--with-build-compiler", wrap)
+    compiler = with_compiler_value(new)
+    if (
+        compiler is not None
+        and not is_bootstrap_wrap_ghc_path(compiler, out)
+        and is_bootstrap_ghc984(compiler)
+    ):
+        new = _replace_flag(new, "--with-compiler", wrap)
+    return new
 
 
 def apply_bootstrap_farm(argv: list[str], out: str) -> list[str]:
-    """Materialize bootstrap wrap fail-closed, then plan."""
+    """Materialize bootstrap wrap fail-closed when either flag needs it, then plan."""
     if not is_build_invocation(argv):
         return list(argv)
-    build_compiler = with_build_compiler_value(argv)
-    if is_bootstrap_wrap_ghc_path(build_compiler, out):
-        return plan_bootstrap_farm(argv, out)
-    if not is_bootstrap_ghc984(build_compiler):
-        return list(argv)
-    materialize_bootstrap_farm(build_compiler, bootstrap_wrap_bin_dir(out), out)
+    real = _bootstrap_raw_ghc_for_materialize(argv, out)
+    if real is not None:
+        materialize_bootstrap_farm(real, bootstrap_wrap_bin_dir(out), out)
     return plan_bootstrap_farm(argv, out)
 
 
