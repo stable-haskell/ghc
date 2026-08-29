@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-29T055000Z-0020-rev47-d12-stage1-flaghash-dynflags-field",
+  "review_question": "Using D11 + LBI/argv + fingerprintDynFlags source + one bounded local GHC 9.8.4 probe: which unprinted stage1 DynFlags input causes flag-hash-only drift?",
+  "d11": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d11",
+  "d12": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d12",
+  "independent_checks_this_review": {
+    "reused_d11_componentsgraph_flag_hash_only": true,
+    "stage1_lbi_argv_byte_identical": true,
+    "ghc984_fingerprintDynFlags_cpp_cited": true,
+    "setStubDir_adds_includePaths_cited": true,
+    "bootstrap_ghc_untouched_by_optp_cited": true,
+    "local_probe_I_optP_stubdir_each_flip_flag_hash": true,
+    "no_heavy_nix_build": true,
+    "no_recipe_edit": true
+  },
+  "verdict": {
+    "d12_characterization_accepted": true,
+    "causal_field_label": "fingerprintDynFlags_cpp_path_strings",
+    "production_member_uniquely_proven": false,
+    "ac6": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "heavy_build_permitted": false,
+    "smallest_falsifiable_next": "Bounded fix design targeting bootstrap-stage1 path remapping of fingerprintDynFlags cpp inputs (-I / setStubDir / -optP), then independent review before any heavy retry.",
+    "text": "D12 accepted. Unprinted stage1 flag-hash input is fingerprintDynFlags cpp path strings (includePaths via -I/setStubDir and opt_P_signature via -optP). Bootstrap 9.8.4 is not optp-wrapped. Local probes prove each member sufficient. Exact production member for ComponentsGraph not uniquely disambiguated. fix/retry/heavy-build false."
+  },
+  "ac6": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "heavy_build_permitted": false,
+  "p0_count": 0,
+  "p1_count": 0,
+  "p2_count": 1,
+  "p2": [
+    "Persisted check setup-config embeds rrrvffhf while check log shows mbc1anad during stage1; text-config vs sealed flag-hash session divergence remains open and does not block naming the DynFlags field class."
+  ]
+}
