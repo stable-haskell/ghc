@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "kind": "valid_passing_gate",
+  "gate": "make ready",
+  "label": "093500Z-post-capture-make-ready",
+  "timestamp_utc": "2026-08-29T011722Z",
+  "completed_utc": "20260829T012031Z",
+  "usable_as_gate": true,
+  "outcome": "pass",
+  "exit_code": 0,
+  "log_path": "post-capture-make-ready-20260829T011722Z.log",
+  "marker_path": "post-capture-make-ready-20260829T011722Z.marker",
+  "log_sha256": "cefc5b2746ed7c9fea90af324c6125e115baff96b329f1dde26ab448e222d749",
+  "marker_sha256": "aa03a280453870168f47933d7044968bcea9c719d1dd1d40a32b39115c2de80a",
+  "terminal_marker_count": 1,
+  "terminal_marker_text": "TERMINAL_MARKER ready_exit=0 log=/tmp/jvm-ghc-093500Z-post-capture-make-ready-20260829T011722Z.log utc=20260829T012031Z",
+  "ready_marker_count": 1,
+  "ready_markers": [
+    "READY:0"
+  ],
+  "sole_heavyweight_job": true,
+  "wall_cap_seconds": 2400,
+  "phase": "post_capture",
+  "after_make_check_binding": "post-capture-make-check-binding-20260829T011127Z.json",
+  "live_probe_permitted": false
+}

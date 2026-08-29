@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_attempt_consumed",
+  "evidence_id": "2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "attempt_budget": 1,
+  "attempt_index": 1,
+  "retry_permitted": false,
+  "outcome": "no-builder-window",
+  "classification_reason": "first_poll_unavailable_race",
+  "first_poll_unavailable_race": true,
+  "stop_reason": null,
+  "attribution_worst_state": "ok",
+  "client_exit_elapsed_seconds": 0.26232408400000007,
+  "supervisor_exit_code": 0,
+  "authorization_removed_after_attempt": true,
+  "live_probe_permitted_after": false,
+  "clearance_granted_after": false,
+  "launchable_after": false,
+  "same_package_retry_forbidden": true,
+  "capture_log": "supervised-capture-20260829T011032Z.log",
+  "attribution_probe_result_sha256": "b0f6f2fcb1b2479b3d822af3ff99af8663f1e99b6b0d805568ee3a2d9ff51677",
+  "note": "Soft-continue held (stop_reason null; worst_state ok) but client exited ~0.26s with first_poll_unavailable_race / no-builder-window. Attempt consumed; no same-package retry."
+}

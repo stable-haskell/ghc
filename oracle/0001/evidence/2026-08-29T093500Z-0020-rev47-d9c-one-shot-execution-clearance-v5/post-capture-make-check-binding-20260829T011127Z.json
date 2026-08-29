@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "kind": "valid_passing_gate",
+  "gate": "make check",
+  "label": "093500Z-post-capture-make-check",
+  "timestamp_utc": "2026-08-29T011127Z",
+  "completed_utc": "2026-08-29T011422Z",
+  "usable_as_gate": true,
+  "outcome": "pass",
+  "exit_code": 0,
+  "log_path": "post-capture-make-check-20260829T011127Z.log",
+  "marker_path": "post-capture-make-check-20260829T011127Z.marker",
+  "log_sha256": "22ef14a7157bfe6fea3410bbc71928259f4580ec0f7df9254c1add3164777073",
+  "marker_sha256": "5d6c61a5a632bd07e3ea5bf7ad3ff0311fc5c834748a8d1456eddb096f2abfcf",
+  "terminal_marker_count": 1,
+  "terminal_marker_text": "TERMINAL_MARKER check_exit=0 log=/tmp/jvm-ghc-093500Z-post-capture-make-check-20260829T011127Z.log utc=20260829T011422Z",
+  "check_marker_count": 1,
+  "check_markers": [
+    "CHECK:0"
+  ],
+  "ui_wait_cancelled": true,
+  "ui_cancel_applies_to_polling_wait_only": true,
+  "gate_process_completed_successfully": true,
+  "sole_heavyweight_job": true,
+  "wall_cap_seconds": 2400,
+  "phase": "post_capture",
+  "live_probe_permitted": false
+}

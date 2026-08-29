@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "serial_post_capture_gates_check_ready",
+  "evidence_id": "2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "make_check": {
+    "binding": "post-capture-make-check-binding-20260829T011127Z.json",
+    "log": "post-capture-make-check-20260829T011127Z.log",
+    "exit": 0,
+    "final_marker": "CHECK:0",
+    "final_marker_count": 1
+  },
+  "make_ready": {
+    "binding": "post-capture-make-ready-binding-20260829T011722Z.json",
+    "log": "post-capture-make-ready-20260829T011722Z.log",
+    "exit": 0,
+    "final_marker": "READY:0",
+    "final_marker_count": 1
+  },
+  "authorized_absent": true,
+  "live_probe_permitted": false
+}
