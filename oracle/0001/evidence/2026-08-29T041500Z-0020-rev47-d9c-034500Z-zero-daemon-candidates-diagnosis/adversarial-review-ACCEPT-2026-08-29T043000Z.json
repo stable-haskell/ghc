@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_zero_daemon_row_retention_fix",
+  "review_id": "adversarial-review-ACCEPT-2026-08-29T043000Z",
+  "verdict": "ACCEPT",
+  "p0_count": 0,
+  "p1_count": 0,
+  "p2_count": 0,
+  "p3_count": 1,
+  "findings": [
+    {
+      "priority": "P3",
+      "title": "Stale fix_commit_pending after e7dca8d landed",
+      "path": "oracle/0001/evidence/2026-08-29T041500Z-0020-rev47-d9c-034500Z-zero-daemon-candidates-diagnosis/green-test-summary.json",
+      "detail": "green-test-summary.json still records fix_commit_pending:true while HEAD is e7dca8dabb15b6437efd61d8a1432121f2f92199. Hygiene only; does not affect sampler behavior, capture immutability, or live-deny."
+    }
+  ],
+  "checklist": {
+    "diagnosis_causal_chain": "PASS",
+    "fail_closed_row_retention": "PASS",
+    "sampler_sha256_52dd666c": "PASS",
+    "tests_failing_first_positive_boundary": "PASS",
+    "serial_check_042221Z": "PASS",
+    "serial_ready_042555Z": "PASS",
+    "capture_034500Z_immutable": "PASS",
+    "live_false_no_AUTHORIZED": "PASS",
+    "same_package_retry_forbidden": "PASS"
+  },
+  "live_probe_permitted": false,
+  "fresh_deny_clearance_preparation_permitted": true,
+  "capture_034500Z_immutable": true,
+  "capture_034500Z_result_sha256": "78784d49bd5578e51d32881c27014d7044c535d5ecd6f210776e34137914e831",
+  "sampler_sha256": "52dd666ca02d19541daee88098adcd4df4477845a5db052a24aa50119998d86c",
+  "serial_check": "package-make-check-20260829T042221Z",
+  "serial_ready": "package-make-ready-20260829T042555Z",
+  "note": "Independent read-only review of e7dca8d. Diagnosis causal_chain matches immutable 034500Z facts (169 polls; zero_daemon_candidates_while_alive; step_4 [63990,94611]; process-shape no_process_rows_recorded from fail without rows=). Fix returns args_queried_rows on that UNAVAILABLE only; associated_daemon_pid remains null; token-bearer identity REFUSED+pid_reuse unchanged. Capture immutable; sampler refreeze ee8f0b8f\u219252dd666c append-only. No AUTHORIZED; live false; same-package retry forbidden. Serial check/ready EXIT 0."
+}

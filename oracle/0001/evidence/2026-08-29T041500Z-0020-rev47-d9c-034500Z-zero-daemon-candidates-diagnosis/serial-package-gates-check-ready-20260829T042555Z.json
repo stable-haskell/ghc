@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "serial_package_gates_check_ready",
+  "evidence_id": "2026-08-29T041500Z-0020-rev47-d9c-034500Z-zero-daemon-candidates-diagnosis",
+  "check": {
+    "log": "package-make-check-20260829T042221Z.log",
+    "marker": "package-make-check-20260829T042221Z.marker",
+    "exit": 0,
+    "stamp": "20260829T042221Z"
+  },
+  "ready": {
+    "log": "package-make-ready-20260829T042555Z.log",
+    "marker": "package-make-ready-20260829T042555Z.marker",
+    "exit": 0,
+    "stamp": "20260829T042555Z"
+  },
+  "invalidated_prior": [],
+  "harness": "scripts/d9c_serial_gate_harness.py",
+  "wall_seconds": 2400,
+  "live_probe_permitted": false,
+  "fix_head": "e7dca8dabb15b6437efd61d8a1432121f2f92199",
+  "sampler_sha256": "52dd666ca02d19541daee88098adcd4df4477845a5db052a24aa50119998d86c",
+  "034500Z_capture_result_sha256": "78784d49bd5578e51d32881c27014d7044c535d5ecd6f210776e34137914e831"
+}

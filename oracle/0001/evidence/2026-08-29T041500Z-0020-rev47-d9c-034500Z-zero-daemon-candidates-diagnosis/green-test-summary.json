@@ -13,5 +13,9 @@
   "green_output": "green-test-output-focused.txt",
   "focused_output_sha256": "488f0664ba0b8c7a53572ad899529d3dd0f73a2ce031872236884292ae628534",
   "sampler_sha256_after_fix": "52dd666ca02d19541daee88098adcd4df4477845a5db052a24aa50119998d86c",
-  "fix_commit_pending": true
+  "fix_commit_pending": false,
+  "fix_head": "e7dca8dabb15b6437efd61d8a1432121f2f92199",
+  "adversarial_review": "adversarial-review-ACCEPT-2026-08-29T043000Z",
+  "serial_check": "package-make-check-20260829T042221Z",
+  "serial_ready": "package-make-ready-20260829T042555Z"
 }

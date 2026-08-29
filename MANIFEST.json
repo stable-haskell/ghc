@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4124,
+  "file_count": 4130,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 106894,
-      "sha256": "0f1c825b685560aeb58a6c4f79f3201586b523fe3505cb59390ae117acc6b7ce"
+      "bytes": 107044,
+      "sha256": "52bfa9d401b299b861fe96b58acc4985c89d7ee7d0c18d6bcd8b7ab400a9d646"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -18631,18 +18631,23 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T041500Z-0020-rev47-d9c-034500Z-zero-daemon-candidates-diagnosis/README.md",
-      "bytes": 315,
-      "sha256": "d2b2afa2612542b41aba65d600fdf9aefa47cd7753bb59ec3a79a760aa63e278"
+      "bytes": 634,
+      "sha256": "5c9c97f55da2065a13e02370bc843691eaebac4acc55d1e88759aca3e7d41fe1"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T041500Z-0020-rev47-d9c-034500Z-zero-daemon-candidates-diagnosis/SHA256SUMS",
-      "bytes": 343,
-      "sha256": "6926d2daa483889ce83dca75124790411a2fb78655bed3b0e428bc0632770373"
+      "bytes": 1010,
+      "sha256": "f27459df4b145c561c419a61823335f4207ef5a2f44b9535b67cd28f9ade64aa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T041500Z-0020-rev47-d9c-034500Z-zero-daemon-candidates-diagnosis/adversarial-review-ACCEPT-2026-08-29T043000Z.json",
+      "bytes": 2081,
+      "sha256": "9c91bc434f582f8ac64f323b22b90144b6ed46b5789a6b0a0a987596341722fd"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T041500Z-0020-rev47-d9c-034500Z-zero-daemon-candidates-diagnosis/artifact-hashes.json",
-      "bytes": 537,
-      "sha256": "d579a01fd300b5a21b9c66670695441398355a896d4834abbcf7c73a801a464a"
+      "bytes": 1238,
+      "sha256": "25bddeed912315a5a6bad2c0ebc5d2751741a000ca8d0ef27c71a5fb6d39ddf8"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T041500Z-0020-rev47-d9c-034500Z-zero-daemon-candidates-diagnosis/diagnosis.json",
@@ -18656,8 +18661,33 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T041500Z-0020-rev47-d9c-034500Z-zero-daemon-candidates-diagnosis/green-test-summary.json",
-      "bytes": 741,
-      "sha256": "3acc37ce74837750202168580b40073f9a100831e6d2e809f1bf9a4cd2c2f5ea"
+      "bytes": 986,
+      "sha256": "ad7869ab7f49da4119722fded659a4466d189ff675c3d4eeb7722194642cc9d6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T041500Z-0020-rev47-d9c-034500Z-zero-daemon-candidates-diagnosis/package-make-check-20260829T042221Z.log",
+      "bytes": 99811,
+      "sha256": "362eaf1dc9b9a927087a4ffdb69985bf87d831604d1b0dfb2dbd810d3b057131"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T041500Z-0020-rev47-d9c-034500Z-zero-daemon-candidates-diagnosis/package-make-check-20260829T042221Z.marker",
+      "bytes": 123,
+      "sha256": "d22432d29d3449479bf035b8b0c7cf64dffd9ef793637d18b7a99e5ab94fd240"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T041500Z-0020-rev47-d9c-034500Z-zero-daemon-candidates-diagnosis/package-make-ready-20260829T042555Z.log",
+      "bytes": 100241,
+      "sha256": "2cff89363362d8a9475f684b9bf30deef8c713489330b3e59e5239e8782b4346"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T041500Z-0020-rev47-d9c-034500Z-zero-daemon-candidates-diagnosis/package-make-ready-20260829T042555Z.marker",
+      "bytes": 123,
+      "sha256": "da1d3fa858e6fe241625aba07f245d777e7143b76ca352c35947ebd016c8b572"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T041500Z-0020-rev47-d9c-034500Z-zero-daemon-candidates-diagnosis/serial-package-gates-check-ready-20260829T042555Z.json",
+      "bytes": 909,
+      "sha256": "bea8b1e5bb25da457fb652d8271b530191d8665009096ee4681f46a7d113fa2a"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/README.md",
