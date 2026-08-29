@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "package": "2026-08-29T052700Z-0020-rev47-d11-hi-decoded-mismatch-characterization",
+  "make_check": {
+    "marker": "package-make-check-20260829T052936Z.marker",
+    "exit": 0
+  },
+  "make_ready": {
+    "marker": "package-make-ready-20260829T053340Z.marker",
+    "exit": 0
+  },
+  "ac6": false,
+  "fix_permitted": false,
+  "heavy_build_permitted": false
+}

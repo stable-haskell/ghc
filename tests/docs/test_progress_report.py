@@ -87,6 +87,8 @@ class ProgressReportTests(unittest.TestCase):
         self.assertIn("161600Z", self.source)
         self.assertIn("162700Z", self.source)
         self.assertIn("170000Z", self.source)
+        self.assertIn("052700Z", self.source)
+        self.assertIn("hi_fingerprint_hash_drift_with_equal_printed_core", self.source)
         self.assertIn("174500Z", self.source)
         self.assertIn("174600Z", self.source)
         self.assertIn("175100Z", self.source)

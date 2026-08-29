@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4148,
+  "file_count": 4153,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 107463,
-      "sha256": "c371ea7c785d3fcb46c2efba22ba4e1f89b0051fa1ef34431242fad72afdde54"
+      "bytes": 108444,
+      "sha256": "f19f03614bd54fab236e143f149e270efc9091ac024f1b786be928e3c723637f"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -14770,6 +14770,21 @@
       "sha256": "d157723bf06751ec13c4b43f0c2cdda8f2562b605d2a3a459adc3fcbd7af1233"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d11/README.md",
+      "bytes": 1550,
+      "sha256": "42a2806bbf37e1725d6f0534baec2ad700661233dba4579c532091178ba9ee73"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d11/SHA256SUMS",
+      "bytes": 159,
+      "sha256": "c4ba5932ceb3c05adf885ee006c67bd840dc6f80e1f29dcc878dea43e699b5af"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d11/d11-summary.json",
+      "bytes": 10144,
+      "sha256": "9eb7a64c46d1eccb90479634565fa15207fe36f74e8d2f5f161701236096d031"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/Cabal-3.17.0.1-d4.json",
       "bytes": 45572,
       "sha256": "c3810006db4fb2c56f223d2fc41673ce7ce869594129c916148aa1bb478b5c07"
@@ -15578,6 +15593,11 @@
       "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/run_deep_triage.py",
       "bytes": 33731,
       "sha256": "dd01b655095823debff22f21b7a80b479625c446438ee56caea997b8957cef16"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/run_diagnostics_d11.py",
+      "bytes": 13695,
+      "sha256": "0970f303e7acf14c2aaa489fcec3b9a62e2eb53db1047e005cfcb54bebb55110"
     },
     {
       "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/run_diagnostics_d1_d3.py",
@@ -19706,8 +19726,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 7240,
-      "sha256": "00da7c4d0d1c0f8b35aba8b137ab2096854f30343b5266e9adb3f0d33065ad8b"
+      "bytes": 7374,
+      "sha256": "c50ed7d0dd06dd9cd39fbc653aa64a5e33d36c67dc111fd6fc9738f7c29f76a5"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -20608,6 +20628,11 @@
       "path": "tests/provenance/test_optp_stage2_rev46_package_dist_build_configure_header_materialize_131500Z.py",
       "bytes": 27538,
       "sha256": "4cff36df83f25dae2a44b2fb584ce31142ec7fede4586fb1146918dfd2a2b108"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_rev47_d11_hi_decoded_mismatch_052700Z.py",
+      "bytes": 5789,
+      "sha256": "6847877cbf29e449370334251e18396184556b3bf13c674a8e02140b9ef27927"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev47_first_realization_160000Z.py",
