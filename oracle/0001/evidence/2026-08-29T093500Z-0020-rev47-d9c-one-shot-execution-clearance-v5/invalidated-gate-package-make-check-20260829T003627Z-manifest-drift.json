@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate",
+  "gate": "make check",
+  "label": "093500Z-package-make-check-manifest-drift",
+  "timestamp_utc": "2026-08-29T003627Z",
+  "usable_as_gate": false,
+  "outcome": "fail",
+  "exit_code": 2,
+  "log_path": "invalidated-package-make-check-20260829T003627Z-manifest-drift.log",
+  "log_sha256": "d49f93708a17ea32a2d735897ee52fee58a207eb6e2a3999ae8752f5bd6f336a",
+  "final_markers": [
+    "CHECK:2"
+  ],
+  "reason": "Progress HTML edited after MANIFEST/SHA256SUMS refresh; validate failed on docs/progress/index.html size/hash mismatch. Preserved; not a package defect.",
+  "live_probe_permitted": false
+}

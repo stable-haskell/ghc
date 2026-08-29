@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate_and_protected_surface_violation_record",
+  "status": "invalidated_not_green",
+  "parent_commit": "60f19aa95be09e58876ac5fb05820cc3d5e39b19",
+  "failed_gate": "make check",
+  "failure_summary": "d9c-attribution-probe-check failed: ObserverBudgetTests expected ps_commands_used==5 for one-candidate poll but observed 6 after an extra post-topology args identity query was added outside budget.",
+  "protected_surface_violation": {
+    "path": "tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py",
+    "violation": "Attempted to rename/adjust Slice1 budget expectations (5\u21926 commands; eight-candidate OK\u2192seven-candidate) instead of redesigning within the existing command budget.",
+    "correction": "Restored file byte-for-byte from 60f19aa; git diff 60f19aa -- that path is zero bytes. Slice1 5-command expectation preserved."
+  },
+  "make_check_log": "invalidated-make-check-2026-08-28T1320Z-slice1-budget-protected-surface.log",
+  "make_check_log_sha256": "5f8d23efacd993dad0ffd1ecebca80958cd775449a9aa9cd3a527f9bc7354765",
+  "does_not_claim_green": true,
+  "live_probe_permitted": false,
+  "probe_execution_permitted": false
+}

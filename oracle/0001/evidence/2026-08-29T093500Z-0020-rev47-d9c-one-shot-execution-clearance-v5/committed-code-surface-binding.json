@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "kind": "committed_code_surface_binding",
+  "accepted_baseline_head": "78e2aeefb788df644ddce993a290dc856ab90aa1",
+  "head_commit": "69c40007fef6dc08917f97293d9f10a223245d54",
+  "remediated_paths_after_head": [
+    "scripts/d9c_supervision_contract.py",
+    "scripts/d9c_one_shot_execution_clearance.py",
+    "tests/provenance/test_d9c_one_shot_execution_clearance.py"
+  ],
+  "d9c_subprocess_budget_sha256": "845347f421b8bcf9e7783cb19ba0aaecb9091bebaa84974e63c1cdd037527ef0",
+  "nix_tree_attribution_sha256": "2a36e24cda114a60385474440c75b0a0c552f4bac0893d82d8df00ab36ea502a",
+  "runner_supervisor_hashes": {
+    "d9c_live_attribution_probe.py": "3dc75e783e09da0032682b0145e5d97cf88abb73b6a219e206781a3a6fb63745",
+    "agent_supervisor.py": "edf2be19295073103264815ee9158d7724997e7645f4fb507822c338fdbc215e",
+    "d9c_supervision_contract.py": "3a3c5c6e91627662533f71a10066c37f4d1103034db3cab03a7a3364b85163ee",
+    "owned_process_group_lease.py": "39ad70f478658609979c6d061ce685c96ef5fa22d89c23d14d360da72f576638"
+  },
+  "bound_integration_commits": {
+    "slice3_builder_set": "3e6105d2d787cab0e68ab1e7bf80c9bb142a9a59",
+    "slice4_daemon_tree": "b175bd029db7c2a5d31e62a0d925554732ceb72b",
+    "clearance_prep_hard_split": "90fac9da3064731c7e3d4eb4402f97cb3c6ba7d3",
+    "clearance_prep_progress": "9bcb765f2b2132b63ce4e8809c1b1e69570258b5",
+    "poll_reap_correction": "8ba1b77d556174b65476c9f750046baf6896fa89",
+    "serial_gate_replacement": "8054ac10269e6a9506775c7f2436a663969e32b1",
+    "root_manifest_bind": "78e2aeefb788df644ddce993a290dc856ab90aa1",
+    "soft_continue_remediation": "6f70cd36a35534565f4c4efa5ce2df2dd5aa6b6b",
+    "deny_only_083000Z": "541c58fcaf8676241cf5ddc40f562c71f9b0a83c",
+    "review_446": "69c40007fef6dc08917f97293d9f10a223245d54"
+  },
+  "live_probe_permitted": false,
+  "d9c_one_shot_execution_clearance_sha256": "0c63b1c833988cd9aa50738bb74b6171556cbdc56df1345dd61609aa761296b0",
+  "note": "head_commit is review-446 tip 69c4000; remediated_paths cover V6 retarget to 093500Z plus extended BOUND_INTEGRATION_COMMITS. Probe runner unchanged at 3dc75e78\u2026"
+}

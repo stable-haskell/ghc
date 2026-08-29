@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_REJECT",
+  "evidence_id": "2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "baseline_head": "69c40007fef6dc08917f97293d9f10a223245d54",
+  "verdict": "REJECT",
+  "commit_permitted": false,
+  "live_probe_permitted": false,
+  "findings": [
+    {
+      "severity": "P0",
+      "title": "External staged digest does not match current staged tree",
+      "path": "external-staged-diff-binding-2026-08-29T093500Z.json",
+      "claimed": "52d4392b216047db3033882e01d6ca9467e1f262c7b3c77dd8ebc048c66052aa",
+      "recomputed_excluding_binding": "1c86a7e97512483fd201a32ecf365875930083d4d2fdd3f28959d7fadfb4b8c6"
+    }
+  ],
+  "note": "Rejected; reseal required before re-review. No live."
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "kind": "hold_references_from_prior_packages",
+  "supersedes_083000Z": "2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "consumed_171500Z": "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "soft_continue_accept": "oracle/0001/evidence/2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/adversarial-review-ACCEPT-2026-08-29T083000Z.json",
+  "review_446_package": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396",
+  "171500Z_capture_sha256": "f484f04e9833d1ef7dd1d2771f3dc2cf3d4ecfd5d25b840fb33197d639c8d8be",
+  "note": "Prior packages immutable. This package is deny-by-default one-shot clearance after review-446.",
+  "live_probe_permitted": false
+}

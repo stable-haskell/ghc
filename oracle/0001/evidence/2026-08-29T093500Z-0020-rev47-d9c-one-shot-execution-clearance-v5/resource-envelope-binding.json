@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "resource_envelope_binding",
+  "resource_budgets_path": "docs/operations/RESOURCE-BUDGETS.md",
+  "resource_budgets_sha256": "fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530",
+  "standing_goal_0020_limits": {
+    "schema_version": 1,
+    "kind": "standing_goal_0020_limits",
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline": true,
+    "rebuild": false,
+    "one_attempt": true,
+    "process_group_cleanup": true,
+    "preserve_incomplete_evidence": true,
+    "restore_temporary_wiring": true,
+    "post_run_gates": true,
+    "agents_md_rule": 14,
+    "staged_diff_sha256_command": "git diff --cached --binary",
+    "note": "Outer AGENTS.md envelope; diagnostic attempt caps remain 180/180."
+  },
+  "live_probe_permitted": false
+}

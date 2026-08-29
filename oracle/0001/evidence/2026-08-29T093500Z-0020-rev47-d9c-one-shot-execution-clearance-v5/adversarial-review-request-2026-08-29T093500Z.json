@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_request",
+  "evidence_id": "2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "baseline_head": "69c40007fef6dc08917f97293d9f10a223245d54",
+  "review_tag": "review-446",
+  "scope": "exact staged 093500Z one-shot clearance package + retargeted runners/tests + supersession of 083000Z",
+  "external_staged_diff_binding": "external-staged-diff-binding-2026-08-29T093500Z.json",
+  "make_check_binding": "package-make-check-binding-20260829T003719Z.json",
+  "make_ready_binding": "package-make-ready-binding-20260829T004433Z.json",
+  "required_checks": [
+    "deny-by-default live/clearance/launchable false; no AUTHORIZED",
+    "runner probe sha256 3dc75e78\u2026 matches disk",
+    "Slice1 git hash-object 602d20ca\u2026",
+    "serial check+ready unique markers; 003627Z invalidation preserved",
+    "soft-continue remediation + review-446 bound",
+    "171500Z and 083000Z immutable except supersession pointer",
+    "external binary staged digest only; not self-embedded in execution-review",
+    "whether ACCEPT may set live_probe_permitted true for one standing-authorized capture under rule 14"
+  ],
+  "live_probe_permitted": false
+}

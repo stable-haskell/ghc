@@ -1,0 +1,7 @@
+# sole-job make check wall=2400s ts=20260829T003627Z
+handoff validation FAILED
+- manifest size mismatch docs/progress/index.html
+- manifest hash mismatch docs/progress/index.html
+make: *** [validate] Error 1
+CHECK:2
+CHECK_EXIT=2

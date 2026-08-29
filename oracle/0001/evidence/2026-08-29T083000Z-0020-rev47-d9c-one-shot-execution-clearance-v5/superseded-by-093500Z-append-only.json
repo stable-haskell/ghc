@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "kind": "append_only_supersession_pointer",
+  "evidence_id": "2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "superseded_by": "2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "reason": "Active V6 binding retargeted to fresh one-shot clearance package after review-446.",
+  "runner_hashes_rewritten_in_place": false,
+  "live_probe_permitted": false
+}

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "kind": "bounded_non_live_green_summary",
+  "tests_run": 32,
+  "ok": true,
+  "suites": [
+    "tests.provenance.test_d9c_one_shot_execution_clearance",
+    "tests.provenance.test_d9c_first_poll_unavailable_race_171500Z"
+  ],
+  "note": "Deny-by-default 093500Z focused green after review-446; live false.",
+  "invalidation_record": "invalidated-gate-slice1-protected-surface-2026-08-28T1320Z.json",
+  "preflight_flake_invalidation_record": "invalidated-gate-preflight-launchbinding-flake-2026-08-28T135600Z.json",
+  "serial_check7_ready7_binding": "serial-check7-ready7-binding.json",
+  "hold_prior": "hold-prior-packages.json",
+  "green_output": "green-test-output-focused.txt",
+  "focused_output_sha256": "3779e504318233f93d6f892bdb8e4b9ed4db3e21b4793c54830a28aef927f552"
+}

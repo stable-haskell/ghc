@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "external_staged_diff_binding",
+  "evidence_id": "2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "staged_diff_sha256_command": "git diff --cached --binary",
+  "reviewed_staged_diff_sha256": "f1b2430cfc85ba4f713e204b4a87e97cb19838fd6b0154f3de06ec9f887c834c",
+  "authoritative_staged_diff_sha256_location": "external_only",
+  "digest_scope": "full_staged_tree_with_this_file_digest_field_as_64_zero_placeholder",
+  "digest_verification": "Temporarily set reviewed_staged_diff_sha256 to 64 zero hex chars, refresh package SHA256SUMS/artifact-hashes and root MANIFEST/SHA256SUMS, recompute git diff --cached --binary sha256; must equal reviewed_staged_diff_sha256.",
+  "note": "Resealed after REJECT. Placeholder-sealed full staged digest. Not embedded in execution-review.json.",
+  "live_probe_permitted": false,
+  "make_check_binding": "package-make-check-binding-20260829T003719Z.json",
+  "make_ready_binding": "package-make-ready-binding-20260829T004433Z.json",
+  "serial_gates": "serial-package-gates-check-ready-20260829T004730Z.json",
+  "prior_reject": "adversarial-review-REJECT-2026-08-29T093500Z-digest-mismatch.json"
+}

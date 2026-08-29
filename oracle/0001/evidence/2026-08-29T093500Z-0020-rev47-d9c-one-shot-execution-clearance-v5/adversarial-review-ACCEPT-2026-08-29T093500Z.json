@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_clearance_review",
+  "verdict": "ACCEPT",
+  "live_probe_permitted": true,
+  "clearance_granted_recommended": true,
+  "commit_permitted": true,
+  "baseline_head": "69c40007fef6dc08917f97293d9f10a223245d54",
+  "review_tag": "review-446",
+  "evidence_id": "2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "prior_reject": "adversarial-review-REJECT-2026-08-29T093500Z-digest-mismatch.json",
+  "reviewed_staged_diff_sha256": "f1b2430cfc85ba4f713e204b4a87e97cb19838fd6b0154f3de06ec9f887c834c",
+  "reviewed_staged_diff_sha256_command": "git diff --cached --binary",
+  "reviewed_staged_diff_sha256_verified": true,
+  "digest_scope": "full_staged_tree_with_this_file_digest_field_as_64_zero_placeholder",
+  "findings": [],
+  "standing_rule_14": true,
+  "probe_runner_sha256": "3dc75e783e09da0032682b0145e5d97cf88abb73b6a219e206781a3a6fb63745",
+  "protected_slice1_git_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857",
+  "note": "Independent re-review ACCEPT after digest reseal. live_probe_permitted true under rule 14; exactly one supervised capture permitted. Package execution-review remains deny-by-default until launch flip; no push."
+}

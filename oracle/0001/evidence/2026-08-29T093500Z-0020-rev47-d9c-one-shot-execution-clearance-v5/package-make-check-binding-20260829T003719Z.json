@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "kind": "valid_passing_gate",
+  "gate": "make check",
+  "label": "093500Z-package-make-check",
+  "timestamp_utc": "2026-08-29T003719Z",
+  "completed_utc": "2026-08-29T004034Z",
+  "usable_as_gate": true,
+  "outcome": "pass",
+  "exit_code": 0,
+  "log_path": "package-make-check-20260829T003719Z.log",
+  "marker_path": "package-make-check-20260829T003719Z.marker",
+  "log_sha256": "5dcfb4942624fa71741dac2cf8a3960592e8d92ab25ac695af586b45ef1dc037",
+  "marker_sha256": "6753df230e9ecb8c97b0d52b18ccfbd61e653cdb11bd6d8d5130b2e578ae9fe3",
+  "terminal_marker_count": 1,
+  "terminal_marker_text": "TERMINAL_MARKER check_exit=0 log=/tmp/jvm-ghc-093500Z-make-check-20260829T003719Z.log utc=20260829T004034Z",
+  "check_marker_count": 1,
+  "check_markers": [
+    "CHECK:0"
+  ],
+  "ui_wait_cancelled": true,
+  "ui_cancel_applies_to_polling_wait_only": true,
+  "gate_process_completed_successfully": true,
+  "sole_heavyweight_job": true,
+  "wall_cap_seconds": 2400,
+  "prior_invalidated_gate": "invalidated-gate-package-make-check-20260829T003627Z-manifest-drift.json",
+  "live_probe_permitted": false
+}

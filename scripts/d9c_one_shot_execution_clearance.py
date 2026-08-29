@@ -50,6 +50,9 @@ BOUND_INTEGRATION_COMMITS = {
     "poll_reap_correction": "8ba1b77d556174b65476c9f750046baf6896fa89",
     "serial_gate_replacement": "8054ac10269e6a9506775c7f2436a663969e32b1",
     "root_manifest_bind": "78e2aeefb788df644ddce993a290dc856ab90aa1",
+    "soft_continue_remediation": "6f70cd36a35534565f4c4efa5ce2df2dd5aa6b6b",
+    "deny_only_083000Z": "541c58fcaf8676241cf5ddc40f562c71f9b0a83c",
+    "review_446": "69c40007fef6dc08917f97293d9f10a223245d54",
 }
 
 REQUIRED_RUNNER_PATHS = {
@@ -60,7 +63,7 @@ REQUIRED_RUNNER_PATHS = {
 }
 
 ONE_SHOT_EVIDENCE_ID = (
-    "2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+    "2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
 )
 
 # Authoritative staged-package digest command (binary-safe). Plain

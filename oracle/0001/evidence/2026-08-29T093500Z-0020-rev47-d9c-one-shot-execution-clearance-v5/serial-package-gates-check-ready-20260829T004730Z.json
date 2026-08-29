@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "kind": "serial_package_gates_check_ready",
+  "evidence_id": "2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "make_check": {
+    "binding": "package-make-check-binding-20260829T003719Z.json",
+    "log": "package-make-check-20260829T003719Z.log",
+    "marker": "package-make-check-20260829T003719Z.marker",
+    "sha256": "5dcfb4942624fa71741dac2cf8a3960592e8d92ab25ac695af586b45ef1dc037",
+    "exit": 0,
+    "final_marker": "CHECK:0",
+    "final_marker_count": 1
+  },
+  "make_ready": {
+    "binding": "package-make-ready-binding-20260829T004433Z.json",
+    "log": "package-make-ready-20260829T004433Z.log",
+    "marker": "package-make-ready-20260829T004433Z.marker",
+    "sha256": "1c9608bce945d43681d1870ca7e635efc99ea6202a421101679529c956fb8888",
+    "exit": 0,
+    "final_marker": "READY:0",
+    "final_marker_count": 1
+  },
+  "lineage_serial_check7_ready7": "serial-check7-ready7-binding.json",
+  "invalidated_prior_package_check": "invalidated-gate-package-make-check-20260829T003627Z-manifest-drift.json",
+  "sole_serial_sequence": true,
+  "live_probe_permitted": false
+}
