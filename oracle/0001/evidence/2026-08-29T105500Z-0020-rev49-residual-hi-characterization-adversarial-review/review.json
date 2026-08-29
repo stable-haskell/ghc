@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-29T105500Z-0020-rev49-residual-hi-characterization-adversarial-review",
+  "subject_evidence": "oracle/0001/evidence/2026-08-29T105000Z-0020-rev49-same-drv-residual-hi-characterization",
+  "parent_check_package": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package",
+  "review_question": "Is stage1_flags_fingerprint_only_iface_stable (2263) the smallest verified residual class for vbraz0ir vs 9v0a56s using existing forensics/deep-triage only?",
+  "baseline_out": "vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14",
+  "check_out": "9v0a56s87rrs90298662cr34k1svr75r-ghc-jvm-native-oracle-9.14",
+  "independent_checks_this_review": {
+    "ndjson_recount_flags_fingerprint_only_iface_stable": 2263,
+    "confined_to_stage1_and_cabal_store_stage1": true,
+    "manual_predicate_flags_ne_abi_src_iface_eq_matches": true,
+    "stage2_lib_zero_flags_fingerprint_class": true,
+    "stage2_lib_dominated_by_abi_or_src_changed_cascade": true,
+    "no_new_framework_flags_telemetry_or_build": true,
+    "forensics_comparison_json_polluted_non_authoritative": true
+  },
+  "verdict": {
+    "characterization_accepted": true,
+    "residual_class_id": "stage1_flags_fingerprint_only_iface_stable",
+    "count": 2263,
+    "ac6": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "heavy_build_permitted": false,
+    "code_change_authorized": false,
+    "text": "ACCEPT. 2263 flags_fingerprint_only_iface_stable rows confined to stage1/cabal-store/stage1; stage2/lib abi_or_src_changed is cascade. Causal member still not claimed. Non-blocking: forensics comparison.json/identities pollution from path-bind template; use hi-census*. Soft note: 'smallest' means best root residual vs cascade, not literal min label count."
+  },
+  "ac6": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "heavy_build_permitted": false,
+  "code_change_authorized": false,
+  "p0_count": 0,
+  "p1_count": 0,
+  "p2_count": 0,
+  "non_blocking_defects": [
+    "forensics comparison.json / identities.json / measurements.json retain stale Rev47-shaped nix_error path and timestamps",
+    "forensics hi_semantic_sample empty fields; deep-triage supersedes",
+    "full post-check gate logs untracked (markers committed)"
+  ]
+}

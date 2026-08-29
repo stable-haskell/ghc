@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4344,
+  "file_count": 4347,
   "files": [
     {
       "path": ".envrc",
@@ -20363,6 +20363,21 @@
       "path": "oracle/0001/evidence/2026-08-29T105000Z-0020-rev49-same-drv-residual-hi-characterization/characterization.json",
       "bytes": 3486,
       "sha256": "953c5c73b7af72916bc8e353f2b5ad7b5747e04ac725f794dcb9a59a4ec71f42"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T105500Z-0020-rev49-residual-hi-characterization-adversarial-review/README.md",
+      "bytes": 351,
+      "sha256": "eb9e87d7bbcb50d17f10cc23ce3e2bda00c770030bb592529ca3db8ab5453509"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T105500Z-0020-rev49-residual-hi-characterization-adversarial-review/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "4ae1c81119f687765749a29a1e3a6a1c789f5f26353214d75abd2024f0100438"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T105500Z-0020-rev49-residual-hi-characterization-adversarial-review/review.json",
+      "bytes": 2413,
+      "sha256": "3233fc434f45a9c555d4975de43e12e53194ff954637ebf690eb52e8f74ea949"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

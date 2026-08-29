@@ -4070,6 +4070,9 @@ ace7610b8823a988a8ca7a6979f13a619637a1d1890e371cb81797ab5e122ae7  oracle/0001/ev
 d1e4d80fe7bcb1eed2c3c32b61307a630b8356737e6036c07d5f628421ca01e7  oracle/0001/evidence/2026-08-29T105000Z-0020-rev49-same-drv-residual-hi-characterization/README.md
 dc67ae66450ee626432c94f65220b1452c14c88da790607aec406072e457994e  oracle/0001/evidence/2026-08-29T105000Z-0020-rev49-same-drv-residual-hi-characterization/SHA256SUMS
 953c5c73b7af72916bc8e353f2b5ad7b5747e04ac725f794dcb9a59a4ec71f42  oracle/0001/evidence/2026-08-29T105000Z-0020-rev49-same-drv-residual-hi-characterization/characterization.json
+eb9e87d7bbcb50d17f10cc23ce3e2bda00c770030bb592529ca3db8ab5453509  oracle/0001/evidence/2026-08-29T105500Z-0020-rev49-residual-hi-characterization-adversarial-review/README.md
+4ae1c81119f687765749a29a1e3a6a1c789f5f26353214d75abd2024f0100438  oracle/0001/evidence/2026-08-29T105500Z-0020-rev49-residual-hi-characterization-adversarial-review/SHA256SUMS
+3233fc434f45a9c555d4975de43e12e53194ff954637ebf690eb52e8f74ea949  oracle/0001/evidence/2026-08-29T105500Z-0020-rev49-residual-hi-characterization-adversarial-review/review.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
