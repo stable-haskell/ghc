@@ -1,5 +1,5 @@
 standing-operator-authorized AGENTS.md rule 14
 2026-08-30T015500Z rev49 host cg-argv same-drv --check (NOT wire 20)
-bound_head=807c7d1 design=015000Z launch_review=020000Z architecture=review-496
+bound_head=20f3012 design=015000Z launch_review=020000Z architecture=review-496
 drv=cqdyhxrj baseline=3h1j8bps
 check=20260830T015336Z ready=20260830T015715Z
