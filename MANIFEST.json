@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4418,
+  "file_count": 4428,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 8383,
-      "sha256": "3a686288ad577e855953e8ecd1e77b9225d9088fce3a38799530c83edab968d1"
+      "bytes": 8529,
+      "sha256": "09ebe8b97adc161d343dbd6af8182b14757bdf0d7533f8d7dd11e48f415914b4"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 114583,
-      "sha256": "7c0290d2307a6384505342c0dd599f787e50353a839278dca6546d3c6acd94a6"
+      "bytes": 115955,
+      "sha256": "2276d3998d82e307f3db6254ec49eb88ae192250121fd61c40c10042142c09bb"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -476,8 +476,8 @@
     },
     {
       "path": "nix/cabal-e1-storedir-wrapper.py",
-      "bytes": 19597,
-      "sha256": "f0a5675fea3026121da8a09445480f7a85ded3675e78216892a5870e372e98a5"
+      "bytes": 20654,
+      "sha256": "ab9ad5559518dbab2dc07763d21489c043c5d5c45d3a243055a9bbc1bbb4fc35"
     },
     {
       "path": "nix/cabal-install-317.nix",
@@ -20730,6 +20730,51 @@
       "sha256": "4292bae9fa6d906ca3adab6745dc6c2519750f715073a642462ef28a2fdb4608"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-29T125000Z-0020-rev49-host-bootstrap-compiler-boundary-map/README.md",
+      "bytes": 757,
+      "sha256": "f9d27c7480a6df875a8b66d55808842d90eccd34ba93cb74dc24a674d9350c14"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T125000Z-0020-rev49-host-bootstrap-compiler-boundary-map/SHA256SUMS",
+      "bytes": 156,
+      "sha256": "bcdcdc5fabb70634575e63f054061916d9396ac597ec1f8efa700ed581913006"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T125000Z-0020-rev49-host-bootstrap-compiler-boundary-map/boundary.json",
+      "bytes": 2835,
+      "sha256": "81c770c4cc8d96fcf6aa4291c67e56d97c13f808a132edc94096ca0ae4b02530"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T125500Z-0020-rev49-host-bootstrap-with-compiler-wrap-design/README.md",
+      "bytes": 344,
+      "sha256": "0b95c2fca245d51d8990767c590408159d373f491a9519a1add18758d7a4c073"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T125500Z-0020-rev49-host-bootstrap-with-compiler-wrap-design/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "f906d494fd35147d2e220796864db672c4130c89701c09cb6f839f8ef368024b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T125500Z-0020-rev49-host-bootstrap-with-compiler-wrap-design/design.json",
+      "bytes": 2493,
+      "sha256": "6009d904aecbe196afb0dbb1e731e6368aa1be3d2a25da743f0b9e1a49246343"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T130000Z-0020-rev49-host-bootstrap-with-compiler-wrap-adversarial-review/README.md",
+      "bytes": 346,
+      "sha256": "678306caa9fd44a9c3b15b9f279d7a10c0592d68ac406e15511efc928e5b0ecf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T130000Z-0020-rev49-host-bootstrap-with-compiler-wrap-adversarial-review/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "ef2d8491cef4c0a58e46e211824f4a0ec78420e81bf80df59b04a78effdfe818"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T130000Z-0020-rev49-host-bootstrap-with-compiler-wrap-adversarial-review/review.json",
+      "bytes": 2302,
+      "sha256": "32cf2d4beecd364a33ab1cbef262480d45cf5d5179352f508ea59f7d1b1a0d48"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -21021,8 +21066,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 7966,
-      "sha256": "51c56c45f6b36d7114d67cad72082503dfa4013e30e1226761daa4da59f3fd7b"
+      "bytes": 8217,
+      "sha256": "6f3158776653c71c2db2e819dd7144b32ef674c69686bfa78e2ea3749e51cb6e"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -21978,6 +22023,11 @@
       "path": "tests/provenance/test_optp_stage2_rev49_cg_argv_capture_111000Z.py",
       "bytes": 6540,
       "sha256": "c09713ba1bd736dc6849c29ffb523152aa329617b156d5cefa1cf9e25c19a1e6"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_rev49_host_bootstrap_with_compiler_125500Z.py",
+      "bytes": 5625,
+      "sha256": "bc7c48a25a0be35a4459a0487861096a236b45714dde9bd85756a281e06542b0"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev49_stage1_package_dist_build_configure_073000Z.py",
