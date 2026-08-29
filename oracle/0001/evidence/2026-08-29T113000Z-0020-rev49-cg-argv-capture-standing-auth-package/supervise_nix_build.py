@@ -117,7 +117,7 @@ def main() -> int:
         f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} "
         f"rev49-cg-argv-capture-standing-auth "
         f"supervisor_pid={os.getpid()} wall={WALL}s no_output={NO_OUTPUT}s "
-        f"bound_head=a36b053 implement=de079fa design_review=112500Z not_wire_20=true "
+        f"bound_head=537ab20 implement=de079fa design_review=112500Z not_wire_20=true "
         f"network=offline_substitute_false argv={' '.join(ARGV)}\n"
     )
     WRAP.write_text(header, encoding="utf-8")

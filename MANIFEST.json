@@ -20592,7 +20592,7 @@
     {
       "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/AUTHORIZED",
       "bytes": 208,
-      "sha256": "b08c9237b8f10fdd9b748b50b01091a3dc1d12158a2db13ddae55a7e8aab354f"
+      "sha256": "3f515058095b36cdeb297f824f2f2d12baff3682ebd11d9922e2e05d85f5b0fb"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/README.md",
@@ -20602,7 +20602,7 @@
     {
       "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/retry-package.json",
       "bytes": 2306,
-      "sha256": "c5cd3d17240e874f69bf304f2deb6927a638b236b8e3e53351147f9a3c324dd2"
+      "sha256": "97cf9c2b67d2bf8b0f212eb8222036acaa1895933142cab3cb1da622d38fb754"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/serial-gates/preflight-20260829T113433Z.marker",
@@ -20612,7 +20612,7 @@
     {
       "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/supervise_nix_build.py",
       "bytes": 5560,
-      "sha256": "155a91baddec99dd0ea070aead99ff0da1084f837d980b190beda429120c08f1"
+      "sha256": "8b54cabe72f411fb4a40bcfee1473fbd209e75526089ff6066111367dcb5b61f"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

@@ -4115,11 +4115,11 @@ cfb0b61a74fd961441df1db2f6c4ef2679fddbfac66e6b14f02509bb06fd5b30  oracle/0001/ev
 09b5a2d62f55c915b2c3146e11f5b2efbb841a76594b80f39f41664fa5366f5f  oracle/0001/evidence/2026-08-29T112600Z-0020-review-gate-51-since-review-446/SHA256SUMS
 e3d57e9760193d88b812c9d4ab6acd4f82efd9db9cced1061ea57ca2d74d697d  oracle/0001/evidence/2026-08-29T112600Z-0020-review-gate-51-since-review-446/findings.json
 e0eca221940ab43304b0e2e59862424abb58ca029417acce7b8adc759fe7b6f1  oracle/0001/evidence/2026-08-29T112600Z-0020-review-gate-51-since-review-446/review.json
-b08c9237b8f10fdd9b748b50b01091a3dc1d12158a2db13ddae55a7e8aab354f  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/AUTHORIZED
+3f515058095b36cdeb297f824f2f2d12baff3682ebd11d9922e2e05d85f5b0fb  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/AUTHORIZED
 fe5e0c2b6c69b04fbf7b7c08904b7faaf03788c41558286dc6cee0f286fce4f1  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/README.md
-c5cd3d17240e874f69bf304f2deb6927a638b236b8e3e53351147f9a3c324dd2  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/retry-package.json
+97cf9c2b67d2bf8b0f212eb8222036acaa1895933142cab3cb1da622d38fb754  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/retry-package.json
 f67f0571f3d7fe462b3a3b1e069ed657a3195ac3e8eda79b61642005fb3d7ab5  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/serial-gates/preflight-20260829T113433Z.marker
-155a91baddec99dd0ea070aead99ff0da1084f837d980b190beda429120c08f1  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/supervise_nix_build.py
+8b54cabe72f411fb4a40bcfee1473fbd209e75526089ff6066111367dcb5b61f  oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/supervise_nix_build.py
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
