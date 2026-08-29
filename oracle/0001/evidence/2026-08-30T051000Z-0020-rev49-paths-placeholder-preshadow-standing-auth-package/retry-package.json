@@ -46,10 +46,11 @@
   "gates": {
     "ac6": false,
     "wire20_permitted": false,
-    "heavy_build_started": false,
-    "authorized_file_present": true,
-    "launch_permitted": false,
-    "attempt_consumed": false
+    "heavy_build_started": true,
+    "authorized_file_present": false,
+    "launch_permitted": true,
+    "attempt_consumed": true,
+    "launch_permitted_by": "2026-08-30T051500Z-0020-rev49-paths-placeholder-preshadow-launch-review"
   },
   "serial_gates": {
     "make_check": {
@@ -65,5 +66,7 @@
   "validation_checks_after": [
     "Paths_*.hs under out embed PLACEHOLDER eeee\u2026 not realization out hash",
     "do not claim AC6 from one out alone"
-  ]
+  ],
+  "bound_head": "d785874360caf7dfc1af14d7cc0737fba02f4d69",
+  "bound_head_short": "d785874"
 }

@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "kind": "supervised-attempt-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package",
+  "bound_head": "d785874",
+  "drv": "/nix/store/82v7j3pzba53vli7qnf8knp1pghdsrln-ghc-jvm-native-oracle-9.14.drv",
+  "out": "/nix/store/drccynn5g9835kk9xpr7m5ckzky682j0-ghc-jvm-native-oracle-9.14",
+  "outcome": "build_success_placeholder_content_not_observed",
+  "nix_build_completed": true,
+  "optp_out_stable_error_count": 0,
+  "cabal_syntax_completed": true,
+  "reattach_footer_exit_misreported": true,
+  "reattach_footer_note": "reattach wrote exit=1 before out-link visible; store out is valid; fixupPhase completed",
+  "ac6": false,
+  "wire20": false,
+  "push": false,
+  "facts": [
+    "Supervised nix build of 82v7j3pz completed; out drccynn5… present and hashed",
+    "Cabal-syntax (host and build) Completed; zero OptPOutStableError in log — 045000Z failure mode cleared",
+    "213 Paths_*.hs under out still embed realization hash drccynn5…; zero eeee in .hs/.hi/.o",
+    "paths_out_placeholder.py is not installed beside optp in e4-bootstrap-ghc/bin or e4-host-ghc/bin",
+    "GHC_JVM_PATHS_OUT_PLACEHOLDER is exported only on _build/cabal/bin/cabal"
+  ],
+  "inferences": [
+    "Pre-shadow ordering fix is production-validated for the Cabal-syntax OptPOutStableError class",
+    "Option A placeholder content did not affect compile inputs in this realization (silent no-op load and/or Paths_* not collected from argv as .hs tokens)"
+  ],
+  "next_bounded_fix": "Install paths_out_placeholder.py next to optp when materializing e4-*-ghc wrappers; fail closed if Option A cannot load; extend collector if Cabal passes module names without .hs; failing-first tests; then one Rule-14 attempt",
+  "rule14_attempt_consumed": true
+}

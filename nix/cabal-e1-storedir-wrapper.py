@@ -339,6 +339,36 @@ def optp_helper_src() -> str:
     raise ValueError("optP helper path missing")
 
 
+def paths_placeholder_src() -> str:
+    """051000Z: Option A module must sit beside optp in e4-*-ghc/bin."""
+    env = os.environ.get("GHC_JVM_PATHS_OUT_PLACEHOLDER", "")
+    if env:
+        if not os.path.isfile(env):
+            raise ValueError("GHC_JVM_PATHS_OUT_PLACEHOLDER is not a file")
+        if contains_sandbox_nonce(env):
+            raise ValueError("GHC_JVM_PATHS_OUT_PLACEHOLDER has sandbox nonce")
+        return os.path.realpath(env)
+    sibling = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "paths_out_placeholder.py"
+    )
+    if os.path.isfile(sibling):
+        real = os.path.realpath(sibling)
+        if contains_sandbox_nonce(real):
+            raise ValueError("paths placeholder sibling has sandbox nonce")
+        return real
+    raise ValueError("paths placeholder path missing")
+
+
+def _copy_byte_identical(src: str, dest: str, label: str) -> None:
+    shutil.copyfile(src, dest)
+    with open(src, "rb") as fh:
+        src_bytes = fh.read()
+    with open(dest, "rb") as fh:
+        dest_bytes = fh.read()
+    if dest_bytes != src_bytes:
+        raise ValueError(f"{label}: copy is not byte-identical")
+
+
 def wrapper_script(
     real_ghc: str,
     helper: str,
@@ -387,13 +417,10 @@ def materialize_host_farm(given_ghc: str, wrap_bin: str, out: str) -> dict:
     os.makedirs(wrap_bin, exist_ok=True)
     helper_src = optp_helper_src()
     dest_helper = os.path.join(wrap_bin, "optp_out_stable.py")
-    shutil.copyfile(helper_src, dest_helper)
-    with open(helper_src, "rb") as fh:
-        src_bytes = fh.read()
-    with open(dest_helper, "rb") as fh:
-        dest_bytes = fh.read()
-    if dest_bytes != src_bytes:
-        raise ValueError("materialize_host_farm: helper copy is not byte-identical")
+    _copy_byte_identical(helper_src, dest_helper, "materialize_host_farm helper")
+    ph_src = paths_placeholder_src()
+    dest_ph = os.path.join(wrap_bin, "paths_out_placeholder.py")
+    _copy_byte_identical(ph_src, dest_ph, "materialize_host_farm paths placeholder")
     python = os.path.realpath(sys.executable)
     ghc = os.path.join(wrap_bin, "ghc")
     with open(ghc, "w", encoding="utf-8") as fh:
@@ -434,13 +461,10 @@ def materialize_bootstrap_farm(given_ghc: str, wrap_bin: str, out: str) -> dict:
     os.makedirs(wrap_bin, exist_ok=True)
     helper_src = optp_helper_src()
     dest_helper = os.path.join(wrap_bin, "optp_out_stable.py")
-    shutil.copyfile(helper_src, dest_helper)
-    with open(helper_src, "rb") as fh:
-        src_bytes = fh.read()
-    with open(dest_helper, "rb") as fh:
-        dest_bytes = fh.read()
-    if dest_bytes != src_bytes:
-        raise ValueError("materialize_bootstrap_farm: helper copy is not byte-identical")
+    _copy_byte_identical(helper_src, dest_helper, "materialize_bootstrap_farm helper")
+    ph_src = paths_placeholder_src()
+    dest_ph = os.path.join(wrap_bin, "paths_out_placeholder.py")
+    _copy_byte_identical(ph_src, dest_ph, "materialize_bootstrap_farm paths placeholder")
     python = os.path.realpath(sys.executable)
     ghc = os.path.join(wrap_bin, "ghc")
     with open(ghc, "w", encoding="utf-8") as fh:

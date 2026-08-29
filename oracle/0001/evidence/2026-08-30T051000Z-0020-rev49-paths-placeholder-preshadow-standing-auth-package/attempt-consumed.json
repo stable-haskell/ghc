@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_attempt_consumed",
+  "not_an_oracle": true,
+  "consumed_at_utc": "2026-08-30T05:35:35Z",
+  "package_id": "2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package",
+  "supervisor_pid": 68966,
+  "child_pid": 68971,
+  "bound_head": "d785874",
+  "drv": "/nix/store/82v7j3pzba53vli7qnf8knp1pghdsrln-ghc-jvm-native-oracle-9.14.drv",
+  "rule14": true,
+  "ac6": false
+}

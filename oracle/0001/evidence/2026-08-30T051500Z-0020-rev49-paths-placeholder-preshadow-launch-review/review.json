@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-30T051500Z-0020-rev49-paths-placeholder-preshadow-launch-review",
+  "subject": "2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package",
+  "bound_head": "d785874",
+  "verdict": "ACCEPT",
+  "launch_permitted": true,
+  "p0": [],
+  "p1": [],
+  "p2": [],
+  "rule14_validation_recommended": true,
+  "ac6": false,
+  "text": "ACCEPT one supervised nix build .#native-ghc of drv 82v7j3pz after pre-shadow fix commit d785874. Caps match. AUTHORIZED present. Not AC6. No push."
+}

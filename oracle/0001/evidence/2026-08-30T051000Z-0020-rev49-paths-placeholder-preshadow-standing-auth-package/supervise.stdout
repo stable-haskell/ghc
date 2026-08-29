@@ -1,0 +1,44 @@
+2026-08-30T05:35:35Z rev49-paths-placeholder-preshadow-first supervisor_pid=68966 wall=14400s no_output=3600s drv=82v7j3pz option=A_placeholder_out remediation=pre_shadow review=050500Z network=offline_substitute_false argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --option substitute false --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev49-paths-placeholder-preshadow
+2026-08-30T05:35:35Z child_started pid=68971 pgid=68971
+2026-08-30T05:37:31Z reattach_supervisor pid=78253 orphan_child=68971 wall=14400s no_output=3600s
+2026-08-30T05:38:31Z heartbeat wall=60s log_bytes=53722 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:39:31Z heartbeat wall=120s log_bytes=58546 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:40:31Z heartbeat wall=180s log_bytes=69068 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:41:31Z heartbeat wall=240s log_bytes=83083 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:42:31Z heartbeat wall=300s log_bytes=83406 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:43:31Z heartbeat wall=360s log_bytes=84331 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:44:31Z heartbeat wall=420s log_bytes=84331 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:45:31Z heartbeat wall=480s log_bytes=84331 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:46:31Z heartbeat wall=540s log_bytes=84331 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:47:31Z heartbeat wall=600s log_bytes=84331 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:48:31Z heartbeat wall=660s log_bytes=84331 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:49:31Z heartbeat wall=720s log_bytes=99454 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:50:31Z heartbeat wall=780s log_bytes=127253 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:51:31Z heartbeat wall=840s log_bytes=132841 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:52:31Z heartbeat wall=900s log_bytes=157702 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:53:31Z heartbeat wall=960s log_bytes=171122 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:54:32Z heartbeat wall=1020s log_bytes=176698 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:55:32Z heartbeat wall=1080s log_bytes=182771 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:56:32Z heartbeat wall=1140s log_bytes=192227 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:57:32Z heartbeat wall=1200s log_bytes=196211 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:58:32Z heartbeat wall=1260s log_bytes=196211 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T05:59:32Z heartbeat wall=1320s log_bytes=197867 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:00:32Z heartbeat wall=1381s log_bytes=210144 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:01:32Z heartbeat wall=1441s log_bytes=214388 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:02:32Z heartbeat wall=1501s log_bytes=218851 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:03:32Z heartbeat wall=1561s log_bytes=228240 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:04:32Z heartbeat wall=1621s log_bytes=231257 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:05:32Z heartbeat wall=1681s log_bytes=232175 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:06:32Z heartbeat wall=1741s log_bytes=232175 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:07:32Z heartbeat wall=1801s log_bytes=232175 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:08:32Z heartbeat wall=1861s log_bytes=232175 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:09:32Z heartbeat wall=1921s log_bytes=232175 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:10:32Z heartbeat wall=1981s log_bytes=232175 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:11:32Z heartbeat wall=2041s log_bytes=232175 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:12:32Z heartbeat wall=2101s log_bytes=232175 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:13:32Z heartbeat wall=2161s log_bytes=232595 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:14:32Z heartbeat wall=2221s log_bytes=234830 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:15:32Z heartbeat wall=2281s log_bytes=276523 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:16:33Z heartbeat wall=2341s log_bytes=277339 supervisor_pid=78253 child_pid=68971 reattach=1
+2026-08-30T06:17:18Z done exit=1 stop=child-exited wall=2386.8s log_bytes=278694 child_pid=68971 supervisor_pid=78253 out= reattach=1
+2026-08-30T06:38:41Z post_hoc_correction: store out valid at /nix/store/drccynn5g9835kk9xpr7m5ckzky682j0-ghc-jvm-native-oracle-9.14; out-link=/nix/store/drccynn5g9835kk9xpr7m5ckzky682j0-ghc-jvm-native-oracle-9.14; reattach inferred exit=1 due to race before out-link; nix build completed (fixupPhase done); OptPOutStableError count=0
