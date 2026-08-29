@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "kind": "artifact_hashes",
+  "files": {
+    "README.md": "42597d85d0657311f494cdd2dc2ad61028792f7914d35720798adebc847c4c6d",
+    "binding-record.json": "dcd16f4d16f591d1c1fc535f3a10864e8037a0a15152a33bf5a7b0b8a3a5b856",
+    "committed-code-surface-binding.json": "0de9d41fa42e3dbfb644700d8ff99317f3daf4c717dc79df730443c5be79582f",
+    "exact-bindings.json": "1a829058b7fb754c1490b855cbf38ae9dc52b0de967a8909ebe85f6a767839d2",
+    "execution-review-deny-by-default.json": "23805040f435e14a957b37251a4bb834f20070ed14d84a4c4a11b073b82ffe20",
+    "execution-review.json": "23805040f435e14a957b37251a4bb834f20070ed14d84a4c4a11b073b82ffe20",
+    "green-test-output-focused.txt": "bcf964d6b0e9a5ad2c76ac71e3974ebc3a68871803436b0d972e02a5311e0d00",
+    "green-test-summary.json": "22de4c218c38437958b6479f77e8a57545077187c01363f30936049f367e2e13",
+    "hold-prior-packages.json": "0ca0c93ce9c512dbe0371bc5c8bd5473e448c145c7ab2248fc5f01837266758b",
+    "invalidated-gate-preflight-launchbinding-flake-2026-08-28T135600Z.json": "596931f21887c6c010c47929c941618e5412d3c030154e141b22e5423951b9fd",
+    "invalidated-gate-slice1-protected-surface-2026-08-28T1320Z.json": "5c9cbefd6d801bd0a3d5024c17ade9f23379af4462932d2202d2b7b27549b735",
+    "invalidated-make-check-2026-08-28T1320Z-slice1-budget-protected-surface.log": "5f8d23efacd993dad0ffd1ecebca80958cd775449a9aa9cd3a527f9bc7354765",
+    "invalidated-make-check-2026-08-28T135600Z-preflight-launchbinding-flake.log": "a02088afa193b9b7416559df273fa969de50e6c301e4f51dfd401337fe94f400",
+    "probe-contract.json": "623956ae4ccd9b11b840c0273fd1a7316d61786d2348e3f6404c538dec09ca2b",
+    "protected-slice1-binding.json": "7dc6e56c9cb4b646656aefae611a135854343bc1578aef54485ec36ac12ee6a4",
+    "resource-envelope-binding.json": "2d829088a2a67f030f643b138af1526ae32db509bbe431dc3adca953044ec761",
+    "serial-check7-ready7-binding.json": "6f281755c48777ff11087a1d518612eca2c7d265c329cfff0a3205859b13a861",
+    "serial-gates/invalidated-concurrent-gate-logs-check-ready-2026-08-28T163000Z.json": "46c4ad5a557172610194af86ba0674e21f61037dd81e3ec6c785b769ea4ab1a7",
+    "serial-gates/post-poll-reap-correction-make-check7.log": "582d1177b6fffbd3a0bfde83eeeb9804cb3fe0531d473d2bdc20dd83b7e6d80c",
+    "serial-gates/post-poll-reap-correction-make-ready7.log": "1115ff74a908915d47d83f3f5e67f33dab2d03b585684e27971088d91e5b82eb",
+    "serial-gates/serial-gate-replacement-check7-ready7-2026-08-28T163500Z.json": "019f67a67a6cecb5c245dcd205ff235b69b2b6ff86f6eec6e55f747829c0255e",
+    "slice-record.json": "b1bb4664a808ee1cfe17a5fdbd5966f873ecfb90512e42e1ae09a064a0fefba3",
+    "staging-hygiene-record.json": "910052f515dd84c4422a0d3fb653653078c1a2349dfb172883a3a5d5bbc06be1",
+    "standing-goal-0020-limits.json": "52359a54b2791198481c8b8817d2c78daf0ee716e1cc1fa87322494912a2f869",
+    "SHA256SUMS": "26e996dd7f7ee838f266aa20e406c0a79c4fd4fe3e761479caa3cafd47a70f4d"
+  }
+}

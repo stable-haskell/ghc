@@ -317,7 +317,7 @@
       <li class="active">Status · active</li>
       <li>Branch · master</li>
       <li>Profile · stable-ghc-9.14</li>
-      <li>Updated · 2026-08-29 10:45 KST</li>
+      <li>Updated · 2026-08-29 11:00 KST</li>
       <li>Clearance · deny-by-default package <code>093500Z</code> (083000Z superseded; 171500Z consumed)</li>
       <li>Live probe · prohibited</li>
     </ul>
@@ -517,7 +517,8 @@
         <li class="done"><span class="state">done</span><h3>One rule-14 supervised capture</h3><p>Consumed; soft-continue held; <code>no-builder-window</code>/<code>first_poll_unavailable_race</code>; AUTHORIZED removed.</p></li>
         <li class="done"><span class="state">done</span><h3>Post-attempt serial gates + outcome commit</h3><p>check/ready green; consumed package committed next.</p></li>
         <li class="done"><span class="state">done</span><h3>Diagnose 0.26s Nix client exit</h3><p>Bare store <code>.drv</code> installable: <code>nix build</code> substitutes the .drv only; outputs never built. Failing-first RED recorded.</p></li>
-        <li class="current"><span class="state">now</span><h3>Hold live until output-installable fix accepted</h3><p>No same-package retry; no new clearance/live until argv requests <code>.drv^*</code>/<code>^out</code> and review ACCEPTS. No push.</p></li>
+        <li class="done"><span class="state">done</span><h3>Bounded <code>.drv^out</code> fix + deny-only <code>014500Z</code></h3><p>Standing/preflight fail-closed; 093500Z immutable; focused green.</p></li>
+        <li class="current"><span class="state">now</span><h3>Serial gates + adversarial review of fix</h3><p>Wall-capped check/ready; review Nix semantics/fail-closed/provenance/Slice1. No live until ACCEPT. No push.</p></li>
         <li class="done"><span class="state">done</span><h3>Immutable denied-clearance record (003500Z)</h3><p>Operator denial at <code>27d4a3b</code> (3 P0 / 9 P1 / 2 P2); corrections review permits integrating corrected immutable denial record after independent review; historical <code>commit_permitted</code>/<code>staged_evidence_integration_as_is</code> false for proposal/pre-correction package only; binding tests remediated to isolated temp roots; this directory will not receive live artifacts or <code>execution-review.json</code>.</p></li>
         <li class="pending"><span class="state">pending</span><h3>P0 remediation + new evidence directory before live probe</h3><p>Requires P0-03 daemon disappearance + remaining supervision/teardown evidence, revised contract with new <code>required_execution_evidence_id</code>, fresh adversarial clearance, then operator execution review in a <strong>new</strong> evidence directory; not Rev47 build.</p></li>
         <li class="done"><span class="state">done</span><h3>Design bounded includes/$out fix</h3><p>Address both Cabal <code>-I$out</code> and outdir/stubdir→includes. Failing-first tests. Implemented as Revision 42.</p></li>
@@ -666,9 +667,9 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next required action</span>
-        <p class="step">Diagnosis: bare <code>.drv</code> installable makes <code>nix build</code> only substitute the .drv (exit 0, no 45s sleep). Dry-run contrast <code>.drv^*</code>/<code>^out</code> preserved; failing-first RED test recorded. No live until fix accepted. No push.</p>
+        <p class="step">Focused 39/39 green for <code>014500Z</code> <code>.drv^out</code> deny-only binding. Serial make check/ready next; then adversarial review. No live until ACCEPT. No push.</p>
         <div class="guardrails" aria-label="Next-step guardrails">
-          <span class="badge">bare .drv root cause</span><span class="badge">failing-first RED</span><span class="badge">no live</span><span class="badge">no clearance</span><span class="badge">no push</span>
+          <span class="badge">014500Z deny</span><span class="badge">.drv^out</span><span class="badge">focused green</span><span class="badge">no live</span><span class="badge">no push</span>
         </div>
       </div>
       <p class="muted" style="margin-top:1rem">

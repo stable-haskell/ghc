@@ -767,8 +767,13 @@ def resolve_pinned_client_argv(contract: Mapping[str, object]) -> list[str]:
         if not isinstance(part, str):
             raise ValueError("client_argv_exact entries must be strings")
         resolved.append(part.replace("@probe_drv_hash@", token))
-    if drv_path not in resolved:
-        raise ValueError("client_argv_exact must reference pinned drv path")
+    if drv_path not in resolved and not any(
+        isinstance(part, str) and part.startswith(f"{drv_path}^") for part in resolved
+    ):
+        raise ValueError(
+            "client_argv_exact must reference pinned drv path "
+            "(bare .drv or .drv^<output>)"
+        )
     _launch_argv_checks(contract, resolved)
     return resolved
 
@@ -1215,6 +1220,16 @@ def _launch_argv_checks(data: Mapping[str, object], client_argv: list[str]) -> N
             raise ValueError(
                 "caps.no_output_seconds exceeds standing Goal 0020 silence 3600"
             )
+    # Fail closed: bare store .drv cannot launch / regain clearance.
+    from d9c_one_shot_execution_clearance import (
+        OneShotClearanceError,
+        assert_client_argv_requests_derivation_outputs,
+    )
+
+    try:
+        assert_client_argv_requests_derivation_outputs(client_argv)
+    except OneShotClearanceError as exc:
+        raise ValueError(str(exc)) from exc
 
 
 def preflight_probe_launch(

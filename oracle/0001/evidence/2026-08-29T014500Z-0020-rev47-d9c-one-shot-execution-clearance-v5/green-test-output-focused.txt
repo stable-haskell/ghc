@@ -1,0 +1,47 @@
+test_bare_drv_classified (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.BareDrvInstallableBoundaryTests) ... ok
+test_drv_star_and_out_not_bare (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.BareDrvInstallableBoundaryTests) ... ok
+test_output_store_path_not_bare_drv (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.BareDrvInstallableBoundaryTests) ... ok
+test_parse_selectors (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.BareDrvInstallableBoundaryTests) ... ok
+test_active_contract_uses_drv_out_and_passes_standing (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.OutputInstallableStandingRequirementTests) ... ok
+test_empty_selector_rejected (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.OutputInstallableStandingRequirementTests) ... ok
+test_out_accepted_bare_rejected (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.OutputInstallableStandingRequirementTests) ... ok
+test_preflight_launch_checks_reject_bare (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.OutputInstallableStandingRequirementTests) ... ok
+test_star_multi_output_boundary_rejected_for_standing (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.OutputInstallableStandingRequirementTests)
+Single-output stimulus standing form is ^out; ^* is not accepted. ... ok
+test_wrong_selector_rejected (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.OutputInstallableStandingRequirementTests) ... ok
+test_capture_result_bytes_and_timing_shape (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.Preserved093500ZFastExitReproducerTests) ... ok
+test_consumed_contract_bare_drv_immutable_and_fail_closed (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.Preserved093500ZFastExitReproducerTests) ... ok
+test_diagnosis_dry_run_contrast_preserved (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.Preserved093500ZFastExitReproducerTests) ... ok
+test_slice1_byte_identical (tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv.Preserved093500ZFastExitReproducerTests) ... ok
+test_171500Z_capture_bytes_untouched_by_active_binding_upgrade (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotAppendOnlyUpgradePathTests) ... ok
+test_stale_active_package_with_pre_remediation_probe_hash_is_refused (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotAppendOnlyUpgradePathTests)
+Seam: verify_one_shot_execution_review rejects disk≠package probe hash. ... ok
+test_superseded_171500Z_runner_hashes_immutable_while_active_tracks_disk (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotAppendOnlyUpgradePathTests) ... ok
+test_authorized_marker_only_after_clearance (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_bound_commits_and_runner_hashes (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_committed_code_surface_head_matches_embedded_hashes (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_darwin_ps_remediation_pins_committed_sampler_and_invalidation (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests)
+Clearance fingerprints must bind the committed sampler, not a mid-edit hash. ... ok
+test_evidence_id_and_schema6_contract (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_exact_bindings_are_external_only_no_self_embedded_digest (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_exact_v5_parent_bytes_and_003500Z_denial (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_operational_obligations_and_code_surfaces (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_prior_non_binary_clearance_records_are_invalidated (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_resource_envelope_and_budget_bound (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_serial_check7_ready7_and_slice1_bound_in_package (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_slice1_byte_for_byte_unchanged (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_staged_diff_binding_requires_binary_command (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_deny_fixture_and_live_review_start_denied (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotDenyByDefaultTests) ... ok
+test_deny_mode_rejects_clearance_or_launchable_true (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotDenyByDefaultTests) ... ok
+test_exactly_one_attempt_scope (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotDenyByDefaultTests) ... ok
+test_outcome_obligations_remain_open (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotDenyByDefaultTests) ... ok
+test_require_permitted_rejects_deny_defaults (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotDenyByDefaultTests) ... ok
+test_attempt_caps_reject_above_standing_envelope (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotStandingLimitsTests) ... ok
+test_client_argv_offline_max_jobs_cores_no_rebuild (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotStandingLimitsTests) ... ok
+test_standing_constants_match_agents_rule_14 (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotStandingLimitsTests) ... ok
+test_standing_json_and_contract_bind_14400_3600 (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotStandingLimitsTests) ... ok
+
+----------------------------------------------------------------------
+Ran 39 tests in 0.147s
+
+OK

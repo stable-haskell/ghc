@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "serial_check7_ready7_binding",
+  "make_check7": {
+    "path": "serial-gates/post-poll-reap-correction-make-check7.log",
+    "sha256": "582d1177b6fffbd3a0bfde83eeeb9804cb3fe0531d473d2bdc20dd83b7e6d80c",
+    "exit": 0,
+    "final_marker": "CHECK:0",
+    "final_marker_count": 1
+  },
+  "make_ready7": {
+    "path": "serial-gates/post-poll-reap-correction-make-ready7.log",
+    "sha256": "1115ff74a908915d47d83f3f5e67f33dab2d03b585684e27971088d91e5b82eb",
+    "exit": 0,
+    "final_marker": "READY:0",
+    "final_marker_count": 1
+  },
+  "serial_record": "serial-gates/serial-gate-replacement-check7-ready7-2026-08-28T163500Z.json",
+  "invalidated_concurrent_record": "serial-gates/invalidated-concurrent-gate-logs-check-ready-2026-08-28T163000Z.json",
+  "source_commits": {
+    "serial_gate_replacement": "8054ac10269e6a9506775c7f2436a663969e32b1",
+    "root_manifest_bind": "78e2aeefb788df644ddce993a290dc856ab90aa1"
+  },
+  "live_probe_permitted": false
+}

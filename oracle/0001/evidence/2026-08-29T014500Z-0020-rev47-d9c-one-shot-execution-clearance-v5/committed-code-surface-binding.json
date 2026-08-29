@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "committed_code_surface_binding",
+  "head_commit": "f5527eabaa4a2c873f2f97dbded43ee705fbe0a4",
+  "accepted_baseline_head": "78e2aeefb788df644ddce993a290dc856ab90aa1",
+  "runner_supervisor_hashes": {
+    "d9c_live_attribution_probe.py": "c80525084c546406489ebe9afcfe02484643ee52931c6f1107f56c6b37d42c53",
+    "agent_supervisor.py": "edf2be19295073103264815ee9158d7724997e7645f4fb507822c338fdbc215e",
+    "d9c_supervision_contract.py": "efbe8c6a8c5bca448b8849638e87fd6aa9432f56ae33cfc96b4124efedca2a88",
+    "owned_process_group_lease.py": "39ad70f478658609979c6d061ce685c96ef5fa22d89c23d14d360da72f576638"
+  },
+  "d9c_one_shot_execution_clearance_sha256": "7d605fbc75a057169a7da3b81172664f0d83c4241d17ecbfa33f2a1b20411dda",
+  "remediated_paths_after_head": [
+    "scripts/d9c_live_attribution_probe.py",
+    "scripts/d9c_supervision_contract.py",
+    "scripts/d9c_one_shot_execution_clearance.py",
+    "tests/provenance/test_d9c_one_shot_execution_clearance.py",
+    "tests/provenance/test_d9c_093500Z_fast_client_exit_bare_drv.py"
+  ],
+  "note": "014500Z deny-only .drv^out surface; working tree remediations after f5527ea"
+}

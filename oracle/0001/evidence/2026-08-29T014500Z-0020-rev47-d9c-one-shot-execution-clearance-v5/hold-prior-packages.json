@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "kind": "hold_prior_packages",
+  "active_evidence_id": "2026-08-29T014500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "immutable_consumed": [
+    "2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+    "2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+  ],
+  "immutable_deny_only_superseded": [
+    "2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+  ],
+  "note": "093500Z capture+diagnosis immutable; active deny binding is 014500Z with .drv^out."
+}

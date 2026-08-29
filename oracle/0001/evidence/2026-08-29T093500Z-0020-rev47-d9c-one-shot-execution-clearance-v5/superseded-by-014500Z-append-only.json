@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "kind": "append_only_supersession_pointer",
+  "from_evidence_id": "2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "to_evidence_id": "2026-08-29T014500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "reason": "bare .drv installable fix; active binding moves to deny-only 014500Z with .drv^out",
+  "capture_facts_immutable": true,
+  "live_probe_permitted": false
+}

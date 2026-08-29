@@ -63,7 +63,7 @@ REQUIRED_RUNNER_PATHS = {
 }
 
 ONE_SHOT_EVIDENCE_ID = (
-    "2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
+    "2026-08-29T014500Z-0020-rev47-d9c-one-shot-execution-clearance-v5"
 )
 
 # Authoritative staged-package digest command (binary-safe). Plain
@@ -222,6 +222,12 @@ def assert_client_argv_standing_shape(client_argv: Sequence[str]) -> None:
         raise OneShotClearanceError(
             "client argv must include --option sandbox true"
         )
+    assert_client_argv_requests_derivation_outputs(argv)
+
+
+# Stimulus / standing one-shot installable must name the single ``out`` output.
+# Verified: bare ``.drv`` only substitutes the .drv; ``.drv^out`` realises outputs.
+REQUIRED_DRV_OUTPUT_SELECTOR = "out"
 
 
 def nix_installable_is_bare_store_drv(installable: str) -> bool:
@@ -230,13 +236,23 @@ def nix_installable_is_bare_store_drv(installable: str) -> bool:
     Verified against Nix 2.35 ``nix build <store-path.drv>``: the client treats
     the path as an already-present store object to substitute/ensure, not as a
     request to realise derivation outputs. Output installables use ``^``
-    selectors (for example ``.drv^*`` or ``.drv^out``).
+    selectors (standing form: ``.drv^out``).
     """
     if not isinstance(installable, str) or not installable:
         return False
     if "^" in installable:
         return False
     return installable.endswith(".drv")
+
+
+def parse_drv_output_installable(installable: str) -> tuple[str, str] | None:
+    """Return ``(drv_path, selector)`` for ``…/*.drv^selector``, else ``None``."""
+    if not isinstance(installable, str) or "^" not in installable:
+        return None
+    base, selector = installable.rsplit("^", 1)
+    if not base.endswith(".drv"):
+        return None
+    return base, selector
 
 
 def client_argv_final_installable(client_argv: Sequence[str]) -> str:
@@ -251,16 +267,31 @@ def client_argv_final_installable(client_argv: Sequence[str]) -> str:
 def assert_client_argv_requests_derivation_outputs(
     client_argv: Sequence[str],
 ) -> None:
-    """Fail closed unless the final installable requests derivation outputs.
+    """Fail closed unless the final installable is exactly ``<store.drv>^out``.
 
-    Not yet wired into ``assert_client_argv_standing_shape``; failing-first
-    provenance tests call this directly until a fix is accepted.
+    Bare ``.drv``, empty ``^``, ``^*``, and other selectors are rejected so a
+    bare drv path cannot regain clearance through standing/preflight checks.
     """
     installable = client_argv_final_installable(client_argv)
     if nix_installable_is_bare_store_drv(installable):
         raise OneShotClearanceError(
             "client argv final installable is a bare store .drv path; "
-            "nix build will not realise outputs (need .drv^* or .drv^out)"
+            "nix build will not realise outputs (need .drv^out)"
+        )
+    parsed = parse_drv_output_installable(installable)
+    if parsed is None:
+        raise OneShotClearanceError(
+            "client argv final installable must be a store .drv^out path"
+        )
+    _drv_path, selector = parsed
+    if selector == "":
+        raise OneShotClearanceError(
+            "client argv final installable has empty output selector after ^"
+        )
+    if selector != REQUIRED_DRV_OUTPUT_SELECTOR:
+        raise OneShotClearanceError(
+            "client argv final installable must use ^"
+            f"{REQUIRED_DRV_OUTPUT_SELECTOR} selector, got ^{selector!s}"
         )
 
 

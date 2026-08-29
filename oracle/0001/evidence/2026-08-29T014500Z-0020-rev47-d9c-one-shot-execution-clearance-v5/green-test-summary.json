@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "kind": "bounded_non_live_green_summary",
+  "tests_run": 39,
+  "ok": true,
+  "suites": [
+    "tests.provenance.test_d9c_one_shot_execution_clearance",
+    "tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv"
+  ],
+  "note": "014500Z deny-only .drv^out focused green; live false; 093500Z immutable.",
+  "invalidation_record": "invalidated-gate-slice1-protected-surface-2026-08-28T1320Z.json",
+  "preflight_flake_invalidation_record": "invalidated-gate-preflight-launchbinding-flake-2026-08-28T135600Z.json",
+  "serial_check7_ready7_binding": "serial-check7-ready7-binding.json",
+  "hold_prior": "hold-prior-packages.json",
+  "green_output": "green-test-output-focused.txt",
+  "focused_output_sha256": "bcf964d6b0e9a5ad2c76ac71e3974ebc3a68871803436b0d972e02a5311e0d00"
+}
