@@ -1,0 +1,39 @@
+{
+  "out": "/nix/store/mbc1anadgvqxnf2rpl25cxp9rzwq3njm-ghc-jvm-native-oracle-9.14",
+  "cwd": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/d14-recon-qjud2_d8/check_mbc1/Cabal-3.17.0.1",
+  "error": null,
+  "passthrough": false,
+  "branch_hint": {
+    "branch": "no_out_optp",
+    "order": 0
+  },
+  "exec_cwd": null,
+  "final_argv_sha256": "6a3046c1f8e13ea3c9918b921c2faca6551fe73f9294ac482a5fce39f5d4349f",
+  "cpp": {
+    "dash_I": [
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen",
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/global-autogen",
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build"
+    ],
+    "optP": [
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h"
+    ],
+    "outputdir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "odir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "hidir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "stubdir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "optP_include_pairs": [
+      [
+        "-optP-include",
+        "-optP/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h"
+      ]
+    ],
+    "implied_setStubDir_include": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "store_hash_counts": {
+      "rrrvffhf": 8,
+      "mbc1anad": 0
+    }
+  },
+  "created_count": 0,
+  "source_dirs": []
+}

@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 109427,
-      "sha256": "79f200b9f3ba191059f173ed353f78ff4beefbd5d835efa01240cd27133f01e4"
+      "bytes": 109912,
+      "sha256": "1f7e17e515db71a465c29804ba4d1f67adadddef7813e2fa18c85688a2ee19c1"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -19926,8 +19926,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 7625,
-      "sha256": "0a11273ca0458d1b9603ccaae80105dcba529122fcbbd8a340714e0965a38c1a"
+      "bytes": 7757,
+      "sha256": "cf2a71dbfc00daa47f1e206669f85be6f359102f53fa5591e2858a378cd1ec0c"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",

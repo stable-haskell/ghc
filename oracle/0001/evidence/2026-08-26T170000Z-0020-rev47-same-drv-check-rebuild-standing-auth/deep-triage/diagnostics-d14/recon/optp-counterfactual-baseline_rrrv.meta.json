@@ -1,0 +1,41 @@
+{
+  "out": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14",
+  "cwd": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/d14-recon-qjud2_d8/baseline_rrrv/Cabal-3.17.0.1",
+  "error": null,
+  "passthrough": false,
+  "branch_hint": {
+    "branch": "h2010_library_make",
+    "order": 4
+  },
+  "exec_cwd": null,
+  "final_argv_sha256": "63d1aec0e7efa660e73240661a1c90f6b8a561e0833bd0dde4704d7d81e5ae5e",
+  "cpp": {
+    "dash_I": [
+      ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen",
+      ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/global-autogen",
+      ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build"
+    ],
+    "optP": [
+      ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h"
+    ],
+    "outputdir": ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "odir": ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "hidir": ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "stubdir": ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "optP_include_pairs": [
+      [
+        "-optP-include",
+        "-optP.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h"
+      ]
+    ],
+    "implied_setStubDir_include": ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "store_hash_counts": {
+      "rrrvffhf": 0,
+      "mbc1anad": 0
+    }
+  },
+  "created_count": 10,
+  "source_dirs": [
+    "/private/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/d14-recon-qjud2_d8/baseline_rrrv/Cabal-3.17.0.1"
+  ]
+}

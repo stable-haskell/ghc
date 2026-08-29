@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-29T062000Z-0020-rev47-d14-wrapper-recon-stage1-gap",
+  "review_question": "Does feeding byte-identical D12 ComponentsGraph LBI argv through existing wrappers under rrrvffhf vs mbc1anad faithfully name the changed fingerprintDynFlags cpp member(s)?",
+  "d13": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d13",
+  "d14": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14",
+  "independent_checks_this_review": {
+    "e1_rewrite_identity_both_outs": true,
+    "bootstrap_untouched_cited": true,
+    "optp_counterfactual_branch_split_documented": true,
+    "counterfactual_does_not_synthesize_mbc1_paths": true,
+    "reconstruction_marked_unfaithful": true,
+    "production_member_not_named": true,
+    "keeps_d13_logger_gap": true,
+    "no_wrapper_edit": true,
+    "no_nix_build": true,
+    "no_recipe_edit": true
+  },
+  "adversarial_notes": [
+    "REJECT treating optp counterfactual branch split (h2010_library_make vs no_out_optp) as production member identification: stage1 bootstrap is not optp-wrapped.",
+    "REJECT claiming mbc1 paths were reconstructed: check-side counterfactual retains rrrv absolute paths (0 mbc1anad in cpp members).",
+    "ACCEPT wrapper_cannot_reconstruct_live_stage1_mutation.",
+    "ACCEPT D13 one-command bootstrap argv logger as the minimal remaining gap; multi-hour capture build still not justified beyond that single-module logger when authorized."
+  ],
+  "verdict": {
+    "d14_characterization_accepted": true,
+    "reconstruction_faithful": false,
+    "production_member_named": false,
+    "label": "wrapper_cannot_reconstruct_live_stage1_mutation",
+    "ac6": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "heavy_build_permitted": false,
+    "multi_hour_argv_capture_build": false,
+    "smallest_falsifiable_next": "When independently authorized: implement only the D13 write-only single-module bootstrap argv logger; do not run a multi-hour capture until that logger design is reviewed.",
+    "text": "D14 accepted. cabal-e1 leaves ghc LBI unchanged; optp transform is counterfactual for stage1 and does not synthesize mbc1 paths from rrrv LBI. Live argv gap remains. Fix closed."
+  },
+  "ac6": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "heavy_build_permitted": false,
+  "p0_count": 0,
+  "p1_count": 0,
+  "p2_count": 0
+}

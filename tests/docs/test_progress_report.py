@@ -93,6 +93,8 @@ class ProgressReportTests(unittest.TestCase):
         self.assertIn("fingerprintDynFlags_cpp_path_strings", self.source)
         self.assertIn("061000Z", self.source)
         self.assertIn("evidence_gap_live_stage1_componentsgraph_argv", self.source)
+        self.assertIn("062000Z", self.source)
+        self.assertIn("wrapper_cannot_reconstruct_live_stage1_mutation", self.source)
         self.assertIn("174500Z", self.source)
         self.assertIn("174600Z", self.source)
         self.assertIn("175100Z", self.source)
