@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4454,
+  "file_count": 4460,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 116779,
-      "sha256": "b2ff4bb0e95a2d24e614c67e6a3687ed41bcc54d54cdfc90d733c59c0774818b"
+      "bytes": 117625,
+      "sha256": "2bca2b267a4a8df3fa09f087159beb7c855b415fb2949e02f3a8c0a585a8760b"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -20905,6 +20905,36 @@
       "sha256": "29e3d26c4aa2c364b32bf54adcb782ca91e182a65c4d0ad948a1c92eb82cf882"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T001200Z-0020-rev49-host-cg-argv-member-analysis/README.md",
+      "bytes": 666,
+      "sha256": "d95c0d61fddd333a52c918c4ec3641c0684d19dcf9f30f0f1cdd872b97ee40a4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T001200Z-0020-rev49-host-cg-argv-member-analysis/SHA256SUMS",
+      "bytes": 160,
+      "sha256": "1a84b6ccda9fca3c95ef7d563d35abf4afb33f6c56ec8802015bfdda62c28557"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T001200Z-0020-rev49-host-cg-argv-member-analysis/analysis.json",
+      "bytes": 5460,
+      "sha256": "e882657a55328654516050f0ae337983111e874e71d857c29beb899cfac8f567"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T001500Z-0020-rev49-host-cg-argv-member-adversarial-review/README.md",
+      "bytes": 287,
+      "sha256": "f5f2eb2f65349370ba264f565cf823ca6d6687a39217c702bb4bf7f2098d2785"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T001500Z-0020-rev49-host-cg-argv-member-adversarial-review/SHA256SUMS",
+      "bytes": 158,
+      "sha256": "87d0a14526a9fa8ee69b068cba576131803e148a422b646793cf030c38144055"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T001500Z-0020-rev49-host-cg-argv-member-adversarial-review/review.json",
+      "bytes": 1010,
+      "sha256": "74e7b4e45cb129cb0fdeb5f40463eeb70121c5295f4b64ed91156dfbff1dc900"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -21196,8 +21226,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 8356,
-      "sha256": "c6c97630e20e791e49e18dbd85fe86053aaadfa1da1e318c8fb76cd5c7bc4761"
+      "bytes": 8593,
+      "sha256": "ec8790c06e56aab8c9944bbf5f9b2407cbadbd940f9d95e62b57dd91b3daeb67"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
