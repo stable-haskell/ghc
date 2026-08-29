@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "recorded_at_utc": "2026-08-30T033000Z",
+  "head": "ac091443131aa39ff0a1c93fc31021ba56fa16ec",
+  "third_build": false,
+  "tools_used": [
+    "python3",
+    "otool",
+    "codesign",
+    "shasum/hashlib",
+    "nix-hash",
+    "nix-store --query",
+    "baseline bin/ghc --show-iface",
+    "baseline bin/ghc --info"
+  ],
+  "outputs_altered": false,
+  "gc": false,
+  "preservation": {
+    "out": "/nix/store/yw2v17c59hxrfkzi2gfl3yg1572j7l7d-ghc-jvm-native-oracle-9.14",
+    "compared_tree": "/nix/store/yw2v17c59hxrfkzi2gfl3yg1572j7l7d-ghc-jvm-native-oracle-9.14",
+    "nix_store_valid": true,
+    "binary_sha256_ghc": "e9de456dd34bf76dc38f388571b27685c5cde55bf4a7a2647b1caa838fdf164d",
+    "preserved_copy": null
+  },
+  "identities": {
+    "schema_version": 1,
+    "kind": "host-measurement",
+    "not_an_oracle": true,
+    "evidence_id": "2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization",
+    "wire19_shaped": true,
+    "not_wire_20": true,
+    "wire": null,
+    "drv": "/nix/store/cqdyhxrjf47gfqc6bccgf1m0wrc32v2r-ghc-jvm-native-oracle-9.14.drv",
+    "parent_compare": "2026-08-30T015500Z-0020-rev49-host-cg-argv-same-drv-check-standing-auth-package",
+    "host_cg_d12_excluded": true,
+    "host_cg_flag_hash_both": "e1be0f6453b1decb51f5ebdefeb69580",
+    "baseline": {
+      "out": "/nix/store/3h1j8bps6mh9gj1ba3ah2a5jpbim2g78-ghc-jvm-native-oracle-9.14",
+      "binary_sha256_ghc": "8aa428a9592a559efec466403124f26ba08f6f3699b88029992a25703246b1d4",
+      "nix_store_valid": true
+    },
+    "check": {
+      "out": "/nix/store/yw2v17c59hxrfkzi2gfl3yg1572j7l7d-ghc-jvm-native-oracle-9.14",
+      "compared_tree": "/nix/store/yw2v17c59hxrfkzi2gfl3yg1572j7l7d-ghc-jvm-native-oracle-9.14",
+      "nix_store_valid": true,
+      "binary_sha256_ghc": "e9de456dd34bf76dc38f388571b27685c5cde55bf4a7a2647b1caa838fdf164d",
+      "preserved_copy": null
+    },
+    "nix_error": "derivation '/nix/store/cqdyhxrjf47gfqc6bccgf1m0wrc32v2r-ghc-jvm-native-oracle-9.14.drv' may not be deterministic: output \"/nix/store/3h1j8bps6mh9gj1ba3ah2a5jpbim2g78-ghc-jvm-native-oracle-9.14\" differs (alternate /nix/store/yw2v17c59hxrfkzi2gfl3yg1572j7l7d-ghc-jvm-native-oracle-9.14)",
+    "check_rebuild_wall_s": 2926.9,
+    "supervise_exit": 1,
+    "ac6_second_build_reproduces": false,
+    "semantic_change": false,
+    "check_ghc_executed": false
+  },
+  "recipe_sha256_native_ghc_nix": "b5f8188559ecfc172ab0883398e918ce0a6628ba5f059c5580d713e85eaed619",
+  "facts": {
+    "valid_supervised_check_rebuild": true,
+    "nix_proved_nondeterminism": true,
+    "baseline_preserved": true,
+    "check_output_preserved_copy": false,
+    "ac6": false,
+    "semantic_change": false,
+    "wire20_started": false,
+    "check_ghc_executed": false
+  }
+}

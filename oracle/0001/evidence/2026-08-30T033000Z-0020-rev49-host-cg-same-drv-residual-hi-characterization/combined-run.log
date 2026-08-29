@@ -1,0 +1,63 @@
+=== FORENSICS START 2026-08-30T03:20:33Z ===
+walking trees...
+files common=26506 changed=8681 only_orig=4 only_check=4
+fatal: not a git repository (or any of the parent directories): .git
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/run_forensics.py", line 633, in <module>
+    raise SystemExit(main())
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/run_forensics.py", line 529, in main
+    "head": subprocess.check_output(
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/subprocess.py", line 424, in check_output
+    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/subprocess.py", line 528, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['git', 'rev-parse', 'HEAD']' returned non-zero exit status 128.
+=== FORENSICS EXIT 0 ===
+=== DEEP TRIAGE START 2026-08-30T03:20:46Z ===
+hi_count=5787 workers=6 check=/nix/store/yw2v17c59hxrfkzi2gfl3yg1572j7l7d-ghc-jvm-native-oracle-9.14
+hi_progress 500/5787
+hi_progress 1000/5787
+hi_progress 1500/5787
+hi_progress 2000/5787
+hi_progress 2500/5787
+hi_progress 3000/5787
+hi_progress 3500/5787
+hi_progress 4000/5787
+hi_progress 4500/5787
+hi_progress 5000/5787
+hi_progress 5500/5787
+deep hi samples...
+mach-o / objects / archives...
+contaminants...
+{
+  "hi_primary": {
+    "interface_hash_only": 969,
+    "abi_or_src_changed": 3913,
+    "parse_failed_excluded": 905
+  },
+  "parse_ok": 4882,
+  "parse_fail": 905,
+  "ppr_norm_eq": 0,
+  "paths_primary": {
+    "abi_or_src_changed": 26,
+    "parse_failed_excluded": 10
+  },
+  "macho": {
+    "payload_or_codegen": 7,
+    "uuid_and_or_codesig_only": 14,
+    "size_differs": 18
+  },
+  "o_sampled": {
+    "payload_or_codegen": 388,
+    "size_differs": 12
+  },
+  "a": {
+    "size_differs": 12,
+    "payload_or_codegen": 10
+  },
+  "setup_config": 83,
+  "setup_under_lib_bin": 0,
+  "wall_seconds": 701.0
+}
+=== DEEP TRIAGE EXIT 0 ===
+=== ALL DONE 2026-08-30T03:32:28Z ===

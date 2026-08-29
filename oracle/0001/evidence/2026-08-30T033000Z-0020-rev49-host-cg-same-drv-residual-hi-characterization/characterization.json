@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "kind": "characterization",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization",
+  "goal_id": "0020",
+  "revision": 49,
+  "parent_check_package": "2026-08-30T015500Z-0020-rev49-host-cg-argv-same-drv-check-standing-auth-package",
+  "parent_compare_review": "2026-08-30T030500Z-0020-rev49-host-cg-argv-same-drv-compare-adversarial-review",
+  "baseline_out": "/nix/store/3h1j8bps6mh9gj1ba3ah2a5jpbim2g78-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/yw2v17c59hxrfkzi2gfl3yg1572j7l7d-ghc-jvm-native-oracle-9.14",
+  "drv": "/nix/store/cqdyhxrjf47gfqc6bccgf1m0wrc32v2r-ghc-jvm-native-oracle-9.14.drv",
+  "tools_reused": [
+    "run_forensics.py (path-bound from 093500Z)",
+    "run_deep_triage.py (path-bound from 093500Z)"
+  ],
+  "causal_scope_exclusions": {
+    "host_componentsgraph_d12_tokens": "equal (030500Z)",
+    "host_componentsgraph_flag_hash": "e1be0f6453b1decb51f5ebdefeb69580 both",
+    "host_and_build_componentsgraph_hi": "byte-identical on this pair (not in residual .hi class)"
+  },
+  "tree_inventory": {
+    "common_files": 26506,
+    "content_changed": 8681,
+    "only_orig": 4,
+    "only_check": 4,
+    "changed_by_suffix_hi": 5787,
+    "changed_by_suffix_o": 2506,
+    "changed_by_top": {
+      "stage2": 3380,
+      "stage1": 2076,
+      "cabal-store": 1798,
+      "lib": 1426,
+      "bin": 1
+    }
+  },
+  "hi_census": {
+    "changed_hi_and_hi_boot": 5787,
+    "parse_ok": 4882,
+    "primary_class_counts": {
+      "interface_hash_only": 969,
+      "abi_or_src_changed": 3913,
+      "flags_fingerprint_class": 0,
+      "parse_failed_excluded": 905
+    },
+    "label_counts": {
+      "interface_hash_only": 969,
+      "abi_or_src_changed": 3913,
+      "parse_failed_excluded": 905,
+      "flags_fingerprint_only_iface_stable": 0,
+      "flags_fingerprint_class": 0,
+      "other_fields_also": 3859
+    },
+    "primary_by_location": {
+      "cabal-store/stage1": {
+        "interface_hash_only": 18,
+        "abi_or_src_changed": 5
+      },
+      "cabal-store/stage2": {
+        "parse_failed_excluded": 298,
+        "abi_or_src_changed": 1173,
+        "interface_hash_only": 241
+      },
+      "lib": {
+        "abi_or_src_changed": 1173,
+        "interface_hash_only": 241
+      },
+      "stage1": {
+        "interface_hash_only": 28,
+        "abi_or_src_changed": 16
+      },
+      "stage2": {
+        "parse_failed_excluded": 607,
+        "abi_or_src_changed": 1546,
+        "interface_hash_only": 441
+      }
+    }
+  },
+  "prior_residual_status": {
+    "id": "stage1_flags_fingerprint_only_iface_stable",
+    "count_on_this_pair": 0,
+    "note": "Closed on cqdyhxrj 3h1j8bps/yw2v17c; host CG flag hash equal and stage1 ComponentsGraph.hi byte-identical"
+  },
+  "smallest_verified_residual_class": {
+    "id": "stage1_interface_hash_only",
+    "label": "interface_hash_only",
+    "count": 46,
+    "locations": [
+      "stage1",
+      "cabal-store/stage1"
+    ],
+    "location_counts": {
+      "stage1": 28,
+      "cabal-store/stage1": 18
+    },
+    "field_pattern": "abi=src=flags equal; only interface hash differs",
+    "rationale": "flags_fingerprint_class is absent (0). Stage1 trees are small and dominated by interface_hash_only (28+18=46) with abi/src/flags stable. Stage2/lib remain abi_or_src_changed-dominated (cascade). Stage1 abi_or_src_changed (21) is mostly Paths_* / Happy ABI+iface pairs (path-shaped), not the residual root after D12/flags closure. Host+build ComponentsGraph.hi excluded (byte-equal).",
+    "representative": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Simple/Utils.hi",
+    "representative_fields": {
+      "differing_fields": ["interface hash"],
+      "abi_equal": true,
+      "src_equal": true,
+      "flags_equal": true,
+      "iface_equal": false,
+      "iface_baseline": "b12a63f643a07515f51c7ce6f37da46c",
+      "iface_check": "0717c6493af7987083bdf5240b9e731a",
+      "flags_fingerprint_both": "f27368d28da392c49a687a497582d529"
+    }
+  },
+  "adjacent_non_hi_note": {
+    "fact": "stage1 ComponentsGraph.o differs while ComponentsGraph.hi is byte-identical (host and build)",
+    "not_used_as_residual_class": "hi-census residual methodology; object-only note for next causal step"
+  },
+  "not_claimed": {
+    "ac6": false,
+    "fix_permitted": false,
+    "causal_member_named": false,
+    "d12_member_named": false
+  },
+  "review": {
+    "id": "2026-08-30T034500Z-0020-rev49-host-cg-same-drv-residual-hi-characterization-adversarial-review",
+    "verdict": "ACCEPT",
+    "p1_count": 2,
+    "p2_count": 2
+  },
+  "recorded_at_utc": "2026-08-30T03:40:00Z"
+}

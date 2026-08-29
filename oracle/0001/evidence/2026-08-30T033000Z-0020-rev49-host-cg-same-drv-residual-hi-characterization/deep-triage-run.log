@@ -1,0 +1,45 @@
+hi_count=5787 workers=6 check=/nix/store/yw2v17c59hxrfkzi2gfl3yg1572j7l7d-ghc-jvm-native-oracle-9.14
+hi_progress 500/5787
+hi_progress 1000/5787
+hi_progress 1500/5787
+hi_progress 2000/5787
+hi_progress 2500/5787
+hi_progress 3000/5787
+hi_progress 3500/5787
+hi_progress 4000/5787
+hi_progress 4500/5787
+hi_progress 5000/5787
+hi_progress 5500/5787
+deep hi samples...
+mach-o / objects / archives...
+contaminants...
+{
+  "hi_primary": {
+    "interface_hash_only": 969,
+    "abi_or_src_changed": 3913,
+    "parse_failed_excluded": 905
+  },
+  "parse_ok": 4882,
+  "parse_fail": 905,
+  "ppr_norm_eq": 0,
+  "paths_primary": {
+    "abi_or_src_changed": 26,
+    "parse_failed_excluded": 10
+  },
+  "macho": {
+    "payload_or_codegen": 7,
+    "uuid_and_or_codesig_only": 14,
+    "size_differs": 18
+  },
+  "o_sampled": {
+    "payload_or_codegen": 388,
+    "size_differs": 12
+  },
+  "a": {
+    "size_differs": 12,
+    "payload_or_codegen": 10
+  },
+  "setup_config": 83,
+  "setup_under_lib_bin": 0,
+  "wall_seconds": 701.0
+}

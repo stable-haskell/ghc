@@ -1,0 +1,192 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "samples": [
+    {
+      "path": "lib/aarch64-apple-darwin/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "compiler_family": "9.14",
+      "parse_ok": true,
+      "fields_orig": {
+        "ABI hash": "10d4621fddf3ea7463ee7895be3c298f",
+        "interface hash": "48a4a8094be3920a80d19e3a012f2539",
+        "src hash": "84cbe72221a4accfb2e9d14b5b54f25f",
+        "opt hash": "8f956f4cc63b417158715e07db9d0546",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "orphan hash": "31427dcccd228f16c90eaac199127c6f",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "export hash": "df36350d52843c8670a2386cfe6386b2",
+        "flags fingerprint": "4f8ef17ca3346740914e8ace07e0131b",
+        "flag hash": "4f8ef17ca3346740914e8ace07e0131b"
+      },
+      "fields_check": {
+        "ABI hash": "46992fc621007d583fcddcd12b0d5bde",
+        "interface hash": "dd876a02f09d13927bf00996f584be3f",
+        "src hash": "496c7ddd4525172e87a9c98ef25045d2",
+        "opt hash": "8f956f4cc63b417158715e07db9d0546",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "orphan hash": "31427dcccd228f16c90eaac199127c6f",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "export hash": "df36350d52843c8670a2386cfe6386b2",
+        "flags fingerprint": "4f8ef17ca3346740914e8ace07e0131b",
+        "flag hash": "4f8ef17ca3346740914e8ace07e0131b"
+      },
+      "differing_fields": [
+        "ABI hash",
+        "interface hash",
+        "src hash"
+      ],
+      "classification": {
+        "differing_fields": [
+          "ABI hash",
+          "interface hash",
+          "src hash"
+        ],
+        "labels": [
+          "abi_or_src_changed"
+        ],
+        "primary": "abi_or_src_changed",
+        "abi_equal": false,
+        "src_equal": false,
+        "flags_equal": true,
+        "iface_equal": false,
+        "other_keys": []
+      },
+      "ppr_equal_after_path_nonce_norm": false,
+      "raw_equal_after_store_nonce_norm": false,
+      "first_diff_offset": 13,
+      "hex_window_start": 0,
+      "hex_orig": "01face6404393134300000002867000020b200001ea600001d9d00000100008aa48edf9481aad248b9cabc89a0c7e7e880010000003300010002000102000004",
+      "hex_check": "01face6404393134300000002864000020af00001ea300001d9a000001000092a7f484afc0dac3dd01bffc92acefb282f87b0000003300010002000102000004",
+      "addDependentFile_orig": [
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h"
+      ],
+      "addDependentFile_check": [
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h"
+      ]
+    },
+    {
+      "path": "lib/aarch64-apple-darwin/Cabal-3.17.0.1/Distribution/Backpack/ComponentsGraph.hi",
+      "compiler_family": "9.14",
+      "parse_ok": true,
+      "fields_orig": {
+        "ABI hash": "3a6980bcdcc3f9ebd0722aa0bd8beaf4",
+        "interface hash": "6e80cdb075aa9a3151576767bf9e9ae4",
+        "src hash": "fe6b9b4e6492d6be031c48ed57f741a0",
+        "opt hash": "8f956f4cc63b417158715e07db9d0546",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "orphan hash": "dee00857154a0e409a82777d4029dc92",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "export hash": "4c4aa66901fb66ee976705e3f1595215",
+        "flags fingerprint": "535a1535304ffa93679cef9fa46468bc",
+        "flag hash": "535a1535304ffa93679cef9fa46468bc"
+      },
+      "fields_check": {
+        "ABI hash": "109eb58bdd388f7e0c389c28a29e79e8",
+        "interface hash": "39d16bde4c784f013aefc839c52374c2",
+        "src hash": "fe6b9b4e6492d6be031c48ed57f741a0",
+        "opt hash": "8f956f4cc63b417158715e07db9d0546",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "orphan hash": "1dbd3924d92d92fc42f282fbfcdb551a",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "export hash": "4c4aa66901fb66ee976705e3f1595215",
+        "flags fingerprint": "535a1535304ffa93679cef9fa46468bc",
+        "flag hash": "535a1535304ffa93679cef9fa46468bc"
+      },
+      "differing_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan hash"
+      ],
+      "classification": {
+        "differing_fields": [
+          "ABI hash",
+          "interface hash",
+          "orphan hash"
+        ],
+        "labels": [
+          "abi_or_src_changed",
+          "other_fields_also"
+        ],
+        "primary": "abi_or_src_changed",
+        "abi_equal": false,
+        "src_equal": true,
+        "flags_equal": true,
+        "iface_equal": false,
+        "other_keys": [
+          "orphan hash"
+        ]
+      },
+      "ppr_equal_after_path_nonce_norm": false,
+      "raw_equal_after_store_nonce_norm": false,
+      "first_diff_offset": 13,
+      "hex_window_start": 0,
+      "hex_orig": "01face64043931343000000025d400000d1100000c3c00000b2d0000010000b1b4aaad87b6b3c06ee4b5fafcfbecd9ab51000002840200000200000003000300",
+      "hex_check": "01face64043931343000000025cb00000d0800000c3300000b240000010000819ee1e3e4fbdae839c2e98da99c87f2f73a000002840200000200000003000300",
+      "addDependentFile_orig": [],
+      "addDependentFile_check": []
+    },
+    {
+      "path": "lib/aarch64-apple-darwin/haddock-api-2.33.0/Paths_haddock_api.hi",
+      "compiler_family": "9.14",
+      "parse_ok": true,
+      "fields_orig": {
+        "ABI hash": "5c71b51642470cd36ab3e439046b44af",
+        "interface hash": "6cfea6691db3387c6d354bfc746de6c6",
+        "src hash": "8c6925b39d319da83e4d5fd3c97bcdaf",
+        "opt hash": "6f822c925311592eb184fbd12f3ace13",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "orphan hash": "31427dcccd228f16c90eaac199127c6f",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "export hash": "4b73fdae994fd7e0371c00c763638e20",
+        "flags fingerprint": "c565a70ff92130f7e1a4cb43d9137a17",
+        "flag hash": "c565a70ff92130f7e1a4cb43d9137a17"
+      },
+      "fields_check": {
+        "ABI hash": "813908b3064304cda843ed42b8c89c3d",
+        "interface hash": "c775d2bf883f5d73ca0a1f3c0bf2e006",
+        "src hash": "9b4585b3ba2f10da06fc19efb1789d89",
+        "opt hash": "6f822c925311592eb184fbd12f3ace13",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "orphan hash": "31427dcccd228f16c90eaac199127c6f",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "export hash": "4b73fdae994fd7e0371c00c763638e20",
+        "flags fingerprint": "c565a70ff92130f7e1a4cb43d9137a17",
+        "flag hash": "c565a70ff92130f7e1a4cb43d9137a17"
+      },
+      "differing_fields": [
+        "ABI hash",
+        "interface hash",
+        "src hash"
+      ],
+      "classification": {
+        "differing_fields": [
+          "ABI hash",
+          "interface hash",
+          "src hash"
+        ],
+        "labels": [
+          "abi_or_src_changed"
+        ],
+        "primary": "abi_or_src_changed",
+        "abi_equal": false,
+        "src_equal": false,
+        "flags_equal": true,
+        "iface_equal": false,
+        "other_keys": []
+      },
+      "ppr_equal_after_path_nonce_norm": false,
+      "raw_equal_after_store_nonce_norm": false,
+      "first_diff_offset": 13,
+      "hex_window_start": 0,
+      "hex_orig": "01face640439313430000000281d0000206c00001e6c00001d630000010000fcf0cced91cda9ff6cc6cdb7a3c7ffd29a6d000000330001000200010200000400",
+      "hex_check": "01face640439313430000000281f0000206e00001e6e00001d650000010000f3bafdc1f8d7f4bac70186c0cbdfc0e78785ca0100000033000100020001020000",
+      "addDependentFile_orig": [
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/cabal_macros.h"
+      ],
+      "addDependentFile_check": [
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/cabal_macros.h"
+      ]
+    }
+  ]
+}

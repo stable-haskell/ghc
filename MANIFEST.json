@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4494,
+  "file_count": 4543,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 118551,
-      "sha256": "e9fd72796bf74eadccf345c4285b7388d89ba73bacd011e628addebd38ea3f76"
+      "bytes": 119281,
+      "sha256": "222478613c2f834dcc27b59e76e37de1c133bd0f5f22d0b791c71be562539740"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -21100,6 +21100,251 @@
       "sha256": "a508acf4dac2512b41d719fe8a5c8d127a8d43c03311d08e2ff1b2be27c31f29"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/README.md",
+      "bytes": 947,
+      "sha256": "13730781991181ec2fa4cf4c468587cbfe5450bac9bbf7fc6a41e3c9cc70fab0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/SHA256SUMS",
+      "bytes": 6821,
+      "sha256": "d1aa86b9b2bf7653e075f8fd5ca2f66d30223e93f782e617e839218040c0dfcf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/characterization.json",
+      "bytes": 4651,
+      "sha256": "cb87f2a9c28f26823ac7c65886dff772ee0b372da2f99cfc04ff56110bfffb81"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/combined-run.log",
+      "bytes": 2327,
+      "sha256": "6800ca8bd0a3c3efe529e125cd077727a2fe567101dcce19610a0019ae400274"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/deep-triage-run.log",
+      "bytes": 1004,
+      "sha256": "12bd50a02bd96aa3df93e96fda4fa6c43edae60c21a08f653c40aa5c307cb9cc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/deep-triage/contaminants.json",
+      "bytes": 100539,
+      "sha256": "1f48b5fdd0066017645f47b589529b896d5dbb06694dce930a60da616d663f20"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/deep-triage/hi-census-summary.json",
+      "bytes": 68539,
+      "sha256": "7aad6120f676f6d22938e35a44c21f142ba7916595c8fb2b41f11ccc1d7f49e7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/deep-triage/hi-census.ndjson",
+      "bytes": 12950008,
+      "sha256": "cd7617d57dde994c3965dd03efbf1699d8378009f49b3a9bcbe16855f3cdc523"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/deep-triage/hi-deep-samples.json",
+      "bytes": 7890,
+      "sha256": "77e3d134f41953f6490acc9606ec8c865fbcc07b050c64f8db0c57a72c1b4280"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/deep-triage/macho-exec-census.json",
+      "bytes": 30544,
+      "sha256": "1f7f77d9f05ac77dcdbfb96c450116dc7bdb7642f199b6ff95b146027ba55669"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/deep-triage/object-archive-census.json",
+      "bytes": 54162,
+      "sha256": "bb14039a24d6d2fe0ebabd7e2eb5848fa50f4a7df0f3e38b2f6207d2e4158660"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.check.txt",
+      "bytes": 17386,
+      "sha256": "522af66c0aec2532ad689e57aa68beab1be6145eaed34a78dbda943ce31df211"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Distribution_Backpack_ComponentsGraph.hi.orig.txt",
+      "bytes": 17386,
+      "sha256": "9d83f8c7bdb319afdbc6a8941b4d7d8952ab682d10203470cd18722424e83fb9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+      "bytes": 39591,
+      "sha256": "d347985568df60bacd7b6e94e4aab99a052925465ab18c061beebe464c142487"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+      "bytes": 39591,
+      "sha256": "d8166d687a94262f5ce90dcb892d291f6c6f8d9fa38e6bec5377b8985d25f368"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt",
+      "bytes": 39202,
+      "sha256": "356977c2fd075bf1fd82b45a022fe299120d392a097ffce685b6bcf190ee3666"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/deep-triage/show-iface-deep/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt",
+      "bytes": 39202,
+      "sha256": "49bb6e17c8ec23c0277c07d7e6dd56eb0a96f68ab7d2e1d363918a97af373ad3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/deep-triage/triage-summary.json",
+      "bytes": 596,
+      "sha256": "e041f85d3b65c17fedd7bafc79cdfae640e27d4773311bb0cf6edf1f4f92730e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics-run.log",
+      "bytes": 1046,
+      "sha256": "19caf50b24d293df3551f90af9ccb8865cfd5a0f462655d5a48ede6c087ef70b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/changed-files.txt",
+      "bytes": 892283,
+      "sha256": "8a9ad9d744d4ac7c9436d260c95c5d4be63d6f5546a13ec20509a7aae87f3e38"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/comparison.json",
+      "bytes": 7728,
+      "sha256": "7614c87e8bd5df7c4b5b95f3675aa681149bbbbe7cc4b819f235ab6f3b107f9a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/embedded-paths.json",
+      "bytes": 6168,
+      "sha256": "6bb9e310c4b7deb01962eee2cdb3aece619553ceb782a202f64fe2b69cc72090"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/ghc-info.json",
+      "bytes": 4420,
+      "sha256": "b00f246dcb442e99897557aa9ff2bc8b6e3da5da07399b968ef4f2f4a667790b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/hi-header.json",
+      "bytes": 5031,
+      "sha256": "88408805089081abac9bb30c80477843434a9597c84ce0411322abd4470d0e3b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/identities.json",
+      "bytes": 1562,
+      "sha256": "25c75acb727b5f8971dacdbd2868d531b4fce13bf4286c7f6ca5852084989eac"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/inventory.json",
+      "bytes": 24576,
+      "sha256": "79f8ba89ee306cd7c899b634aafc8c1f3a8a9ce5399d8efb33cdc4162a37b637"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/mach-o.json",
+      "bytes": 640,
+      "sha256": "e8ad0143f9316de4081517e7aa1ca121627467ec97ce335136dda60f73c5562d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/measurements.json",
+      "bytes": 2821,
+      "sha256": "bd8c235115a4e65baea19f667ec1105ff4fdf785f24681ab7a6a6da99e68a672"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Simple_Utils.hi.check.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Distribution_Simple_Utils.hi.orig.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1_Happy_Backend_GLR.hi.check.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1_Happy_Backend_GLR.hi.orig.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1_Happy_Backend_GLR_ProduceCode.hi.check.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1_Happy_Backend_GLR_ProduceCode.hi.orig.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803_Happy_Backend_LALR.hi.check.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803_Happy_Backend_LALR.hi.orig.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803_Happy_Backend_LALR_ProduceCode.hi.check.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803_Happy_Backend_LALR_ProduceCode.hi.orig.txt",
+      "bytes": 153,
+      "sha256": "fab5be72759d66de8d50aae433f672da6a3c1360eefe7305da256f96a1243825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.check.txt",
+      "bytes": 39591,
+      "sha256": "d347985568df60bacd7b6e94e4aab99a052925465ab18c061beebe464c142487"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/show-iface/lib_aarch64-apple-darwin_Cabal-3.17.0.1_Paths_Cabal.hi.orig.txt",
+      "bytes": 39591,
+      "sha256": "d8166d687a94262f5ce90dcb892d291f6c6f8d9fa38e6bec5377b8985d25f368"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.check.txt",
+      "bytes": 39202,
+      "sha256": "356977c2fd075bf1fd82b45a022fe299120d392a097ffce685b6bcf190ee3666"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/forensics/show-iface/lib_aarch64-apple-darwin_haddock-api-2.33.0_Paths_haddock_api.hi.orig.txt",
+      "bytes": 39202,
+      "sha256": "49bb6e17c8ec23c0277c07d7e6dd56eb0a96f68ab7d2e1d363918a97af373ad3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/run_deep_triage.py",
+      "bytes": 33762,
+      "sha256": "498bc299ccdd1d3f911649079f5625a84c474e4d1b07f4bbbcd4dbf147796303"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization/run_forensics.py",
+      "bytes": 23072,
+      "sha256": "87ed9ce92f15b89b0cc7b68d54c16042bc78cf1f91c79877f10c77483d360bf2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T034500Z-0020-rev49-host-cg-same-drv-residual-hi-characterization-adversarial-review/README.md",
+      "bytes": 255,
+      "sha256": "e83a7e8562d16c12f4992624fcd1c349103f0aedb3cc880468e7d5192110152f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T034500Z-0020-rev49-host-cg-same-drv-residual-hi-characterization-adversarial-review/SHA256SUMS",
+      "bytes": 158,
+      "sha256": "e51c2bcfdd6f2897a2bb193fd2ea44192e6ff4ba119acb9c154a7faaaa216b7c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T034500Z-0020-rev49-host-cg-same-drv-residual-hi-characterization-adversarial-review/review.json",
+      "bytes": 1473,
+      "sha256": "fc11a1bc6a84d4406501fd3779d8f3917cba47b14c18ca3cfa4ef7eedb0c0303"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -21391,8 +21636,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 8880,
-      "sha256": "dcb7adb0a1f1d08550399d9e45911477391adb4a4dba13f3a752decd65cb39e5"
+      "bytes": 9104,
+      "sha256": "67f56f581c638c4b6326d91f3d0ee7214e50c34071ed458e450f2188c68ecb9f"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",

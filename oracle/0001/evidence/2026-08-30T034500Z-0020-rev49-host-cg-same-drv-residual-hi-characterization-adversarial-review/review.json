@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-30T034500Z-0020-rev49-host-cg-same-drv-residual-hi-characterization-adversarial-review",
+  "subject": "2026-08-30T033000Z-0020-rev49-host-cg-same-drv-residual-hi-characterization",
+  "verdict": "ACCEPT",
+  "exact_member_named": false,
+  "ac6": false,
+  "fix_permitted": false,
+  "launch_permitted_now": false,
+  "residual_class_id": "stage1_interface_hash_only",
+  "residual_count": 46,
+  "representative": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Simple/Utils.hi",
+  "p0": [],
+  "p1": [
+    "stage2/lib cascade is stage-order inference, not dep-edge proof",
+    "stage1 abi_or_src (21) dismissal over-bundles Happy Backend rows with Paths_*"
+  ],
+  "p2": [
+    "ComponentsGraph.hi byte-identical claim is stage1 host/build; stage2/lib CG.hi still differ",
+    "hi-census-summary omits explicit zero flags_fingerprint labels (ndjson confirms 0)"
+  ],
+  "p0_count": 0,
+  "p1_count": 2,
+  "p2_count": 2,
+  "next_causal_step": "deep show-iface / content triage of stage1_interface_hash_only (start Utils.hi); optional correlate ComponentsGraph.o-only diffs; no build/fix/D12 naming",
+  "text": "ACCEPT. flags_fingerprint residual closed (0). Smallest remaining stage1 residual root is stage1_interface_hash_only (46); representative Utils.hi abi/src/flags equal, iface differs. Permissions false."
+}
