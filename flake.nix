@@ -59,7 +59,7 @@
             bootstrapGhc = pkgs.haskell.compiler.ghc984;
             # Semantic path: hsc2hs OptP diag off (wire 16 was diagnostic-only).
             optpHsc2hsDiagBuild = false;
-            # Rev49 member-gap: ComponentsGraph argv capture off until authorized wire.
+            # Rev49 member-gap: ComponentsGraph argv capture ON for 113000Z standing-auth wire only.
             optpCgArgvCaptureBuild = true;
           };
           ghc-hackage-offline-tarballs = (pkgs.callPackage ./nix/native-ghc.nix {

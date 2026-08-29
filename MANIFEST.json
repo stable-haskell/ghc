@@ -201,8 +201,8 @@
     },
     {
       "path": "flake.nix",
-      "bytes": 3671,
-      "sha256": "f13f5b785dc712d3975707abf6ec295582e7d6e724af4c32e8acebfec1f833df"
+      "bytes": 3684,
+      "sha256": "645e9921c854c2920e91af80817125b1969219fa7b17bc55f3ee1f31cdfecf54"
     },
     {
       "path": "goal-prompts/0000-repository-foundation-and-pins.goal",
