@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-29T061000Z-0020-rev47-d13-stage1-cpp-member-gap",
+  "review_question": "Using 160000Z vs 170000Z evidence only: which fingerprintDynFlags cpp member(s) changed for stage1 ComponentsGraph?",
+  "d12": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d12",
+  "d13": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d13",
+  "independent_checks_this_review": {
+    "reused_d12_lbi_argv_without_renormalizing": true,
+    "lbi_dash_I_optP_stubdir_equal": true,
+    "live_argv_absent_in_160000Z_and_170000Z_logs": true,
+    "rsp_args_absent_under_stage1_cabal": true,
+    "configure_out_diverges_but_is_not_compile_argv": true,
+    "persisted_trees_have_zero_mbc1_in_stage1_cabal": true,
+    "flag_hashes_still_differ_per_d11": true,
+    "no_heavy_nix_build": true,
+    "no_recipe_edit": true,
+    "did_not_generalize_from_d12_local_probe": true
+  },
+  "adversarial_notes": [
+    "REJECT claim that production uniquely changed only -I, only -optP, or only setStubDir: LBI shows all equal; live argv absent.",
+    "REJECT claim that configure-log $out divergence proves which cpp member changed: configureScriptPath is not fingerprintDynFlags input for ComponentsGraph.",
+    "REJECT using D12 Dummy isolation probes as production member disambiguation (explicit non-goal).",
+    "ACCEPT evidence_gap_live_stage1_componentsgraph_argv as the member-level conclusion.",
+    "ACCEPT smallest capture proposal as design-only; implement_now false."
+  ],
+  "verdict": {
+    "d13_characterization_accepted": true,
+    "production_member_uniquely_identified": false,
+    "member_level_label": "evidence_gap_live_stage1_componentsgraph_argv",
+    "ac6": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "heavy_build_permitted": false,
+    "smallest_falsifiable_next": "Independently review then (when authorized) implement only the bounded write-only bootstrap argv capture for ComponentsGraph; use paired argv to name changed cpp members before any fix design.",
+    "text": "D13 accepted. Production cpp member set not uniquely identifiable. Live stage1 ComponentsGraph ghc argv absent; LBI-visible -I/-optP/setStubDir members raw-equal; configure $out divergence is not compile argv. Capture proposal recorded; fix closed."
+  },
+  "ac6": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "heavy_build_permitted": false,
+  "p0_count": 0,
+  "p1_count": 0,
+  "p2_count": 1,
+  "p2": [
+    "Persisted check setup-config embeds rrrvffhf while 170000Z configure logs show mbc1anad as $out; text-config vs live-session divergence remains open and blocks member naming without argv capture."
+  ]
+}
