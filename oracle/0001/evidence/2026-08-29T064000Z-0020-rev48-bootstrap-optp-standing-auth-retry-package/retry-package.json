@@ -5,12 +5,29 @@
   "package_id": "2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package",
   "goal_id": "0020",
   "revision": 48,
+  "bound_head": "8e73f3602607a2078c886fac2a4153bfd3ac4a27",
+  "bound_head_short": "8e73f36",
   "authorizing_design_review": "2026-08-29T065500Z-0020-rev48-independent-adversarial-rereview-accept",
-  "standing_operator_authorization": "AGENTS.md rule 14 (after package review ACCEPT + AUTHORIZED file)",
+  "standing_operator_authorization": "AGENTS.md rule 14 (Goal 0020 supervised capture retries; AUTHORIZED file present)",
   "helper_sha256": "2e9da9f924cece59439071e3be10a55d688806d15c659ad91c8485719702c0c0",
   "cabal_e1_sha256": "f0a5675fea3026121da8a09445480f7a85ded3675e78216892a5870e372e98a5",
   "fix_summary": "Reuse optp_out_stable at bootstrap --with-build-compiler via e4-bootstrap-ghc + --no-object-determinism",
   "why_not_same_drv_check": "Rev48 changes cabal-e1/optp wiring; prior drv 4q5aj1ps\u2026 / out rrrvffhf\u2026 is pre-fix. First action is one new supervised offline realization, not --check of the old drv.",
+  "serial_gates": {
+    "make_check": {
+      "stamp": "20260829T065330Z",
+      "marker": "serial-gates/package-make-check-20260829T065330Z.marker",
+      "check_exit": 0,
+      "log": "serial-gates/package-make-check-20260829T065330Z.log"
+    },
+    "make_ready": {
+      "stamp": "20260829T070419Z",
+      "marker": "serial-gates/package-make-ready-20260829T070419Z.marker",
+      "ready_exit": 0,
+      "log": "serial-gates/package-make-ready-20260829T070419Z.log"
+    }
+  },
+  "authorized_file": "AUTHORIZED",
   "permitted_action_after_authorized": "exactly one supervised offline nix build of .#native-ghc (evaluate drv at launch; --max-jobs 1 --cores 4; substitute false; no --rebuild; wall 14400s; no-output 3600s; process-group cleanup)",
   "immutable_argv_template": [
     "nix",
@@ -32,15 +49,16 @@
     "no_output_seconds": 3600,
     "max_jobs": 1,
     "cores": 4,
-    "offline_substitute_false": true
+    "offline_substitute_false": true,
+    "no_rebuild": true
   },
   "gates": {
     "ac6": false,
     "wire20_permitted": false,
     "heavy_build_started": false,
-    "authorized_file_present": false,
+    "authorized_file_present": true,
     "launch_permitted": false,
-    "reason_launch_false": "Package requires independent review ACCEPT and operator AUTHORIZED before any heavy build"
+    "reason_launch_false": "AUTHORIZED present and serial gates green at bound_head 8e73f36; launch_permitted remains false until independent launch-package review ACCEPT"
   },
   "preflight_required": [
     "make doctor",
