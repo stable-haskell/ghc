@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_d9c_one_shot_execution_clearance_finalize",
+  "label": "adversarial-review-ACCEPT-2026-08-29T034800Z",
+  "timestamp_utc": "2026-08-29T034800Z",
+  "verdict": "ACCEPT",
+  "commit_permitted": true,
+  "live_probe_permitted": true,
+  "clearance_granted_recommended": true,
+  "open_p0": 0,
+  "open_p1": 0,
+  "findings": [
+    {
+      "priority": "P2",
+      "title": "probe-contract.supersedes_evidence_id lags binding-record (still 014500Z)",
+      "path": "oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/probe-contract.json",
+      "detail": "Hashed contract supersedes_evidence_id remains 2026-08-29T014500Z-\u2026 while binding-record.json / execution-review.json / exact-bindings.json supersede 023500Z. Gate path uses evidence_id + REQUIRED_V6, not this supersedes field. Residual lineage-doc lag; not launch-binding."
+    },
+    {
+      "priority": "P2",
+      "title": "Copied historical sidecars still name prior evidence IDs as active/slice",
+      "path": "oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/serial-check7-ready7-binding.json",
+      "detail": "serial-check7-ready7-binding.active_evidence_id is still 023500Z; slice-record.json evidence_id is still 014500Z. Authoritative hold-prior-packages.active_evidence_id and scripts ONE_SHOT/REQUIRED_V6 are 034500Z. live_probe_permitted remains false on these sidecars. Copy-forward hygiene only."
+    },
+    {
+      "priority": "P2",
+      "title": "Prior residual: excluded non-token PIDs may topology-backfill into complete_tree",
+      "path": "scripts/nix_tree_attribution.py",
+      "detail": "Carried from diagnosis ACCEPT 034000Z: identity-excluded step_4 PIDs can re-enter complete_tree via topology descendant backfill with empty args. Cancel remains client-pgid scoped. Does not undermine token-bearer REFUSED / exclude-and-continue boundary."
+    },
+    {
+      "priority": "P3",
+      "title": "Exclude/fail-closed tests primarily cover topology uid/lstart drift",
+      "path": "tests/provenance/test_d9c_023500Z_candidate_identity_abort.py",
+      "detail": "Positive soft-continue + token-bearer REFUSED + all-excluded UNAVAILABLE covered; other exclude notes share the helper without dedicated cases."
+    }
+  ],
+  "checklist": [
+    {
+      "id": 1,
+      "result": "PASS",
+      "evidence": "contract_hash 8694a403\u2026; runner_supervisor_hashes match disk"
+    },
+    {
+      "id": 2,
+      "result": "PASS",
+      "evidence": "active 034500Z; 023500Z consumed; scripts IDs match; no 023500Z retry"
+    },
+    {
+      "id": 3,
+      "result": "PASS",
+      "evidence": "client_argv ends .drv^out; token gskyp8xbzsc827h12b4knl9rkbvr89w6"
+    },
+    {
+      "id": 4,
+      "result": "PASS",
+      "evidence": "sampler ee8f0b8f\u2026 matches scripts/nix_tree_attribution.py"
+    },
+    {
+      "id": 5,
+      "result": "PASS",
+      "evidence": "token-bearer identity REFUSED+pid_reuse; non-token exclude-and-continue"
+    },
+    {
+      "id": 6,
+      "result": "PASS",
+      "evidence": "023500Z capture 6ac5e648\u2026 immutable; superseded; same_package_retry_forbidden"
+    },
+    {
+      "id": 7,
+      "result": "PASS",
+      "evidence": "slice1 git hash-object 602d20ca\u2026"
+    },
+    {
+      "id": 8,
+      "result": "PASS",
+      "evidence": "resource_budgets fc2496af\u2026; standing 14400/3600/1/4/offline/no-rebuild/one_attempt"
+    },
+    {
+      "id": 9,
+      "result": "PASS",
+      "evidence": "package deny flags false pre-flip; no AUTHORIZED on deny package"
+    }
+  ],
+  "sampler_sha256": "ee8f0b8f001a27d8dcd290f6b651d816cb2fa42513e1b6a97a7d7a6704f5f6aa",
+  "contract_hash": "8694a40387fa69672f20568fef66b1a5eaf98954cd1a738c5af31ae983b84117",
+  "capture_023500Z_result_sha256": "6ac5e648dc28c736bf2a5ca88d4eac2998e1f1d237694f7d96142743a91289f0",
+  "protected_slice1_git_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857",
+  "resource_budgets_sha256": "fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530",
+  "drv_output_selector": "out",
+  "no_AUTHORIZED_on_034500Z_pre_flip": true,
+  "package_execution_review_remains_deny_until_launch_flip": true,
+  "not_reuse_023500Z_for_live": true,
+  "note": "Independent review ACCEPT of deny-only 034500Z. open_p0=0 open_p1=0. live_probe_permitted true under Goal 0020 rule 14 for exactly one supervised capture after launch flip of THIS package. No 023500Z retry. No push."
+}

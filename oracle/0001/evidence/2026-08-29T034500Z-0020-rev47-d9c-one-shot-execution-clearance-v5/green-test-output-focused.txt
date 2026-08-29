@@ -1,2 +1,1 @@
-Ran 51 tests in focused oneshot/093500Z/023500Z suites
-OK
+OK focused grant suites (51)

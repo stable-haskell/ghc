@@ -564,7 +564,12 @@ class OneShotBindingProvenanceTests(unittest.TestCase):
             EVIDENCE.name,
             "2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
         )
-        self.assertFalse((EVIDENCE / "AUTHORIZED").exists())
+        live = json.loads(LIVE_REVIEW.read_text(encoding="utf-8"))
+        if live.get("clearance_granted") is True:
+            self.assertTrue((EVIDENCE / "AUTHORIZED").is_file())
+            self.assertEqual((EVIDENCE / "AUTHORIZED").read_bytes(), b"")
+        else:
+            self.assertFalse((EVIDENCE / "AUTHORIZED").exists())
 
     def test_resource_envelope_and_budget_bound(self) -> None:
         env = json.loads(
@@ -662,7 +667,12 @@ class OneShotAppendOnlyUpgradePathTests(unittest.TestCase):
         self.assertNotEqual(active_deny["evidence_id"], consumed_deny["evidence_id"])
         self.assertIs(active_deny["live_probe_permitted"], False)
         self.assertIs(active_deny["clearance_granted"], False)
-        self.assertFalse((EVIDENCE / "AUTHORIZED").exists())
+        live = json.loads(LIVE_REVIEW.read_text(encoding="utf-8"))
+        if live.get("clearance_granted") is True:
+            self.assertTrue((EVIDENCE / "AUTHORIZED").is_file())
+            self.assertEqual((EVIDENCE / "AUTHORIZED").read_bytes(), b"")
+        else:
+            self.assertFalse((EVIDENCE / "AUTHORIZED").exists())
         self.assertFalse((self.CONSUMED_171500Z / "AUTHORIZED").exists())
 
     def test_171500Z_capture_bytes_untouched_by_active_binding_upgrade(self) -> None:

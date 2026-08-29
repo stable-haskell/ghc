@@ -11,12 +11,9 @@
   },
   "d9c_one_shot_execution_clearance_sha256": "5c9139ff47d77b758d98de60c527f2568d9abd63e200e80d7f0ab382d1b3363a",
   "remediated_paths_after_head": [
-    "scripts/d9c_one_shot_execution_clearance.py",
-    "scripts/d9c_supervision_contract.py",
-    "tests/provenance/test_d9c_one_shot_execution_clearance.py",
-    "tests/provenance/test_d9c_093500Z_fast_client_exit_bare_drv.py"
+    "tests/provenance/test_d9c_one_shot_execution_clearance.py"
   ],
   "d9c_serial_gate_harness_sha256": "7a19bb08eee31103f0b69eb9463f50f40ed30472376212bc68de59aa90d7dec8",
   "nix_tree_attribution_sha256": "ee8f0b8f001a27d8dcd290f6b651d816cb2fa42513e1b6a97a7d7a6704f5f6aa",
-  "note": "Deny-only 034500Z after candidate-identity abort fix; live false; 023500Z capture immutable."
+  "note": "034500Z one-attempt clearance after ACCEPT 034800Z; AUTHORIZED present; sampler ee8f0b8f; 023500Z immutable."
 }
