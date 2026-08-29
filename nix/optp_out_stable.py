@@ -4559,6 +4559,39 @@ def main(argv: list[str] | None = None) -> int:
                 ghc_args, cwd, out, source_dirs, created, exec_cwd=exec_cwd
             )
         run_cwd = exec_cwd if exec_cwd is not None else cwd
+        # Option A (043000Z AUTHORIZED): Paths_*.hs compile inputs must not
+        # embed realization-specific $out store hashes.
+        apply_paths_out_placeholder = None
+        _ph_env = os.environ.get("GHC_JVM_PATHS_OUT_PLACEHOLDER")
+        if _ph_env and os.path.isfile(_ph_env):
+            import importlib.util
+            from pathlib import Path as _Path
+
+            _spec = importlib.util.spec_from_file_location(
+                "paths_out_placeholder", _ph_env
+            )
+            _mod = importlib.util.module_from_spec(_spec)
+            assert _spec.loader is not None
+            _spec.loader.exec_module(_mod)
+            apply_paths_out_placeholder = _mod.apply_paths_out_placeholder
+        else:
+            try:
+                from paths_out_placeholder import apply_paths_out_placeholder
+            except ImportError:
+                import importlib.util
+                from pathlib import Path as _Path
+
+                _pp = _Path(__file__).resolve().parent / "paths_out_placeholder.py"
+                if _pp.is_file():
+                    _spec = importlib.util.spec_from_file_location(
+                        "paths_out_placeholder", _pp
+                    )
+                    _mod = importlib.util.module_from_spec(_spec)
+                    assert _spec.loader is not None
+                    _spec.loader.exec_module(_mod)
+                    apply_paths_out_placeholder = _mod.apply_paths_out_placeholder
+        if apply_paths_out_placeholder is not None:
+            apply_paths_out_placeholder(expand_response(ghc_args), run_cwd)
         proc = subprocess.run([real_ghc, *ghc_args], cwd=run_cwd)
         rc = proc.returncode
         try:

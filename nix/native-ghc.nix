@@ -142,6 +142,7 @@ stdenv.mkDerivation {
     #!/bin/sh
     export GHC_JVM_CABAL=${cabalInstall317}/bin/cabal
     export GHC_JVM_OPTP_HELPER=${./optp_out_stable.py}
+    export GHC_JVM_PATHS_OUT_PLACEHOLDER=${./paths_out_placeholder.py}
     exec python3 ${./cabal-e1-storedir-wrapper.py} --offline "\$@"
     EOF
     chmod +x _build/cabal/bin/cabal

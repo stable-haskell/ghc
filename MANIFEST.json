@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4570,
+  "file_count": 4578,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 121018,
-      "sha256": "eb7c1d51e4e1025d1d70ca07fb1ac1d252c71a7083b0392eb9b484ce7a4c6f88"
+      "bytes": 121680,
+      "sha256": "2e56a335f4abaeeda8ac370e1f2b9497b4635193190bc9eda0b8f4698656fac9"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -496,13 +496,13 @@
     },
     {
       "path": "nix/native-ghc.nix",
-      "bytes": 6837,
-      "sha256": "b5f8188559ecfc172ab0883398e918ce0a6628ba5f059c5580d713e85eaed619"
+      "bytes": 6908,
+      "sha256": "f98f18b5521c491fc26f64906031700f56b1287bad769c516fe5070489023ada"
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 162247,
-      "sha256": "df855dd25a4d929f558633bf665e688f8bc62b434c2ce7bcc9b2eaef8bec6f84"
+      "bytes": 163831,
+      "sha256": "7644ebf8cd05757b7e81410c1a00e01132bfcfe238e2bd21a354711b09fb3d63"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -510,9 +510,14 @@
       "sha256": "af1ad03364b49c9a6b29f289a112e7227c0c3705b181b999830364d61d7c7db9"
     },
     {
+      "path": "nix/paths_out_placeholder.py",
+      "bytes": 3265,
+      "sha256": "4be8da7f70ccdea5522a1902a9ed16481d01db63dd4ff36037bc0f18586284a6"
+    },
+    {
       "path": "nix/paths_srchash_capture.py",
-      "bytes": 11862,
-      "sha256": "bad647b1a8e41991954d648ee9a138a085d44a1263c6962db0fb695d474ef527"
+      "bytes": 12458,
+      "sha256": "0b2ffc2afe08c4c2fd63a7289ac2abf6842f454eac843c1832ac41de116c53dd"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -21480,6 +21485,36 @@
       "sha256": "de439f79bd24264645bb4b3853843d109be6d0ea49d19cdc1700f473a8aba446"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T043000Z-0020-rev49-paths-placeholder-option-a-authorized-decision/README.md",
+      "bytes": 229,
+      "sha256": "7548046314124e57ccfcc7d1ada60c67773f881fa97dec51e371007da549b332"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T043000Z-0020-rev49-paths-placeholder-option-a-authorized-decision/SHA256SUMS",
+      "bytes": 160,
+      "sha256": "1ca4037ac7492c69478134687d0a77458b87827dcfe69b9d6661a97edae0d7e1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T043000Z-0020-rev49-paths-placeholder-option-a-authorized-decision/decision.json",
+      "bytes": 1611,
+      "sha256": "324bce7d021d60d30d4ae22d73d2e00b76c7e2d158bf1e3c51066d529a6861f9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T044000Z-0020-rev49-paths-placeholder-option-a-adversarial-review/README.md",
+      "bytes": 114,
+      "sha256": "a52fde0c4567f1aa6f3fa869d2976efa2d234cdc4e7b39d00f1c1fe50573e959"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T044000Z-0020-rev49-paths-placeholder-option-a-adversarial-review/SHA256SUMS",
+      "bytes": 158,
+      "sha256": "52bc173e8a3ec97e765a43f85b7c49467a432e4b23f90cd55e25e86f6dac5871"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T044000Z-0020-rev49-paths-placeholder-option-a-adversarial-review/review.json",
+      "bytes": 740,
+      "sha256": "3ded75580d26ac9c47a849aafff8d50fe9f55b5df15ee824eb6cb938b2375eec"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -21771,8 +21806,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 9569,
-      "sha256": "ba81a5379ed7ab71ff4665ca1689ca7b4c184347542d796ccbc8eed4ab744ca6"
+      "bytes": 9721,
+      "sha256": "211397b6b0fc441a55b9b761df7828ff6fc2eff74e57e4b347cb56726f3ddd78"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -22815,9 +22850,14 @@
       "sha256": "b550f6b3542b6d95434ef1b765cc25c4fbfc8954629364fe773cd6c2c345565f"
     },
     {
+      "path": "tests/provenance/test_paths_out_placeholder_043000Z.py",
+      "bytes": 4039,
+      "sha256": "cdee5c987e404857dd7e3925bba5a8747f6c417c0895ba77e600cc772d84d04d"
+    },
+    {
       "path": "tests/provenance/test_paths_srchash_capture_d9b_034000Z.py",
-      "bytes": 12973,
-      "sha256": "872802ca92952c2d66677ab7b74bfcbb9e380a341984d67004419aaa1eb4169a"
+      "bytes": 13108,
+      "sha256": "a193abe04b2fbf73fdf07dbcb2aa595b6d728973c83749557cca7e2adeedaebe"
     },
     {
       "path": "tests/provenance/test_rebuild_nondeterminism.py",

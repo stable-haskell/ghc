@@ -289,7 +289,10 @@ def apply_downsweep_capture_hook(src: Path | str, dest: Path | str) -> dict:
 
 
 def d10_wrapper_paths_census(root: Path | str) -> dict:
-    """Read-only: ensure optp/cabal-e1 do not rewrite Paths_*.hs content."""
+    """Read-only: optp/cabal-e1 must not rewrite Paths_*.hs except via Option A module.
+
+    043000Z AUTHORIZED Option A lives solely in nix/paths_out_placeholder.py.
+    """
     root_p = Path(root)
     files = [
         root_p / "nix/optp_out_stable.py",
@@ -306,6 +309,9 @@ def d10_wrapper_paths_census(root: Path | str) -> dict:
         for i, line in enumerate(text.splitlines(), 1):
             if not re.search(r"Paths_.*\.hs|Paths_Cabal\.hs|Paths_haddock_api\.hs", line):
                 continue
+            # Call-through to paths_out_placeholder is permitted (Option A).
+            if "paths_out_placeholder" in line or "apply_paths_out_placeholder" in line:
+                continue
             if re.search(
                 r"(write|open\(|\.write_text\(|\.write_bytes\(|rewriteFile)",
                 line,
@@ -318,9 +324,14 @@ def d10_wrapper_paths_census(root: Path | str) -> dict:
                 notes.append("materialize_include_tree_copies_to_shadow_only")
             if "copy_back_output_artifacts" in text:
                 notes.append("copy_back_is_artifacts_not_paths_hs_source")
+            if "apply_paths_out_placeholder" in text:
+                notes.append("option_a_paths_out_placeholder_call_site")
+    placeholder = root_p / "nix/paths_out_placeholder.py"
     return {
-        "ok": len(writers) == 0,
+        "ok": len(writers) == 0 and placeholder.is_file(),
         "paths_hs_content_writers": writers,
         "notes": notes,
         "files_scanned": [str(p) for p in files],
+        "option_a_module": str(placeholder),
+        "option_a_present": placeholder.is_file(),
     }

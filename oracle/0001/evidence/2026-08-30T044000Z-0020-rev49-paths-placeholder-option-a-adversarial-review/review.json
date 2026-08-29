@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-30T044000Z-0020-rev49-paths-placeholder-option-a-adversarial-review",
+  "subject": "043000Z Option A paths_out_placeholder + optp call site",
+  "verdict": "ACCEPT",
+  "rule14_validation_recommended": true,
+  "p0": [],
+  "p1": [
+    "placeholder baked into .o/.hi; no install-time rewrite-back (design cons; accepted)"
+  ],
+  "p2": [
+    "d10 allowlist slightly over-broad (noted)"
+  ],
+  "p0_count": 0,
+  "p1_count": 1,
+  "p2_count": 1,
+  "fix_permitted_scoped": true,
+  "ac6": false,
+  "text": "ACCEPT Option A Paths_* placeholder. Rule-14 one-shot --check recommended after make check/ready."
+}

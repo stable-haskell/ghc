@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "kind": "authorized-decision",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T043000Z-0020-rev49-paths-placeholder-option-a-authorized-decision",
+  "goal_id": "0020",
+  "revision": 49,
+  "bound_head": "925db68115e0e5312ed006da31ed1156e027fbbe",
+  "bound_head_short": "925db68",
+  "option": "A_placeholder_out",
+  "causal_class_id": "stage1_paths_cabal_out_store_hash_self_reference",
+  "parent_inventory_review": "2026-08-30T042500Z-0020-rev49-paths-cabal-writers-inventory-adversarial-review",
+  "parent_design_review": "2026-08-30T041200Z-0020-rev49-paths-cabal-out-hash-remediation-design-adversarial-review",
+  "standing_operator_authorization": "operator blanket authorization for Option A implementation decision (this session)",
+  "permitted": {
+    "implement_option_a": true,
+    "touch": [
+      "nix/paths_out_placeholder.py (new)",
+      "nix/optp_out_stable.py (call site only)",
+      "tests/provenance/test_paths_out_placeholder_043000Z.py"
+    ],
+    "rule14_one_shot_if_gates_pass": true
+  },
+  "forbidden": {
+    "option_b": true,
+    "option_c": true,
+    "general_framework": true,
+    "telemetry": true,
+    "oracle_expectation_edits": true,
+    "push": true,
+    "ac6_claim_without_evidence": true
+  },
+  "acceptance": "Paths_*.hs compile inputs use stable oracle-out placeholder store hash; positive/negative/boundary tests; independent review; make check + make ready; optional one Rule-14 --check of cqdyhxrj against preserved 3h1j8bps",
+  "ac6": false,
+  "fix_permitted": true,
+  "build_permitted": true,
+  "recorded_at_utc": "2026-08-30T04:30:00Z"
+}

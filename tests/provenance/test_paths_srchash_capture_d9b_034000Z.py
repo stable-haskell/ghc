@@ -288,6 +288,8 @@ class D10WrapperPathsCensus(unittest.TestCase):
         self.assertTrue(census["ok"])
         self.assertEqual(census["paths_hs_content_writers"], [])
         self.assertIn("materialize_include_tree_copies_to_shadow_only", census["notes"])
+        self.assertTrue(census["option_a_present"])
+        self.assertIn("option_a_paths_out_placeholder_call_site", census["notes"])
 
 
 if __name__ == "__main__":
