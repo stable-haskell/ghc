@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4373,
+  "file_count": 4378,
   "files": [
     {
       "path": ".envrc",
@@ -201,8 +201,8 @@
     },
     {
       "path": "flake.nix",
-      "bytes": 3540,
-      "sha256": "b8096d7fe2735ddb9aaac90ec4f601a3a04d16792356eb8a522d70c980c08df7"
+      "bytes": 3672,
+      "sha256": "fd317f908c7d6ece9a6f1b793b99a5d555bab496fae1e54d0ea51d10f9b35303"
     },
     {
       "path": "goal-prompts/0000-repository-foundation-and-pins.goal",
@@ -496,13 +496,13 @@
     },
     {
       "path": "nix/native-ghc.nix",
-      "bytes": 6364,
-      "sha256": "557cd344406827a6cf639d7da8c70f7c72990840bd7244c57f1875bf16c7b3ac"
+      "bytes": 6837,
+      "sha256": "b5f8188559ecfc172ab0883398e918ce0a6628ba5f059c5580d713e85eaed619"
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 153839,
-      "sha256": "f982f9f8ea58a07809c46b7fd7fa20058564172184e98dc4ae0bc403906afd15"
+      "bytes": 162247,
+      "sha256": "df855dd25a4d929f558633bf665e688f8bc62b434c2ce7bcc9b2eaef8bec6f84"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -20510,6 +20510,26 @@
       "sha256": "000b8471c3d0c3d887c8c2e7c3ce0cf542d4a509e90235eaab73e5a19d35c951"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-29T111000Z-0020-rev49-cg-argv-capture-design/README.md",
+      "bytes": 684,
+      "sha256": "1c0a5171a4a32bd65a9df33898ef93e15707d7799c155f3684ccd06148f15973"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T111000Z-0020-rev49-cg-argv-capture-design/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "cbd308a5ef3099bca9156a8055d84c296fce3e5bb36e139c587fbce6f99b4e7b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T111000Z-0020-rev49-cg-argv-capture-design/design.json",
+      "bytes": 2023,
+      "sha256": "c2c17c235a654ca454636f193d4ff394f404edd77a6a378ecc71b99249995482"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T111000Z-0020-rev49-cg-argv-capture-design/serial-gates/make-check-20260829T111609Z.log",
+      "bytes": 309,
+      "sha256": "fd5bfaf516d85cd4987bd59a0b9c641ca7d35a7b86f9ef37669f69be4bd3524e"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -21753,6 +21773,11 @@
       "path": "tests/provenance/test_optp_stage2_rev48_bootstrap_optp_reuse_063000Z.py",
       "bytes": 11370,
       "sha256": "30461372466bef59cc1185635dacbd6559cd297835ad15e973689987317066f7"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_rev49_cg_argv_capture_111000Z.py",
+      "bytes": 6540,
+      "sha256": "c09713ba1bd736dc6849c29ffb523152aa329617b156d5cefa1cf9e25c19a1e6"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev49_stage1_package_dist_build_configure_073000Z.py",

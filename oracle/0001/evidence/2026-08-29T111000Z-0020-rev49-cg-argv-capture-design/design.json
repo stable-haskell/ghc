@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "kind": "bounded_design",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-29T111000Z-0020-rev49-cg-argv-capture-design",
+  "goal_id": "0020",
+  "revision": 49,
+  "closes_gap": "evidence_gap_live_stage1_componentsgraph_argv",
+  "parent_member_step": "2026-08-29T110000Z-0020-rev49-stage1-componentsgraph-flags-member",
+  "parent_member_review": "2026-08-29T110500Z-0020-rev49-stage1-componentsgraph-flags-member-adversarial-review",
+  "objective": "Capture final post-rewrite argv and rewritten response-file contents for the single stage1 Cabal Distribution.Backpack.ComponentsGraph compile per realization, using the existing optp_out_stable wrapper.",
+  "non_goals": [
+    "daemon PID attribution",
+    "generic argv logger",
+    "new DynFlags / GHC flag family",
+    "broad telemetry / path-trace families",
+    "recipe fix for AC6",
+    "same-drv --check of vbraz0ir without new drv (helper change)"
+  ],
+  "method": {
+    "reuse": "nix/optp_out_stable.py (bootstrap already wrapped via e4-bootstrap-ghc)",
+    "opt_in_env": [
+      "GHC_JVM_OPTP_CG_ARGV_CAPTURE=1",
+      "GHC_JVM_OPTP_CG_ARGV_CAPTURE_DIR"
+    ],
+    "nix_toggle": "optpCgArgvCaptureBuild (default false in flake)",
+    "gate": "stage1 path segment AND ComponentsGraph.hs|Distribution.Backpack.ComponentsGraph markers in expanded/transformed/rsp",
+    "payload": "post_rewrite_argv + rewritten_rsp_contents (+ sha256); schema OptPCgArgvCapture v1",
+    "default": "off; no semantic transform change"
+  },
+  "tests": "tests/provenance/test_optp_stage2_rev49_cg_argv_capture_111000Z.py",
+  "helper_sha256": "df855dd25a4d929f558633bf665e688f8bc62b434c2ce7bcc9b2eaef8bec6f84",
+  "cabal_e1_sha256": "f0a5675fea3026121da8a09445480f7a85ded3675e78216892a5870e372e98a5",
+  "gates": {
+    "ac6": false,
+    "fix_permitted": false,
+    "code_change_is_capture_only": true,
+    "heavy_build_permitted": false,
+    "heavy_build_requires": "independent design ACCEPT + Rule-14 standing-auth package + AUTHORIZED + launch review"
+  }
+}

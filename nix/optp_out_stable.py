@@ -622,6 +622,24 @@ HSC2HS_CABAL_NAME = "hsc2hs.cabal"
 MAX_HSC2HS_DIAG_ARGV_TOKENS = 512
 MAX_HSC2HS_DIAG_ARGV_BYTES = 65536
 MAX_HSC2HS_DIAG_RECORD_BYTES = 262144
+# 111000Z: one-module stage1 Cabal ComponentsGraph post-rewrite argv/rsp
+# capture (closes evidence_gap_live_stage1_componentsgraph_argv). Opt-in only.
+# Not a generic logger; no daemon PID attribution; no DynFlags flag family.
+CG_ARGV_CAPTURE_PREFIX = "OptPCgArgvCapture v1"
+CG_ARGV_CAPTURE_SCHEMA = "OptPCgArgvCapture v1"
+CG_ARGV_CAPTURE_ENV = "GHC_JVM_OPTP_CG_ARGV_CAPTURE"
+CG_ARGV_CAPTURE_DIR_ENV = "GHC_JVM_OPTP_CG_ARGV_CAPTURE_DIR"
+CG_ARGV_CAPTURE_MODULE = "Distribution.Backpack.ComponentsGraph"
+CG_ARGV_CAPTURE_MARKERS = (
+    "ComponentsGraph.hs",
+    "Distribution/Backpack/ComponentsGraph",
+    "Distribution\\Backpack\\ComponentsGraph",
+    "Distribution.Backpack.ComponentsGraph",
+)
+MAX_CG_ARGV_CAPTURE_ARGV_TOKENS = 512
+MAX_CG_ARGV_CAPTURE_ARGV_BYTES = 65536
+MAX_CG_ARGV_CAPTURE_RECORD_BYTES = 262144
+MAX_CG_ARGV_CAPTURE_RSP_BYTES = 262144
 LIBFFI_CWD_MARKER = "/libffi-clib"
 DIR_TRACE_FLAGS = ("outputdir", "odir", "hidir", "hiedir", "stubdir")
 MAX_V2_SHAPE_BYTES = 4096
@@ -4214,6 +4232,193 @@ def emit_hsc2hs_diag(
         print(HSC2HS_DIAG_PREFIX + " path=" + path, file=sys.stderr)
 
 
+def cg_argv_capture_enabled() -> bool:
+    """Opt-in one-module capture. Off unless exactly \"1\". No semantic effect."""
+    return os.environ.get(CG_ARGV_CAPTURE_ENV) == "1"
+
+
+def _blob_mentions_components_graph(blob: str) -> bool:
+    return any(marker in blob for marker in CG_ARGV_CAPTURE_MARKERS)
+
+
+def _tokens_mention_stage1(tokens: list[str], cwd: str) -> bool:
+    paths = [cwd, *tokens]
+    for p in paths:
+        n = posix(p)
+        if "/stage1/" in n or n.endswith("/stage1") or "/stage1\\" in p.replace("/", "\\"):
+            return True
+        # path segment match without requiring trailing slash alone
+        parts = n.replace("\\", "/").split("/")
+        if "stage1" in parts:
+            return True
+    return False
+
+
+def is_stage1_cabal_componentsgraph_invocation(
+    cwd: str,
+    expanded: list[str],
+    transformed: list[str],
+    created: list[str],
+) -> bool:
+    """Narrow gate: stage1 Cabal ComponentsGraph compile only."""
+    blobs: list[str] = [cwd, *expanded, *transformed]
+    for path in rewritten_rsp_paths(created):
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                blobs.append(fh.read(MAX_CG_ARGV_CAPTURE_RSP_BYTES + 1))
+        except OSError:
+            continue
+    joined = "\n".join(blobs)
+    if not _blob_mentions_components_graph(joined):
+        return False
+    if not _tokens_mention_stage1(expanded + transformed + [cwd], cwd):
+        return False
+    return True
+
+
+def cg_argv_capture_dir(cwd: str, out: str) -> str:
+    env = os.environ.get(CG_ARGV_CAPTURE_DIR_ENV, "").strip()
+    if env:
+        return env
+    if out:
+        return os.path.join(out, "cg-argv-capture")
+    return os.path.join(cwd, SHADOW_DIRNAME, "cg-argv-capture")
+
+
+def cg_argv_capture_unique_stem() -> str:
+    return (
+        "cg-argv-"
+        + str(os.getpid())
+        + "-"
+        + str(time.time_ns())
+        + "-"
+        + secrets.token_hex(4)
+    )
+
+
+def sanitize_cg_argv(argv: list[str]) -> list[str]:
+    toks = [redact_diag_token(a) for a in argv]
+    if len(toks) > MAX_CG_ARGV_CAPTURE_ARGV_TOKENS:
+        toks = toks[:MAX_CG_ARGV_CAPTURE_ARGV_TOKENS] + ["<truncated-tokens>"]
+    encoded_len = len(
+        json.dumps(toks, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+    )
+    if encoded_len > MAX_CG_ARGV_CAPTURE_ARGV_BYTES:
+        kept: list[str] = []
+        for t in toks:
+            trial = kept + [t]
+            enc = json.dumps(
+                trial + ["<truncated-bytes>"], ensure_ascii=True, separators=(",", ":")
+            ).encode("utf-8")
+            if len(enc) > MAX_CG_ARGV_CAPTURE_ARGV_BYTES:
+                break
+            kept.append(t)
+        toks = kept + ["<truncated-bytes>"]
+    return toks
+
+
+def read_rsp_capture_contents(created: list[str]) -> list[dict[str, str | None]]:
+    out: list[dict[str, str | None]] = []
+    for path in rewritten_rsp_paths(created):
+        entry: dict[str, str | None] = {
+            "path": redact_diag_token(path),
+            "sha256": sha256_file(path),
+            "text": None,
+        }
+        try:
+            with open(path, "rb") as fh:
+                raw = fh.read(MAX_CG_ARGV_CAPTURE_RSP_BYTES + 1)
+            truncated = len(raw) > MAX_CG_ARGV_CAPTURE_RSP_BYTES
+            if truncated:
+                raw = raw[:MAX_CG_ARGV_CAPTURE_RSP_BYTES]
+            text = raw.decode("utf-8", errors="replace")
+            if looks_secret(text):
+                text = "<redacted>"
+            if truncated:
+                text = text + "\n<truncated-rsp-bytes>"
+            entry["text"] = text
+        except OSError:
+            entry["text"] = None
+        out.append(entry)
+    return out
+
+
+def write_cg_argv_capture_record(record: dict, dest_dir: str) -> str | None:
+    try:
+        os.makedirs(dest_dir, exist_ok=True)
+    except OSError:
+        return None
+    stem = cg_argv_capture_unique_stem()
+    path = os.path.join(dest_dir, stem + ".json")
+    body = json.dumps(record, ensure_ascii=True, indent=2, sort_keys=True) + "\n"
+    raw = body.encode("utf-8")
+    if len(raw) > MAX_CG_ARGV_CAPTURE_RECORD_BYTES:
+        record = dict(record)
+        record["truncated"] = True
+        record["post_rewrite_argv"] = sanitize_cg_argv(
+            list(record.get("post_rewrite_argv") or [])
+        )[:32]
+        contents = list(record.get("rewritten_rsp_contents") or [])
+        for item in contents:
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                item["text"] = item["text"][:4096] + "\n<truncated>"
+        record["rewritten_rsp_contents"] = contents
+        body = json.dumps(record, ensure_ascii=True, indent=2, sort_keys=True) + "\n"
+        raw = body.encode("utf-8")[:MAX_CG_ARGV_CAPTURE_RECORD_BYTES]
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        try:
+            os.write(fd, raw)
+        finally:
+            os.close(fd)
+    except FileExistsError:
+        path = os.path.join(dest_dir, cg_argv_capture_unique_stem() + ".json")
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            try:
+                os.write(fd, raw)
+            finally:
+                os.close(fd)
+        except OSError:
+            return None
+    except OSError:
+        return None
+    return path
+
+
+def emit_cg_argv_capture(
+    *,
+    initial_cwd: str,
+    out: str,
+    expanded: list[str],
+    transformed: list[str],
+    exec_cwd: str | None,
+    created: list[str],
+    ghc_rc: int,
+) -> None:
+    if not cg_argv_capture_enabled():
+        return
+    if not is_stage1_cabal_componentsgraph_invocation(
+        initial_cwd, expanded, transformed, created
+    ):
+        return
+    dest_dir = cg_argv_capture_dir(initial_cwd, out)
+    rsp_contents = read_rsp_capture_contents(created)
+    record = {
+        "schema": CG_ARGV_CAPTURE_SCHEMA,
+        "module": CG_ARGV_CAPTURE_MODULE,
+        "initial_cwd": redact_diag_token(initial_cwd),
+        "exec_cwd": redact_diag_token(exec_cwd) if exec_cwd else None,
+        "post_rewrite_argv": sanitize_cg_argv(transformed),
+        "rewritten_rsp_contents": rsp_contents,
+        "rewritten_rsp_sha256": [c.get("sha256") for c in rsp_contents],
+        "ghc_returncode": ghc_rc,
+    }
+    path = write_cg_argv_capture_record(record, dest_dir)
+    if path is not None:
+        print(CG_ARGV_CAPTURE_PREFIX + " path=" + path, file=sys.stderr)
+
+
 def capture_on_error_enabled() -> bool:
     return os.environ.get("GHC_JVM_OPTP_CAPTURE") == "1"
 
@@ -4381,6 +4586,19 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:
             if hsc2hs_diag_enabled():
                 print(HSC2HS_DIAG_PREFIX + " err=diag-failed", file=sys.stderr)
+        try:
+            emit_cg_argv_capture(
+                initial_cwd=cwd,
+                out=out,
+                expanded=expanded_for_diag,
+                transformed=ghc_args,
+                exec_cwd=exec_cwd,
+                created=created,
+                ghc_rc=rc,
+            )
+        except Exception:
+            if cg_argv_capture_enabled():
+                print(CG_ARGV_CAPTURE_PREFIX + " err=capture-failed", file=sys.stderr)
         if libffi_active:
             libffi_trace_record_exit(rc)
             libffi_trace_emit_argv_capture(user)
@@ -4412,6 +4630,24 @@ def main(argv: list[str] | None = None) -> int:
                 )
             except Exception:
                 print(HSC2HS_DIAG_PREFIX + " err=diag-failed", file=sys.stderr)
+        if cg_argv_capture_enabled() and parsed:
+            try:
+                expanded_cg = list(user)
+                try:
+                    expanded_cg = expand_response(user)
+                except OptPOutStableError:
+                    pass
+                emit_cg_argv_capture(
+                    initial_cwd=cwd,
+                    out=out or "",
+                    expanded=expanded_cg,
+                    transformed=[],
+                    exec_cwd=None,
+                    created=created,
+                    ghc_rc=2,
+                )
+            except Exception:
+                print(CG_ARGV_CAPTURE_PREFIX + " err=capture-failed", file=sys.stderr)
         if libffi_trace_enabled() and parsed and is_libffi_invocation_cwd(cwd):
             libffi_trace_record_exit(2, exc)
             libffi_trace_emit_argv_capture(user, exc)

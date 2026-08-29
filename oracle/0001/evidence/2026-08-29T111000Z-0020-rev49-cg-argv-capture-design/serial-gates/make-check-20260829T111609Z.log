@@ -1,0 +1,8 @@
+handoff validation FAILED
+- manifest size mismatch flake.nix
+- manifest hash mismatch flake.nix
+- manifest size mismatch nix/native-ghc.nix
+- manifest hash mismatch nix/native-ghc.nix
+- manifest size mismatch nix/optp_out_stable.py
+- manifest hash mismatch nix/optp_out_stable.py
+make: *** [validate] Error 1

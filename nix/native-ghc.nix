@@ -31,6 +31,9 @@
 # P-DET-OPTP-HSC2HS-DIAG (162700Z): optpHsc2hsDiagBuild exports
 # GHC_JVM_OPTP_HSC2HS_DIAG=1 and a writable $out/hsc2hs-diag dir. Diagnostic
 # only; off by default. No source-discovery / bare-i semantic change.
+# P-DET-OPTP-CG-ARGV-CAPTURE (111000Z): optpCgArgvCaptureBuild exports
+# GHC_JVM_OPTP_CG_ARGV_CAPTURE=1 and $out/cg-argv-capture. One-module
+# stage1 Cabal ComponentsGraph post-rewrite argv/rsp only; off by default.
 {
   lib,
   stdenv,
@@ -52,6 +55,7 @@
   ncurses,
   zlib,
   optpHsc2hsDiagBuild ? false,
+  optpCgArgvCaptureBuild ? false,
 }:
 
 assert builtins.match "[0-9a-f]{40}" ghcSrcRev != null;
@@ -115,6 +119,11 @@ stdenv.mkDerivation {
       export GHC_JVM_OPTP_HSC2HS_DIAG=1
       export GHC_JVM_OPTP_HSC2HS_DIAG_DIR="$out/hsc2hs-diag"
       mkdir -p "$GHC_JVM_OPTP_HSC2HS_DIAG_DIR"
+    ''}
+    ${lib.optionalString optpCgArgvCaptureBuild ''
+      export GHC_JVM_OPTP_CG_ARGV_CAPTURE=1
+      export GHC_JVM_OPTP_CG_ARGV_CAPTURE_DIR="$out/cg-argv-capture"
+      mkdir -p "$GHC_JVM_OPTP_CG_ARGV_CAPTURE_DIR"
     ''}
     mkdir -p "$CABAL_DIR" _build/cabal/bin _build/packages/hackage.haskell.org
     # P-DET-STOREDIR E1: nonce-free Cabal store under $out. Symlink the
