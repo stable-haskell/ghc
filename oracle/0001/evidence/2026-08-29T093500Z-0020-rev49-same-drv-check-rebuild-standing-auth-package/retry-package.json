@@ -59,16 +59,19 @@
   "gates": {
     "ac6": false,
     "wire20_permitted": false,
-    "heavy_build_started": false,
-    "authorized_file_present": false,
-    "check_rebuild_permitted": false,
-    "launch_permitted": false,
-    "reason_false": "Package prepared after post-success gates 091853Z/092332Z; check_rebuild_permitted false until independent success/AC6 review ACCEPT + AUTHORIZED"
+    "heavy_build_started": true,
+    "authorized_file_present": true,
+    "check_rebuild_permitted": true,
+    "launch_permitted": true,
+    "check_rebuild_permitted_by": "2026-08-29T094000Z-0020-rev49-same-drv-check-rebuild-adversarial-review"
   },
   "success_criteria": [
     "supervised done recorded",
     "baseline out vbraz0ir preserved",
     "check out path recorded if produced",
     "byte/output comparison before any AC6 claim"
-  ]
+  ],
+  "authorizing_check_review": "2026-08-29T094000Z-0020-rev49-same-drv-check-rebuild-adversarial-review",
+  "authorized_file": "AUTHORIZED",
+  "heavy_build_started_at_utc": "2026-08-29T09:38:53Z"
 }

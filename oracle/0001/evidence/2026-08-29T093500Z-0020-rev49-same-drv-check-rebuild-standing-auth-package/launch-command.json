@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package",
+  "label": "rev49_same_drv_check_rebuild",
+  "not_wire_20": true,
+  "wire20_permitted": false,
+  "check_rebuild_is_wire20": false,
+  "ac6_claim_before_comparison": false,
+  "authorizing_review": "2026-08-29T094000Z-0020-rev49-same-drv-check-rebuild-adversarial-review",
+  "standing_operator_authorization": "AGENTS.md rule 14",
+  "bound_success_commit": "001f3b15c7e59ea9e5ebc82c43fd76f72fcf1e10",
+  "drv": "/nix/store/4k1kwii8r1h5n41gx6n74w3q77hqksqi-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/vbraz0ir7mx6v7bf332g3cmgrzbxx70y-ghc-jvm-native-oracle-9.14",
+  "baseline_out_valid_at_launch": true,
+  "argv": [
+    "nix-build",
+    "/nix/store/4k1kwii8r1h5n41gx6n74w3q77hqksqi-ghc-jvm-native-oracle-9.14.drv",
+    "--check",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "-o",
+    "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev49-check"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "no_rebuild": true,
+    "check": true,
+    "substitute": false
+  },
+  "recorded_at_utc": "2026-08-29T09:38:53Z"
+}

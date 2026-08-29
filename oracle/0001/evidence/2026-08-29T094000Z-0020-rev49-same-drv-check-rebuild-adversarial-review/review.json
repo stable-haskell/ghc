@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "kind": "independent_same_drv_check_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-29T094000Z-0020-rev49-same-drv-check-rebuild-adversarial-review",
+  "reviewer": "independent-subagent",
+  "agent_id": "a82f5d3f-07a2-4ed9-a4cc-85df8f90d1fc",
+  "package_id": "2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package",
+  "success_evidence_verified": true,
+  "serial_gates_verified": true,
+  "drv_out_binding_verified": true,
+  "helper_sha_match": true,
+  "caps_match_rule14": true,
+  "not_wire_20": true,
+  "ac6": false,
+  "ac6_claim_before_comparison": false,
+  "package_accepted": true,
+  "check_rebuild_permitted": true,
+  "heavy_build_permitted": true,
+  "launch_permitted": true,
+  "p0": [],
+  "p1": [],
+  "p2": [
+    "073500Z retry-package.json still records launch-time bound_head 7f65fbc; check package correctly binds success seal 001f3b1."
+  ],
+  "verdict_text": "ACCEPT exactly one Rule-14 supervised offline same-drv nix-build --check. AC6 false until comparison."
+}
