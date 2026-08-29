@@ -43,10 +43,10 @@
   "gates": {
     "ac6": false,
     "wire20_permitted": false,
-    "heavy_build_started": false,
+    "heavy_build_started": true,
     "authorized_file_present": true,
-    "launch_permitted": false,
-    "reason_launch_false": "AUTHORIZED present; serial gates 074147Z/075729Z green at bound_head; launch_permitted false until independent launch-package review ACCEPT"
+    "launch_permitted": true,
+    "launch_permitted_by": "2026-08-29T080500Z-0020-rev49-standing-auth-launch-package-review"
   },
   "preflight_required": [
     "make doctor",
@@ -72,5 +72,7 @@
       "log": "serial-gates/package-make-ready-20260829T075729Z.log"
     }
   },
-  "authorized_file": "AUTHORIZED"
+  "authorized_file": "AUTHORIZED",
+  "authorizing_launch_review": "2026-08-29T080500Z-0020-rev49-standing-auth-launch-package-review",
+  "heavy_build_started_at_utc": "2026-08-29T08:05:34Z"
 }

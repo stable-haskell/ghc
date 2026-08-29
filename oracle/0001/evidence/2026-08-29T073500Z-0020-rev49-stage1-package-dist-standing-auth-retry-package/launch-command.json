@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package",
+  "label": "rev49_stage1_package_dist_first_realization",
+  "not_wire_20": true,
+  "wire20_permitted": false,
+  "authorizing_launch_review": "2026-08-29T080500Z-0020-rev49-standing-auth-launch-package-review",
+  "standing_operator_authorization": "AGENTS.md rule 14",
+  "bound_head": "7f65fbcac99d74a1e0051b99da25ea93015e40cd",
+  "implement_commit": "7d154b54fed11e4c88b9f3ad41abeb84d965e2a7",
+  "argv": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev49-first"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "no_rebuild": true,
+    "substitute": false
+  },
+  "recorded_at_utc": "2026-08-29T08:05:34Z"
+}

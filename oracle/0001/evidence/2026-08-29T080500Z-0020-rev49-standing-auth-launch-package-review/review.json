@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "kind": "independent_launch_package_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-29T080500Z-0020-rev49-standing-auth-launch-package-review",
+  "reviewer": "independent-subagent",
+  "agent_id": "4c3e3d6b-ba1f-488b-b7cd-cdfd3ef62ba8",
+  "package_id": "2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package",
+  "bound_head_verified": true,
+  "serial_gates_verified": true,
+  "authorized_present": true,
+  "helper_sha_match": true,
+  "caps_match_rule14": true,
+  "not_same_drv_check_of_failed_rev48": true,
+  "wire20_permitted": false,
+  "ac6": false,
+  "package_accepted": true,
+  "launch_permitted": true,
+  "heavy_build_permitted": true,
+  "p0": [],
+  "p1": [],
+  "p2": [
+    "Package README.md had mangled placeholders; retry-package.json / AUTHORIZED authoritative.",
+    "Serial-gate logs untracked; SHA256SUMS covers markers only."
+  ],
+  "verdict_text": "ACCEPT one Rule-14 supervised offline first realization of Rev49."
+}
