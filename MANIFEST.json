@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4262,
+  "file_count": 4265,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 111176,
-      "sha256": "75061f7b5a73a26c26035282f70ac0b87c25ffff24c8c2e8baf79f884dd7eae1"
+      "bytes": 111391,
+      "sha256": "2631ffea8ff30bdae0a7b84ef2b64b15b1bf010b28f1f72cd4a6d1692db29600"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -19280,24 +19280,39 @@
       "sha256": "3311645259c4e628c023186832977f44a32d4128132459d72cd0ccde97867e8d"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/AUTHORIZED",
+      "bytes": 199,
+      "sha256": "62c1bdea60406580aa5194dcf085085f557c1656ab41509b05a8ec8a79822eb7"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/CHECK-SEMANTICS.md",
       "bytes": 247,
       "sha256": "96d0d2e7ec8c789def677c1000f9d1622f82da57471147b5ebd1f20344f76d97"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/README.md",
-      "bytes": 288,
-      "sha256": "75038e56355f6723a9f59f213d7120faed3f3b29c5ece8a8ce29a2985a7fcbc4"
+      "bytes": 338,
+      "sha256": "3def47cf00314d200981f4f97d9a1fc60e7bb77576cd7be761a7d11d33642ece"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/SHA256SUMS",
-      "bytes": 246,
-      "sha256": "eb970cf6d4e3025af5e0f62df9c6932c10b3a1d454faa726efe28ecbd006670a"
+      "bytes": 567,
+      "sha256": "b6f9b10ec2056c3a90104ac15f49aa627da4e12bcd69ac1b7519b4f24149506d"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/retry-package.json",
-      "bytes": 2436,
-      "sha256": "11f3c96a872f893796b2b5b27e83fc016bba9dfb1970962698cfb37069bac25e"
+      "bytes": 3078,
+      "sha256": "bf71f181067960a548b128ea13584fb61d720146817e6706feb74da3e39ea8b6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/serial-gates/package-make-check-20260829T074147Z.marker",
+      "bytes": 245,
+      "sha256": "212da136a91a060845df406d115a8e2552f4ce5ff462872ec1101a4bb46a1f87"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package/serial-gates/package-make-ready-20260829T075729Z.marker",
+      "bytes": 245,
+      "sha256": "61872ae66dcf8b665215a266134329805620949937f185338e8c881075253da2"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T074000Z-0020-rev49-stage1-package-dist-configure-adversarial-review/README.md",

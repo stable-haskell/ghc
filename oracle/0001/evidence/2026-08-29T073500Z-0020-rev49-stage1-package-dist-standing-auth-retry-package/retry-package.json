@@ -5,8 +5,8 @@
   "package_id": "2026-08-29T073500Z-0020-rev49-stage1-package-dist-standing-auth-retry-package",
   "goal_id": "0020",
   "revision": 49,
-  "bound_head": "7d154b54fed11e4c88b9f3ad41abeb84d965e2a7",
-  "bound_head_short": "7d154b5",
+  "bound_head": "7f65fbcac99d74a1e0051b99da25ea93015e40cd",
+  "bound_head_short": "7f65fbc",
   "authorizing_design_review": "2026-08-29T074000Z-0020-rev49-stage1-package-dist-configure-adversarial-review",
   "characterization": "2026-08-29T073000Z-0020-rev49-stage1-package-dist-build-configure",
   "parent_consumed_attempt": "2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package",
@@ -44,9 +44,9 @@
     "ac6": false,
     "wire20_permitted": false,
     "heavy_build_started": false,
-    "authorized_file_present": false,
+    "authorized_file_present": true,
     "launch_permitted": false,
-    "reason_launch_false": "Design ACCEPT 074000Z recorded; launch_permitted false until independent launch-package review ACCEPT and AUTHORIZED"
+    "reason_launch_false": "AUTHORIZED present; serial gates 074147Z/075729Z green at bound_head; launch_permitted false until independent launch-package review ACCEPT"
   },
   "preflight_required": [
     "make doctor",
@@ -55,5 +55,22 @@
     "make ready",
     "no nix orphans",
     "resources under hard caps"
-  ]
+  ],
+  "implement_commit": "7d154b54fed11e4c88b9f3ad41abeb84d965e2a7",
+  "implement_commit_short": "7d154b5",
+  "serial_gates": {
+    "make_check": {
+      "stamp": "20260829T074147Z",
+      "marker": "serial-gates/package-make-check-20260829T074147Z.marker",
+      "check_exit": 0,
+      "log": "serial-gates/package-make-check-20260829T074147Z.log"
+    },
+    "make_ready": {
+      "stamp": "20260829T075729Z",
+      "marker": "serial-gates/package-make-ready-20260829T075729Z.marker",
+      "ready_exit": 0,
+      "log": "serial-gates/package-make-ready-20260829T075729Z.log"
+    }
+  },
+  "authorized_file": "AUTHORIZED"
 }
