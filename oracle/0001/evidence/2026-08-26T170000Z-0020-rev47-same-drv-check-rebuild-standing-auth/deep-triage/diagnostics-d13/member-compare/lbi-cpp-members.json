@@ -1,0 +1,100 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "representative_module": "Distribution.Backpack.ComponentsGraph",
+  "source_of_argv": "D12 RenderLbiArgv from stage1 Cabal setup-config (NOT live ghc argv)",
+  "orig_members": {
+    "outputdir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "odir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "hidir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "hiedir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/extra-compilation-artifacts/hie",
+    "stubdir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "dash_I": [
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen",
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/global-autogen",
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build"
+    ],
+    "optP": [
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h"
+    ],
+    "optP_include_pairs": [
+      [
+        "-optP-include",
+        "-optP/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h"
+      ]
+    ],
+    "dash_i_paths": [
+      "src",
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen",
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/global-autogen"
+    ],
+    "implied_includePaths_via_setStubDir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "cpp_path_carrying_members_from_lbi": {
+      "includePaths_via_dash_I": [
+        "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen",
+        "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/global-autogen",
+        "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build"
+      ],
+      "includePaths_via_setStubDir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+      "opt_P_signature_via_optP": [
+        "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h"
+      ],
+      "picPOpts_in_lbi_argv": "ABSENT_AS_DISTINCT_TOKENS"
+    }
+  },
+  "check_members": {
+    "outputdir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "odir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "hidir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "hiedir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/extra-compilation-artifacts/hie",
+    "stubdir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "dash_I": [
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen",
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/global-autogen",
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build"
+    ],
+    "optP": [
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h"
+    ],
+    "optP_include_pairs": [
+      [
+        "-optP-include",
+        "-optP/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h"
+      ]
+    ],
+    "dash_i_paths": [
+      "src",
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen",
+      "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/global-autogen"
+    ],
+    "implied_includePaths_via_setStubDir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+    "cpp_path_carrying_members_from_lbi": {
+      "includePaths_via_dash_I": [
+        "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen",
+        "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/global-autogen",
+        "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build"
+      ],
+      "includePaths_via_setStubDir": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+      "opt_P_signature_via_optP": [
+        "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h"
+      ],
+      "picPOpts_in_lbi_argv": "ABSENT_AS_DISTINCT_TOKENS"
+    }
+  },
+  "member_equal_raw": {
+    "dash_I": true,
+    "optP": true,
+    "outputdir": true,
+    "odir": true,
+    "hidir": true,
+    "stubdir": true,
+    "implied_setStubDir_include": true,
+    "full_argv_bytes": true
+  },
+  "all_lbi_cpp_path_members_equal": true,
+  "odir_hidir_equal_but_omitted_from_fingerprintDynFlags": true,
+  "note_no_normalization": "Values compared byte-identical as rendered; no store-hash substitution applied."
+}

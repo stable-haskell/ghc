@@ -1,0 +1,7 @@
+{
+  "160000Z_stage1_with_build_compiler": "fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4",
+  "170000Z_stage1_with_build_compiler": "fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4",
+  "same_bootstrap_store_path": true,
+  "optp_wraps_bootstrap": false,
+  "citation": "nix/cabal-e1-storedir-wrapper.py: Build GHC 9.8.4 is untouched"
+}

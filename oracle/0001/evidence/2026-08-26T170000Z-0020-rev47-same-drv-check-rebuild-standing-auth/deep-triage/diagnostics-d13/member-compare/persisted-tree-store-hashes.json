@@ -1,0 +1,32 @@
+{
+  "orig": {
+    "root": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14",
+    "setup_config_sha256": "382621fc9c37adc6e09f41b9d09058436c8ff620f21d6f1da367b412e5dc3595",
+    "setup_config_store_counts": {
+      "rrrvffhf": 147,
+      "mbc1anad": 0
+    },
+    "hi_size": 8880,
+    "hi_store_counts": {
+      "rrrvffhf": 0,
+      "mbc1anad": 0
+    },
+    "cabal_build_files_with_rrrvffhf": 22,
+    "cabal_build_files_with_mbc1anad": 0
+  },
+  "check_forensics": {
+    "root": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/rev47-170000Z/mbc1anadgvqxnf2rpl25cxp9rzwq3njm-ghc-jvm-native-oracle-9.14",
+    "setup_config_sha256": "8dc0bb800b77b43923731a6c090a282d8a6da7f248d3a917a83fce740a8e3991",
+    "setup_config_store_counts": {
+      "rrrvffhf": 147,
+      "mbc1anad": 0
+    },
+    "hi_size": 8881,
+    "hi_store_counts": {
+      "rrrvffhf": 0,
+      "mbc1anad": 0
+    },
+    "cabal_build_files_with_rrrvffhf": 22,
+    "cabal_build_files_with_mbc1anad": 0
+  }
+}

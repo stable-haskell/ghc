@@ -1,0 +1,50 @@
+{
+  "160000Z_stderr": {
+    "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/nix-build.stderr.log",
+    "exists": true,
+    "mentions_ComponentsGraph": false,
+    "mentions_ComponentsGraph_hs": false,
+    "mentions_optP_cabal_macros": false,
+    "mentions_dash_I_store": false,
+    "mentions_stubdir_store": false,
+    "rrrvffhf_count": 289,
+    "mbc1anad_count": 0,
+    "first_configureScriptPath_out": "rrrvffhf"
+  },
+  "160000Z_wrapper": {
+    "path": "oracle/0001/evidence/2026-08-26T160000Z-0020-rev47-first-realization-standing-auth/wrapper.log",
+    "exists": true,
+    "mentions_ComponentsGraph": false,
+    "mentions_ComponentsGraph_hs": false,
+    "mentions_optP_cabal_macros": false,
+    "mentions_dash_I_store": false,
+    "mentions_stubdir_store": false,
+    "rrrvffhf_count": 0,
+    "mbc1anad_count": 0,
+    "first_configureScriptPath_out": null
+  },
+  "170000Z_stderr": {
+    "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/nix-build.stderr.log",
+    "exists": true,
+    "mentions_ComponentsGraph": false,
+    "mentions_ComponentsGraph_hs": false,
+    "mentions_optP_cabal_macros": false,
+    "mentions_dash_I_store": false,
+    "mentions_stubdir_store": false,
+    "rrrvffhf_count": 1,
+    "mbc1anad_count": 289,
+    "first_configureScriptPath_out": "mbc1anad"
+  },
+  "170000Z_wrapper": {
+    "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/wrapper.log",
+    "exists": true,
+    "mentions_ComponentsGraph": false,
+    "mentions_ComponentsGraph_hs": false,
+    "mentions_optP_cabal_macros": false,
+    "mentions_dash_I_store": false,
+    "mentions_stubdir_store": false,
+    "rrrvffhf_count": 0,
+    "mbc1anad_count": 0,
+    "first_configureScriptPath_out": null
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "orig": {
+    "root": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14",
+    "rsp_or_args_count": 0,
+    "samples": []
+  },
+  "check_forensics": {
+    "root": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/rev47-170000Z/mbc1anadgvqxnf2rpl25cxp9rzwq3njm-ghc-jvm-native-oracle-9.14",
+    "rsp_or_args_count": 0,
+    "samples": []
+  }
+}

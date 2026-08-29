@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "diagnostic": "D13",
+  "parent_d12": "deep-triage/diagnostics-d12",
+  "question": "Which fingerprintDynFlags cpp member(s) changed in the real production stage1 ComponentsGraph compile (160000Z vs 170000Z)?",
+  "representative": {
+    "module": "Distribution.Backpack.ComponentsGraph",
+    "hi_rel": "cabal-store/stage1/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/ComponentsGraph.hi",
+    "flag_hash_160000Z_baseline": "3cf19e75df7e84b0b93c2469dad44b41",
+    "flag_hash_170000Z_check": "9931b7bab8523600e0c4331eed153fed"
+  },
+  "facts": [
+    "FACT: Exact live stage1 ghc argv for ComponentsGraph is ABSENT from 160000Z and 170000Z wrapper.log, nix-build.stderr.log, and stage1 Cabal rsp/args trees (0 ComponentsGraph.hs / -I/nix/store / -optP cabal_macros compile lines).",
+    "FACT: Bootstrap build compiler is identical store path fddf91s2\u2026-ghc-9.8.4 on both realizations; cabal-e1 leaves Build GHC 9.8.4 untouched (no optp argv rewrite on stage1).",
+    "FACT: D12 RenderLbiArgv stage1 Cabal library argv is byte-identical baseline vs check (68 tokens); raw member compare without normalization: -I list equal, -optP list equal, -outputdir/-odir/-hidir/-stubdir equal (all under rrrvffhf\u2026).",
+    "FACT: fingerprintDynFlags omits -odir/-hidir as path flags; setStubDir still feeds stubdir into includePaths (hashed via flattenIncludes).",
+    "FACT: picPOpts is a fingerprintDynFlags cpp triple member but is ABSENT as distinct tokens in the LBI-rendered argv (only -optP-include / -optP<path> present).",
+    "FACT: Persisted stage1 Cabal build trees (orig + check forensics) contain rrrvffhf in setup-config/cache artifacts and 0 mbc1anad bytes; ComponentsGraph.hi embeds neither store hash.",
+    "FACT: 160000Z configureScriptPath lines use $out rrrvffhf\u2026; 170000Z configureScriptPath lines use $out mbc1anad\u2026 \u2014 live build $out differed \u2014 but that is configure-log evidence, not ComponentsGraph ghc argv.",
+    "FACT: setup-config sha256 differs only by sandbox file-prefix-map nonce (D12); both embed rrrvffhf\u00d7147 / mbc1anad\u00d70.",
+    "FACT: Flag hashes differ (3cf19e75\u2026 vs 9931b7ba\u2026) while LBI-visible cpp path members are identical; therefore production member-level change cannot be read from persisted LBI/argv proxies."
+  ],
+  "hypotheses": [
+    "HYPOTHESIS: Live unwrapped 9.8.4 argv for ComponentsGraph hashed realization-specific $out path strings through one or more cpp members, then persisted LBI/setup-config later reflected baseline rrrvffhf only \u2014 unobserved live argv is required to name the member set.",
+    "HYPOTHESIS: A non-LBI DynFlags input (e.g. picPOpts content, implicit include mutation beyond setStubDir, or non-path cpp salt) drifted \u2014 also unresolvable without live argv or -fwrite-if-self-recomp-info."
+  ],
+  "member_level_conclusion": {
+    "production_member_uniquely_identified": false,
+    "label": "evidence_gap_live_stage1_componentsgraph_argv",
+    "lbi_visible_cpp_members_changed": [],
+    "lbi_visible_cpp_members_unchanged": [
+      "includePaths via -I",
+      "includePaths via setStubDir(-stubdir/-outputdir)",
+      "opt_P_signature via -optP"
+    ],
+    "cannot_classify_from_evidence": [
+      "picPOpts",
+      "any live-only includePaths mutation",
+      "which subset of cpp members if live argv differed from LBI"
+    ],
+    "reason": "No exact baseline/check ghc argv for the representative compile; only identical LBI proxies and configure-log $out divergence."
+  },
+  "evidence_gap": {
+    "missing": "Exact ghc-9.8.4 argv (or response file) for Distribution.Backpack.ComponentsGraph on 160000Z and 170000Z stage1 Cabal library builds",
+    "why_proxies_insufficient": "Persisted LBI members are equal while flag hashes differ; proxies cannot name which cpp member changed in the sealed session"
+  },
+  "smallest_capture_proposal": {
+    "implement_now": false,
+    "scope": "One bounded read-only argv capture for a single module compile only",
+    "method": "On the next independently authorized supervised realization or same-drv check: wrap only bootstrap ghc-9.8.4 with a write-only logger that, when argv contains ComponentsGraph.hs (or the module\u2019s source path), appends one JSON line {side,cwd,argv} under evidence/; no remapping, no optp changes, no other modules required",
+    "success_criterion": "Recover paired 160000Z-equivalent and check argv; diff only -I / -optP / -outputdir|-stubdir / other includePaths mutations; name the changed fingerprintDynFlags cpp member set",
+    "non_goals": [
+      "recipe fix",
+      "broad census",
+      "heavy infrastructure",
+      "wrapping stage2 host ghc"
+    ]
+  },
+  "gates": {
+    "ac6": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "heavy_build_permitted": false,
+    "reason_no_fix": "Member-level production cause not uniquely identified; evidence gap recorded; capture proposal only \u2014 no recipe edit."
+  }
+}
