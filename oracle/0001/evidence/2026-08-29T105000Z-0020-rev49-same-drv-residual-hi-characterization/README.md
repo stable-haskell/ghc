@@ -18,3 +18,5 @@ Read-only compare of preserved baseline `vbraz0ir…` vs check `9v0a56s…` usin
 Stage1 ComponentsGraph remains abi/src/iface-equal with flags unequal. Stage2/lib abi_or_src_changed treated as cascade, not the root residual.
 
 AC6 false. No code change until independent review of this characterization.
+
+Independent review: **105500Z ACCEPT** (`fix_permitted` false).

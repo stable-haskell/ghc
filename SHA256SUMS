@@ -26,7 +26,7 @@ b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f  docs/architect
 fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530  docs/operations/RESOURCE-BUDGETS.md
 d463cbf4dec23ef38abbff053a4c4c32cd0e1dae4a59a303a7ac76a2d92608ab  docs/operations/REVIEW-CHECKLIST.md
 7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe  docs/operations/SECURITY-AND-SUPPLY-CHAIN.md
-32bfd3c4eb9ba65beff40d621e3f0c8f131086cca7875343c582a8fccdff2b52  docs/progress/index.html
+123f08434e94955fbbee52a27b2fd47b3ca2223196e0cddf09ecb0eaa1dae7e7  docs/progress/index.html
 c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/SOURCE-REGISTER.md
 5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3  docs/roadmap/FILE-OWNERSHIP.md
 52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09  docs/roadmap/INTERFACE-MAP.md
@@ -4008,7 +4008,7 @@ bfbe3ddd73dc5870c6bb30cb516132c811307a931f8c2fbc729f76a642adf3c2  oracle/0001/ev
 5bb2c89266e1f7a860a6b310c4c502127adac7f7991ca1f5173bba75903a3faa  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/CHECK-SEMANTICS.md
 b8a9c4d90f11248e492ed5517a87e882c760d19253188b7bc602fa9324395256  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/README.md
 6016f8dc041b720620a287c166281582f96b1f04ae6e2912982fc041ed1b59d5  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/SHA256SUMS
-83d28dafcc00b1df637e43976debb25c74407cf86574264b8c2a119d8a98536f  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/comparison.json
+1eaaa4845c2579f5ab0f4fbf87c2329edc61c2660deeb4e1b1209d6dd275a0ce  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/comparison.json
 2196e7167de0f53225ad68cc53449cb401156f60da9a83ddab145f88a8afa24f  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/conclusion.json
 bbdaf28e8230141d67ef3c0e038c76def72c58332080bb037e7635caf6d6d197  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/decision.json
 f00f64e83ca61461d7e286304b97ccf81f3f1f0bf018bf47b34e7ff2a51fd45a  oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/deep-triage-run.log
@@ -4067,7 +4067,7 @@ cab49a6199fe24252ac3e48745bd0dcd03bfc09cb8ea83507bb59f267f0e177a  oracle/0001/ev
 a24b78747794f2d7902b25ab31ebf43d30702c8d1951a6d4dbad340b3087e69d  oracle/0001/evidence/2026-08-29T094000Z-0020-rev49-same-drv-check-rebuild-adversarial-review/README.md
 6d15355d5d9a72bb2b742a91807fcc01e5c8c74e87048e0cbfc21ee9df5b0664  oracle/0001/evidence/2026-08-29T094000Z-0020-rev49-same-drv-check-rebuild-adversarial-review/SHA256SUMS
 ace7610b8823a988a8ca7a6979f13a619637a1d1890e371cb81797ab5e122ae7  oracle/0001/evidence/2026-08-29T094000Z-0020-rev49-same-drv-check-rebuild-adversarial-review/review.json
-b1b50286bf86cc0c315c028ccf0cca910a07c56c4ea67019ca86c0cfdcf2e8c6  oracle/0001/evidence/2026-08-29T105000Z-0020-rev49-same-drv-residual-hi-characterization/README.md
+d1e4d80fe7bcb1eed2c3c32b61307a630b8356737e6036c07d5f628421ca01e7  oracle/0001/evidence/2026-08-29T105000Z-0020-rev49-same-drv-residual-hi-characterization/README.md
 dc67ae66450ee626432c94f65220b1452c14c88da790607aec406072e457994e  oracle/0001/evidence/2026-08-29T105000Z-0020-rev49-same-drv-residual-hi-characterization/SHA256SUMS
 953c5c73b7af72916bc8e353f2b5ad7b5747e04ac725f794dcb9a59a4ec71f42  oracle/0001/evidence/2026-08-29T105000Z-0020-rev49-same-drv-residual-hi-characterization/characterization.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs

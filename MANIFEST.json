@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 111664,
-      "sha256": "32bfd3c4eb9ba65beff40d621e3f0c8f131086cca7875343c582a8fccdff2b52"
+      "bytes": 112246,
+      "sha256": "123f08434e94955fbbee52a27b2fd47b3ca2223196e0cddf09ecb0eaa1dae7e7"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -20056,8 +20056,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/comparison.json",
-      "bytes": 8238,
-      "sha256": "83d28dafcc00b1df637e43976debb25c74407cf86574264b8c2a119d8a98536f"
+      "bytes": 895,
+      "sha256": "1eaaa4845c2579f5ab0f4fbf87c2329edc61c2660deeb4e1b1209d6dd275a0ce"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T093500Z-0020-rev49-same-drv-check-rebuild-standing-auth-package/conclusion.json",
@@ -20351,8 +20351,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T105000Z-0020-rev49-same-drv-residual-hi-characterization/README.md",
-      "bytes": 765,
-      "sha256": "b1b50286bf86cc0c315c028ccf0cca910a07c56c4ea67019ca86c0cfdcf2e8c6"
+      "bytes": 830,
+      "sha256": "d1e4d80fe7bcb1eed2c3c32b61307a630b8356737e6036c07d5f628421ca01e7"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T105000Z-0020-rev49-same-drv-residual-hi-characterization/SHA256SUMS",
