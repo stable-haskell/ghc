@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-30T042500Z-0020-rev49-paths-cabal-writers-inventory-adversarial-review",
+  "subject": "2026-08-30T042000Z-0020-rev49-paths-cabal-writers-inventory",
+  "verdict": "ACCEPT",
+  "recommended_selection_ok": true,
+  "recommended_selection": "A_placeholder_out",
+  "fix_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "p0": [],
+  "p1": [],
+  "p2": [
+    "F2 citation initially misnamed assert; remapped to d10_wrapper_paths_census (claim holds)"
+  ],
+  "p0_count": 0,
+  "p1_count": 0,
+  "p2_count": 1,
+  "next": "Separate AUTHORIZED decision required before option A implementation; F4 sticky rewriter remains open; no build/fix now",
+  "text": "ACCEPT. Inventory F1–F5 hold; recommend A. Permissions false."
+}

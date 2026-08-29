@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "kind": "inventory",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T042000Z-0020-rev49-paths-cabal-writers-inventory",
+  "goal_id": "0020",
+  "revision": 49,
+  "parent_design": "2026-08-30T041000Z-0020-rev49-paths-cabal-out-hash-remediation-design",
+  "parent_addendum": "2026-08-30T041500Z-0020-rev49-paths-cabal-out-hash-remediation-design-p1-addendum",
+  "parent_causal": "2026-08-30T035000Z-0020-rev49-stage1-iface-hash-utils-deep-triage",
+  "facts": [
+    {
+      "id": "F1",
+      "claim": "Host Paths_Cabal.hs path literals are Cabal autogen outputs under stage1/.../build/autogen/Paths_Cabal.hs embedding absolute $out/stage1/store/host/... prefixes",
+      "status": "verified",
+      "evidence": "035000Z on-disk Paths_Cabal.hs both outs; bindir/libdir/datadir strings"
+    },
+    {
+      "id": "F2",
+      "claim": "nix/optp_out_stable.py does not rewrite Paths_*.hs content",
+      "status": "verified",
+      "evidence": "nix/paths_srchash_capture.py d10_wrapper_paths_census; D10WrapperPathsCensus tests; 041500Z P1 addendum"
+    },
+    {
+      "id": "F3",
+      "claim": "Check compile saw Paths_Cabal.hs with yw2v17c out hash (src_hash md5 match); residual on-disk .hs is 3h1j8bps in both outs",
+      "status": "verified",
+      "evidence": "035000Z/040000Z"
+    },
+    {
+      "id": "F4",
+      "claim": "Agent that converges Paths_Cabal.hs (and residual .hi path strings) to baseline out hash after check compile remains unlabeled",
+      "status": "open",
+      "evidence": "040000Z P2 sticky rewrite post-state inference only"
+    },
+    {
+      "id": "F5",
+      "claim": "Prior D9b Paths_* src-hash capture (nix/paths_srchash_capture.py) is diagnostic-only, default-off, not a remediation",
+      "status": "verified",
+      "evidence": "paths_srchash_capture.py header; progress D9b post-run"
+    }
+  ],
+  "writers": {
+    "generation": "Cabal writeAutogenFiles / Paths_* module generation (standard Cabal; absolute --prefix/$out)",
+    "not_writers": ["nix/optp_out_stable.py"],
+    "unlabeled_post_state": "sticky $out hash convergence of Paths_*.hs / .hi path literals after check compile"
+  },
+  "option_selection_guidance": {
+    "A_placeholder_out": "Addresses generation root (F1) without depending on unlabeled sticky agent (F4)",
+    "B_fixed_reference_out": "Viable only after F4 inventory or by forcing generation-time reference path; must not assume optp_out_stable (F2)",
+    "C_hash_normalize_post_hi": "still not_recommended"
+  },
+  "recommended_selection": "A_placeholder_out",
+  "fix_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "next": "Independent review of inventory + recommended A; then AUTHORIZED implementation slice only after separate decision",
+  "recorded_at_utc": "2026-08-30T04:20:00Z"
+}
