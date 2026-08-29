@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-30T041200Z-0020-rev49-paths-cabal-out-hash-remediation-design-adversarial-review",
+  "subject": "2026-08-30T041000Z-0020-rev49-paths-cabal-out-hash-remediation-design",
+  "verdict": "ACCEPT",
+  "fix_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "preferred_option_hint": "either",
+  "p0": [],
+  "p1": [
+    "Option B must not treat optp_out_stable as Paths_*.hs sticky rewriter before inventory"
+  ],
+  "p2": [
+    "Option C understates that residual .hi path strings already match",
+    "other Paths_* still hypothesis"
+  ],
+  "p0_count": 0,
+  "p1_count": 1,
+  "p2_count": 2,
+  "p1_addendum": "2026-08-30T041500Z-0020-rev49-paths-cabal-out-hash-remediation-design-p1-addendum",
+  "next": "Inventory Cabal Paths_* generation + unlabeled sticky post-state; then select A or B; separate AUTHORIZED decision before any edit/build",
+  "text": "ACCEPT design-only. A/B/C distinguishable; C not_recommended; permissions false. P1 addendum required before option selection."
+}

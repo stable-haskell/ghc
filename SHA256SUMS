@@ -26,7 +26,7 @@ b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f  docs/architect
 fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530  docs/operations/RESOURCE-BUDGETS.md
 d463cbf4dec23ef38abbff053a4c4c32cd0e1dae4a59a303a7ac76a2d92608ab  docs/operations/REVIEW-CHECKLIST.md
 7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe  docs/operations/SECURITY-AND-SUPPLY-CHAIN.md
-d60b30cbe2fdaff227596127f029745f7ac5838b50071b5b93ce98c3b3ba8aa4  docs/progress/index.html
+f9eee1638f0adaca1c360370acfb1b251a9c36437cd967b473b814ae90083b8a  docs/progress/index.html
 c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/SOURCE-REGISTER.md
 5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3  docs/roadmap/FILE-OWNERSHIP.md
 52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09  docs/roadmap/INTERFACE-MAP.md
@@ -4278,6 +4278,15 @@ fb8e19958a29aaf86697d3de37e5b0105334689c0663938b3e3767c1326282e2  oracle/0001/ev
 c60ae01b722e3d5847a15ab2bbf6b1faee2d0516790938fa7080cae518081027  oracle/0001/evidence/2026-08-30T040000Z-0020-rev49-paths-cabal-out-hash-causal-adversarial-review/README.md
 488cd6df17a694387caf468509c918fae4243003c8a65dbdcbda5fb96dae07f9  oracle/0001/evidence/2026-08-30T040000Z-0020-rev49-paths-cabal-out-hash-causal-adversarial-review/SHA256SUMS
 09dad91a61ab7fe2f97444b46cf067ebd7372a9f7a3e17f7b9d88dd52154fa0c  oracle/0001/evidence/2026-08-30T040000Z-0020-rev49-paths-cabal-out-hash-causal-adversarial-review/review.json
+cf7698c8bb066de7042daa25603b00d9a99c56a189838ec549c8976c55cedb5e  oracle/0001/evidence/2026-08-30T041000Z-0020-rev49-paths-cabal-out-hash-remediation-design/README.md
+1377585f865d6e020eebb46dc8f8d2aec6289e6e144580e5db489b411a5cef2a  oracle/0001/evidence/2026-08-30T041000Z-0020-rev49-paths-cabal-out-hash-remediation-design/SHA256SUMS
+6db0198fbb0fc0e15b3a5fe95152841e901ea64ea8664c60b4ffceedc10ade9b  oracle/0001/evidence/2026-08-30T041000Z-0020-rev49-paths-cabal-out-hash-remediation-design/design.json
+601af2c275d12044c77e883f24191a65943d4aa9d79dcf107efc770a6022ecb0  oracle/0001/evidence/2026-08-30T041200Z-0020-rev49-paths-cabal-out-hash-remediation-design-adversarial-review/README.md
+1196f31e1cec10e9f9e9a805a5ed2a65af9400b4ae1a02831f0b6afc171f9718  oracle/0001/evidence/2026-08-30T041200Z-0020-rev49-paths-cabal-out-hash-remediation-design-adversarial-review/SHA256SUMS
+bbc85d133872a728d7b145303c5b6e182974bf89961ab106bc9186ccc5a778b7  oracle/0001/evidence/2026-08-30T041200Z-0020-rev49-paths-cabal-out-hash-remediation-design-adversarial-review/review.json
+bcc11fc5cf4f7943964dc688b642517b1d4ecf3a3f1fd5b5cb4c319310b88762  oracle/0001/evidence/2026-08-30T041500Z-0020-rev49-paths-cabal-out-hash-remediation-design-p1-addendum/README.md
+b1ce0860834921099797f5e2116c8c53d8cd594d6a90fc6c0fe84ddc8b170084  oracle/0001/evidence/2026-08-30T041500Z-0020-rev49-paths-cabal-out-hash-remediation-design-p1-addendum/SHA256SUMS
+a0e105204ec4050c68b3032fe0fff9ddf1066a15be6e2b4e8f67ff8a9465a3b8  oracle/0001/evidence/2026-08-30T041500Z-0020-rev49-paths-cabal-out-hash-remediation-design-p1-addendum/addendum.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
@@ -4336,7 +4345,7 @@ c757388bc6b85dc2f12d7ffa36ebb84d4aad31ead4ecd48d63dc531cfd16b7f2  scripts/verify
 bd79094eba840aef029c132e3583ffd74d798b93a95b64cdc804f79acd10ef98  state/goal-state.json
 6161eaa6903b218752661343bb76713b72ad1f16462243cc1782815da572fcba  state/leases.json
 6c6ec57de9f82ef42d82760f144a4571cb16b3cd6de33aaa7aa9fd65e8ab1fa1  tests/docs/__init__.py
-50581860ccac1d9cf5871adf776b5c6ea6fdc1a213234472276b18458c2f2c2c  tests/docs/test_progress_report.py
+f95c7c501190751aa4d882ed828b2ec3d96c424cbeaef906118b3ab59e571451  tests/docs/test_progress_report.py
 136e14140bad6f04a638c7c23bb16688760929af8cdb96052171f10df89b6425  tests/foundation/fakes/denylist.py
 08799b2d57db585a11fc56b2938e97dcea96bf23e80e4fd273567b62a596486f  tests/foundation/fakes/env_probe.py
 0cfb2334bfff394416a98835a0ef4b853bfd94715b97118e126288870b708352  tests/foundation/fakes/malformed.py

@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "kind": "design",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T041000Z-0020-rev49-paths-cabal-out-hash-remediation-design",
+  "goal_id": "0020",
+  "revision": 49,
+  "parent_causal": "2026-08-30T035000Z-0020-rev49-stage1-iface-hash-utils-deep-triage",
+  "parent_review": "2026-08-30T040000Z-0020-rev49-paths-cabal-out-hash-causal-adversarial-review",
+  "causal_class_id": "stage1_paths_cabal_out_store_hash_self_reference",
+  "problem": "Host stage1 Paths_Cabal (and likely other Paths_*) embeds $out store hash in generated .hs path literals. Same-drv --check realizes a different $out (yw2v17c vs 3h1j8bps), so compile-time src_hash/ABI diverge even when post-build .hs bytes later converge to the baseline out hash. Importers (e.g. Utils.hi) then differ only in interface hash via the Paths_Cabal ABI import fingerprint.",
+  "non_goals": [
+    "No heavy build or Rule-14 attempt in this design slice",
+    "No recipe edit until a separate reviewed decision ACCEPT + AUTHORIZED",
+    "No D12 / ComponentsGraph cpp work (already equal on this pair)",
+    "No AC6 claim",
+    "No weakening of tests/oracles"
+  ],
+  "protected_surfaces": [
+    "oracle expectations",
+    "accepted ADRs",
+    "goal 0020 AC6 criteria",
+    "host ComponentsGraph D12 equality evidence"
+  ],
+  "options": [
+    {
+      "id": "A_placeholder_out",
+      "summary": "Generate Paths_* with a stable placeholder for $out (or relative datadir) and rewrite only at install/final link, never baking the nix store hash into compile inputs.",
+      "pros": ["Removes compile-time out-hash from src_hash/ABI", "Matches common relocatable Patterns"],
+      "cons": ["Cabal/GHC Paths generation wiring change", "Must preserve runtime path correctness"],
+      "risk": "medium",
+      "touches": ["cabal Paths generation / nix wrapper around Setup"]
+    },
+    {
+      "id": "B_fixed_reference_out",
+      "summary": "Force Paths_* generation to always use a fixed reference store path (e.g. baseline out or a synthetic stable prefix) during stage1 host compiles under --check as well as first build.",
+      "pros": ["Small delta if a rewrite already exists", "Directly targets observed sticky-LBI mismatch"],
+      "cons": ["Must not lie about runtime locations", "Easy to get wrong under multi-out"],
+      "risk": "medium-high",
+      "touches": ["existing out-stable / sticky path rewrite helpers"]
+    },
+    {
+      "id": "C_hash_normalize_post_hi",
+      "summary": "After compile, normalize Paths_*.hi (and dependents) by rewriting embedded out hashes and recomputing/accepting interface hashes — rejected as primary.",
+      "pros": ["No generation change"],
+      "cons": ["Recomputing iface hashes is unsafe/fragile; patching without rehash lies", "Does not fix root cause"],
+      "risk": "high",
+      "status": "not_recommended"
+    }
+  ],
+  "recommended_for_review": "A_placeholder_out or B_fixed_reference_out after inventory of current sticky rewrite sites; C rejected.",
+  "smallest_implementation_slice_if_authorized": "Inventory where Paths_Cabal.hs path literals are written and where sticky out-hash rewrite runs; propose one wrapper-local change that makes host Paths_* compile inputs out-hash-invariant; prove with existing 3h1j8bps/yw2v17c .hi census expectations in a later authorized attempt.",
+  "fix_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "recorded_at_utc": "2026-08-30T04:10:00Z"
+}

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "design_addendum",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T041500Z-0020-rev49-paths-cabal-out-hash-remediation-design-p1-addendum",
+  "parent_design": "2026-08-30T041000Z-0020-rev49-paths-cabal-out-hash-remediation-design",
+  "parent_design_review": "pending-041200Z",
+  "remediates": "P1: Option B must not treat nix/optp_out_stable.py as the Paths_*.hs sticky rewriter",
+  "corrections": {
+    "option_B_touches": "Cabal writeAutogenFiles / Paths_* generation path and any unlabeled post-build store-hash convergence of Paths_*.hs; NOT optp_out_stable.py (-I/outdir-family only per prior D8/D10)",
+    "option_C_note": "Residual Paths_Cabal.hi path strings already show 3h1j8bps on both outs; retained divergence is ABI/iface/src_hash fields, not visible PPR path literals",
+    "scope_note": "Verified chain is Paths_Cabal; other Paths_* remain hypothesis until inventoried"
+  },
+  "inventory_required_before_choice": [
+    "Where host Paths_Cabal.hs path literals are written (Cabal autogen)",
+    "Whether any post-build agent rewrites Paths_*.hs store hashes (currently unlabeled)",
+    "Whether optp_out_stable is involved (expected: no)"
+  ],
+  "fix_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "recorded_at_utc": "2026-08-30T04:15:00Z"
+}

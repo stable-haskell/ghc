@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4555,
+  "file_count": 4564,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 119956,
-      "sha256": "d60b30cbe2fdaff227596127f029745f7ac5838b50071b5b93ce98c3b3ba8aa4"
+      "bytes": 120438,
+      "sha256": "f9eee1638f0adaca1c360370acfb1b251a9c36437cd967b473b814ae90083b8a"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -21405,6 +21405,51 @@
       "sha256": "09dad91a61ab7fe2f97444b46cf067ebd7372a9f7a3e17f7b9d88dd52154fa0c"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T041000Z-0020-rev49-paths-cabal-out-hash-remediation-design/README.md",
+      "bytes": 477,
+      "sha256": "cf7698c8bb066de7042daa25603b00d9a99c56a189838ec549c8976c55cedb5e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T041000Z-0020-rev49-paths-cabal-out-hash-remediation-design/SHA256SUMS",
+      "bytes": 158,
+      "sha256": "1377585f865d6e020eebb46dc8f8d2aec6289e6e144580e5db489b411a5cef2a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T041000Z-0020-rev49-paths-cabal-out-hash-remediation-design/design.json",
+      "bytes": 3441,
+      "sha256": "6db0198fbb0fc0e15b3a5fe95152841e901ea64ea8664c60b4ffceedc10ade9b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T041200Z-0020-rev49-paths-cabal-out-hash-remediation-design-adversarial-review/README.md",
+      "bytes": 219,
+      "sha256": "601af2c275d12044c77e883f24191a65943d4aa9d79dcf107efc770a6022ecb0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T041200Z-0020-rev49-paths-cabal-out-hash-remediation-design-adversarial-review/SHA256SUMS",
+      "bytes": 158,
+      "sha256": "1196f31e1cec10e9f9e9a805a5ed2a65af9400b4ae1a02831f0b6afc171f9718"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T041200Z-0020-rev49-paths-cabal-out-hash-remediation-design-adversarial-review/review.json",
+      "bytes": 1131,
+      "sha256": "bbc85d133872a728d7b145303c5b6e182974bf89961ab106bc9186ccc5a778b7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T041500Z-0020-rev49-paths-cabal-out-hash-remediation-design-p1-addendum/README.md",
+      "bytes": 253,
+      "sha256": "bcc11fc5cf4f7943964dc688b642517b1d4ecf3a3f1fd5b5cb4c319310b88762"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T041500Z-0020-rev49-paths-cabal-out-hash-remediation-design-p1-addendum/SHA256SUMS",
+      "bytes": 160,
+      "sha256": "b1ce0860834921099797f5e2116c8c53d8cd594d6a90fc6c0fe84ddc8b170084"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T041500Z-0020-rev49-paths-cabal-out-hash-remediation-design-p1-addendum/addendum.json",
+      "bytes": 1316,
+      "sha256": "a0e105204ec4050c68b3032fe0fff9ddf1066a15be6e2b4e8f67ff8a9465a3b8"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -21696,8 +21741,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 9283,
-      "sha256": "50581860ccac1d9cf5871adf776b5c6ea6fdc1a213234472276b18458c2f2c2c"
+      "bytes": 9421,
+      "sha256": "f95c7c501190751aa4d882ed828b2ec3d96c424cbeaef906118b3ab59e571451"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
