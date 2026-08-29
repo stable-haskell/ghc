@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4389,
+  "file_count": 4395,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 113257,
-      "sha256": "dd8e607767502da2fd6bd96233a40061ab1858280a1427c322e9c962dbcf6672"
+      "bytes": 113225,
+      "sha256": "8b25760d12257c285817ac5242bbe836cc70489ec563b089938a02989ade6844"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -201,8 +201,8 @@
     },
     {
       "path": "flake.nix",
-      "bytes": 3672,
-      "sha256": "fd317f908c7d6ece9a6f1b793b99a5d555bab496fae1e54d0ea51d10f9b35303"
+      "bytes": 3671,
+      "sha256": "f13f5b785dc712d3975707abf6ec295582e7d6e724af4c32e8acebfec1f833df"
     },
     {
       "path": "goal-prompts/0000-repository-foundation-and-pins.goal",
@@ -20550,6 +20550,11 @@
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-29T111000Z-0020-rev49-cg-argv-capture-design/serial-gates/make-ready-post-review496-20260829T113017Z.log",
+      "bytes": 100218,
+      "sha256": "cfb0b61a74fd961441df1db2f6c4ef2679fddbfac66e6b14f02509bb06fd5b30"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-29T112500Z-0020-rev49-cg-argv-capture-design-adversarial-review/README.md",
       "bytes": 132,
       "sha256": "32f782abdd959d23f20998eb5cc8b369913f7cbf3e5b7e32852df9183193d6bb"
@@ -20583,6 +20588,31 @@
       "path": "oracle/0001/evidence/2026-08-29T112600Z-0020-review-gate-51-since-review-446/review.json",
       "bytes": 1259,
       "sha256": "e0eca221940ab43304b0e2e59862424abb58ca029417acce7b8adc759fe7b6f1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/AUTHORIZED",
+      "bytes": 208,
+      "sha256": "b08c9237b8f10fdd9b748b50b01091a3dc1d12158a2db13ddae55a7e8aab354f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/README.md",
+      "bytes": 373,
+      "sha256": "fe5e0c2b6c69b04fbf7b7c08904b7faaf03788c41558286dc6cee0f286fce4f1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/retry-package.json",
+      "bytes": 2306,
+      "sha256": "c5cd3d17240e874f69bf304f2deb6927a638b236b8e3e53351147f9a3c324dd2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/serial-gates/preflight-20260829T113433Z.marker",
+      "bytes": 35,
+      "sha256": "f67f0571f3d7fe462b3a3b1e069ed657a3195ac3e8eda79b61642005fb3d7ab5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package/supervise_nix_build.py",
+      "bytes": 5560,
+      "sha256": "155a91baddec99dd0ea070aead99ff0da1084f837d980b190beda429120c08f1"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

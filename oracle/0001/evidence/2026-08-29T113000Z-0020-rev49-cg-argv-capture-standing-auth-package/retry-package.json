@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-retry-package",
+  "not_an_oracle": true,
+  "package_id": "2026-08-29T113000Z-0020-rev49-cg-argv-capture-standing-auth-package",
+  "goal_id": "0020",
+  "revision": 49,
+  "bound_head": "a36b0539379c57ee16c19011a2cfc82187c0322b",
+  "bound_head_short": "a36b053",
+  "authorizing_design_review": "2026-08-29T112500Z-0020-rev49-cg-argv-capture-design-adversarial-review",
+  "architecture_review_tag": "review-496",
+  "closes_gap": "evidence_gap_live_stage1_componentsgraph_argv",
+  "standing_operator_authorization": "AGENTS.md rule 14 (after package/launch review ACCEPT + AUTHORIZED file)",
+  "helper_sha256": "df855dd25a4d929f558633bf665e688f8bc62b434c2ce7bcc9b2eaef8bec6f84",
+  "cabal_e1_sha256": "f0a5675fea3026121da8a09445480f7a85ded3675e78216892a5870e372e98a5",
+  "fix_summary": "Enable optpCgArgvCaptureBuild=true for one diagnostic capture realization (flake toggle; restore after)",
+  "why_not_same_drv_check": "Capture hook changes helper + flake toggle; not same-drv of vbraz0ir. Diagnostic harvest of live stage1 ComponentsGraph argv/rsp only.",
+  "permitted_action_after_authorized": "exactly one supervised offline nix build of .#native-ghc with optpCgArgvCaptureBuild=true (--max-jobs 1 --cores 4; substitute false; no --rebuild; wall 14400; no-output 3600); then restore flake to false",
+  "immutable_argv_template": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev49-cg-argv-capture"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true
+  },
+  "gates": {
+    "ac6": false,
+    "wire20_permitted": false,
+    "heavy_build_started": false,
+    "authorized_file_present": false,
+    "launch_permitted": false,
+    "attempt_consumed": false
+  },
+  "preflight_required": [
+    "make doctor",
+    "make validate",
+    "make check",
+    "make ready",
+    "no nix orphans",
+    "resources under hard caps"
+  ],
+  "implement_commit": "de079fa",
+  "flake_toggle": "optpCgArgvCaptureBuild=true (temporary; restore false after attempt)",
+  "authorized_file": "AUTHORIZED"
+}

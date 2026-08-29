@@ -345,7 +345,7 @@
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: Rev49 CG argv capture — design ACCEPT; Rule-14 next</h3>
+          <h3>Current gate: Rev49 CG argv capture — standing-auth package</h3>
           <p>112500Z design ACCEPT: opt-in <code>OptPCgArgvCapture</code> for stage1 ComponentsGraph post-rewrite argv/rsp. 112600Z clears 51-commit gate → tag <code>review-496</code>. Rule-14 package next. No push.</p>
         </div>
         <span class="badge">AC6 FALSE · REV49 · CG CAPTURE DESIGN · RULE-14 NEXT · NO PUSH</span>
@@ -550,7 +550,7 @@
         <li class="done"><span class="state">done</span><h3>Rev49 residual review ACCEPT (105500Z)</h3><p><code>stage1_flags_fingerprint_only_iface_stable</code> (2263) accepted; fix closed.</p></li>
         <li class="done"><span class="state">done</span><h3>Rev49 member gap ACCEPT (110500Z)</h3><p><code>evidence_gap_live_stage1_componentsgraph_argv</code>.</p></li>
         <li class="done"><span class="state">done</span><h3>Rev49 CG argv capture design (112500Z)</h3><p>Opt-in wrapper hook ACCEPT; flake default off.</p></li>
-        <li class="current"><span class="state">now</span><h3>Rule-14 CG capture package</h3><p>Package + AUTHORIZED + launch review for one <code>optpCgArgvCaptureBuild=true</code> offline attempt. No push.</p></li>
+        <li class="current"><span class="state">now</span><h3>Rule-14 CG capture launch (113000Z)</h3><p>Package ready; await launch-review ACCEPT then one offline attempt. No push.</p></li>
         <li class="done"><span class="state">done</span><h3>Immutable denied-clearance record (003500Z)</h3><p>Operator denial at <code>27d4a3b</code> (3 P0 / 9 P1 / 2 P2); corrections review permits integrating corrected immutable denial record after independent review; historical <code>commit_permitted</code>/<code>staged_evidence_integration_as_is</code> false for proposal/pre-correction package only; binding tests remediated to isolated temp roots; this directory will not receive live artifacts or <code>execution-review.json</code>.</p></li>
         <li class="pending"><span class="state">pending</span><h3>P0 remediation + new evidence directory before live probe</h3><p>Requires P0-03 daemon disappearance + remaining supervision/teardown evidence, revised contract with new <code>required_execution_evidence_id</code>, fresh adversarial clearance, then operator execution review in a <strong>new</strong> evidence directory; not Rev47 build.</p></li>
         <li class="done"><span class="state">done</span><h3>Design bounded includes/$out fix</h3><p>Address both Cabal <code>-I$out</code> and outdir/stubdir→includes. Failing-first tests. Implemented as Revision 42.</p></li>

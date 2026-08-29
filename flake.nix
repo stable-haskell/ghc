@@ -60,7 +60,7 @@
             # Semantic path: hsc2hs OptP diag off (wire 16 was diagnostic-only).
             optpHsc2hsDiagBuild = false;
             # Rev49 member-gap: ComponentsGraph argv capture off until authorized wire.
-            optpCgArgvCaptureBuild = false;
+            optpCgArgvCaptureBuild = true;
           };
           ghc-hackage-offline-tarballs = (pkgs.callPackage ./nix/native-ghc.nix {
             inherit ghc-src cabal-src hsc2hs-src hackage-security-src hpc-bin-src cabalInstall317;
