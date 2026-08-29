@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4378,
+  "file_count": 4389,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 112982,
-      "sha256": "e878f74f2e77875ba4fdd68ab1678b0b7e291c69009a0390506b4a337c9c985d"
+      "bytes": 113257,
+      "sha256": "dd8e607767502da2fd6bd96233a40061ab1858280a1427c322e9c962dbcf6672"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -20528,6 +20528,61 @@
       "path": "oracle/0001/evidence/2026-08-29T111000Z-0020-rev49-cg-argv-capture-design/serial-gates/make-check-20260829T111609Z.log",
       "bytes": 309,
       "sha256": "fd5bfaf516d85cd4987bd59a0b9c641ca7d35a7b86f9ef37669f69be4bd3524e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T111000Z-0020-rev49-cg-argv-capture-design/serial-gates/make-check-20260829T111716Z.log",
+      "bytes": 99791,
+      "sha256": "ffcc898404ef2aea7429a243dbc335789cde8447877b522e5f5ec59540d875bc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T111000Z-0020-rev49-cg-argv-capture-design/serial-gates/make-check-20260829T111716Z.marker",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T111000Z-0020-rev49-cg-argv-capture-design/serial-gates/make-ready-20260829T112121Z.log",
+      "bytes": 99912,
+      "sha256": "4451f8ac3376384844da9d0b6156b5de63cb7652eb83128d19374e10e12f7634"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T111000Z-0020-rev49-cg-argv-capture-design/serial-gates/make-ready-20260829T112121Z.partial",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T112500Z-0020-rev49-cg-argv-capture-design-adversarial-review/README.md",
+      "bytes": 132,
+      "sha256": "32f782abdd959d23f20998eb5cc8b369913f7cbf3e5b7e32852df9183193d6bb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T112500Z-0020-rev49-cg-argv-capture-design-adversarial-review/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "2dd1d0f4195f7faa02681bfebd385f54f006591867525f464b5e7970a69d1ae1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T112500Z-0020-rev49-cg-argv-capture-design-adversarial-review/review.json",
+      "bytes": 708,
+      "sha256": "609123a3ad36f3fbf414f4aad62ec182cb3dcbbb2d152edb182e9d118b6ef01b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T112600Z-0020-review-gate-51-since-review-446/README.md",
+      "bytes": 113,
+      "sha256": "9155a6ebda93d0db8b39d921693a8699a49dd2b9c124875e92916e7462398ef7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T112600Z-0020-review-gate-51-since-review-446/SHA256SUMS",
+      "bytes": 234,
+      "sha256": "09b5a2d62f55c915b2c3146e11f5b2efbb841a76594b80f39f41664fa5366f5f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T112600Z-0020-review-gate-51-since-review-446/findings.json",
+      "bytes": 177,
+      "sha256": "e3d57e9760193d88b812c9d4ab6acd4f82efd9db9cced1061ea57ca2d74d697d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T112600Z-0020-review-gate-51-since-review-446/review.json",
+      "bytes": 1259,
+      "sha256": "e0eca221940ab43304b0e2e59862424abb58ca029417acce7b8adc759fe7b6f1"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

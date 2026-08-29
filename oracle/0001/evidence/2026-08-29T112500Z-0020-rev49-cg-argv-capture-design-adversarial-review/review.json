@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-29T112500Z-0020-rev49-cg-argv-capture-design-adversarial-review",
+  "subject": "2026-08-29T111000Z-0020-rev49-cg-argv-capture-design",
+  "bound_head": "de079fa",
+  "verdict": {
+    "design_accepted": true,
+    "launch_permitted_now": false,
+    "fix_permitted": false,
+    "ac6": false,
+    "text": "ACCEPT capture design. Launch false until Rule-14 package + AUTHORIZED + launch review; also clear 51-commit review-446 gate first."
+  },
+  "ac6": false,
+  "fix_permitted": false,
+  "launch_permitted_now": false,
+  "p0_count": 0,
+  "p1_count": 0,
+  "p2_count": 0
+}
