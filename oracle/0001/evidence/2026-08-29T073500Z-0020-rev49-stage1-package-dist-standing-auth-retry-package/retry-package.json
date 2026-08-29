@@ -44,9 +44,11 @@
     "ac6": false,
     "wire20_permitted": false,
     "heavy_build_started": true,
-    "authorized_file_present": true,
-    "launch_permitted": true,
-    "launch_permitted_by": "2026-08-29T080500Z-0020-rev49-standing-auth-launch-package-review"
+    "authorized_file_present": false,
+    "launch_permitted": false,
+    "launch_permitted_by": "2026-08-29T080500Z-0020-rev49-standing-auth-launch-package-review",
+    "attempt_consumed": true,
+    "reason_launch_false": "073500Z attempt consumed SUCCESS exit=0 out vbraz0ir\u2026; same-drv check needs separate standing-auth package"
   },
   "preflight_required": [
     "make doctor",
@@ -74,5 +76,11 @@
   },
   "authorized_file": "AUTHORIZED",
   "authorizing_launch_review": "2026-08-29T080500Z-0020-rev49-standing-auth-launch-package-review",
-  "heavy_build_started_at_utc": "2026-08-29T08:05:34Z"
+  "heavy_build_started_at_utc": "2026-08-29T08:05:34Z",
+  "attempt_outcome": {
+    "done_exit": 0,
+    "wall_seconds": 4283.8,
+    "out": "vbraz0ir7mx6v7bf332g3cmgrzbxx70y",
+    "drv": "4k1kwii8r1h5n41gx6n74w3q77hqksqi"
+  }
 }
