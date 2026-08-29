@@ -2,14 +2,20 @@
   "evidence_id": "2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis",
   "files": {
     "README.md": "90c8b4a556611e6563432f96a1b91f5db8139e3bb3123a07142274301ea2547a",
-    "SHA256SUMS": "e1593eedab652a3f8a9667ef3fefd35784193a185896eca22bfbf2d0d1dec4bf",
+    "SHA256SUMS": "5bcb7632c0450af24e7532823adc9be037c4305938d534ca4eac4e78581425b0",
+    "adversarial-review-ACCEPT-2026-08-29T034000Z.json": "549457b22a8078b487fc89ee800a44045cad6e266c19ddb303cda033931181a3",
     "diagnosis.json": "fccdff08fd10804b1bac91dd8ce47342be396ce7e60cf29d24a9ad5a6ff6136b",
     "invalidated-gate-package-make-check-20260829T031210Z-manifest-incomplete.json": "bb9caaf3a48ecc29f83e081661855f7aded3800d07ca650579e84e08da8383b1",
     "invalidated-gate-package-make-check-20260829T031419Z-sampler-hash-drift.json": "dec31df5d518a0ee5a0ea46ef63e1bc31ad29460c35d615c7eafbcfbe6a8c4d8",
     "invalidated-package-make-check-20260829T031210Z-manifest-incomplete.log": "fcaa6c87c4427e7cc9292c2773248ae13ac38b308d0ac1ae3dabb68042e14ad4",
     "invalidated-package-make-check-20260829T031210Z-manifest-incomplete.marker": "42c6376c9de2d65d679b77db9d120cecd8b8e7883f564097f4a6d4feecd4bb3b",
     "invalidated-package-make-check-20260829T031419Z-sampler-hash-drift.log": "57e0fd71280e3b9d7d1c0fdfb976020ea9be5f6ae92bc6cd541d8fa0e979b214",
-    "invalidated-package-make-check-20260829T031419Z-sampler-hash-drift.marker": "e7ddd1ac23bbab4a56b7a278480d76b24781a6051be9146fba22fc4857223d17"
+    "invalidated-package-make-check-20260829T031419Z-sampler-hash-drift.marker": "e7ddd1ac23bbab4a56b7a278480d76b24781a6051be9146fba22fc4857223d17",
+    "package-make-check-20260829T032750Z.log": "158afa3a9022bf9652cef929e937ad55b4ccb8c41d4c30d75bebd208b5536e80",
+    "package-make-check-20260829T032750Z.marker": "a971f0ee24cddaa41b51c1e37a09b8b5366c73afe533703031a7222ef1c77d11",
+    "package-make-ready-20260829T033134Z.log": "69123a254fc6ee623d87766e043df0beb055348fda09fb5b872414c67f4358c0",
+    "package-make-ready-20260829T033134Z.marker": "30e6138addced7c48c4483e0195a3a28a1c215a40b4d2ed4fd12db2cd63c4b0d",
+    "serial-package-gates-check-ready-20260829T033134Z.json": "22f14fcc74ef62f5535ad7372b382a95fd7720eb7b1d0c960c571a3150442963"
   },
   "kind": "evidence_artifact_hashes",
   "schema_version": 1

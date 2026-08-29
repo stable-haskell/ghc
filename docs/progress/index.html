@@ -317,8 +317,8 @@
       <li class="active">Status · active</li>
       <li>Branch · master</li>
       <li>Profile · stable-ghc-9.14</li>
-      <li>Updated · 2026-08-29 12:30 KST</li>
-      <li>Clearance · <code>023500Z</code> consumed; sampler fingerprint re-frozen; diagnosis <code>031500Z</code></li>
+      <li>Updated · 2026-08-29 12:40 KST</li>
+      <li>Clearance · fix ACCEPT; prepare fresh deny-only ID (023500Z capture immutable)</li>
       <li>Live probe · prohibited</li>
     </ul>
   </header>
@@ -345,10 +345,10 @@
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: sampler-hash re-freeze + serial gates</h3>
-          <p>031419Z check invalidated: <code>darwin_ps_identity_remediation.nix_tree_attribution_sha256</code> drifted (<code>2a36e24c…</code>→<code>ee8f0b8f…</code>). Capture bytes immutable; remediation fingerprint re-frozen. Fresh serial check/ready then adversarial review. No live. No push.</p>
+          <h3>Current gate: fresh deny-only clearance after fix ACCEPT</h3>
+          <p>Adversarial ACCEPT (0 P0/P1; P2 topology-backfill residual). Serial check <code>032750Z</code> / ready <code>033134Z</code> EXIT 0. Prepare new-ID deny package; live false; no 023500Z retry. No push.</p>
         </div>
-        <span class="badge">sampler re-freeze · serial gates · NO LIVE · NO PUSH</span>
+        <span class="badge">ACCEPT · fresh deny ID · NO LIVE · NO PUSH</span>
       </div>
       <p class="muted" style="margin-top:1rem">
         063400Z rts race (base <code>2c780da1…</code>, fix <code>e7282a3d…</code>); 073400Z package-env fixed in 081200Z (<code>b8c58f6f…</code>); 082400Z dash-relative <code>-isrc</code>; 092800Z offline fix in <code>11071dc8…</code>; 094800Z in <code>77d5aae8…</code>; 095500Z infrastructure-invalid; 100800Z valid supervised wire; 101500Z in <code>2ac2acc0…</code>; 102900Z wire 6; 103000Z separate split falsified on wire 7 (<code>2208328d…</code>); 113200Z wire 7; 120900Z attached <code>-i&#123;abs&#125;</code> in <code>8e49b028…</code>; 122900Z wire 8 H2010 ord=1 <code>dest_root_not_writable</code>; 085500Z <code>h2010_abi_hash_install</code> in <code>ef2a80fb…</code>; 090600Z wire 9 Cabal-syntax held, hpc-bin <code>app/Main.hs</code>; 101800Z wire 10 falsified 101500Z; 103500Z relative main-is abs in <code>a8dcd96f…</code>; 111800Z wire 11 infrastructure-invalid; 114700Z review-246 reassessment (51 commits, freeze); <code>review-296</code> on <code>50be060</code> lifts freeze; 120500Z wire 12 valid supervision, libffi-clib fail, 103500Z unevaluated; 123900Z C keep-relative <code>14c75b4d…</code>; 124800Z wire 13 libffi+hpc-bin held, hsc2hs fail; 131500Z Revision 37 production-falsified wire 14; 138000Z relative <code>-source/src</code> discover (Revision 38); 144500Z wire 15 production-falsified Revision 38;         155200Z hold opened; 161600Z adversarial review result + errata; 162700Z hsc2hs diagnostic capture + wire 16; 170000Z wire 16 capture analysis — bare-<code>-i</code> consumes <code>-isrc/</code>; 174500Z Revision 40 bare-<code>-i</code> reset; 174600Z semantic wire 17 (<code>i1dm2zny…</code>) — GHC-82272 cleared, OptPOutStableError on <code>cbits/utils.c</code> Cc <code>@rsp</code> (<code>response file shadow root not writable</code>);         175100Z Revision 41 <code>writable_rsp_root</code> <code>-odir</code> fallback + confined absolute <code>@</code> (<code>84af39af…</code>); 102400Z semantic wire 18 success — out <code>1jsdhs6s…</code> / drv <code>4wma2186…</code> / exit 0 (one realization; not AC6);         112500Z wire 19 check-rebuild — Nix proved nondeterminism (<code>vpfkzw57…</code> vs <code>1jsdhs6s…</code>; 13556 file diffs; <code>bin/ghc</code> UUID+codesig only); 220000Z adversarial review hold — fix/retry/wire20 forbidden until <code>.hi</code> census and causal isolation.
@@ -528,7 +528,8 @@
         <li class="done"><span class="state">done</span><h3>Diagnose <code>.drv^out</code> attribution refusal</h3><p><code>031500Z</code>: step_4 stopped after non-token <code>70587</code>; never queried <code>70592</code>; refuse aborted remaining candidates.</p></li>
         <li class="done"><span class="state">done</span><h3>Candidate-identity abort fix + tests</h3><p>Exclude non-token local identity failures; continue step_4; token-bearer drift remains REFUSED. Failing-first + positive/boundary green.</p></li>
         <li class="done"><span class="state">done</span><h3>Invalidate 031419Z sampler-hash drift</h3><p>Expected <code>2a36e24c…</code> vs disk <code>ee8f0b8f…</code>; capture bytes unchanged; remediation fingerprint re-frozen.</p></li>
-        <li class="current"><span class="state">now</span><h3>Serial gates + adversarial review of fix</h3><p>Wall-capped check/ready; review fail-closed token path and Slice1. Fresh-ID deny clearance only after ACCEPT. No live. No push.</p></li>
+        <li class="done"><span class="state">done</span><h3>Serial gates + adversarial review of fix</h3><p>check <code>032750Z</code> / ready <code>033134Z</code> EXIT 0; ACCEPT 034000Z (0 P0/P1).</p></li>
+        <li class="current"><span class="state">now</span><h3>Prepare fresh deny-only clearance ID</h3><p>Retarget V6 to new evidence dir with sampler <code>ee8f0b8f…</code>; live/clearance/launchable false. No live. No push.</p></li>
         <li class="done"><span class="state">done</span><h3>Immutable denied-clearance record (003500Z)</h3><p>Operator denial at <code>27d4a3b</code> (3 P0 / 9 P1 / 2 P2); corrections review permits integrating corrected immutable denial record after independent review; historical <code>commit_permitted</code>/<code>staged_evidence_integration_as_is</code> false for proposal/pre-correction package only; binding tests remediated to isolated temp roots; this directory will not receive live artifacts or <code>execution-review.json</code>.</p></li>
         <li class="pending"><span class="state">pending</span><h3>P0 remediation + new evidence directory before live probe</h3><p>Requires P0-03 daemon disappearance + remaining supervision/teardown evidence, revised contract with new <code>required_execution_evidence_id</code>, fresh adversarial clearance, then operator execution review in a <strong>new</strong> evidence directory; not Rev47 build.</p></li>
         <li class="done"><span class="state">done</span><h3>Design bounded includes/$out fix</h3><p>Address both Cabal <code>-I$out</code> and outdir/stubdir→includes. Failing-first tests. Implemented as Revision 42.</p></li>
@@ -678,9 +679,9 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next required action</span>
-        <p class="step">Fresh serial check/ready after sampler-hash re-freeze, then adversarial review of the candidate-identity abort fix. Fresh-ID deny clearance only after ACCEPT. Capture bytes on <code>023500Z</code> stay immutable. No live. No push. <span class="sr-only">Freeze lifted</span></p>
+        <p class="step">Prepare and commit a fresh new-ID deny-only one-shot clearance with updated sampler fingerprint; keep live prohibited. No same-package retry on <code>023500Z</code>. No push. <span class="sr-only">Freeze lifted</span></p>
         <div class="guardrails" aria-label="Next-step guardrails">
-          <span class="badge">ee8f0b8f sampler</span><span class="badge">serial gates</span><span class="badge">capture immutable</span><span class="badge">no live</span><span class="badge">no push</span>
+          <span class="badge">ACCEPT</span><span class="badge">fresh deny ID</span><span class="badge">live false</span><span class="badge">no 023500Z retry</span><span class="badge">no push</span>
         </div>
       </div>
       <p class="muted" style="margin-top:1rem">

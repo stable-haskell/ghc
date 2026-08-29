@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "kind": "serial_package_gates_check_ready",
+  "evidence_id": "2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis",
+  "check": {
+    "log": "package-make-check-20260829T032750Z.log",
+    "marker": "package-make-check-20260829T032750Z.marker",
+    "exit": 0,
+    "stamp": "20260829T032750Z"
+  },
+  "ready": {
+    "log": "package-make-ready-20260829T033134Z.log",
+    "marker": "package-make-ready-20260829T033134Z.marker",
+    "exit": 0,
+    "stamp": "20260829T033134Z"
+  },
+  "invalidated_prior": [
+    "invalidated-package-make-check-20260829T031210Z-manifest-incomplete.log",
+    "invalidated-package-make-check-20260829T031419Z-sampler-hash-drift.log"
+  ],
+  "harness": "scripts/d9c_serial_gate_harness.py",
+  "wall_seconds": 2400,
+  "live_probe_permitted": false,
+  "fix_head": "5a934f820aa76b466aaeb9c4f9ea1c785a44f16e",
+  "sampler_sha256": "ee8f0b8f001a27d8dcd290f6b651d816cb2fa42513e1b6a97a7d7a6704f5f6aa",
+  "023500Z_capture_result_sha256": "6ac5e648dc28c736bf2a5ca88d4eac2998e1f1d237694f7d96142743a91289f0"
+}
