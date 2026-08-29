@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_attempt_consumed",
+  "evidence_id": "2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "attempt_budget": 1,
+  "attempt_index": 1,
+  "retry_permitted": false,
+  "outcome": "token-association-failure",
+  "classification_reason": "zero_daemon_candidates_while_alive",
+  "first_poll_unavailable_race": true,
+  "stop_reason": null,
+  "attribution_worst_state": "ok",
+  "builder_window_classification": "token_association_failure",
+  "pid_reuse_detected": false,
+  "associated_daemon_pid": null,
+  "polls_while_client_alive": 169,
+  "polls_with_daemon_candidate": 0,
+  "client_exit_elapsed_seconds": 45.698342624999995,
+  "supervisor_exit_code": 0,
+  "client_argv_last": "/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv^out",
+  "authorization_removed_after_attempt": true,
+  "live_probe_permitted_after": false,
+  "clearance_granted_after": false,
+  "launchable_after": false,
+  "same_package_retry_forbidden": true,
+  "capture_log": "supervised-capture-20260829T035334Z.log",
+  "attribution_probe_result_sha256": "78784d49bd5578e51d32881c27014d7044c535d5ecd6f210776e34137914e831",
+  "probe_stderr_excerpt": "this derivation will be built:\n  /nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv\nbuilding '/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv'...\n",
+  "note": "One rule-14 attempt on 034500Z with .drv^out after ACCEPT 034800Z / grant e6e72d0: nix began and completed the stimulus build (~45.7s, 169 polls); soft-continue held (stop_reason null, worst_state ok, pid_reuse_detected false). Classification zero_daemon_candidates_while_alive / token_association_failure despite step_4 querying [63990,94611]; process-shape no_process_rows_recorded; associated_daemon_pid null. Store output path present after attempt. Attempt consumed; no same-package retry; deny wiring restored. Store out path deleted after capture to restore output-absent baseline for post-capture gates; presence-after-attempt remains recorded.",
+  "stimulus_output_present_after_attempt": true,
+  "stimulus_output_path": "/nix/store/0sdwkdlnfp62qb9mdz24r0yhxlg7l1d4-d9c-attribution-probe-stimulus",
+  "discovery_snapshot": {
+    "client_pgid": 94604,
+    "nix_candidate_pids": [
+      63990,
+      94604,
+      94611
+    ],
+    "step_4_nix_args_pids": [
+      63990,
+      94611
+    ],
+    "polls_with_daemon_candidate": 0,
+    "process_shape_status": "unavailable",
+    "process_shape_reason": "no_process_rows_recorded"
+  },
+  "stimulus_output_deleted_after_to_restore_absent_baseline": true,
+  "stimulus_output_delete_log": "/tmp/jvm-ghc-034500Z-stimulus-output-delete.log"
+}

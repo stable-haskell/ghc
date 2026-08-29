@@ -1,6 +1,12 @@
 {
   "schema_version": 1,
   "kind": "bounded_non_live_green_summary",
+  "evidence_id": "2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "focused_tests_pending_package_commit": false,
+  "invalidation_record": "invalidated-gate-slice1-protected-surface-2026-08-28T1320Z.json",
+  "preflight_flake_invalidation_record": "invalidated-gate-preflight-launchbinding-flake-2026-08-28T135600Z.json",
+  "fix_accept_review": "../2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis/adversarial-review-ACCEPT-2026-08-29T034000Z.json",
+  "oneshot_focused_ok": true,
   "tests_run": 51,
   "ok": true,
   "suites": [
@@ -8,8 +14,11 @@
     "tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv",
     "tests.provenance.test_d9c_023500Z_candidate_identity_abort"
   ],
-  "note": "034500Z launch flip after ACCEPT 034800Z; AUTHORIZED present; deny fixtures remain deny; 023500Z immutable.",
+  "note": "034500Z attempt consumed; deny restored; AUTHORIZED removed; capture 78784d49\u2026; no retry.",
   "green_output": "green-test-output-focused.txt",
-  "focused_output_sha256": "1d2fb9691125f52f9833a291e7a5f59e3dcfed8126235a4e0701037ad727bcfb",
-  "accept_review": "adversarial-review-ACCEPT-2026-08-29T034800Z.json"
+  "focused_output_sha256": "db926dd39db3e92ccfe8600d897406bdadfcd270798ca35b6af983fb2d67d5bd",
+  "accept_review": "adversarial-review-ACCEPT-2026-08-29T034800Z.json",
+  "attempt_consumed": "attempt-consumed.json",
+  "serial_check7_ready7_binding": "serial-check7-ready7-binding.json",
+  "hold_prior": "hold-prior-packages.json"
 }

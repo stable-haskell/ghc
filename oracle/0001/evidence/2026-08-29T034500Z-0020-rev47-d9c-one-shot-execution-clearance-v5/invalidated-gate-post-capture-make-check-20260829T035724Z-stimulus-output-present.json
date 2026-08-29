@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate_capture",
+  "stamp": "20260829T035724Z",
+  "gate": "make check",
+  "check_exit": 2,
+  "not_green": true,
+  "failure_class": "stimulus_output_present_after_capture",
+  "stimulus_output_path": "/nix/store/0sdwkdlnfp62qb9mdz24r0yhxlg7l1d4-d9c-attribution-probe-stimulus",
+  "detail": "Post-capture make check failed because the rule-14 attempt realized the stimulus out path; default-hook preflight tests then saw HOLD_OUTPUT_PRESENT. Invalidate this gate; delete store path to restore output-absent baseline; re-run unique serial check.",
+  "log": "invalidated-post-capture-make-check-20260829T035724Z-stimulus-output-present.log",
+  "marker": "invalidated-post-capture-make-check-20260829T035724Z-stimulus-output-present.marker",
+  "usable_as_gate": false,
+  "live_probe_permitted": false,
+  "log_sha256": "41785121271cd7006768da66e03caa49cba7ad6243b8ead81199567c3a4bbdd4",
+  "marker_sha256": "3b252a08a8821946d2894972b93da8c8c02cc69b21ca6537a692c5e43f5715dd"
+}
