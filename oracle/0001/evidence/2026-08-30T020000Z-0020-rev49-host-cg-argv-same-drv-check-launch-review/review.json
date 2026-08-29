@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "independent_design_launch_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-30T020000Z-0020-rev49-host-cg-argv-same-drv-check-launch-review",
+  "subject_design": "2026-08-30T015000Z-0020-rev49-host-cg-argv-same-drv-check-design",
+  "verdict": "ACCEPT",
+  "design_accepted": true,
+  "launch_permitted": true,
+  "heavy_build_permitted": true,
+  "wire20_permitted": false,
+  "ac6": false,
+  "smallest_second_host_live_argv_sample": true,
+  "p0": [],
+  "p1": [],
+  "p2": [
+    "recompute D12 tokens from harvest at compare time",
+    "cross-realization may still be insufficient if tokens match",
+    "record check-out path explicitly in package"
+  ],
+  "verdict_text": "ACCEPT one Rule-14 supervised nix-build --check of cqdyhxrj after package gates + AUTHORIZED. No flake flip. Not AC6/wire20."
+}

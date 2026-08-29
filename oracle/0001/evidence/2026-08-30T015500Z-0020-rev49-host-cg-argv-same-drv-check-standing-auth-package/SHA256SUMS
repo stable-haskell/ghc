@@ -1,0 +1,8 @@
+18414e9134f6e19bfcb8ea036be70ea63dd8f038512e5cbe717af9125560d6f3  ./AUTHORIZED
+dd6e4283bd4fe31f3eb54f90a373509dd989490e8342a94291eadd3dcae9e1f2  ./README.md
+f9d7b49ca85ced5db30129ad8bde87e4edfca5518570a339ea3dbac5beee1608  ./retry-package.json
+5696f752fdd09f4175f5a42ed44f94ca1abbee8b79156ca6c668ec334aae4817  ./serial-gates/package-make-check-20260830T015336Z.log
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./serial-gates/package-make-check-20260830T015336Z.marker
+294b38af2320cd59e9cc9a154ee54d1f98fc3884fa166f148379aa9019ef0488  ./serial-gates/package-make-ready-20260830T015715Z.log
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./serial-gates/package-make-ready-20260830T015715Z.marker
+f10743faf77c73a08ea7c4297bc524fdaf16decefc241b3e9c0faa66d35cfd30  ./supervise_nix_build.py

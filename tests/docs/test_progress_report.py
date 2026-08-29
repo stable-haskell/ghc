@@ -110,6 +110,8 @@ class ProgressReportTests(unittest.TestCase):
         self.assertIn("001500Z", self.source)
         self.assertIn("cross_realization_host_componentsgraph_live_argv_comparison", self.source)
         self.assertIn("e1be0f64", self.source)
+        self.assertIn("020000Z", self.source)
+        self.assertIn("cqdyhxrj", self.source)
         self.assertIn("174500Z", self.source)
         self.assertIn("174600Z", self.source)
         self.assertIn("175100Z", self.source)

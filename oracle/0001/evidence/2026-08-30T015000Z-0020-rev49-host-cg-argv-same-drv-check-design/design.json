@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "kind": "fix_design",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "design_id": "2026-08-30T015000Z-0020-rev49-host-cg-argv-same-drv-check-design",
+  "title": "Second host ComponentsGraph live argv via same-drv --check of capture-enabled cqdyhxrj",
+  "parent_facts": [
+    "001500Z ACCEPT: exact member unnamed; gap cross_realization_host_componentsgraph_live_argv_comparison",
+    "132000Z first host harvest on out 3h1j8bps (flag hash e1be0f64); drv cqdyhxrj embeds GHC_JVM_OPTP_CG_ARGV_CAPTURE=1",
+    "Host --with-compiler wrap already in that drv (e4-bootstrap); no flake toggle required for same-drv --check"
+  ],
+  "objective": "Obtain exactly one additional host post-rewrite ComponentsGraph argv sample under the same capture-enabled derivation for cross-realization D12 token comparison.",
+  "exact_design": {
+    "action": "one supervised offline nix-build --check of /nix/store/cqdyhxrjf47gfqc6bccgf1m0wrc32v2r-ghc-jvm-native-oracle-9.14.drv",
+    "code_change": false,
+    "flake_toggle": false,
+    "new_telemetry": false,
+    "why_same_drv_check": "Capture and host routing are already baked into cqdyhxrj buildPhase; --check re-realizes without editing flake or helpers",
+    "baseline_out_preserve": "3h1j8bps6mh9gj1ba3ah2a5jpbim2g78-ghc-jvm-native-oracle-9.14",
+    "baseline_host_record": "2026-08-29T132000Z-…/harvested-cg-argv-capture/cg-argv-60466-…-c657defe.json",
+    "baseline_d12_token_sha256": "2989fdb6d020981ec5cc31320e959767f892c57d20664fbf6aa71c46cb149fb1",
+    "comparison_scope": "D12-mapped tokens only (-I, -optP/-optP-include, -outputdir/-odir/-hidir/-stubdir); picPOpts presence; do not treat sandbox -optc/-ghcversion-file as cpp members",
+    "success_for_sample": "check produces a second out with ≥1 host OptPCgArgvCapture record (exit 1 nondeterminism is expected and useful)",
+    "member_naming_rule": "name exact fingerprintDynFlags member only if host D12 token sets differ between baseline and check in exactly one mapped class; if equal tokens with unequal flag hashes, record insufficiency"
+  },
+  "non_goals": [
+    "new wrapper/logger/telemetry",
+    "flake optpCgArgvCaptureBuild flip",
+    "test weakening",
+    "AC6 claim from one --check",
+    "wire20",
+    "push"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "check": true
+  },
+  "immutable_argv_template": [
+    "nix-build",
+    "/nix/store/cqdyhxrjf47gfqc6bccgf1m0wrc32v2r-ghc-jvm-native-oracle-9.14.drv",
+    "--check",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "-o",
+    ".cache/native-ghc-standing-auth-rev49-host-cg-argv-same-drv-check"
+  ],
+  "acceptance_for_launch": [
+    "Independent design/launch review ACCEPT",
+    "Package-local make check + make ready EXIT 0",
+    "AUTHORIZED present",
+    "Durable supervise (background shell, not short-lived nohup&)"
+  ],
+  "parent_gap": "cross_realization_host_componentsgraph_live_argv_comparison"
+}

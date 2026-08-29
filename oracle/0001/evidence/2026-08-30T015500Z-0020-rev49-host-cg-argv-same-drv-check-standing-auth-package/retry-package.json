@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-same-drv-check-package",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T015500Z-0020-rev49-host-cg-argv-same-drv-check-standing-auth-package",
+  "goal_id": "0020",
+  "revision": 49,
+  "bound_head": "807c7d1364915b6be80f775505fb3f9914ca404b",
+  "bound_head_short": "807c7d1",
+  "implement_commit": "71398a12898aff9f03a868e7665a12c9a3edff5f",
+  "authorizing_design": "2026-08-30T015000Z-0020-rev49-host-cg-argv-same-drv-check-design",
+  "authorizing_launch_review": "2026-08-30T020000Z-0020-rev49-host-cg-argv-same-drv-check-launch-review",
+  "parent_gap": "cross_realization_host_componentsgraph_live_argv_comparison",
+  "architecture_review_tag": "review-496",
+  "standing_operator_authorization": "AGENTS.md rule 14 (after design/launch review ACCEPT + AUTHORIZED file)",
+  "helper_sha256": "df855dd25a4d929f558633bf665e688f8bc62b434c2ce7bcc9b2eaef8bec6f84",
+  "cabal_e1_sha256": "ab9ad5559518dbab2dc07763d21489c043c5d5c45d3a243055a9bbc1bbb4fc35",
+  "drv": "/nix/store/cqdyhxrjf47gfqc6bccgf1m0wrc32v2r-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/3h1j8bps6mh9gj1ba3ah2a5jpbim2g78-ghc-jvm-native-oracle-9.14",
+  "baseline_out_valid": true,
+  "baseline_host_record": "2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package/harvested-cg-argv-capture/cg-argv-60466-1788010990451347000-c657defe.json",
+  "capture_baked_in_drv": true,
+  "flake_toggle_required": false,
+  "code_change": false,
+  "not_wire_20": true,
+  "permitted_action_after_authorized": "exactly one supervised offline nix-build --check of cqdyhxrj (preserve baseline 3h1j8bps; --max-jobs 1 --cores 4; substitute false; no --rebuild; wall 14400; no-output 3600); harvest check-out host OptPCgArgvCapture; compare D12 tokens",
+  "immutable_argv_template": [
+    "nix-build",
+    "/nix/store/cqdyhxrjf47gfqc6bccgf1m0wrc32v2r-ghc-jvm-native-oracle-9.14.drv",
+    "--check",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "-o",
+    ".cache/native-ghc-standing-auth-rev49-host-cg-argv-same-drv-check"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "check": true
+  },
+  "gates": {
+    "ac6": false,
+    "wire20_permitted": false,
+    "heavy_build_started": false,
+    "authorized_file_present": true,
+    "launch_permitted": true,
+    "attempt_consumed": false,
+    "launch_permitted_by": "2026-08-30T020000Z-0020-rev49-host-cg-argv-same-drv-check-launch-review"
+  },
+  "serial_gates": {
+    "make_check": {
+      "stamp": "20260830T015336Z",
+      "marker": "serial-gates/package-make-check-20260830T015336Z.marker",
+      "check_exit": 0,
+      "log": "serial-gates/package-make-check-20260830T015336Z.log"
+    },
+    "make_ready": {
+      "stamp": "20260830T015715Z",
+      "marker": "serial-gates/package-make-ready-20260830T015715Z.marker",
+      "ready_exit": 0,
+      "log": "serial-gates/package-make-ready-20260830T015715Z.log"
+    }
+  },
+  "authorized_file": "AUTHORIZED"
+}
