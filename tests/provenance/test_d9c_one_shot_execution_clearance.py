@@ -489,6 +489,45 @@ class OneShotBindingProvenanceTests(unittest.TestCase):
             sum(1 for ln in ready.read_text(errors="replace").splitlines() if ln.startswith("READY:")),
             1,
         )
+        self.assertEqual(
+            sum(
+                1
+                for ln in check.read_text(errors="replace").splitlines()
+                if ln.startswith("CHECK_EXIT:")
+            ),
+            1,
+        )
+        self.assertEqual(
+            sum(
+                1
+                for ln in ready.read_text(errors="replace").splitlines()
+                if ln.startswith("READY_EXIT:")
+            ),
+            1,
+        )
+        self.assertEqual(serial["make_check7"]["numeric_exit_line"], "CHECK_EXIT:0")
+        self.assertEqual(serial["make_ready7"]["numeric_exit_line"], "READY_EXIT:0")
+        self.assertRegex(
+            serial["make_check7"]["terminal_marker_text"],
+            r"^TERMINAL_MARKER check_exit=0 ",
+        )
+        self.assertRegex(
+            serial["make_ready7"]["terminal_marker_text"],
+            r"^TERMINAL_MARKER ready_exit=0 ",
+        )
+        self.assertNotIn("CHECK_EXIT", serial["make_check7"]["terminal_marker_text"].split("=", 1)[1])
+        self.assertNotIn("READY_EXIT", serial["make_ready7"]["terminal_marker_text"].split("=", 1)[1])
+        # Malformed literal-EXIT sidecars remain invalidated, never rebound as green.
+        for inv in (
+            serial["invalidated_harness_marker_check"],
+            serial["invalidated_harness_marker_ready"],
+        ):
+            row = json.loads((EVIDENCE / inv).read_text(encoding="utf-8"))
+            self.assertIs(row["usable_as_gate"], False)
+            self.assertTrue(
+                "CHECK_EXIT" in row["terminal_marker_text"]
+                or "READY_EXIT" in row["terminal_marker_text"]
+            )
         slice1 = json.loads(
             (EVIDENCE / "protected-slice1-binding.json").read_text(encoding="utf-8")
         )

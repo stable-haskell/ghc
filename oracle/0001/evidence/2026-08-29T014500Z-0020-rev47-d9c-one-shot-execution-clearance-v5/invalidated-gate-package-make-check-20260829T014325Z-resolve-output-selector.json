@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate",
+  "gate": "make check",
+  "label": "014500Z-package-make-check-resolve-output-selector",
+  "timestamp_utc": "2026-08-29T014325Z",
+  "usable_as_gate": false,
+  "outcome": "fail",
+  "exit_code": 2,
+  "log_path": "invalidated-package-make-check-20260829T014325Z-resolve-output-selector.log",
+  "log_sha256": "12de2bac7dd21bfc5fb1e50b9ebd55739f93f0f9f0b74c77380199e196ae3052",
+  "marker_path": "invalidated-package-make-check-20260829T014325Z-resolve-output-selector.marker",
+  "marker_sha256": "814a43d959ed14643a4c50094c69aa499d94425141daf494df24c385a9d87b5d",
+  "final_markers": [
+    "CHECK:2"
+  ],
+  "error_count": 20,
+  "root_cause": "assert_client_argv_requests_derivation_outputs was wired into generic resolve_pinned_client_argv via _launch_argv_checks, breaking historical schema<6 and denied/consumed bare-.drv contract load/resolve during make check",
+  "correction": "Move .drv^out enforcement to schema-6 AUTHORIZED preflight / pre-Popen boundary; keep bare-.drv readable for historical verification",
+  "live_probe_permitted": false
+}

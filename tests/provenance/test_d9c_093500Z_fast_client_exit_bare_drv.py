@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""093500Z bare-.drv reproducer + active .drv^out standing installable gates.
+"""093500Z bare-.drv reproducer + active .drv^out launch-boundary gates.
 
-Consumed ``093500Z`` capture facts stay immutable. Active V6/one-shot binding
-uses ``.drv^out``. Standing/preflight reject bare, empty, wrong, and ``^*``
-selectors so a bare ``.drv`` cannot regain clearance.
+Consumed ``093500Z`` capture facts stay immutable and bare-``.drv`` contracts
+remain readable/resolvable. Output-selector enforcement lives on the schema-6
+AUTHORIZED preflight / pre-Popen boundary (not generic resolve), so historical
+schema<6 fixtures keep loading while authorized active bare installables cannot
+launch. Standing/preflight reject bare, empty, wrong, and ``^*`` selectors.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -27,13 +31,19 @@ from d9c_one_shot_execution_clearance import (  # noqa: E402
     nix_installable_is_bare_store_drv,
     parse_drv_output_installable,
 )
+from d9c_subprocess_budget import BoundedSubprocessResult, PreflightDeadline  # noqa: E402
 from d9c_supervision_contract import (  # noqa: E402
     REQUIRED_V6_EXECUTION_EVIDENCE_ID,
     V6_PROBE_CONTRACT,
+    d9c_supervision_deadlines_from_probe_contract,
     load_v6_probe_contract,
 )
 from d9c_live_attribution_probe import (  # noqa: E402
+    HOLD_NO_LAUNCH,
+    ResolvedProbeContract,
+    _assert_schema6_authorized_output_installable,
     _launch_argv_checks,
+    preflight_probe_launch,
     resolve_pinned_client_argv,
 )
 
@@ -60,6 +70,21 @@ OUT_PATH = (
 )
 SLICE1 = ROOT / "tests/provenance/test_d9c_p0_slice1_subprocess_deadlines.py"
 SLICE1_HASH = "602d20cad31cc85ea269863a8a9f24b5a34a7857"
+INVALIDATED_RESOLVE_LOG = (
+    "invalidated-package-make-check-20260829T014325Z-resolve-output-selector.log"
+)
+INVALIDATED_RESOLVE_MARKER = (
+    "invalidated-package-make-check-20260829T014325Z-resolve-output-selector.marker"
+)
+INVALIDATED_RESOLVE_GATE = (
+    "invalidated-gate-package-make-check-20260829T014325Z-resolve-output-selector.json"
+)
+INVALIDATED_RESOLVE_LOG_SHA256 = (
+    "12de2bac7dd21bfc5fb1e50b9ebd55739f93f0f9f0b74c77380199e196ae3052"
+)
+INVALIDATED_RESOLVE_MARKER_SHA256 = (
+    "814a43d959ed14643a4c50094c69aa499d94425141daf494df24c385a9d87b5d"
+)
 
 BASE_ARGV = [
     "nix",
@@ -83,6 +108,87 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _completed(
+    args,
+    *,
+    returncode=0,
+    stdout="",
+    stderr="",
+    deadline_monotonic: float | None = None,
+) -> BoundedSubprocessResult:
+    return BoundedSubprocessResult(
+        args=list(args),
+        returncode=returncode,
+        stdout=stdout,
+        stderr=stderr,
+        child_pid=4242,
+        reaped=True,
+        deadline_monotonic=deadline_monotonic,
+    )
+
+
+def _absent_preflight_side_effect(out_path: str):
+    def side_effect(cmd, **kwargs):
+        args = list(cmd)
+        deadline = kwargs.get("deadline")
+        dm = (
+            deadline.deadline_monotonic
+            if deadline is not None and hasattr(deadline, "deadline_monotonic")
+            else None
+        )
+        if args[:3] == ["nix-store", "-q", "--outputs"]:
+            return _completed(args, stdout=f"{out_path}\n", deadline_monotonic=dm)
+        if args[:2] == ["nix", "path-info"] and "--recursive" not in args:
+            return _completed(
+                args,
+                returncode=1,
+                stderr=f"error: path '{out_path}' is not a valid store path",
+                deadline_monotonic=dm,
+            )
+        if args[:2] == ["nix", "path-info"]:
+            return _completed(args, stdout=f"{out_path}\n", deadline_monotonic=dm)
+        if args[:2] == ["nix", "show-config"]:
+            return _completed(args, stdout="sandbox = true\n", deadline_monotonic=dm)
+        if args[:3] == ["ps", "-ax", "-o"]:
+            return _completed(args, stdout="    1 launchd\n", deadline_monotonic=dm)
+        if args == ["vm_stat"]:
+            return _completed(
+                args,
+                stdout=(
+                    "Mach Virtual Memory Statistics: (page size of 4096 bytes)\n"
+                    "Pages active: 100.\nPages wired down: 100.\n"
+                    "Pages occupied by compressor: 100.\n"
+                ),
+                deadline_monotonic=dm,
+            )
+        raise AssertionError(args)
+
+    return side_effect
+
+
+def _write_authorized_gate(evidence: Path) -> None:
+    (evidence / "AUTHORIZED").write_bytes(b"")
+    (evidence / "authorized.json").write_text("{}\n", encoding="utf-8")
+
+
+def _v6_deadline(contract: dict) -> PreflightDeadline:
+    return PreflightDeadline.from_deadlines(
+        d9c_supervision_deadlines_from_probe_contract(contract),
+        started_monotonic=0.0,
+    )
+
+
+def _resolved_mutated_contract(path: Path, contract: dict) -> ResolvedProbeContract:
+    """Write a mutated schema-6 mapping once; bind preflight to those bytes only."""
+    raw = (json.dumps(contract, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    path.write_bytes(raw)
+    return ResolvedProbeContract(
+        path=path.resolve(),
+        raw_bytes=raw,
+        sha256=hashlib.sha256(raw).hexdigest(),
+    )
+
+
 class Preserved093500ZFastExitReproducerTests(unittest.TestCase):
     def test_capture_result_bytes_and_timing_shape(self) -> None:
         result_path = CONSUMED_093500Z / "attribution-probe-result.json"
@@ -99,17 +205,45 @@ class Preserved093500ZFastExitReproducerTests(unittest.TestCase):
         self.assertEqual((CONSUMED_093500Z / "probe.stdout").read_bytes(), b"")
         self.assertEqual((CONSUMED_093500Z / "probe.stderr").read_bytes(), b"")
 
-    def test_consumed_contract_bare_drv_immutable_and_fail_closed(self) -> None:
-        contract = json.loads(
-            (CONSUMED_093500Z / "probe-contract.json").read_text(encoding="utf-8")
-        )
+    def test_consumed_contract_bare_drv_immutable_readable_not_launchable(self) -> None:
+        path = CONSUMED_093500Z / "probe-contract.json"
+        contract = json.loads(path.read_text(encoding="utf-8"))
         argv = list(contract["client_argv_exact"])
+        self.assertEqual(contract["schema_version"], 6)
+        self.assertEqual(
+            contract["evidence_id"],
+            "2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+        )
         self.assertEqual(argv[-1], BARE_DRV)
         self.assertTrue(nix_installable_is_bare_store_drv(argv[-1]))
-        # After the standing wire-up, bare .drv cannot pass standing shape.
+        # Historical denied/consumed: load + generic resolve remain OK (read-only).
+        _launch_argv_checks(contract, argv)
+        resolved = resolve_pinned_client_argv(contract)
+        self.assertEqual(resolved[-1], BARE_DRV)
+        # Standing clearance shape still refuses bare (cannot regain clearance).
         with self.assertRaises(OneShotClearanceError) as ctx:
             assert_client_argv_standing_shape(argv)
         self.assertIn("bare store .drv", str(ctx.exception))
+        # AUTHORIZED preflight still refuses bare before LAUNCH_OK / Popen.
+        out = "/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus"
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Path(tmp)
+            _write_authorized_gate(evidence)
+            bound = _resolved_mutated_contract(
+                evidence / "probe-contract.json", contract
+            )
+            with mock.patch(
+                "d9c_subprocess_budget.run_preflight_subprocess",
+                side_effect=_absent_preflight_side_effect(out),
+            ):
+                result = preflight_probe_launch(
+                    evidence,
+                    bound,
+                    preflight_deadline=_v6_deadline(contract),
+                )
+        self.assertEqual(result.launch_decision, HOLD_NO_LAUNCH)
+        self.assertEqual(result.client_argv, [])
+        self.assertIn("bare store .drv", result.detail)
 
     def test_diagnosis_dry_run_contrast_preserved(self) -> None:
         bare = (DIAG / "dry-run-bare-drv.stderr").read_text(encoding="utf-8")
@@ -163,7 +297,7 @@ class BareDrvInstallableBoundaryTests(unittest.TestCase):
         self.assertEqual(REQUIRED_DRV_OUTPUT_SELECTOR, "out")
 
 
-class OutputInstallableStandingRequirementTests(unittest.TestCase):
+class OutputInstallableLaunchBoundaryTests(unittest.TestCase):
     def test_active_contract_uses_drv_out_and_passes_standing(self) -> None:
         self.assertEqual(ONE_SHOT_EVIDENCE_ID, ACTIVE.name)
         self.assertEqual(REQUIRED_V6_EXECUTION_EVIDENCE_ID, ACTIVE.name)
@@ -176,6 +310,11 @@ class OutputInstallableStandingRequirementTests(unittest.TestCase):
         _launch_argv_checks(contract, argv)
         resolved = resolve_pinned_client_argv(contract)
         self.assertEqual(resolved[-1], OUT_INSTALLABLE)
+
+    def test_generic_launch_argv_checks_do_not_reject_bare(self) -> None:
+        """Regression: output selector must not live in generic resolve checks."""
+        contract = load_v6_probe_contract()
+        _launch_argv_checks(contract, BASE_ARGV + [BARE_DRV])
 
     def test_out_accepted_bare_rejected(self) -> None:
         assert_client_argv_requests_derivation_outputs(BASE_ARGV + [OUT_INSTALLABLE])
@@ -204,11 +343,105 @@ class OutputInstallableStandingRequirementTests(unittest.TestCase):
         self.assertIn("^out", detail)
         self.assertIn("*", detail)
 
-    def test_preflight_launch_checks_reject_bare(self) -> None:
+    def test_authorized_active_bare_drv_refused_before_launch_ok(self) -> None:
+        contract = json.loads(json.dumps(load_v6_probe_contract()))
+        contract["client_argv_exact"] = list(BASE_ARGV) + [BARE_DRV]
+        out = "/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus"
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Path(tmp)
+            _write_authorized_gate(evidence)
+            bound = _resolved_mutated_contract(
+                evidence / "probe-contract.json", contract
+            )
+            with mock.patch(
+                "d9c_subprocess_budget.run_preflight_subprocess",
+                side_effect=_absent_preflight_side_effect(out),
+            ):
+                result = preflight_probe_launch(
+                    evidence,
+                    bound,
+                    preflight_deadline=_v6_deadline(contract),
+                )
+        self.assertEqual(result.launch_decision, HOLD_NO_LAUNCH)
+        self.assertEqual(result.client_argv, [])
+        self.assertIn("bare store .drv", result.detail)
+
+    def test_authorized_active_drv_out_passes_preflight_launch(self) -> None:
         contract = load_v6_probe_contract()
+        out = "/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus"
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Path(tmp)
+            _write_authorized_gate(evidence)
+            with mock.patch(
+                "d9c_subprocess_budget.run_preflight_subprocess",
+                side_effect=_absent_preflight_side_effect(out),
+            ):
+                result = preflight_probe_launch(
+                    evidence,
+                    contract,
+                    preflight_deadline=_v6_deadline(contract),
+                )
+        self.assertEqual(result.launch_decision, "LAUNCH_OK")
+        self.assertEqual(result.client_argv[-1], OUT_INSTALLABLE)
+
+    def test_authorized_active_star_and_empty_refused_before_launch_ok(self) -> None:
+        base = json.loads(json.dumps(load_v6_probe_contract()))
+        out = "/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus"
+        for installable, needle in (
+            (BARE_DRV + "^*", "*"),
+            (BARE_DRV + "^", "empty output selector"),
+            (BARE_DRV + "^bin", "bin"),
+        ):
+            contract = json.loads(json.dumps(base))
+            contract["client_argv_exact"] = list(BASE_ARGV) + [installable]
+            with tempfile.TemporaryDirectory() as tmp:
+                evidence = Path(tmp)
+                _write_authorized_gate(evidence)
+                bound = _resolved_mutated_contract(
+                    evidence / "probe-contract.json", contract
+                )
+                with mock.patch(
+                    "d9c_subprocess_budget.run_preflight_subprocess",
+                    side_effect=_absent_preflight_side_effect(out),
+                ):
+                    result = preflight_probe_launch(
+                        evidence,
+                        bound,
+                        preflight_deadline=_v6_deadline(contract),
+                    )
+            self.assertEqual(result.launch_decision, HOLD_NO_LAUNCH, installable)
+            self.assertEqual(result.client_argv, [])
+            self.assertIn(needle, result.detail)
+
+    def test_schema6_pre_popen_helper_matches_exact_out_policy(self) -> None:
+        _assert_schema6_authorized_output_installable(BASE_ARGV + [OUT_INSTALLABLE])
         with self.assertRaises(ValueError) as ctx:
-            _launch_argv_checks(contract, BASE_ARGV + [BARE_DRV])
+            _assert_schema6_authorized_output_installable(BASE_ARGV + [BARE_DRV])
         self.assertIn("bare store .drv", str(ctx.exception))
+
+
+class ResolveOutputSelectorRegressionGateTests(unittest.TestCase):
+    def test_preserved_014325Z_make_check_log_and_marker(self) -> None:
+        gate = json.loads((ACTIVE / INVALIDATED_RESOLVE_GATE).read_text(encoding="utf-8"))
+        self.assertEqual(gate["final_markers"], ["CHECK:2"])
+        self.assertEqual(gate["error_count"], 20)
+        self.assertEqual(gate["exit_code"], 2)
+        self.assertIs(gate["usable_as_gate"], False)
+        self.assertIs(gate["live_probe_permitted"], False)
+        log_path = ACTIVE / gate["log_path"]
+        marker_path = ACTIVE / gate["marker_path"]
+        self.assertEqual(log_path.name, INVALIDATED_RESOLVE_LOG)
+        self.assertEqual(marker_path.name, INVALIDATED_RESOLVE_MARKER)
+        self.assertEqual(_sha(log_path), INVALIDATED_RESOLVE_LOG_SHA256)
+        self.assertEqual(_sha(marker_path), INVALIDATED_RESOLVE_MARKER_SHA256)
+        self.assertEqual(_sha(log_path), gate["log_sha256"])
+        self.assertEqual(_sha(marker_path), gate["marker_sha256"])
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+        self.assertIn("FAILED (errors=20)", text)
+        self.assertTrue(text.rstrip().endswith("CHECK:2"))
+        self.assertIn("resolve_pinned_client_argv", text)
+        self.assertIn("assert_client_argv_requests_derivation_outputs", text)
+        self.assertIn("bare store .drv path", text)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "kind": "harness_numeric_exit_proof",
+  "command": [
+    "/usr/bin/true"
+  ],
+  "gate": "exit",
+  "wall_seconds": 30,
+  "log_path": "harness-tiny-true-numeric-exit-proof.log",
+  "marker_path": "harness-tiny-true-numeric-exit-proof.marker",
+  "log_sha256": "194ff5bca66278888f0f00be5c7ca523d15098ece958b14952533811089f6106",
+  "marker_sha256": "9c9fb360ca4dd6eb638c1daa970f3b660c03bdd6a49ef18fe7079e8da80d60f7",
+  "log_exit_line": "EXIT:0",
+  "marker_text": "TERMINAL_MARKER exit=0 log=/private/tmp/jvm-ghc-014500Z-harness-tiny-true-20260829T021458Z.log utc=20260829T021458Z",
+  "numeric_exit": 0,
+  "proves": "d9c_serial_gate_harness emits decimal exit digits, not literal EXIT tokens"
+}

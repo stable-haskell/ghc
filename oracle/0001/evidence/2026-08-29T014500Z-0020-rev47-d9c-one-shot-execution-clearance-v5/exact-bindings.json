@@ -44,8 +44,8 @@
     "note": "Outer AGENTS.md envelope; diagnostic attempt caps remain 180/180."
   },
   "protected_slice1_git_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857",
-  "serial_check7_sha256": "582d1177b6fffbd3a0bfde83eeeb9804cb3fe0531d473d2bdc20dd83b7e6d80c",
-  "serial_ready7_sha256": "1115ff74a908915d47d83f3f5e67f33dab2d03b585684e27971088d91e5b82eb",
+  "serial_check7_sha256": "b22a5aa3b8201240cf89fbd79a470ca87c55d9f48a51ff34e13e4b5c2f931c2e",
+  "serial_ready7_sha256": "a4b9ea18996130c507c253e3bd2a60cfff132c3b9cf3cdcdcb040bfc7d235516",
   "resource_budgets_sha256": "fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530",
   "review_446_commit": "69c40007fef6dc08917f97293d9f10a223245d54",
   "note": "Authoritative staged SHA is external-only via git diff --cached --binary.",

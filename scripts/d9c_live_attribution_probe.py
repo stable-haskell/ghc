@@ -1220,7 +1220,16 @@ def _launch_argv_checks(data: Mapping[str, object], client_argv: list[str]) -> N
             raise ValueError(
                 "caps.no_output_seconds exceeds standing Goal 0020 silence 3600"
             )
-    # Fail closed: bare store .drv cannot launch / regain clearance.
+
+
+def _assert_schema6_authorized_output_installable(client_argv: list[str]) -> None:
+    """Schema-6 launch gate: require ``.drv^out`` before Popen.
+
+    Kept out of generic ``resolve_pinned_client_argv`` / ``_launch_argv_checks`` so
+    historical denied/consumed bare-``.drv`` contracts remain readable and
+    verifiable; they still cannot become launchable once AUTHORIZED preflight
+    reaches this boundary.
+    """
     from d9c_one_shot_execution_clearance import (
         OneShotClearanceError,
         assert_client_argv_requests_derivation_outputs,
@@ -1326,6 +1335,23 @@ def preflight_probe_launch(
 
     client_argv = resolve_pinned_client_argv(data)
     _launch_argv_checks(data, client_argv)
+
+    # Schema-6 one-shot: after AUTHORIZED gate, refuse bare/wrong selectors
+    # before LAUNCH_OK (and thus before Popen). Schema <6 historical contracts
+    # remain resolvable with bare .drv for read-only verification.
+    if data.get("schema_version") == 6:
+        try:
+            _assert_schema6_authorized_output_installable(client_argv)
+        except ValueError as exc:
+            return PreflightLaunchResult(
+                launch_decision=HOLD_NO_LAUNCH,
+                output_absent_proven=True,
+                drv_path=drv_path,
+                drv_token=drv_token,
+                client_argv=[],
+                detail=str(exc),
+                outcome="preflight-hold",
+            )
 
     if preflight_deadline.expired(monotonic_now()):
         return PreflightLaunchResult(
@@ -1954,6 +1980,31 @@ def run_supervised_attribution_probe(
         write_attribution_probe_result(sidecar, payload)
         write_probe_artifacts(evidence_dir)
         raise ProbePreflightHold(preflight.launch_decision, preflight.detail)
+
+    # Last schema-6 gate immediately before supervised Popen: authorized active
+    # contracts must request .drv^out; never relaunch bare historical installables.
+    if data.get("schema_version") == 6:
+        try:
+            _assert_schema6_authorized_output_installable(list(preflight.client_argv))
+        except ValueError as exc:
+            hold = PreflightLaunchResult(
+                launch_decision=HOLD_NO_LAUNCH,
+                output_absent_proven=preflight.output_absent_proven,
+                drv_path=preflight.drv_path,
+                drv_token=preflight.drv_token,
+                client_argv=[],
+                detail=str(exc),
+                outcome="preflight-hold",
+            )
+            payload = build_attribution_probe_sidecar(
+                data,
+                preflight=hold,
+                outcome=hold.outcome or "preflight-hold",
+                stop_reason=hold.launch_decision,
+            )
+            write_attribution_probe_result(sidecar, payload)
+            write_probe_artifacts(evidence_dir)
+            raise ProbePreflightHold(hold.launch_decision, hold.detail)
 
     import sys
 

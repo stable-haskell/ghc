@@ -270,7 +270,8 @@ def assert_client_argv_requests_derivation_outputs(
     """Fail closed unless the final installable is exactly ``<store.drv>^out``.
 
     Bare ``.drv``, empty ``^``, ``^*``, and other selectors are rejected so a
-    bare drv path cannot regain clearance through standing/preflight checks.
+    bare drv path cannot regain clearance through standing shape or the schema-6
+    AUTHORIZED preflight / pre-Popen boundary. Not used by generic resolve.
     """
     installable = client_argv_final_installable(client_argv)
     if nix_installable_is_bare_store_drv(installable):

@@ -28,7 +28,7 @@
   "parent_v5_contract_sha256": "c7d3d0dada9158bdcab69e228b4ca4787545bf161ba79ba6a7357e9bccca7422",
   "denial_003500Z_sha256": "cdb4749af7bf952d92738bde6210b8576781fac7c9e9cec2fd7f8f4448549013",
   "runner_supervisor_hashes": {
-    "d9c_live_attribution_probe.py": "c80525084c546406489ebe9afcfe02484643ee52931c6f1107f56c6b37d42c53",
+    "d9c_live_attribution_probe.py": "1a5ad538d71b29b554f395111d529c4fc7bf6634862f7cb6334501820e713d12",
     "agent_supervisor.py": "edf2be19295073103264815ee9158d7724997e7645f4fb507822c338fdbc215e",
     "d9c_supervision_contract.py": "efbe8c6a8c5bca448b8849638e87fd6aa9432f56ae33cfc96b4124efedca2a88",
     "owned_process_group_lease.py": "39ad70f478658609979c6d061ce685c96ef5fa22d89c23d14d360da72f576638"
@@ -73,8 +73,8 @@
   },
   "protected_slice1_git_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857",
   "d9c_subprocess_budget_sha256": "845347f421b8bcf9e7783cb19ba0aaecb9091bebaa84974e63c1cdd037527ef0",
-  "serial_check7_sha256": "582d1177b6fffbd3a0bfde83eeeb9804cb3fe0531d473d2bdc20dd83b7e6d80c",
-  "serial_ready7_sha256": "1115ff74a908915d47d83f3f5e67f33dab2d03b585684e27971088d91e5b82eb",
+  "serial_check7_sha256": "b22a5aa3b8201240cf89fbd79a470ca87c55d9f48a51ff34e13e4b5c2f931c2e",
+  "serial_ready7_sha256": "a4b9ea18996130c507c253e3bd2a60cfff132c3b9cf3cdcdcb040bfc7d235516",
   "resource_budgets_sha256": "fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530",
   "supersedes_evidence_id": "2026-08-29T093500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
   "soft_continue_remediation_bound": true,
