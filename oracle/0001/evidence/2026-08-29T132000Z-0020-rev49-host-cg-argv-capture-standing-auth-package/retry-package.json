@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-retry-package",
+  "not_an_oracle": true,
+  "package_id": "2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package",
+  "goal_id": "0020",
+  "revision": 49,
+  "bound_head": "ce977f7a4a3c02f1c108584777b23766abec2cbd",
+  "bound_head_short": "ce977f7",
+  "implement_commit": "93ef7e1c1dd839c2365864506df18004ae41f434",
+  "authorizing_design_review": "2026-08-29T130000Z-0020-rev49-host-bootstrap-with-compiler-wrap-adversarial-review",
+  "parent_boundary_map": "2026-08-29T125000Z-0020-rev49-host-bootstrap-compiler-boundary-map",
+  "architecture_review_tag": "review-496",
+  "closes_gap": "host_stage1_componentsgraph_live_argv_absent",
+  "standing_operator_authorization": "AGENTS.md rule 14 (after package/launch review ACCEPT + AUTHORIZED file)",
+  "helper_sha256": "df855dd25a4d929f558633bf665e688f8bc62b434c2ce7bcc9b2eaef8bec6f84",
+  "cabal_e1_sha256": "ab9ad5559518dbab2dc07763d21489c043c5d5c45d3a243055a9bbc1bbb4fc35",
+  "fix_summary": "Host Cabal bootstrap --with-compiler already routed via e4-bootstrap (93ef7e1). Enable optpCgArgvCaptureBuild=true for one diagnostic capture realization; restore false after.",
+  "why_not_same_drv_check": "Capture toggle + host routing change the derivation vs 2qr8q28v; goal is host live argv harvest, not same-drv of prior capture out.",
+  "permitted_action_after_authorized": "exactly one supervised offline nix build of .#native-ghc with optpCgArgvCaptureBuild=true (--max-jobs 1 --cores 4; substitute false; no --rebuild; wall 14400; no-output 3600); then restore flake to false",
+  "immutable_argv_template": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev49-host-cg-argv-capture"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true
+  },
+  "gates": {
+    "ac6": false,
+    "wire20_permitted": false,
+    "heavy_build_started": false,
+    "authorized_file_present": true,
+    "launch_permitted": true,
+    "attempt_consumed": false,
+    "launch_permitted_by": "2026-08-29T132500Z-0020-rev49-host-cg-argv-capture-launch-review"
+  },
+  "authorizing_launch_review": "2026-08-29T132500Z-0020-rev49-host-cg-argv-capture-launch-review",
+  "preflight_required": [
+    "make doctor",
+    "make validate",
+    "make check",
+    "make ready",
+    "no nix orphans",
+    "resources under hard caps"
+  ],
+  "flake_toggle": "optpCgArgvCaptureBuild=true (temporary; restore false after attempt)",
+  "authorized_file": "AUTHORIZED",
+  "serial_gates": {
+    "make_check": {
+      "stamp": "20260829T131131Z",
+      "marker": "serial-gates/package-make-check-20260829T131131Z.marker",
+      "check_exit": 0,
+      "log": "serial-gates/package-make-check-20260829T131131Z.log"
+    },
+    "make_ready": {
+      "stamp": "20260829T131539Z",
+      "marker": "serial-gates/package-make-ready-20260829T131539Z.marker",
+      "ready_exit": 0,
+      "log": "serial-gates/package-make-ready-20260829T131539Z.log"
+    }
+  },
+  "non_goals": [
+    "new wrapper module",
+    "daemon attribution / generic logging / telemetry",
+    "test weakening",
+    "push",
+    "wire20",
+    "AC6 claim from one realization"
+  ]
+}

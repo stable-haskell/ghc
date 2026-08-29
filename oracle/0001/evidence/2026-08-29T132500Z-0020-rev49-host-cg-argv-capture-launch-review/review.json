@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "independent_launch_package_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-29T132500Z-0020-rev49-host-cg-argv-capture-launch-review",
+  "package_id": "2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package",
+  "verdict": "ACCEPT",
+  "package_accepted": true,
+  "launch_permitted": true,
+  "heavy_build_permitted": true,
+  "wire20_permitted": false,
+  "ac6": false,
+  "p0": [],
+  "p1": [],
+  "p2": [
+    "untracked_package_tree_pre_commit",
+    "dirty_progress_html_pre_commit",
+    "stale_authorized_elsewhere",
+    "serial_gates_omit_doctor_validate"
+  ],
+  "verdict_text": "ACCEPT exactly one Rule-14 supervised offline host+build CG argv capture realization after AUTHORIZED + preflight + temporary optpCgArgvCaptureBuild=true; restore false after. Not AC6. Not wire 20."
+}

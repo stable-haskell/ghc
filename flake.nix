@@ -59,8 +59,8 @@
             bootstrapGhc = pkgs.haskell.compiler.ghc984;
             # Semantic path: hsc2hs OptP diag off (wire 16 was diagnostic-only).
             optpHsc2hsDiagBuild = false;
-            # Rev49 member-gap: ComponentsGraph argv capture off (113000Z wire consumed; restored).
-            optpCgArgvCaptureBuild = false;
+            # Rev49 host CG argv capture: temporary true for 132000Z Rule-14 attempt.
+            optpCgArgvCaptureBuild = true;
           };
           ghc-hackage-offline-tarballs = (pkgs.callPackage ./nix/native-ghc.nix {
             inherit ghc-src cabal-src hsc2hs-src hackage-security-src hpc-bin-src cabalInstall317;
