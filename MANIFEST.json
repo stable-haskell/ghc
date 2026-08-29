@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 3847,
+  "file_count": 3864,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 100572,
-      "sha256": "12cd3b99f3ad4596edfc9d316892f7e0dc62636241956ef6823bfb34074f613e"
+      "bytes": 100927,
+      "sha256": "83e93e5557ba4726cd5adbc78b0ad3e4d5fd341921bc262486b7f205f7e7ed3c"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -17938,6 +17938,91 @@
       "path": "oracle/0001/evidence/2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/standing-goal-0020-limits.json",
       "bytes": 512,
       "sha256": "52359a54b2791198481c8b8817d2c78daf0ee716e1cc1fa87322494912a2f869"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396/README.md",
+      "bytes": 491,
+      "sha256": "0bb9d523f9bf4bfcff6d57bbfb452cfd3476d064818e9bb21fc78a8d1703027d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396/SHA256SUMS",
+      "bytes": 1646,
+      "sha256": "35c57765bb63049c80fb0b4a3862b4e03758e8b5a44306801f8bdef604c0973a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396/artifact-hashes.json",
+      "bytes": 1939,
+      "sha256": "3dc4ddfa8320ab43850f6662eb61b455c8d7882f095613a7abaf56ebf96a0923"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396/findings.json",
+      "bytes": 2061,
+      "sha256": "1d05b72696c7956c8e012fa7b58736e991950e68a509212fbc97c2364b481366"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396/gate-context.txt",
+      "bytes": 432,
+      "sha256": "9eeef71b9777f7f59a4d79dfa11813218cd596a907a7049dc757641712edbaeb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396/invalidated-make-check-progress-freeze-lifted-phrase-20260829T000705Z.json",
+      "bytes": 1330,
+      "sha256": "53bd5acb87332e48a0ea57fcb2fb4be8cbb6ee30845bf6a768df61044c2c7b21"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396/invalidated-make-check-progress-freeze-lifted-phrase-20260829T000705Z.log",
+      "bytes": 109414,
+      "sha256": "c386856e73d2b9fa698c31db48e61886cb6d0c1369600a7397e460139a57dca0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396/invalidated-make-check-progress-freeze-lifted-phrase-20260829T000705Z.marker",
+      "bytes": 109,
+      "sha256": "0d65a6e52fc827f898f3525d4ea49327276625703438b36e638a959937f4e88a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396/review-gate-make-check2-20260829T001050Z.log",
+      "bytes": 99823,
+      "sha256": "0fd253f7e56b4c4151b993b01440761ec1e628fd06976d305225a2c330a7f86e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396/review-gate-make-check2-20260829T001050Z.marker",
+      "bytes": 110,
+      "sha256": "5a7a3074bb6d882da70bc014094ea72ec94c1d4858cca8e066fa68352a627ae3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396/review-gate-make-check2-binding-20260829T001050Z.json",
+      "bytes": 914,
+      "sha256": "696c23bd1b97562acaf787599fb6eadc6e158f6f4091af6e567ee522c170414b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396/review-gate-make-ready-20260829T001420Z.log",
+      "bytes": 100287,
+      "sha256": "e65c7025634c2f15eac9361f23ee854a0f8372e5f244a23423987eb4fbd5df44"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396/review-gate-make-ready-20260829T001420Z.marker",
+      "bytes": 109,
+      "sha256": "3600b09ccf1245f8ccac2eb4340353c3d91efc2e37885f391dc1061e1d529f05"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396/review-gate-make-ready-binding-20260829T001420Z.json",
+      "bytes": 878,
+      "sha256": "0892e19f8b4613d3fdab8614be3457f5d271f3ec5186bd1e4557943436efc83f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396/review.json",
+      "bytes": 2744,
+      "sha256": "b5027aa8652fe0a63c146a4d4f6336a6fe0a10de31f787392365a47a1f2c5db5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396/serial-review-gates-check-ready-20260829T001736Z.json",
+      "bytes": 789,
+      "sha256": "ff7fa572467bb6e1ab2b80f0fe70f8d5a5fbcab9566eca3f884dc114ae2bc33a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T085900Z-0020-review-gate-48-since-review-396/untracked-process-artifacts.txt",
+      "bytes": 1652,
+      "sha256": "f3f1a06faef48dc1a33fde65b0b34e04ff970566f5e132d37d1b7042a542363b"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

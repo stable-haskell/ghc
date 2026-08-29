@@ -1,0 +1,19 @@
+=== untracked AUTHORIZED ===
+?? oracle/0001/evidence/2026-08-22T440000Z-0020-p-det-optp-stage2-capture-enablement-wire/AUTHORIZED
+?? oracle/0001/evidence/2026-08-24T095500Z-0020-p-det-optp-stage2-cabal-syntax-h2010-standing-auth-capture-wire-4/AUTHORIZED
+?? oracle/0001/evidence/2026-08-25T102400Z-0020-p-det-optp-stage2-hsc2hs-cc-rsp-odir-standing-auth-wire-18/AUTHORIZED
+?? oracle/0001/evidence/2026-08-25T112500Z-0020-p-det-optp-stage2-native-ghc-check-rebuild-standing-auth-wire-19/AUTHORIZED
+?? oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/AUTHORIZED
+?? oracle/0001/evidence/2026-08-25T144500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-standing-auth-wire-15/AUTHORIZED
+?? oracle/0001/evidence/2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/AUTHORIZED
+?? oracle/0001/evidence/2026-08-25T174600Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset-standing-auth-wire-17/AUTHORIZED
+=== untracked supervise.pid ===
+?? oracle/0001/evidence/2026-08-25T131800Z-0020-p-det-optp-stage2-hsc2hs-isrc-pkgroot-standing-auth-wire-14/supervise.pid
+?? oracle/0001/evidence/2026-08-25T144500Z-0020-p-det-optp-stage2-hsc2hs-isrc-rel-src-standing-auth-wire-15/supervise.pid
+?? oracle/0001/evidence/2026-08-25T162700Z-0020-p-det-optp-stage2-hsc2hs-diag-wire-16/supervise.pid
+?? oracle/0001/evidence/2026-08-25T174600Z-0020-p-det-optp-stage2-hsc2hs-bare-i-reset-standing-auth-wire-17/supervise.pid
+?? oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/supervise.pid
+=== untracked __pycache__ under evidence ===
+4
+=== orphan nix-build.log / wrapper.log count ===
+8

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "valid_passing_gate",
+  "gate": "make ready",
+  "label": "review-gate-make-ready",
+  "timestamp_utc": "2026-08-29T001420Z",
+  "completed_utc": "2026-08-29T001736Z",
+  "usable_as_gate": true,
+  "outcome": "pass",
+  "exit_code": 0,
+  "log_path": "review-gate-make-ready-20260829T001420Z.log",
+  "marker_path": "review-gate-make-ready-20260829T001420Z.marker",
+  "log_sha256": "e65c7025634c2f15eac9361f23ee854a0f8372e5f244a23423987eb4fbd5df44",
+  "marker_sha256": "3600b09ccf1245f8ccac2eb4340353c3d91efc2e37885f391dc1061e1d529f05",
+  "terminal_marker_count": 1,
+  "terminal_marker_text": "TERMINAL_MARKER ready_exit=0 log=/tmp/jvm-ghc-review446-make-ready-20260829T001420Z.log utc=20260829T001736Z",
+  "sole_heavyweight_job": true,
+  "after_make_check2": "review-gate-make-check2-binding-20260829T001050Z.json",
+  "live_probe_permitted": false
+}

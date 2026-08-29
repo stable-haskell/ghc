@@ -1,0 +1,47 @@
+[
+  {
+    "id": "RG396-P2-01",
+    "severity": "P2",
+    "status": "open",
+    "title": "Untracked non-empty AUTHORIZED markers remain under historical evidence wires",
+    "path": "oracle/0001/evidence/",
+    "detail": "Eight untracked AUTHORIZED files on historical wires. Active 083000Z/171500Z correctly have none; cannot grant live alone due to empty-marker + live flags, but accidental-commit hazard.",
+    "evidence": "untracked-process-artifacts.txt; git status AUTHORIZED list"
+  },
+  {
+    "id": "RG396-P2-02",
+    "severity": "P2",
+    "status": "open",
+    "title": "Untracked supervise.pid leftovers risk becoming false tracked supervision truth",
+    "path": "oracle/0001/evidence/",
+    "detail": "Five untracked supervise.pid under historical evidence dirs; none under active 083000Z.",
+    "evidence": "untracked-process-artifacts.txt"
+  },
+  {
+    "id": "RG396-P3-01",
+    "severity": "P3",
+    "status": "open",
+    "title": "171500Z package-local SHA256SUMS omits append-only post-capture files",
+    "path": "oracle/0001/evidence/2026-08-28T171500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/SHA256SUMS",
+    "detail": "Capture-era package sums preserved; append-only siblings bound in root MANIFEST only.",
+    "evidence": "superseded-by-083000Z-append-only.json; root SHA256SUMS"
+  },
+  {
+    "id": "RG396-P3-02",
+    "severity": "P3",
+    "status": "open",
+    "title": "Soft-continue suite lacks a dedicated ERROR hard-stop unit test",
+    "path": "tests/provenance/test_d9c_first_poll_unavailable_race_171500Z.py",
+    "detail": "REFUSED and client-disappeared UNAVAILABLE covered; ERROR relies on shared non-OK path.",
+    "evidence": "083000Z adversarial-review-ACCEPT remaining_uncertainty"
+  },
+  {
+    "id": "RG396-P3-03",
+    "severity": "P3",
+    "status": "open",
+    "title": "Untracked evidence __pycache__ and orphan nix-build/wrapper logs",
+    "path": "oracle/0001/evidence/",
+    "detail": "Accidental commit noise; not active-clearance control-plane defect.",
+    "evidence": "untracked-process-artifacts.txt"
+  }
+]

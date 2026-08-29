@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "serial_review_gates_check_ready",
+  "evidence_id": "2026-08-29T085900Z-0020-review-gate-48-since-review-396",
+  "failing_progress_phrase_gate": "invalidated-make-check-progress-freeze-lifted-phrase-20260829T000705Z.json",
+  "make_check": {
+    "binding": "review-gate-make-check2-binding-20260829T001050Z.json",
+    "exit": 0,
+    "terminal_marker_count": 1
+  },
+  "make_ready": {
+    "binding": "review-gate-make-ready-binding-20260829T001420Z.json",
+    "exit": 0,
+    "terminal_marker_count": 1
+  },
+  "freeze_lifted_phrase_restored_in_review_346_governance_note": true,
+  "progress_report_test_unchanged": true,
+  "current_review_gate_not_misrepresented_as_freeze_lifted": true,
+  "live_probe_permitted": false,
+  "clearance_permitted_now": false
+}

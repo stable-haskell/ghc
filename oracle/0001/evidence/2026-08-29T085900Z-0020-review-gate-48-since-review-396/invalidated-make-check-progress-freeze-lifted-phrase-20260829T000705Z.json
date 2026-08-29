@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "valid_failing_gate",
+  "gate": "make check",
+  "label": "review-gate-progress-report-freeze-lifted-phrase",
+  "timestamp_utc": "2026-08-29T000705Z",
+  "usable_as_gate": true,
+  "outcome": "fail",
+  "exit_code": 2,
+  "log_path": "invalidated-make-check-progress-freeze-lifted-phrase-20260829T000705Z.log",
+  "marker_path": "invalidated-make-check-progress-freeze-lifted-phrase-20260829T000705Z.marker",
+  "log_sha256": "c386856e73d2b9fa698c31db48e61886cb6d0c1369600a7397e460139a57dca0",
+  "marker_sha256": "0d65a6e52fc827f898f3525d4ea49327276625703438b36e638a959937f4e88a",
+  "terminal_marker_count": 1,
+  "terminal_marker_text": "TERMINAL_MARKER check_exit=2 log=/tmp/jvm-ghc-review446-make-check-20260829T000705Z.log utc=20260829T000942Z",
+  "failure_class": "progress_report_missing_exact_phrase_Freeze_lifted",
+  "failing_test": "tests.docs.test_progress_report.ProgressReportTests.test_required_sections_and_current_gate_are_present",
+  "required_phrase": "Freeze lifted",
+  "observed_phrase": "Feature freeze lifted.",
+  "remediation": "Restore exact historical wording in the review-346 governance note; do not weaken the progress-report test; do not misrepresent the current 48-commit review gate as freeze-lifted.",
+  "live_probe_permitted": false,
+  "clearance_permitted_now": false
+}

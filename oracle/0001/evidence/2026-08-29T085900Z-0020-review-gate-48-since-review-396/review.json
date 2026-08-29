@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "kind": "repository_review_gate_48_since_review_396",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-29T085900Z-0020-review-gate-48-since-review-396",
+  "base_commit": "c7abca09bfc873b495d727212b8f89ac2047b541",
+  "last_review_tag": "review-396",
+  "last_review_commit": "87b01a61d30e63102cca852eb30e739199aaac15",
+  "commits_since_review": 48,
+  "review_gate_status": "passed",
+  "verdict": "ACCEPT",
+  "feature_work_permitted": true,
+  "feature_work_note": "48<50 soft planning satisfied by this review; hard stop at >=50 until review-446 tagged",
+  "tag_review_required_before_more_feature_commits": true,
+  "tag_review_note": "Create annotated review-446 on the review-record commit before any 50th feature commit",
+  "recommended_tag": "review-446",
+  "live_probe_permitted": false,
+  "clearance_permitted_now": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "rev47_build_permitted": false,
+  "protected_tests_oracle_unchanged": true,
+  "slice1_git_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857",
+  "active_oneshot_evidence_id": "2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "consumed_171500Z_capture_sha256": "f484f04e9833d1ef7dd1d2771f3dc2cf3d4ecfd5d25b840fb33197d639c8d8be",
+  "authorship": {
+    "unique_authors": [
+      "Moritz Angermann <moritz@zw3rk.com>"
+    ],
+    "forbidden_attribution_trailers": false
+  },
+  "p0_count": 0,
+  "p1_count": 0,
+  "p2_count": 2,
+  "p3_count": 3,
+  "open_p0_count": 0,
+  "open_p1_count": 0,
+  "open_p2_count": 2,
+  "open_p3_count": 3,
+  "findings_path": "findings.json",
+  "constraints_honored": {
+    "no_clearance_package": true,
+    "no_live_capture": true,
+    "no_push": true
+  },
+  "verdict_text": "Review gate PASSED at 48/50. Open P0/P1=0. Soft-continue and append-only 083000Z upgrade held. Live/clearance false. Open P2: untracked historical AUTHORIZED and supervise.pid hygiene. Open P3: 171500Z package-local SUMS completeness, ERROR hard-stop unit gap, orphan logs/__pycache__. Tag review-446 after this record commit.",
+  "progress_phrase_remediation": {
+    "required_phrase": "Freeze lifted",
+    "restored_in": "docs/progress/index.html review-346 governance note",
+    "test_unchanged": true,
+    "current_48_commit_gate_still_requires_review_446_tag": true,
+    "failing_gate_preserved": "invalidated-make-check-progress-freeze-lifted-phrase-20260829T000705Z.json",
+    "passing_check": "review-gate-make-check2-binding-20260829T001050Z.json",
+    "passing_ready": "review-gate-make-ready-binding-20260829T001420Z.json"
+  },
+  "serial_gates": "serial-review-gates-check-ready-20260829T001736Z.json",
+  "make_check_exit": 0,
+  "make_ready_exit": 0
+}
