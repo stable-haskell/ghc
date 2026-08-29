@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "post_capture_serial_package_gates",
+  "evidence_id": "2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "check": {
+    "log": "post-capture-make-check-20260829T024832Z.log",
+    "marker": "post-capture-make-check-20260829T024832Z.marker",
+    "exit": 0,
+    "stamp": "20260829T024832Z"
+  },
+  "ready": {
+    "log": "post-capture-make-ready-20260829T025218Z.log",
+    "marker": "post-capture-make-ready-20260829T025218Z.marker",
+    "exit": 0,
+    "stamp": "20260829T025218Z"
+  },
+  "invalidated_prior": [
+    "invalidated-post-capture-make-check-20260829T024707Z-manifest-lag.log"
+  ],
+  "harness": "scripts/d9c_serial_gate_harness.py",
+  "wall_seconds": 2400,
+  "note": "Numeric terminal markers only; literal CHECK_EXIT/READY_EXIT sidecars rejected."
+}

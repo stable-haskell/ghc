@@ -26,7 +26,7 @@ b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f  docs/architect
 fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530  docs/operations/RESOURCE-BUDGETS.md
 d463cbf4dec23ef38abbff053a4c4c32cd0e1dae4a59a303a7ac76a2d92608ab  docs/operations/REVIEW-CHECKLIST.md
 7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe  docs/operations/SECURITY-AND-SUPPLY-CHAIN.md
-389a04096d781c6c680b0ae3079ad56414e177d0a6652e98cb5ea387ed4274af  docs/progress/index.html
+6667ab6c0c01a2d612fdd6ae0aa1d09df0d321ff198dada23777f05f5ec083bd  docs/progress/index.html
 c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/SOURCE-REGISTER.md
 5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3  docs/roadmap/FILE-OWNERSHIP.md
 52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09  docs/roadmap/INTERFACE-MAP.md
@@ -3596,10 +3596,10 @@ b1bb4664a808ee1cfe17a5fdbd5966f873ecfb90512e42e1ae09a064a0fefba3  oracle/0001/ev
 910052f515dd84c4422a0d3fb653653078c1a2349dfb172883a3a5d5bbc06be1  oracle/0001/evidence/2026-08-29T014500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/staging-hygiene-record.json
 52359a54b2791198481c8b8817d2c78daf0ee716e1cc1fa87322494912a2f869  oracle/0001/evidence/2026-08-29T014500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/standing-goal-0020-limits.json
 cd5850c994aa8d8c731474dd98279df9c55c58cbfc6cb6eaea5562930a6c9f1b  oracle/0001/evidence/2026-08-29T014500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/superseded-by-023500Z-append-only.json
-d98f5d9632d4b8e68caea6da636eb653d252586c3e8c39bc28fb8c7a2a5564b2  oracle/0001/evidence/2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/README.md
-cf6c68a57c7e6a4a7f685e627abad0073bf53948c1a4527f32b020ebb5116a8f  oracle/0001/evidence/2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/SHA256SUMS
+99442241bc9d8fc01dee8b103525acc9ee0f21f799e2cc8e252cacdcb5612a66  oracle/0001/evidence/2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/README.md
+142770bf42dae32ca1ab648f31a9a75534dbef925c5c41f48c19572152c86b45  oracle/0001/evidence/2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/SHA256SUMS
 b3144fc2ba3a602ab3fab5ddc3f3f39b73298b70bc7aa05292f88bec1de85777  oracle/0001/evidence/2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/adversarial-review-ACCEPT-2026-08-29T024300Z.json
-4db34da2a2093cee59e69e9bea572bfbba2c8bb50a717a1a6e0c71bae4ff830a  oracle/0001/evidence/2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/artifact-hashes.json
+fe4cf68b0daf78fbec96bde490faba1b2b80f406e976ea9e362858c1b501afa4  oracle/0001/evidence/2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/artifact-hashes.json
 dad3291b45091fa2233fb9f00893e7641a6799d49bd898e56a6bd2b50850e356  oracle/0001/evidence/2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/binding-record.json
 827bedad59be2a540686d6af23ec81cc1735da53648b558e084550b3a9aebf1d  oracle/0001/evidence/2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/committed-code-surface-binding.json
 3fc97623b4c56f2b67b759957d01a7e5e9b9db65f06fb3bf96d46c80fb9950c4  oracle/0001/evidence/2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/exact-bindings.json

@@ -1,0 +1,343 @@
+{
+  "associated_daemon_pid": null,
+  "complete_tree_pids": [],
+  "daemon_descendant_pids": [],
+  "first_poll_unavailable_race": true,
+  "nix_candidates": [
+    {
+      "normalized_comm": "nix-daemon",
+      "pid": 63990,
+      "raw_comm": "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon"
+    },
+    {
+      "normalized_comm": "nix",
+      "pid": 70394,
+      "raw_comm": "nix"
+    },
+    {
+      "normalized_comm": "nix-daemon",
+      "pid": 70411,
+      "raw_comm": "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon"
+    },
+    {
+      "normalized_comm": "nix",
+      "pid": 70587,
+      "raw_comm": "nix"
+    },
+    {
+      "normalized_comm": "nix-daemon",
+      "pid": 70592,
+      "raw_comm": "/nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon"
+    }
+  ],
+  "observer_budget_telemetry": {
+    "deadline_monotonic": 7.209764833,
+    "max_ps_commands": 12,
+    "normal_work_deadline_monotonic": 105.598128166,
+    "ps_command_results": [
+      {
+        "argv": [
+          "ps",
+          "-ax",
+          "-o",
+          "pid=,comm="
+        ],
+        "child_pid": 70608,
+        "cleanup_exception_message": null,
+        "cleanup_exception_type": null,
+        "cleanup_stage_errors": [],
+        "command_deadline_monotonic": 5.70979,
+        "deadline_monotonic": 5.70979,
+        "direct_child_reaped": true,
+        "group_probe_status": "gone",
+        "hard_deadline_monotonic": 5.70979,
+        "original_exception_message": null,
+        "original_exception_type": null,
+        "overflow": false,
+        "owned_pgid": 70608,
+        "owned_process_group_gone": true,
+        "poll_deadline_monotonic": 7.209764833,
+        "retained_in_reaper": false,
+        "returncode": 0,
+        "signal_action": null,
+        "stderr_pipe_closed": true,
+        "stdout_pipe_closed": true,
+        "stop_reason": null,
+        "timeout": false,
+        "work_deadline_monotonic": 5.65979
+      },
+      {
+        "argv": [
+          "ps",
+          "-p",
+          "70394",
+          "-o",
+          "pid=,ppid=,pgid=,uid=,lstart=,comm=,args="
+        ],
+        "child_pid": 70609,
+        "cleanup_exception_message": null,
+        "cleanup_exception_type": null,
+        "cleanup_stage_errors": [],
+        "command_deadline_monotonic": 5.753282166,
+        "deadline_monotonic": 5.753282166,
+        "direct_child_reaped": true,
+        "group_probe_status": "gone",
+        "hard_deadline_monotonic": 5.753282166,
+        "original_exception_message": null,
+        "original_exception_type": null,
+        "overflow": false,
+        "owned_pgid": 70609,
+        "owned_process_group_gone": true,
+        "poll_deadline_monotonic": 7.209764833,
+        "retained_in_reaper": false,
+        "returncode": 0,
+        "signal_action": null,
+        "stderr_pipe_closed": true,
+        "stdout_pipe_closed": true,
+        "stop_reason": null,
+        "timeout": false,
+        "work_deadline_monotonic": 5.703282166
+      },
+      {
+        "argv": [
+          "ps",
+          "-g",
+          "70394",
+          "-o",
+          "pid=,ppid=,pgid=,uid=,lstart=,comm="
+        ],
+        "child_pid": 70610,
+        "cleanup_exception_message": null,
+        "cleanup_exception_type": null,
+        "cleanup_stage_errors": [],
+        "command_deadline_monotonic": 5.759415875,
+        "deadline_monotonic": 5.759415875,
+        "direct_child_reaped": true,
+        "group_probe_status": "gone",
+        "hard_deadline_monotonic": 5.759415875,
+        "original_exception_message": null,
+        "original_exception_type": null,
+        "overflow": false,
+        "owned_pgid": 70610,
+        "owned_process_group_gone": true,
+        "poll_deadline_monotonic": 7.209764833,
+        "retained_in_reaper": false,
+        "returncode": 0,
+        "signal_action": null,
+        "stderr_pipe_closed": true,
+        "stdout_pipe_closed": true,
+        "stop_reason": null,
+        "timeout": false,
+        "work_deadline_monotonic": 5.709415875
+      },
+      {
+        "argv": [
+          "ps",
+          "-ax",
+          "-o",
+          "pid=,ppid=,pgid=,uid=,lstart=,comm="
+        ],
+        "child_pid": 70611,
+        "cleanup_exception_message": null,
+        "cleanup_exception_type": null,
+        "cleanup_stage_errors": [],
+        "command_deadline_monotonic": 5.764871125,
+        "deadline_monotonic": 5.764871125,
+        "direct_child_reaped": true,
+        "group_probe_status": "gone",
+        "hard_deadline_monotonic": 5.764871125,
+        "original_exception_message": null,
+        "original_exception_type": null,
+        "overflow": false,
+        "owned_pgid": 70611,
+        "owned_process_group_gone": true,
+        "poll_deadline_monotonic": 7.209764833,
+        "retained_in_reaper": false,
+        "returncode": 0,
+        "signal_action": null,
+        "stderr_pipe_closed": true,
+        "stdout_pipe_closed": true,
+        "stop_reason": null,
+        "timeout": false,
+        "work_deadline_monotonic": 5.714871125
+      },
+      {
+        "argv": [
+          "ps",
+          "-p",
+          "63990",
+          "-o",
+          "pid=,ppid=,pgid=,uid=,lstart=,comm=,args="
+        ],
+        "child_pid": 70612,
+        "cleanup_exception_message": null,
+        "cleanup_exception_type": null,
+        "cleanup_stage_errors": [],
+        "command_deadline_monotonic": 5.812639041,
+        "deadline_monotonic": 5.812639041,
+        "direct_child_reaped": true,
+        "group_probe_status": "gone",
+        "hard_deadline_monotonic": 5.812639041,
+        "original_exception_message": null,
+        "original_exception_type": null,
+        "overflow": false,
+        "owned_pgid": 70612,
+        "owned_process_group_gone": true,
+        "poll_deadline_monotonic": 7.209764833,
+        "retained_in_reaper": false,
+        "returncode": 0,
+        "signal_action": null,
+        "stderr_pipe_closed": true,
+        "stdout_pipe_closed": true,
+        "stop_reason": null,
+        "timeout": false,
+        "work_deadline_monotonic": 5.762639041
+      },
+      {
+        "argv": [
+          "ps",
+          "-p",
+          "70411",
+          "-o",
+          "pid=,ppid=,pgid=,uid=,lstart=,comm=,args="
+        ],
+        "child_pid": 70613,
+        "cleanup_exception_message": null,
+        "cleanup_exception_type": null,
+        "cleanup_stage_errors": [],
+        "command_deadline_monotonic": 5.818448041,
+        "deadline_monotonic": 5.818448041,
+        "direct_child_reaped": true,
+        "group_probe_status": "gone",
+        "hard_deadline_monotonic": 5.818448041,
+        "original_exception_message": null,
+        "original_exception_type": null,
+        "overflow": false,
+        "owned_pgid": 70613,
+        "owned_process_group_gone": true,
+        "poll_deadline_monotonic": 7.209764833,
+        "retained_in_reaper": false,
+        "returncode": 0,
+        "signal_action": null,
+        "stderr_pipe_closed": true,
+        "stdout_pipe_closed": true,
+        "stop_reason": null,
+        "timeout": false,
+        "work_deadline_monotonic": 5.768448041
+      },
+      {
+        "argv": [
+          "ps",
+          "-p",
+          "70587",
+          "-o",
+          "pid=,ppid=,pgid=,uid=,lstart=,comm=,args="
+        ],
+        "child_pid": 70614,
+        "cleanup_exception_message": null,
+        "cleanup_exception_type": null,
+        "cleanup_stage_errors": [],
+        "command_deadline_monotonic": 5.82414375,
+        "deadline_monotonic": 5.82414375,
+        "direct_child_reaped": true,
+        "group_probe_status": "gone",
+        "hard_deadline_monotonic": 5.82414375,
+        "original_exception_message": null,
+        "original_exception_type": null,
+        "overflow": false,
+        "owned_pgid": 70614,
+        "owned_process_group_gone": true,
+        "poll_deadline_monotonic": 7.209764833,
+        "retained_in_reaper": false,
+        "returncode": 0,
+        "signal_action": null,
+        "stderr_pipe_closed": true,
+        "stdout_pipe_closed": true,
+        "stop_reason": null,
+        "timeout": false,
+        "work_deadline_monotonic": 5.77414375
+      }
+    ],
+    "ps_commands": [
+      [
+        "ps",
+        "-ax",
+        "-o",
+        "pid=,comm="
+      ],
+      [
+        "ps",
+        "-p",
+        "70394",
+        "-o",
+        "pid=,ppid=,pgid=,uid=,lstart=,comm=,args="
+      ],
+      [
+        "ps",
+        "-g",
+        "70394",
+        "-o",
+        "pid=,ppid=,pgid=,uid=,lstart=,comm="
+      ],
+      [
+        "ps",
+        "-ax",
+        "-o",
+        "pid=,ppid=,pgid=,uid=,lstart=,comm="
+      ],
+      [
+        "ps",
+        "-p",
+        "63990",
+        "-o",
+        "pid=,ppid=,pgid=,uid=,lstart=,comm=,args="
+      ],
+      [
+        "ps",
+        "-p",
+        "70411",
+        "-o",
+        "pid=,ppid=,pgid=,uid=,lstart=,comm=,args="
+      ],
+      [
+        "ps",
+        "-p",
+        "70587",
+        "-o",
+        "pid=,ppid=,pgid=,uid=,lstart=,comm=,args="
+      ]
+    ],
+    "ps_commands_used": 7,
+    "remaining_call_seconds": 1.8796877080000005,
+    "stop_reason": null,
+    "stopped_early": false
+  },
+  "polls_while_client_alive": 15,
+  "schema_version": 1,
+  "status": "ok",
+  "step_1_command": [
+    "ps",
+    "-ax",
+    "-o",
+    "pid=,comm="
+  ],
+  "step_2_client_pgid": 70394,
+  "step_3_command": [
+    "ps",
+    "-g",
+    "70394",
+    "-o",
+    "pid=,ppid=,pgid=,uid=,lstart=,comm="
+  ],
+  "step_4_nix_args_pids": [
+    63990,
+    70411,
+    70587
+  ],
+  "step_5_topology_command": [
+    "ps",
+    "-ax",
+    "-o",
+    "pid=,ppid=,pgid=,uid=,lstart=,comm="
+  ]
+}

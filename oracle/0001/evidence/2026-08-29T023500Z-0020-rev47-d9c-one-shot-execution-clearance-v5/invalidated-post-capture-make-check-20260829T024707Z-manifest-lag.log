@@ -1,0 +1,6 @@
+handoff validation FAILED
+- manifest size mismatch docs/progress/index.html
+- manifest hash mismatch docs/progress/index.html
+make: *** [validate] Error 1
+CHECK_EXIT:2
+CHECK:2

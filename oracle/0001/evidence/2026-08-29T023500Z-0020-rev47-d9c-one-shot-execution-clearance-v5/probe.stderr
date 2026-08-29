@@ -1,0 +1,4 @@
+this derivation will be built:
+  /nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv
+building '/nix/store/gskyp8xbzsc827h12b4knl9rkbvr89w6-d9c-attribution-probe-stimulus.drv'...
+shutting down[Kerror: interrupted by the user

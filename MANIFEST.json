@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 103288,
-      "sha256": "389a04096d781c6c680b0ae3079ad56414e177d0a6652e98cb5ea387ed4274af"
+      "bytes": 104293,
+      "sha256": "6667ab6c0c01a2d612fdd6ae0aa1d09df0d321ff198dada23777f05f5ec083bd"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -17996,13 +17996,13 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/README.md",
-      "bytes": 687,
-      "sha256": "d98f5d9632d4b8e68caea6da636eb653d252586c3e8c39bc28fb8c7a2a5564b2"
+      "bytes": 1214,
+      "sha256": "99442241bc9d8fc01dee8b103525acc9ee0f21f799e2cc8e252cacdcb5612a66"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/SHA256SUMS",
-      "bytes": 3756,
-      "sha256": "cf6c68a57c7e6a4a7f685e627abad0073bf53948c1a4527f32b020ebb5116a8f"
+      "bytes": 5697,
+      "sha256": "142770bf42dae32ca1ab648f31a9a75534dbef925c5c41f48c19572152c86b45"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/adversarial-review-ACCEPT-2026-08-29T024300Z.json",
@@ -18011,8 +18011,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/artifact-hashes.json",
-      "bytes": 4220,
-      "sha256": "4db34da2a2093cee59e69e9bea572bfbba2c8bb50a717a1a6e0c71bae4ff830a"
+      "bytes": 6418,
+      "sha256": "fe4cf68b0daf78fbec96bde490faba1b2b80f406e976ea9e362858c1b501afa4"
     },
     {
       "path": "oracle/0001/evidence/2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/binding-record.json",

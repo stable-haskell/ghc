@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate_capture",
+  "reason": "docs/progress/index.html updated before make hashes; validate failed on manifest size/hash mismatch",
+  "not_green": true,
+  "log": "invalidated-post-capture-make-check-20260829T024707Z-manifest-lag.log",
+  "marker": "invalidated-post-capture-make-check-20260829T024707Z-manifest-lag.marker",
+  "check_exit": 2
+}

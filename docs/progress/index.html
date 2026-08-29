@@ -317,9 +317,9 @@
       <li class="active">Status · active</li>
       <li>Branch · master</li>
       <li>Profile · stable-ghc-9.14</li>
-      <li>Updated · 2026-08-29 11:00 KST</li>
-      <li>Clearance · deny-by-default package <code>093500Z</code> (083000Z superseded; 171500Z consumed)</li>
-      <li>Live probe · prohibited</li>
+      <li>Updated · 2026-08-29 11:50 KST</li>
+      <li>Clearance · <code>023500Z</code> attempt consumed (014500Z boundary; 093500Z bare-drv consumed)</li>
+      <li>Live probe · prohibited (same-package retry forbidden)</li>
     </ul>
   </header>
 
@@ -345,10 +345,10 @@
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: output-installable fix (no live)</h3>
-          <p>Root cause verified: contract argv ends with bare store <code>.drv</code>; <code>nix build</code> exits 0 after substituting the .drv without realising outputs (dry-run contrast with <code>.drv^*</code>/<code>^out</code>). Failing-first RED test in place. No clearance/live until fix accepted. No push.</p>
+          <h3>Current gate: diagnose 023500Z attribution refusal</h3>
+          <p>Consumed attempt realised the installable class (<code>.drv^out</code>; nix began building) but supervisor refused on <code>token_association_failure</code> / <code>pid_reuse_detected</code>. Out absent; deny restored. Diagnose before fresh-ID clearance. No same-package retry. No push.</p>
         </div>
-        <span class="badge">bare .drv · RED test · NO LIVE · NO PUSH</span>
+        <span class="badge">023500Z consumed · diagnose · NO RETRY · NO PUSH</span>
       </div>
       <p class="muted" style="margin-top:1rem">
         063400Z rts race (base <code>2c780da1…</code>, fix <code>e7282a3d…</code>); 073400Z package-env fixed in 081200Z (<code>b8c58f6f…</code>); 082400Z dash-relative <code>-isrc</code>; 092800Z offline fix in <code>11071dc8…</code>; 094800Z in <code>77d5aae8…</code>; 095500Z infrastructure-invalid; 100800Z valid supervised wire; 101500Z in <code>2ac2acc0…</code>; 102900Z wire 6; 103000Z separate split falsified on wire 7 (<code>2208328d…</code>); 113200Z wire 7; 120900Z attached <code>-i&#123;abs&#125;</code> in <code>8e49b028…</code>; 122900Z wire 8 H2010 ord=1 <code>dest_root_not_writable</code>; 085500Z <code>h2010_abi_hash_install</code> in <code>ef2a80fb…</code>; 090600Z wire 9 Cabal-syntax held, hpc-bin <code>app/Main.hs</code>; 101800Z wire 10 falsified 101500Z; 103500Z relative main-is abs in <code>a8dcd96f…</code>; 111800Z wire 11 infrastructure-invalid; 114700Z review-246 reassessment (51 commits, freeze); <code>review-296</code> on <code>50be060</code> lifts freeze; 120500Z wire 12 valid supervision, libffi-clib fail, 103500Z unevaluated; 123900Z C keep-relative <code>14c75b4d…</code>; 124800Z wire 13 libffi+hpc-bin held, hsc2hs fail; 131500Z Revision 37 production-falsified wire 14; 138000Z relative <code>-source/src</code> discover (Revision 38); 144500Z wire 15 production-falsified Revision 38;         155200Z hold opened; 161600Z adversarial review result + errata; 162700Z hsc2hs diagnostic capture + wire 16; 170000Z wire 16 capture analysis — bare-<code>-i</code> consumes <code>-isrc/</code>; 174500Z Revision 40 bare-<code>-i</code> reset; 174600Z semantic wire 17 (<code>i1dm2zny…</code>) — GHC-82272 cleared, OptPOutStableError on <code>cbits/utils.c</code> Cc <code>@rsp</code> (<code>response file shadow root not writable</code>);         175100Z Revision 41 <code>writable_rsp_root</code> <code>-odir</code> fallback + confined absolute <code>@</code> (<code>84af39af…</code>); 102400Z semantic wire 18 success — out <code>1jsdhs6s…</code> / drv <code>4wma2186…</code> / exit 0 (one realization; not AC6);         112500Z wire 19 check-rebuild — Nix proved nondeterminism (<code>vpfkzw57…</code> vs <code>1jsdhs6s…</code>; 13556 file diffs; <code>bin/ghc</code> UUID+codesig only); 220000Z adversarial review hold — fix/retry/wire20 forbidden until <code>.hi</code> census and causal isolation.
@@ -521,8 +521,11 @@
         <li class="done"><span class="state">done</span><h3>Output-selector boundary correction</h3><p><code>.drv^out</code> enforcement moved off generic resolve onto schema-6 AUTHORIZED preflight / pre-Popen; historical bare-<code>.drv</code> remains readable; CHECK:2 resolve regression preserved.</p></li>
         <li class="done"><span class="state">done</span><h3>Serial harness numeric-exit fix</h3><p>Literal <code>check_exit=CHECK_EXIT</code>/<code>ready_exit=READY_EXIT</code> sidecars invalidated; <code>d9c_serial_gate_harness.py</code> proved on <code>/usr/bin/true</code>; corrected serial check/ready bound only.</p></li>
         <li class="done"><span class="state">done</span><h3>014500Z boundary correction committed</h3><p><code>758d2f5</code> (LLM trailer stripped); schema-6 pre-Popen <code>.drv^out</code>; numeric serial gates bound.</p></li>
-        <li class="done"><span class="state">done</span><h3>023500Z deny-only clearance ACCEPT</h3><p>Independent re-review ACCEPT (0 P0/P1); package remains deny until launch flip. Do not reuse 014500Z for live.</p></li>
-        <li class="current"><span class="state">now</span><h3>Serial gates + adversarial review of fix</h3><p>Wall-capped check/ready; review Nix semantics/fail-closed/provenance/Slice1. No live until ACCEPT. No push.</p></li>
+        <li class="done"><span class="state">done</span><h3>023500Z deny-only clearance ACCEPT</h3><p>Independent re-review ACCEPT (0 P0/P1); package deny until launch flip. Do not reuse 014500Z for live.</p></li>
+        <li class="done"><span class="state">done</span><h3>Commit sealed <code>023500Z</code> package</h3><p><code>7a4b4b2</code> (Moritz; no LLM trailer); deny until launch flip; V6 IDs retargeted.</p></li>
+        <li class="done"><span class="state">done</span><h3>One rule-14 supervised capture on <code>023500Z</code></h3><p><code>.drv^out</code> launched; nix began building then attribution-refused (<code>token_association_failure</code>, <code>pid_reuse_detected</code>); ~4.8s; out absent; AUTHORIZED removed; deny restored.</p></li>
+        <li class="done"><span class="state">done</span><h3>Post-capture serial gates + outcome commit</h3><p>check <code>024832Z</code> / ready <code>025218Z</code> EXIT 0 (numeric harness); manifest-lag <code>024707Z</code> invalidated; consumed package committed next.</p></li>
+        <li class="current"><span class="state">now</span><h3>Diagnose <code>.drv^out</code> attribution refusal</h3><p><code>token_association_failure</code> / <code>pid_reuse_detected</code> while nix began building (~4.8s). Preserve 023500Z; fresh-ID clearance only after bounded diagnosis + tests. No same-package retry. No push.</p></li>
         <li class="done"><span class="state">done</span><h3>Immutable denied-clearance record (003500Z)</h3><p>Operator denial at <code>27d4a3b</code> (3 P0 / 9 P1 / 2 P2); corrections review permits integrating corrected immutable denial record after independent review; historical <code>commit_permitted</code>/<code>staged_evidence_integration_as_is</code> false for proposal/pre-correction package only; binding tests remediated to isolated temp roots; this directory will not receive live artifacts or <code>execution-review.json</code>.</p></li>
         <li class="pending"><span class="state">pending</span><h3>P0 remediation + new evidence directory before live probe</h3><p>Requires P0-03 daemon disappearance + remaining supervision/teardown evidence, revised contract with new <code>required_execution_evidence_id</code>, fresh adversarial clearance, then operator execution review in a <strong>new</strong> evidence directory; not Rev47 build.</p></li>
         <li class="done"><span class="state">done</span><h3>Design bounded includes/$out fix</h3><p>Address both Cabal <code>-I$out</code> and outdir/stubdir→includes. Failing-first tests. Implemented as Revision 42.</p></li>
@@ -671,9 +674,9 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next required action</span>
-        <p class="step">Commit deny-only <code>023500Z</code>, then one Goal 0020 rule-14 supervised capture with <code>.drv^out</code> (launch flip + AUTHORIZED). Preserve evidence; restore deny; serial post-capture gates. No same-package retry. No push. <span class="sr-only">Freeze lifted</span></p>
+        <p class="step">Diagnose <code>023500Z</code> <code>token_association_failure</code>/<code>pid_reuse_detected</code> under a realising <code>.drv^out</code> build (stimulus window observed; daemon association failed). Bounded failing-first tests before any fresh-ID clearance. No same-package retry. No push. <span class="sr-only">Freeze lifted</span></p>
         <div class="guardrails" aria-label="Next-step guardrails">
-          <span class="badge">023500Z</span><span class="badge">.drv^out</span><span class="badge">one attempt</span><span class="badge">rule 14</span><span class="badge">no 014500Z live</span><span class="badge">no push</span>
+          <span class="badge">023500Z consumed</span><span class="badge">diagnose attribution</span><span class="badge">fresh ID later</span><span class="badge">no retry</span><span class="badge">no push</span>
         </div>
       </div>
       <p class="muted" style="margin-top:1rem">
