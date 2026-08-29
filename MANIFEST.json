@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4195,
+  "file_count": 4231,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 109912,
-      "sha256": "1f7e17e515db71a465c29804ba4d1f67adadddef7813e2fa18c85688a2ee19c1"
+      "bytes": 110325,
+      "sha256": "9f36850b7386270893c03c01f72bd62836bc1389d209912d33a0bd7c58ce2ef9"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -476,8 +476,8 @@
     },
     {
       "path": "nix/cabal-e1-storedir-wrapper.py",
-      "bytes": 14852,
-      "sha256": "28800b1e835849bf50017bc0ab7bdd98bb97a0b773e8121c550373d02ec2fe39"
+      "bytes": 19597,
+      "sha256": "f0a5675fea3026121da8a09445480f7a85ded3675e78216892a5870e372e98a5"
     },
     {
       "path": "nix/cabal-install-317.nix",
@@ -496,13 +496,13 @@
     },
     {
       "path": "nix/native-ghc.nix",
-      "bytes": 6300,
-      "sha256": "95e2718ef7ac9244800f468d820a0967f2cf1331ca95679d34997dddf7b2e144"
+      "bytes": 6364,
+      "sha256": "557cd344406827a6cf639d7da8c70f7c72990840bd7244c57f1875bf16c7b3ac"
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 152550,
-      "sha256": "799e680d719969ffcfbc979e075cfb0ffe11d5a5e554bc4e8237b2cf209d97d6"
+      "bytes": 152989,
+      "sha256": "2e9da9f924cece59439071e3be10a55d688806d15c659ad91c8485719702c0c0"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -14915,6 +14915,51 @@
       "sha256": "ca1aaa163b0902a2600b651d5620b16e75e51a484d5ed29beaeb65bc5b9ec470"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/README.md",
+      "bytes": 505,
+      "sha256": "9ded4bf50e1558217b3121870a4705dbc7f8cdb1812c950b98ac0a6d98e766c9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/SHA256SUMS",
+      "bytes": 805,
+      "sha256": "8cab254d5a1656880752b78716be9d82946a3fd03b4ca10a25dd7cf2a9adde26"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/d14-summary.json",
+      "bytes": 15046,
+      "sha256": "57501352b1cfb4797d4f6faab4dcb9209b5a0fb9d0baed2721f50483fa032407"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/recon/e1-rewrite.json",
+      "bytes": 3787,
+      "sha256": "fa3bee7a176c0b0edf576e0a4f96e08df449e8cc0a234660a75dbd173ae59511"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/recon/optp-compare.json",
+      "bytes": 6455,
+      "sha256": "74dcda8282eb3fccb33bdcc1c1a6246dbf2202ce1472c3317660f1cf2940c950"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/recon/optp-counterfactual-baseline_rrrv.final.argv.txt",
+      "bytes": 2552,
+      "sha256": "ca812e2264f65f9952b9be3e8807276d3e4f874bd4aad96ff691f7656deb95ae"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/recon/optp-counterfactual-baseline_rrrv.meta.json",
+      "bytes": 1854,
+      "sha256": "a40b1b0cb1f5187c6cc7be1efb7fb44703b1ff2aec25e4f45f717ef150121c0c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/recon/optp-counterfactual-check_mbc1.final.argv.txt",
+      "bytes": 3086,
+      "sha256": "c5d9f49b509b713f458a5a47ffd78e21ee7af81d8fda7781e9e01fa9a16f0e21"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/recon/optp-counterfactual-check_mbc1.meta.json",
+      "bytes": 2209,
+      "sha256": "964ab0351a8d95dd8437643b55272c205c9bee53c43be3f48a893978a148b35f"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d4/Cabal-3.17.0.1-d4.json",
       "bytes": 45572,
       "sha256": "c3810006db4fb2c56f223d2fc41673ce7ce869594129c916148aa1bb478b5c07"
@@ -18995,6 +19040,131 @@
       "sha256": "c5d8377a75f3a8d5316aa8cf8bba770d0041bfc1796888e7dfffa1fc5072d785"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-29T062000Z-0020-rev47-d14-wrapper-recon-stage1-gap/README.md",
+      "bytes": 387,
+      "sha256": "82596b4e7ce58e3d30a433f217ada6a05cb74c50416bb9b0f6a97d1090e98dd0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T062000Z-0020-rev47-d14-wrapper-recon-stage1-gap/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "a800b3e5dca1c32c09f148c7f656f71ebc5a48ab6c64cf2433923608e0b5bbe6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T062000Z-0020-rev47-d14-wrapper-recon-stage1-gap/review.json",
+      "bytes": 2641,
+      "sha256": "cc07de5c55b3f35b438383b712a8b5a4a59a7168e5679cae85eab6d0db54437f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T063000Z-0020-rev48-bootstrap-optp-reuse-design/README.md",
+      "bytes": 496,
+      "sha256": "4e50abecfbede6801e88162dba45a4de30f945b333799f0a78c4fccf4e7c6538"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T063000Z-0020-rev48-bootstrap-optp-reuse-design/SHA256SUMS",
+      "bytes": 478,
+      "sha256": "0f463a52c2805f71c24a2e02dc1bc589ddbe836cb81e2f3637c899cd34f239c0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T063000Z-0020-rev48-bootstrap-optp-reuse-design/design.json",
+      "bytes": 3023,
+      "sha256": "3cee6ab7b576428136d47ba86ac1a8168cb74fc987badde7d5158b67a27f4e2b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T063000Z-0020-rev48-bootstrap-optp-reuse-design/local-proof.json",
+      "bytes": 1007,
+      "sha256": "9f3e10579aa0483e63c78f4dce14a0dbc5b5231899b703bb3d88434cef34d009"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T063000Z-0020-rev48-bootstrap-optp-reuse-design/serial-gates/package-make-check-20260829T063357Z.log",
+      "bytes": 2823,
+      "sha256": "1e13fe45719fbf0666a5efc0a1da1064e1b68b785da3e14dba32b30cc6959492"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T063000Z-0020-rev48-bootstrap-optp-reuse-design/serial-gates/package-make-check-20260829T063357Z.marker",
+      "bytes": 225,
+      "sha256": "942bc07c56b29730e63a6fb052fd5ac720c62c0b1c28f1f2058b77133f97ecfb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T063500Z-0020-rev48-bootstrap-optp-reuse-design-review/README.md",
+      "bytes": 377,
+      "sha256": "a18ecfbf3668618eea906d25fa61e838471e93f5bf804cee9dd56bead976f1df"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T063500Z-0020-rev48-bootstrap-optp-reuse-design-review/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "859004dc22d95440726fc6022c3d40fb56744aaa7d62031cd7966afaf73f516c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T063500Z-0020-rev48-bootstrap-optp-reuse-design-review/review.json",
+      "bytes": 2335,
+      "sha256": "a92e7c3afe4c7e80fe6538059fc7e05b7e92350dc340894ccdc5afd3cbb5edbc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/CHECK-SEMANTICS.md",
+      "bytes": 303,
+      "sha256": "6060c7df4624fedf72cb1c4bd94eb2b26c45b7fc72598003af08b68ea45f2ac4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/README.md",
+      "bytes": 234,
+      "sha256": "d1a6ceaf8b67e9c17e6a9ea4e80286c8d3851da890d5348b6b6aa8072e21994f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/SHA256SUMS",
+      "bytes": 246,
+      "sha256": "3c318ff821618da6a9428b24657d49a0bfc2609dfc3aef53ad8e56c2c8f05eea"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package/retry-package.json",
+      "bytes": 2395,
+      "sha256": "e9114960f45b15862b9dde7d51b1f30e0143d48fb1721a7330ab8c2031617149"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T064500Z-0020-rev48-standing-auth-retry-package-review/README.md",
+      "bytes": 194,
+      "sha256": "a2dc2ee28b55becfe6e00a5add9936c77601551e4a1fcb88c820e64cf5459820"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T064500Z-0020-rev48-standing-auth-retry-package-review/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "ac36ce44486990ef729fae4702c5d50bab748d1bd33fdf0f523734ef0283213a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T064500Z-0020-rev48-standing-auth-retry-package-review/review.json",
+      "bytes": 1315,
+      "sha256": "845627b58fded73977aea8ff99b24de952b4d5a8c11df1c9fdcb51f6ce4a2214"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T065000Z-0020-rev48-independent-adversarial-review/README.md",
+      "bytes": 249,
+      "sha256": "49e0978c896ccb071c2a7496503037add3e981be75106d4544f6c4b4424c19cc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T065000Z-0020-rev48-independent-adversarial-review/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "5e8d1865daaaab71852ff0de03b9f0091109d5302e4dbaa87bc9b41ef02c595a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T065000Z-0020-rev48-independent-adversarial-review/review.json",
+      "bytes": 1427,
+      "sha256": "26e0606e85d72cf98378c6c5ebe9b4ef34427a2e4a084fc4056cf8f90762c8e7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T065500Z-0020-rev48-independent-adversarial-rereview-accept/README.md",
+      "bytes": 199,
+      "sha256": "8602603627588bdd5d065f5fe0194fca9d38782bd1845e661d5e57841c8f187c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T065500Z-0020-rev48-independent-adversarial-rereview-accept/SHA256SUMS",
+      "bytes": 154,
+      "sha256": "3f64a03ec874f4baec5fd4add19c93b6b16dd2cb1bfd2ff216da73eac831ab0c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-29T065500Z-0020-rev48-independent-adversarial-rereview-accept/review.json",
+      "bytes": 1028,
+      "sha256": "f476c3af062c9b2ba3396873f5b066a89e65318b9bf5d3f634610e38a74c2d60"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-29T083000Z-0020-rev47-d9c-one-shot-execution-clearance-v5/README.md",
       "bytes": 608,
       "sha256": "7080995999d0581a5df91f396853eecea40be9adc4663baa03cda0a3e1b6ac23"
@@ -19926,8 +20096,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 7757,
-      "sha256": "cf2a71dbfc00daa47f1e206669f85be6f359102f53fa5591e2858a378cd1ec0c"
+      "bytes": 7966,
+      "sha256": "51c56c45f6b36d7114d67cad72082503dfa4013e30e1226761daa4da59f3fd7b"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -20836,13 +21006,18 @@
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev47_d12_stage1_flaghash_dynflags_055000Z.py",
-      "bytes": 3026,
-      "sha256": "fa9b756091fc12035498a28f1adcf1bab352567341d1e01c4bff225d6c2e10f7"
+      "bytes": 3067,
+      "sha256": "dbf85c227e51d20548c7bf7f7054b2fdc37e64f78dfc880179bd88fbb134cf73"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev47_d13_stage1_cpp_member_gap_061000Z.py",
       "bytes": 2795,
       "sha256": "46596b7fa82ff94e94706a237fb7cc1bbb7b8c7b400eb19ea406a1f97b8e1684"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_rev47_d14_wrapper_recon_062000Z.py",
+      "bytes": 3223,
+      "sha256": "af39b331c70b42dd9afbdf4ce04fb8b1a62c27b3639e54bb3fabf10b0e046599"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev47_first_realization_160000Z.py",
@@ -20868,6 +21043,11 @@
       "path": "tests/provenance/test_optp_stage2_rev47_primop_hs_incl_build_root_characterization_141500Z.py",
       "bytes": 4838,
       "sha256": "0b3ff2172be88c3a6685fc9b55359797a7245350f0bf4ce532c99672922cfadd"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_rev48_bootstrap_optp_reuse_063000Z.py",
+      "bytes": 11370,
+      "sha256": "30461372466bef59cc1185635dacbd6559cd297835ad15e973689987317066f7"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rts_unique_rsp_shadow_mkdir_race_070800Z.py",

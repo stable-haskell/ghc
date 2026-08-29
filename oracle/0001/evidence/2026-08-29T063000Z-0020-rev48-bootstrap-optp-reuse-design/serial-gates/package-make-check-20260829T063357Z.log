@@ -1,0 +1,30 @@
+handoff validation FAILED
+- manifest size mismatch docs/progress/index.html
+- manifest hash mismatch docs/progress/index.html
+- manifest size mismatch nix/cabal-e1-storedir-wrapper.py
+- manifest hash mismatch nix/cabal-e1-storedir-wrapper.py
+- manifest size mismatch nix/native-ghc.nix
+- manifest hash mismatch nix/native-ghc.nix
+- manifest size mismatch nix/optp_out_stable.py
+- manifest hash mismatch nix/optp_out_stable.py
+- manifest missing file oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/README.md
+- manifest missing file oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/SHA256SUMS
+- manifest missing file oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/d14-summary.json
+- manifest missing file oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/recon/e1-rewrite.json
+- manifest missing file oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/recon/optp-compare.json
+- manifest missing file oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/recon/optp-counterfactual-baseline_rrrv.final.argv.txt
+- manifest missing file oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/recon/optp-counterfactual-baseline_rrrv.meta.json
+- manifest missing file oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/recon/optp-counterfactual-check_mbc1.final.argv.txt
+- manifest missing file oracle/0001/evidence/2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth/deep-triage/diagnostics-d14/recon/optp-counterfactual-check_mbc1.meta.json
+- manifest missing file oracle/0001/evidence/2026-08-29T062000Z-0020-rev47-d14-wrapper-recon-stage1-gap/README.md
+- manifest missing file oracle/0001/evidence/2026-08-29T062000Z-0020-rev47-d14-wrapper-recon-stage1-gap/SHA256SUMS
+- manifest missing file oracle/0001/evidence/2026-08-29T062000Z-0020-rev47-d14-wrapper-recon-stage1-gap/review.json
+- manifest size mismatch tests/docs/test_progress_report.py
+- manifest hash mismatch tests/docs/test_progress_report.py
+- manifest size mismatch tests/provenance/test_optp_stage2_rev47_d12_stage1_flaghash_dynflags_055000Z.py
+- manifest hash mismatch tests/provenance/test_optp_stage2_rev47_d12_stage1_flaghash_dynflags_055000Z.py
+- manifest missing file tests/provenance/test_optp_stage2_rev47_d14_wrapper_recon_062000Z.py
+- manifest file_count mismatch
+make: *** [validate] Error 1
+CHECK_EXIT:2
+CHECK:2

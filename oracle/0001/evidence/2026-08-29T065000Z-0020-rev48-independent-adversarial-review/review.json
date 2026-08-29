@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-29T065000Z-0020-rev48-independent-adversarial-review",
+  "reviewer": "independent-subagent",
+  "agent_id": "58a8c476-e061-4afc-ba7a-b2c58e613bd2",
+  "review_question": "Exact uncommitted Rev48 diff/package: ACCEPT for commit + later Rule-14 consideration?",
+  "verdict": {
+    "design_accepted": false,
+    "package_accepted": false,
+    "implement_permitted": false,
+    "launch_permitted": false,
+    "heavy_build_permitted": false,
+    "text": "REJECT. P1: design SHA256SUMS stale vs local-proof; P1: MANIFEST/validate fail for uncommitted slice; P2: package cites superseded self-review. Wiring itself matches design."
+  },
+  "ac6": false,
+  "implement_permitted": false,
+  "package_accepted": false,
+  "launch_permitted": false,
+  "heavy_build_permitted": false,
+  "p0_count": 0,
+  "p1_count": 2,
+  "p2_count": 1,
+  "p1": [
+    "Design SHA256SUMS no longer matches local-proof.json after unsafe-escape refresh",
+    "MANIFEST stale / recorded check_exit=2 for uncommitted slice paths"
+  ],
+  "p2": [
+    "Standing-auth package authorizing_design_review points at superseded self-asserted 063500Z review"
+  ],
+  "residual": "Host OBJDET preserved; bootstrap --no-object-determinism verified; no new flag families. Re-review after seal + package auth-field fix + commit/hashes."
+}

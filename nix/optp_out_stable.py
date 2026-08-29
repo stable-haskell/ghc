@@ -3607,13 +3607,15 @@ def ghc_argv_after_transform(
     *,
     had_response_file: bool,
     created: list[str] | None = None,
+    inject_object_determinism: bool = True,
 ) -> tuple[list[str], list[str], str | None]:
     result = transform(user_argv, out, cwd)
     ghc_argv_after_transform.last_copyback = list(result.copyback)  # type: ignore[attr-defined]
     if created is not None:
         created.extend(result.created)
+    prefix = [OBJDET] if inject_object_determinism else []
     if result.passthrough:
-        return [OBJDET, *user_argv], result.source_dirs, None
+        return [*prefix, *user_argv], result.source_dirs, None
     exec_cwd = result.exec_cwd
     cwd_real = os.path.realpath(cwd)
     argv_out = list(result.argv)
@@ -3684,13 +3686,16 @@ def ghc_argv_after_transform(
         approved_shadow_relative_at_token(
             at_token, str(rsp), rel_base, result.source_dirs, roots
         )
-        return [OBJDET, at_token], result.source_dirs, exec_cwd
-    return [OBJDET, *argv_out], result.source_dirs, exec_cwd
+        return [*prefix, at_token], result.source_dirs, exec_cwd
+    return [*prefix, *argv_out], result.source_dirs, exec_cwd
 
 
-def parse_helper_argv(argv: list[str]) -> tuple[str, str, list[str]]:
+def parse_helper_argv(
+    argv: list[str],
+) -> tuple[str, str, list[str], bool]:
     real_ghc: str | None = None
     out: str | None = None
+    no_object_determinism = False
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -3705,6 +3710,10 @@ def parse_helper_argv(argv: list[str]) -> tuple[str, str, list[str]]:
             out = argv[i + 1]
             i += 2
             continue
+        if arg == "--no-object-determinism":
+            no_object_determinism = True
+            i += 1
+            continue
         raise OptPOutStableError("unknown helper flag")
     else:
         user = []
@@ -3712,7 +3721,7 @@ def parse_helper_argv(argv: list[str]) -> tuple[str, str, list[str]]:
         raise OptPOutStableError("missing --real-ghc or --out")
     if not real_ghc.startswith("/") or not out.startswith("/"):
         raise OptPOutStableError("real-ghc and out must be absolute")
-    return real_ghc, out, user
+    return real_ghc, out, user, no_object_determinism
 
 
 def is_unique_rsp_path(path: str) -> bool:
@@ -4295,7 +4304,7 @@ def main(argv: list[str] | None = None) -> int:
     user: list[str] = []
     parsed = False
     try:
-        real_ghc, out, user = parse_helper_argv(
+        real_ghc, out, user, no_object_determinism = parse_helper_argv(
             list(sys.argv[1:] if argv is None else argv)
         )
         parsed = True
@@ -4317,7 +4326,12 @@ def main(argv: list[str] | None = None) -> int:
         except OptPOutStableError:
             expanded_for_diag = list(user)
         ghc_args, source_dirs, exec_cwd = ghc_argv_after_transform(
-            user, out, cwd, had_response_file=had, created=created
+            user,
+            out,
+            cwd,
+            had_response_file=had,
+            created=created,
+            inject_object_determinism=not no_object_determinism,
         )
         allow_orig_rsp = is_pure_query_passthrough(expand_response(user))
         if not allow_orig_rsp:

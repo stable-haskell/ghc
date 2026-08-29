@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-29T063500Z-0020-rev48-bootstrap-optp-reuse-design-review",
+  "review_question": "Is the exact 063000Z design the smallest safe reuse of optp_out_stable at the stage1 bootstrap boundary for output-rooted fingerprintDynFlags cpp args?",
+  "design": "oracle/0001/evidence/2026-08-29T063000Z-0020-rev48-bootstrap-optp-reuse-design",
+  "independent_checks_this_review": {
+    "local_proof_unwrapped_differs": true,
+    "local_proof_transform_no_objdet_equalizes": true,
+    "local_proof_non_path_opts_preserved": true,
+    "ghc984_rejects_object_determinism_cited": true,
+    "no_new_wrapper_file_in_design": true,
+    "scope_limited_to_existing_optp_branches": true,
+    "host_wrap_objdet_preserved_in_design": true,
+    "failing_first_wiring_tests_present": true,
+    "no_heavy_build": true,
+    "no_recipe_edit_in_review": true
+  },
+  "adversarial_notes": [
+    "REJECT injecting -fobject-determinism into bootstrap 9.8.4 (flag unrecognized).",
+    "REJECT a new wrapper module; ACCEPT extending cabal-e1 host-farm pattern with e4-bootstrap-ghc + --no-object-determinism.",
+    "REJECT broadening to unrelated flags (-i package import paths, -package-db).",
+    "ACCEPT that full optp transform (not a parallel stabilize-only fork) is the reuse surface, gated by existing $out -optP / includes branches.",
+    "P1 residual: Cabal may invoke bootstrap for non-Cabal-library tools; no_out_optp leaves those absolute \u2014 acceptable and matches host behavior."
+  ],
+  "verdict": {
+    "design_accepted": false,
+    "package_accepted": false,
+    "implement_permitted": false,
+    "text": "SUPERSEDED \u2014 not an independent review."
+  },
+  "ac6": false,
+  "fix_permitted": false,
+  "implement_permitted": false,
+  "retry_permitted": false,
+  "wire20_permitted": false,
+  "heavy_build_permitted": false,
+  "p0_count": 0,
+  "p1_count": 1,
+  "p1": [
+    "Non-$out-optP bootstrap invocations remain no_out_optp with absolute outdirs; same as host helper semantics \u2014 monitor after standing-auth retry."
+  ],
+  "superseded": true,
+  "supersession_reason": "Self-asserted ACCEPT; replaced by independent review-agent pass on exact uncommitted Rev48 diff/package.",
+  "launch_permitted": false
+}

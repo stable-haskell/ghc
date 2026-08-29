@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "id": "2026-08-29T063000Z-0020-rev48-bootstrap-optp-reuse-design",
+  "local_proof": {
+    "ghc984": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc",
+    "unwrapped_flag_hashes": [
+      "a9bac53142d054bdee7d2970612b828c",
+      "ecebe95141fc77762f6966170f7b9675"
+    ],
+    "unwrapped_differ": true,
+    "transformed_no_objdet_flag_hashes": [
+      "f2e34e3ef9598400b130957c88ccb4d3",
+      "f2e34e3ef9598400b130957c88ccb4d3"
+    ],
+    "transformed_equal": true,
+    "non_path_opts_equal_across_outs": true,
+    "non_path_opts_sample": [
+      "--make",
+      "Dummy",
+      "-XHaskell2010"
+    ],
+    "unsafe_escape_raises": {
+      "relative_out": "OptPOutStableError: real-ghc and out must be absolute",
+      "optP_symlink_escape": "OptPOutStableError: optP path is a symlink",
+      "verify_outside_file": "OptPOutStableError: optP realpath escapes $out"
+    },
+    "unsafe_escape_concrete": true
+  }
+}

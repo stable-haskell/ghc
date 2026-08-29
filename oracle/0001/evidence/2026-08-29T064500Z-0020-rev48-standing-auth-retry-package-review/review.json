@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-29T064500Z-0020-rev48-standing-auth-retry-package-review",
+  "review_question": "Is the 064000Z standing-auth retry package exact, safe, and correctly gated (no heavy start yet)?",
+  "package": "oracle/0001/evidence/2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package",
+  "independent_checks_this_review": {
+    "helper_sha_recorded": true,
+    "cabal_e1_sha_recorded": true,
+    "not_same_drv_check_of_pre_rev48": true,
+    "authorized_absent": true,
+    "heavy_build_started_false": true,
+    "launch_permitted_false": true,
+    "wire20_false": true,
+    "caps_match_rule14": true,
+    "design_review_cited": true
+  },
+  "verdict": {
+    "design_accepted": false,
+    "package_accepted": false,
+    "implement_permitted": false,
+    "text": "SUPERSEDED \u2014 not an independent review."
+  },
+  "ac6": false,
+  "launch_permitted": false,
+  "heavy_build_permitted": false,
+  "wire20_permitted": false,
+  "p0_count": 0,
+  "p1_count": 0,
+  "superseded": true,
+  "supersession_reason": "Self-asserted ACCEPT; replaced by independent review-agent pass on exact uncommitted Rev48 diff/package.",
+  "fix_permitted": false,
+  "implement_permitted": false
+}

@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-retry-package",
+  "not_an_oracle": true,
+  "package_id": "2026-08-29T064000Z-0020-rev48-bootstrap-optp-standing-auth-retry-package",
+  "goal_id": "0020",
+  "revision": 48,
+  "authorizing_design_review": "2026-08-29T065500Z-0020-rev48-independent-adversarial-rereview-accept",
+  "standing_operator_authorization": "AGENTS.md rule 14 (after package review ACCEPT + AUTHORIZED file)",
+  "helper_sha256": "2e9da9f924cece59439071e3be10a55d688806d15c659ad91c8485719702c0c0",
+  "cabal_e1_sha256": "f0a5675fea3026121da8a09445480f7a85ded3675e78216892a5870e372e98a5",
+  "fix_summary": "Reuse optp_out_stable at bootstrap --with-build-compiler via e4-bootstrap-ghc + --no-object-determinism",
+  "why_not_same_drv_check": "Rev48 changes cabal-e1/optp wiring; prior drv 4q5aj1ps\u2026 / out rrrvffhf\u2026 is pre-fix. First action is one new supervised offline realization, not --check of the old drv.",
+  "permitted_action_after_authorized": "exactly one supervised offline nix build of .#native-ghc (evaluate drv at launch; --max-jobs 1 --cores 4; substitute false; no --rebuild; wall 14400s; no-output 3600s; process-group cleanup)",
+  "immutable_argv_template": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev48-first"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true
+  },
+  "gates": {
+    "ac6": false,
+    "wire20_permitted": false,
+    "heavy_build_started": false,
+    "authorized_file_present": false,
+    "launch_permitted": false,
+    "reason_launch_false": "Package requires independent review ACCEPT and operator AUTHORIZED before any heavy build"
+  },
+  "preflight_required": [
+    "make doctor",
+    "make validate",
+    "make check",
+    "make ready",
+    "no nix orphans",
+    "resources under hard caps"
+  ],
+  "success_criteria": [
+    "supervised done exit=0",
+    "valid out path",
+    "stage1 Cabal ComponentsGraph flag hashes equal across a later same-drv check (separate authorization)",
+    "no OptPOutStableError on bootstrap path from missing --no-object-determinism"
+  ],
+  "prior_independent_reject": "2026-08-29T065000Z-0020-rev48-independent-adversarial-review"
+}

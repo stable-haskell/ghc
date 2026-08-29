@@ -51,7 +51,8 @@ class Rev47D12Stage1FlagHashDynFlagsFieldTests(unittest.TestCase):
     def test_lbi_argv_identical_and_bootstrap_untouched(self) -> None:
         self.assertTrue(self.summary["lbi_render"]["raw_equal"])
         e1 = CABAL_E1.read_text(encoding="utf-8")
-        self.assertIn("Build GHC 9.8.4 is untouched", e1)
+        self.assertIn("e4-bootstrap-ghc", e1)
+        self.assertIn("--no-object-determinism", e1)
         flags = FLAGS_EXCERPT.read_text(encoding="utf-8")
         self.assertIn("opt_P_signature", flags)
         self.assertIn("flattenIncludes includePathsMinusImplicit", flags)

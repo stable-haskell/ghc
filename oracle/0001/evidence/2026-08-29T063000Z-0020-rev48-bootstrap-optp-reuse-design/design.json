@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "kind": "fix_design",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "design_id": "2026-08-29T063000Z-0020-rev48-bootstrap-optp-reuse-design",
+  "title": "Reuse optp_out_stable at stage1 bootstrap GHC boundary (no new wrapper)",
+  "parent_facts": [
+    "D11–D14: stage1 ComponentsGraph flag-hash-only; bootstrap 9.8.4 unwrapped; live argv gap; wrapper recon cannot name members",
+    "Rev42: stabilize_out_rooted_includes_and_outdirs + -optP shadow already equalize host/stage2 library --make fingerprintDynFlags cpp path strings",
+    "GHC 9.8.4 rejects -fobject-determinism (must not inject OBJDET on bootstrap)"
+  ],
+  "objective": "Smallest wiring so stage1 Cabal compiles through existing optp_out_stable for output-rooted fingerprintDynFlags cpp-related argv only, making flag hashes realization-independent.",
+  "non_goals": [
+    "New wrapper module/file",
+    "Normalize unrelated flags (-i import paths, -package-db, package-ids, language flags)",
+    "Multi-hour argv-capture logger as the fix",
+    "E6/E7 knobs",
+    "Heavy build / push in this design step",
+    "Inject -fobject-determinism into bootstrap 9.8.4"
+  ],
+  "exact_design": {
+    "reuse": "nix/optp_out_stable.py transform / ghc_argv_after_transform / stabilize_out_rooted_includes_and_outdirs / rewrite_optp_argv (unchanged algorithms)",
+    "wiring_file": "nix/cabal-e1-storedir-wrapper.py only (extend existing host-farm pattern)",
+    "boundary": "Replace Cabal --with-build-compiler when it names bootstrap ghc-9.8.4 with $out/e4-bootstrap-ghc/bin/ghc",
+    "wrap_script": "Same wrapper_script shape as host: exec python optp_out_stable.py --real-ghc <bootstrap> --out $out --no-object-determinism -- \"$@\"",
+    "helper_delta": "parse_helper_argv accepts optional --no-object-determinism; ghc_argv_after_transform gains inject_object_determinism (default True); host wrap unchanged (OBJDET stays)",
+    "materialize": "materialize_bootstrap_farm copies helper into $out/e4-bootstrap-ghc/bin and symlinks bootstrap bindir siblings (no recursive wrap; refuse if already under e4-bootstrap-ghc)",
+    "scope_restriction": "Only existing optp branches apply; $out-rooted -I / -optP / -outputdir|-odir|-hidir|-stubdir|-hiedir rewritten to .p-det-optp-out-stable; no_out_optp and non-$out paths unchanged; no new flag families",
+    "stage1_cabal_focus": "Stage1 Cabal library --make with $out -optP-include hits h2010_library_make (proven locally); other stage1 tools without $out -optP remain no_out_optp"
+  },
+  "local_proof_ref": "local-proof.json",
+  "acceptance_for_implement": [
+    "Independent adversarial review ACCEPT of this exact design",
+    "Failing-first suite exists for unequal unwrapped hashes, equal proposed reuse, option preservation, unsafe reject, and wiring expectations"
+  ],
+  "gates_after_implement_before_heavy": {
+    "focused_tests": true,
+    "serial_wall_capped_check_ready": true,
+    "standing_auth_retry_package": "prepare only; do not start heavy build",
+    "push": false
+  }
+}

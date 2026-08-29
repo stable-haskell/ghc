@@ -14,7 +14,9 @@ P-DET-OPTP-OUT-STABLE: host wrap execs nix/optp_out_stable.py
 (--real-ghc --out) which prepends -fobject-determinism and rewrites
 $out -optP files to a stable relative shadow. DX1 fwrite is removed.
 Never CLI --ghc-options fwrite. Never add -I. / -iquote .
-Build GHC 9.8.4 is untouched. No recursive wrap. Do not add E6-E7 knobs.
+Rev48: bootstrap GHC 9.8.4 is wrapped at $out/e4-bootstrap-ghc/bin for
+the same optp out-rooted cpp stabilize path with --no-object-determinism
+(9.8.4 rejects -fobject-determinism). No recursive wrap. Do not add E6-E7 knobs.
 """
 from __future__ import annotations
 
@@ -23,6 +25,7 @@ import shutil
 import sys
 
 WRAP_BIN_REL = os.path.join("e4-host-ghc", "bin")
+WRAP_BOOTSTRAP_BIN_REL = os.path.join("e4-bootstrap-ghc", "bin")
 OBJDET = "-fobject-determinism"
 FWRITE = "-fwrite-if-self-recomp-flags"
 NONCE_NEEDLE = "/nix/var/nix/builds/"
@@ -189,10 +192,36 @@ def wrap_ghc_path(out: str) -> str:
     return os.path.join(wrap_bin_dir(out), "ghc")
 
 
+def bootstrap_wrap_bin_dir(out: str) -> str:
+    return os.path.join(out, WRAP_BOOTSTRAP_BIN_REL)
+
+
+def bootstrap_wrap_ghc_path(out: str) -> str:
+    return os.path.join(bootstrap_wrap_bin_dir(out), "ghc")
+
+
 def is_wrap_ghc_path(path: str | None, out: str) -> bool:
     if path is None:
         return False
     return os.path.normpath(path) == os.path.normpath(wrap_ghc_path(out))
+
+
+def is_bootstrap_wrap_ghc_path(path: str | None, out: str) -> bool:
+    if path is None:
+        return False
+    return os.path.normpath(path) == os.path.normpath(bootstrap_wrap_ghc_path(out))
+
+
+def is_bootstrap_ghc984(path: str | None) -> bool:
+    """True for nixpkgs/bootstrap GHC 9.8.4 ghc binary paths."""
+    if path is None:
+        return False
+    posix = path.replace("\\", "/").strip().rstrip("/")
+    if not posix.endswith("/bin/ghc"):
+        return False
+    if "/e4-host-ghc/" in posix or "/e4-bootstrap-ghc/" in posix:
+        return False
+    return "ghc-9.8.4" in posix
 
 
 def is_stage1_ghc14_given(path: str | None) -> bool:
@@ -204,7 +233,7 @@ def is_stage1_ghc14_given(path: str | None) -> bool:
         return False
     if "ghc-9.8.4" in posix:
         return False
-    if "/e4-host-ghc/" in posix:
+    if "/e4-host-ghc/" in posix or "/e4-bootstrap-ghc/" in posix:
         return False
     if "/stage1/store/" in posix:
         return True
@@ -308,7 +337,14 @@ def optp_helper_src() -> str:
     raise ValueError("optP helper path missing")
 
 
-def wrapper_script(real_ghc: str, helper: str, out: str, python: str) -> str:
+def wrapper_script(
+    real_ghc: str,
+    helper: str,
+    out: str,
+    python: str,
+    *,
+    no_object_determinism: bool = False,
+) -> str:
     if contains_sandbox_nonce(real_ghc):
         raise ValueError("wrapper_script: real_ghc still contains sandbox nonce")
     for part in (real_ghc, helper, out, python):
@@ -318,10 +354,12 @@ def wrapper_script(real_ghc: str, helper: str, out: str, python: str) -> str:
             raise ValueError("wrapper_script: unsafe character in wrapper path")
         if not part.startswith("/"):
             raise ValueError("wrapper_script: paths must be absolute")
+    extra = ' --no-object-determinism' if no_object_determinism else ""
     return (
         "#!/bin/sh\n"
         "# SPDX-License-Identifier: Apache-2.0\n"
-        f'exec "{python}" "{helper}" --real-ghc "{real_ghc}" --out "{out}" -- "$@"\n'
+        f'exec "{python}" "{helper}" --real-ghc "{real_ghc}" --out "{out}"'
+        f'{extra} -- "$@"\n'
     )
 
 
@@ -374,6 +412,85 @@ def materialize_host_farm(given_ghc: str, wrap_bin: str, out: str) -> dict:
         os.symlink(real_src, dest)
         linked.append(name)
     return {"real_ghc": real_ghc, "siblings": linked}
+
+
+def materialize_bootstrap_farm(given_ghc: str, wrap_bin: str, out: str) -> dict:
+    """Wrap bootstrap GHC 9.8.4 with optp --no-object-determinism."""
+    if not is_bootstrap_ghc984(given_ghc):
+        raise ValueError("materialize_bootstrap_farm: compiler is not bootstrap ghc-9.8.4")
+    try:
+        real_ghc = os.path.realpath(given_ghc)
+    except OSError as exc:
+        raise ValueError("materialize_bootstrap_farm: realpath failed") from exc
+    if contains_sandbox_nonce(real_ghc):
+        raise ValueError("materialize_bootstrap_farm: real_ghc has sandbox nonce")
+    # GHC often ships `bin/ghc` → symlink to `bin/ghc-9.8.4`.
+    if "ghc-9.8.4" not in real_ghc.replace("\\", "/"):
+        raise ValueError("materialize_bootstrap_farm: real_ghc is not ghc-9.8.4")
+    if not os.path.isfile(real_ghc) or not os.access(real_ghc, os.X_OK):
+        raise ValueError("materialize_bootstrap_farm: real_ghc is not executable")
+    os.makedirs(wrap_bin, exist_ok=True)
+    helper_src = optp_helper_src()
+    dest_helper = os.path.join(wrap_bin, "optp_out_stable.py")
+    shutil.copyfile(helper_src, dest_helper)
+    with open(helper_src, "rb") as fh:
+        src_bytes = fh.read()
+    with open(dest_helper, "rb") as fh:
+        dest_bytes = fh.read()
+    if dest_bytes != src_bytes:
+        raise ValueError("materialize_bootstrap_farm: helper copy is not byte-identical")
+    python = os.path.realpath(sys.executable)
+    ghc = os.path.join(wrap_bin, "ghc")
+    with open(ghc, "w", encoding="utf-8") as fh:
+        fh.write(
+            wrapper_script(
+                real_ghc,
+                dest_helper,
+                out,
+                python,
+                no_object_determinism=True,
+            )
+        )
+    os.chmod(ghc, 0o755)
+    linked: list[str] = []
+    for name in sibling_names(real_ghc):
+        src = os.path.join(os.path.dirname(real_ghc), name)
+        dest = os.path.join(wrap_bin, name)
+        real_src = os.path.realpath(src)
+        if contains_sandbox_nonce(real_src):
+            raise ValueError(
+                f"materialize_bootstrap_farm: sibling {name} realpath has nonce"
+            )
+        if os.path.lexists(dest):
+            os.remove(dest)
+        os.symlink(real_src, dest)
+        linked.append(name)
+    return {"real_ghc": real_ghc, "siblings": linked}
+
+
+def plan_bootstrap_farm(argv: list[str], out: str) -> list[str]:
+    """Pure argv transform for --with-build-compiler bootstrap wrap."""
+    if not is_build_invocation(argv):
+        return list(argv)
+    build_compiler = with_build_compiler_value(argv)
+    if is_bootstrap_wrap_ghc_path(build_compiler, out):
+        return list(argv)
+    if not is_bootstrap_ghc984(build_compiler):
+        return list(argv)
+    return _replace_flag(list(argv), "--with-build-compiler", bootstrap_wrap_ghc_path(out))
+
+
+def apply_bootstrap_farm(argv: list[str], out: str) -> list[str]:
+    """Materialize bootstrap wrap fail-closed, then plan."""
+    if not is_build_invocation(argv):
+        return list(argv)
+    build_compiler = with_build_compiler_value(argv)
+    if is_bootstrap_wrap_ghc_path(build_compiler, out):
+        return plan_bootstrap_farm(argv, out)
+    if not is_bootstrap_ghc984(build_compiler):
+        return list(argv)
+    materialize_bootstrap_farm(build_compiler, bootstrap_wrap_bin_dir(out), out)
+    return plan_bootstrap_farm(argv, out)
 
 
 def scan_nonce(root: str, extra_needles: tuple[str, ...] = ()) -> list[dict]:
@@ -432,6 +549,11 @@ def main() -> None:
         new = apply_host_farm(new, out)
     except ValueError as exc:
         print(f"E4 P-DET-HOST-GHC-FARM: {exc}", file=sys.stderr)
+        sys.exit(2)
+    try:
+        new = apply_bootstrap_farm(new, out)
+    except ValueError as exc:
+        print(f"E4 P-DET-BOOTSTRAP-GHC-FARM: {exc}", file=sys.stderr)
         sys.exit(2)
     i = 0
     while i < len(new):

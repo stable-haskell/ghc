@@ -44,7 +44,10 @@ class Rev47D14WrapperReconStage1GapTests(unittest.TestCase):
         self.assertTrue(self.e1["check_equal_input"])
         self.assertTrue(self.e1["base_equal_check"])
         self.assertFalse(self.e1["applies_to_ghc_lbi_flags"])
-        self.assertIn("Build GHC 9.8.4 is untouched", CABAL_E1.read_text(encoding="utf-8"))
+        self.assertIn("e4-bootstrap-ghc", CABAL_E1.read_text(encoding="utf-8"))
+        self.assertIn("--no-object-determinism", CABAL_E1.read_text(encoding="utf-8"))
+        # Historical D14 fact: pre-Rev48 bootstrap was untouched; reconstruction
+        # still cannot recover live argv from LBI alone.
 
     def test_optp_counterfactual_branch_split_not_production(self) -> None:
         self.assertEqual(self.base["branch_hint"]["branch"], "h2010_library_make")

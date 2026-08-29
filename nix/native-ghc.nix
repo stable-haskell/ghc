@@ -24,7 +24,8 @@
 # nix/optp_out_stable.py (P-DET-OPTP-OUT-STABLE, review e318414 MAY)
 # which prepends -fobject-determinism and rewrites $out -optP paths.
 # DX1 fwrite is removed. Do not add -I. / -iquote . Do not override
-# host or build hc-pkg. Build GHC 9.8.4 is untouched.
+# host or build hc-pkg. Rev48: bootstrap ghc-9.8.4 wraps at
+# $out/e4-bootstrap-ghc/bin with --no-object-determinism.
 # P-DET-THREADS E5: THREADS=1 and enableParallelBuilding = false.
 # Upstream package-wide -j remains. Do not add E6-E7.
 # P-DET-OPTP-HSC2HS-DIAG (162700Z): optpHsc2hsDiagBuild exports
