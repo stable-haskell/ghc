@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "kind": "d9c_023500Z_candidate_identity_abort_diagnosis",
+  "evidence_id": "2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis",
+  "immutable_source_package": "2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "source_result_sha256": "6ac5e648dc28c736bf2a5ca88d4eac2998e1f1d237694f7d96142743a91289f0",
+  "live_probe_permitted": false,
+  "same_package_retry_forbidden": true,
+  "023500Z_immutable": true,
+  "facts": [
+    "attribution-probe-result: probe-refused / attribution-refused; worst refused; pid_reuse_detected true; first_poll_unavailable_race true; polls_while_client_alive 15; polls_with_daemon_candidate 0; associated_daemon_pid null; classification token_association_failure / attribution_refused_while_alive",
+    "bounded-discovery-trace: client_pgid 70394; candidates [63990 nix-daemon, 70394 nix/client, 70411 nix-daemon, 70587 nix, 70592 nix-daemon]; step_4_nix_args_pids [63990, 70411, 70587]; 70592 never queried; associated_daemon_pid null",
+    "process-shape-snapshot: unavailable / no_process_rows_recorded (BoundedSampleResult fail path rows=[])",
+    "probe.stderr: nix began building the stimulus .drv then interrupted",
+    "code: ProbeAttributionRecordingObserver soft-continues only note \"no drv-token daemon candidate\"; other REFUSED hard-stops",
+    "code: _sample_ps_rows_impl returned on first per-candidate identity REFUSED, aborting before later candidates"
+  ],
+  "inferences": [
+    "Last sample failed during/after identity checks for PID 70587 (basename nix) before querying 70592",
+    "Evidence-shaped reproduction: topology uid/lstart drift on non-token 70587 caused whole-poll REFUSED+pid_reuse and hid token-holding 70592"
+  ],
+  "hypotheses_not_claimed_as_fact": [
+    "Exact refuse note string was not recorded in 023500Z result/discovery payloads"
+  ],
+  "decision": {
+    "defect": "non_associated_candidate_identity_refuse_aborts_remaining_step4_queries",
+    "fix": "exclude non-token candidates on local identity failure; continue step_4; token-bearing identity failure remains REFUSED+pid_reuse",
+    "tests": "tests/provenance/test_d9c_023500Z_candidate_identity_abort.py"
+  },
+  "protected": {
+    "slice1_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857",
+    "023500Z_result_sha256": "6ac5e648dc28c736bf2a5ca88d4eac2998e1f1d237694f7d96142743a91289f0"
+  }
+}

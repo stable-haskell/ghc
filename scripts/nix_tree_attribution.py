@@ -733,28 +733,15 @@ def _sample_ps_rows_impl(
                 step_5=step_5,
                 identity_snapshots=identities,
             )
-        args_norm, args_canonical = recover_canonical_nix_executable(
-            comm=fields.comm, args=fields.args
-        )
-        if args_norm != discovery_norm:
-            return fail(
-                AttributionState.REFUSED,
-                "discovery comm drift from args query",
-                pid_reuse=True,
-                step_2_pgid=client_pgid,
-                step_3=step_3,
-                step_4=step_4_pids,
-                step_5=step_5,
-                identity_snapshots=identities,
-            )
-        _disc_norm, discovery_canonical = recover_canonical_nix_executable(
-            comm=raw_comm, args=""
-        )
-        if discovery_canonical is not None:
-            if args_canonical is None or discovery_canonical != args_canonical:
+
+        # 023500Z: local identity failure on a non-token candidate must not abort
+        # the poll before later daemons are args-queried. Token-bearing identity
+        # failure stays fail-closed (associated-daemon class).
+        def _refuse_token_bearer_or_exclude(note: str) -> BoundedSampleResult | None:
+            if drv_token and drv_token in fields.args:
                 return fail(
                     AttributionState.REFUSED,
-                    "discovery canonical path drift from post-topology args query",
+                    note,
                     pid_reuse=True,
                     step_2_pgid=client_pgid,
                     step_3=step_3,
@@ -762,18 +749,37 @@ def _sample_ps_rows_impl(
                     step_5=step_5,
                     identity_snapshots=identities,
                 )
+            return None
+
+        args_norm, args_canonical = recover_canonical_nix_executable(
+            comm=fields.comm, args=fields.args
+        )
+        if args_norm != discovery_norm:
+            refused = _refuse_token_bearer_or_exclude(
+                "discovery comm drift from args query"
+            )
+            if refused is not None:
+                return refused
+            continue
+        _disc_norm, discovery_canonical = recover_canonical_nix_executable(
+            comm=raw_comm, args=""
+        )
+        if discovery_canonical is not None:
+            if args_canonical is None or discovery_canonical != args_canonical:
+                refused = _refuse_token_bearer_or_exclude(
+                    "discovery canonical path drift from post-topology args query"
+                )
+                if refused is not None:
+                    return refused
+                continue
         topo = topo_by_pid.get(pid)
         if topo is not None and (topo.uid != fields.uid or topo.lstart != fields.lstart):
-            return fail(
-                AttributionState.REFUSED,
-                "topology uid/lstart drift from post-topology args identity",
-                pid_reuse=True,
-                step_2_pgid=client_pgid,
-                step_3=step_3,
-                step_4=step_4_pids,
-                step_5=step_5,
-                identity_snapshots=identities,
+            refused = _refuse_token_bearer_or_exclude(
+                "topology uid/lstart drift from post-topology args identity"
             )
+            if refused is not None:
+                return refused
+            continue
         if topo is not None:
             _topo_norm, topo_canonical = recover_canonical_nix_executable(
                 comm=topo.comm, args=""
@@ -782,69 +788,49 @@ def _sample_ps_rows_impl(
             # require exact path equality with discovery (when known) and args.
             if topo_canonical is not None:
                 if args_canonical is None or topo_canonical != args_canonical:
-                    return fail(
-                        AttributionState.REFUSED,
-                        "topology canonical path drift from post-topology args identity",
-                        pid_reuse=True,
-                        step_2_pgid=client_pgid,
-                        step_3=step_3,
-                        step_4=step_4_pids,
-                        step_5=step_5,
-                        identity_snapshots=identities,
+                    refused = _refuse_token_bearer_or_exclude(
+                        "topology canonical path drift from post-topology args identity"
                     )
+                    if refused is not None:
+                        return refused
+                    continue
                 if (
                     discovery_canonical is not None
                     and topo_canonical != discovery_canonical
                 ):
-                    return fail(
-                        AttributionState.REFUSED,
-                        "topology canonical path drift from discovery",
-                        pid_reuse=True,
-                        step_2_pgid=client_pgid,
-                        step_3=step_3,
-                        step_4=step_4_pids,
-                        step_5=step_5,
-                        identity_snapshots=identities,
+                    refused = _refuse_token_bearer_or_exclude(
+                        "topology canonical path drift from discovery"
                     )
+                    if refused is not None:
+                        return refused
+                    continue
         ident = _identity_of(fields)
         if args_canonical is None or ident.canonical_executable_path is None:
             # Store-path workers must recover a full canonical path for exact checks.
             if raw_comm.startswith("/nix/store/") or fields.comm.startswith("/nix/store/"):
-                return fail(
-                    AttributionState.REFUSED,
-                    "missing canonical executable path after topology",
-                    pid_reuse=True,
-                    step_2_pgid=client_pgid,
-                    step_3=step_3,
-                    step_4=step_4_pids,
-                    step_5=step_5,
-                    identity_snapshots=identities,
+                refused = _refuse_token_bearer_or_exclude(
+                    "missing canonical executable path after topology"
                 )
+                if refused is not None:
+                    return refused
+                continue
         if pid in priors:
             poll_prior = priors[pid]
             if poll_prior.canonical_executable_path is not None:
                 if not exact_full_canonical_identity_equal(poll_prior, ident):
-                    return fail(
-                        AttributionState.REFUSED,
-                        "identity revalidation failed",
-                        pid_reuse=True,
-                        step_2_pgid=client_pgid,
-                        step_3=step_3,
-                        step_4=step_4_pids,
-                        step_5=step_5,
-                        identity_snapshots=identities,
+                    refused = _refuse_token_bearer_or_exclude(
+                        "identity revalidation failed"
                     )
+                    if refused is not None:
+                        return refused
+                    continue
             elif _identity_conflict(poll_prior, ident):
-                return fail(
-                    AttributionState.REFUSED,
-                    "identity revalidation failed",
-                    pid_reuse=True,
-                    step_2_pgid=client_pgid,
-                    step_3=step_3,
-                    step_4=step_4_pids,
-                    step_5=step_5,
-                    identity_snapshots=identities,
+                refused = _refuse_token_bearer_or_exclude(
+                    "identity revalidation failed"
                 )
+                if refused is not None:
+                    return refused
+                continue
         rows_by_pid[pid] = _fields_to_row(fields)
         identities[pid] = ident
 

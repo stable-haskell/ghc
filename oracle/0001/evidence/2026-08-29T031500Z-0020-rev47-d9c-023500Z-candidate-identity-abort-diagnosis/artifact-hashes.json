@@ -1,0 +1,10 @@
+{
+  "evidence_id": "2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis",
+  "files": {
+    "README.md": "90c8b4a556611e6563432f96a1b91f5db8139e3bb3123a07142274301ea2547a",
+    "SHA256SUMS": "daacc2fda27aa565972d81a69af54789d5b7b6cba6a29378b40fa7f19c8d6656",
+    "diagnosis.json": "545e611af7d31cb072fca4bc7e8f9622b094a3666519743d454e3aeb07ede4ec"
+  },
+  "kind": "evidence_artifact_hashes",
+  "schema_version": 1
+}
