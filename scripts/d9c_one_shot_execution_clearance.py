@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """One-shot D9c execution-clearance binding and deny-by-default gates (non-live).
 
-P0-03 and D9C-IMPL-P1-06 remain open outcome-based obligations until a supervised
-capture; this module never pre-closes them. Standing Goal 0020 AGENTS.md rule-14
-limits are an outer envelope; the diagnostic probe attempt uses contract caps
+P0-03 and D9C-IMPL-P1-06 remain open probe-outcome labels until a supervised
+diagnostic capture; this module never pre-closes them. Exact nix-daemon
+PID-to-drv-token association is optional telemetry (see
+ATTRIBUTION_PID_TO_DRV_TOKEN_*), not a Goal 0020 launch blocker and not a
+gate on standing-auth AC6 work. Standing Goal 0020 AGENTS.md rule-14 limits
+are an outer envelope; the diagnostic probe attempt uses contract caps
 within that envelope.
 """
 from __future__ import annotations
@@ -22,6 +25,13 @@ STANDING_GOAL_0020_WALL_SECONDS = 14400
 STANDING_GOAL_0020_NO_OUTPUT_SECONDS = 3600
 STANDING_GOAL_0020_MAX_JOBS = 1
 STANDING_GOAL_0020_CORES = 4
+
+# Necessity audit demotion (045000Z): association is diagnostic telemetry only.
+ATTRIBUTION_PID_TO_DRV_TOKEN_ROLE = "optional_telemetry"
+ATTRIBUTION_PID_TO_DRV_TOKEN_IS_LAUNCH_BLOCKER = False
+ATTRIBUTION_DEMOTION_EVIDENCE_ID = (
+    "2026-08-29T045000Z-0020-rev47-attribution-pid-token-demotion-decision"
+)
 
 PARENT_V5_CONTRACT = (
     ROOT

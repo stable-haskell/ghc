@@ -63,5 +63,8 @@
   "output_installable_fix": true,
   "required_drv_output_selector": "out",
   "note": "Deny-only append-only successor after 023500Z consumed attribution-refused capture and candidate-identity abort fix ACCEPT. live/clearance/launchable false; no AUTHORIZED; no 023500Z retry.",
-  "candidate_identity_abort_fix": true
+  "candidate_identity_abort_fix": true,
+  "attribution_pid_to_drv_token_is_launch_blocker": false,
+  "attribution_pid_to_drv_token_role": "optional_telemetry",
+  "attribution_demotion_evidence_id": "2026-08-29T045000Z-0020-rev47-attribution-pid-token-demotion-decision"
 }

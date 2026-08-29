@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "ac6_path_identification_after_demotion_accept",
+  "demotion_review": "adversarial-review-ACCEPT-2026-08-29T051000Z",
+  "path": "standing-auth",
+  "existing_evidence_id": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth",
+  "status": "MISMATCH",
+  "ac6": false,
+  "baseline_drv": "/nix/store/4q5aj1ps08fs65r8pgq6d52lf8jsgjzc-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14",
+  "check_out_invalid": "/nix/store/mbc1anadgvqxnf2rpl25cxp9rzwq3njm-ghc-jvm-native-oracle-9.14",
+  "next_action": "Continue standing-auth nondeterminism forensics/deep-triage on 170000Z; do not launch D9c attribution probe; do not prepare new stimulus clearance.",
+  "live_launch_this_commit": false
+}

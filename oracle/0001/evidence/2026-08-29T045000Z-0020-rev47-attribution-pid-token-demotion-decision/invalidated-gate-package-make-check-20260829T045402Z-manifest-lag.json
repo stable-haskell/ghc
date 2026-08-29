@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate",
+  "gate": "make check",
+  "stamp": "20260829T045402Z",
+  "exit": 2,
+  "reason": "manifest_hash_lag_before_make_hashes",
+  "log": "invalidated-package-make-check-20260829T045402Z-manifest-lag.log",
+  "marker": "invalidated-package-make-check-20260829T045402Z-manifest-lag.marker",
+  "does_not_claim_green": true
+}

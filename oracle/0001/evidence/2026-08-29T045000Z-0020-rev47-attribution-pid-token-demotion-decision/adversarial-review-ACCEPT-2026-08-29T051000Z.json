@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial_review_attribution_pid_token_demotion",
+  "review_id": "adversarial-review-ACCEPT-2026-08-29T051000Z",
+  "verdict": "ACCEPT",
+  "p0_count": 0,
+  "p1_count": 0,
+  "p2_count": 0,
+  "p3_count": 2,
+  "findings": [
+    {
+      "priority": "P3",
+      "title": "Demotion package omits staged invalidated-gate files from SHA256SUMS/artifact-hashes",
+      "path": "oracle/0001/evidence/2026-08-29T045000Z-0020-rev47-attribution-pid-token-demotion-decision/SHA256SUMS",
+      "detail": "Hygiene only; decision/capture hashes verify."
+    },
+    {
+      "priority": "P3",
+      "title": "Consumed 034500Z review/binding JSON rewritten in-place alongside append-only marker",
+      "path": "oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review.json",
+      "detail": "Demotion fields added; capture 78784d49\u2026 and deny flags preserved."
+    }
+  ],
+  "checklist": {
+    "goal_0020_ac_unchanged": "PASS",
+    "rule_14_unchanged": "PASS",
+    "demotion_not_launch_blocker": "PASS",
+    "probe_labels_remain_open": "PASS",
+    "capture_034500Z_immutable": "PASS",
+    "no_043500Z_in_tree": "PASS",
+    "no_new_d9c_clearance": "PASS",
+    "serial_gates": "PASS"
+  },
+  "live_probe_permitted": false,
+  "next_path_after_accept": "standing-auth 170000Z MISMATCH forensics for AC6",
+  "quarantine_path": "/tmp/jvm-ghc-quarantine-043500Z-20260829T045037Z",
+  "serial_check": "package-make-check-20260829T045601Z",
+  "serial_ready": "package-make-ready-20260829T050644Z",
+  "note": "ACCEPT demotion: PID\u2194token optional telemetry; Goal AC/rule-14 unchanged; no new D9c clearance; next 170000Z standing-auth AC6 forensics."
+}

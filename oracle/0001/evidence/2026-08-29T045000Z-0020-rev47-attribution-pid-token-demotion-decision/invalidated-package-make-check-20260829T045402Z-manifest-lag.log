@@ -1,0 +1,22 @@
+handoff validation FAILED
+- manifest size mismatch docs/progress/index.html
+- manifest hash mismatch docs/progress/index.html
+- manifest size mismatch oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/SHA256SUMS
+- manifest hash mismatch oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/SHA256SUMS
+- manifest size mismatch oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/artifact-hashes.json
+- manifest hash mismatch oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/artifact-hashes.json
+- manifest size mismatch oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/binding-record.json
+- manifest hash mismatch oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/binding-record.json
+- manifest size mismatch oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/committed-code-surface-binding.json
+- manifest hash mismatch oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/committed-code-surface-binding.json
+- manifest size mismatch oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review-deny-by-default.json
+- manifest hash mismatch oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review-deny-by-default.json
+- manifest size mismatch oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review-pre-launch-deny.json
+- manifest hash mismatch oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review-pre-launch-deny.json
+- manifest size mismatch oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review.json
+- manifest hash mismatch oracle/0001/evidence/2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5/execution-review.json
+- manifest size mismatch scripts/d9c_one_shot_execution_clearance.py
+- manifest hash mismatch scripts/d9c_one_shot_execution_clearance.py
+make: *** [validate] Error 1
+CHECK_EXIT:2
+CHECK:2

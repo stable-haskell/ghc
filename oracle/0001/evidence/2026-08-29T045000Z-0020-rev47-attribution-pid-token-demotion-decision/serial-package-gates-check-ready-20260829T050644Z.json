@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "serial_package_gates_check_ready",
+  "evidence_id": "2026-08-29T045000Z-0020-rev47-attribution-pid-token-demotion-decision",
+  "check": {
+    "log": "package-make-check-20260829T045601Z.log",
+    "marker": "package-make-check-20260829T045601Z.marker",
+    "exit": 0,
+    "stamp": "20260829T045601Z"
+  },
+  "ready": {
+    "log": "package-make-ready-20260829T050644Z.log",
+    "marker": "package-make-ready-20260829T050644Z.marker",
+    "exit": 0,
+    "stamp": "20260829T050644Z"
+  },
+  "invalidated_prior": [
+    "invalidated-package-make-check-20260829T045402Z-manifest-lag.log"
+  ],
+  "harness": "scripts/d9c_serial_gate_harness.py",
+  "wall_seconds": 2400,
+  "live_probe_permitted": false,
+  "034500Z_capture_result_sha256": "78784d49bd5578e51d32881c27014d7044c535d5ecd6f210776e34137914e831"
+}

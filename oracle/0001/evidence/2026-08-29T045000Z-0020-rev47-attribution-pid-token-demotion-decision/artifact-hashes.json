@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "artifact_hashes",
+  "files": {
+    "README.md": "d251ab9b3efe5617df777f031970359b30b7a5179e95b06147612cfb4d9dd376",
+    "ac6-standing-auth-path-after-accept.json": "8713a72bc23149cb61ef8225adca7d5d7909d7ecacfcd51c66265d10bd4f7da6",
+    "adversarial-review-ACCEPT-2026-08-29T051000Z.json": "be81705d51f0ee470128eef61db92e3146b3eccc4bacbb94541baf2152c87dd3",
+    "decision.json": "3d1c0684a7e04ac6dc2de02b1ae1cf11d9def5eaa491949844051113c894e130",
+    "green-test-output-focused.txt": "3fea3b1455db199e20c11236b07367e7a357624180bf039b100e0a75f0219062",
+    "green-test-summary.json": "3e233c895d3a7bf5c6e6f4c19a20d458935550dc5c3954a0585fb600e8246377",
+    "invalidated-gate-package-make-check-20260829T045402Z-manifest-lag.json": "aea79c17591b5ec0b7fedfab4b925cd8d4f78e0da3b35fc2ff0af07e140e0968",
+    "invalidated-package-make-check-20260829T045402Z-manifest-lag.log": "007f385eee97e56bb6c549548f4e5e8e0b4ff51768d3bd47e0073b2bb2ccc2a9",
+    "invalidated-package-make-check-20260829T045402Z-manifest-lag.marker": "537922c2c82962e35f34b3a801e9860cd76983a03598b37b57fd6fba46ebc3f0",
+    "package-make-check-20260829T045601Z.log": "035bac0c55af70fe24f22ebd0f90bb47d757a72a6c6ddee7ac448ac3b5a78422",
+    "package-make-check-20260829T045601Z.marker": "3438c51720f2341b80d238a27b98b5baeb7a12630bb1964ebd2316675e95626b",
+    "package-make-ready-20260829T050644Z.log": "acb5b80584c16f1ad31451d3a524f925d31029ad9d1c4880422acce97018853d",
+    "package-make-ready-20260829T050644Z.marker": "46b17048533184d198b26b13922fcaf7bc7e30c52690d4e7c5d96babc7f5b777",
+    "serial-package-gates-check-ready-20260829T050644Z.json": "e279f0f75671be4c1a84c588499aa032f1397dab1673721111c972d2103a7368",
+    "SHA256SUMS": "707f18891edd1cde550f1091c543e9e3a67e40fc93a5e4e1a7351cae0124d744"
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "kind": "attribution_pid_to_drv_token_demotion_decision",
+  "evidence_id": "2026-08-29T045000Z-0020-rev47-attribution-pid-token-demotion-decision",
+  "goal_id": "0020",
+  "verdict": "DEMOTION",
+  "decision": {
+    "pid_to_drv_token_association_role": "optional_telemetry",
+    "pid_to_drv_token_is_launch_blocker": false,
+    "blocks_goal_0020_standing_auth_ac6": false,
+    "blocks_rule_14_supervised_build": false,
+    "requires_new_d9c_stimulus_clearance": false,
+    "requires_general_replacement_observer": false
+  },
+  "unchanged": {
+    "goal_0020_acceptance_criteria": true,
+    "agents_rule_14_bounds": true,
+    "client_process_group_cleanup": true,
+    "no_orphan_checks": true,
+    "logs_and_output_hashes": true,
+    "resource_caps": true,
+    "resource_budgets_path": "docs/operations/RESOURCE-BUDGETS.md"
+  },
+  "necessity_basis": [
+    "goals/0020-native-ghc-reproducible-oracle-provenance.md acceptance criteria name manifest/hashes/network-disabled/second clean build \u2014 not PID\u2194token",
+    "AGENTS.md rules 9/10/14 require supervised external processes, resource caps, and rule-14 envelope \u2014 not daemon-token map",
+    "Standing-auth Rev47 (160000Z) and wire 18 succeeded via agent_supervisor without associated_daemon_pid",
+    "034500Z capture 78784d49\u2026 built ~45.7s with associated_daemon_pid null",
+    "oracle-wide: zero attribution-probe-result.json with non-null associated_daemon_pid",
+    "003500Z P0-02/P0-03 were teardown/identity-safety findings; probe-contract p1_06_success_requires is diagnostic-only"
+  ],
+  "preserved_immutable": {
+    "034500Z_evidence_id": "2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+    "034500Z_capture_result_sha256": "78784d49bd5578e51d32881c27014d7044c535d5ecd6f210776e34137914e831",
+    "023500Z_capture_result_sha256": "6ac5e648dc28c736bf2a5ca88d4eac2998e1f1d237694f7d96142743a91289f0",
+    "row_retention_fix_commit": "e7dca8dabb15b6437efd61d8a1432121f2f92199",
+    "row_retention_accept_commit": "0a4ad00dd577c10585a763aec8dd7e96f4e62b5a",
+    "sampler_sha256_optional_diagnostic": "52dd666ca02d19541daee88098adcd4df4477845a5db052a24aa50119998d86c"
+  },
+  "quarantined_unreviewed_package": {
+    "evidence_id": "2026-08-29T043500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+    "location_outside_repo": "/tmp/jvm-ghc-quarantine-043500Z-20260829T045037Z",
+    "committed": false,
+    "reviewed": false
+  },
+  "probe_labels_remain_open_not_preclosed": {
+    "p0_03_daemon_disappearance_status": "open_outcome_based_until_capture",
+    "d9c_impl_p1_06_status": "open_outcome_based_until_capture",
+    "note": "Open probe-outcome labels only; not Goal 0020 launch blockers; never claim fixed by this demotion."
+  },
+  "next_goal_0020_path_after_accept": {
+    "path": "standing-auth Rev47 same-drv check-rebuild forensics",
+    "existing_evidence_id": "2026-08-26T170000Z-0020-rev47-same-drv-check-rebuild-standing-auth",
+    "status": "MISMATCH recorded; AC6 false; continue standing-auth nondeterminism triage \u2014 not another D9c attribution probe",
+    "baseline_drv": "/nix/store/4q5aj1ps08fs65r8pgq6d52lf8jsgjzc-ghc-jvm-native-oracle-9.14.drv",
+    "baseline_out": "/nix/store/rrrvffhfj1mcdsxc4bbnaz6d5p4h3l0w-ghc-jvm-native-oracle-9.14"
+  },
+  "live_probe_permitted": false,
+  "push_permitted": false
+}

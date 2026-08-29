@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "kind": "append_only_attribution_demotion_binding",
+  "evidence_id": "2026-08-29T034500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "demotion_decision_evidence_id": "2026-08-29T045000Z-0020-rev47-attribution-pid-token-demotion-decision",
+  "capture_result_sha256_immutable": "78784d49bd5578e51d32881c27014d7044c535d5ecd6f210776e34137914e831",
+  "pid_to_drv_token_is_launch_blocker": false,
+  "pid_to_drv_token_role": "optional_telemetry",
+  "same_package_retry_forbidden": true,
+  "live_reuse_forbidden": true,
+  "note": "Append-only interpretation binding; capture/probe-contract bytes unchanged."
+}

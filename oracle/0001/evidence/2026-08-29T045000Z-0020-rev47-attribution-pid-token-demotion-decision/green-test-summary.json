@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "kind": "green_test_summary",
+  "evidence_id": "2026-08-29T045000Z-0020-rev47-attribution-pid-token-demotion-decision",
+  "ok": true,
+  "tests_run": 57,
+  "suites": [
+    "tests.provenance.test_d9c_attribution_pid_token_demotion",
+    "tests.provenance.test_d9c_034500Z_zero_daemon_candidates",
+    "tests.provenance.test_d9c_one_shot_execution_clearance",
+    "tests.provenance.test_d9c_093500Z_fast_client_exit_bare_drv"
+  ],
+  "focused_output": "green-test-output-focused.txt",
+  "live_probe_permitted": false
+}

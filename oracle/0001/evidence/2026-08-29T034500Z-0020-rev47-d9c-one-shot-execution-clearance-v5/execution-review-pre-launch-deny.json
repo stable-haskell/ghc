@@ -86,5 +86,8 @@
   "required_drv_output_selector": "out",
   "not_reuse_014500Z_for_live": true,
   "boundary_harness_correction_commit": "758d2f5b76a904f110aa3399b3c10dac4ff6adfa",
-  "candidate_identity_abort_fix": true
+  "candidate_identity_abort_fix": true,
+  "attribution_pid_to_drv_token_is_launch_blocker": false,
+  "attribution_pid_to_drv_token_role": "optional_telemetry",
+  "attribution_demotion_evidence_id": "2026-08-29T045000Z-0020-rev47-attribution-pid-token-demotion-decision"
 }
