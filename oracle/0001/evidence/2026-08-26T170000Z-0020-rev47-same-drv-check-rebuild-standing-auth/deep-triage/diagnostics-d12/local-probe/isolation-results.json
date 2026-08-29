@@ -1,0 +1,17 @@
+{
+  "P1_stubdir_outputdir_only": {
+    "a": "ba9b5659350b08045b9b7dc453431661",
+    "b": "7c0709941fc9ef236c9741b4e5960a25",
+    "differ": true
+  },
+  "P3_optP_path_only": {
+    "a": "4f856c844abbbeae0c24395f3dae3048",
+    "b": "6e6a595349e203201232190502a7b620",
+    "differ": true
+  },
+  "P5_dash_I_path_only": {
+    "a": "1cbac80bcec84778420513546767c308",
+    "b": "1f5a47088b0e57b54d445ca2c08c01cf",
+    "differ": true
+  }
+}

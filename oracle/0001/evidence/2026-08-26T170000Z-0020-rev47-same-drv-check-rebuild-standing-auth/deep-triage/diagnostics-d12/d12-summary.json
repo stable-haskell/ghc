@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "kind": "host-measurement",
+  "not_an_oracle": true,
+  "diagnostic": "D12",
+  "parent_d11": "deep-triage/diagnostics-d11",
+  "question": "Which unprinted stage1 DynFlags input causes flag-hash-only drift on ComponentsGraph?",
+  "compilers": {
+    "stage1_build_ghc": "9.8.4 bootstrap (cabal-e1: Build GHC 9.8.4 is untouched)",
+    "fingerprintDynFlags_source_used": "ghc-9.8.4-release compiler/GHC/Iface/Recomp/Flags.hs",
+    "setStubDir_citation": "stable-ghc-9.14 pin Session.hs:636-637 (same mechanism)"
+  },
+  "representative": {
+    "hi_rel": "cabal-store/stage1/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/ComponentsGraph.hi",
+    "flag_hash_orig": "3cf19e75df7e84b0b93c2469dad44b41",
+    "flag_hash_check": "9931b7bab8523600e0c4331eed153fed",
+    "d11_body_equal_after_hash_strip": true
+  },
+  "facts": [
+    "FACT (cabal-e1): Build GHC 9.8.4 is untouched by optp_out_stable; only host wrap (stage1\u2192stage2) execs optp.",
+    "FACT (GHC 9.8.4 Flags.hs): fingerprintDynFlags hashes cpp = (flattenIncludes includePathsMinusImplicit, picPOpts, opt_P_signature); -i/-odir/-hidir omitted; -stubdir omitted as a path flag but setStubDir still adds stubdir into includePaths.",
+    "FACT (GHC Session.hs:636-637): setStubDir f adds f to includePaths via addGlobalInclude; -outputdir chains setStubDir.",
+    "FACT (D11): stage1 ComponentsGraph show-iface body equal after hash-line strip; sole Self-Recomp drift is flag hash.",
+    "FACT (D12 LBI): RenderLbiArgv stage1 Cabal library argv is byte-identical baseline vs check (68 tokens); includes absolute -I/-optP/-outputdir/-stubdir under rrrvffhf\u2026 on both sides.",
+    "FACT (D12 setup-config): stage1 Cabal setup-config is equal after store-hash + sandbox-nonce normalization; both embed rrrvffhf\u2026 (0 mbc1anad\u2026).",
+    "FACT (D12 local probe P1): GHC 9.8.4 Dummy \u2014 changing only -outputdir/-stubdir (same -I/-optP) changes flag hash.",
+    "FACT (D12 local probe P3): changing only -optP path string (same -outputdir/-I) changes flag hash.",
+    "FACT (D12 local probe P5): changing only -I path string (same -outputdir/-optP) changes flag hash.",
+    "FACT (check log): during 170000Z check rebuild, stage1 Cabal completed while configure logs already showed mbc1anad\u2026 as $out (first 1100 lines: mbc1=70, rrrv=0)."
+  ],
+  "hypotheses": [
+    "HYPOTHESIS: Live stage1 ghc argv (untouched 9.8.4) hashed realization-specific $out absolute strings through fingerprintDynFlags cpp path members; .hi stores only the resulting flag hash (unprinted).",
+    "HYPOTHESIS: Persisted setup-config/LBI showing rrrvffhf on the check out does not recover the live compile-session DynFlags paths sealed into flag hash (configure/log vs sealed .hi divergence remains open at text-config layer)."
+  ],
+  "causal_field": {
+    "label": "fingerprintDynFlags_cpp_path_strings",
+    "ghc_field": "cpp triple inside fingerprintDynFlags",
+    "members": [
+      "flattenIncludes includePathsMinusImplicit  # -I and setStubDir(-stubdir/-outputdir)",
+      "picPOpts",
+      "opt_P_signature  # -optP including cabal_macros.h path"
+    ],
+    "sufficient_proven_locally": [
+      "includePaths via -I",
+      "includePaths via setStubDir(-outputdir/-stubdir)",
+      "opt_P_signature via -optP path"
+    ],
+    "production_disambiguation": "not proven which single member dominated the ComponentsGraph 3cf19e75\u2026 vs 9931b7ba\u2026 pair; all three are path-carrying cpp inputs present on stage1 LBI and unremapped for bootstrap ghc"
+  },
+  "lbi_render": {
+    "orig_argv_sha256": "03d81e4232b76ec30e2d5b64e4f44464eb3d1025f0d771393e80930c070047f7",
+    "check_argv_sha256": "03d81e4232b76ec30e2d5b64e4f44464eb3d1025f0d771393e80930c070047f7",
+    "raw_equal": true,
+    "argv_count": 68
+  },
+  "local_probe": {
+    "P1_stubdir_outputdir_only": {
+      "a": "ba9b5659350b08045b9b7dc453431661",
+      "b": "7c0709941fc9ef236c9741b4e5960a25",
+      "differ": true
+    },
+    "P3_optP_path_only": {
+      "a": "4f856c844abbbeae0c24395f3dae3048",
+      "b": "6e6a595349e203201232190502a7b620",
+      "differ": true
+    },
+    "P5_dash_I_path_only": {
+      "a": "1cbac80bcec84778420513546767c308",
+      "b": "1f5a47088b0e57b54d445ca2c08c01cf",
+      "differ": true
+    }
+  },
+  "gates": {
+    "ac6": false,
+    "fix_permitted": false,
+    "retry_permitted": false,
+    "wire20_permitted": false,
+    "heavy_build_permitted": false,
+    "reason_no_fix": "Causal DynFlags field class identified (cpp path strings) but production member not uniquely disambiguated; no recipe edit until independent review of a bounded fix targeting bootstrap-ghc path remapping."
+  }
+}
