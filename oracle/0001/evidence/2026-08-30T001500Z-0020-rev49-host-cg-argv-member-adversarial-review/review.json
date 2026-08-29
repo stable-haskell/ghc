@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-08-30T001500Z-0020-rev49-host-cg-argv-member-adversarial-review",
+  "subject": "2026-08-30T001200Z-0020-rev49-host-cg-argv-member-analysis",
+  "verdict": "ACCEPT",
+  "package_accepted": true,
+  "exact_member_named": false,
+  "gap_label_accepted": true,
+  "remaining_evidence_gap": "cross_realization_host_componentsgraph_live_argv_comparison",
+  "ac6": false,
+  "fix_permitted": false,
+  "launch_permitted_now": false,
+  "p0": [],
+  "p1": [],
+  "p2": [
+    "3h1j8bps host iface hash shape change vs prior three (record in facts)",
+    "cross-realization argv is necessary but may still be insufficient if tokens match (110000Z LBI)"
+  ],
+  "p0_count": 0,
+  "p1_count": 0,
+  "p2_count": 2,
+  "text": "ACCEPT. exact_member_named=false; e1be0f64 fourth distinct host flag hash verified; build f2e34e3e stable; gap label accepted; ac6/fix/launch false."
+}

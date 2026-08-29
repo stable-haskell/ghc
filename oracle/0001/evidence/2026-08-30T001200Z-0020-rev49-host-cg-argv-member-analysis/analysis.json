@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "kind": "characterization",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T001200Z-0020-rev49-host-cg-argv-member-analysis",
+  "goal_id": "0020",
+  "revision": 49,
+  "question": "From the 132000Z harvested host ComponentsGraph post-rewrite argv alone, can an exact fingerprintDynFlags cpp member be named as the cause of the residual host flag-hash drift?",
+  "inputs": {
+    "harvest_package": "2026-08-29T132000Z-0020-rev49-host-cg-argv-capture-standing-auth-package",
+    "primary_host_record": "harvested-cg-argv-capture/cg-argv-60466-1788010990451347000-c657defe.json",
+    "primary_build_record_same_out": "harvested-cg-argv-capture/cg-argv-60465-1788010990455239000-ff71c4d4.json",
+    "realization_out": "3h1j8bps6mh9gj1ba3ah2a5jpbim2g78-ghc-jvm-native-oracle-9.14",
+    "d12_fingerprintDynFlags_cpp_tuple": [
+      "flattenIncludes includePathsMinusImplicit",
+      "picPOpts",
+      "opt_P_signature"
+    ],
+    "prior_residual_host_flag_hashes": {
+      "vbraz0ir": "b43d8aa3e5f3f2e853326b75fcc189ae",
+      "9v0a56s": "13aa02373592ca12a33d0f495c649949",
+      "2qr8q28v": "b839a31c154edc98d089accbad352d80"
+    }
+  },
+  "facts": {
+    "host_flag_hash_3h1j8bps": "e1be0f6453b1decb51f5ebdefeb69580",
+    "host_flag_hash_is_fourth_distinct": true,
+    "abi_hash_host_all_four_equal": "9917dcefedf74a04eacf57a370b9e746",
+    "build_flag_hash_all_four_equal": "f2e34e3ef9598400b130957c88ccb4d3",
+    "host_live_argv_realizations_available": 1,
+    "host_post_rewrite_cpp_path_carrying_members_observed": {
+      "includePaths_via_dash_I": [
+        ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen",
+        ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/global-autogen",
+        ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build"
+      ],
+      "includePaths_via_setStubDir_implied_by": {
+        "outputdir": ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+        "odir": ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+        "hidir": ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build",
+        "stubdir": ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build"
+      },
+      "opt_P_signature_via_optP": [
+        ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/cabal_macros.h"
+      ],
+      "picPOpts_distinct_tokens": "ABSENT"
+    },
+    "non_cpp_sandbox_tokens_in_host_rsp": [
+      "-optc-ffile-prefix-map=/nix/var/nix/builds/nix-23843-1895472461=/build",
+      "-ghcversion-file/nix/var/nix/builds/nix-23843-1895472461/source/rts/include/ghcversion.h"
+    ],
+    "same_out_build_d12_shape": "parallel relative .p-det-optp-out-stable/stage1/build/build/… tokens; picPOpts ABSENT; same sandbox nonce class",
+    "prior_lbi_fact_110000Z": "vbraz0ir vs 9v0a56s host LBI -I/-optP/outdir raw-equal (both embed vbraz0ir) while flag hashes differed",
+    "build_stability_despite_abs_dash_i_and_sandbox": "build flag hash identical across four outs while rsp carries absolute -i $out paths and sandbox nonce tokens → those token classes are not the drifting host flag-hash cause under D12",
+    "host_iface_hash_prior_three": "46e448616a5470b774cd87aa0e3c9f25",
+    "host_iface_hash_3h1j8bps": "1285936c54fff4999cb5344f6617a2a1",
+    "build_iface_hash_all_four": "1285936c54fff4999cb5344f6617a2a1",
+    "note_iface_shape": "On 3h1j8bps host iface hash equals build (1285936c…); prior three residual host outs kept distinct host iface 46e44861…. Flag-hash drift facts unchanged; residual class is no longer flags-only/iface-stable on this fourth out."
+  },
+  "inferences": {
+    "routing_closed_but_hash_still_drifts": "Host now enters e4-bootstrap/optp (setup-config + harvest) yet host flag hash is a new fourth value e1be0f64…",
+    "one_sample_cannot_name_member": "Naming which of the three D12 members (or another input) caused b43d8aa3/13aa0237/b839a31c/e1be0f64 requires comparing host live post-rewrite argv across realizations; n=1 cannot disambiguate",
+    "cross_realization_may_still_be_insufficient": "110000Z already showed host LBI -I/-optP/outdir raw-equal across vbraz0ir vs 9v0a56s while flag hashes differed; if live tokens also match, member naming remains open"
+  },
+  "verdict": {
+    "exact_member_named": false,
+    "exact_member": null,
+    "remaining_evidence_gap": "cross_realization_host_componentsgraph_live_argv_comparison",
+    "reason": "Single host live argv maps cleanly onto D12 (-I/outdir → includePaths; -optP → opt_P_signature; picPOpts absent) and seals e1be0f64… for 3h1j8bps only. It does not prove which member differs among the residual host hashes. Build remains f2e34e3e… stable. Cross-realization host live argv is the smallest necessary next measurement; 110000Z LBI equality means it may still fail to name a member.",
+    "ac6": false,
+    "fix_permitted": false,
+    "launch_permitted_now": false,
+    "code_change": false,
+    "proposed_next": {
+      "action": "design/review a minimal way to obtain a second host live argv sample (or otherwise bound a single D12 member) before any heavy attempt",
+      "do_not": [
+        "guess a member from n=1",
+        "weaken tests",
+        "add telemetry/logger",
+        "claim AC6"
+      ]
+    }
+  }
+}
