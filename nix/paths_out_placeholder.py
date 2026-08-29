@@ -6,6 +6,10 @@ Rewrites only Paths_*.hs compile inputs so Cabal-generated absolute install
 dirs do not embed the realization-specific nix out hash. Placeholder is a
 fixed 32-char store hash under the same oracle package name. Not a general
 path framework. No telemetry.
+
+045000Z: callers must apply this to the *original* Paths_*.hs paths (user
+argv + initial cwd) *before* optp shadowing. Rewriting a post-shadow copy
+breaks optp's byte-identity check on the next ghc invocation.
 """
 from __future__ import annotations
 

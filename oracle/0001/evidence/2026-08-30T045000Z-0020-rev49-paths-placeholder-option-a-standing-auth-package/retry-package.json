@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-option-a-validation-package",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package",
+  "goal_id": "0020",
+  "revision": 49,
+  "bound_head": "19a24bfe2eec3e8ca03e3e5c3837e3cee77f5f63",
+  "bound_head_short": "19a24bf",
+  "implement_commit": "19a24bfe2eec3e8ca03e3e5c3837e3cee77f5f63",
+  "option": "A_placeholder_out",
+  "authorizing_decision": "2026-08-30T043000Z-0020-rev49-paths-placeholder-option-a-authorized-decision",
+  "authorizing_impl_review": "2026-08-30T044000Z-0020-rev49-paths-placeholder-option-a-adversarial-review",
+  "standing_operator_authorization": "AGENTS.md rule 14 + operator blanket Option A authorization",
+  "helper_sha256": "7644ebf8cd05757b7e81410c1a00e01132bfcfe238e2bd21a354711b09fb3d63",
+  "paths_placeholder_sha256": "4be8da7f70ccdea5522a1902a9ed16481d01db63dd4ff36037bc0f18586284a6",
+  "cabal_e1_sha256": "ab9ad5559518dbab2dc07763d21489c043c5d5c45d3a243055a9bbc1bbb4fc35",
+  "drv": "/nix/store/4j1l71pz2v6958fbrx16m6c9p7z6ffx2-ghc-jvm-native-oracle-9.14.drv",
+  "flake_toggle_required": false,
+  "temporary_wiring": "none (Option A baked into native-ghc.nix + paths_out_placeholder.py)",
+  "permitted_action_after_authorized": "exactly one supervised offline nix build of .#native-ghc (drv 4j1l71pz\u2026); --max-jobs 1 --cores 4; substitute false; no --rebuild; wall 14400; no-output 3600; harvest Paths_*.hs placeholder evidence",
+  "immutable_argv_template": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev49-paths-placeholder-a"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true
+  },
+  "gates": {
+    "ac6": false,
+    "wire20_permitted": false,
+    "heavy_build_started": true,
+    "authorized_file_present": true,
+    "launch_permitted": true,
+    "attempt_consumed": true,
+    "launch_permitted_by": "2026-08-30T045500Z-0020-rev49-paths-placeholder-option-a-launch-review"
+  },
+  "serial_gates": {
+    "make_check": {
+      "stamp": "20260830T041933Z",
+      "check_exit": 0,
+      "log": "serial-gates/package-make-check-20260830T041933Z.log"
+    },
+    "make_ready": {
+      "stamp": "20260830T042348Z",
+      "ready_exit": 0,
+      "log": "serial-gates/package-make-ready-20260830T042348Z.log"
+    }
+  },
+  "authorized_file": "AUTHORIZED",
+  "validation_checks_after": [
+    "Paths_Cabal.hs (host) embeds PLACEHOLDER_STORE eeee\u2026 not realization out hash",
+    "compare to prior residual class expectations; do not claim AC6 from one out alone"
+  ]
+}

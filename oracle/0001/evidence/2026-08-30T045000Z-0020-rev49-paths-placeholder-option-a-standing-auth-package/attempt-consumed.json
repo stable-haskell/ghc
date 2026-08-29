@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_attempt_consumed",
+  "not_an_oracle": true,
+  "consumed_at_utc": "2026-08-30T04:32:24Z",
+  "package_id": "2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package",
+  "supervisor_pid": 38329,
+  "child_pid": 38331,
+  "drv": "/nix/store/4j1l71pz2v6958fbrx16m6c9p7z6ffx2-ghc-jvm-native-oracle-9.14.drv",
+  "rule14": true,
+  "ac6": false
+}

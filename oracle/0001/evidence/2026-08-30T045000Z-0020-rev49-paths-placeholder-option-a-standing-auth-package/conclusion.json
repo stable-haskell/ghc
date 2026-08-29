@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "kind": "supervised-attempt-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package",
+  "bound_head_at_launch": "19a24bf",
+  "drv": "/nix/store/4j1l71pz2v6958fbrx16m6c9p7z6ffx2-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/9cy8p1yhrwsm2mavffkxqln2fn7vxc36-ghc-jvm-native-oracle-9.14",
+  "outcome": "builder_failed",
+  "exit_code": 2,
+  "ac6": false,
+  "wire20": false,
+  "push": false,
+  "temporary_wiring": "none",
+  "failure_class": "option_a_post_shadow_paths_rewrite_breaks_optp_byte_identity",
+  "facts": [
+    "nix build .#native-ghc of 4j1l71pz failed at stage1 Cabal-syntax-3.17.0.0 (host and build) with Cabal-7125 exit 2",
+    "Cabal-syntax cabal log contains bare OptPOutStableError during Configuring",
+    "Only Cabal-syntax logs under stage1/logs contain OptPOutStableError",
+    "apply_paths_out_placeholder ran after ghc_argv_after_transform on shadow Paths_*.hs paths",
+    "optp shadow invariant: existing shadow must be byte-identical to source or fail closed (shadow dest exists with different bytes)",
+    "32-hex placeholder substitution preserves file size; shadow mode 0600 vs orig 0644"
+  ],
+  "inference": "Post-transform in-place rewrite of shadowed Paths_*.hs makes the shadow diverge from the sticky original; a later ghc invocation for the same package fails OptPOutStableError before compile completes.",
+  "required_fix": "Apply Option A placeholder to original Paths_*.hs compile inputs before optp shadowing (user argv / cwd), never mutate the shadow after copy.",
+  "supervisor_note": "supervise_nix_build.py pid vanished without done footer while nix client continued; attempt still consumed; incomplete out preserved under 9cy8p1yh\u2026",
+  "rule14_attempt_consumed": true,
+  "next": "bounded fix + failing-first regression; then one new Rule-14 attempt under standing auth after gates"
+}

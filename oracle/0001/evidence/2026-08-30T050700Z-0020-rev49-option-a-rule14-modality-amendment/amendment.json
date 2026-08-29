@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "kind": "rule14-modality-amendment",
+  "not_an_oracle": true,
+  "amendment_id": "2026-08-30T050700Z-0020-rev49-option-a-rule14-modality-amendment",
+  "goal_id": "0020",
+  "does_not_edit_sealed": "2026-08-30T043000Z-0020-rev49-paths-placeholder-option-a-authorized-decision/decision.json",
+  "fact": "045000Z validated Option A via first realization of new drv 4j1l71pz (not --check of pre-fix cqdyhxrj); that attempt failed on post-shadow ordering.",
+  "next_validation": "first realization of post-fix drv 82v7j3pz after pre-shadow ordering fix",
+  "ac6": false,
+  "wire20": false,
+  "push": false
+}

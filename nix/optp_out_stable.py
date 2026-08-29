@@ -4545,22 +4545,11 @@ def main(argv: list[str] | None = None) -> int:
             branch_name, branch_order = resolve_transform_branch(expanded_for_diag, out)
         except OptPOutStableError:
             expanded_for_diag = list(user)
-        ghc_args, source_dirs, exec_cwd = ghc_argv_after_transform(
-            user,
-            out,
-            cwd,
-            had_response_file=had,
-            created=created,
-            inject_object_determinism=not no_object_determinism,
-        )
-        allow_orig_rsp = is_pure_query_passthrough(expand_response(user))
-        if not allow_orig_rsp:
-            assert_no_foreign_rsp_forward(
-                ghc_args, cwd, out, source_dirs, created, exec_cwd=exec_cwd
-            )
-        run_cwd = exec_cwd if exec_cwd is not None else cwd
-        # Option A (043000Z AUTHORIZED): Paths_*.hs compile inputs must not
-        # embed realization-specific $out store hashes.
+        # Option A (043000Z AUTHORIZED; 045000Z FAIL closed): placeholderize
+        # original Paths_*.hs BEFORE optp shadowing. Applying the placeholder
+        # to the post-transform shadow breaks the byte-identity invariant on
+        # the next ghc call (Cabal-syntax OptPOutStableError / shadow dest
+        # exists with different bytes). Touch user argv + initial cwd only.
         apply_paths_out_placeholder = None
         _ph_env = os.environ.get("GHC_JVM_PATHS_OUT_PLACEHOLDER")
         if _ph_env and os.path.isfile(_ph_env):
@@ -4591,7 +4580,21 @@ def main(argv: list[str] | None = None) -> int:
                     _spec.loader.exec_module(_mod)
                     apply_paths_out_placeholder = _mod.apply_paths_out_placeholder
         if apply_paths_out_placeholder is not None:
-            apply_paths_out_placeholder(expand_response(ghc_args), run_cwd)
+            apply_paths_out_placeholder(list(expanded_for_diag), cwd)
+        ghc_args, source_dirs, exec_cwd = ghc_argv_after_transform(
+            user,
+            out,
+            cwd,
+            had_response_file=had,
+            created=created,
+            inject_object_determinism=not no_object_determinism,
+        )
+        allow_orig_rsp = is_pure_query_passthrough(expand_response(user))
+        if not allow_orig_rsp:
+            assert_no_foreign_rsp_forward(
+                ghc_args, cwd, out, source_dirs, created, exec_cwd=exec_cwd
+            )
+        run_cwd = exec_cwd if exec_cwd is not None else cwd
         proc = subprocess.run([real_ghc, *ghc_args], cwd=run_cwd)
         rc = proc.returncode
         try:
@@ -4638,7 +4641,7 @@ def main(argv: list[str] | None = None) -> int:
             path_trace_flush()
             libffi_trace_flush()
     except OptPOutStableError as exc:
-        print("OptPOutStableError", file=sys.stderr)
+        print(f"OptPOutStableError {exc}", file=sys.stderr)
         if hsc2hs_diag_enabled() and parsed:
             try:
                 expanded_err = list(user)

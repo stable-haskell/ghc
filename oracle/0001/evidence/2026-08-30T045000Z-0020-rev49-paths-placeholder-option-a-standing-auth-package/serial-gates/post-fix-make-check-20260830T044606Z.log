@@ -1,0 +1,10 @@
+handoff validation FAILED
+- manifest size mismatch nix/optp_out_stable.py
+- manifest hash mismatch nix/optp_out_stable.py
+- manifest size mismatch nix/paths_out_placeholder.py
+- manifest hash mismatch nix/paths_out_placeholder.py
+- manifest size mismatch oracle/0001/evidence/2026-08-30T043000Z-0020-rev49-paths-placeholder-option-a-authorized-decision/decision.json
+- manifest hash mismatch oracle/0001/evidence/2026-08-30T043000Z-0020-rev49-paths-placeholder-option-a-authorized-decision/decision.json
+- manifest size mismatch tests/provenance/test_paths_out_placeholder_043000Z.py
+- manifest hash mismatch tests/provenance/test_paths_out_placeholder_043000Z.py
+make: *** [validate] Error 1

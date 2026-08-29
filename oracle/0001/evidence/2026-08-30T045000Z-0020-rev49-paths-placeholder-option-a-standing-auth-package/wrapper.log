@@ -1,0 +1,2 @@
+2026-08-30T04:32:24Z rev49-paths-placeholder-option-a-first supervisor_pid=38329 wall=14400s no_output=3600s drv=4j1l71pz option=A_placeholder_out impl=19a24bf decision=043000Z review=044000Z not_wire_20=true network=offline_substitute_false argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --option substitute false --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev49-paths-placeholder-a
+2026-08-30T04:32:24Z child_started pid=38331 pgid=38331

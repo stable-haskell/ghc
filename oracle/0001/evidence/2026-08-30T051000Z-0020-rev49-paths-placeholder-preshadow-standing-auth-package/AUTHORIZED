@@ -1,0 +1,5 @@
+AUTHORIZED
+option=A_placeholder_out
+remediation=pre_shadow
+drv=82v7j3pz
+rule14=one_shot_first_build

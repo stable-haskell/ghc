@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-30T045500Z-0020-rev49-paths-placeholder-option-a-launch-review",
+  "subject": "2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package",
+  "verdict": "ACCEPT",
+  "launch_permitted": true,
+  "p0": [],
+  "p1": [],
+  "p2": [],
+  "p0_count": 0,
+  "p1_count": 0,
+  "p2_count": 0,
+  "text": "ACCEPT one supervised nix build .#native-ghc of drv 4j1l71pz after supervise argv fix. Caps match. AUTHORIZED present. Not AC6. No push."
+}

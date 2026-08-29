@@ -96,6 +96,78 @@ class PathsOutPlaceholderTests(unittest.TestCase):
         self.assertEqual(self.m.collect_paths_hs_from_argv(argv, "/tmp"), [])
         self.assertEqual(self.m.apply_paths_out_placeholder(argv, "/tmp"), [])
 
+    def test_regression_045000Z_rewrite_original_keeps_shadow_identity(self) -> None:
+        """Pre-shadow rewrite: second stabilize sees identical bytes."""
+        import shutil
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            orig = root / "autogen" / "Paths_Cabal_syntax.hs"
+            shadow = (
+                root
+                / ".p-det-optp-out-stable"
+                / "autogen"
+                / "Paths_Cabal_syntax.hs"
+            )
+            orig.parent.mkdir(parents=True)
+            shadow.parent.mkdir(parents=True)
+            body = (
+                'bindir = "/nix/store/9cy8p1yhrwsm2mavffkxqln2fn7vxc36-'
+                'ghc-jvm-native-oracle-9.14/stage1/store/host/bin"\n'
+            )
+            orig.write_text(body)
+            # Correct order: placeholderize original, then copy to shadow.
+            r = self.m.rewrite_paths_hs_file(orig)
+            self.assertTrue(r["rewritten"])
+            shutil.copy2(orig, shadow)
+            self.assertEqual(orig.read_bytes(), shadow.read_bytes())
+            # Second invocation: already placeholder; copy still identical.
+            r2 = self.m.rewrite_paths_hs_file(orig)
+            self.assertFalse(r2["rewritten"])
+            self.assertEqual(orig.read_bytes(), shadow.read_bytes())
+            self.assertIn(self.m.PLACEHOLDER_HASH, orig.read_text())
+
+    def test_regression_045000Z_post_shadow_rewrite_breaks_identity(self) -> None:
+        """Negative: mutating the shadow after copy diverges from original."""
+        import shutil
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            orig = root / "autogen" / "Paths_Cabal_syntax.hs"
+            shadow = (
+                root
+                / ".p-det-optp-out-stable"
+                / "autogen"
+                / "Paths_Cabal_syntax.hs"
+            )
+            orig.parent.mkdir(parents=True)
+            shadow.parent.mkdir(parents=True)
+            body = (
+                'bindir = "/nix/store/9cy8p1yhrwsm2mavffkxqln2fn7vxc36-'
+                'ghc-jvm-native-oracle-9.14/stage1/store/host/bin"\n'
+            )
+            orig.write_text(body)
+            shutil.copy2(orig, shadow)
+            self.assertEqual(orig.read_bytes(), shadow.read_bytes())
+            r = self.m.rewrite_paths_hs_file(shadow)
+            self.assertTrue(r["rewritten"])
+            self.assertNotEqual(orig.read_bytes(), shadow.read_bytes())
+            self.assertIn("9cy8p1yhrwsm2mavffkxqln2fn7vxc36", orig.read_text())
+            self.assertIn(self.m.PLACEHOLDER_HASH, shadow.read_text())
+
+    def test_boundary_optp_call_site_applies_before_transform(self) -> None:
+        """optp_out_stable must rewrite Paths before ghc_argv_after_transform."""
+        optp = (ROOT / "nix/optp_out_stable.py").read_text(encoding="utf-8")
+        apply_at = optp.find("apply_paths_out_placeholder(list(expanded_for_diag), cwd)")
+        transform_at = optp.find("ghc_args, source_dirs, exec_cwd = ghc_argv_after_transform(")
+        self.assertGreater(apply_at, 0)
+        self.assertGreater(transform_at, 0)
+        self.assertLess(apply_at, transform_at)
+        self.assertNotIn(
+            "apply_paths_out_placeholder(expand_response(ghc_args), run_cwd)",
+            optp,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

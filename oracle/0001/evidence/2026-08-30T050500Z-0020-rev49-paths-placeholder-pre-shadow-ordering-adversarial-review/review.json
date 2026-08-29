@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-30T050500Z-0020-rev49-paths-placeholder-pre-shadow-ordering-adversarial-review",
+  "subject": "Option A Paths_* pre-shadow ordering fix (045000Z remediation)",
+  "bound_parent_conclusion": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/conclusion.json",
+  "bound_head_at_failure": "19a24bf",
+  "verdict": "ACCEPT",
+  "p0": [],
+  "p1": [
+    "Retroactive edit to sealed 043000Z decision.json acceptance — must revert; amend via separate evidence if needed."
+  ],
+  "p2": [
+    "Regressions use shutil.copy2 + static call-site order; do not exercise live atomic_copy through ghc_argv_after_transform."
+  ],
+  "p0_count": 0,
+  "p1_count": 1,
+  "p2_count": 1,
+  "rule14_validation_recommended": true,
+  "ac6": false,
+  "ac6_may_be_claimed": false,
+  "wire20": false,
+  "push": false,
+  "text": "ACCEPT pre-shadow Option A ordering fix. Revert sealed 043000Z decision.json mutation. Rule-14 after gates; AC6 false."
+}

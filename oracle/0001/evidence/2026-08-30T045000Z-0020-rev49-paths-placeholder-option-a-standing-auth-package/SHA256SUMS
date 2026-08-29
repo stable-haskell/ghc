@@ -1,0 +1,7 @@
+# Package inventory hashes will be finalized after supervised attempt completes.
+# Pre-launch critical paths:
+AUTHORIZED
+preflight.md
+retry-package.json
+supervise_nix_build.py
+launch-command.json

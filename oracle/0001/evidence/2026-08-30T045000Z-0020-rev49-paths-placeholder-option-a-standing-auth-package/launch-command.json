@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "kind": "supervised-launch-record",
+  "not_an_oracle": true,
+  "launched_at_utc": "2026-08-30T043200Z",
+  "package_id": "2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package",
+  "launch_review": "2026-08-30T045500Z-0020-rev49-paths-placeholder-option-a-launch-review",
+  "bound_head": "19a24bf",
+  "drv": "/nix/store/4j1l71pz2v6958fbrx16m6c9p7z6ffx2-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/9cy8p1yhrwsm2mavffkxqln2fn7vxc36-ghc-jvm-native-oracle-9.14",
+  "argv": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev49-paths-placeholder-a"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "no_check": true
+  },
+  "rule14": true,
+  "ac6": false,
+  "wire20": false,
+  "push": false
+}

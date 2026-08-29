@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-option-a-preshadow-validation-package",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package",
+  "goal_id": "0020",
+  "revision": 49,
+  "option": "A_placeholder_out",
+  "remediation": "pre_shadow_ordering",
+  "prior_failed_attempt": "2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package",
+  "authorizing_impl_review": "2026-08-30T050500Z-0020-rev49-paths-placeholder-pre-shadow-ordering-adversarial-review",
+  "modality_amendment": "2026-08-30T050700Z-0020-rev49-option-a-rule14-modality-amendment",
+  "standing_operator_authorization": "AGENTS.md rule 14 after tested bounded fix",
+  "helper_sha256": "c441b4b3eaf7539c7576a8bdcd31d8cc734015c190878ff1ccf78c2dfe507ced",
+  "paths_placeholder_sha256": "303f2dd90a664575b75670bd4db16fed24a16ea85fe0efe711ce3c9931cc1c04",
+  "cabal_e1_sha256": "ab9ad5559518dbab2dc07763d21489c043c5d5c45d3a243055a9bbc1bbb4fc35",
+  "drv": "/nix/store/82v7j3pzba53vli7qnf8knp1pghdsrln-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/drccynn5g9835kk9xpr7m5ckzky682j0-ghc-jvm-native-oracle-9.14",
+  "flake_toggle_required": false,
+  "temporary_wiring": "none",
+  "permitted_action_after_authorized": "exactly one supervised offline nix build of .#native-ghc (drv 82v7j3pz\u2026); --max-jobs 1 --cores 4; substitute false; no --rebuild; wall 14400; no-output 3600; harvest Paths_*.hs placeholder evidence",
+  "immutable_argv_template": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev49-paths-placeholder-preshadow"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "no_check": true
+  },
+  "gates": {
+    "ac6": false,
+    "wire20_permitted": false,
+    "heavy_build_started": false,
+    "authorized_file_present": true,
+    "launch_permitted": false,
+    "attempt_consumed": false
+  },
+  "serial_gates": {
+    "make_check": {
+      "stamp": "from-050000Z",
+      "check_exit": 0
+    },
+    "make_ready": {
+      "stamp": "from-050000Z",
+      "ready_exit": 0
+    }
+  },
+  "authorized_file": "AUTHORIZED",
+  "validation_checks_after": [
+    "Paths_*.hs under out embed PLACEHOLDER eeee\u2026 not realization out hash",
+    "do not claim AC6 from one out alone"
+  ]
+}

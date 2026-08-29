@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-30T050000Z-0020-rev49-paths-placeholder-pre-shadow-fix-review",
+  "subject": "Option A pre-shadow Paths_* rewrite (045000Z failure remediation)",
+  "bound_parent_conclusion": "2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/conclusion.json",
+  "verdict": "ACCEPT",
+  "p0": [],
+  "p1": [
+    "Supervise process for 045000Z vanished without done footer; next launch must use durable setsid/background and record heartbeats."
+  ],
+  "p2": [],
+  "p0_count": 0,
+  "p1_count": 1,
+  "p2_count": 0,
+  "findings": [
+    "FACT: 045000Z builder failed on Cabal-syntax with OptPOutStableError while apply_paths ran post-transform on shadow Paths_*.hs.",
+    "INFERENCE: Post-shadow rewrite breaks optp byte-identity; pre-shadow rewrite of originals is the minimal causal fix.",
+    "FACT: Call site now applies apply_paths_out_placeholder(expanded_for_diag, cwd) before ghc_argv_after_transform; post-transform call removed.",
+    "FACT: New +/-/boundary regressions in test_paths_out_placeholder_043000Z cover identity keep vs break and call-site order.",
+    "FACT: OptPOutStableError now prints the exception message (diagnosis only).",
+    "DECISION: ACCEPT for make check/ready; Rule-14 re-attempt only after gates; AC6 remains false until same-drv evidence."
+  ],
+  "rule14_validation_recommended": true,
+  "ac6": false,
+  "wire20": false,
+  "text": "ACCEPT pre-shadow Option A ordering fix. One P1 on supervisor durability. No protected oracle edits. No push."
+}

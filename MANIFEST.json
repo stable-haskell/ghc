@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4578,
+  "file_count": 4625,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 121680,
-      "sha256": "2e56a335f4abaeeda8ac370e1f2b9497b4635193190bc9eda0b8f4698656fac9"
+      "bytes": 122785,
+      "sha256": "340445410490acc6e281e90a26868dce4b200745bf793b17ab18e8d3538b0dcf"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -501,8 +501,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 163831,
-      "sha256": "7644ebf8cd05757b7e81410c1a00e01132bfcfe238e2bd21a354711b09fb3d63"
+      "bytes": 164083,
+      "sha256": "c441b4b3eaf7539c7576a8bdcd31d8cc734015c190878ff1ccf78c2dfe507ced"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -511,8 +511,8 @@
     },
     {
       "path": "nix/paths_out_placeholder.py",
-      "bytes": 3265,
-      "sha256": "4be8da7f70ccdea5522a1902a9ed16481d01db63dd4ff36037bc0f18586284a6"
+      "bytes": 3476,
+      "sha256": "303f2dd90a664575b75670bd4db16fed24a16ea85fe0efe711ce3c9931cc1c04"
     },
     {
       "path": "nix/paths_srchash_capture.py",
@@ -21500,6 +21500,26 @@
       "sha256": "324bce7d021d60d30d4ae22d73d2e00b76c7e2d158bf1e3c51066d529a6861f9"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T043000Z-0020-rev49-paths-placeholder-option-a-authorized-decision/serial-gates/package-make-check-20260830T041933Z.log",
+      "bytes": 99812,
+      "sha256": "89540e24f57c0fc6636f6d7e0168879111602044fbf602dd8885199e494861c7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T043000Z-0020-rev49-paths-placeholder-option-a-authorized-decision/serial-gates/package-make-check-20260830T041933Z.marker",
+      "bytes": 244,
+      "sha256": "b6bd9784ecb9755cba23009f241c8411e81280d0e5b5340468f41c2e604b6f9e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T043000Z-0020-rev49-paths-placeholder-option-a-authorized-decision/serial-gates/package-make-ready-20260830T042348Z.log",
+      "bytes": 100240,
+      "sha256": "67750efc995790b5aa72672444184263aca2d69387164e3009909a188f4009e9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T043000Z-0020-rev49-paths-placeholder-option-a-authorized-decision/serial-gates/package-make-ready-20260830T042348Z.marker",
+      "bytes": 244,
+      "sha256": "50077905ad3d85eb0b7c9d5b4ab5fcc79224af8536ca589554c304fab7209234"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-30T044000Z-0020-rev49-paths-placeholder-option-a-adversarial-review/README.md",
       "bytes": 114,
       "sha256": "a52fde0c4567f1aa6f3fa869d2976efa2d234cdc4e7b39d00f1c1fe50573e959"
@@ -21513,6 +21533,221 @@
       "path": "oracle/0001/evidence/2026-08-30T044000Z-0020-rev49-paths-placeholder-option-a-adversarial-review/review.json",
       "bytes": 740,
       "sha256": "3ded75580d26ac9c47a849aafff8d50fe9f55b5df15ee824eb6cb938b2375eec"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/AUTHORIZED.consumed",
+      "bytes": 96,
+      "sha256": "9e205e2d93e58105b1913a649a94547464bcd7b68ac1ab25049ed8b4ed659ca7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/README.md",
+      "bytes": 365,
+      "sha256": "46852438ee049e246432a44ede30964fec125cc5fcd06b0cb22bd1d8e3819ff6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/SHA256SUMS",
+      "bytes": 196,
+      "sha256": "ccb81baa1574264e5f1610912dddd4d02ed14eda151d9f63a4d104a1c48ead61"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/attempt-consumed.json",
+      "bytes": 403,
+      "sha256": "603bf01851c8dffb63fb7a24a6456ff70829343020868d0dda52643064968c2a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/cabal-logs/stage1/logs/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0",
+      "bytes": 165,
+      "sha256": "9bf3ccec8f8d8cc1590d7f4afa5c3d97778d83815297340115af4064f05e54eb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/cabal-logs/stage1/logs/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0",
+      "bytes": 165,
+      "sha256": "9bf3ccec8f8d8cc1590d7f4afa5c3d97778d83815297340115af4064f05e54eb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/conclusion.json",
+      "bytes": 1949,
+      "sha256": "3d46f3a358f82fae54840366df6df9fd0161c3d6df66e0db0454b0feee4b76cb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/harvest_paths_placeholder.py",
+      "bytes": 2738,
+      "sha256": "ed9dba1f4a8ba7690308b29478cc48f68a17258000af86c5df73b414ebee309c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/launch-command.json",
+      "bytes": 1043,
+      "sha256": "1560f1414feec6fb83370b2c338ef7333534cc1b83efb82380b29075c9c085ed"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/nix-build.stderr.log",
+      "bytes": 83377,
+      "sha256": "7ad707cf698c0d3a1dca31c62db93b1125d0a6d1239d9c89fb239da4f2c9897b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/nix-log-full.txt",
+      "bytes": 58868,
+      "sha256": "4bb02f5e98c9f3613c3f669622ed31a9571c2c770c9490fc8ae7d52ce2b1f350"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/preflight.md",
+      "bytes": 546,
+      "sha256": "98060d30e8dc027c1a19d0d212ea5484e4451ab1849d3942f6b31c1501027c80"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/retry-package.json",
+      "bytes": 2800,
+      "sha256": "a0bc25a956808b1767f6f494b8e2b4a3c89597426de5e6522fff61d557b14f81"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/serial-gates/package-make-check-20260830T041933Z.log",
+      "bytes": 99812,
+      "sha256": "89540e24f57c0fc6636f6d7e0168879111602044fbf602dd8885199e494861c7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/serial-gates/package-make-check-20260830T041933Z.marker",
+      "bytes": 244,
+      "sha256": "b6bd9784ecb9755cba23009f241c8411e81280d0e5b5340468f41c2e604b6f9e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/serial-gates/package-make-ready-20260830T042348Z.log",
+      "bytes": 100240,
+      "sha256": "67750efc995790b5aa72672444184263aca2d69387164e3009909a188f4009e9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/serial-gates/package-make-ready-20260830T042348Z.marker",
+      "bytes": 244,
+      "sha256": "50077905ad3d85eb0b7c9d5b4ab5fcc79224af8536ca589554c304fab7209234"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/serial-gates/post-fix-make-check-20260830T044606Z.log",
+      "bytes": 693,
+      "sha256": "7269f6b9361f08872970ed108291ea65d5e229110d73f7e429f80d5988047c07"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/serial-gates/post-fix-make-check-20260830T044606Z.marker",
+      "bytes": 17,
+      "sha256": "02d15987a752cf990ec897d203c5de32fc3a742ad1979691d5996d7ed3c4e9d2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/serial-gates/post-fix-make-ready-20260830T044941Z.log",
+      "bytes": 36,
+      "sha256": "692ab07a3aa4136b13ed4adb0406efe2995b4fca4151b2a34892f0f218f15f09"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/supervise.stdout",
+      "bytes": 486,
+      "sha256": "49c5b964a0a037f668fa040fb1ce68a5f734b048aca275022620834d429e3f73"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/supervise_nix_build.py",
+      "bytes": 6009,
+      "sha256": "5e99bfdf07278ee9638510fdeda9bd044837f03975669c30a4c9c7fc701013a5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045000Z-0020-rev49-paths-placeholder-option-a-standing-auth-package/wrapper.log",
+      "bytes": 486,
+      "sha256": "49c5b964a0a037f668fa040fb1ce68a5f734b048aca275022620834d429e3f73"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045500Z-0020-rev49-paths-placeholder-option-a-launch-review/README.md",
+      "bytes": 106,
+      "sha256": "0efb5ee4aa0357c3f2267fbdb49e2be91c56698f041299f1a72460acba18b0a9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T045500Z-0020-rev49-paths-placeholder-option-a-launch-review/review.json",
+      "bytes": 592,
+      "sha256": "0740d8d6776087811b39f4d2d06dce7ed42ec5864fa3cafd8e229c58ea1f94c2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T050000Z-0020-rev49-paths-placeholder-pre-shadow-fix-review/README.md",
+      "bytes": 308,
+      "sha256": "31aad69803c1e66270968b76426731724426f735b5fad6c43690d5f930b8acc7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T050000Z-0020-rev49-paths-placeholder-pre-shadow-fix-review/review.json",
+      "bytes": 1632,
+      "sha256": "8b69e3f9e3ef2640408a36c302bda90d2aa6368945189e787a7170eeee3053dd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T050000Z-0020-rev49-paths-placeholder-pre-shadow-fix-review/serial-gates/make-check-20260830T045048Z.log",
+      "bytes": 99790,
+      "sha256": "f04cb0f95e63075495afd1dc041e0682d7796ec8ec47af058a8b8bacb7801d41"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T050000Z-0020-rev49-paths-placeholder-pre-shadow-fix-review/serial-gates/make-check-20260830T045048Z.marker",
+      "bytes": 17,
+      "sha256": "cdf4c67b518dec82b6b8afcb489b9d231970f26b4b1e2976e46263e361473460"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T050000Z-0020-rev49-paths-placeholder-pre-shadow-fix-review/serial-gates/make-ready-20260830T051709Z.log",
+      "bytes": 100220,
+      "sha256": "ecc852726176aaecd80b0661f7c969e73f5a5842a577c1c9d7eff35227a68b15"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T050000Z-0020-rev49-paths-placeholder-pre-shadow-fix-review/serial-gates/make-ready-20260830T051709Z.marker",
+      "bytes": 17,
+      "sha256": "8e062502fc258f8d955d53d4726102b91c49df0d3b6652a3e23893576f8cabfb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T050500Z-0020-rev49-paths-placeholder-pre-shadow-ordering-adversarial-review/README.md",
+      "bytes": 225,
+      "sha256": "dff9c9728a20de4e0313c1e56a706140a742bb463de439056ccc8bb5522b2947"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T050500Z-0020-rev49-paths-placeholder-pre-shadow-ordering-adversarial-review/review.json",
+      "bytes": 1112,
+      "sha256": "f8b851757fe71ca8d5145468119f3273bbae928800cb6d9cfa6fc1619df0c886"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T050700Z-0020-rev49-option-a-rule14-modality-amendment/amendment.json",
+      "bytes": 628,
+      "sha256": "5c3be899372c16184fc94c7b93311d73c0b4977b5f43ad990dca778008662642"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/AUTHORIZED",
+      "bytes": 100,
+      "sha256": "9a9c3fdd92f0328ec7de166e0ea6467ddde426f840f52edb8a882371ef819d68"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/README.md",
+      "bytes": 230,
+      "sha256": "c49ff0010be0330cb7364c74eedc28385d695049dcaffccd4925c0136e00c514"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/preflight.md",
+      "bytes": 302,
+      "sha256": "ee522e500a4d15850e5fcc98dcf0b8275b978bd5753772e9346f693e916ba94b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/retry-package.json",
+      "bytes": 2540,
+      "sha256": "8410cdb72de91188681d1a0810791bcafdc1da4ec254cf863e061f733e71e5f8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/serial-gates/make-check-20260830T045048Z.log",
+      "bytes": 99790,
+      "sha256": "f04cb0f95e63075495afd1dc041e0682d7796ec8ec47af058a8b8bacb7801d41"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/serial-gates/make-check-20260830T045048Z.marker",
+      "bytes": 17,
+      "sha256": "cdf4c67b518dec82b6b8afcb489b9d231970f26b4b1e2976e46263e361473460"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/serial-gates/make-ready-20260830T051709Z.log",
+      "bytes": 100220,
+      "sha256": "ecc852726176aaecd80b0661f7c969e73f5a5842a577c1c9d7eff35227a68b15"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/serial-gates/make-ready-20260830T051709Z.marker",
+      "bytes": 17,
+      "sha256": "8e062502fc258f8d955d53d4726102b91c49df0d3b6652a3e23893576f8cabfb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package/supervise_nix_build.py",
+      "bytes": 5969,
+      "sha256": "8486ac5552f20c83256030cb0db78ff8a52f6671154c31a3c418dbd4ad3dbb4d"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
@@ -22851,8 +23086,8 @@
     },
     {
       "path": "tests/provenance/test_paths_out_placeholder_043000Z.py",
-      "bytes": 4039,
-      "sha256": "cdee5c987e404857dd7e3925bba5a8747f6c417c0895ba77e600cc772d84d04d"
+      "bytes": 7340,
+      "sha256": "bbb27f72db13d5362b67b2d45af2a65c1ce5496a329a9e1d1849902fcb1f595b"
     },
     {
       "path": "tests/provenance/test_paths_srchash_capture_d9b_034000Z.py",
