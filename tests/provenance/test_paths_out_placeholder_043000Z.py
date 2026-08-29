@@ -96,6 +96,46 @@ class PathsOutPlaceholderTests(unittest.TestCase):
         self.assertEqual(self.m.collect_paths_hs_from_argv(argv, "/tmp"), [])
         self.assertEqual(self.m.apply_paths_out_placeholder(argv, "/tmp"), [])
 
+    def test_regression_053000Z_idir_discovers_paths_hs(self) -> None:
+        """Cabal --make uses -i autogen; Paths_*.hs must be found there."""
+        with tempfile.TemporaryDirectory() as td:
+            autogen = Path(td) / "build" / "autogen"
+            autogen.mkdir(parents=True)
+            paths = autogen / "Paths_Cabal.hs"
+            body = (
+                'bindir = "/nix/store/njahz9aa7ab8vh3i7w5b4k2d18x6bs6w-'
+                'ghc-jvm-native-oracle-9.14/stage1/store/host/bin"\n'
+            )
+            paths.write_text(body)
+            argv = ["--make", f"-i{autogen}", "Distribution.Simple.Utils", "Paths_Cabal"]
+            found = self.m.collect_paths_hs_from_argv(argv, td)
+            self.assertEqual(found, [str(paths.resolve())])
+            results = self.m.apply_paths_out_placeholder(argv, td)
+            self.assertTrue(results[0]["rewritten"])
+            self.assertIn(self.m.PLACEHOLDER_HASH, paths.read_text())
+            self.assertNotIn("njahz9aa7ab8vh3i7w5b4k2d18x6bs6w", paths.read_text())
+
+    def test_regression_053000Z_split_i_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            autogen = Path(td) / "autogen"
+            autogen.mkdir()
+            paths = autogen / "Paths_Cabal_syntax.hs"
+            paths.write_text(
+                'x = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-'
+                'ghc-jvm-native-oracle-9.14/y"\n'
+            )
+            argv = ["--make", "-i", str(autogen), "Paths_Cabal_syntax"]
+            found = self.m.collect_paths_hs_from_argv(argv, td)
+            self.assertEqual(found, [str(paths.resolve())])
+
+    def test_negative_unrelated_module_not_collected_via_i(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            autogen = Path(td) / "autogen"
+            autogen.mkdir()
+            (autogen / "Utils.hs").write_text("module Utils where\n")
+            argv = ["--make", f"-i{autogen}", "Utils"]
+            self.assertEqual(self.m.collect_paths_hs_from_argv(argv, td), [])
+
     def test_regression_045000Z_rewrite_original_keeps_shadow_identity(self) -> None:
         """Pre-shadow rewrite: second stabilize sees identical bytes."""
         import shutil

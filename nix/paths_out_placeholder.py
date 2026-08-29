@@ -10,6 +10,10 @@ path framework. No telemetry.
 045000Z: callers must apply this to the *original* Paths_*.hs paths (user
 argv + initial cwd) *before* optp shadowing. Rewriting a post-shadow copy
 breaks optp's byte-identity check on the next ghc invocation.
+
+053000Z: Cabal --make often passes bare Paths_* module names with -i autogen
+dirs rather than Paths_*.hs file tokens; discovery must cover -i dirs and
+bare module tokens as well as explicit .hs paths.
 """
 from __future__ import annotations
 
@@ -63,28 +67,86 @@ def rewrite_paths_hs_file(path: str | Path) -> dict:
     return {"path": str(p), "rewritten": True, "replacements": n, "reason": "ok"}
 
 
-def collect_paths_hs_from_argv(argv: list[str], cwd: str) -> list[str]:
-    """Haskell source inputs on argv that are Paths_*.hs files."""
-    found: list[str] = []
+def collect_idirs_from_argv(argv: list[str], cwd: str) -> list[str]:
+    """Collect -i include directories from ghc argv (attached and split forms)."""
+    dirs: list[str] = []
     seen: set[str] = set()
-    for a in argv:
-        if not a or a.startswith("-"):
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        raw: str | None = None
+        if a == "-i" and i + 1 < len(argv) and not argv[i + 1].startswith("-"):
+            raw = argv[i + 1]
+            i += 2
+        elif a.startswith("-i") and len(a) > 2 and not a.startswith("-i@"):
+            # Attached -iPATH (Cabal emits one -i per dir; colon lists not split).
+            raw = a[2:]
+            i += 1
+        else:
+            i += 1
             continue
-        # response files are not Paths sources
-        if a.startswith("@"):
+        if raw is None:
             continue
-        if not is_paths_hs_name(a):
-            continue
-        path = a if os.path.isabs(a) else os.path.join(cwd, a)
+        path = raw if os.path.isabs(raw) else os.path.join(cwd, raw)
         try:
             real = os.path.realpath(path)
         except OSError:
             continue
-        if real in seen:
+        if not os.path.isdir(real) or real in seen:
             continue
-        if os.path.isfile(real):
-            seen.add(real)
-            found.append(real)
+        seen.add(real)
+        dirs.append(real)
+    return dirs
+
+
+def is_paths_module_token(tok: str) -> bool:
+    """Bare module name Paths_* (no dots, no path separators)."""
+    if not tok or tok.startswith("-") or tok.startswith("@"):
+        return False
+    if "/" in tok or "\\" in tok or "." in tok:
+        return False
+    return tok.startswith("Paths_") and tok[6:].replace("_", "").isalnum()
+
+
+def collect_paths_hs_from_argv(argv: list[str], cwd: str) -> list[str]:
+    """Paths_*.hs compile inputs: explicit .hs tokens, -i dirs, bare Paths_* modules."""
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def _add(path: str) -> None:
+        try:
+            real = os.path.realpath(path)
+        except OSError:
+            return
+        if real in seen or not os.path.isfile(real):
+            return
+        if not is_paths_hs_name(real):
+            return
+        seen.add(real)
+        found.append(real)
+
+    for a in argv:
+        if not a or a.startswith("-") or a.startswith("@"):
+            continue
+        if is_paths_hs_name(a):
+            path = a if os.path.isabs(a) else os.path.join(cwd, a)
+            _add(path)
+
+    idirs = collect_idirs_from_argv(argv, cwd)
+    for d in idirs:
+        try:
+            for name in os.listdir(d):
+                if is_paths_hs_name(name):
+                    _add(os.path.join(d, name))
+        except OSError:
+            continue
+
+    for a in argv:
+        if not is_paths_module_token(a):
+            continue
+        for d in idirs:
+            _add(os.path.join(d, a + ".hs"))
+
     return found
 
 

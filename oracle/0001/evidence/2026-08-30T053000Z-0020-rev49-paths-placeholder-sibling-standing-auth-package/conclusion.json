@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "kind": "supervised-attempt-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package",
+  "bound_head": "d1712d4",
+  "drv": "/nix/store/cwd3zgsbrbp6b1l9kvxd3l7836nhgzb2-ghc-jvm-native-oracle-9.14.drv",
+  "out": "/nix/store/njahz9aa7ab8vh3i7w5b4k2d18x6bs6w-ghc-jvm-native-oracle-9.14",
+  "outcome": "build_success_placeholder_content_still_absent",
+  "nix_build_completed": true,
+  "done_footer": "2026-08-30T07:59:25Z done exit=0 stop=None wall=2421.3s",
+  "sibling_module_present_in_e4_farms": true,
+  "optp_out_stable_error_count": 0,
+  "ac6": false,
+  "wire20": false,
+  "push": false,
+  "harvest": {
+    "paths_hs_count": 213,
+    "all_paths_hs_use_placeholder_only": false,
+    "out_hash_appears_in_any_paths_hs": true,
+    "paths_artifact_count": 63,
+    "artifacts_with_placeholder": 0,
+    "artifacts_with_out_hash": 63,
+    "validation_ok": false,
+    "eeee_files_in_out_other_than_helper": 0
+  },
+  "facts": [
+    "Durable supervised nix build exit=0; out njahz9aa… valid",
+    "paths_out_placeholder.py present beside optp in e4-bootstrap-ghc/bin and e4-host-ghc/bin",
+    "Only eeee byte hits in out are the two helper .py sources; zero Paths_*.hs/.hi/.o contain eeee",
+    "Cabal log shows Compiling Paths_Cabal as a --make module name, not a Paths_*.hs argv file token",
+    "Shadow Paths_Cabal.hs byte-identical to original with realization hash"
+  ],
+  "inference": "Sibling install fixed load path, but collect_paths_hs_from_argv only matches Paths_*.hs file tokens; Cabal --make passes module names + -i autogen, so rewrite never runs.",
+  "required_fix": "Extend Option A discovery to Paths_*.hs under -i include dirs and bare Paths_* module tokens before optp shadowing; failing-first tests; one Rule-14 re-attempt",
+  "same_drv_check_prepared": false,
+  "rule14_attempt_consumed": true
+}

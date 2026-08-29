@@ -1,0 +1,6 @@
+AUTHORIZED
+option=A_placeholder_out
+remediation=sibling_install
+bound_head=d1712d4
+drv=cwd3zgsb
+rule14=one_shot_first_build

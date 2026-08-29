@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-option-a-sibling-validation-package",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package",
+  "goal_id": "0020",
+  "revision": 49,
+  "bound_head": "d1712d43f1e500ba8e6b5be6fce6cf1080539038",
+  "bound_head_short": "d1712d4",
+  "option": "A_placeholder_out",
+  "remediation": "sibling_install_beside_optp",
+  "prior_attempt": "2026-08-30T051000Z-0020-rev49-paths-placeholder-preshadow-standing-auth-package",
+  "authorizing_impl": "d1712d4",
+  "standing_operator_authorization": "AGENTS.md rule 14 after tested bounded fix",
+  "helper_sha256": "c441b4b3eaf7539c7576a8bdcd31d8cc734015c190878ff1ccf78c2dfe507ced",
+  "paths_placeholder_sha256": "303f2dd90a664575b75670bd4db16fed24a16ea85fe0efe711ce3c9931cc1c04",
+  "cabal_e1_sha256": "485a6c7fd3091b2466914ac67a79d5c8c84c3de3f9799f9c5197729a3de086ae",
+  "drv": "/nix/store/cwd3zgsbrbp6b1l9kvxd3l7836nhgzb2-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/njahz9aa7ab8vh3i7w5b4k2d18x6bs6w-ghc-jvm-native-oracle-9.14",
+  "flake_toggle_required": false,
+  "temporary_wiring": "none",
+  "permitted_action_after_authorized": "exactly one supervised offline nix build of .#native-ghc (drv cwd3zgsb\u2026); --max-jobs 1 --cores 4; substitute false; no --rebuild; wall 14400; no-output 3600; harvest Paths_*.hs/.hi/.o for eeee-only",
+  "immutable_argv_template": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev49-paths-placeholder-sibling"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "no_check": true
+  },
+  "gates": {
+    "ac6": false,
+    "wire20_permitted": false,
+    "heavy_build_started": true,
+    "authorized_file_present": false,
+    "launch_permitted": true,
+    "attempt_consumed": true,
+    "launch_permitted_by": "2026-08-30T053500Z-0020-rev49-paths-placeholder-sibling-launch-review"
+  },
+  "serial_gates": {
+    "make_check": {
+      "stamp": "20260830T064614Z",
+      "check_exit": 0
+    },
+    "make_ready": {
+      "stamp": "20260830T065658Z",
+      "ready_exit": 0
+    }
+  },
+  "authorized_file": "AUTHORIZED",
+  "validation_checks_after": [
+    "Paths_*.hs embed PLACEHOLDER eeee\u2026 only (not realization out hash)",
+    "Paths_*.hi/.o contain eeee\u2026 and do not contain realization out hash",
+    "do not claim AC6 from one out alone"
+  ]
+}

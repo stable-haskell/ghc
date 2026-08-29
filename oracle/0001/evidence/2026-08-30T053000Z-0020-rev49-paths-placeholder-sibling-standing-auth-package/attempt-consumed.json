@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "kind": "one_shot_attempt_consumed",
+  "not_an_oracle": true,
+  "consumed_at_utc": "2026-08-30T07:15:00Z",
+  "package_id": "2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package",
+  "supervisor_pid": 5375,
+  "bound_head": "d1712d4",
+  "drv": "/nix/store/cwd3zgsbrbp6b1l9kvxd3l7836nhgzb2-ghc-jvm-native-oracle-9.14.drv",
+  "rule14": true,
+  "ac6": false
+}
