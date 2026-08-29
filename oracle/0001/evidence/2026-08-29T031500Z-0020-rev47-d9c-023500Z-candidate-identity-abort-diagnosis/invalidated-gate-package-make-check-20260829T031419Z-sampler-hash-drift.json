@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "kind": "invalidated_gate_capture",
+  "stamp": "20260829T031419Z",
+  "gate": "make check",
+  "check_exit": 2,
+  "not_green": true,
+  "failure_class": "provenance_hash_mismatch",
+  "test": "tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests.test_darwin_ps_remediation_pins_committed_sampler_and_invalidation",
+  "binding_field": "darwin_ps_identity_remediation.nix_tree_attribution_sha256",
+  "active_package": "2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "expected_stale": "2a36e24cda114a60385474440c75b0a0c552f4bac0893d82d8df00ab36ea502a",
+  "actual_disk_scripts_nix_tree_attribution_py": "ee8f0b8f001a27d8dcd290f6b651d816cb2fa42513e1b6a97a7d7a6704f5f6aa",
+  "cause": "Fix commit changed scripts/nix_tree_attribution.py; active 023500Z remediation fingerprint still bound pre-fix sampler. Capture outcome artifacts remain immutable.",
+  "log": "invalidated-package-make-check-20260829T031419Z-sampler-hash-drift.log",
+  "marker": "invalidated-package-make-check-20260829T031419Z-sampler-hash-drift.marker"
+}

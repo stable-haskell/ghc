@@ -30,5 +30,12 @@
   "protected": {
     "slice1_hash_object": "602d20cad31cc85ea269863a8a9f24b5a34a7857",
     "023500Z_result_sha256": "6ac5e648dc28c736bf2a5ca88d4eac2998e1f1d237694f7d96142743a91289f0"
+  },
+  "gate_failure_031419Z": {
+    "status": "invalidated_not_green",
+    "drifted_binding": "023500Z darwin_ps_identity_remediation.nix_tree_attribution_sha256",
+    "stale": "2a36e24cda114a60385474440c75b0a0c552f4bac0893d82d8df00ab36ea502a",
+    "disk": "ee8f0b8f001a27d8dcd290f6b651d816cb2fa42513e1b6a97a7d7a6704f5f6aa",
+    "action": "re-freeze remediation fingerprint on active deny package; leave capture bytes immutable"
   }
 }

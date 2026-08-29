@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "kind": "append_only_binding_refreeze",
+  "evidence_id": "2026-08-29T023500Z-0020-rev47-d9c-one-shot-execution-clearance-v5",
+  "field": "darwin_ps_identity_remediation.nix_tree_attribution_sha256",
+  "from": "2a36e24cda114a60385474440c75b0a0c552f4bac0893d82d8df00ab36ea502a",
+  "to": "ee8f0b8f001a27d8dcd290f6b651d816cb2fa42513e1b6a97a7d7a6704f5f6aa",
+  "reason": "Post-fix sampler re-freeze after candidate-identity abort fix; capture outcome artifacts unchanged",
+  "capture_result_sha256_unchanged": "6ac5e648dc28c736bf2a5ca88d4eac2998e1f1d237694f7d96142743a91289f0",
+  "live_probe_permitted": false,
+  "updated_files": [
+    "execution-review.json",
+    "execution-review-deny-by-default.json",
+    "execution-review-pre-launch-deny.json",
+    "binding-record.json"
+  ]
+}

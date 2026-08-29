@@ -2,11 +2,14 @@
   "evidence_id": "2026-08-29T031500Z-0020-rev47-d9c-023500Z-candidate-identity-abort-diagnosis",
   "files": {
     "README.md": "90c8b4a556611e6563432f96a1b91f5db8139e3bb3123a07142274301ea2547a",
-    "SHA256SUMS": "9b27eaec9da9233ee6126062dbed2ff06bde6f7eccf868dc91cae4b52634d5c6",
-    "diagnosis.json": "545e611af7d31cb072fca4bc7e8f9622b094a3666519743d454e3aeb07ede4ec",
+    "SHA256SUMS": "e1593eedab652a3f8a9667ef3fefd35784193a185896eca22bfbf2d0d1dec4bf",
+    "diagnosis.json": "fccdff08fd10804b1bac91dd8ce47342be396ce7e60cf29d24a9ad5a6ff6136b",
     "invalidated-gate-package-make-check-20260829T031210Z-manifest-incomplete.json": "bb9caaf3a48ecc29f83e081661855f7aded3800d07ca650579e84e08da8383b1",
+    "invalidated-gate-package-make-check-20260829T031419Z-sampler-hash-drift.json": "dec31df5d518a0ee5a0ea46ef63e1bc31ad29460c35d615c7eafbcfbe6a8c4d8",
     "invalidated-package-make-check-20260829T031210Z-manifest-incomplete.log": "fcaa6c87c4427e7cc9292c2773248ae13ac38b308d0ac1ae3dabb68042e14ad4",
-    "invalidated-package-make-check-20260829T031210Z-manifest-incomplete.marker": "42c6376c9de2d65d679b77db9d120cecd8b8e7883f564097f4a6d4feecd4bb3b"
+    "invalidated-package-make-check-20260829T031210Z-manifest-incomplete.marker": "42c6376c9de2d65d679b77db9d120cecd8b8e7883f564097f4a6d4feecd4bb3b",
+    "invalidated-package-make-check-20260829T031419Z-sampler-hash-drift.log": "57e0fd71280e3b9d7d1c0fdfb976020ea9be5f6ae92bc6cd541d8fa0e979b214",
+    "invalidated-package-make-check-20260829T031419Z-sampler-hash-drift.marker": "e7ddd1ac23bbab4a56b7a278480d76b24781a6051be9146fba22fc4857223d17"
   },
   "kind": "evidence_artifact_hashes",
   "schema_version": 1
