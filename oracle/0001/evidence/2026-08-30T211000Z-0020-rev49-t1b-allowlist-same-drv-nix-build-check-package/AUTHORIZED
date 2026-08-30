@@ -1,0 +1,16 @@
+AUTHORIZED
+goal: 0020
+revision: 49
+package: 2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package
+launch_review: 2026-08-30T211500Z-0020-rev49-t1b-allowlist-same-drv-check-launch-review
+verdict: ACCEPT-WITH-ERRATA
+bound_head: decc8839f6b7adb3b81eb19dc2d68ba4b8247523
+drv: /nix/store/amgpg9ijrzhq09glqb9wbrih4r93vi51-ghc-jvm-native-oracle-9.14.drv
+baseline_out: /nix/store/w83jjgvypphqld50ansn57lb6jmv5xx4-ghc-jvm-native-oracle-9.14
+argv: nix-build DRV --check --max-jobs 1 --cores 4 --option substitute false
+wall_seconds: 14400
+no_output_seconds: 3600
+no_rebuild: true
+ac6: false
+push: false
+one_shot: true
