@@ -5,8 +5,8 @@
   "package_id": "2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package",
   "goal_id": "0020",
   "revision": 49,
-  "bound_head": "decc8839f6b7adb3b81eb19dc2d68ba4b8247523",
-  "bound_head_short": "decc883",
+  "bound_head": "b79409a5c4ba2e0aad31a1b6f7273ffa3dcb5598",
+  "bound_head_short": "b79409a",
   "authorizing_impl": "00a047e",
   "locus": "T1b_allowlist_haddock_api_hpc_bin",
   "prior_first_realization": "2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package",
@@ -60,5 +60,5 @@
   "ac6": false,
   "push": false,
   "launch_review": "2026-08-30T211500Z-0020-rev49-t1b-allowlist-same-drv-check-launch-review",
-  "bound_head_at_authorized": "decc8839f6b7adb3b81eb19dc2d68ba4b8247523"
+  "bound_head_at_authorized": "b79409a5c4ba2e0aad31a1b6f7273ffa3dcb5598"
 }

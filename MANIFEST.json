@@ -23931,8 +23931,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/AUTHORIZED",
-      "bytes": 631,
-      "sha256": "4575a704cd5b8b0961aa40e33aafaa6fcb22268f07c779434ec0093e955e7eb3"
+      "bytes": 598,
+      "sha256": "e7a78217b47c6dd785b4d00767cd1cc7d7810a374e99e854d0861aa213066a17"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/README.md",
@@ -23967,7 +23967,7 @@
     {
       "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/retry-package.json",
       "bytes": 2314,
-      "sha256": "b68d1ee3be0322e044291d58ef878ae20d4df221972ad70eb64ebe30138fdd72"
+      "sha256": "303db8a1a585df7f234a0e39cd780bf4dee1a89ca2ed2fee88b061d97f350183"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/serial-gates/package-make-check-20260830T211000Z.log",
