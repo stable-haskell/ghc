@@ -1,0 +1,7 @@
+AUTHORIZED standing Rule 14
+package=2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package
+head=71911af
+drv=ayvy7g61bpv4xjx8zldphzcnr7hyf0ln
+mode=same_drv_nix-build_check
+review=104700Z ACCEPT
+action=exactly one supervised nix-build DRV --check; no --rebuild; no push

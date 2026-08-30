@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-launch-review",
+  "review_id": "2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-check-launch-review",
+  "verdict": "ACCEPT",
+  "launch_permitted": true,
+  "bound_head": "71911af",
+  "drv": "/nix/store/ayvy7g61bpv4xjx8zldphzcnr7hyf0ln-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14",
+  "mode": "same_drv_check",
+  "first_harvest_validation_ok": true,
+  "protocol": "offline max-jobs1 cores4 --check no-rebuild wall14400 no-output3600 durable_cursor_background",
+  "ac6": false,
+  "push": false,
+  "reasons": [
+    "092000Z harvest validation_ok positive",
+    "same drv ayvy7g61; baseline out valid",
+    "Rule 14 after positive first harvest"
+  ]
+}

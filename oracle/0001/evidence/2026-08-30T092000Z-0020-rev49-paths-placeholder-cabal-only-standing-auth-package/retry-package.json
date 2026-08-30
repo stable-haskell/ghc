@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-option-a-cabal-only-validation-package",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package",
+  "goal_id": "0020",
+  "revision": 49,
+  "bound_head": "71911afdadd60d57f28427c7f88aa4706d9fbd4d",
+  "bound_head_short": "71911af",
+  "option": "A_placeholder_out",
+  "remediation": "cabal_paths_allowlist_only",
+  "prior_attempt": "2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package",
+  "authorizing_impl": "71911af",
+  "standing_operator_authorization": "AGENTS.md rule 14 after tested bounded fix",
+  "helper_sha256": "c441b4b3eaf7539c7576a8bdcd31d8cc734015c190878ff1ccf78c2dfe507ced",
+  "paths_placeholder_sha256": "862e32c4d1dac05b0e2a2cfca875d3ed4688a552139620c64b92cb0e8784bfac",
+  "cabal_e1_sha256": "485a6c7fd3091b2466914ac67a79d5c8c84c3de3f9799f9c5197729a3de086ae",
+  "drv": "/nix/store/ayvy7g61bpv4xjx8zldphzcnr7hyf0ln-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14",
+  "flake_toggle_required": false,
+  "temporary_wiring": "none",
+  "permitted_action_after_authorized": "exactly one supervised offline nix build of .#native-ghc (drv ayvy7g61); --max-jobs 1 --cores 4; substitute false; no --rebuild; wall 14400; no-output 3600; harvest Cabal Paths eeee-only and alex/happy realization-real",
+  "immutable_argv_template": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev49-paths-placeholder-cabal-only"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "no_check": true
+  },
+  "gates": {
+    "ac6": false,
+    "wire20_permitted": false,
+    "heavy_build_started": true,
+    "authorized_file_present": true,
+    "launch_permitted": true,
+    "attempt_consumed": true,
+    "launch_permitted_by": "2026-08-30T092500Z-0020-rev49-paths-placeholder-cabal-only-launch-review"
+  },
+  "authorized_file": "AUTHORIZED",
+  "validation_checks_after": [
+    "Paths_Cabal*.hs/.hi/.o embed PLACEHOLDER eeee only (not realization jnl0d7i6)",
+    "Paths_alex and Paths_happy retain realization hash and exclude eeee",
+    "do not claim AC6 from one out alone"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "supervised-attempt-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package",
+  "bound_head": "71911af",
+  "drv": "/nix/store/ayvy7g61bpv4xjx8zldphzcnr7hyf0ln-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14",
+  "outcome": "launch_fail_unrecognised_flag_check_on_nix_build",
+  "nix_build_completed": true,
+  "done_footer": "2026-08-30T10:40:08Z done exit=1 stop=None wall=0.2s",
+  "ac6": false,
+  "push": false,
+  "facts": [
+    "argv used nix build .#native-ghc --check; modern nix rejects unrecognised flag --check",
+    "Proven form is nix-build <drv> --check (093500Z package)"
+  ],
+  "required_fix": "Re-package with nix-build DRV --check; independent review; one Rule-14 attempt",
+  "rule14_attempt_consumed": true,
+  "same_drv_check_completed": false
+}

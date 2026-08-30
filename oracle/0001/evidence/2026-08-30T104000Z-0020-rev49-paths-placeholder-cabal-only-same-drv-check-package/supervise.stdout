@@ -1,0 +1,3 @@
+2026-08-30T10:40:08Z rev49-paths-placeholder-cabal-only-same-drv-check supervisor_pid=75998 wall=14400s no_output=3600s drv=ayvy7g61 option=A_placeholder_out remediation=cabal_paths_allowlist head=71911af review=104500Z network=offline_substitute_false mode=same_drv_check argv=nix build .#native-ghc --check -L --max-jobs 1 --cores 4 --option substitute false --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev49-paths-placeholder-cabal-only-check
+2026-08-30T10:40:08Z child_started pid=76025 pgid=76025
+2026-08-30T10:40:08Z done exit=1 stop=None wall=0.2s log_bytes=74 peak_nproc=1 child_pid=76025 supervisor_pid=75998 out=

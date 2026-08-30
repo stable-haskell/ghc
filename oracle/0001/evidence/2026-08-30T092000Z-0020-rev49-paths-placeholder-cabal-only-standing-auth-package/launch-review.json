@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-launch-review",
+  "review_id": "2026-08-30T092500Z-0020-rev49-paths-placeholder-cabal-only-launch-review",
+  "verdict": "ACCEPT",
+  "launch_permitted": true,
+  "bound_head": "71911af",
+  "drv": "/nix/store/ayvy7g61bpv4xjx8zldphzcnr7hyf0ln-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14",
+  "out_absent_before_launch": true,
+  "protocol": "offline max-jobs1 cores4 no-rebuild wall14400 no-output3600 durable_cursor_background",
+  "ac6": false,
+  "push": false,
+  "reasons": [
+    "Cabal-only allowlist addresses 090000Z alex datadir fail",
+    "new drv ayvy7g61; out jnl0d7i6 absent",
+    "Rule 14 standing auth after tested bounded fix"
+  ]
+}

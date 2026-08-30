@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "kind": "supervised-launch-record",
+  "not_an_oracle": true,
+  "launched_at_utc": "2026-08-30T10:43:00Z",
+  "package_id": "2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package",
+  "launch_review": "2026-08-30T104700Z-0020-rev49-paths-placeholder-cabal-only-nix-build-check-launch-review",
+  "bound_head": "71911af",
+  "drv": "/nix/store/ayvy7g61bpv4xjx8zldphzcnr7hyf0ln-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14",
+  "argv": [
+    "nix-build",
+    "/nix/store/ayvy7g61bpv4xjx8zldphzcnr7hyf0ln-ghc-jvm-native-oracle-9.14.drv",
+    "--check",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "-o",
+    ".cache/native-ghc-standing-auth-rev49-paths-placeholder-cabal-only-nix-build-check"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "require_check": true,
+    "client": "nix-build"
+  },
+  "durable_supervision": "cursor_background_shell_292943",
+  "rule14": true,
+  "mode": "same_drv_check",
+  "ac6": false,
+  "push": false
+}

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4672,
+  "file_count": 4724,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 125134,
-      "sha256": "a5b59c9d0f941489890d08a908b15a4cef7b4351b72c5f68e67e03a335f4b7b7"
+      "bytes": 126565,
+      "sha256": "7d7b2d09fcdd2488497ec38a3e3266b725e8b1e25f6dd44bcfc8650ec51bfd57"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -21978,6 +21978,266 @@
       "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/wrapper.log",
       "bytes": 1074,
       "sha256": "ea44dd9cf6dce50c8b28c5f49cec097174ee4f1be26d7e1e37fa2f4ee75ac7b6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/AUTHORIZED.consumed",
+      "bytes": 272,
+      "sha256": "af23630d63d2ce7e8d82b76086eaeae6772c4aa76b50428401887defc4bfd69e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/README.md",
+      "bytes": 326,
+      "sha256": "eb08aa96d3209ed534b3b94ee41f433eefba4c86f376a9ba04002c46eeeb050c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/attempt-consumed.json",
+      "bytes": 313,
+      "sha256": "0d6231139feb28a37fc0a5ba7f2a22a13e230f3e48551e3c379058f233dbf2dd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/conclusion.json",
+      "bytes": 1411,
+      "sha256": "9a84332af1e7aee9a7e766bc3f7bf8bb05bafd44ff86590ac0a775abc967c19f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/harvest_paths_placeholder.py",
+      "bytes": 5658,
+      "sha256": "33f72e02af7e04132ec3480e4d25138845e474d69c25df669f7967f764b5c986"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/launch-command.json",
+      "bytes": 1098,
+      "sha256": "bc48c66556057777476afd5bdc82886a9412cb24dbca502e308f71b794068697"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/launch-review.json",
+      "bytes": 769,
+      "sha256": "935da642ad2d4dc54c2fb311954e543b8357b6dde5c4da929c9a03b2fb6b7c41"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/nix-build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/nix-build.stderr.log",
+      "bytes": 278693,
+      "sha256": "f27639c2b6cc8b064597e40a029cb832bd683bf1575fde4e69fb7d3a8da63019"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/paths-placeholder-harvest.json",
+      "bytes": 15662,
+      "sha256": "451b0cf67ad4f944dd6c0e44f749cdf83363441f82de179d65b64f91b3397b35"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/preflight.md",
+      "bytes": 531,
+      "sha256": "405dd7ca6a5e3886173055a9770a60a1e862dc22f7812102e6c262757203be03"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/retry-package.json",
+      "bytes": 2464,
+      "sha256": "a4c5bfbb380bc3f89ff6bd850521b728f068c3d70501737a987dd749fedbbc6a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/serial-gates/package-make-check-20260830T090637Z.log",
+      "bytes": 99791,
+      "sha256": "4e4d91be5ec5bb7977fd0d0d9eac7d8c863f5f49788836adc1e0aeb1fc3db3ed"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/serial-gates/package-make-check-20260830T090637Z.marker",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/serial-gates/package-make-ready-20260830T091219Z.log",
+      "bytes": 100219,
+      "sha256": "2f0678ee56a20b8a5e839ed7928ac9d3b46ff0b796c5cf4c2e118910d6d5c606"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/serial-gates/package-make-ready-20260830T091219Z.marker",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/supervise.stdout",
+      "bytes": 7557,
+      "sha256": "bd663ac194b8392ca8c8d296d1270d830ccdbcd77de820af7b8264732cb732b6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/supervise_nix_build.py",
+      "bytes": 5986,
+      "sha256": "200ae95742597eb20477e1d34e74d0ec3e19d8ce028b30bad80c36a1da086899"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package/wrapper.log",
+      "bytes": 7557,
+      "sha256": "bd663ac194b8392ca8c8d296d1270d830ccdbcd77de820af7b8264732cb732b6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/AUTHORIZED.consumed",
+      "bytes": 280,
+      "sha256": "13e31f36ec24d26d2da19146629e083041832f1bf68e44fd29ceea82f2db77c9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/README.md",
+      "bytes": 244,
+      "sha256": "9e92335bcf3d613d754c07d7efcc1fcd751ad01ed13568b8053bf29b4174969a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/attempt-consumed.json",
+      "bytes": 311,
+      "sha256": "31a804f9580d05a15bb9a473dd7722bc606a7a74358109337f952f58717722b1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/conclusion.json",
+      "bytes": 950,
+      "sha256": "294e72eee9069281b22066ee1bc50edbb28abf36cfff80daa8cf6d6d4bc5e54e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/failure-excerpt.txt",
+      "bytes": 35,
+      "sha256": "8c98d156ed128da0f8308331cff18fed224edb3bb998df99e22159b8612b1fa7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/harvest_paths_placeholder.py",
+      "bytes": 5658,
+      "sha256": "33f72e02af7e04132ec3480e4d25138845e474d69c25df669f7967f764b5c986"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/launch-command.json",
+      "bytes": 1159,
+      "sha256": "547fd29bda44de632a915b4e3b6743ea0a2e8a587e52efff805567dd7a1c1b6f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/launch-review.json",
+      "bytes": 786,
+      "sha256": "fbfe5570dea7a9a5859091dddffd0dae03ef8251b516a5c5bfc64de8e1e45d74"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/nix-build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/nix-build.stderr.log",
+      "bytes": 74,
+      "sha256": "409d1d4a57a7247606de4b25c4c0fa96eed914e12ee4720661942d968ce9bdb9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/preflight.md",
+      "bytes": 413,
+      "sha256": "a30062c248d0df412938105c596815b11ef2090eaf0f3a2a48e1bece43e5a2a0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/retry-package.json",
+      "bytes": 2207,
+      "sha256": "9220c15c531fea9abd3a4672590efc1394addf4953a894a9ed8c2839b94030d6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/supervise.stdout",
+      "bytes": 661,
+      "sha256": "7971119e0d49fcc17129782b3b6366cb01bdbb03c98999a6a026582ef96dbf5e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/supervise_nix_build.py",
+      "bytes": 6140,
+      "sha256": "a13bad19ecf100c09d6406464dcd1688245f0e150ca2d7a678d8d3a14a3874f9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package/wrapper.log",
+      "bytes": 661,
+      "sha256": "7971119e0d49fcc17129782b3b6366cb01bdbb03c98999a6a026582ef96dbf5e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/AUTHORIZED.consumed",
+      "bytes": 305,
+      "sha256": "92b2e9aa096da9f971cd4259dc0ce9b16ecc1a460b4206b26c45cd5a5a64f370"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/README.md",
+      "bytes": 286,
+      "sha256": "230cd3a64c7bcdec0b2c2f9976a4404de242fadc09d8efb6f3ba020474bbab81"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/attempt-consumed.json",
+      "bytes": 331,
+      "sha256": "38c6f384b981210f727d8afe00d85f30a1dc0dfabd048f59453f8d9d4f38c1ea"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/baseline-harvest.json",
+      "bytes": 15662,
+      "sha256": "451b0cf67ad4f944dd6c0e44f749cdf83363441f82de179d65b64f91b3397b35"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/check-harvest.json",
+      "bytes": 13332,
+      "sha256": "dc8537f46bf618529a2ecddc208c6d42c67d157e191a844d0fba1fc5373572b7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/comparison.json",
+      "bytes": 4376,
+      "sha256": "9a6a5c9c95be914ce6a73ccadc8d7fe7f40179b1e85abcd36f7aa04029376344"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/conclusion.json",
+      "bytes": 1569,
+      "sha256": "b134ce8687a20560f2e6e974c8a625a052e61e7f58bc0fcaba205a522e882fa6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/failure-excerpt.txt",
+      "bytes": 209,
+      "sha256": "3e1419188289da2e48b464f9ca424f3910733e755bd8c0abf87f3ed390546f05"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/harvest_paths_placeholder.py",
+      "bytes": 5658,
+      "sha256": "33f72e02af7e04132ec3480e4d25138845e474d69c25df669f7967f764b5c986"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/launch-command.json",
+      "bytes": 1253,
+      "sha256": "828161bdfa0ae046d2dd50992b88638e0a5dea22893657f89ae60fbe8fdb88d1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/launch-review.json",
+      "bytes": 926,
+      "sha256": "0603ccdccad0bdd28f76a18ef47df4529239c91a55dc29ec142721608aa785f9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/nix-build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/nix-build.stderr.log",
+      "bytes": 205469,
+      "sha256": "4868d04e620a3272efc864b3c3f8a8eb6af8d648d67d6dc057dea83d9dc87a7d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/preflight.md",
+      "bytes": 406,
+      "sha256": "d1d64a08a4f6565f37d67776bcdda41963aa1d8503dbb2cc6d003f00668801c7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/retry-package.json",
+      "bytes": 1907,
+      "sha256": "e6e07fe1820c8ceb43fbf74acc4834dd8440f2799cfd40a6d969be48b21e3e37"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/supervise.stdout",
+      "bytes": 6594,
+      "sha256": "66482bafa588549224a574548523d5a0a438ef4a216ba2f7f7a32ffeb9a9cdc4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/supervise_nix_build.py",
+      "bytes": 6043,
+      "sha256": "ea01da2a03a7e9c8fb7acf2c553e2878309069ec7f8b9989295f9df20ab0f158"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package/wrapper.log",
+      "bytes": 6594,
+      "sha256": "66482bafa588549224a574548523d5a0a438ef4a216ba2f7f7a32ffeb9a9cdc4"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

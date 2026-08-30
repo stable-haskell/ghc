@@ -1,0 +1,6 @@
+AUTHORIZED standing Rule 14
+package=2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package
+head=71911af
+drv=ayvy7g61bpv4xjx8zldphzcnr7hyf0ln
+review=092500Z ACCEPT
+action=exactly one supervised first realization; no --check; no --rebuild; no push

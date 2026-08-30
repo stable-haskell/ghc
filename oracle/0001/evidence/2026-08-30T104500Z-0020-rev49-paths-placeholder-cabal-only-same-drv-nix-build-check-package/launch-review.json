@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-launch-review",
+  "review_id": "2026-08-30T104700Z-0020-rev49-paths-placeholder-cabal-only-nix-build-check-launch-review",
+  "verdict": "ACCEPT",
+  "launch_permitted": true,
+  "bound_head": "71911af",
+  "drv": "/nix/store/ayvy7g61bpv4xjx8zldphzcnr7hyf0ln-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14",
+  "argv_client": "nix-build",
+  "mode": "same_drv_check",
+  "corrects": "2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package",
+  "protocol": "offline nix-build DRV --check max-jobs1 cores4 no-rebuild wall14400 no-output3600 durable_cursor_background",
+  "ac6": false,
+  "push": false,
+  "reasons": [
+    "Corrected argv to proven nix-build DRV --check after 104000Z shape fail",
+    "092000Z harvest validation_ok; baseline valid",
+    "Rule 14 standing auth"
+  ]
+}

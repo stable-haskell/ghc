@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "kind": "supervised-attempt-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package",
+  "bound_head": "71911af",
+  "drv": "/nix/store/ayvy7g61bpv4xjx8zldphzcnr7hyf0ln-ghc-jvm-native-oracle-9.14.drv",
+  "out": "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14",
+  "outcome": "build_success_cabal_placeholder_positive",
+  "nix_build_completed": true,
+  "done_footer": "2026-08-30T10:37:49Z done exit=0 stop=None wall=4373.5s",
+  "ac6": false,
+  "wire20": false,
+  "push": false,
+  "harvest": {
+    "validation_ok": true,
+    "cabal_paths_hs_count": 16,
+    "cabal_paths_hs_placeholder_only": true,
+    "cabal_out_hash_absent": true,
+    "cabal_bin_placeholder_only": true,
+    "tool_paths_keep_realization_hash": true,
+    "tools_bin_keep_realization_hash": true
+  },
+  "facts": [
+    "Durable supervised nix build exit=0; out jnl0d7i6\u2026 valid",
+    "16 Paths_Cabal*.hs embed eeee only; realization hash absent",
+    "21 Paths_Cabal*.hi/.o contain eeee; 0 contain jnl0d7i6",
+    "8 Paths_alex/Paths_happy.hs keep realization hash; exclude eeee",
+    "26 alex/happy bin artifacts keep realization hash; 0 eeee"
+  ],
+  "inference": "Cabal-scoped Option A placeholder content is positive on first realization.",
+  "same_drv_check_prepared": true,
+  "rule14_attempt_consumed": true
+}

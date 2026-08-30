@@ -1,0 +1,351 @@
+{
+  "schema_version": 1,
+  "kind": "option_a_paths_placeholder_harvest_v3_cabal_scoped",
+  "not_an_oracle": true,
+  "out": "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14",
+  "out_hash": "jnl0d7i6rdmvzg24b8gadwyvic9zj3q5",
+  "placeholder_hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "cabal_paths_hs_count": 16,
+  "cabal_paths_hs_placeholder_only": true,
+  "cabal_out_hash_absent": true,
+  "cabal_bin_artifacts": {
+    "paths_artifact_count": 21,
+    "artifacts_with_placeholder": 21,
+    "artifacts_with_out_hash": 0,
+    "all_scanned_have_placeholder": true,
+    "any_scanned_have_out_hash": false,
+    "sample_eeee": [
+      "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.o",
+      "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.o",
+      "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.o",
+      "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.o",
+      "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "cabal-store/stage1/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "cabal-store/stage1/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "cabal-store/stage2/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Paths_Cabal.hi"
+    ],
+    "sample_out_hash": []
+  },
+  "tool_paths_hs_count": 8,
+  "tool_paths_keep_realization_hash": true,
+  "tool_bin_artifacts": {
+    "paths_artifact_count": 26,
+    "artifacts_with_placeholder": 0,
+    "artifacts_with_out_hash": 26,
+    "all_scanned_have_placeholder": false,
+    "any_scanned_have_out_hash": true,
+    "sample_eeee": [],
+    "sample_out_hash": [
+      "stage1/build/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/build/happy/happy-tmp/Paths_happy.o",
+      "stage1/build/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/build/happy/happy-tmp/Paths_happy.hi",
+      "stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-tabular-f6c6d9a86b8355bdf59d404cbe4d5e009aa6276ebc2be4bb59fce274c0e56478/build/tabular/Paths_happy_lib.hi",
+      "stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-tabular-f6c6d9a86b8355bdf59d404cbe4d5e009aa6276ebc2be4bb59fce274c0e56478/build/tabular/Paths_happy_lib.o",
+      "stage1/build/build/aarch64-apple-darwin/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/build/alex/alex-tmp/Paths_alex.hi",
+      "stage1/build/build/aarch64-apple-darwin/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/build/alex/alex-tmp/Paths_alex.o",
+      "stage1/src/happy-lib-2.1.7/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-tabular-f6c6d9a86b8355bdf59d404cbe4d5e009aa6276ebc2be4bb59fce274c0e56478/build/tabular/Paths_happy_lib.hi",
+      "stage1/src/happy-lib-2.1.7/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-tabular-f6c6d9a86b8355bdf59d404cbe4d5e009aa6276ebc2be4bb59fce274c0e56478/build/tabular/Paths_happy_lib.o",
+      "stage1/src/happy-2.1.7/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/build/happy/happy-tmp/Paths_happy.o",
+      "stage1/src/happy-2.1.7/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/build/happy/happy-tmp/Paths_happy.hi",
+      "stage1/src/alex-3.5.4.0/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/build/alex/alex-tmp/Paths_alex.hi",
+      "stage1/src/alex-3.5.4.0/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/build/alex/alex-tmp/Paths_alex.o"
+    ]
+  },
+  "tools_bin_keep_realization_hash": true,
+  "validation_ok": true,
+  "cabal_paths_hs": [
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+      "kind": "hs",
+      "name": "Paths_Cabal.hs",
+      "md5": "68ba6ae148d46812a258769a83336eb4",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "has_placeholder": true,
+      "has_non_placeholder": false,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+      "kind": "hs",
+      "name": "Paths_Cabal.hs",
+      "md5": "68ba6ae148d46812a258769a83336eb4",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "has_placeholder": true,
+      "has_non_placeholder": false,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/build/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/build/autogen/Paths_Cabal_syntax.hs",
+      "kind": "hs",
+      "name": "Paths_Cabal_syntax.hs",
+      "md5": "f384c2867159f513ee7d8329543d8012",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "has_placeholder": true,
+      "has_non_placeholder": false,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/build/autogen/Paths_Cabal_syntax.hs",
+      "kind": "hs",
+      "name": "Paths_Cabal_syntax.hs",
+      "md5": "f384c2867159f513ee7d8329543d8012",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "has_placeholder": true,
+      "has_non_placeholder": false,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+      "kind": "hs",
+      "name": "Paths_Cabal.hs",
+      "md5": "7bcbf21f656ceb10318af6e8771cf58d",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "has_placeholder": true,
+      "has_non_placeholder": false,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+      "kind": "hs",
+      "name": "Paths_Cabal.hs",
+      "md5": "7bcbf21f656ceb10318af6e8771cf58d",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "has_placeholder": true,
+      "has_non_placeholder": false,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/build/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/build/autogen/Paths_Cabal_syntax.hs",
+      "kind": "hs",
+      "name": "Paths_Cabal_syntax.hs",
+      "md5": "95fa84433274cbc5826f4086ab217792",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "has_placeholder": true,
+      "has_non_placeholder": false,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/build/autogen/Paths_Cabal_syntax.hs",
+      "kind": "hs",
+      "name": "Paths_Cabal_syntax.hs",
+      "md5": "95fa84433274cbc5826f4086ab217792",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "has_placeholder": true,
+      "has_non_placeholder": false,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+      "kind": "hs",
+      "name": "Paths_Cabal.hs",
+      "md5": "7900e5506c7deeb2271bd22be86bf3f4",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "has_placeholder": true,
+      "has_non_placeholder": false,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+      "kind": "hs",
+      "name": "Paths_Cabal.hs",
+      "md5": "7900e5506c7deeb2271bd22be86bf3f4",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "has_placeholder": true,
+      "has_non_placeholder": false,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/build/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/build/autogen/Paths_Cabal_syntax.hs",
+      "kind": "hs",
+      "name": "Paths_Cabal_syntax.hs",
+      "md5": "dbc8a3a8294940f1de7b09c2990240ba",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "has_placeholder": true,
+      "has_non_placeholder": false,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/build/autogen/Paths_Cabal_syntax.hs",
+      "kind": "hs",
+      "name": "Paths_Cabal_syntax.hs",
+      "md5": "dbc8a3a8294940f1de7b09c2990240ba",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "has_placeholder": true,
+      "has_non_placeholder": false,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+      "kind": "hs",
+      "name": "Paths_Cabal.hs",
+      "md5": "49180194f5e53f6420c5b94864349df7",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "has_placeholder": true,
+      "has_non_placeholder": false,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+      "kind": "hs",
+      "name": "Paths_Cabal.hs",
+      "md5": "49180194f5e53f6420c5b94864349df7",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "has_placeholder": true,
+      "has_non_placeholder": false,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage2/build/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/build/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/build/autogen/Paths_Cabal_syntax.hs",
+      "kind": "hs",
+      "name": "Paths_Cabal_syntax.hs",
+      "md5": "b544918946b4332d5bbfa16c9a69a6eb",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "has_placeholder": true,
+      "has_non_placeholder": false,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage2/build/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/build/autogen/Paths_Cabal_syntax.hs",
+      "kind": "hs",
+      "name": "Paths_Cabal_syntax.hs",
+      "md5": "b544918946b4332d5bbfa16c9a69a6eb",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "has_placeholder": true,
+      "has_non_placeholder": false,
+      "n_oracle_roots": 6
+    }
+  ],
+  "tool_paths_hs": [
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/build/alex/autogen/Paths_alex.hs",
+      "kind": "hs",
+      "name": "Paths_alex.hs",
+      "md5": "c5ab3123465a0d8d6af78687e1ccc1bd",
+      "store_hashes": [
+        "jnl0d7i6rdmvzg24b8gadwyvic9zj3q5"
+      ],
+      "has_placeholder": false,
+      "has_non_placeholder": true,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/build/happy/autogen/Paths_happy.hs",
+      "kind": "hs",
+      "name": "Paths_happy.hs",
+      "md5": "2abf284a37e0f541f06a8867d3327c6d",
+      "store_hashes": [
+        "jnl0d7i6rdmvzg24b8gadwyvic9zj3q5"
+      ],
+      "has_placeholder": false,
+      "has_non_placeholder": true,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage1/src/alex-3.5.4.0/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/build/alex/autogen/Paths_alex.hs",
+      "kind": "hs",
+      "name": "Paths_alex.hs",
+      "md5": "c5ab3123465a0d8d6af78687e1ccc1bd",
+      "store_hashes": [
+        "jnl0d7i6rdmvzg24b8gadwyvic9zj3q5"
+      ],
+      "has_placeholder": false,
+      "has_non_placeholder": true,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage1/src/happy-2.1.7/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/build/happy/autogen/Paths_happy.hs",
+      "kind": "hs",
+      "name": "Paths_happy.hs",
+      "md5": "2abf284a37e0f541f06a8867d3327c6d",
+      "store_hashes": [
+        "jnl0d7i6rdmvzg24b8gadwyvic9zj3q5"
+      ],
+      "has_placeholder": false,
+      "has_non_placeholder": true,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/alex-3.5.2.0-e-alex-0d88d94aaf180449b565d90292d37f0219cddf7355f0fab304a2bcb4fe8c064d/build/alex/autogen/Paths_alex.hs",
+      "kind": "hs",
+      "name": "Paths_alex.hs",
+      "md5": "4a6d30f54ae9eb269ab8e58738b8252a",
+      "store_hashes": [
+        "jnl0d7i6rdmvzg24b8gadwyvic9zj3q5"
+      ],
+      "has_placeholder": false,
+      "has_non_placeholder": true,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/happy-2.1.5-e-happy-a6a6531a52394130cce831c5a7bb99d6af63602f7207b8ca3931114f5166a716/build/happy/autogen/Paths_happy.hs",
+      "kind": "hs",
+      "name": "Paths_happy.hs",
+      "md5": "3859ae66a18a68baea3c1cc08a1e1659",
+      "store_hashes": [
+        "jnl0d7i6rdmvzg24b8gadwyvic9zj3q5"
+      ],
+      "has_placeholder": false,
+      "has_non_placeholder": true,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage2/src/alex-3.5.2.0/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/alex-3.5.2.0-e-alex-0d88d94aaf180449b565d90292d37f0219cddf7355f0fab304a2bcb4fe8c064d/build/alex/autogen/Paths_alex.hs",
+      "kind": "hs",
+      "name": "Paths_alex.hs",
+      "md5": "4a6d30f54ae9eb269ab8e58738b8252a",
+      "store_hashes": [
+        "jnl0d7i6rdmvzg24b8gadwyvic9zj3q5"
+      ],
+      "has_placeholder": false,
+      "has_non_placeholder": true,
+      "n_oracle_roots": 6
+    },
+    {
+      "rel": "stage2/src/happy-2.1.5/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/happy-2.1.5-e-happy-a6a6531a52394130cce831c5a7bb99d6af63602f7207b8ca3931114f5166a716/build/happy/autogen/Paths_happy.hs",
+      "kind": "hs",
+      "name": "Paths_happy.hs",
+      "md5": "3859ae66a18a68baea3c1cc08a1e1659",
+      "store_hashes": [
+        "jnl0d7i6rdmvzg24b8gadwyvic9zj3q5"
+      ],
+      "has_placeholder": false,
+      "has_non_placeholder": true,
+      "n_oracle_roots": 6
+    }
+  ]
+}

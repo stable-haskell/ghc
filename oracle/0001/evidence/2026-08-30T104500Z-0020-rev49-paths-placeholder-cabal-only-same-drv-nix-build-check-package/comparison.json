@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "kind": "same-drv-check-comparison",
+  "not_an_oracle": true,
+  "drv": "/nix/store/ayvy7g61bpv4xjx8zldphzcnr7hyf0ln-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/0jjr0d6jky965iiivsh20fz94v7j20aj-ghc-jvm-native-oracle-9.14",
+  "nix_reported": "output differs",
+  "baseline_harvest_ok": true,
+  "check_harvest_ok": false,
+  "host_paths_cabal_hi_sample_baseline": [
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "md5": "d79555595ccaebf3673b894f3d758931",
+      "has_eeee": true,
+      "has_base": false,
+      "has_check": false
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "md5": "520d446b49be5b752e7408e5b9eb8582",
+      "has_eeee": true,
+      "has_base": false,
+      "has_check": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "md5": "d79555595ccaebf3673b894f3d758931",
+      "has_eeee": true,
+      "has_base": false,
+      "has_check": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "md5": "d79555595ccaebf3673b894f3d758931",
+      "has_eeee": true,
+      "has_base": false,
+      "has_check": false
+    },
+    {
+      "rel": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "md5": "520d446b49be5b752e7408e5b9eb8582",
+      "has_eeee": true,
+      "has_base": false,
+      "has_check": false
+    },
+    {
+      "rel": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "md5": "520d446b49be5b752e7408e5b9eb8582",
+      "has_eeee": true,
+      "has_base": false,
+      "has_check": false
+    }
+  ],
+  "host_paths_cabal_hi_sample_check": [
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "md5": "d79555595ccaebf3673b894f3d758931",
+      "has_eeee": true,
+      "has_base": false,
+      "has_check": false
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Paths_Cabal.hi",
+      "md5": "520d446b49be5b752e7408e5b9eb8582",
+      "has_eeee": true,
+      "has_base": false,
+      "has_check": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "md5": "d79555595ccaebf3673b894f3d758931",
+      "has_eeee": true,
+      "has_base": false,
+      "has_check": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "md5": "d79555595ccaebf3673b894f3d758931",
+      "has_eeee": true,
+      "has_base": false,
+      "has_check": false
+    },
+    {
+      "rel": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "md5": "520d446b49be5b752e7408e5b9eb8582",
+      "has_eeee": true,
+      "has_base": false,
+      "has_check": false
+    },
+    {
+      "rel": "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi",
+      "md5": "520d446b49be5b752e7408e5b9eb8582",
+      "has_eeee": true,
+      "has_base": false,
+      "has_check": false
+    }
+  ],
+  "ac6": false,
+  "host_paths_cabal_hi_md5_equal": {
+    "cabal-store/stage1/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Paths_Cabal.hi": true,
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Paths_Cabal.hi": true,
+    "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi": true,
+    "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi": true,
+    "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi": true,
+    "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.hi": true
+  }
+}

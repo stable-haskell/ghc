@@ -1,0 +1,7 @@
+AUTHORIZED standing Rule 14
+package=2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package
+head=71911af
+drv=ayvy7g61bpv4xjx8zldphzcnr7hyf0ln
+mode=same_drv_check
+review=104500Z ACCEPT
+action=exactly one supervised same-drv --check; no --rebuild; no push

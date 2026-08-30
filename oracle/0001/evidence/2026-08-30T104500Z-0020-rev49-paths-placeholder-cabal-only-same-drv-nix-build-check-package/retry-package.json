@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-option-a-cabal-only-same-drv-nix-build-check-package",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package",
+  "goal_id": "0020",
+  "revision": 49,
+  "bound_head": "71911afdadd60d57f28427c7f88aa4706d9fbd4d",
+  "bound_head_short": "71911af",
+  "prior_failed_argv_package": "2026-08-30T104000Z-0020-rev49-paths-placeholder-cabal-only-same-drv-check-package",
+  "prior_first_realization": "2026-08-30T092000Z-0020-rev49-paths-placeholder-cabal-only-standing-auth-package",
+  "authorizing_impl": "71911af",
+  "standing_operator_authorization": "AGENTS.md rule 14 after positive first harvest; corrected argv after 104000Z shape fail",
+  "drv": "/nix/store/ayvy7g61bpv4xjx8zldphzcnr7hyf0ln-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14",
+  "immutable_argv_template": [
+    "nix-build",
+    "/nix/store/ayvy7g61bpv4xjx8zldphzcnr7hyf0ln-ghc-jvm-native-oracle-9.14.drv",
+    "--check",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "-o",
+    ".cache/native-ghc-standing-auth-rev49-paths-placeholder-cabal-only-nix-build-check"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "require_check": true,
+    "client": "nix-build"
+  },
+  "gates": {
+    "ac6": false,
+    "wire20_permitted": false,
+    "heavy_build_started": true,
+    "authorized_file_present": true,
+    "launch_permitted": true,
+    "attempt_consumed": true,
+    "launch_permitted_by": "2026-08-30T104700Z-0020-rev49-paths-placeholder-cabal-only-nix-build-check-launch-review",
+    "first_realization_harvest_ok": true
+  },
+  "authorized_file": "AUTHORIZED"
+}

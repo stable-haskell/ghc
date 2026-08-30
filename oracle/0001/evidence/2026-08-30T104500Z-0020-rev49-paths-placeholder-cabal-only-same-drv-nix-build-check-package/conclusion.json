@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "kind": "supervised-attempt-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package",
+  "bound_head": "71911af",
+  "drv": "/nix/store/ayvy7g61bpv4xjx8zldphzcnr7hyf0ln-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/0jjr0d6jky965iiivsh20fz94v7j20aj-ghc-jvm-native-oracle-9.14",
+  "outcome": "same_drv_check_nondeterminism_output_differs",
+  "nix_build_completed": true,
+  "done_footer": "2026-08-30T11:33:07Z done exit=1 stop=None wall=3007.2s",
+  "nix_message": "derivation may not be deterministic: output jnl0d7i6\u2026 differs",
+  "ac6": false,
+  "wire20": false,
+  "push": false,
+  "baseline_harvest_ok": true,
+  "check_cabal_placeholder_ok": true,
+  "host_paths_cabal_hi_md5_equal_all_sampled": true,
+  "facts": [
+    "nix-build --check exit=1 after ~3007s; Nix reports output differs",
+    "baseline jnl0d7i6 preserved and valid; check alternate 0jjr0d6j present (not valid store path)",
+    "baseline Cabal-scoped harvest validation_ok true",
+    "check out: Paths_Cabal* still eeee-only; alex/happy.hs embed planned out jnl0d7i6 (not eeee); tool_hs planned=8/8 eeee=0/8",
+    "sampled host Paths_Cabal.hi md5 equal across baseline and check"
+  ],
+  "inference": "Cabal Paths placeholder removes the Paths_Cabal residual from sampled host .hi equality, but overall store out still differs (AC6 false).",
+  "rule14_attempt_consumed": true
+}
