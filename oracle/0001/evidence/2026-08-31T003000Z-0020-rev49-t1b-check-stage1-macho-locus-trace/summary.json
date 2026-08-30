@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "kind": "stage1-macho-locus-trace",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace",
+  "baseline": "/nix/store/w83jjgvypphqld50ansn57lb6jmv5xx4-ghc-jvm-native-oracle-9.14",
+  "check": ".cache/preserved-check-rrg5ni7q/ghc-jvm-native-oracle-9.14",
+  "parent_mechanism_study": "2026-08-30T230500Z-0020-rev49-t1b-check-stage1-macho-mechanism-study",
+  "parent_mechanism_review": "2026-08-30T231000Z-0020-rev49-t1b-check-stage1-macho-mechanism-review",
+  "emitting_compiler": {
+    "identity": "ghc-9.8.4",
+    "store_path": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4",
+    "wrapper": "e4-bootstrap-ghc/bin/ghc",
+    "object_determinism": false,
+    "wrapper_flag": "--no-object-determinism",
+    "source_tarball": "/nix/store/mf58pfglk9x43zz6zzhmdyylzhgqz9rj-ghc-9.8.4-src.tar.xz"
+  },
+  "message_o": {
+    "rel": "stage1/build/host/aarch64-apple-darwin/ghci-9.14/build/GHCi/Message.o",
+    "section_payload_identical": true,
+    "n_diff_bytes": 2,
+    "srt_info_addr": "0xaf20",
+    "srt_info_symbol": "_stg_SRT_16_info",
+    "swapped_payload_addrs": ["0xaf50", "0xaf58"],
+    "swapped_targets": [
+      "_ghcizm9zi14_GHCiziRemoteTypes_zdfBinaryRemoteRef_closure",
+      "_ghcizm9zi14_GHCiziFFI_zdfBinaryFFIType_closure"
+    ],
+    "pipeline_locus": "GHC.Cmm.Info.Build.oneSRT/Set.toList filtered -> buildSRTChain/buildSRT",
+    "order_operation": "Data.Set.toList under Ord CLabel/IdLabel -> Ord Name -> nonDetCmpUnique (ghc-9.8.4)",
+    "local_srt_payload_labels_identical": true
+  },
+  "noregs_o": {
+    "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Platform/NoRegs.o",
+    "section_payload_identical": true,
+    "n_diff_bytes": 9,
+    "n_diff_in_strtab": 9,
+    "example_name_pairs": [
+      {"value": "0xd0", "a": "_LrxjFN_bytes", "b": "_LrxmYJ_bytes"},
+      {"value": "0x1a8", "a": "_LuxjHn_srt", "b": "_Luxn2R_srt"}
+    ],
+    "printing_api": "GHC.Types.Unique.showUnique / pprUniqueAlways",
+    "srt_label_api": "mkSRTLabel <- getUniqueM (UniqSM) in buildSRT",
+    "darwin_temp_prefix": "L"
+  },
+  "contrast_ghc_9_14_ord": {
+    "external_idlabel_uses_stableNameCmp": true,
+    "source_tree": "/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source"
+  },
+  "shared_causal_lever": "bootstrap_ghc_9_8_4_unique_nondeterminism_in_stage1_codegen",
+  "classes_share_one_lever": true,
+  "single_causal_lever_proven": true,
+  "instruction_bytes_differ_in_sample": false,
+  "implementation_permitted": false,
+  "heavy_build_permitted": false,
+  "ac6": false,
+  "option_a_broadened": false,
+  "t1b_altered": false,
+  "next_evidence_gap_if_review_blocks_fix": "Name the minimal reviewed fix surface for bootstrap-emitted stage1 objects (9.8.4 rejects -fobject-determinism); do not edit nix/compiler until implementation_permitted"
+}

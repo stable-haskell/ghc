@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5143,
+  "file_count": 5157,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 9279,
-      "sha256": "cf6211c2f51ac468564d49b112f0fa726185e4c6425a464ba207aedd23572807"
+      "bytes": 9356,
+      "sha256": "6977265ea4890b26e42b1948965a39c14f57a1ae30c468da518ecafc4b5bf179"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 143241,
-      "sha256": "1a15a8b4cd6b764dc40791721e6c50134b892891cedd72ecddb83261e0388bcf"
+      "bytes": 144510,
+      "sha256": "ff6a64462c75a934e06a1c80f0ca310cb7e3f8ebc997ec9806bd23db02268904"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -24280,6 +24280,71 @@
       "sha256": "d8d2c6876ff2da42c2adb0993063733ca45e437f81ad5e5b67786449e7b2b121"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/README.md",
+      "bytes": 1510,
+      "sha256": "8c7330caa185c9ccb7daf0596176fe08c59f679de38e6c249bc169585a2ade8e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/ghc-9.14-excerpts/CLabel-Ord-IdLabel-stableNameCmp.hs",
+      "bytes": 1453,
+      "sha256": "9de0ed720abd007bb01b7bb6f6dcf7b932cf0fbf67635c1a55054c7a021a4b71"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/ghc-9.14-excerpts/Unique-showUnique.hs",
+      "bytes": 1026,
+      "sha256": "8c5c0a49591ca427d9911a6563b26802696ad6efe0972230ba4d02eb412c364d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/ghc-9.8.4-excerpts/Build-Set.toList-buildSRT.hs",
+      "bytes": 4293,
+      "sha256": "9c04021c8a84b87345e908c80e20b291a99cc3dfe6fea28775bcfc763269837e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/ghc-9.8.4-excerpts/Build-buildSRT-UniqSM.hs",
+      "bytes": 767,
+      "sha256": "bb03be2e0aee5009af9c001266124ae90a676bfed481cac930c3b5986d645cc9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/ghc-9.8.4-excerpts/CLabel-Ord-IdLabel.hs",
+      "bytes": 1164,
+      "sha256": "96993ee17520f05e09344325eff14e3377b3626d2a033d0ead824f6be9d670b3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/ghc-9.8.4-excerpts/CLabel-SRTLabel-ppr.hs",
+      "bytes": 800,
+      "sha256": "cfed1cb9611c30b55ab531c6a1929a29abac7a27fb269d587de6afa3062968c3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/ghc-9.8.4-excerpts/Name-Ord-nonDet.hs",
+      "bytes": 2188,
+      "sha256": "5b783467ca6557b2fd83906b1088b96ef79dcf32dabb0b085e5da49be6965734"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/ghc-9.8.4-excerpts/Unique-showUnique.hs",
+      "bytes": 1019,
+      "sha256": "0e3d21e33e80d9a790716e7a4c786d7eedee93d2fb4f788c5b609d43a084d448"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/locus.md",
+      "bytes": 2514,
+      "sha256": "dd9db08fbe8e40be491d5bd4d5200cc1467bdbece5e193c312decfcd5228a6e4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/message-srt-window.json",
+      "bytes": 2224,
+      "sha256": "8d9b823c6a039d395a53fa6a7667be26d889bc925af2c7a1a87d1b9440abf48e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/next-evidence-gap.md",
+      "bytes": 558,
+      "sha256": "1d9ee29a3c4020cb1bbea990e4619295cc9b796caa21e139cd4c666401481da0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/summary.json",
+      "bytes": 2844,
+      "sha256": "187f84839d7d625c909d6b94e78d76f16b7c0e0bf56c3bc0a96b8419cfdb307f"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -24571,8 +24636,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 10326,
-      "sha256": "4e3d8907ad2bb88bec6ab914cc42212cb7fcd860eccc58d0314ebbeb09f1f00b"
+      "bytes": 10619,
+      "sha256": "31d01527ecd1571321c6547cbce93855d0e31986c5f940df8248f008cb17aa14"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -25573,6 +25638,11 @@
       "path": "tests/provenance/test_optp_stage2_rev49_stage1_package_dist_build_configure_073000Z.py",
       "bytes": 6648,
       "sha256": "e966c5d227fc13d8de3ebf913d2f7e98a92d886a1e07d47095c5269e000d93a9"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_rev49_t1b_check_stage1_macho_locus_003000Z.py",
+      "bytes": 5630,
+      "sha256": "f357f3b4a138f08958882e4a60b367eb875e72431a48cb6e27e10dc4392ce810"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev49_t1b_check_stage1_macho_mechanism_230500Z.py",

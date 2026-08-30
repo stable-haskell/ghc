@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "not_an_oracle": true,
+  "baseline": {
+    "0xafa0": "_Lr11wi_closure",
+    "0xaf98": "_Lr11wh_closure",
+    "0xaf90": "_Lr11wg_closure",
+    "0xaf88": "_Lr11wd_closure",
+    "0xaf80": "_Lr11wc_closure",
+    "0xaf78": "_Lr11w8_closure",
+    "0xaf70": "_ghcizm9zi14_GHCiziMessage_zdfBinaryEvalOpts2_closure",
+    "0xaf68": "_ghcizm9zi14_GHCiziMessage_zdfBinaryConInfoTable2_closure",
+    "0xaf60": "_ghcizm9zi14_GHCiziRemoteTypes_zdfBinaryRemotePtr1_closure",
+    "0xaf58": "_ghcizm9zi14_GHCiziFFI_zdfBinaryFFIType_closure",
+    "0xaf50": "_ghcizm9zi14_GHCiziRemoteTypes_zdfBinaryRemoteRef_closure",
+    "0xaf48": "_binaryzm0zi8zi9zi1zmcdcf_DataziBinaryziClass_zdfBinaryIntMap2_closure",
+    "0xaf40": "_binaryzm0zi8zi9zi1zmcdcf_DataziBinaryziClass_zdfBinaryFingerprint2_closure",
+    "0xaf38": "_binaryzm0zi8zi9zi1zmcdcf_DataziBinaryziClass_zdfBinaryChar_closure",
+    "0xaf30": "_binaryzm0zi8zi9zi1zmcdcf_DataziBinaryziClass_zdfBinaryByteString0_closure",
+    "0xaf28": "_binaryzm0zi8zi9zi1zmcdcf_DataziBinaryziClass_zdfBinaryByteString_closure",
+    "0xaf20": "_stg_SRT_16_info"
+  },
+  "check": {
+    "0xafa0": "_Lr11wi_closure",
+    "0xaf98": "_Lr11wh_closure",
+    "0xaf90": "_Lr11wg_closure",
+    "0xaf88": "_Lr11wd_closure",
+    "0xaf80": "_Lr11wc_closure",
+    "0xaf78": "_Lr11w8_closure",
+    "0xaf70": "_ghcizm9zi14_GHCiziMessage_zdfBinaryEvalOpts2_closure",
+    "0xaf68": "_ghcizm9zi14_GHCiziMessage_zdfBinaryConInfoTable2_closure",
+    "0xaf60": "_ghcizm9zi14_GHCiziRemoteTypes_zdfBinaryRemotePtr1_closure",
+    "0xaf58": "_ghcizm9zi14_GHCiziRemoteTypes_zdfBinaryRemoteRef_closure",
+    "0xaf50": "_ghcizm9zi14_GHCiziFFI_zdfBinaryFFIType_closure",
+    "0xaf48": "_binaryzm0zi8zi9zi1zmcdcf_DataziBinaryziClass_zdfBinaryIntMap2_closure",
+    "0xaf40": "_binaryzm0zi8zi9zi1zmcdcf_DataziBinaryziClass_zdfBinaryFingerprint2_closure",
+    "0xaf38": "_binaryzm0zi8zi9zi1zmcdcf_DataziBinaryziClass_zdfBinaryChar_closure",
+    "0xaf30": "_binaryzm0zi8zi9zi1zmcdcf_DataziBinaryziClass_zdfBinaryByteString0_closure",
+    "0xaf28": "_binaryzm0zi8zi9zi1zmcdcf_DataziBinaryziClass_zdfBinaryByteString_closure",
+    "0xaf20": "_stg_SRT_16_info"
+  },
+  "diff_addrs": [
+    "0xaf50",
+    "0xaf58"
+  ]
+}
