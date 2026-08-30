@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "kind": "launch-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T211500Z-0020-rev49-t1b-allowlist-same-drv-check-launch-review",
+  "subject": "2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "launch_permitted": true,
+  "rule14": true,
+  "bound_head": "c0a833ddb050ad01fdf2279ce866810a564bff3d",
+  "authorizing_impl": "00a047e",
+  "drv": "/nix/store/amgpg9ijrzhq09glqb9wbrih4r93vi51-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/w83jjgvypphqld50ansn57lb6jmv5xx4-ghc-jvm-native-oracle-9.14",
+  "baseline_out_present": true,
+  "authorized_present": false,
+  "argv_form": "nix-build <drv> --check",
+  "argv_envelope_ok": true,
+  "require_check": true,
+  "no_rebuild": true,
+  "harvest_validation_ok": true,
+  "option_a_broadened": false,
+  "l1_altered": false,
+  "eeee_for_tools": false,
+  "p0_count": 0,
+  "p1_count": 1,
+  "p2_count": 0,
+  "p0": [],
+  "p1": [
+    "Carry: Darwin-scoped discovery wire / makeFallbackPath; do not claim Linux chroot without separate proof"
+  ],
+  "errata": [
+    "supervise_nix_build.py wrapper header previously stale (t1-rts/37vifr7r); constants and argv already T1b-correct \u2014 header corrected before package commit"
+  ],
+  "ac6": false,
+  "push": false,
+  "did_not_launch": true,
+  "did_not_write_authorized": true
+}
