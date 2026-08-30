@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4866,
+  "file_count": 4867,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 130590,
-      "sha256": "b803f40cfbc153bdcac887410156fde3e8fb6ef0a359002cd87f178078d22e07"
+      "bytes": 131262,
+      "sha256": "7a4b48f75077c2ad1f9923bdaec69325b88d605ab9dd0c433b18aa37f1dfb39f"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -23643,6 +23643,11 @@
       "path": "tests/provenance/test_index_not_used.py",
       "bytes": 5714,
       "sha256": "5066a797bb563c560730769c95bedbb288f81edbab733de5e15dbafb1c6de556"
+    },
+    {
+      "path": "tests/provenance/test_l1_rts_headers_inject_I_134500Z.py",
+      "bytes": 8857,
+      "sha256": "bfd23be9304ac9fab2b46e0a5e88b5cb19298188242e7de0b2bb8812aa330796"
     },
     {
       "path": "tests/provenance/test_native_ghc_provenance.py",

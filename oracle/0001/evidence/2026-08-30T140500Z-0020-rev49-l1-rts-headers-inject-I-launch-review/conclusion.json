@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T140500Z-0020-rev49-l1-rts-headers-inject-I-launch-review",
+  "subject": "2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package",
+  "verdict": "ACCEPT",
+  "launch_permitted": true,
+  "bound_head": "a0cd4063a71372933f36893da3335cf028ea7010",
+  "drv": "/nix/store/crac99dks70nj5yjj8w21mcmwndbpgxn-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/0rrzas9hvjkyh0qm7aqimc4ks6sxk03x-ghc-jvm-native-oracle-9.14",
+  "out_absent": true,
+  "authorized_present": false,
+  "p0_count": 0,
+  "harvest_criteria_adequate": true,
+  "option_a_broadened": false,
+  "ac6": false,
+  "push": false
+}

@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-l1-rts-headers-inject-I-validation-package",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package",
+  "goal_id": "0020",
+  "revision": 49,
+  "bound_head": "a0cd4063a71372933f36893da3335cf028ea7010",
+  "bound_head_short": "a0cd406",
+  "locus": "L1_optp_inject_materialized_rts_headers_I",
+  "prior_review": "2026-08-30T134500Z-0020-rev49-l1-rts-headers-inject-I-adversarial-review",
+  "prior_argv_evidence": "2026-08-30T133500Z-0020-rev49-platform-noregs-argv-cpp-i-order",
+  "authorizing_impl": "a0cd406",
+  "standing_operator_authorization": "AGENTS.md rule 14 after tested bounded fix and independent launch review ACCEPT",
+  "optp_sha256": "f8367d632ee3b31a762306cd31ca60569f9394f694e9777fbeab4aa7c5bc6585",
+  "drv": "/nix/store/crac99dks70nj5yjj8w21mcmwndbpgxn-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/0rrzas9hvjkyh0qm7aqimc4ks6sxk03x-ghc-jvm-native-oracle-9.14",
+  "out_absent_before_launch": true,
+  "flake_toggle_required": false,
+  "temporary_wiring": "none",
+  "option_a_broadened": false,
+  "permitted_action_after_authorized": "exactly one supervised offline nix build of .#native-ghc (drv crac99dk); --max-jobs 1 --cores 4; substitute false; no --rebuild; wall 14400; no-output 3600; harvest Platform NoRegs UsageFile shadow path + Cabal Paths guard",
+  "immutable_argv_template": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev49-l1-rts-headers-inject-I"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "no_check": true
+  },
+  "gates": {
+    "ac6": false,
+    "wire20_permitted": false,
+    "heavy_build_started": false,
+    "authorized_file_present": true,
+    "launch_permitted": true,
+    "attempt_consumed": false,
+    "launch_permitted_by": "2026-08-30T140500Z-0020-rev49-l1-rts-headers-inject-I-launch-review"
+  },
+  "authorized_file": "AUTHORIZED",
+  "validation_checks_after": [
+    "NoRegs.hi UsageFile MachRegs.h path uses .p-det-optp-out-stable/.../rts-headers and excludes realization out hash in that include path",
+    "Paths_Cabal*.hs/.hi/.o retain eeee placeholder (Option A not broadened)",
+    "Paths_alex/Paths_happy retain realization hash (not eeee)",
+    "do not claim AC6 from one out alone"
+  ]
+}
