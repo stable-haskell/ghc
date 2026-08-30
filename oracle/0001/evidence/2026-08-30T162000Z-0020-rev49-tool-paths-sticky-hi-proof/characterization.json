@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "kind": "tool-paths-sticky-hi-proof",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T162000Z-0020-rev49-tool-paths-sticky-hi-proof",
+  "prior_check": "2026-08-30T151800Z-0020-rev49-l1-rts-headers-inject-I-same-drv-nix-build-check-package",
+  "baseline_out": "/nix/store/0rrzas9hvjkyh0qm7aqimc4ks6sxk03x-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/hnaca7lav7psbmjab0wahxcqszlw9hd5-ghc-jvm-native-oracle-9.14",
+  "paths_alex_hs_rel": "stage1/build/build/aarch64-apple-darwin/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/build/alex/autogen/Paths_alex.hs",
+  "facts": [
+    "FACT: baseline and check Paths_alex.hs are byte-identical and embed declared out hash 0rrzas9h",
+    "FACT: md5(Paths_alex.hs)=c9549d8f55bded50464ab60f73b34487 equals baseline Paths_alex.hi src_hash",
+    "FACT: check Paths_alex.hi src_hash=c7355f9dcf0562e81121f058f9048cc2 equals md5(Paths_alex.hs with 0rrzas9h→hnaca7la)",
+    "FACT: check Paths_alex.hi binary contains 0rrzas9h strings (post-rewrite) but not hnaca7la",
+    "FACT: L1 stage1 host NoRegs.hi equal; UsageFile opaque class closed (151800Z)",
+    "FACT: 090000Z Option A on Paths_alex (eeee) broke alex datadir openFile"
+  ],
+  "inferences": [
+    "INFERENCE: check compile used scratch-hash Paths source; Nix hash-rewrite then aligned .hs (and .hi path strings) to declared out without recomputing src_hash",
+    "INFERENCE: smallest remaining root is tool Paths compile-time $out self-reference under Nix --check hash rewrite; stage2 Platform is import-usage propagation"
+  ],
+  "hypotheses": [
+    "HYPOTHESIS: pre-compile normalizing tool Paths oracle hash to drv-declared out yields identical src_hash on first and check builds while keeping a real existing datadir path"
+  ],
+  "candidate_fix_for_review": "T1_precompile_normalize_to_declared_out",
+  "non_goals": [
+    "broaden_cabal_option_a_eeee",
+    "alter_L1_rts_headers_inject",
+    "heavy_build_before_review_accept"
+  ],
+  "ac6": false
+}

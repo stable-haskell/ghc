@@ -1,0 +1,8 @@
+{
+  "hs_md5": "c9549d8f55bded50464ab60f73b34487",
+  "subst_scratch_md5": "c7355f9dcf0562e81121f058f9048cc2",
+  "baseline_hi_src_hash": "c9549d8f55bded50464ab60f73b34487",
+  "check_hi_src_hash": "c7355f9dcf0562e81121f058f9048cc2",
+  "subst_matches_check_src_hash": true,
+  "hs_matches_baseline_src_hash": true
+}

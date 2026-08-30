@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-30T162500Z-0020-rev49-tool-paths-t1-normalize-adversarial-review",
+  "reviewer": "independent-subagent",
+  "bound_head": "e250a3f60399fcc9c590d3464660633b710c86cd",
+  "bound_evidence": "2026-08-30T162000Z-0020-rev49-tool-paths-sticky-hi-proof",
+  "prior_check": "2026-08-30T151800Z-0020-rev49-l1-rts-headers-inject-I-same-drv-nix-build-check-package",
+  "prior_datadir_fail": "2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package",
+  "subject": "T1_precompile_normalize_to_declared_out",
+  "verdict": "ACCEPT",
+  "implement_permitted": true,
+  "implement_permitted_scoped": "T1_only",
+  "option_a_broadened": false,
+  "l1_altered": false,
+  "eeee_for_tools": false,
+  "ac6": false,
+  "push": false,
+  "rule14_validation_recommended": true,
+  "rule14_permitted_after_gates": true,
+  "verify": {
+    "subst_md5_proof_holds_if_outs_present": true,
+    "option_a_allowlist_still_cabal_only": true,
+    "t1_disjoint_from_l1_and_option_a": true,
+    "datadir_like_090000Z_p0": false,
+    "declared_out_resolution_hand_wavy_p0": false
+  },
+  "facts": [
+    "FACT: subst-md5.json and failing-first log show check Paths_alex.hi src_hash equals md5(Paths.hs with declared→scratch); baseline src_hash equals md5(final Paths.hs); sticky fingerprint not rewritten by Nix post-build hash rewrite",
+    "FACT: paths_out_placeholder.PLACEHOLDER_PATHS_BASENAMES is Cabal-only (Paths_Cabal.hs, Paths_Cabal_syntax.hs); 090000Z eeee on tool Paths broke alex openFile on non-existent placeholder datadir",
+    "FACT: L1 is rts-headers shadow -I inject in optp stabilize path; closed for stage1 host UsageFile at 151800Z; disjoint from Paths rewrite",
+    "FACT: Nix Darwin/--check hash rewrite sets inputRewrites[declaredHash]=scratchHash and applies rewriteStrings to builder env, args, and builder files (derivation-builder.cc); therefore a literal GHC_JVM_DECLARED_OUT embedding the declared out hash is rewritten to the scratch out under --check",
+    "FACT: baseline out 0rrzas9h remains present during 151800Z --check; AlexTemplate.hs exists under declared alex share (datadir readable on this Darwin hash-rewrite locus)",
+    "FACT: test_tool_paths_sticky_hi_162000Z.py requires normalize_tool_paths_hs_to_declared_out / collect_tool_paths_hs_from_argv; negative asserts Paths_Cabal never collected; module nix/tool_paths_out_normalize.py absent (red)"
+  ],
+  "inferences": [
+    "INFERENCE: Pre-compile rewrite of tool Paths oracle store roots to drv-declared out makes compile-time bytes match post-rewrite final .hs, so src_hash matches across baseline and --check without eeee",
+    "INFERENCE: Datadir stays a real existing store path (declared baseline during --check; identity on first build), unlike 090000Z",
+    "INFERENCE: Naive env GHC_JVM_DECLARED_OUT=<out path> or placeholder \"out\" / $out cannot supply declared out under hash rewrite; drv-parse (or equivalent encoding that does not embed the raw out hash in rewritten surfaces) is mandatory"
+  ],
+  "mandatory_declared_out_resolution": {
+    "required": true,
+    "mechanism": "Parse the derivation outputs list from the oracle .drv file to obtain the official out path",
+    "wire": "Export GHC_JVM_ORACLE_DRV (or equivalent) as builtins.unsafeDiscardStringContext finalAttrs.finalPackage.drvPath from native-ghc.nix; do not embed the out path/hash in builder env/args/script",
+    "forbidden": [
+      "$out",
+      "builtins.placeholder \"out\"",
+      "GHC_JVM_DECLARED_OUT set to a string containing the declared out hash (inputRewrites will turn it into scratch under --check)",
+      "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    ],
+    "runtime_api": "normalize_tool_paths_hs_to_declared_out(..., declared_out=...) for tests; production resolves via drv-parse when kwarg absent; never silently fall back to os.environ['out']"
+  },
+  "file_function_allowlist": [
+    {
+      "path": "nix/tool_paths_out_normalize.py",
+      "regions": [
+        "NEW module",
+        "TOOL_PATHS_BASENAMES allowlist only Paths_alex.hs Paths_happy.hs Paths_hsc2hs.hs Paths_happy_lib.hs",
+        "collect_tool_paths_hs_from_argv",
+        "normalize_tool_paths_hs_to_declared_out",
+        "resolve_declared_out_from_drv (or equivalent)",
+        "ORACLE_STORE_RE rewrite to declared_out only"
+      ]
+    },
+    {
+      "path": "nix/optp_out_stable.py",
+      "regions": [
+        "main/helper entry near Option A pre-shadow call site only",
+        "NEW separate apply/load for tool_paths_out_normalize (must not fold into apply_paths_out_placeholder)",
+        "must not edit inject_rts_headers_shadow_include / L1 stabilize inject"
+      ]
+    },
+    {
+      "path": "nix/native-ghc.nix",
+      "regions": [
+        "finalAttrs (or equivalent) bake GHC_JVM_ORACLE_DRV",
+        "export GHC_JVM_TOOL_PATHS_NORMALIZE=${./tool_paths_out_normalize.py} beside existing helper env exports in cabal wrapper heredoc"
+      ]
+    },
+    {
+      "path": "nix/cabal-e1-storedir-wrapper.py",
+      "regions": [
+        "tool_paths_normalize_src() mirror of paths_placeholder_src",
+        "materialize_host_farm / materialize_bootstrap_farm sibling copy of tool_paths_out_normalize.py"
+      ]
+    },
+    {
+      "path": "tests/provenance/test_tool_paths_sticky_hi_162000Z.py",
+      "regions": [
+        "keep failing-first API; add drv-parse / resolution unit coverage if needed"
+      ]
+    }
+  ],
+  "protected_surfaces": [
+    "nix/paths_out_placeholder.py PLACEHOLDER_PATHS_BASENAMES Cabal-only (do not expand)",
+    "L1 rts-headers inject / UsageFile path",
+    "eeee placeholder for tool Paths",
+    "oracle expected results / INV-TEST-001",
+    "Option A broaden",
+    "heavy build before unit gates"
+  ],
+  "p0": [],
+  "p1": [
+    "Darwin hash-rewrite --check can read prior declared out and discarded-context .drv; Linux chroot sandbox may not — T1 scoped to current Darwin sticky-hi residual; do not claim Linux chroot without a separate resolution proof",
+    "E4 farm must sibling-copy tool_paths_out_normalize.py or optp import fails the same way Option A needed paths_out_placeholder beside helper"
+  ],
+  "p2": [
+    "Allowlist includes Paths_happy_lib.hs (151800Z residual class); absent modules are collect no-ops"
+  ],
+  "p0_count": 0,
+  "p1_count": 2,
+  "p2_count": 1,
+  "text": "ACCEPT T1: separate tool-Paths pre-compile normalize to drv-declared out; Cabal Option A untouched; L1 untouched; no eeee. Declared-out MUST be drv-parsed (literal out env is rewritten under --check). Rule-14 after unit gates only."
+}
