@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T132000Z-0020-rev49-opaque-usagefile-out-stabilization-adversarial-review",
+  "bound_head": "d60b3cb",
+  "verdict": "DO_NOT_IMPLEMENT",
+  "implement_permitted": false,
+  "rule14_permitted": false,
+  "heavy_build_permitted": false,
+  "fix_committed": false,
+  "option_a_broadened": false,
+  "ac6": false,
+  "selected_candidate": null,
+  "next": "Platform CG argv capture diagnostic, then re-review a single locus. No Rule-14 until IMPLEMENT verdict."
+}

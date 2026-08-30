@@ -1,0 +1,147 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-30T132000Z-0020-rev49-opaque-usagefile-out-stabilization-adversarial-review",
+  "reviewer": "independent-subagent",
+  "agent_id": "7c6be658-0f87-4e13-9412-a4bb337db76a",
+  "supporting_flow_agent_id": "ebe23fd9-850e-4514-8b50-06c4d08512d8",
+  "bound_head": "d60b3cb",
+  "bound_parent_evidence": "2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence",
+  "subject": "Minimal UsageFile $out stabilization candidates after 114900Z opaque iface-hash proof",
+  "verdict": "DO_NOT_IMPLEMENT",
+  "implement_permitted": false,
+  "fix_proposed": false,
+  "rule14_permitted": false,
+  "heavy_build_permitted": false,
+  "option_a_broadened": false,
+  "ac6": false,
+  "ac6_may_be_claimed": false,
+  "push": false,
+  "selected_candidate": null,
+  "rejected_candidates": [
+    {
+      "id": "C1_stabilize_dependent_header_path_before_mi_usages_hash",
+      "verdict": "REJECT_BLOCKED",
+      "reason": "rts-headers enter UsageFile via absolute $out paths (MachRegs.h/ClosureTypes.h/FunTypes.h). optp stabilize_out_rooted_includes_and_outdirs only materializes autogen/build/include/build/lib/include/stage2 src/package-dist suffixes; rts-headers cabal-store include suffix matches none and would map to an empty SHADOW if -I were rewritten. Package-db include-dirs are not intercepted. Shadow -I injection / pkg-conf rewrite blocked on unverified CPP -I order and missing Platform CG argv capture proving whether -I$out/.../rts-headers appears on the bootstrap ghc argv."
+    },
+    {
+      "id": "C2_recompute_iface_hash_after_path_normalization",
+      "verdict": "REJECT",
+      "reason": "Feasible without forking GHC sources via 9.8.4 API (ProbeIfaceHashUsageOut.hs proves recompute), but writeBinIface round-trip byte-identity is unproven; must run before nix self-ref rewrite with realization-specific $out; ties recipe to bootstrap Binary/addFingerprints formula; adds build-within-build complexity. Not smaller or safer than C1 once C1's argv locus is known."
+    },
+    {
+      "id": "C3_smaller_verified_locus",
+      "verdict": "REJECT",
+      "reason": "No smaller writable locus verified. paths_out_placeholder Cabal-only scope must not be broadened; tool Paths datadir breakage already production-falsified (090000Z)."
+    }
+  ],
+  "file_function_allowlist": [],
+  "file_function_allowlist_if_unblocked_after_cg_argv": [
+    {
+      "path": "nix/optp_out_stable.py",
+      "regions": [
+        "_is_materialize_include_suffix",
+        "materialize_include_tree",
+        "stabilize_out_rooted_includes_and_outdirs.map_path",
+        "stabilize_out_rooted_includes_and_outdirs.rewrite_include_path"
+      ],
+      "note": "Only after CG argv proves -I$out/.../rts-headers is present; extend materialize predicate — do not weaken existing predicates."
+    }
+  ],
+  "protected_surfaces": [
+    "nix/paths_out_placeholder.py Cabal-only PLACEHOLDER_PATHS_BASENAMES",
+    "Paths_alex / Paths_happy / Paths_hsc2hs / Paths_happy_lib (no re-placeholder)",
+    "bootstrap GHC 9.8.4 binary and sources (no broad patch)",
+    "oracle/expected and Goal 0001 / AC6 criteria",
+    "existing optp materialization predicates (extend-only)",
+    "SHADOW_DIRNAME layout and copyback semantics"
+  ],
+  "positive_tests_required_when_unblocked": [
+    "Failing-first on parent: NoRegs/opaque roots mi_iface_hash differ across baseline vs --check with UsageFile embedding realization $out",
+    "After fix: rts-headers UsageFile paths store-hash-free; mi_iface_hash byte-identical for all 12 cabal-store opaque roots",
+    "Propagation: Asm / StgToCmm.Layout equal after Layout/TagCheck stabilize"
+  ],
+  "negative_tests_required_when_unblocked": [
+    "is_placeholder_target_paths_hs still rejects Paths_alex/happy/hsc2hs",
+    "materialize_include_tree still skips .hi/.o suffixes",
+    "optp still rejects -I. / -iquote .",
+    "non-$out package include-dirs (bootstrap rts under fddf91…) untouched"
+  ],
+  "risks": [
+    {
+      "severity": "critical",
+      "id": "cpp_include_search_order",
+      "statement": "If package -I precedes user -I in GHC 9.8.4 CPP, shadow injection never wins."
+    },
+    {
+      "severity": "high",
+      "id": "cg_argv_unknown",
+      "statement": "Without Platform-module CG argv capture, unknown whether rts-headers -I is on the command line (simple materialize extension) or package-db only (complex interception)."
+    },
+    {
+      "severity": "high",
+      "id": "pkg_conf_format_coupling",
+      "statement": "Parsing/rewriting package .conf include-dirs couples to GHC package-db text format."
+    },
+    {
+      "severity": "medium",
+      "id": "nix_build_top_stability",
+      "statement": "Build-temp stable include roots assume $NIX_BUILD_TOP identity across --check."
+    },
+    {
+      "severity": "low",
+      "id": "materialize_io_cost",
+      "statement": "Copying rts-headers include trees per invocation adds I/O even with atomic_copy dedup."
+    }
+  ],
+  "nix_self_ref_edge_assessment": {
+    "F1_F6": "AGREE_FACT",
+    "I1_I2": "AGREE_INFERENCE",
+    "H1": "AGREE_HYPOTHESIS",
+    "h1_addendum": "Two distinct store hashes for same drv under nix-build --check imply temporary/alternate $out assignment during check; exact nix locus still unpinned and must stay HYPOTHESIS."
+  },
+  "include_path_flow_facts": [
+    {
+      "label": "FACT",
+      "statement": "stabilize_out_rooted_includes_and_outdirs (optp_out_stable.py) rewrites $out-rooted -I; materialize only for autogen, build/include, build/lib/include, stage2/src/.../lib/include, and six-part stage{1|2}/build/.../build suffixes."
+    },
+    {
+      "label": "FACT",
+      "statement": "suffix stage1/store/host/<plat>/lib/rts-headers-*/include matches none of _is_materialize_include_suffix / autogen / package-dist predicates; map_path would create empty SHADOW without copying headers."
+    },
+    {
+      "label": "FACT",
+      "statement": "paths_out_placeholder.py PLACEHOLDER_PATHS_BASENAMES is Cabal-only; does not touch includes or .hi."
+    },
+    {
+      "label": "FACT",
+      "statement": "NoRegs UsageFile shows cabal_macros.h under .p-det-optp-out-stable (shadowed) and MachRegs.h under absolute baseline $out/rts-headers (not shadowed)."
+    },
+    {
+      "label": "INFERENCE",
+      "statement": "MachRegs.h is resolved via package-db include-dirs and/or fallback after empty -I shadow; wrapper does not rewrite package-db include-dirs."
+    }
+  ],
+  "p0": [],
+  "p1": [
+    "Fix locus not pinned to a single proven writable argv surface without Platform CG argv capture",
+    "C1 shadow inject blocked on unverified GHC 9.8.4 CPP user-vs-package -I order"
+  ],
+  "p2": [
+    "C2 writeBinIface round-trip byte-identity untested",
+    "H1 nix --check alternate $out mechanism still unpinned"
+  ],
+  "p0_count": 0,
+  "p1_count": 2,
+  "p2_count": 2,
+  "residual_uncertainty": [
+    "Whether -I$out/.../rts-headers appears on bootstrap ghc argv for Platform modules",
+    "GHC 9.8.4 CPP -I search order (user vs package)",
+    "Exact nix --check self-reference rewrite timing vs GHC hash/write",
+    "Whether other package-db include-dirs under $out matter for other residuals"
+  ],
+  "next": "Run a bounded Platform-module CG argv capture (or equivalent argv harvest) to decide between materialize-predicate extension vs package-db interception; then fresh adversarial review of the chosen locus before any fix commit or Rule-14.",
+  "text": "DO_NOT_IMPLEMENT. 114900Z edge labels stand. No minimal safe fix selected. Rule-14 blocked. No Option A broaden. No push. AC6 false."
+}

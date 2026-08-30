@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4818,
+  "file_count": 4840,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 8758,
-      "sha256": "ba397264cb08125566b8967736691c86e477715fe0dcdd7cbb4ad28b358aed6d"
+      "bytes": 8835,
+      "sha256": "668b58238e169c352c3b715b4af6e089799e47275cd0fad01edd5aac7a138e95"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 128607,
-      "sha256": "508b6c58db2b9d6705aa6c60cd3d2692e9519b0a033f5fc886f9c73ce64f9a78"
+      "bytes": 129199,
+      "sha256": "f7a8387e26d52425e06737588c0cc90c3d5c62068b4e53a7175c8b7bcdfeaf1c"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -22700,6 +22700,111 @@
       "sha256": "0cd7ed5c786d11c23bfeeab38a256a17de5ad79d1ad07419972878801fb7b897"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/README.md",
+      "bytes": 1283,
+      "sha256": "12127bebb9865bbad0c4e85a815c1de2b91007ddac7da8683ba33ee030ddd8dc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/characterization.json",
+      "bytes": 4799,
+      "sha256": "68cc039eba2cb0bceefe0243f19fe5d7f1ae56692047e8902bffb049e1fa6d5e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/conclusion.json",
+      "bytes": 664,
+      "sha256": "8559ecfc07b127ccddf1e786e103647f5ab458f080082f5b733cbe88fa93d731"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/hi-byte-census.json",
+      "bytes": 5930,
+      "sha256": "214d54884fcbc8856fb3fd58b0e4bfa889c5953237d702b0fbefc75161e3f98c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/one-off-probe/ProbeConsistency.hs",
+      "bytes": 3933,
+      "sha256": "9b2247c4b67c2dada3ff9fbefa0c70d80a4ce9ab6087e3291ca6fa29d4553a52"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/one-off-probe/ProbeIfaceHashUsageOut.hs",
+      "bytes": 3349,
+      "sha256": "cd83e164f5cfe2660aab84469c2bff14d44be60e7640ab7791fa7e5a5664785a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/probe-batch.json",
+      "bytes": 15792,
+      "sha256": "b50c92e3fa5053a7d4a1ce89779a4e7bf38e3b69f804c84858df0ac42e131d10"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/probe-outputs/NoRegs-consistency.txt",
+      "bytes": 697,
+      "sha256": "e87982f45d8a91c07c666473831857fe062ad6de6495b5b48e5bd63f417cc1ce"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/probe-outputs/NoRegs-subst.txt",
+      "bytes": 1163,
+      "sha256": "7c25efe90ce14675b84ad81d31a1db03748de8b98d89155779fb6b6262c005da"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/probe-outputs/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_AArch64.hi.txt",
+      "bytes": 1652,
+      "sha256": "cf8dfe411f13f09da3654c0dda8a651cc302081f5fd58457db3469edfbe44f4c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/probe-outputs/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_ARM.hi.txt",
+      "bytes": 1652,
+      "sha256": "0cb5f8f1078ec3134f303a00712c9d558301ee0f4095724cb5d55eca00fca5b7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/probe-outputs/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_LA64.hi.txt",
+      "bytes": 1670,
+      "sha256": "b7f77135d4da8fa478d027590ed70e38e42a1bfce745ce7da14223d8ffaa6d40"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/probe-outputs/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_NoRegs.hi.txt",
+      "bytes": 1163,
+      "sha256": "7c25efe90ce14675b84ad81d31a1db03748de8b98d89155779fb6b6262c005da"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/probe-outputs/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_PPC.hi.txt",
+      "bytes": 1646,
+      "sha256": "582c8f902f2bfe58874a4c5e077b476146cdbcf630f50dd9bf10953f89c871e8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/probe-outputs/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_RISCV64.hi.txt",
+      "bytes": 1658,
+      "sha256": "b1012d57764d8f2af786c302a6b244d80e97c06f3e78069941f5386f6ddcd365"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/probe-outputs/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_S390X.hi.txt",
+      "bytes": 1652,
+      "sha256": "0007081cff03fa423cb01676ef64fba554e51358cd6036e68a0e1395f91c09b0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/probe-outputs/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_Wasm32.hi.txt",
+      "bytes": 1655,
+      "sha256": "51fbd10ff92e835ad0aa41a9507578b346d05d854b8e3d979bb090cfbae1b356"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/probe-outputs/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_X86.hi.txt",
+      "bytes": 1646,
+      "sha256": "aac66bc6284ec3f48011ab5059577b78f7bd61f61065165d6acde8f437f5bebc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/probe-outputs/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_X86_64.hi.txt",
+      "bytes": 1646,
+      "sha256": "543d044dafcb9fa2547ec170fdcdc3fe9121a3c3b3459662110e5624d46a740d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/probe-outputs/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Runtime_Heap_Layout.hi.txt",
+      "bytes": 1631,
+      "sha256": "5572448c8d29d8d08c9ebc57085bd127a257442fbbb8f07421dd0e587e2bcddd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence/probe-outputs/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_StgToCmm_TagCheck.hi.txt",
+      "bytes": 1136,
+      "sha256": "ef9e6af380bcb41c9e41b80ef6f6ce39423fa9a54a400e933e4143dcb62bfc64"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -23428,6 +23533,11 @@
       "path": "tests/provenance/test_native_ghc_recipe.py",
       "bytes": 8670,
       "sha256": "f2df3eabad22df726ee037ab953b4aa145b43250f38e461c71886511e402d0d0"
+    },
+    {
+      "path": "tests/provenance/test_opaque_iface_hash_usagefile_out_114900Z.py",
+      "bytes": 4471,
+      "sha256": "77ea3e26f7adda02a11cf5bd7df1f980b0e6109bfde1906a12e74a9dcdd0644a"
     },
     {
       "path": "tests/provenance/test_optp_out_stable.py",

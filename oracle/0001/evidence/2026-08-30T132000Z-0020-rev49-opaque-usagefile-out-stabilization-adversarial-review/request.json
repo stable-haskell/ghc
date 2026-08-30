@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial-review-request",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "evidence_id": "2026-08-30T132000Z-0020-rev49-opaque-usagefile-out-stabilization-adversarial-review",
+  "bound_head": "d60b3cb",
+  "bound_parent_evidence": "2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence",
+  "question": "May a minimal UsageFile $out stabilization be implemented and then Rule-14 first-built?",
+  "candidates_to_compare": [
+    "C1_stabilize_dependent_header_path_before_mi_usages_hash",
+    "C2_recompute_iface_hash_after_path_normalization",
+    "C3_smaller_verified_locus_if_any"
+  ],
+  "reject_if": [
+    "nonexistent_placeholder_paths",
+    "tool_paths_datadir_impact",
+    "broad_ghc_patch",
+    "general_telemetry_or_framework"
+  ],
+  "required_outputs": [
+    "verdict_IMPLEMENT_or_DO_NOT_IMPLEMENT",
+    "file_function_allowlist",
+    "positive_and_negative_tests",
+    "risks",
+    "nix_self_ref_label_assessment"
+  ]
+}
