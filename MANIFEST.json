@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4880,
+  "file_count": 4889,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 131262,
-      "sha256": "7a4b48f75077c2ad1f9923bdaec69325b88d605ab9dd0c433b18aa37f1dfb39f"
+      "bytes": 131843,
+      "sha256": "4149338c0485162f6b3a0bee6fd4a3e4f0203c0a68f67b7308c5d95c0dbd01e8"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -22925,9 +22925,19 @@
       "sha256": "98c8d5dd59b94d07c7ce5a5d66ebf616e61bcfeb01a91a2446e6977e27487cf6"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/AUTHORIZED.consumed",
+      "bytes": 425,
+      "sha256": "fc075abd65d75d80a9962ca64534dc440ecdfd5ed2624e72d37a0380e9e26720"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/README.md",
-      "bytes": 552,
-      "sha256": "9967f7abc579ed7329f7b7293b4a4b56edbb0ac386d301a9e6632fa49455367d"
+      "bytes": 450,
+      "sha256": "14b6e1474d136c8d5f8d21ceef16efd0fe29a96d266aff90d4d792e5f564b6ae"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/attempt-consumed.json",
+      "bytes": 298,
+      "sha256": "3db5ef2ca3677bf60956b7a5adbb2d1279076cee822c31e6971a26183da75e6e"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/harvest_l1_usagefile.py",
@@ -22945,14 +22955,29 @@
       "sha256": "ab3d314da8c23f297c0e5da00734ea25324a3b15fc6371271a38ea4043600fc7"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/nix-build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/nix-build.stderr.log",
+      "bytes": 278759,
+      "sha256": "a881c10bbfcc435f2a6d94c86a411ee2abd2b5f9871c4985b6bd323afd5d0224"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/preflight.md",
       "bytes": 639,
       "sha256": "80ee95014804755ab1a39a261718f4e87ec341c977ca8fc8e0f436411e7b4746"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/reattach_supervise.py",
+      "bytes": 5834,
+      "sha256": "706cb67ffb5f6669fb57596bebb81618ab70ad0f6dca85e3a55ac5e39cb0fec2"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/retry-package.json",
-      "bytes": 2563,
-      "sha256": "6a2a3fd0554409ac658fea55870c9c702cdcb2c6b3b550fd62811b829aefe567"
+      "bytes": 2727,
+      "sha256": "61f7161677e8c73e8a937200b9bc7f85450a62783110457afe1c5003cb7c5a7e"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/serial-gates/package-make-check-20260830T143857Z.marker",
@@ -22970,9 +22995,29 @@
       "sha256": "a96d7b1a851ac777218810048c0649faf0eab168b77df06d165b994a5bcd811c"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/supervise-nohup.out",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/supervise.pid",
+      "bytes": 5,
+      "sha256": "e578507222d7199d196e6290a20ce89ffe3b611ffbb97e0b9f4bc480e473fb21"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/supervise.stdout",
+      "bytes": 3838,
+      "sha256": "0375d276fc5b55f7b13fbc8dd0c5c4c1f31b4cf1b73546de4b0b411a1849bf1b"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/supervise_nix_build.py",
       "bytes": 5919,
       "sha256": "23bb88593e417687c6c9fb51121116d1438b4f265ed16e17b3fab2ffbbf70a1e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/wrapper.log",
+      "bytes": 3838,
+      "sha256": "0375d276fc5b55f7b13fbc8dd0c5c4c1f31b4cf1b73546de4b0b411a1849bf1b"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T140500Z-0020-rev49-l1-rts-headers-inject-I-launch-review/README.md",

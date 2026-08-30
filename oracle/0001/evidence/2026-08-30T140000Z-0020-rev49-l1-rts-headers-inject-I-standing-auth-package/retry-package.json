@@ -48,9 +48,9 @@
     "ac6": false,
     "wire20_permitted": false,
     "heavy_build_started": true,
-    "authorized_file_present": true,
+    "authorized_file_present": false,
     "launch_permitted": true,
-    "attempt_consumed": false,
+    "attempt_consumed": true,
     "launch_permitted_by": "2026-08-30T140500Z-0020-rev49-l1-rts-headers-inject-I-launch-review"
   },
   "authorized_file": "AUTHORIZED",
@@ -59,5 +59,10 @@
     "Paths_Cabal*.hs/.hi/.o retain eeee placeholder (Option A not broadened)",
     "Paths_alex/Paths_happy retain realization hash (not eeee)",
     "do not claim AC6 from one out alone"
-  ]
+  ],
+  "first_realization": {
+    "exit": 0,
+    "out": "/nix/store/0rrzas9hvjkyh0qm7aqimc4ks6sxk03x-ghc-jvm-native-oracle-9.14",
+    "harvest_validation_ok": true
+  }
 }

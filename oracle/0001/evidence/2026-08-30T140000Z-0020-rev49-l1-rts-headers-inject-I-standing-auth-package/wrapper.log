@@ -2,3 +2,31 @@
 2026-08-30T14:43:42Z child_started pid=30335 pgid=30335
 2026-08-30T14:44:54Z reattach supervisor_pid=37667 child_pid=30335 already_elapsed~=72s wall_remaining~=14328s started_utc=2026-08-30T14:43:42Z reason=infra_supervisor_orphan
 2026-08-30T14:44:54Z heartbeat wall=72s log_bytes=42434 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T14:45:54Z heartbeat wall=132s log_bytes=52265 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T14:46:54Z heartbeat wall=192s log_bytes=59315 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T14:47:54Z heartbeat wall=252s log_bytes=80601 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T14:48:54Z heartbeat wall=312s log_bytes=83097 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T14:49:54Z heartbeat wall=372s log_bytes=84345 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T14:50:54Z heartbeat wall=432s log_bytes=84345 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T14:51:54Z heartbeat wall=492s log_bytes=84345 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T14:52:54Z heartbeat wall=552s log_bytes=84345 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T14:53:54Z heartbeat wall=612s log_bytes=84345 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T14:54:54Z heartbeat wall=672s log_bytes=99489 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T14:55:54Z heartbeat wall=732s log_bytes=124330 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T14:56:55Z heartbeat wall=792s log_bytes=132883 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T14:57:55Z heartbeat wall=852s log_bytes=134798 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T14:58:55Z heartbeat wall=913s log_bytes=166400 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T14:59:55Z heartbeat wall=973s log_bytes=174027 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T15:00:55Z heartbeat wall=1033s log_bytes=177629 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T15:01:55Z heartbeat wall=1093s log_bytes=190565 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T15:02:55Z heartbeat wall=1153s log_bytes=192947 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T15:03:55Z heartbeat wall=1213s log_bytes=196272 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T15:04:55Z heartbeat wall=1273s log_bytes=196744 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T15:05:55Z heartbeat wall=1333s log_bytes=210478 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T15:06:55Z heartbeat wall=1393s log_bytes=217920 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T15:07:55Z heartbeat wall=1453s log_bytes=227917 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T15:08:55Z heartbeat wall=1513s log_bytes=232020 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T15:09:55Z heartbeat wall=1573s log_bytes=232236 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T15:10:56Z heartbeat wall=1633s log_bytes=232236 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T15:11:56Z heartbeat wall=1693s log_bytes=232236 supervisor_pid=37667 child_pid=30335 mode=reattach
+2026-08-30T15:15:56Z done exit=0 stop=completed mode=reattach child_pid=30335 supervisor_pid=37667 out=/nix/store/0rrzas9hvjkyh0qm7aqimc4ks6sxk03x-ghc-jvm-native-oracle-9.14

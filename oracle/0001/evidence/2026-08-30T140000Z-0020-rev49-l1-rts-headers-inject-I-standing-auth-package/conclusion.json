@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "l1-rts-headers-inject-I-first-realization-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package",
+  "bound_head_impl": "a0cd406",
+  "drv": "/nix/store/crac99dks70nj5yjj8w21mcmwndbpgxn-ghc-jvm-native-oracle-9.14.drv",
+  "out": "/nix/store/0rrzas9hvjkyh0qm7aqimc4ks6sxk03x-ghc-jvm-native-oracle-9.14",
+  "exit_code": 0,
+  "stop": "completed",
+  "supervision": "reattach_after_orphan",
+  "harvest_validation_ok": true,
+  "l1_usagefile_shadow_ok": true,
+  "cabal_paths_placeholder_only": true,
+  "tool_paths_keep_realization_hash": true,
+  "ac6": false,
+  "push": false,
+  "next": "independently reviewed same-drv nix-build --check; AC6 only on match",
+  "recorded_at_utc": "2026-08-30T15:16:29Z"
+}
