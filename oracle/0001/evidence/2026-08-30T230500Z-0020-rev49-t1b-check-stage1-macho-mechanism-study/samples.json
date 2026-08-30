@@ -1,0 +1,5062 @@
+{
+  "schema_version": 1,
+  "not_an_oracle": true,
+  "rows": [
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghci-9.14/build/GHCi/Message.o",
+      "class_": "stable_data_reloc_target_swap",
+      "n_diff_bytes": 2,
+      "byte_len": 1123480,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 498620,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 7548,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 48392,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__const",
+          "size": 40,
+          "identical": true
+        }
+      ],
+      "nlist_identical": true,
+      "strtab_identical": true,
+      "n_diff_outside_reloc": 0,
+      "n_diff_in_nlist": 0,
+      "n_diff_in_strtab": 0,
+      "uniq_local_count": 4841,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": false,
+      "norm_reloc_seq_equal": false,
+      "stable_addr_swaps": [
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            44880
+          ],
+          "target_a": "_ghcizm9zi14_GHCiziRemoteTypes_zdfBinaryRemoteRef_closure",
+          "target_b": "_ghcizm9zi14_GHCiziFFI_zdfBinaryFFIType_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            44888
+          ],
+          "target_a": "_ghcizm9zi14_GHCiziFFI_zdfBinaryFFIType_closure",
+          "target_b": "_ghcizm9zi14_GHCiziRemoteTypes_zdfBinaryRemoteRef_closure"
+        }
+      ],
+      "local_name_pairs_same_addr": []
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Platform/NoRegs.o",
+      "class_": "equal_after_uniq_normalize",
+      "n_diff_bytes": 9,
+      "byte_len": 2840,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 204,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 73,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 200,
+          "identical": true
+        }
+      ],
+      "nlist_identical": true,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 9,
+      "n_diff_in_nlist": 0,
+      "n_diff_in_strtab": 9,
+      "uniq_local_count": 3,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": true,
+      "norm_reloc_seq_equal": true,
+      "stable_addr_swaps": [],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 2,
+          "value": 208,
+          "name_a": "_LrxjFN_bytes",
+          "name_b": "_LrxmYJ_bytes"
+        },
+        {
+          "sect": 3,
+          "value": 384,
+          "name_a": "_LrxjFO_closure",
+          "name_b": "_LrxmYK_closure"
+        },
+        {
+          "sect": 3,
+          "value": 424,
+          "name_a": "_LuxjHn_srt",
+          "name_b": "_Luxn2R_srt"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghci-9.14/build/GHCi/Utils.o",
+      "class_": "equal_after_uniq_normalize",
+      "n_diff_bytes": 606,
+      "byte_len": 7664,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 1572,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 26,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 488,
+          "identical": true
+        }
+      ],
+      "nlist_identical": false,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 606,
+      "n_diff_in_nlist": 40,
+      "n_diff_in_strtab": 566,
+      "uniq_local_count": 21,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": true,
+      "norm_reloc_seq_equal": true,
+      "stable_addr_swaps": [],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 3,
+          "value": 1632,
+          "name_a": "_Lu7Th_srt",
+          "name_b": "_Lu7Zs_srt"
+        },
+        {
+          "sect": 1,
+          "value": 56,
+          "name_a": "_Ls7Pl_info",
+          "name_b": "_Ls7Te_info"
+        },
+        {
+          "sect": 1,
+          "value": 88,
+          "name_a": "_Ls7PB_info",
+          "name_b": "_Ls7Tm_info"
+        },
+        {
+          "sect": 1,
+          "value": 120,
+          "name_a": "_Ls7Po_info",
+          "name_b": "_Ls7Th_info"
+        },
+        {
+          "sect": 1,
+          "value": 216,
+          "name_a": "_Lc7Ru_info",
+          "name_b": "_Lc7XB_info"
+        },
+        {
+          "sect": 1,
+          "value": 316,
+          "name_a": "_Lc7RA_info",
+          "name_b": "_Lc7XH_info"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghci-9.14/build/GHCi/BinaryArray.o",
+      "class_": "equal_after_uniq_normalize",
+      "n_diff_bytes": 1666,
+      "byte_len": 12832,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 5028,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 57,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 392,
+          "identical": true
+        }
+      ],
+      "nlist_identical": false,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 1666,
+      "n_diff_in_nlist": 109,
+      "n_diff_in_strtab": 1557,
+      "uniq_local_count": 55,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": true,
+      "norm_reloc_seq_equal": true,
+      "stable_addr_swaps": [],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 2,
+          "value": 5072,
+          "name_a": "_Lrbg9_bytes",
+          "name_b": "_Lrbg4_bytes"
+        },
+        {
+          "sect": 1,
+          "value": 16,
+          "name_a": "_Lsbj6_info",
+          "name_b": "_Lsbgi_info"
+        },
+        {
+          "sect": 1,
+          "value": 104,
+          "name_a": "_Lcbpo_info",
+          "name_b": "_Lcbmc_info"
+        },
+        {
+          "sect": 1,
+          "value": 128,
+          "name_a": "_Lsbja_slow",
+          "name_b": "_Lsbgm_slow"
+        },
+        {
+          "sect": 1,
+          "value": 360,
+          "name_a": "_Lsbja_info",
+          "name_b": "_Lsbgm_info"
+        },
+        {
+          "sect": 1,
+          "value": 184,
+          "name_a": "_Lsbjr_info",
+          "name_b": "_LsbgD_info"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghci-9.14/build/GHCi/RemoteTypes.o",
+      "class_": "equal_after_uniq_normalize",
+      "n_diff_bytes": 7507,
+      "byte_len": 31680,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 8084,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 209,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 2216,
+          "identical": true
+        }
+      ],
+      "nlist_identical": false,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 7507,
+      "n_diff_in_nlist": 288,
+      "n_diff_in_strtab": 7219,
+      "uniq_local_count": 76,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": true,
+      "norm_reloc_seq_equal": true,
+      "stable_addr_swaps": [],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 1,
+          "value": 256,
+          "name_a": "_Lcdi9_info",
+          "name_b": "_Lcd6B_info"
+        },
+        {
+          "sect": 3,
+          "value": 8440,
+          "name_a": "_Ludlb_srt",
+          "name_b": "_Luda3_srt"
+        },
+        {
+          "sect": 3,
+          "value": 8464,
+          "name_a": "_Ludlc_srt",
+          "name_b": "_Luda4_srt"
+        },
+        {
+          "sect": 3,
+          "value": 8488,
+          "name_a": "_Ludld_srt",
+          "name_b": "_Luda5_srt"
+        },
+        {
+          "sect": 3,
+          "value": 8512,
+          "name_a": "_Ludle_srt",
+          "name_b": "_Luda6_srt"
+        },
+        {
+          "sect": 3,
+          "value": 8536,
+          "name_a": "_Ludlh_srt",
+          "name_b": "_Luda7_srt"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghci-9.14/build/GHCi/ResolvedBCO.o",
+      "class_": "equal_after_uniq_normalize",
+      "n_diff_bytes": 20136,
+      "byte_len": 93520,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 34780,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 968,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 4720,
+          "identical": true
+        }
+      ],
+      "nlist_identical": false,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 20136,
+      "n_diff_in_nlist": 1038,
+      "n_diff_in_strtab": 19098,
+      "uniq_local_count": 331,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": true,
+      "norm_reloc_seq_equal": true,
+      "stable_addr_swaps": [],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 2,
+          "value": 35232,
+          "name_a": "_LrhlO_bytes",
+          "name_b": "_Lrhk3_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 35248,
+          "name_a": "_LrhlN_bytes",
+          "name_b": "_Lrhk2_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 35264,
+          "name_a": "_LrhlM_bytes",
+          "name_b": "_Lrhk1_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 35288,
+          "name_a": "_LrhlL_bytes",
+          "name_b": "_Lrhk0_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 35312,
+          "name_a": "_LrhlK_bytes",
+          "name_b": "_LrhjZ_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 35344,
+          "name_a": "_LrhlD_bytes",
+          "name_b": "_LrhjS_bytes"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghci-9.14/build/HSghci-9.14.o",
+      "class_": "stable_data_reloc_target_swap",
+      "n_diff_bytes": 73,
+      "byte_len": 2626488,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 1244636,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 9962,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__const",
+          "size": 136,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 103480,
+          "identical": true
+        }
+      ],
+      "nlist_identical": true,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 69,
+      "n_diff_in_nlist": 0,
+      "n_diff_in_strtab": 69,
+      "uniq_local_count": 208,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": false,
+      "norm_reloc_seq_equal": false,
+      "stable_addr_swaps": [
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            45752
+          ],
+          "target_a": "_ghcizm9zi14_GHCiziRemoteTypes_zdfBinaryRemoteRef_closure",
+          "target_b": "_ghcizm9zi14_GHCiziFFI_zdfBinaryFFIType_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            45760
+          ],
+          "target_a": "_ghcizm9zi14_GHCiziFFI_zdfBinaryFFIType_closure",
+          "target_b": "_ghcizm9zi14_GHCiziRemoteTypes_zdfBinaryRemoteRef_closure"
+        }
+      ],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 2,
+          "value": 1244696,
+          "name_a": "_i8fd_str",
+          "name_b": "_i832_str"
+        },
+        {
+          "sect": 2,
+          "value": 1244768,
+          "name_a": "_Lrbg9_bytes",
+          "name_b": "_Lrbg4_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 1252792,
+          "name_a": "_LrhlO_bytes",
+          "name_b": "_Lrhk3_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 1252808,
+          "name_a": "_LrhlN_bytes",
+          "name_b": "_Lrhk2_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 1252824,
+          "name_a": "_LrhlM_bytes",
+          "name_b": "_Lrhk1_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 1252848,
+          "name_a": "_LrhlL_bytes",
+          "name_b": "_Lrhk0_bytes"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghci-9.14/build/GHCi/BreakArray.o",
+      "class_": "equal_after_uniq_normalize",
+      "n_diff_bytes": 998,
+      "byte_len": 6656,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 1452,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 85,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 480,
+          "identical": true
+        }
+      ],
+      "nlist_identical": false,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 998,
+      "n_diff_in_nlist": 44,
+      "n_diff_in_strtab": 954,
+      "uniq_local_count": 14,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": true,
+      "norm_reloc_seq_equal": true,
+      "stable_addr_swaps": [],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 3,
+          "value": 1624,
+          "name_a": "_Lr7Mn_closure",
+          "name_b": "_Lr7LO_closure"
+        },
+        {
+          "sect": 3,
+          "value": 1656,
+          "name_a": "_Lr7Mo_closure",
+          "name_b": "_Lr7LP_closure"
+        },
+        {
+          "sect": 3,
+          "value": 1688,
+          "name_a": "_Lr7Mp_closure",
+          "name_b": "_Lr7LQ_closure"
+        },
+        {
+          "sect": 3,
+          "value": 1800,
+          "name_a": "_Lr7Mq_closure",
+          "name_b": "_Lr7LR_closure"
+        },
+        {
+          "sect": 1,
+          "value": 88,
+          "name_a": "_Lc7Su_info",
+          "name_b": "_Lc7Qh_info"
+        },
+        {
+          "sect": 1,
+          "value": 152,
+          "name_a": "_Lc7SG_info",
+          "name_b": "_Lc7Qt_info"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghci-9.14/build/GHCi/FFI.o",
+      "class_": "equal_after_uniq_normalize",
+      "n_diff_bytes": 15564,
+      "byte_len": 77816,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 26364,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 989,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 4944,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__const",
+          "size": 96,
+          "identical": true
+        }
+      ],
+      "nlist_identical": false,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 15564,
+      "n_diff_in_nlist": 867,
+      "n_diff_in_strtab": 14697,
+      "uniq_local_count": 263,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": true,
+      "norm_reloc_seq_equal": true,
+      "stable_addr_swaps": [],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 2,
+          "value": 26368,
+          "name_a": "_Lrfel_bytes",
+          "name_b": "_Lrfc5_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 26832,
+          "name_a": "_Lrfej_bytes",
+          "name_b": "_Lrfc3_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 26856,
+          "name_a": "_Lrfei_bytes",
+          "name_b": "_Lrfc2_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 26872,
+          "name_a": "_Lrfeh_bytes",
+          "name_b": "_Lrfc1_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 26888,
+          "name_a": "_Lrfeg_bytes",
+          "name_b": "_Lrfc0_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 26896,
+          "name_a": "_Lrfef_bytes",
+          "name_b": "_LrfbZ_bytes"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.o",
+      "class_": "equal_after_uniq_normalize",
+      "n_diff_bytes": 1567,
+      "byte_len": 18136,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 3284,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 919,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 1832,
+          "identical": true
+        }
+      ],
+      "nlist_identical": false,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 1567,
+      "n_diff_in_nlist": 95,
+      "n_diff_in_strtab": 1472,
+      "uniq_local_count": 39,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": true,
+      "norm_reloc_seq_equal": true,
+      "stable_addr_swaps": [],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 3,
+          "value": 4624,
+          "name_a": "_LuIiM_srt",
+          "name_b": "_LuJOo_srt"
+        },
+        {
+          "sect": 3,
+          "value": 4664,
+          "name_a": "_LuIiN_srt",
+          "name_b": "_LuJOp_srt"
+        },
+        {
+          "sect": 1,
+          "value": 128,
+          "name_a": "_LcIhW_info",
+          "name_b": "_LcJMq_info"
+        },
+        {
+          "sect": 1,
+          "value": 172,
+          "name_a": "_LcIi2_info",
+          "name_b": "_LcJMB_info"
+        },
+        {
+          "sect": 1,
+          "value": 232,
+          "name_a": "_LcIia_info",
+          "name_b": "_LcJMU_info"
+        },
+        {
+          "sect": 3,
+          "value": 4872,
+          "name_a": "_LuIkC_srt",
+          "name_b": "_LuJRf_srt"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/HSCabal-3.17.0.1.o",
+      "class_": "normalized_residual_other",
+      "n_diff_bytes": 10621,
+      "byte_len": 17498744,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 6705580,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 263663,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__const",
+          "size": 9480,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__const",
+          "size": 2208,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 1309800,
+          "identical": true
+        }
+      ],
+      "nlist_identical": true,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 10285,
+      "n_diff_in_nlist": 0,
+      "n_diff_in_strtab": 10285,
+      "uniq_local_count": 4334,
+      "norm_sym_multiset_equal": false,
+      "norm_reloc_multiset_equal": false,
+      "norm_reloc_seq_equal": false,
+      "stable_addr_swaps": [
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            5720
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziSetziInternal_fromList_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnitId_zdfOrdUnitId_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            5728
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnitId_zdfOrdUnitId_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziSetziInternal_fromList_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            7264
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_fromList_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnitId_zdfOrdUnitId_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            7272
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnitId_zdfOrdUnitId_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_fromList_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            7792
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_fromList_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            7800
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_fromList_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            20416
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_fromList_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            20424
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_fromList_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            26488
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_insert_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            26496
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_insert_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            31800
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfStructuredModuleName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziStructured_zdfStructuredMap_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            31808
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziStructured_zdfStructuredMap_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfStructuredModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            31992
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfStructuredModuleName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziStructured_zdfStructuredSet_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            32000
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziStructured_zdfStructuredSet_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfStructuredModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            34192
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_fromList_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            34200
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_fromList_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            53944
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziSDist_sdistCommand43_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziClean_cleanCommand23_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            53952
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziSDist_sdistCommand45_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziClean_cleanCommand25_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            53968
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziInstall_installCommand80_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziCopy_copyCommand53_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            53976
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziCopy_copyCommand53_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziInstall_installCommand80_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            53992
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_registerCommand76_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziSDist_sdistCommand43_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            54000
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_registerCommand78_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziSDist_sdistCommand45_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            54008
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_unregisterCommand24_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_registerCommand76_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            54016
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_unregisterCommand26_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_registerCommand78_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            54024
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziClean_cleanCommand23_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_unregisterCommand24_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            54032
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziClean_cleanCommand25_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_unregisterCommand26_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            58424
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            58432
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            101416
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziSDist_sdistCommand43_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziClean_cleanCommand23_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            101424
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziSDist_sdistCommand45_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziClean_cleanCommand25_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            101456
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziInstall_installCommand80_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziCopy_copyCommand53_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            101464
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziCopy_copyCommand53_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziInstall_installCommand80_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            101480
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_registerCommand76_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziHscolour_hscolourCommand79_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            101488
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_registerCommand78_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziHscolour_hscolourCommand81_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            101496
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_unregisterCommand24_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziSDist_sdistCommand43_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            101504
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_unregisterCommand26_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziSDist_sdistCommand45_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            101512
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziHscolour_hscolourCommand79_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_registerCommand76_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            101520
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziHscolour_hscolourCommand81_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_registerCommand78_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            101528
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziClean_cleanCommand23_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_unregisterCommand24_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            101536
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziClean_cleanCommand25_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_unregisterCommand26_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            111712
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziExtraSource_zdfOrdExtraSource0_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziGeneric_ordNub_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            111720
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziGeneric_ordNub_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziExtraSource_zdfOrdExtraSource0_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            125256
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziExtraSource_zdfOrdExtraSource0_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziGeneric_ordNub_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            125264
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziGeneric_ordNub_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziExtraSource_zdfOrdExtraSource0_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            125344
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziExtraSource_zdfOrdExtraSource0_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziGeneric_ordNub_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            125352
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziGeneric_ordNub_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziExtraSource_zdfOrdExtraSource0_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            125432
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziExtraSource_zdfOrdExtraSource0_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziGeneric_ordNub_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            125440
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziGeneric_ordNub_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziExtraSource_zdfOrdExtraSource0_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            125560
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziExtraSource_zdfOrdExtraSource0_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziGeneric_ordNub_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            125568
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziGeneric_ordNub_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziExtraSource_zdfOrdExtraSource0_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            139416
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            139424
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            139488
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            139496
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            142072
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            142080
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            142176
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            142184
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            155816
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_unUnqualComponentName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziPackageName_zdfPrettyPackageName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            155824
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziPackageName_zdfPrettyPackageName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            155832
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_unUnqualComponentName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            207624
+          ],
+          "target_a": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure",
+          "target_b": "_base_GHCziRead_zdwzdcreadPrec14_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            207632
+          ],
+          "target_a": "_base_GHCziRead_zdwzdcreadPrec14_closure",
+          "target_b": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            237904
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziPackageDescription_enabledBuildInfos_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziVersionRangeziInternal_anyVersion_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            237912
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziVersionRangeziInternal_anyVersion_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziVersionRangeziInternal_zdfEqVersionRange_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            237920
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziVersionRangeziInternal_zdfEqVersionRange_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziPackageDescription_enabledBuildInfos_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            253224
+          ],
+          "target_a": "_base_SystemziInfo_compilerVersion_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziVersion_mkVersionzq_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            253232
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziVersion_mkVersionzq_closure",
+          "target_b": "_base_SystemziInfo_compilerVersion_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            253288
+          ],
+          "target_a": "_base_SystemziInfo_compilerName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziPackageName_mkPackageName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            253296
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziPackageName_mkPackageName_closure",
+          "target_b": "_base_SystemziInfo_compilerName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            268552
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_simpleParsec_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziPackageId_zdfParsecPackageIdentifier_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            268560
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziPackageId_zdfParsecPackageIdentifier_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_simpleParsec_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            294752
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            294760
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            332368
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziCompatziSemigroup_zdfGMonoidK1_closure",
+          "target_b": "_base_DataziSemigroupziInternal_zdfMonoidAny_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            332376
+          ],
+          "target_a": "_base_DataziSemigroupziInternal_zdfMonoidAny_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziCompatziSemigroup_zdfGMonoidK1_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            361768
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_simpleParsec_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziVersion_zdfParsecVersion_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            361776
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziVersion_zdfParsecVersion_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_simpleParsec_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            392368
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            392376
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            392744
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            392752
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            440456
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_unUnqualComponentName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            440464
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_unUnqualComponentName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            455624
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_delete_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnitId_zdfOrdUnitId_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            455632
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnitId_zdfOrdUnitId_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_delete_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            456296
+          ],
+          "target_a": "_binaryzm0zi8zi9zi1zmcdcf_DataziBinaryziClass_zdfBinaryMap_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziVersion_zdfBinaryVersion_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            456304
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziVersion_zdfBinaryVersion_closure",
+          "target_b": "_binaryzm0zi8zi9zi1zmcdcf_DataziBinaryziClass_zdfBinaryMap_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            456536
+          ],
+          "target_a": "_binaryzm0zi8zi9zi1zmcdcf_DataziBinaryziClass_zdfBinaryMap_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziVersion_zdfBinaryVersion_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            456544
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziVersion_zdfBinaryVersion_closure",
+          "target_b": "_binaryzm0zi8zi9zi1zmcdcf_DataziBinaryziClass_zdfBinaryMap_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            499184
+          ],
+          "target_a": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure",
+          "target_b": "_base_GHCziRead_zdwzdcreadPrec14_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            499192
+          ],
+          "target_a": "_base_GHCziRead_zdwzdcreadPrec14_closure",
+          "target_b": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            573624
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_simpleParsec_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziPackageId_zdfParsecPackageIdentifier_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            573632
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziPackageId_zdfParsecPackageIdentifier_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_simpleParsec_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            594600
+          ],
+          "target_a": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure",
+          "target_b": "_base_GHCziRead_zdwzdcreadPrec14_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            594608
+          ],
+          "target_a": "_base_GHCziRead_zdwzdcreadPrec14_closure",
+          "target_b": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            596360
+          ],
+          "target_a": "_binaryzm0zi8zi9zi1zmcdcf_DataziBinaryziClass_zdfBinaryFirst5_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziVersion_zdfBinaryVersion_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            596368
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziVersion_zdfBinaryVersion_closure",
+          "target_b": "_binaryzm0zi8zi9zi1zmcdcf_DataziBinaryziClass_zdfBinaryFirst5_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            626600
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziForeignLib_zdfldZCForeignLibZCforeignLibModDefFile_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziPath_sameDirectory_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            626608
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziPath_sameDirectory_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziForeignLib_zdfldZCForeignLibZCforeignLibModDefFile_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            642352
+          ],
+          "target_a": "_base_TextziRead_readEither7_closure",
+          "target_b": "_base_GHCziRead_zdwzdcreadPrec14_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            642368
+          ],
+          "target_a": "_base_GHCziRead_zdwzdcreadPrec14_closure",
+          "target_b": "_base_TextziRead_readEither7_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            650000
+          ],
+          "target_a": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure",
+          "target_b": "_base_GHCziRead_zdwzdcreadPrec14_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            650008
+          ],
+          "target_a": "_base_GHCziRead_zdwzdcreadPrec14_closure",
+          "target_b": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            655848
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            655856
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            727736
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfStructuredModuleName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziStructured_zdfGStructuredProdK1_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            727744
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziStructured_zdfGStructuredProdK1_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfStructuredModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            785744
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_simpleParsec_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziVersion_zdfParsecVersion_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            785752
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziVersion_zdfParsecVersion_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_simpleParsec_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            803792
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfStructuredModuleName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziStructured_zdfStructuredTuple2_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            803800
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziStructured_zdfStructuredTuple2_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfStructuredModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            810400
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfReadModuleName_closure",
+          "target_b": "_base_GHCziRead_zdfReadTuple27_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            810408
+          ],
+          "target_a": "_base_GHCziRead_zdfReadTuple27_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfReadModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            889456
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_fromList_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            889464
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_fromList_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            894264
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_insert_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnitId_zdfOrdUnitId_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            894272
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnitId_zdfOrdUnitId_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_insert_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            894344
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_fromList_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            894352
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_fromList_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            898584
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfEqModuleName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnitId_zdfEqDefUnitId_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            898592
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_intersectionWith_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            898600
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_intersectionWith_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfEqModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            898608
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnitId_zdfEqDefUnitId_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            904112
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_unionWith_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            904120
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_unionWith_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            904184
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_difference_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            904192
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_difference_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            911464
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_insert_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            911472
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_insert_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            916208
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_fromListWithKey_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            916216
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_fromListWithKey_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            918888
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_simpleParsec_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziPackageId_zdfParsecPackageIdentifier_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            918896
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziPackageId_zdfParsecPackageIdentifier_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_simpleParsec_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            930176
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_unionWith_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            930184
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_unionWith_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            930320
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_fromListWithKey_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            930328
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziMapziInternal_fromListWithKey_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfOrdModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1006800
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1006808
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1008328
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziExeDependency_zdfPrettyExeDependency_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1008336
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziExeDependency_zdfPrettyExeDependency_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1015680
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1015688
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziPretty_prettyShow_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnqualComponentName_zdfPrettyUnqualComponentName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1043480
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziBuildPaths_objExtension_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziProgramziLd_zdwcombineObjectFiles_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1043488
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziProgramziLd_zdwcombineObjectFiles_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziBuildPaths_objExtension_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1063920
+          ],
+          "target_a": "_containerszm0zi6zi8zmbc67_DataziSetziInternal_fromList_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnitId_zdfOrdUnitId_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1063928
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziUnitId_zdfOrdUnitId_closure",
+          "target_b": "_containerszm0zi6zi8zmbc67_DataziSetziInternal_fromList_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1070496
+          ],
+          "target_a": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure",
+          "target_b": "_base_GHCziRead_zdwzdcreadPrec14_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1070504
+          ],
+          "target_a": "_base_GHCziRead_zdwzdcreadPrec14_closure",
+          "target_b": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1092584
+          ],
+          "target_a": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure",
+          "target_b": "_base_GHCziRead_zdwzdcreadPrec14_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1092592
+          ],
+          "target_a": "_base_GHCziRead_zdwzdcreadPrec14_closure",
+          "target_b": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1092736
+          ],
+          "target_a": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure",
+          "target_b": "_base_GHCziRead_zdwzdcreadPrec14_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1092744
+          ],
+          "target_a": "_base_GHCziRead_zdfReadListzuzdszdfReadList2_closure",
+          "target_b": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1092752
+          ],
+          "target_a": "_base_GHCziRead_zdwzdcreadPrec14_closure",
+          "target_b": "_base_GHCziRead_zdfReadListzuzdszdfReadList2_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1143432
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfStructuredModuleName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziStructured_zdfStructuredTuple2_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1143440
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziUtilsziStructured_zdfStructuredTuple2_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfStructuredModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1158840
+          ],
+          "target_a": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure",
+          "target_b": "_base_GHCziRead_zdwzdcreadPrec14_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1158848
+          ],
+          "target_a": "_base_GHCziRead_zdwzdcreadPrec14_closure",
+          "target_b": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1158992
+          ],
+          "target_a": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure",
+          "target_b": "_base_GHCziRead_zdwzdcreadPrec14_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1159000
+          ],
+          "target_a": "_base_GHCziRead_zdfReadListzuzdszdfReadList2_closure",
+          "target_b": "_base_GHCziRead_zdfReadListzuzdszdfReadList1_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1159008
+          ],
+          "target_a": "_base_GHCziRead_zdwzdcreadPrec14_closure",
+          "target_b": "_base_GHCziRead_zdfReadListzuzdszdfReadList2_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1161472
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfReadModuleName_closure",
+          "target_b": "_base_GHCziRead_zdfReadTuple27_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1161480
+          ],
+          "target_a": "_base_GHCziRead_zdfReadTuple27_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziModuleName_zdfReadModuleName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1179400
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_zdfCabalParsingParsecParser_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziModule_zdfParsecModule_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1179408
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziModule_zdfParsecModule_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_zdfCabalParsingParsecParser_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1192984
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_zdfCabalParsingParsecParser_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziFlag_legacyParsecFlagAssignment_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1192992
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziFlag_legacyParsecFlagAssignment_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_zdfCabalParsingParsecParser_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1196928
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_zdfCabalParsingParsecParser_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziPackageName_zdfParsecPackageName_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1196936
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziPackageName_zdfParsecPackageName_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_zdfCabalParsingParsecParser_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1197992
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_zdfCabalParsingParsecParser_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziPackageId_zdfParsecPackageIdentifier_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            1198000
+          ],
+          "target_a": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziTypesziPackageId_zdfParsecPackageIdentifier_closure",
+          "target_b": "_Cabalzmsyntaxzm3zi17zi0zi0_DistributionziParsec_zdfCabalParsingParsecParser_closure"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            2518700
+          ],
+          "target_a": "_c5gsR_str",
+          "target_b": "_c5akK_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            2518704
+          ],
+          "target_a": "_c5gsR_str",
+          "target_b": "_c5akK_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5304504
+          ],
+          "target_a": "_c1Xd2_str",
+          "target_b": "_c1ULA_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5304508
+          ],
+          "target_a": "_c1Xd2_str",
+          "target_b": "_c1ULA_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5307868
+          ],
+          "target_a": "_c1X9I_str",
+          "target_b": "_c1UIF_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5307872
+          ],
+          "target_a": "_c1X9I_str",
+          "target_b": "_c1UIF_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5307888
+          ],
+          "target_a": "_c1X9M_str",
+          "target_b": "_c1UIQ_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5307892
+          ],
+          "target_a": "_c1X9M_str",
+          "target_b": "_c1UIQ_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5307908
+          ],
+          "target_a": "_c1X9Z_str",
+          "target_b": "_c1UIU_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5307912
+          ],
+          "target_a": "_c1X9Z_str",
+          "target_b": "_c1UIU_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5308968
+          ],
+          "target_a": "_c1Xvn_str",
+          "target_b": "_c1UU3_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5308972
+          ],
+          "target_a": "_c1Xvn_str",
+          "target_b": "_c1UU3_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5311832
+          ],
+          "target_a": "_c1Xk4_str",
+          "target_b": "_c1UR0_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5311836
+          ],
+          "target_a": "_c1Xk4_str",
+          "target_b": "_c1UR0_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5311852
+          ],
+          "target_a": "_c1Xk8_str",
+          "target_b": "_c1UR4_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5311856
+          ],
+          "target_a": "_c1Xk8_str",
+          "target_b": "_c1UR4_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5311872
+          ],
+          "target_a": "_c1Xkc_str",
+          "target_b": "_c1UR8_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5311876
+          ],
+          "target_a": "_c1Xkc_str",
+          "target_b": "_c1UR8_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5312392
+          ],
+          "target_a": "_c1XDs_str",
+          "target_b": "_c1V3Q_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5312396
+          ],
+          "target_a": "_c1XDs_str",
+          "target_b": "_c1V3Q_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5315256
+          ],
+          "target_a": "_c1XAN_str",
+          "target_b": "_c1V0b_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5315260
+          ],
+          "target_a": "_c1XAN_str",
+          "target_b": "_c1V0b_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5315276
+          ],
+          "target_a": "_c1XAR_str",
+          "target_b": "_c1V0f_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5315280
+          ],
+          "target_a": "_c1XAR_str",
+          "target_b": "_c1V0f_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5315296
+          ],
+          "target_a": "_c1XAV_str",
+          "target_b": "_c1V0k_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5315300
+          ],
+          "target_a": "_c1XAV_str",
+          "target_b": "_c1V0k_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5315816
+          ],
+          "target_a": "_c1XLx_str",
+          "target_b": "_c1VlC_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5315820
+          ],
+          "target_a": "_c1XLx_str",
+          "target_b": "_c1VlC_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5318680
+          ],
+          "target_a": "_c1XIS_str",
+          "target_b": "_c1Vgt_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5318684
+          ],
+          "target_a": "_c1XIS_str",
+          "target_b": "_c1Vgt_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5318700
+          ],
+          "target_a": "_c1XIW_str",
+          "target_b": "_c1VgC_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5318704
+          ],
+          "target_a": "_c1XIW_str",
+          "target_b": "_c1VgC_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5318720
+          ],
+          "target_a": "_c1XJ0_str",
+          "target_b": "_c1VgN_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5318724
+          ],
+          "target_a": "_c1XJ0_str",
+          "target_b": "_c1VgN_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5319240
+          ],
+          "target_a": "_c1XXj_str",
+          "target_b": "_c1Vwg_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5319244
+          ],
+          "target_a": "_c1XXj_str",
+          "target_b": "_c1Vwg_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5322104
+          ],
+          "target_a": "_c1XTI_str",
+          "target_b": "_c1Vrh_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5322108
+          ],
+          "target_a": "_c1XTI_str",
+          "target_b": "_c1Vrh_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5322124
+          ],
+          "target_a": "_c1XTM_str",
+          "target_b": "_c1Vrl_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5322128
+          ],
+          "target_a": "_c1XTM_str",
+          "target_b": "_c1Vrl_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5322144
+          ],
+          "target_a": "_c1XTU_str",
+          "target_b": "_c1Vrp_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5322148
+          ],
+          "target_a": "_c1XTU_str",
+          "target_b": "_c1Vrp_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5369252
+          ],
+          "target_a": "_c19le_str",
+          "target_b": "_c160x_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5369256
+          ],
+          "target_a": "_c19le_str",
+          "target_b": "_c160x_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5369504
+          ],
+          "target_a": "_c19mN_str",
+          "target_b": "_c160O_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5369508
+          ],
+          "target_a": "_c19mN_str",
+          "target_b": "_c160O_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5369732
+          ],
+          "target_a": "_c19nI_str",
+          "target_b": "_c161S_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5369736
+          ],
+          "target_a": "_c19nI_str",
+          "target_b": "_c161S_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5369984
+          ],
+          "target_a": "_c19oa_str",
+          "target_b": "_c162y_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5369988
+          ],
+          "target_a": "_c19oa_str",
+          "target_b": "_c162y_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5370212
+          ],
+          "target_a": "_c19q6_str",
+          "target_b": "_c165C_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5370216
+          ],
+          "target_a": "_c19q6_str",
+          "target_b": "_c165C_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5370464
+          ],
+          "target_a": "_c19qk_str",
+          "target_b": "_c166C_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5370468
+          ],
+          "target_a": "_c19qk_str",
+          "target_b": "_c166C_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5370744
+          ],
+          "target_a": "_c19qV_str",
+          "target_b": "_c167m_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5370748
+          ],
+          "target_a": "_c19qV_str",
+          "target_b": "_c167m_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5371024
+          ],
+          "target_a": "_c19rr_str",
+          "target_b": "_c167X_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5371028
+          ],
+          "target_a": "_c19rr_str",
+          "target_b": "_c167X_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5371304
+          ],
+          "target_a": "_c19rW_str",
+          "target_b": "_c168Q_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5371308
+          ],
+          "target_a": "_c19rW_str",
+          "target_b": "_c168Q_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5371584
+          ],
+          "target_a": "_c19sx_str",
+          "target_b": "_c16a7_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5371588
+          ],
+          "target_a": "_c19sx_str",
+          "target_b": "_c16a7_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5371864
+          ],
+          "target_a": "_c19sY_str",
+          "target_b": "_c16is_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5371868
+          ],
+          "target_a": "_c19sY_str",
+          "target_b": "_c16is_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5372080
+          ],
+          "target_a": "_c19tb_str",
+          "target_b": "_c16j5_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5372084
+          ],
+          "target_a": "_c19tb_str",
+          "target_b": "_c16j5_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5372132
+          ],
+          "target_a": "_c19w4_str",
+          "target_b": "_c16lG_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5372136
+          ],
+          "target_a": "_c19w4_str",
+          "target_b": "_c16lG_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5372296
+          ],
+          "target_a": "_c19wi_str",
+          "target_b": "_c16m6_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5372300
+          ],
+          "target_a": "_c19wi_str",
+          "target_b": "_c16m6_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5373280
+          ],
+          "target_a": "_c19x2_str",
+          "target_b": "_c16nl_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5373284
+          ],
+          "target_a": "_c19x2_str",
+          "target_b": "_c16nl_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5374152
+          ],
+          "target_a": "_c19xx_str",
+          "target_b": "_c16nT_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5374156
+          ],
+          "target_a": "_c19xx_str",
+          "target_b": "_c16nT_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5374464
+          ],
+          "target_a": "_c19xI_str",
+          "target_b": "_c16oe_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5374468
+          ],
+          "target_a": "_c19xI_str",
+          "target_b": "_c16oe_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5374856
+          ],
+          "target_a": "_c19xY_str",
+          "target_b": "_c16ov_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5374860
+          ],
+          "target_a": "_c19xY_str",
+          "target_b": "_c16ov_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5375248
+          ],
+          "target_a": "_c19yi_str",
+          "target_b": "_c16oL_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5375252
+          ],
+          "target_a": "_c19yi_str",
+          "target_b": "_c16oL_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5375640
+          ],
+          "target_a": "_c19yK_str",
+          "target_b": "_c16p4_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5375644
+          ],
+          "target_a": "_c19yK_str",
+          "target_b": "_c16p4_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5376032
+          ],
+          "target_a": "_c19zi_str",
+          "target_b": "_c16pZ_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5376036
+          ],
+          "target_a": "_c19zi_str",
+          "target_b": "_c16pZ_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5376424
+          ],
+          "target_a": "_c19zH_str",
+          "target_b": "_c16qt_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5376428
+          ],
+          "target_a": "_c19zH_str",
+          "target_b": "_c16qt_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5376816
+          ],
+          "target_a": "_c19A3_str",
+          "target_b": "_c16qJ_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5376820
+          ],
+          "target_a": "_c19A3_str",
+          "target_b": "_c16qJ_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5377144
+          ],
+          "target_a": "_c19Ag_str",
+          "target_b": "_c16qU_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5377148
+          ],
+          "target_a": "_c19Ag_str",
+          "target_b": "_c16qU_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5377196
+          ],
+          "target_a": "_c19Dd_str",
+          "target_b": "_c16tb_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5377200
+          ],
+          "target_a": "_c19Dd_str",
+          "target_b": "_c16tb_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5377360
+          ],
+          "target_a": "_c19Dt_str",
+          "target_b": "_c16tk_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5377364
+          ],
+          "target_a": "_c19Dt_str",
+          "target_b": "_c16tk_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5378344
+          ],
+          "target_a": "_c19Ez_str",
+          "target_b": "_c16ua_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5378348
+          ],
+          "target_a": "_c19Ez_str",
+          "target_b": "_c16ua_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5379216
+          ],
+          "target_a": "_c19G2_str",
+          "target_b": "_c16v3_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5379220
+          ],
+          "target_a": "_c19G2_str",
+          "target_b": "_c16v3_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5379528
+          ],
+          "target_a": "_c19Gd_str",
+          "target_b": "_c16vj_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5379532
+          ],
+          "target_a": "_c19Gd_str",
+          "target_b": "_c16vj_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5379920
+          ],
+          "target_a": "_c19Gu_str",
+          "target_b": "_c16wl_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5379924
+          ],
+          "target_a": "_c19Gu_str",
+          "target_b": "_c16wl_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5380312
+          ],
+          "target_a": "_c19GK_str",
+          "target_b": "_c16xv_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5380316
+          ],
+          "target_a": "_c19GK_str",
+          "target_b": "_c16xv_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5380704
+          ],
+          "target_a": "_c19H0_str",
+          "target_b": "_c16yn_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5380708
+          ],
+          "target_a": "_c19H0_str",
+          "target_b": "_c16yn_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5381096
+          ],
+          "target_a": "_c19Hp_str",
+          "target_b": "_c16FZ_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5381100
+          ],
+          "target_a": "_c19Hp_str",
+          "target_b": "_c16FZ_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5381488
+          ],
+          "target_a": "_c19HK_str",
+          "target_b": "_c16Gf_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5381492
+          ],
+          "target_a": "_c19HK_str",
+          "target_b": "_c16Gf_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5381880
+          ],
+          "target_a": "_c19Ib_str",
+          "target_b": "_c16Gv_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5381884
+          ],
+          "target_a": "_c19Ib_str",
+          "target_b": "_c16Gv_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5382208
+          ],
+          "target_a": "_c19IJ_str",
+          "target_b": "_c16GG_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5382212
+          ],
+          "target_a": "_c19IJ_str",
+          "target_b": "_c16GG_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5382260
+          ],
+          "target_a": "_c19La_str",
+          "target_b": "_c16JA_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5382264
+          ],
+          "target_a": "_c19La_str",
+          "target_b": "_c16JA_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5382424
+          ],
+          "target_a": "_c19Lj_str",
+          "target_b": "_c16JJ_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5382428
+          ],
+          "target_a": "_c19Lj_str",
+          "target_b": "_c16JJ_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5383408
+          ],
+          "target_a": "_c19MP_str",
+          "target_b": "_c16Ky_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5383412
+          ],
+          "target_a": "_c19MP_str",
+          "target_b": "_c16Ky_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5384280
+          ],
+          "target_a": "_c19NH_str",
+          "target_b": "_c16Lr_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5384284
+          ],
+          "target_a": "_c19NH_str",
+          "target_b": "_c16Lr_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5384592
+          ],
+          "target_a": "_c19NT_str",
+          "target_b": "_c16LC_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5384596
+          ],
+          "target_a": "_c19NT_str",
+          "target_b": "_c16LC_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5384984
+          ],
+          "target_a": "_c19O9_str",
+          "target_b": "_c16LU_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5384988
+          ],
+          "target_a": "_c19O9_str",
+          "target_b": "_c16LU_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5385376
+          ],
+          "target_a": "_c19Op_str",
+          "target_b": "_c16Mc_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5385380
+          ],
+          "target_a": "_c19Op_str",
+          "target_b": "_c16Mc_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5385768
+          ],
+          "target_a": "_c19OI_str",
+          "target_b": "_c16Mu_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5385772
+          ],
+          "target_a": "_c19OI_str",
+          "target_b": "_c16Mu_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5386160
+          ],
+          "target_a": "_c19Pa_str",
+          "target_b": "_c16N0_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5386164
+          ],
+          "target_a": "_c19Pa_str",
+          "target_b": "_c16N0_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5386552
+          ],
+          "target_a": "_c19Q9_str",
+          "target_b": "_c16OU_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5386556
+          ],
+          "target_a": "_c19Q9_str",
+          "target_b": "_c16OU_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5386944
+          ],
+          "target_a": "_c19Qq_str",
+          "target_b": "_c16QH_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5386948
+          ],
+          "target_a": "_c19Qq_str",
+          "target_b": "_c16QH_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5387272
+          ],
+          "target_a": "_c19QB_str",
+          "target_b": "_c16QU_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5387276
+          ],
+          "target_a": "_c19QB_str",
+          "target_b": "_c16QU_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5387324
+          ],
+          "target_a": "_c19T9_str",
+          "target_b": "_c16Ta_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5387328
+          ],
+          "target_a": "_c19T9_str",
+          "target_b": "_c16Ta_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5387488
+          ],
+          "target_a": "_c19Ti_str",
+          "target_b": "_c16Tj_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5387492
+          ],
+          "target_a": "_c19Ti_str",
+          "target_b": "_c16Tj_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5388472
+          ],
+          "target_a": "_c19Uv_str",
+          "target_b": "_c16U3_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5388476
+          ],
+          "target_a": "_c19Uv_str",
+          "target_b": "_c16U3_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5389344
+          ],
+          "target_a": "_c19V0_str",
+          "target_b": "_c16Uy_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5389348
+          ],
+          "target_a": "_c19V0_str",
+          "target_b": "_c16Uy_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5389656
+          ],
+          "target_a": "_c19Vb_str",
+          "target_b": "_c16UJ_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5389660
+          ],
+          "target_a": "_c19Vb_str",
+          "target_b": "_c16UJ_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5390048
+          ],
+          "target_a": "_c19Vr_str",
+          "target_b": "_c16UZ_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5390052
+          ],
+          "target_a": "_c19Vr_str",
+          "target_b": "_c16UZ_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5390440
+          ],
+          "target_a": "_c19VH_str",
+          "target_b": "_c16Vf_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5390444
+          ],
+          "target_a": "_c19VH_str",
+          "target_b": "_c16Vf_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5390832
+          ],
+          "target_a": "_c19VX_str",
+          "target_b": "_c16Vv_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5390836
+          ],
+          "target_a": "_c19VX_str",
+          "target_b": "_c16Vv_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5391224
+          ],
+          "target_a": "_c19Wd_str",
+          "target_b": "_c16VL_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5391228
+          ],
+          "target_a": "_c19Wd_str",
+          "target_b": "_c16VL_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5391616
+          ],
+          "target_a": "_c19Wt_str",
+          "target_b": "_c16W1_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5391620
+          ],
+          "target_a": "_c19Wt_str",
+          "target_b": "_c16W1_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5392008
+          ],
+          "target_a": "_c19WJ_str",
+          "target_b": "_c16Wp_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5392012
+          ],
+          "target_a": "_c19WJ_str",
+          "target_b": "_c16Wp_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5392336
+          ],
+          "target_a": "_c19WU_str",
+          "target_b": "_c16WA_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5392340
+          ],
+          "target_a": "_c19WU_str",
+          "target_b": "_c16WA_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5392388
+          ],
+          "target_a": "_c19ZU_str",
+          "target_b": "_c1747_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5392392
+          ],
+          "target_a": "_c19ZU_str",
+          "target_b": "_c1747_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5395952
+          ],
+          "target_a": "_c1a4W_str",
+          "target_b": "_c178v_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5395956
+          ],
+          "target_a": "_c1a4W_str",
+          "target_b": "_c178v_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5396328
+          ],
+          "target_a": "_c1a5r_str",
+          "target_b": "_c178O_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5396332
+          ],
+          "target_a": "_c1a5r_str",
+          "target_b": "_c178O_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5396704
+          ],
+          "target_a": "_c1a5H_str",
+          "target_b": "_c1794_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5396708
+          ],
+          "target_a": "_c1a5H_str",
+          "target_b": "_c1794_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5397080
+          ],
+          "target_a": "_c1a5X_str",
+          "target_b": "_c179k_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5397084
+          ],
+          "target_a": "_c1a5X_str",
+          "target_b": "_c179k_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5397456
+          ],
+          "target_a": "_c1a6d_str",
+          "target_b": "_c179D_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5397460
+          ],
+          "target_a": "_c1a6d_str",
+          "target_b": "_c179D_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5397832
+          ],
+          "target_a": "_c1a6t_str",
+          "target_b": "_c179W_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5397836
+          ],
+          "target_a": "_c1a6t_str",
+          "target_b": "_c179W_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5398144
+          ],
+          "target_a": "_c1a6E_str",
+          "target_b": "_c17ao_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5398148
+          ],
+          "target_a": "_c1a6E_str",
+          "target_b": "_c17ao_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5398196
+          ],
+          "target_a": "_c1aa5_str",
+          "target_b": "_c17g3_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5398200
+          ],
+          "target_a": "_c1aa5_str",
+          "target_b": "_c17g3_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5402360
+          ],
+          "target_a": "_c1aeh_str",
+          "target_b": "_c17j3_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5402364
+          ],
+          "target_a": "_c1aeh_str",
+          "target_b": "_c17j3_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5402736
+          ],
+          "target_a": "_c1aeD_str",
+          "target_b": "_c17kN_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5402740
+          ],
+          "target_a": "_c1aeD_str",
+          "target_b": "_c17kN_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5403112
+          ],
+          "target_a": "_c1afg_str",
+          "target_b": "_c17l3_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5403116
+          ],
+          "target_a": "_c1afg_str",
+          "target_b": "_c17l3_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5403488
+          ],
+          "target_a": "_c1afw_str",
+          "target_b": "_c17lj_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5403492
+          ],
+          "target_a": "_c1afw_str",
+          "target_b": "_c17lj_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5403864
+          ],
+          "target_a": "_c1ag5_str",
+          "target_b": "_c17lA_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5403868
+          ],
+          "target_a": "_c1ag5_str",
+          "target_b": "_c17lA_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5404240
+          ],
+          "target_a": "_c1agq_str",
+          "target_b": "_c17lQ_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5404244
+          ],
+          "target_a": "_c1agq_str",
+          "target_b": "_c17lQ_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5404552
+          ],
+          "target_a": "_c1agG_str",
+          "target_b": "_c17m1_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5404556
+          ],
+          "target_a": "_c1agG_str",
+          "target_b": "_c17m1_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5404936
+          ],
+          "target_a": "_c1ahS_str",
+          "target_b": "_c17me_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5404940
+          ],
+          "target_a": "_c1ahS_str",
+          "target_b": "_c17me_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5405716
+          ],
+          "target_a": "_c1ahY_str",
+          "target_b": "_c17mk_str"
+        },
+        {
+          "slot": [
+            "__TEXT",
+            "__text",
+            5405720
+          ],
+          "target_a": "_c1ahY_str",
+          "target_b": "_c17mk_str"
+        }
+      ],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 2,
+          "value": 6705584,
+          "name_a": "_Lr6fg4_bytes",
+          "name_b": "_Lr6ino_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 6705608,
+          "name_a": "_Lr6fg2_bytes",
+          "name_b": "_Lr6inm_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 6705632,
+          "name_a": "_Lr6fg1_bytes",
+          "name_b": "_Lr6inl_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 6705672,
+          "name_a": "_Lr6fg0_bytes",
+          "name_b": "_Lr6ink_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 6705824,
+          "name_a": "_Lr6ffO_bytes",
+          "name_b": "_Lr6in8_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 6705848,
+          "name_a": "_Lr6ffK_bytes",
+          "name_b": "_Lr6in4_bytes"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Make.o",
+      "class_": "stable_data_reloc_target_swap",
+      "n_diff_bytes": 6522,
+      "byte_len": 57368,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 15732,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 351,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 7240,
+          "identical": true
+        }
+      ],
+      "nlist_identical": false,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 6512,
+      "n_diff_in_nlist": 764,
+      "n_diff_in_strtab": 5748,
+      "uniq_local_count": 356,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": false,
+      "norm_reloc_seq_equal": false,
+      "stable_addr_swaps": [
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            6920
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziSDist_sdistCommand43_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziClean_cleanCommand23_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            6928
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziSDist_sdistCommand45_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziClean_cleanCommand25_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            6944
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziInstall_installCommand80_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziCopy_copyCommand53_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            6952
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziCopy_copyCommand53_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziInstall_installCommand80_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            6968
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_registerCommand76_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziSDist_sdistCommand43_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            6976
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_registerCommand78_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziSDist_sdistCommand45_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            6984
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_unregisterCommand24_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_registerCommand76_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            6992
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_unregisterCommand26_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_registerCommand78_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            7000
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziClean_cleanCommand23_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_unregisterCommand24_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            7008
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziClean_cleanCommand25_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_unregisterCommand26_closure"
+        }
+      ],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 2,
+          "value": 15736,
+          "name_a": "_Lr4OpP_bytes",
+          "name_b": "_Lr4OqY_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 15752,
+          "name_a": "_Lr4OpC_bytes",
+          "name_b": "_Lr4OqL_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 15760,
+          "name_a": "_Lr4OpB_bytes",
+          "name_b": "_Lr4OqK_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 15784,
+          "name_a": "_Lr4Ops_bytes",
+          "name_b": "_Lr4OqB_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 15792,
+          "name_a": "_Lr4Opn_bytes",
+          "name_b": "_Lr4Oqw_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 15808,
+          "name_a": "_Lr4Opc_bytes",
+          "name_b": "_Lr4Oql_bytes"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Simple.o",
+      "class_": "stable_data_reloc_target_swap",
+      "n_diff_bytes": 44130,
+      "byte_len": 222600,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 78572,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 495,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 17616,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__const",
+          "size": 48,
+          "identical": true
+        }
+      ],
+      "nlist_identical": false,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 44118,
+      "n_diff_in_nlist": 2839,
+      "n_diff_in_strtab": 41279,
+      "uniq_local_count": 1060,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": false,
+      "norm_reloc_seq_equal": false,
+      "stable_addr_swaps": [
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            12520
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziSDist_sdistCommand43_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziClean_cleanCommand23_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            12528
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziSDist_sdistCommand45_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziClean_cleanCommand25_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            12560
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziInstall_installCommand80_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziCopy_copyCommand53_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            12568
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziCopy_copyCommand53_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziInstall_installCommand80_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            12584
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_registerCommand76_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziHscolour_hscolourCommand79_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            12592
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_registerCommand78_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziHscolour_hscolourCommand81_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            12600
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_unregisterCommand24_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziSDist_sdistCommand43_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            12608
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_unregisterCommand26_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziSDist_sdistCommand45_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            12616
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziHscolour_hscolourCommand79_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_registerCommand76_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            12624
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziHscolour_hscolourCommand81_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_registerCommand78_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            12632
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziClean_cleanCommand23_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_unregisterCommand24_closure"
+        },
+        {
+          "slot": [
+            "__DATA",
+            "__data",
+            12640
+          ],
+          "target_a": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziClean_cleanCommand25_closure",
+          "target_b": "_Cabalzm3zi17zi0zi1_DistributionziSimpleziSetupziRegister_unregisterCommand26_closure"
+        }
+      ],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 2,
+          "value": 78576,
+          "name_a": "_Lr84oO_bytes",
+          "name_b": "_Lr84p2_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 78624,
+          "name_a": "_Lr84oG_bytes",
+          "name_b": "_Lr84oU_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 78640,
+          "name_a": "_Lr84oy_bytes",
+          "name_b": "_Lr84oM_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 78656,
+          "name_a": "_Lr84o1_bytes",
+          "name_b": "_Lr84of_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 78664,
+          "name_a": "_Lr84o0_bytes",
+          "name_b": "_Lr84oe_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 78688,
+          "name_a": "_Lr84nR_bytes",
+          "name_b": "_Lr84o5_bytes"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Verbosity.o",
+      "class_": "equal_after_uniq_normalize",
+      "n_diff_bytes": 35134,
+      "byte_len": 143704,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 46860,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 895,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 9208,
+          "identical": true
+        }
+      ],
+      "nlist_identical": false,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 35134,
+      "n_diff_in_nlist": 1579,
+      "n_diff_in_strtab": 33555,
+      "uniq_local_count": 524,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": true,
+      "norm_reloc_seq_equal": true,
+      "stable_addr_swaps": [],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 2,
+          "value": 46864,
+          "name_a": "_Lr1f5u_bytes",
+          "name_b": "_Lr1com_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 46888,
+          "name_a": "_Lr1f5t_bytes",
+          "name_b": "_Lr1col_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 46912,
+          "name_a": "_Lr1f5o_bytes",
+          "name_b": "_Lr1cog_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 46928,
+          "name_a": "_Lr1f5j_bytes",
+          "name_b": "_Lr1cob_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 46952,
+          "name_a": "_Lr1f5i_bytes",
+          "name_b": "_Lr1coa_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 46984,
+          "name_a": "_Lr1f5g_bytes",
+          "name_b": "_Lr1co8_bytes"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/GetOpt.o",
+      "class_": "equal_after_uniq_normalize",
+      "n_diff_bytes": 10236,
+      "byte_len": 67360,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 26908,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 1083,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 3120,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__const",
+          "size": 16,
+          "identical": true
+        }
+      ],
+      "nlist_identical": false,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 10236,
+      "n_diff_in_nlist": 757,
+      "n_diff_in_strtab": 9479,
+      "uniq_local_count": 304,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": true,
+      "norm_reloc_seq_equal": true,
+      "stable_addr_swaps": [],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 2,
+          "value": 26912,
+          "name_a": "_Lrfyr_bytes",
+          "name_b": "_LrdIR_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 26928,
+          "name_a": "_Lrfyq_bytes",
+          "name_b": "_LrdIQ_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 26960,
+          "name_a": "_Lrfyp_bytes",
+          "name_b": "_LrdIP_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 27000,
+          "name_a": "_Lrfyo_bytes",
+          "name_b": "_LrdIO_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 27008,
+          "name_a": "_Lrfym_bytes",
+          "name_b": "_LrdIM_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 27016,
+          "name_a": "_Lrfyl_bytes",
+          "name_b": "_LrdIL_bytes"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/ReadE.o",
+      "class_": "equal_after_uniq_normalize",
+      "n_diff_bytes": 1520,
+      "byte_len": 11296,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 2580,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 72,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 800,
+          "identical": true
+        }
+      ],
+      "nlist_identical": false,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 1520,
+      "n_diff_in_nlist": 76,
+      "n_diff_in_strtab": 1444,
+      "uniq_local_count": 27,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": true,
+      "norm_reloc_seq_equal": true,
+      "stable_addr_swaps": [],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 1,
+          "value": 16,
+          "name_a": "_Lsb9F_info",
+          "name_b": "_Lsdfc_info"
+        },
+        {
+          "sect": 1,
+          "value": 160,
+          "name_a": "_Lcbax_info",
+          "name_b": "_Lcdgc_info"
+        },
+        {
+          "sect": 1,
+          "value": 384,
+          "name_a": "_Lcbbl_info",
+          "name_b": "_LcdkX_info"
+        },
+        {
+          "sect": 1,
+          "value": 576,
+          "name_a": "_Lsb9P_info",
+          "name_b": "_Lsdfs_info"
+        },
+        {
+          "sect": 3,
+          "value": 2792,
+          "name_a": "_Lubev_srt",
+          "name_b": "_Ludq2_srt"
+        },
+        {
+          "sect": 1,
+          "value": 928,
+          "name_a": "_Lsb9V_info",
+          "name_b": "_Lsdfy_info"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Lex.o",
+      "class_": "equal_after_uniq_normalize",
+      "n_diff_bytes": 267,
+      "byte_len": 6688,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 1944,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 39,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 272,
+          "identical": true
+        }
+      ],
+      "nlist_identical": false,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 267,
+      "n_diff_in_nlist": 29,
+      "n_diff_in_strtab": 238,
+      "uniq_local_count": 18,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": true,
+      "norm_reloc_seq_equal": true,
+      "stable_addr_swaps": [],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 3,
+          "value": 2048,
+          "name_a": "_Lubk7_srt",
+          "name_b": "_LuaKk_srt"
+        },
+        {
+          "sect": 3,
+          "value": 2104,
+          "name_a": "_Lubmv_srt",
+          "name_b": "_LuaNi_srt"
+        },
+        {
+          "sect": 3,
+          "value": 2128,
+          "name_a": "_Lubmw_srt",
+          "name_b": "_LuaNj_srt"
+        },
+        {
+          "sect": 3,
+          "value": 2160,
+          "name_a": "_Lubmx_srt",
+          "name_b": "_LuaNk_srt"
+        },
+        {
+          "sect": 1,
+          "value": 128,
+          "name_a": "_LsbjE_info",
+          "name_b": "_LsaHT_info"
+        },
+        {
+          "sect": 1,
+          "value": 200,
+          "name_a": "_LsbjF_info",
+          "name_b": "_LsaId_info"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/TestSuite.o",
+      "class_": "equal_after_uniq_normalize",
+      "n_diff_bytes": 24233,
+      "byte_len": 132928,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 44988,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 2252,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 10352,
+          "identical": true
+        }
+      ],
+      "nlist_identical": false,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 24233,
+      "n_diff_in_nlist": 1574,
+      "n_diff_in_strtab": 22659,
+      "uniq_local_count": 587,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": true,
+      "norm_reloc_seq_equal": true,
+      "stable_addr_swaps": [],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 2,
+          "value": 45328,
+          "name_a": "_LrqRH_bytes",
+          "name_b": "_Lrpga_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 45344,
+          "name_a": "_LrqRG_bytes",
+          "name_b": "_Lrpg9_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 45360,
+          "name_a": "_LrqRF_bytes",
+          "name_b": "_Lrpg8_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 45376,
+          "name_a": "_LrqRE_bytes",
+          "name_b": "_Lrpg6_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 45480,
+          "name_a": "_LrqRB_bytes",
+          "name_b": "_Lrpg3_bytes"
+        },
+        {
+          "sect": 2,
+          "value": 45488,
+          "name_a": "_LrqRy_bytes",
+          "name_b": "_Lrpg0_bytes"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/ZinzaPrelude.o",
+      "class_": "equal_after_uniq_normalize",
+      "n_diff_bytes": 2528,
+      "byte_len": 13032,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 3596,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 63,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 816,
+          "identical": true
+        }
+      ],
+      "nlist_identical": false,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 2528,
+      "n_diff_in_nlist": 100,
+      "n_diff_in_strtab": 2428,
+      "uniq_local_count": 33,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": true,
+      "norm_reloc_seq_equal": true,
+      "stable_addr_swaps": [],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 1,
+          "value": 16,
+          "name_a": "_LsHfF_info",
+          "name_b": "_LsHNf_info"
+        },
+        {
+          "sect": 1,
+          "value": 88,
+          "name_a": "_LsHfN_info",
+          "name_b": "_LsHNA_info"
+        },
+        {
+          "sect": 1,
+          "value": 204,
+          "name_a": "_LcHi0_info",
+          "name_b": "_LcHQS_info"
+        },
+        {
+          "sect": 1,
+          "value": 424,
+          "name_a": "_LsHfZ_info",
+          "name_b": "_LsHNM_info"
+        },
+        {
+          "sect": 1,
+          "value": 496,
+          "name_a": "_LcHj0_info",
+          "name_b": "_LcHSl_info"
+        },
+        {
+          "sect": 1,
+          "value": 536,
+          "name_a": "_LsHfV_info",
+          "name_b": "_LsHNI_info"
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Compat/Time.o",
+      "class_": "equal_after_uniq_normalize",
+      "n_diff_bytes": 8391,
+      "byte_len": 42112,
+      "section_payload_identical": true,
+      "sections": [
+        {
+          "seg": "__TEXT",
+          "sect": "__text",
+          "size": 8980,
+          "identical": true
+        },
+        {
+          "seg": "__TEXT",
+          "sect": "__cstring",
+          "size": 96,
+          "identical": true
+        },
+        {
+          "seg": "__DATA",
+          "sect": "__data",
+          "size": 3304,
+          "identical": true
+        }
+      ],
+      "nlist_identical": false,
+      "strtab_identical": false,
+      "n_diff_outside_reloc": 8391,
+      "n_diff_in_nlist": 374,
+      "n_diff_in_strtab": 8017,
+      "uniq_local_count": 127,
+      "norm_sym_multiset_equal": true,
+      "norm_reloc_multiset_equal": true,
+      "norm_reloc_seq_equal": true,
+      "stable_addr_swaps": [],
+      "local_name_pairs_same_addr": [
+        {
+          "sect": 3,
+          "value": 9240,
+          "name_a": "_LupOe_srt",
+          "name_b": "_LuuBW_srt"
+        },
+        {
+          "sect": 3,
+          "value": 9328,
+          "name_a": "_LupOy_srt",
+          "name_b": "_LuuCD_srt"
+        },
+        {
+          "sect": 3,
+          "value": 9392,
+          "name_a": "_LupP1_srt",
+          "name_b": "_LuuDo_srt"
+        },
+        {
+          "sect": 3,
+          "value": 9456,
+          "name_a": "_LupPo_srt",
+          "name_b": "_LuuFk_srt"
+        },
+        {
+          "sect": 3,
+          "value": 9672,
+          "name_a": "_LupPW_srt",
+          "name_b": "_LuuHj_srt"
+        },
+        {
+          "sect": 3,
+          "value": 9760,
+          "name_a": "_LupQt_srt",
+          "name_b": "_LuuKZ_srt"
+        }
+      ]
+    }
+  ]
+}

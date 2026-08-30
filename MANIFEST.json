@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5124,
+  "file_count": 5140,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 9118,
-      "sha256": "3190ab63cc55fc92c60d13596ae456d8571a5ef845ce46e574340fba94280739"
+      "bytes": 9279,
+      "sha256": "cf6211c2f51ac468564d49b112f0fa726185e4c6425a464ba207aedd23572807"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 141837,
-      "sha256": "dae773db439cc7f068b7056f24675d636d75d8abf24556c05b14b45b93ee1728"
+      "bytes": 143241,
+      "sha256": "1a15a8b4cd6b764dc40791721e6c50134b892891cedd72ecddb83261e0388bcf"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -24195,6 +24195,76 @@
       "sha256": "9401a1e290dafe8f95be0e3ac356ab8eb8415633fbd4b3762c16638c39948503"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T223500Z-0020-rev49-t1b-check-stage1-macho-residual-characterization/README.md",
+      "bytes": 773,
+      "sha256": "c69147094c333f728610796eab335b21942d7c39fe3ca5b99a2c654ef3ee809d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T223500Z-0020-rev49-t1b-check-stage1-macho-residual-characterization/root-cause.md",
+      "bytes": 984,
+      "sha256": "2e741eb506f752ae5c883e0b395968cdc111be8db47023e1265d7f2dca28e881"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T223500Z-0020-rev49-t1b-check-stage1-macho-residual-characterization/sample-a.json",
+      "bytes": 16878,
+      "sha256": "9ed817af32949810cb18c342e11c4fed0bdb54b038c711beee861715cc149c8a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T223500Z-0020-rev49-t1b-check-stage1-macho-residual-characterization/sample-bin.json",
+      "bytes": 12434,
+      "sha256": "bdbfd49bc55ed54d64c9c64aa54154546e0864ce27a6a452a3ab311fb962842b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T223500Z-0020-rev49-t1b-check-stage1-macho-residual-characterization/sample-o.json",
+      "bytes": 32955,
+      "sha256": "84976f6442548cc5a4b3a894cba754ef25abb92311190fc676f5b9f38c0ff612"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T223500Z-0020-rev49-t1b-check-stage1-macho-residual-characterization/summary.json",
+      "bytes": 1017,
+      "sha256": "bdd60dca4c45ce80afc1e8988a58a84b3064258c2c0f026d40ee0272846bee80"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T224000Z-0020-rev49-t1b-check-stage1-macho-residual-review/README.md",
+      "bytes": 363,
+      "sha256": "71152cec75fe9c371d34545c284454e7d3cf23acf0fb8650db9c6d5613f790f8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T224000Z-0020-rev49-t1b-check-stage1-macho-residual-review/conclusion.json",
+      "bytes": 577,
+      "sha256": "2083ea018d8c1a7445f1619027146e141d91f7db22d86d306e30046c112fc32c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T224000Z-0020-rev49-t1b-check-stage1-macho-residual-review/review.json",
+      "bytes": 2249,
+      "sha256": "aafb957801a5847fd6474b361c215e5a14b57e611d032ed768c42182397b9485"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T230500Z-0020-rev49-t1b-check-stage1-macho-mechanism-study/README.md",
+      "bytes": 1106,
+      "sha256": "f55e7e7d7652ee675bb3d12f715c4064f1f6721a08e26af287a052abe4f4c30c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T230500Z-0020-rev49-t1b-check-stage1-macho-mechanism-study/mechanism.md",
+      "bytes": 1713,
+      "sha256": "6725bb3ac217fca150b241971e01c166734551aacb7e806e503385750419306d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T230500Z-0020-rev49-t1b-check-stage1-macho-mechanism-study/next-evidence-gap.md",
+      "bytes": 1050,
+      "sha256": "5d4e9326e9187ce143f9ac74e8cbd4ded427c714f6763977f021fefd16eee786"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T230500Z-0020-rev49-t1b-check-stage1-macho-mechanism-study/samples.json",
+      "bytes": 137216,
+      "sha256": "fc229b7206e988a0a405645ab1d3edbe6766cdd12cda841f99b8ad58eaec3208"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T230500Z-0020-rev49-t1b-check-stage1-macho-mechanism-study/summary.json",
+      "bytes": 2264,
+      "sha256": "3a8cf9c07821427ad13734e5385f544a5eda87f92330369e9693b5e4bebaf01c"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -24486,8 +24556,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 9877,
-      "sha256": "ac7a25d17ae22816e0f125794b085f1f36f250b2531a443932f59bec0d4b3f10"
+      "bytes": 10326,
+      "sha256": "4e3d8907ad2bb88bec6ab914cc42212cb7fcd860eccc58d0314ebbeb09f1f00b"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",
@@ -25488,6 +25558,16 @@
       "path": "tests/provenance/test_optp_stage2_rev49_stage1_package_dist_build_configure_073000Z.py",
       "bytes": 6648,
       "sha256": "e966c5d227fc13d8de3ebf913d2f7e98a92d886a1e07d47095c5269e000d93a9"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_rev49_t1b_check_stage1_macho_mechanism_230500Z.py",
+      "bytes": 9654,
+      "sha256": "527fe1bb9e5a5a29320c357eb7590adc5a72d25b725d373efe8002fd0bf8dea0"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_rev49_t1b_check_stage1_macho_residual_223500Z.py",
+      "bytes": 6214,
+      "sha256": "13c87d2d6e3bbcdbf8a42cd67190711eb2400a7a25e0bbfdc711cb83f37ed812"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rts_unique_rsp_shadow_mkdir_race_070800Z.py",
