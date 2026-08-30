@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_residual_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-08-30T224000Z-0020-rev49-t1b-check-stage1-macho-residual-review",
+  "reviewer": "independent-subagent",
+  "subject_check_package": "2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package",
+  "subject_characterization": "2026-08-30T223500Z-0020-rev49-t1b-check-stage1-macho-residual-characterization",
+  "bound_head": "0d436b1afc6d78c72bb439f79c3d0f3d747684ff",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "smallest_root_class": "stage1_object_payload_or_codegen_nondet_beyond_uuid",
+  "uuid_codesig_only": false,
+  "path_embed_root": false,
+  "codegen_payload_root": true,
+  "implementation_permitted": false,
+  "minimal_permitted_fix": null,
+  "protected_surfaces": [
+    "Option A Cabal eeee placeholder",
+    "T1/T1b TOOL_PATHS_BASENAMES allowlist",
+    "L1 UsageFile / NoRegs shadow",
+    "AC6 / oracle expectations / thresholds / normalizers",
+    "accepted ADRs"
+  ],
+  "heavy_build_permitted": false,
+  "option_a_broadened": false,
+  "t1_altered": false,
+  "t1b_altered": false,
+  "ac6": false,
+  "push": false,
+  "errata": [
+    "Package phrase stage1_object_macho_nondeterminism easy to misread as UUID-only; use payload_or_codegen_beyond_uuid",
+    "Characterization is a 35/1995 .o sample; class clear; exact NCG/label-seed lever for a minimal fix is not proven"
+  ],
+  "p0": [
+    "Stage1 .o still differ after UUID/codesig normalization \u2014 residual is not UUID-only; AC6 false",
+    "Do not treat final bin/ghc UUID alone as AC6-sufficient (wire-19)"
+  ],
+  "p1": [
+    "Dominant class payload/codegen (local asm unique names / reloc-table order); cascades to stage2 ABI/iface",
+    "Paths/T1b sticky and stage1 .hi equality hold \u2014 not a Paths allowlist miss",
+    ".a diffs survive zeroing ar dates \u2014 not ar-metadata-only"
+  ],
+  "p2": [
+    "Exact causal lever (NCG/label seed) unproven \u2014 no minimal fix authorized"
+  ],
+  "next_action": "Bounded read-only mechanism study of stage1 NCG/local-label uniqueness on preserved outs; no Option A/T1b edits; no heavy rebuild; no fix until a single causal lever is proven and independently reviewed"
+}

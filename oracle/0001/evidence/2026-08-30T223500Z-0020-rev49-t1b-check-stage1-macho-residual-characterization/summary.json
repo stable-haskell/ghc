@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "kind": "stage1-macho-residual-characterization",
+  "not_an_oracle": true,
+  "baseline": "/nix/store/w83jjgvypphqld50ansn57lb6jmv5xx4-ghc-jvm-native-oracle-9.14",
+  "check": "/nix/store/rrg5ni7qihhjb7n1mhc1k7bmvsrk2jj3-ghc-jvm-native-oracle-9.14",
+  "n_stage1_o_differ": 1995,
+  "n_stage1_a_differ": 18,
+  "n_stage1_binish_differ": 13,
+  "sample_o_n": 35,
+  "sample_o_kind_counts": {
+    "payload_or_codegen": 33,
+    "size_differs": 2
+  },
+  "sample_o_path_counts": {
+    "none": 33,
+    "declared_path_present_same": 2
+  },
+  "sample_o_uuid_codesig_only": 0,
+  "sample_o_payload_or_path": 35,
+  "sample_o_store_path_embed_diff": 0,
+  "sample_o_scratch_hash_present": 0,
+  "bin_kind_counts": {
+    "size_differs": 11,
+    "uuid_and_or_codesig_only": 1
+  },
+  "ar_kind_counts": {
+    "ar_payload_differs": 10
+  },
+  "ar_zero_date_equal_count": 0,
+  "hypothesis": "stage1_object_payload_or_codegen_nondet_beyond_uuid",
+  "ac6": false,
+  "option_a_broadened": false,
+  "t1b_altered": false
+}

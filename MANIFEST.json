@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5087,
+  "file_count": 5124,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 140932,
-      "sha256": "bb3f45a8c6c05be05b682b3da221adca197d1e25a464f295b8e9e5b91b9f6724"
+      "bytes": 141837,
+      "sha256": "dae773db439cc7f068b7056f24675d636d75d8abf24556c05b14b45b93ee1728"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -23930,9 +23930,19 @@
       "sha256": "1c7d6178e13e000a47b72a64e049ace3ee403dec5c8d65cfdfdf1599f292c6e2"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/AUTHORIZED.consumed",
+      "bytes": 598,
+      "sha256": "e7a78217b47c6dd785b4d00767cd1cc7d7810a374e99e854d0861aa213066a17"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/README.md",
       "bytes": 393,
       "sha256": "22de6b5cab7b942330a3fe7e852b94e5359376b9cecc076bff4a4b99b0a86dcd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/attempt-consumed.json",
+      "bytes": 523,
+      "sha256": "19ed184bf9a413a3a221c7686ab0d0564e574c5f3a5dcc681478b6ea72ca3ea9"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/compare_outs.py",
@@ -23940,14 +23950,144 @@
       "sha256": "4d3194ccd4545acbceecb4ae41ac0cd56ec9be18a42d58a6a5bf1eec7c3e82e9"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/conclusion.json",
+      "bytes": 1505,
+      "sha256": "cbf41a685be82d6399df75e636b98656d528c5297aaef74aecfba82a69bb1d56"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/expected-check-scratch.txt",
       "bytes": 71,
       "sha256": "be85682db952b364f7214c69ff29e4f0295cc3a3dceb51b6b11d49c79b710158"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/failure-excerpt.txt",
+      "bytes": 436,
+      "sha256": "88b0efda1df3baf7b2ec8a3aa162202f288aef5aab849c4aaa75da3527c22dbf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/README.md",
+      "bytes": 562,
+      "sha256": "22c5a0731b20fd7518d2e31c1700a56dbaa71cf719117220f20d7361fb24e0c8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/compare_outs.json",
+      "bytes": 21567,
+      "sha256": "3d67ed53f8bf454e95e86f8cac5b1c89080f456af3fdf4a52ee39ae7aefcda39"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/compare_outs.stdout",
+      "bytes": 715,
+      "sha256": "fc2d9ca52bc3b082e82df2ce561711579d3896bc96a92a0337832a6a4caff468"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/fingerprint-probes.json",
+      "bytes": 1667,
+      "sha256": "7cb27d4f407ad8883a8c4ac37c56d22d8a9120d7da120731776b7049ee4cfef5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/residual-prefix-census.json",
+      "bytes": 4387,
+      "sha256": "44e6fdee343cbeb7d686888d7f2977567aaadf0f4260e490446e3de0a9924ea9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/residual-root-vs-propagation.json",
+      "bytes": 11016,
+      "sha256": "394039a374de2066c55319f51f5410b9cfc2130f7ae907b5bee518dbb3e52079"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/show-iface-characterization.json",
+      "bytes": 6165,
+      "sha256": "82c4e86d3c23b8253d05d177800ce8144590f445cf7682eb75671c80b89cec5c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/show-iface/cabal-store__stage2__host__aarch64-apple-darwin__lib__ghc-9.14__GHC.hi.baseline.txt",
+      "bytes": 631687,
+      "sha256": "686fe79fb3e26e6a000fb99ed71bf397a22a6b0ebc54326a7c8087cd79fe000c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/show-iface/cabal-store__stage2__host__aarch64-apple-darwin__lib__ghc-9.14__GHC.hi.check.txt",
+      "bytes": 631687,
+      "sha256": "6cad15852e404b2db77e96fc1d3cd3b5ec32d53597b6a7ebc8b1ffdb7fea70b1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/show-iface/cabal-store__stage2__host__aarch64-apple-darwin__lib__ghc-9.14__Language__Haskell__Syntax.hi.baseline.txt",
+      "bytes": 144541,
+      "sha256": "06ce886e8ef71f846676816b6e43a3f59678c58767177fee3ae8e1e04b1a5d1d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/show-iface/cabal-store__stage2__host__aarch64-apple-darwin__lib__ghc-9.14__Language__Haskell__Syntax.hi.check.txt",
+      "bytes": 144541,
+      "sha256": "c6aa5fb13d99572b0e6d671e7dd04d2ec511b91ed704fdd6f2bbdbf7681f0dff"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/show-iface/cabal-store__stage2__host__aarch64-apple-darwin__lib__ghc-9.14__Language__Haskell__Syntax__Basic.hi.baseline.txt",
+      "bytes": 235153,
+      "sha256": "f631b240e76d945cd7046b3375b8eabd6494975233508e7cccbd84ac7cd24240"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/show-iface/cabal-store__stage2__host__aarch64-apple-darwin__lib__ghc-9.14__Language__Haskell__Syntax__Basic.hi.check.txt",
+      "bytes": 235153,
+      "sha256": "99d4209ced4b34d97fe2b005d088f45fa28f38abbf40af9da62c8d3a278faaa3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/show-iface/cabal-store__stage2__host__aarch64-apple-darwin__lib__ghc-9.14__Language__Haskell__Syntax__Binds.hi.baseline.txt",
+      "bytes": 56555,
+      "sha256": "4e8424fdb8e8bf3fa079d5399446cccef849132137032cb47a6b55352c8eb1bb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/show-iface/cabal-store__stage2__host__aarch64-apple-darwin__lib__ghc-9.14__Language__Haskell__Syntax__Binds.hi.check.txt",
+      "bytes": 56555,
+      "sha256": "e6920e01e5a5be1482897499d871bbb93e3730ad8a90826eb8ac16f8148e479d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/show-iface/cabal-store__stage2__host__aarch64-apple-darwin__lib__ghc-9.14__Language__Haskell__Syntax__ImpExp.hi.baseline.txt",
+      "bytes": 187464,
+      "sha256": "50d7ef9cce0f7591a111a8badc8cbe1ee13fc91b278ae6815f76db4ac75cf424"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/show-iface/cabal-store__stage2__host__aarch64-apple-darwin__lib__ghc-9.14__Language__Haskell__Syntax__ImpExp.hi.check.txt",
+      "bytes": 187464,
+      "sha256": "1d9fa03ae7875a6ae62ac67a48ff2e167f86fa7693cce83b9245de6380f657e3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/show-iface/cabal-store__stage2__host__aarch64-apple-darwin__lib__haddock-api-2.33.0__Paths_haddock_api.hi.baseline.txt",
+      "bytes": 39202,
+      "sha256": "89aaf754d3ff47382731c7356e973f854845f40d84868283a2057cb7f185f43a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/show-iface/cabal-store__stage2__host__aarch64-apple-darwin__lib__haddock-api-2.33.0__Paths_haddock_api.hi.check.txt",
+      "bytes": 39202,
+      "sha256": "89aaf754d3ff47382731c7356e973f854845f40d84868283a2057cb7f185f43a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/show-iface/stage2__build__host__aarch64-apple-darwin__hpc-bin-0.69-hpc__build__hpc__hpc-tmp__Paths_hpc_bin.hi.baseline.txt",
+      "bytes": 38707,
+      "sha256": "7a8b893a9727a2d498be7c07b54124568aa19938d7d4f8d247cdd4502cbbb680"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/show-iface/stage2__build__host__aarch64-apple-darwin__hpc-bin-0.69-hpc__build__hpc__hpc-tmp__Paths_hpc_bin.hi.check.txt",
+      "bytes": 38707,
+      "sha256": "7a8b893a9727a2d498be7c07b54124568aa19938d7d4f8d247cdd4502cbbb680"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/harvest/t1b-closure-verification.json",
+      "bytes": 1179,
+      "sha256": "b354f293cb17311e69b8debfa95f265f418f34d2c0fad490775fec1ed7801319"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/launch-command.json",
       "bytes": 874,
       "sha256": "c015cb125c7f6f51fe684dc26d022b68b0ac2bcfef3609eccd3332154961facd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/nix-build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/nix-build.stderr.log",
+      "bytes": 205393,
+      "sha256": "9572d193e23075a004945dfee788c26f99fac97a2e82cc6f274cbf68ec6af9aa"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/preflight.md",
@@ -23958,6 +24098,16 @@
       "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/preserved-baseline-out.txt",
       "bytes": 71,
       "sha256": "e04edabc96d25aa1ba2b9f80d5c930e6033a023e049b7364df877f35f34512a2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/preserved-check-out.txt",
+      "bytes": 71,
+      "sha256": "be85682db952b364f7214c69ff29e4f0295cc3a3dceb51b6b11d49c79b710158"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/preserved-check-workspace-mirror.txt",
+      "bytes": 59,
+      "sha256": "4ac3d4e9abddc6c03882fac7aa2b6a94ffcdccd98e9ae85afe121c2f956e003f"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/reattach_supervise.py",
@@ -23990,9 +24140,44 @@
       "sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/serial-gates/post-fail-make-check-20260830T221500Z.log",
+      "bytes": 99790,
+      "sha256": "77aed25c49e8d82c53a7a6f5cc383032fc988fbd3af27f8a0d0ede0b4c5e215a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/serial-gates/post-fail-make-check-20260830T221500Z.marker",
+      "bytes": 3,
+      "sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/serial-gates/post-fail-make-ready-20260830T222800Z.log",
+      "bytes": 100219,
+      "sha256": "4403a7e14b6a583af98c8a16e5e26acf9ac0102c6984c7d7135f36bcc6f6ce91"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/serial-gates/post-fail-make-ready-20260830T222800Z.marker",
+      "bytes": 3,
+      "sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/supervise.pid",
+      "bytes": 4,
+      "sha256": "53677d2d33ed62c20b5d1ac133cc3625e9d1c6c842f918366c9873a06cefd1b7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/supervise.stdout",
+      "bytes": 5120,
+      "sha256": "5449f740ecf314e1d2e7ddd1881ec5224940440f09505e0b6fe10eece559ecb0"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/supervise_nix_build.py",
       "bytes": 6137,
       "sha256": "f06c9ecf3a280c8f2d7271ad3d23c7ff22f10a7686fe0312d935cf56d98c41e2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/wrapper.log",
+      "bytes": 5120,
+      "sha256": "5449f740ecf314e1d2e7ddd1881ec5224940440f09505e0b6fe10eece559ecb0"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T211500Z-0020-rev49-t1b-allowlist-same-drv-check-launch-review/README.md",

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "residual-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T224000Z-0020-rev49-t1b-check-stage1-macho-residual-review",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "implementation_permitted": false,
+  "minimal_permitted_fix": null,
+  "heavy_build_permitted": false,
+  "smallest_root_class": "stage1_object_payload_or_codegen_nondet_beyond_uuid",
+  "uuid_codesig_only": false,
+  "path_embed_root": false,
+  "codegen_payload_root": true,
+  "ac6": false,
+  "push": false,
+  "did_not_implement": true,
+  "did_not_launch": true
+}

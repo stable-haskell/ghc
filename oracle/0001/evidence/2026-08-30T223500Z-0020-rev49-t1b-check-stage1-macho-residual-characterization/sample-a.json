@@ -1,0 +1,556 @@
+{
+  "schema_version": 1,
+  "not_an_oracle": true,
+  "rows": [
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghci-9.14/build/libHSghci-9.14.a",
+      "kind": "ar_payload_differs",
+      "n_members": 9,
+      "raw_equal_after_zero_ar_dates": false,
+      "member_kind_counts": {
+        "identical": 2,
+        "payload_or_codegen": 6
+      },
+      "member_samples": [
+        {
+          "member": "BreakArray.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 998,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 6656,
+          "byte_len_b": 6656,
+          "first_diff_offset": 3312
+        },
+        {
+          "member": "BinaryArray.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 1666,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 12832,
+          "byte_len_b": 12832,
+          "first_diff_offset": 8128
+        },
+        {
+          "member": "Message.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 2,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 1123480,
+          "byte_len_b": 1123480,
+          "first_diff_offset": 770300
+        },
+        {
+          "member": "ResolvedBCO.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 20136,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 93520,
+          "byte_len_b": 93520,
+          "first_diff_offset": 59040
+        },
+        {
+          "member": "RemoteTypes.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 7507,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 31680,
+          "byte_len_b": 31680,
+          "first_diff_offset": 15920
+        }
+      ],
+      "total_diff_bytes_raw": 46479
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/libHSCabal-3.17.0.1.a",
+      "kind": "ar_payload_differs",
+      "n_members": 148,
+      "raw_equal_after_zero_ar_dates": false,
+      "member_kind_counts": {
+        "non_macho_payload_diff": 1,
+        "payload_or_codegen": 7
+      },
+      "member_samples": [
+        {
+          "member": "__.SYMDEF",
+          "kind": "non_macho_payload_diff",
+          "len_a": 2970840,
+          "len_b": 2970840
+        },
+        {
+          "member": "Configure.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 16487,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 120528,
+          "byte_len_b": 120528,
+          "first_diff_offset": 78492
+        },
+        {
+          "member": "ComponentsGraph.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 5993,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 33880,
+          "byte_len_b": 33880,
+          "first_diff_offset": 21592
+        },
+        {
+          "member": "ConfiguredComponent.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 16791,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 100096,
+          "byte_len_b": 100096,
+          "first_diff_offset": 67216
+        },
+        {
+          "member": "DescribeUnitId.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 3686,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 19224,
+          "byte_len_b": 19224,
+          "first_diff_offset": 12568
+        }
+      ],
+      "total_diff_bytes_raw": 10306551
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-boot-9.14/build/libHSghc-boot-9.14.a",
+      "kind": "ar_payload_differs",
+      "n_members": 16,
+      "raw_equal_after_zero_ar_dates": false,
+      "member_kind_counts": {
+        "identical": 2,
+        "payload_or_codegen": 6
+      },
+      "member_samples": [
+        {
+          "member": "BaseDir.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 820,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 10144,
+          "byte_len_b": 10144,
+          "first_diff_offset": 5512
+        },
+        {
+          "member": "SizedSeq.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 10494,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 55792,
+          "byte_len_b": 55792,
+          "first_diff_offset": 33992
+        },
+        {
+          "member": "Encoding.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 3830,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 31272,
+          "byte_len_b": 31272,
+          "first_diff_offset": 22320
+        },
+        {
+          "member": "UTF8.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 1274,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 10456,
+          "byte_len_b": 10456,
+          "first_diff_offset": 5232
+        },
+        {
+          "member": "LanguageExtensions.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 45004,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 360696,
+          "byte_len_b": 360696,
+          "first_diff_offset": 222096
+        }
+      ],
+      "total_diff_bytes_raw": 91542
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-toolchain-0.1.0.0/build/libHSghc-toolchain-0.1.0.0.a",
+      "kind": "ar_payload_differs",
+      "n_members": 21,
+      "raw_equal_after_zero_ar_dates": false,
+      "member_kind_counts": {
+        "identical": 6,
+        "payload_or_codegen": 2
+      },
+      "member_samples": [
+        {
+          "member": "Lens.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 1245,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 8376,
+          "byte_len_b": 8376,
+          "first_diff_offset": 4584
+        },
+        {
+          "member": "ParseTriple.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 5007,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 66144,
+          "byte_len_b": 66144,
+          "first_diff_offset": 49640
+        }
+      ],
+      "total_diff_bytes_raw": 86051
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/libHSghc-9.14.a",
+      "kind": "ar_payload_differs",
+      "n_members": 832,
+      "raw_equal_after_zero_ar_dates": false,
+      "member_kind_counts": {
+        "non_macho_payload_diff": 1,
+        "payload_or_codegen": 7
+      },
+      "member_samples": [
+        {
+          "member": "__.SYMDEF",
+          "kind": "non_macho_payload_diff",
+          "len_a": 14133768,
+          "len_b": 14133768
+        },
+        {
+          "member": "GHC.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 66197,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 448048,
+          "byte_len_b": 448048,
+          "first_diff_offset": 309912
+        },
+        {
+          "member": "Names.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 97263,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 1068072,
+          "byte_len_b": 1068072,
+          "first_diff_offset": 603944
+        },
+        {
+          "member": "TH.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 38029,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 596200,
+          "byte_len_b": 596200,
+          "first_diff_offset": 330288
+        },
+        {
+          "member": "PrimOps.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 724661,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 3824448,
+          "byte_len_b": 3824448,
+          "first_diff_offset": 2508600
+        }
+      ],
+      "total_diff_bytes_raw": 114316783
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/build/libHSCabal-syntax-3.17.0.0.a",
+      "kind": "ar_payload_differs",
+      "n_members": 141,
+      "raw_equal_after_zero_ar_dates": false,
+      "member_kind_counts": {
+        "non_macho_payload_diff": 1,
+        "payload_or_codegen": 7
+      },
+      "member_samples": [
+        {
+          "member": "__.SYMDEF",
+          "kind": "non_macho_payload_diff",
+          "len_a": 852216,
+          "len_b": 852216
+        },
+        {
+          "member": "Backpack.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 4346,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 190872,
+          "byte_len_b": 190872,
+          "first_diff_offset": 138696
+        },
+        {
+          "member": "CabalSpecVersion.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 24856,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 263496,
+          "byte_len_b": 263496,
+          "first_diff_offset": 201368
+        },
+        {
+          "member": "Binary.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 1371,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 7360,
+          "byte_len_b": 7360,
+          "first_diff_offset": 4608
+        },
+        {
+          "member": "CharParsing.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 16294,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 126688,
+          "byte_len_b": 126688,
+          "first_diff_offset": 92728
+        }
+      ],
+      "total_diff_bytes_raw": 12006638
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-boot-th-next-9.14/build/libHSghc-boot-th-next-9.14.a",
+      "kind": "ar_payload_differs",
+      "n_members": 14,
+      "raw_equal_after_zero_ar_dates": false,
+      "member_kind_counts": {
+        "identical": 6,
+        "payload_or_codegen": 2
+      },
+      "member_samples": [
+        {
+          "member": "Map.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 2706,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 21696,
+          "byte_len_b": 21696,
+          "first_diff_offset": 15368
+        },
+        {
+          "member": "PprLib.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 15968,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 97688,
+          "byte_len_b": 97688,
+          "first_diff_offset": 60520
+        }
+      ],
+      "total_diff_bytes_raw": 88291
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/libHSCabal-3.17.0.1.a",
+      "kind": "ar_payload_differs",
+      "n_members": 148,
+      "raw_equal_after_zero_ar_dates": false,
+      "member_kind_counts": {
+        "non_macho_payload_diff": 1,
+        "payload_or_codegen": 7
+      },
+      "member_samples": [
+        {
+          "member": "__.SYMDEF",
+          "kind": "non_macho_payload_diff",
+          "len_a": 2970840,
+          "len_b": 2970840
+        },
+        {
+          "member": "Configure.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 15541,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 120528,
+          "byte_len_b": 120528,
+          "first_diff_offset": 83952
+        },
+        {
+          "member": "ComponentsGraph.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 5359,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 33880,
+          "byte_len_b": 33880,
+          "first_diff_offset": 21592
+        },
+        {
+          "member": "ConfiguredComponent.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 17279,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 100096,
+          "byte_len_b": 100096,
+          "first_diff_offset": 67264
+        },
+        {
+          "member": "DescribeUnitId.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 3053,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 19224,
+          "byte_len_b": 19224,
+          "first_diff_offset": 12568
+        }
+      ],
+      "total_diff_bytes_raw": 10263028
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/build/libHSCabal-syntax-3.17.0.0.a",
+      "kind": "ar_payload_differs",
+      "n_members": 141,
+      "raw_equal_after_zero_ar_dates": false,
+      "member_kind_counts": {
+        "non_macho_payload_diff": 1,
+        "payload_or_codegen": 7
+      },
+      "member_samples": [
+        {
+          "member": "__.SYMDEF",
+          "kind": "non_macho_payload_diff",
+          "len_a": 852216,
+          "len_b": 852216
+        },
+        {
+          "member": "Backpack.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 9038,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 190872,
+          "byte_len_b": 190872,
+          "first_diff_offset": 138696
+        },
+        {
+          "member": "CabalSpecVersion.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 22940,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 263496,
+          "byte_len_b": 263496,
+          "first_diff_offset": 201368
+        },
+        {
+          "member": "Binary.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 1214,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 7360,
+          "byte_len_b": 7360,
+          "first_diff_offset": 4608
+        },
+        {
+          "member": "CharParsing.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 15588,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 126688,
+          "byte_len_b": 126688,
+          "first_diff_offset": 92728
+        }
+      ],
+      "total_diff_bytes_raw": 11762202
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghci-9.14/libHSghci-9.14.a",
+      "kind": "ar_payload_differs",
+      "n_members": 9,
+      "raw_equal_after_zero_ar_dates": false,
+      "member_kind_counts": {
+        "identical": 2,
+        "payload_or_codegen": 6
+      },
+      "member_samples": [
+        {
+          "member": "BreakArray.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 998,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 6656,
+          "byte_len_b": 6656,
+          "first_diff_offset": 3312
+        },
+        {
+          "member": "BinaryArray.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 1666,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 12832,
+          "byte_len_b": 12832,
+          "first_diff_offset": 8128
+        },
+        {
+          "member": "Message.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 2,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 1123480,
+          "byte_len_b": 1123480,
+          "first_diff_offset": 770300
+        },
+        {
+          "member": "ResolvedBCO.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 20136,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 93520,
+          "byte_len_b": 93520,
+          "first_diff_offset": 59040
+        },
+        {
+          "member": "RemoteTypes.o",
+          "kind": "payload_or_codegen",
+          "total_diff_bytes": 7507,
+          "path_class": "none",
+          "masked_uuid_codesig_equal": false,
+          "byte_len_a": 31680,
+          "byte_len_b": 31680,
+          "first_diff_offset": 15920
+        }
+      ],
+      "total_diff_bytes_raw": 46479
+    }
+  ]
+}
