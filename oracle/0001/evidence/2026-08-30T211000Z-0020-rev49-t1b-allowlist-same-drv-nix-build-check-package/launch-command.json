@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "kind": "launch-command",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package",
+  "bound_head": "d0c38ce5315d415aa0740236ab7832aefde337c9",
+  "bound_authorized_head": "b79409a5c4ba2e0aad31a1b6f7273ffa3dcb5598",
+  "argv": [
+    "python3",
+    "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/supervise_nix_build.py"
+  ],
+  "nix_argv": [
+    "nix-build",
+    "/nix/store/amgpg9ijrzhq09glqb9wbrih4r93vi51-ghc-jvm-native-oracle-9.14.drv",
+    "--check",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "-o",
+    ".cache/native-ghc-standing-auth-rev49-t1b-allowlist-nix-build-check"
+  ],
+  "rule14": true,
+  "ac6": false,
+  "push": false,
+  "recorded_at": "2026-08-30T21:20:11Z"
+}
