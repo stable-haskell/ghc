@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5033,
+  "file_count": 5036,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 137856,
-      "sha256": "0274668d5aefc5742a146ec068ef25c3d637db6ce22ea72bda39518ee638a8b3"
+      "bytes": 138468,
+      "sha256": "6872ba7440e61cf0cb1ff64fec875f186ee5ed2759f5b26fc3ceda2c44e942df"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -23738,6 +23738,21 @@
       "path": "oracle/0001/evidence/2026-08-30T171000Z-0020-rev49-t1-check-residual-adversarial-review/verdict.json",
       "bytes": 893,
       "sha256": "8ca42974edbec1fad609c4733d60c9a4614df2aa4fd846ce9d7301a242da6474"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T192000Z-0020-review-gate-54-since-review-496/README.md",
+      "bytes": 408,
+      "sha256": "b0158bac51a70fb5253a57e7d7c0224ab87c207e2aec449f2e3fffc4348dfafe"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T192000Z-0020-review-gate-54-since-review-496/findings.json",
+      "bytes": 771,
+      "sha256": "ed97774f62dff1d50b9cd76208cfed3199d5ea78f9e07b29b249014c742f765d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T192000Z-0020-review-gate-54-since-review-496/review.json",
+      "bytes": 1970,
+      "sha256": "4ac6b062fc6bcd964527c6bd0a17969b9768091a580392e39e901ff258cfc035"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

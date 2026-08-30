@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "review-gate-findings",
+  "not_an_oracle": true,
+  "open_p0": [],
+  "open_p1": [
+    {"id": "t1b-sticky-haddock-hpc", "summary": "Paths_haddock_api and Paths_hpc_bin sticky src_hash outside T1 allowlist"},
+    {"id": "stage1-object-nondet", "summary": "Stage1 .o diffs remain with closed stage1 .hi"},
+    {"id": "t1-discovery-darwin-scoped", "summary": "T1 .drv discovery unproven off Darwin hash-rewrite"}
+  ],
+  "open_p2": [
+    {"id": "propagation-sampled", "summary": "First-100 s2 ghc .hi propagation not exhaustive"},
+    {"id": "show-iface-underparse", "summary": "show-iface-characterization.json null src hashes"},
+    {"id": "expectedFailure-t1b", "summary": "T1b failing-first behind expectedFailure until implement"}
+  ]
+}

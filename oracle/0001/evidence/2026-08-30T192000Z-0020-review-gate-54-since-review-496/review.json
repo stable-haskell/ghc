@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "kind": "repository_review_gate_54_since_review_496",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-30T192000Z-0020-review-gate-54-since-review-496",
+  "last_review_tag": "review-496",
+  "commits_since_review": 54,
+  "commits_at_head": "43922c0ef8a2dd63d824176255c9d4bae87c958c",
+  "head_short": "43922c0",
+  "recommended_tag": "review-546",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "feature_work_permitted": true,
+  "feature_work_note": "Hard stop cleared by this review record + review-546 tag; Goal 0020 residual path only; T1b still needs independent implement review before edit/heavy build",
+  "live_probe_permitted": false,
+  "fix_permitted": false,
+  "t1b_implement_permitted_without_fresh_review": false,
+  "ac6": false,
+  "push": false,
+  "scope": [
+    "CG argv capture through Option A Cabal-only Paths placeholder",
+    "L1 rts-headers UsageFile inject + first realization + same-drv closed stage1 .hi",
+    "T1 tool-Paths normalize discovery wire + first realization success",
+    "T1 same-drv --check FAIL; sticky Paths_haddock_api/Paths_hpc_bin residual; 171000Z ACCEPT-WITH-ERRATA"
+  ],
+  "open_p0_count": 0,
+  "open_p1_count": 3,
+  "open_p2_count": 3,
+  "p1": [
+    "T1 allowlist incomplete: sticky Paths_haddock_api / Paths_hpc_bin (candidate T1b)",
+    "Stage1 .o nondeterminism remains after L1/T1 .hi closure",
+    "T1 declared-out discovery Darwin/--check scoped; Linux .drv readability unproven"
+  ],
+  "p2": [
+    "s2 ghc .hi propagation claim sampled (first 100), not exhaustive",
+    "show-iface-characterization.json under-parses sticky fields",
+    "@expectedFailure masks T1b failing-first until implement removes decorator"
+  ],
+  "verdict_text": "Architecture/correctness/security/resource review ACCEPT-WITH-ERRATA at 54 commits since review-496. Tag review-546. AC6 false. T1b two-basename allowlist may proceed only after fresh independent implement review; no heavy build until then."
+}
