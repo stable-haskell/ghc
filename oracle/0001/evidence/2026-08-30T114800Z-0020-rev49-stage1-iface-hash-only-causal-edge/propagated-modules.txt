@@ -1,0 +1,16 @@
+cabal-store/stage1/build/aarch64-apple-darwin/lib/happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1/Happy/Backend/GLR/ProduceCode.hi
+cabal-store/stage1/build/aarch64-apple-darwin/lib/happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803/Happy/Backend/LALR/ProduceCode.hi
+stage1/build/build/aarch64-apple-darwin/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/build/alex/alex-tmp/Main.hi
+stage1/build/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/build/happy/happy-tmp/Main.hi
+stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1/build/backend-glr/Happy/Backend/GLR/ProduceCode.hi
+stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803/build/backend-lalr/Happy/Backend/LALR/ProduceCode.hi
+stage1/build/host/aarch64-apple-darwin/hsc2hs-0.68.10-hsc2hs/build/hsc2hs/hsc2hs-tmp/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/hsc2hs-0.68.10-hsc2hs/build/hsc2hs/hsc2hs-tmp/Main.hi
+stage1/build/host/aarch64-apple-darwin/hsc2hs-0.68.10-hsc2hs/build/hsc2hs/hsc2hs-tmp/Main.hi
+stage1/src/alex-3.5.4.0/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/build/alex/alex-tmp/Main.hi
+stage1/src/happy-2.1.7/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/build/happy/happy-tmp/Main.hi
+stage1/src/happy-lib-2.1.7/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1/build/backend-glr/Happy/Backend/GLR/ProduceCode.hi
+stage1/src/happy-lib-2.1.7/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803/build/backend-lalr/Happy/Backend/LALR/ProduceCode.hi
+cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/ByteCode/Asm.hi
+cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/StgToCmm/Layout.hi
+stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/ByteCode/Asm.hi
+stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/StgToCmm/Layout.hi

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "kind": "causal-edge-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge",
+  "first_verified_causal_edge": "paths_tool_abi_src_to_iface_hash_only_via_usage_hash",
+  "true_root_count": 24,
+  "true_root_class": "opaque_interface_hash_only",
+  "fix_proposed": false,
+  "ac6": false,
+  "next": "Diagnose opaque Platform/Heap.Layout/TagCheck interface_hash without re-placeholdering tool Paths; no heavy build until proven minimal fix + independent review."
+}

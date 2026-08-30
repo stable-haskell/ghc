@@ -1,0 +1,725 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9084,
+         got    9084
+Way: Wanted ,
+     got    
+interface Main 9084
+  interface hash: 493603173bed414e7bea0abad11fd3a9
+  ABI hash: 922e9cd686e47aa7d21f3af18f664193
+  export-list hash: ae10e7e8b35fc4af697c159795da6bb4
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  flag hash: 3d0bc612f23c245e0ee310bdbbed7ef9
+  opt_hash: 2baa0e49ee665c1a3b757eaa86d4f5f6
+  hpc_hash: 93b885adfe0da089cdf634904fd59f71
+  plugin_hash: ad164012d6b1e14942349d58b1132007
+  src_hash: 9e12514d365f6aa48924eaa66f81939f
+  sig of: Nothing
+  used TH splices: False
+  where
+exports:
+  main
+direct module dependencies: happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab:Paths_happy
+boot module dependencies:
+direct package dependencies: base-4.19.2.0
+                             happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1
+                             happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803
+                             happy-lib-2.1.7-l-frontend-d1071389860fd5c122949fa11d16b3fbb8a5641ccfa821a24decc583f64999a0
+                             happy-lib-2.1.7-l-grammar-02298301e15785ccbf1ad6c622cb7bc35feb55e5525560cd2d34e5d6c8c4c75e
+                             happy-lib-2.1.7-l-tabular-f6c6d9a86b8355bdf59d404cbe4d5e009aa6276ebc2be4bb59fce274c0e56478
+plugin package dependencies:
+orphans: GHC.Base GHC.Float GHC.Prim.Ext Happy.Frontend.ParseMonad
+family instance modules: Control.Applicative Control.Arrow
+                         Data.Array.Byte Data.Complex Data.Functor.Compose
+                         Data.Functor.Const Data.Functor.Identity Data.Functor.Product
+                         Data.Functor.Sum Data.Monoid Data.Semigroup Data.Semigroup.Internal
+                         Data.Type.Ord Data.Version GHC.Generics GHC.IO.Exception GHC.IsList
+                         GHC.RTS.Flags Data.IntSet.Internal Data.Map.Internal
+                         Data.Set.Internal Control.DeepSeq GHC.ForeignSrcLang.Type
+                         GHC.LanguageExtensions.Type Text.PrettyPrint.Annotated.HughesPJ
+                         Text.PrettyPrint.HughesPJ Language.Haskell.TH.Syntax
+                         Control.Monad.Trans.Accum Control.Monad.Trans.Cont
+                         Control.Monad.Trans.Except Control.Monad.Trans.Identity
+                         Control.Monad.Trans.Maybe Control.Monad.Trans.RWS.CPS
+                         Control.Monad.Trans.RWS.Lazy Control.Monad.Trans.RWS.Strict
+                         Control.Monad.Trans.Reader Control.Monad.Trans.Select
+                         Control.Monad.Trans.State.Lazy Control.Monad.Trans.State.Strict
+                         Control.Monad.Trans.Writer.CPS Control.Monad.Trans.Writer.Lazy
+                         Control.Monad.Trans.Writer.Strict
+import  -/  Control.Monad e36ffab7e28c705c37ddb44989659496
+import  -/  Data.Char 0fd6d047cb310554773c8ab488d4ef2f
+import  -/  Data.Either 4805105be9a67294307d2a890fcfb8f2
+import  -/  Data.Foldable bb55c229e9f8cfcd3c6ce90c5c41708c
+import  -/  Data.List 8018b5a1c2b1b7f76a84b3effc27038a
+import  -/  Data.OldList 02c92810c3719d3427ed1370d572dcb1
+import  -/  Data.Tuple 782687c8cb23604c3720ade056250b01
+import  -/  Data.Version 2bd3e597effcbb2b30ff8760cabfe249
+import  -/  GHC.Base 7005ab33aeb89db631d4bff83b554cb0
+import  -/  GHC.Err 11ea4cbbd8bfcd255f312f0e2991d5d3
+import  -/  GHC.IO.Exception 1d72c3394a2580d63d7a9074901c900b
+import  -/  GHC.IO.Handle.Text e22b4ce82865f09ceb76a6f33094003a
+import  -/  GHC.IO.StdHandles d5b200bd29032bf8c02a8e6ae19911be
+import  -/  GHC.List 3e7ee9bd832c5399e1d3060bb4c4f383
+import  -/  GHC.Num 8dbd961deb5127fab9ac9d203a4ee37f
+import  -/  GHC.Show 5a2b2726b9bd0a310d2549ac2f2cac99
+import  -/  GHC.Unicode 9806299c9d5f9b9d54bea4718f725986
+import  -/  Prelude cdb3bcad7e4db43703bf928ea9dd689b
+import  -/  System.Console.GetOpt c6a67e69f0b6305ec97e07c71c42b85c
+import  -/  System.Environment b68558d4ba778d86983542cfe8954301
+import  -/  System.Exit c57dda484b47c71f09252ff8754277ea
+import  -/  System.IO 8460734726cfad6ab78a2d5c7b917893
+import  -/  GHC.Classes edf48f98cea918f56491bf2c2a437e60
+import  -/  GHC.Types d21e9113c2eb756e6c8f3cebc313e0b2
+import  -/  happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab:Paths_happy 0689c288f5ea937ce5667610fec9492d
+  exports: b21babc04eda8fc0a431d48a2fe7fa29
+  version 23b95faca5ec7dc0a9e9a15274cf03b1
+import  -/  Happy.Backend.GLR 36aca24d8296dbf7d474ca78638807aa
+import  -/  Happy.Backend.GLR.ProduceCode 7841b42a628db290bc1bbd94f8a11126
+import  -/  Happy.Backend.LALR c49e6ebf4c9ea0a3684cb9510dc86484
+import  -/  Happy.Backend.LALR.ProduceCode 12d48df1c365268bea4c9f174e715ab7
+import  -/  Happy.Frontend ee08e47ffc688fc19fae7e287e92eb02
+import  -/  Happy.Frontend.AbsSyn c830124c38aebc021daecddd98feff55
+import  -/  Happy.Frontend.Mangler 26b0c89387c2e0a24ded874f69ae9c09
+import  -/  Happy.Frontend.PrettyGrammar f56ee18c76163e223a2c8f38ee2be45a
+import  -/  Happy.Grammar 713e19c44eb639d54ebe8316d5b170da
+import  -/  Happy.Tabular ce6550223bf2f6bd39f94e56cace9600
+import  -/  Happy.Tabular.Info b46d7ea25f3a302b3e720be91052092f
+addDependentFile "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/lib/ghc-9.8.4/lib/../lib/aarch64-osx-ghc-9.8.4/rts-1.0.2/include/ghcversion.h" 31d62eba44e78e070c4557f755d228e1
+addDependentFile ".p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/build/happy/autogen/cabal_macros.h" 584ab95de4c5bd9b56f233e2981b8aa1
+d13a4d30d19900cd532def71472f97b5
+  $fEqCLIFlags :: GHC.Classes.Eq CLIFlags
+  DFunId
+  [TagSig: <TagProper>, LambdaFormInfo: LFCon[GHC.Classes.C:Eq],
+   Inline: CONLIKE,
+   Unfolding: DFun:. @CLIFlags $fEqCLIFlags_$c== $fEqCLIFlags_$c/=]
+859059017bc095bb93336083a07bd36b
+  $fEqCLIFlags1 :: ()
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+28d16d0fea9b6ebbb0c6cce52dc167b2
+  $fEqCLIFlags_$c/= :: CLIFlags -> CLIFlags -> GHC.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SL><SL>, Inline: (sat-args=2),
+   Unfolding: Core: StableUser <2,FalseFalse>
+              \ (x['GHC.Types.Many] :: CLIFlags)
+                (y['GHC.Types.Many] :: CLIFlags) ->
+              case $fEqCLIFlags_$c== x y of wild {
+                GHC.Types.False -> GHC.Types.True
+                GHC.Types.True -> GHC.Types.False }]
+e961805bf021a61aff3f0d288a31e4ac
+  $fEqCLIFlags_$c== :: CLIFlags -> CLIFlags -> GHC.Types.Bool
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <SL><SL>,
+   Unfolding: Core: <vanilla>
+              \ (a['GHC.Types.Many] :: CLIFlags)
+                (b['GHC.Types.Many] :: CLIFlags) ->
+              case GHC.Prim.dataToTag# @CLIFlags a of a# { DEFAULT ->
+              case GHC.Prim.dataToTag# @CLIFlags b of b# { DEFAULT ->
+              case GHC.Prim./=# a# b# of ds {
+                DEFAULT
+                -> case a of wild {
+                     DEFAULT -> GHC.Types.True
+                     OptInfoFile a1
+                     -> case b of wild1 {
+                          DEFAULT -> case $fEqCLIFlags1 ret_ty GHC.Types.Bool of {}
+                          OptInfoFile b1
+                          -> case GHC.Prim.dataToTag#
+                                    @(GHC.Maybe.Maybe [GHC.Types.Char])
+                                    a1 of a#1 { DEFAULT ->
+                             case GHC.Prim.dataToTag#
+                                    @(GHC.Maybe.Maybe [GHC.Types.Char])
+                                    b1 of b#1 { DEFAULT ->
+                             case GHC.Prim./=# a#1 b#1 of ds1 {
+                               DEFAULT
+                               -> case a1 of wild2 {
+                                    GHC.Maybe.Nothing -> GHC.Types.True
+                                    GHC.Maybe.Just a2
+                                    -> case b1 of wild3 {
+                                         GHC.Maybe.Nothing
+                                         -> case GHC.Maybe.$fEqMaybe1 ret_ty GHC.Types.Bool of {}
+                                         GHC.Maybe.Just b2 -> GHC.Base.eqString a2 b2 } }
+                               1# -> GHC.Types.False } } } }
+                     OptPrettyFile a1
+                     -> case b of wild1 {
+                          DEFAULT -> case $fEqCLIFlags1 ret_ty GHC.Types.Bool of {}
+                          OptPrettyFile b1
+                          -> case GHC.Prim.dataToTag#
+                                    @(GHC.Maybe.Maybe [GHC.Types.Char])
+                                    a1 of a#1 { DEFAULT ->
+                             case GHC.Prim.dataToTag#
+                                    @(GHC.Maybe.Maybe [GHC.Types.Char])
+                                    b1 of b#1 { DEFAULT ->
+                             case GHC.Prim./=# a#1 b#1 of ds1 {
+                               DEFAULT
+                               -> case a1 of wild2 {
+                                    GHC.Maybe.Nothing -> GHC.Types.True
+                                    GHC.Maybe.Just a2
+                                    -> case b1 of wild3 {
+                                         GHC.Maybe.Nothing
+                                         -> case GHC.Maybe.$fEqMaybe1 ret_ty GHC.Types.Bool of {}
+                                         GHC.Maybe.Just b2 -> GHC.Base.eqString a2 b2 } }
+                               1# -> GHC.Types.False } } } }
+                     OptTemplate a1
+                     -> case b of wild1 {
+                          DEFAULT -> case $fEqCLIFlags1 ret_ty GHC.Types.Bool of {}
+                          OptTemplate b1 -> GHC.Base.eqString a1 b1 }
+                     OptMagicName a1
+                     -> case b of wild1 {
+                          DEFAULT -> case $fEqCLIFlags1 ret_ty GHC.Types.Bool of {}
+                          OptMagicName b1 -> GHC.Base.eqString a1 b1 }
+                     OptOutputFile a1
+                     -> case b of wild1 {
+                          DEFAULT -> case $fEqCLIFlags1 ret_ty GHC.Types.Bool of {}
+                          OptOutputFile b1 -> GHC.Base.eqString a1 b1 } }
+                1# -> GHC.Types.False } } }]
+c53a45f7e44c1d1453fad6945488ce61
+  $tc'DumpAction :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                12193497177248717038#Word64
+                11830259109565755225#Word64
+                $trModule
+                $tc'DumpAction2
+                0#
+                $tc'DumpAction1]
+84f4812c5db3f7862d16df3d9ffe4e40
+  $tc'DumpAction1 :: GHC.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.KindRepTyConApp], Inline: [~]]
+d27b84ff2774983b9a3c6cb65cc3c61a
+  $tc'DumpAction2 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'DumpAction3]
+38dc03593d028c6d41064cefaccd667c
+  $tc'DumpAction3 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'DumpAction"#]
+d2c19ff8bb34b975fd9ad9aa195486e9
+  $tc'DumpGoto :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                11429390491051719577#Word64
+                6479137250963376119#Word64
+                $trModule
+                $tc'DumpGoto1
+                0#
+                $tc'DumpAction1]
+9d00a8a0f44e45c36c3336283a31f3e3
+  $tc'DumpGoto1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'DumpGoto2]
+6226bc088a00688bc993013993631fd7
+  $tc'DumpGoto2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'DumpGoto"#]
+fe29637f5a78111c2db6894881666128
+  $tc'DumpHelp :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                7042034131087383653#Word64
+                15719583392148395231#Word64
+                $trModule
+                $tc'DumpHelp1
+                0#
+                $tc'DumpAction1]
+6302fddc397d425e1adba577f306f246
+  $tc'DumpHelp1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'DumpHelp2]
+ad17880c53fc28bf93e98892cbf306e6
+  $tc'DumpHelp2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'DumpHelp"#]
+6657baeb6e51ca45ac87636d31a16c7a
+  $tc'DumpLA :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                6463854983073923187#Word64
+                11462375854459691216#Word64
+                $trModule
+                $tc'DumpLA1
+                0#
+                $tc'DumpAction1]
+9b1cdbedd443613d1370c78597d64943
+  $tc'DumpLA1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'DumpLA2]
+05671bf983f32819bbadad82785fba80
+  $tc'DumpLA2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'DumpLA"#]
+e2db21bc06c11426ce3aecae43be6859
+  $tc'DumpLR0 :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                5686028788507710389#Word64
+                13705573593624519668#Word64
+                $trModule
+                $tc'DumpLR1
+                0#
+                $tc'DumpAction1]
+702f82a7c84bed56b341254a9d2cd78b
+  $tc'DumpLR1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'DumpLR2]
+f1c8ae33f21264cfec0a1e5bfc58ec99
+  $tc'DumpLR2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'DumpLR0"#]
+fe5625d44ea11586e23ba408212f2972
+  $tc'DumpMangle :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                14483778022198342877#Word64
+                16230803069995534808#Word64
+                $trModule
+                $tc'DumpMangle1
+                0#
+                $tc'DumpAction1]
+ac90a2a89c9194c848b36c5f8b71313f
+  $tc'DumpMangle1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'DumpMangle2]
+bdcb945460ec34a8b6cd43383c192e34
+  $tc'DumpMangle2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'DumpMangle"#]
+8fb69c21b9b099ef68dac19721c43c5a
+  $tc'DumpNumericVersion :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                5697526685710119044#Word64
+                13834137778689091206#Word64
+                $trModule
+                $tc'DumpNumericVersion1
+                0#
+                $tc'DumpAction1]
+7129871cf89223074d93a0136367f852
+  $tc'DumpNumericVersion1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TrNameS $tc'DumpNumericVersion2]
+81e2beffa4c471f73e1d54971a5ce4c6
+  $tc'DumpNumericVersion2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'DumpNumericVersion"#]
+312b89ee2c8a4f40b958afc153a136db
+  $tc'DumpVersion :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                4976455767275316479#Word64
+                15943867346466364557#Word64
+                $trModule
+                $tc'DumpVersion1
+                0#
+                $tc'DumpAction1]
+799be7cc1e6ee1057fccef38abb3f854
+  $tc'DumpVersion1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'DumpVersion2]
+d6c6bf098a58884010a633a84d963968
+  $tc'DumpVersion2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'DumpVersion"#]
+35651e72802165fd34a9235715ad1351
+  $tc'OptArrayTarget :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                11107235869112255784#Word64
+                10249116114740173299#Word64
+                $trModule
+                $tc'OptArrayTarget1
+                0#
+                $tc'DumpAction1]
+82980e3fc8f36303e8002a13588f4cd7
+  $tc'OptArrayTarget1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'OptArrayTarget2]
+c0ec56e7895e89ddf9103c6bae970000
+  $tc'OptArrayTarget2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'OptArrayTarget"#]
+f903fbec8fbf30a750ccf905269b6e35
+  $tc'OptDebugParser :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                4510858108158832391#Word64
+                17517951277977625821#Word64
+                $trModule
+                $tc'OptDebugParser1
+                0#
+                $tc'DumpAction1]
+dbc707b5af07bb04b95f797dc41cf3ac
+  $tc'OptDebugParser1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'OptDebugParser2]
+5eb23f2228c04ad9232fd55fd7af51f0
+  $tc'OptDebugParser2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'OptDebugParser"#]
+42a3d76bf0935a32378aa4e707dab076
+  $tc'OptGLR :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                3222805069840961566#Word64
+                5178318301766545969#Word64
+                $trModule
+                $tc'OptGLR1
+                0#
+                $tc'DumpAction1]
+82510e1927e966f8dc05a224fbbced11
+  $tc'OptGLR1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'OptGLR2]
+3e30e4d42d960df4ac0d029d244a95bc
+  $tc'OptGLR2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'OptGLR"#]
+abaa19b1eca979f16347dd24ed8d9dbe
+  $tc'OptGLR_Decode :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                6711829605210021205#Word64
+                10628974974771880036#Word64
+                $trModule
+                $tc'OptGLR_Decode1
+                0#
+                $tc'DumpAction1]
+c2a5c5ee8ac11d01f0f38a92089c2051
+  $tc'OptGLR_Decode1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'OptGLR_Decode2]
+2ff22a42c24ee309c339aae460b3b0ec
+  $tc'OptGLR_Decode2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'OptGLR_Decode"#]
+dfbd96039b48ae8ba00944d67aba98c3
+  $tc'OptGLR_Filter :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                15563088326656229513#Word64
+                2742181485919235758#Word64
+                $trModule
+                $tc'OptGLR_Filter1
+                0#
+                $tc'DumpAction1]
+1c2754df36572a6adc91aa0fc7b0624a
+  $tc'OptGLR_Filter1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'OptGLR_Filter2]
+ef9331bdcbc300211c28474553fa0843
+  $tc'OptGLR_Filter2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'OptGLR_Filter"#]
+855475eb323d62edc351af5c26a79c0f
+  $tc'OptGhcTarget :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                5044417433529084443#Word64
+                17013502215376679287#Word64
+                $trModule
+                $tc'OptGhcTarget1
+                0#
+                $tc'DumpAction1]
+26e3a0b3059e706ad16435020da0d190
+  $tc'OptGhcTarget1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'OptGhcTarget2]
+179d0a30ae027dc95696e78a6328c10a
+  $tc'OptGhcTarget2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'OptGhcTarget"#]
+9c5bbd3b9feedeaf9c2b8d2007cf6642
+  $tc'OptInfoFile :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                14660154350709526932#Word64
+                13601999041725708078#Word64
+                $trModule
+                $tc'OptInfoFile2
+                0#
+                $tc'OptInfoFile1]
+6910815a9900985b30911d4ed879c021
+  $tc'OptInfoFile1 :: GHC.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.KindRepFun], Inline: [~]]
+3fe3f0c9852a375820e7ad3165ff6207
+  $tc'OptInfoFile2 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'OptInfoFile3]
+afc800184b97886226b18ade4560a9be
+  $tc'OptInfoFile3 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'OptInfoFile"#]
+aab493283a2a95e8ee378c84000ff607
+  $tc'OptMagicName :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                6641240395438017442#Word64
+                17098859876282695610#Word64
+                $trModule
+                $tc'OptMagicName2
+                0#
+                $tc'OptMagicName1]
+766ad1bb456691344dd2e9d5ff71255b
+  $tc'OptMagicName1 :: GHC.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.KindRepFun], Inline: [~]]
+a90d209dcf42965331849636a1a529d8
+  $tc'OptMagicName2 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'OptMagicName3]
+a85a3f383a1ae98ce55acaba4acb442b
+  $tc'OptMagicName3 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'OptMagicName"#]
+f4e8b4f0ec4112d829c5484ce0f5d06d
+  $tc'OptOutputFile :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                17153343436699527230#Word64
+                4954753762087903609#Word64
+                $trModule
+                $tc'OptOutputFile1
+                0#
+                $tc'OptMagicName1]
+cebddc1bb8e45318f1a6b231b25e0e62
+  $tc'OptOutputFile1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'OptOutputFile2]
+a6364b3fba09d8204864fe7b60a31491
+  $tc'OptOutputFile2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'OptOutputFile"#]
+8f32767dd9635f2cbc12cc840d45daec
+  $tc'OptPrettyFile :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                4232309255875007703#Word64
+                17603031404336757210#Word64
+                $trModule
+                $tc'OptPrettyFile1
+                0#
+                $tc'OptInfoFile1]
+d73dc3cd29dcc2be668c8f904f45db8d
+  $tc'OptPrettyFile1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'OptPrettyFile2]
+77e4beb37f1342e5f1c769ad1be54d18
+  $tc'OptPrettyFile2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'OptPrettyFile"#]
+8611752bfae6089c54a4d11caa311026
+  $tc'OptStrict :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                1451551360832041143#Word64
+                17645818446911221937#Word64
+                $trModule
+                $tc'OptStrict1
+                0#
+                $tc'DumpAction1]
+02027b140b310a26b7e52e5d69655a94
+  $tc'OptStrict1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'OptStrict2]
+3bd3815adb69147bc24f28ac34182105
+  $tc'OptStrict2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'OptStrict"#]
+4457315b882cab3bc65635a1599aa30d
+  $tc'OptTemplate :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                14164829206356521859#Word64
+                11038381266306831635#Word64
+                $trModule
+                $tc'OptTemplate1
+                0#
+                $tc'OptMagicName1]
+dfd15e6f776dd58585b8003deda20792
+  $tc'OptTemplate1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'OptTemplate2]
+6c30492a74487e65705350286b570bcd
+  $tc'OptTemplate2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'OptTemplate"#]
+ed95e3e2ad333fc1c35e939f1a259347
+  $tc'OptUseCoercions :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                13087228682498980699#Word64
+                11572289839272685536#Word64
+                $trModule
+                $tc'OptUseCoercions1
+                0#
+                $tc'DumpAction1]
+4c958270d3394184d1d60f85af7abe8b
+  $tc'OptUseCoercions1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'OptUseCoercions2]
+9cf670b0f1db304319a995350cf3ea9a
+  $tc'OptUseCoercions2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'OptUseCoercions"#]
+2eba9795afa50098e84d9c6979c4b037
+  $tcCLIFlags :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                7069812120265583200#Word64
+                12987296203520876004#Word64
+                $trModule
+                $tcCLIFlags1
+                0#
+                GHC.Types.krep$*]
+927151c62b2c891e828725a9b9bd73b5
+  $tcCLIFlags1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tcCLIFlags2]
+56cd1801d40c07dd99488c0e4fd77eb3
+  $tcCLIFlags2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "CLIFlags"#]
+bc95e6d661715f12cdb0cfd0b9bc49d9
+  $trModule :: GHC.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.Module],
+   Unfolding: Core: <vanilla> GHC.Types.Module $trModule3 $trModule1]
+f26c28379db70b2ab7af5245ad19093c
+  $trModule1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $trModule2]
+7ea49a6622d2ec45923f3303bcd12415
+  $trModule2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Main"#]
+d457edc5e66243585140581510013a59
+  $trModule3 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $trModule4]
+15c18d3c3e70d4677d323b313f57c8be
+  $trModule4 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab"#]
+2635695bcc0141c758627c0a24e8c4dc
+  type CLIFlags :: *
+  data CLIFlags
+    = DumpMangle
+    | DumpLR0
+    | DumpAction
+    | DumpGoto
+    | DumpLA
+    | DumpVersion
+    | DumpNumericVersion
+    | DumpHelp
+    | OptInfoFile (GHC.Maybe.Maybe GHC.Base.String)
+    | OptPrettyFile (GHC.Maybe.Maybe GHC.Base.String)
+    | OptTemplate GHC.Base.String
+    | OptMagicName GHC.Base.String
+    | OptGhcTarget
+    | OptArrayTarget
+    | OptUseCoercions
+    | OptDebugParser
+    | OptStrict
+    | OptOutputFile GHC.Base.String
+    | OptGLR
+    | OptGLR_Decode
+    | OptGLR_Filter
+35208a229d67638827d993ed14976ee5
+  main :: GHC.Types.IO ()
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              main1 `cast` (Sym (GHC.Types.N:IO[0] <()>_R))]
+a947e8519ea79727c5773f153766021a
+  main1 ::
+    GHC.Prim.State# GHC.Prim.RealWorld
+    -> (# GHC.Prim.State# GHC.Prim.RealWorld, () #)
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>]
+c14b05045d59f0d7da2c237085e8986b
+  main2 ::
+    GHC.Prim.State# GHC.Prim.RealWorld
+    -> (# GHC.Prim.State# GHC.Prim.RealWorld, () #)
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              GHC.TopHandler.runMainIO1
+                @()
+                main1 `cast` (Sym (GHC.Types.N:IO[0] <()>_R))]
+instance GHC.Classes.Eq [CLIFlags] = $fEqCLIFlags
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

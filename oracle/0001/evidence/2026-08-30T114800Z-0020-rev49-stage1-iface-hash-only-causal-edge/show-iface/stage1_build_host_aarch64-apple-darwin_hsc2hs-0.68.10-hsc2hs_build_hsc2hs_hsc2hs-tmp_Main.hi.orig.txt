@@ -1,0 +1,195 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9084,
+         got    9084
+Way: Wanted ,
+     got    
+interface Main 9084
+  interface hash: fc4e721db1180171e533d4f0c9cc65a3
+  ABI hash: bd4dd0a8d27130b5d13951b1ee4ed05f
+  export-list hash: c22729380045299e7a963d03af47b680
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  flag hash: 6104e69b590a0f3f8d315079b8cdd73e
+  opt_hash: 2baa0e49ee665c1a3b757eaa86d4f5f6
+  hpc_hash: 93b885adfe0da089cdf634904fd59f71
+  plugin_hash: ad164012d6b1e14942349d58b1132007
+  src_hash: 4a8757464a81c921a394d1366cf5afc8
+  sig of: Nothing
+  used TH splices: False
+  where
+exports:
+  main
+direct module dependencies: hsc2hs-0.68.10-hsc2hs:Common
+                            hsc2hs-0.68.10-hsc2hs:Compat.ResponseFile
+                            hsc2hs-0.68.10-hsc2hs:CrossCodegen
+                            hsc2hs-0.68.10-hsc2hs:DirectCodegen hsc2hs-0.68.10-hsc2hs:Flags
+                            hsc2hs-0.68.10-hsc2hs:HSCParser hsc2hs-0.68.10-hsc2hs:Paths_hsc2hs
+boot module dependencies:
+direct package dependencies: base-4.19.2.0
+                             directory-1.3.10.0-bb58d80d29a96a91334c7c95108cac1132f74352da14e6b515c1f5fb6add6016
+                             filepath-1.5.4.0-31ffe77090f53fdc4b2a9d9152bd602f2f304ac04a01ba9186faf66da5287625
+plugin package dependencies:
+orphans: GHC.Base GHC.Float GHC.Prim.Ext Control.Monad.STM
+         Data.Time.Calendar.Gregorian Data.Time.Format.Format.Instances
+         Data.Time.Format.Parse Data.Time.Format.Parse.Instances
+         Data.Time.LocalTime.Internal.LocalTime
+         Data.Time.LocalTime.Internal.ZonedTime
+family instance modules: Control.Applicative Control.Arrow
+                         Data.Array.Byte Data.Complex Data.Functor.Compose
+                         Data.Functor.Const Data.Functor.Identity Data.Functor.Product
+                         Data.Functor.Sum Data.Monoid Data.Semigroup Data.Semigroup.Internal
+                         Data.Type.Ord Data.Version GHC.Generics GHC.IO.Exception GHC.IsList
+                         GHC.RTS.Flags Data.ByteString.Internal.Type
+                         Data.ByteString.Lazy.Internal Data.ByteString.Short.Internal
+                         Data.Map.Internal Data.Sequence.Internal Data.Set.Internal
+                         Control.DeepSeq GHC.ForeignSrcLang.Type GHC.LanguageExtensions.Type
+                         System.OsString.Internal.Types Text.PrettyPrint.Annotated.HughesPJ
+                         Text.PrettyPrint.HughesPJ Language.Haskell.TH.Syntax
+                         Control.Monad.Trans.Cont Control.Monad.Trans.Except
+                         Control.Monad.Trans.Identity Control.Monad.Trans.Maybe
+                         Control.Monad.Trans.RWS.Lazy Control.Monad.Trans.RWS.Strict
+                         Control.Monad.Trans.Reader Control.Monad.Trans.State.Lazy
+                         Control.Monad.Trans.State.Strict Control.Monad.Trans.Writer.Lazy
+                         Control.Monad.Trans.Writer.Strict
+import  -/  Control.Monad e36ffab7e28c705c37ddb44989659496
+import  -/  Data.Foldable bb55c229e9f8cfcd3c6ce90c5c41708c
+import  -/  Data.Functor 6757f9a70c8aea6d296fc5658b48ebf6
+import  -/  Data.List 8018b5a1c2b1b7f76a84b3effc27038a
+import  -/  Data.Maybe 7cf3bde97c2784ffaade80490d096820
+import  -/  Data.OldList 02c92810c3719d3427ed1370d572dcb1
+import  -/  Data.Traversable 0b8a40fd564c8de8f979c5b2b280ac25
+import  -/  Data.Version 2bd3e597effcbb2b30ff8760cabfe249
+import  -/  GHC.Base 7005ab33aeb89db631d4bff83b554cb0
+import  -/  GHC.IO 828f3d34cf10ca5282e8a961edf33ca9
+import  -/  GHC.IO.Exception 1d72c3394a2580d63d7a9074901c900b
+import  -/  GHC.IO.Handle.Text e22b4ce82865f09ceb76a6f33094003a
+import  -/  GHC.IO.IOMode 8513eae28b2ce5a389ee58a023a7fb4b
+import  -/  GHC.IO.StdHandles d5b200bd29032bf8c02a8e6ae19911be
+import  -/  GHC.List 3e7ee9bd832c5399e1d3060bb4c4f383
+import  -/  GHC.Num 8dbd961deb5127fab9ac9d203a4ee37f
+import  -/  GHC.ResponseFile d79daf4a946be1e8a168ae8f9868858d
+import  -/  GHC.Show 5a2b2726b9bd0a310d2549ac2f2cac99
+import  -/  Prelude cdb3bcad7e4db43703bf928ea9dd689b
+import  -/  System.Console.GetOpt c6a67e69f0b6305ec97e07c71c42b85c
+import  -/  System.Environment b68558d4ba778d86983542cfe8954301
+import  -/  System.Environment.ExecutablePath 1c23060a02a5957b5f5566aed4280239
+import  -/  System.Exit c57dda484b47c71f09252ff8754277ea
+import  -/  System.IO 8460734726cfad6ab78a2d5c7b917893
+import  -/  System.Directory fcc15438bd3de2f6fca93a8dfbbb8625
+import  -/  System.FilePath 032e36867a81418fa1c3a6edae8ec597
+import  -/  System.FilePath.Posix 699606760c0c2a173d784442d8afcd30
+import  -/  GHC.Classes edf48f98cea918f56491bf2c2a437e60
+import  -/  GHC.Types d21e9113c2eb756e6c8f3cebc313e0b2
+import  -/  hsc2hs-0.68.10-hsc2hs:Common a1bab06e27144648d187936b12bee830
+  exports: 3d490a1f0c8823bd0d85751cc82ef31e
+  default_compiler 85e739c9ac053692eb4409753820f033
+  die 02238e4bb497fb73972617205ca75acd
+  onlyOne e87067f5568a934c44b6c7d7b993934c
+import  -/  hsc2hs-0.68.10-hsc2hs:Compat.ResponseFile b6d0d90a4249d68d8ca729e4902eca44
+  exports: c4b6046a1f84056e5f136aac7391f668
+import  -/  hsc2hs-0.68.10-hsc2hs:CrossCodegen 3af6726d3999527e8b8266058f44c9d9
+  exports: 04476ca400f52dee59c8c5cd31951676
+  outputCross 78d6a21b094699428d1eee541a0d9ce0
+import  -/  hsc2hs-0.68.10-hsc2hs:DirectCodegen 0280648d3a7506010671761ffb3b8187
+  exports: 9bea5266f60308290f4eb286928dedc8
+  outputDirect e0aec3a60706520594ff18d495d5c9ee
+import  -/  hsc2hs-0.68.10-hsc2hs:Flags 019bb640c557ed3108fdc63336968356
+  exports: a5484c4638d3b777f79c80d252b46267
+  CompFlag fead54a196a4fae0bb4985a86ffb6f87
+  Config 46b57f8a7fd6d30879d6432314a0a3c5
+  ConfigM a61e3357ca276b19d4f2b6c1418c2b80
+  Flag 2dcfa2d114ac8e36f215df7ea6c11e5e
+  Help ac850f1db92b6bc80033218787d87564
+  Id 8cbb757d1c628eef8236f54b7cafee04
+  Output 4d32a15e6b0e34eab6b32b0ed07b9781
+  UseConfig 73665991b24ea30a6561d0e0a27b8e55
+  Version 035e40be93f91cef8fd061928ec1a5f6
+  cColumn e7d1330250825f93afd72e820121110c
+  cCrossCompile 1f6872e58bd558f0b5bf1fb07d5cd2ea
+  cCrossSafe 3154db2821da43d5b11bc92cb5d0fa45
+  cFlags c496d6b13daabc105cbd9959b3f9ecac
+  cKeepFiles e30b247c4859acde284a936563d8a8b0
+  cNoBatch 658db6e2f5f1f9ecbcd9784dae77964c
+  cNoCompile 053c908d7a65e74b07790e47eb6fe395
+  cVerbose 0ceb65e3dedb5a5bd1d4e92b6b3fc06a
+  cViaAsm dc1d3b0d2492b1890971a3cc10350baa
+  cmCompiler 5432a9f803f669537aa70d31ee5d205e
+  cmLinker 1beec6bf0563e4e69d5c3514e8c1a158
+  cmTemplate f3e4845e63e484fb432411b3a8ca2456
+  emptyMode 2ae71f08f1f81432b95116077ef8240a
+  options 4de17f15a7eb79b0355def2ca7b9317f
+import  -/  hsc2hs-0.68.10-hsc2hs:HSCParser 230514be181381684156e80436eafdb3
+  exports: cdef095e56e12343fc0c97b9c02bf18d
+  Failure c7a61bb42523dbd73342c108de419e83
+  SourcePos 5a25d9b724305c8dfb6df3f48e02b90a
+  Success 67539806c987236adc9a12fb333812b1
+  Token 5c07d70384f7534048872268f67346f1
+  parser e651d00d135fc6c399777f4e3faebd5f
+  runParser d104910c6b7f24f1f11e8cd366756365
+import  -/  hsc2hs-0.68.10-hsc2hs:Paths_hsc2hs 1d813464ffe966cf9a9a46bb90cf8131
+  exports: a5f03faa8eed2ac466ed3c4a288a355f
+  getDataFileName 1f9d93c786d1ac28da08ca62eab5ce6e
+  version 7af42d76576277acc5bc076efbfd65bd
+addDependentFile ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/hsc2hs-0.68.10-hsc2hs/build/hsc2hs/autogen/cabal_macros.h" 65cedd9e24a0cfa8d2920346d3ab93da
+cbdad147a3f925062c79b8c036805a68
+  $trModule :: GHC.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.Module],
+   Unfolding: Core: <vanilla> GHC.Types.Module $trModule3 $trModule1]
+5d744cf7521e979abcbc426a8520e43a
+  $trModule1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $trModule2]
+6131d4ab2f53f1a3e3be79b8471df061
+  $trModule2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Main"#]
+d2f65b177fa3495620d6e6c3bc6a636d
+  $trModule3 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $trModule4]
+d63d1f477ba501cf68776200386e7978
+  $trModule4 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "hsc2hs-0.68.10-hsc2hs"#]
+015c577810a27cb59c9f98025b97c7aa
+  $wmain ::
+    GHC.Prim.State# GHC.Prim.RealWorld
+    -> GHC.Prim.State# GHC.Prim.RealWorld
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Inline: [2]]
+997864c644de6e2b22ed3d833390bcab
+  main :: GHC.Types.IO ()
+  [TagSig: <TagTuple[TagProper]>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <L>, CPR: 1(, 1),
+   Unfolding: Core: <vanilla>
+              main1 `cast` (Sym (GHC.Types.N:IO[0] <()>_R))]
+df7b87460831128afa77da3be600887c
+  main1 ::
+    GHC.Prim.State# GHC.Prim.RealWorld
+    -> (# GHC.Prim.State# GHC.Prim.RealWorld, () #)
+  [TagSig: <TagTuple[TagProper]>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <L>, CPR: 1(, 1), Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (s['GHC.Types.Many] :: GHC.Prim.State# GHC.Prim.RealWorld) ->
+              case $wmain s of ww { DEFAULT -> (# ww, GHC.Tuple.Prim.() #) }]
+8e2423b439959e617af06e2bbd1540c2
+  main2 ::
+    GHC.Prim.State# GHC.Prim.RealWorld
+    -> (# GHC.Prim.State# GHC.Prim.RealWorld, () #)
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              GHC.TopHandler.runMainIO1
+                @()
+                main1 `cast` (Sym (GHC.Types.N:IO[0] <()>_R))]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

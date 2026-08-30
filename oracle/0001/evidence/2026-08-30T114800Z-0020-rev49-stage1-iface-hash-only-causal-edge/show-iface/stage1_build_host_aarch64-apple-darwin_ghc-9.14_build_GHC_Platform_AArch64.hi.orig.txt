@@ -1,0 +1,675 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9084,
+         got    9084
+Way: Wanted ,
+     got    
+interface GHC.Platform.AArch64 9084
+  interface hash: 7ce73191dd352ace67d43a5bb0cc9f6a
+  ABI hash: 949f0323532a42cbd92e51cfcd2115aa
+  export-list hash: 07e9846850ca7edb5c9c20c66ffa6fb2
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  flag hash: d179921665c95035d6ba6a3797f3c8f8
+  opt_hash: 2baa0e49ee665c1a3b757eaa86d4f5f6
+  hpc_hash: 93b885adfe0da089cdf634904fd59f71
+  plugin_hash: ad164012d6b1e14942349d58b1132007
+  src_hash: 8ca31c6184672ae3f5cf4e4a9a51f284
+  sig of: Nothing
+  used TH splices: False
+  where
+exports:
+  activeStgRegs
+  callerSaves
+  freeReg
+  globalRegMaybe
+  haveRegBase
+direct module dependencies: ghc-9.14:GHC.Cmm.Expr
+                            ghc-9.14:GHC.Platform.Reg ghc-9.14:GHC.Prelude
+boot module dependencies: (ghc-9.14, GHC.Builtin.PrimOps)
+                          (ghc-9.14, GHC.Builtin.Types) (ghc-9.14, GHC.Cmm.BlockId)
+                          (ghc-9.14, GHC.Cmm.CLabel) (ghc-9.14, GHC.Core)
+                          (ghc-9.14, GHC.Core.Coercion) (ghc-9.14, GHC.Core.DataCon)
+                          (ghc-9.14, GHC.Core.Ppr) (ghc-9.14, GHC.Core.TyCo.FVs)
+                          (ghc-9.14, GHC.Core.TyCo.Ppr) (ghc-9.14, GHC.Core.TyCo.Rep)
+                          (ghc-9.14, GHC.Core.TyCon) (ghc-9.14, GHC.Core.Type)
+                          (ghc-9.14, GHC.CoreToIface {-# SOURCE #-})
+                          (ghc-9.14, GHC.Hs.Doc {-# SOURCE #-}) (ghc-9.14, GHC.Iface.Type)
+                          (ghc-9.14, GHC.Tc.Types.Origin {-# SOURCE #-})
+                          (ghc-9.14, GHC.Tc.Utils.TcType {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Id) (ghc-9.14, GHC.Types.Id.Info)
+                          (ghc-9.14, GHC.Types.Id.Make {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Name) (ghc-9.14, GHC.Types.Name.Occurrence)
+                          (ghc-9.14, GHC.Types.TyThing) (ghc-9.14, GHC.Types.Var)
+                          (ghc-9.14, GHC.Unit.Types)
+                          (ghc-9.14, Language.Haskell.Syntax.Expr {-# SOURCE #-})
+                          (ghc-9.14, Language.Haskell.Syntax.Type {-# SOURCE #-})
+direct package dependencies:
+plugin package dependencies:
+orphans: GHC.Base GHC.Float Data.Binary.Generic
+         Data.ByteString.Builder GHC.Core.Coercion.Axiom GHC.Core.DataCon
+         GHC.Core.Ppr GHC.Data.BooleanFormula GHC.Hs.Basic GHC.Hs.Extension
+         GHC.Hs.Specificity GHC.Types.Basic GHC.Types.FieldLabel
+         GHC.Types.Name GHC.ForeignSrcLang GHC.LanguageExtensions
+         GHC.Prim.Ext Control.Monad.STM Data.Time.Calendar.Gregorian
+         Data.Time.Format.Format.Instances Data.Time.Format.Parse
+         Data.Time.Format.Parse.Instances
+         Data.Time.LocalTime.Internal.LocalTime
+         Data.Time.LocalTime.Internal.ZonedTime
+family instance modules: Control.Applicative Control.Arrow
+                         Data.Array.Byte Data.Complex Data.Functor.Compose
+                         Data.Functor.Const Data.Functor.Identity Data.Functor.Product
+                         Data.Functor.Sum Data.Monoid Data.Semigroup Data.Semigroup.Internal
+                         Data.Type.Ord Data.Version GHC.ByteOrder GHC.Generics
+                         GHC.IO.Exception GHC.IsList GHC.RTS.Flags
+                         Data.ByteString.Internal.Type Data.ByteString.Lazy.Internal
+                         Data.ByteString.Short.Internal Data.Graph Data.IntMap.Internal
+                         Data.IntSet.Internal Data.Map.Internal Data.Sequence.Internal
+                         Data.Set.Internal Data.Tree Control.DeepSeq GHC.Cmm.Dataflow.Label
+                         GHC.Core.Map.Type GHC.Data.Bag GHC.Data.BooleanFormula
+                         GHC.Data.TrieMap GHC.Data.Word64Map.Internal
+                         GHC.Data.Word64Set.Internal GHC.Hs.Extension GHC.Types.Tickish
+                         GHC.Utils.Outputable GHC.ForeignSrcLang.Type
+                         GHC.LanguageExtensions.Type GHC.Internal.ForeignSrcLang
+                         GHC.Internal.LanguageExtensions System.OsString.Internal.Types
+                         Text.PrettyPrint.Annotated.HughesPJ Text.PrettyPrint.HughesPJ
+                         Language.Haskell.TH.Syntax Control.Monad.Trans.Cont
+                         Control.Monad.Trans.Except Control.Monad.Trans.Identity
+                         Control.Monad.Trans.Maybe Control.Monad.Trans.RWS.Lazy
+                         Control.Monad.Trans.RWS.Strict Control.Monad.Trans.Reader
+                         Control.Monad.Trans.State.Lazy Control.Monad.Trans.State.Strict
+                         Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict
+import  -/  ghc-9.14:GHC.Cmm.Expr 83e9a0fe548b00477d98a70abb8ee9af
+  exports: d9e89be316123688029dec5b1ffa9dfc
+import  -/  ghc-9.14:GHC.Cmm.Reg 46188d520c3d0f43caf34ae09c6f768a
+  BaseReg 9bb96ebe13c83bc8215772016f987c9d
+  DoubleReg 36fb454cf996aeef6375e97bcd0ed33a
+  FloatReg b622309a6080294583e31cb43d1c05fc
+  GlobalReg dbcccb05c5918bc89687725b270fc8e1
+  Hp 3b9e6a0e256dd7cb9448bacd55d75516
+  Sp a7357dd5468563c498a57f2c9291369c
+  SpLim 383038e9ccd50f59dccc0a4a090ed3b9
+  VanillaReg 9c0a0d2612bf0bcc1c3ee717c425d946
+  XmmReg 4f19f37f1120a19225f4d9ac48d22125
+import  -/  ghc-9.14:GHC.Platform.Reg ea7034040cf5adfe1369683257f7cc46
+  exports: a3f7c817566acc1c3eb91898f7288710
+  RealReg d8e07602e80deccd0b1e9096b396bcad
+  RealRegSingle 34e6ddbf9062ac20ab2f8e8261da4682
+  RegNo 2b70de43f0d75d8c9224fee1a15f8e9b
+import  -/  ghc-9.14:GHC.Prelude 9cf1a848f57d5df9bd1fa5e032ea5c38
+  exports: 480e2ee218efe95492e466e0ea455f33
+addDependentFile "CodeGen.Platform.h" 8afdfca8d8caae77a18406631070ebb1
+addDependentFile "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h" ecb00f49c98cedf7f345ce0e65c60f4a
+addDependentFile "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/arm64.h" 693ba0db0f427e0e34cb3e4592fc077d
+addDependentFile ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h" 6f7358c84eb0475d61761f4b4c345898
+8208225796c34af2db1564ff6f2d2df4
+  $trModule :: GHC.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.Module],
+   Unfolding: Core: <vanilla> GHC.Types.Module $trModule3 $trModule1]
+871a5467933ccc98d9b7c10c0b54125f
+  $trModule1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $trModule2]
+c8540be5b7d95c4597bc78004c351b41
+  $trModule2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "GHC.Platform.AArch64"#]
+96740d775b98b8b673caf7cf62082b17
+  $trModule3 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $trModule4]
+01f4fae35cd2229b1152daf4553ab8f4
+  $trModule4 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ghc-9.14"#]
+337301b4530a9e3ba6e3f74240667e8a
+  $wfreeReg :: GHC.Prim.Int# -> GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1L>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (ww['GHC.Types.Many] :: GHC.Prim.Int#) ->
+              case ww of ds {
+                DEFAULT -> GHC.Types.True
+                16# -> GHC.Types.False
+                18# -> GHC.Types.False
+                19# -> GHC.Types.False
+                20# -> GHC.Types.False
+                21# -> GHC.Types.False
+                22# -> GHC.Types.False
+                23# -> GHC.Types.False
+                24# -> GHC.Types.False
+                25# -> GHC.Types.False
+                26# -> GHC.Types.False
+                27# -> GHC.Types.False
+                28# -> GHC.Types.False
+                29# -> GHC.Types.False
+                30# -> GHC.Types.False
+                31# -> GHC.Types.False
+                40# -> GHC.Types.False
+                41# -> GHC.Types.False
+                42# -> GHC.Types.False
+                43# -> GHC.Types.False
+                44# -> GHC.Types.False
+                45# -> GHC.Types.False
+                46# -> GHC.Types.False
+                47# -> GHC.Types.False }]
+4aff4d80758b86ed7f8c1f0f54834c92
+  activeStgRegs :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.:
+                @GHC.Cmm.Reg.GlobalReg
+                GHC.Cmm.Reg.BaseReg
+                activeStgRegs1]
+8aef32e00b3eecddd019816ba7b63eed
+  activeStgRegs1 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.: @GHC.Cmm.Reg.GlobalReg GHC.Cmm.Reg.Sp activeStgRegs2]
+387eed4f6d519028344a271f288b44bc
+  activeStgRegs10 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.: @GHC.Cmm.Reg.GlobalReg activeStgRegs29 activeStgRegs11]
+6c9c669b09e6a535627545a7b7260f49
+  activeStgRegs11 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.: @GHC.Cmm.Reg.GlobalReg activeStgRegs28 activeStgRegs12]
+8ac13be6ebf625c14e5f459f3a38b5b0
+  activeStgRegs12 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.: @GHC.Cmm.Reg.GlobalReg activeStgRegs27 activeStgRegs13]
+11145c366dc84600d0d4f1581bb52b7e
+  activeStgRegs13 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.: @GHC.Cmm.Reg.GlobalReg activeStgRegs26 activeStgRegs14]
+4931bbc49e0f0929f032d6d8581f6923
+  activeStgRegs14 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.: @GHC.Cmm.Reg.GlobalReg activeStgRegs25 activeStgRegs15]
+0df8bf9039afe1382f4129d31c92397e
+  activeStgRegs15 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.: @GHC.Cmm.Reg.GlobalReg activeStgRegs24 activeStgRegs16]
+d5321617e218ecfd6af1613f6d569b6e
+  activeStgRegs16 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.: @GHC.Cmm.Reg.GlobalReg activeStgRegs23 activeStgRegs17]
+5400e5c3d1776ba8ccdcab8248941b0d
+  activeStgRegs17 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.: @GHC.Cmm.Reg.GlobalReg activeStgRegs22 activeStgRegs18]
+7fb132d00a913aa569385f4a4a2c4056
+  activeStgRegs18 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.: @GHC.Cmm.Reg.GlobalReg activeStgRegs21 activeStgRegs19]
+3eeb1b4e895f8032c51b4cac5049ca5b
+  activeStgRegs19 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.:
+                @GHC.Cmm.Reg.GlobalReg
+                activeStgRegs20
+                (GHC.Types.[] @GHC.Cmm.Reg.GlobalReg)]
+d8168dfecda453682d7d76fd8480a507
+  activeStgRegs2 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.: @GHC.Cmm.Reg.GlobalReg GHC.Cmm.Reg.Hp activeStgRegs3]
+1c83692c342172749e36ff0a024fa88b
+  activeStgRegs20 :: GHC.Cmm.Reg.GlobalReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Cmm.Reg.DoubleReg],
+   Unfolding: Core: <vanilla> GHC.Cmm.Reg.DoubleReg 4#]
+313527566300fc89ce654aa7ed072224
+  activeStgRegs21 :: GHC.Cmm.Reg.GlobalReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Cmm.Reg.FloatReg],
+   Unfolding: Core: <vanilla> GHC.Cmm.Reg.FloatReg 4#]
+ff4eebb29ef76368a213d101ebd68448
+  activeStgRegs22 :: GHC.Cmm.Reg.GlobalReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Cmm.Reg.DoubleReg],
+   Unfolding: Core: <vanilla> GHC.Cmm.Reg.DoubleReg 3#]
+9442eae4c0c4f5213112ae04c3015a54
+  activeStgRegs23 :: GHC.Cmm.Reg.GlobalReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Cmm.Reg.FloatReg],
+   Unfolding: Core: <vanilla> GHC.Cmm.Reg.FloatReg 3#]
+3b06a6bdb6f97ee5390af4d1882abd1a
+  activeStgRegs24 :: GHC.Cmm.Reg.GlobalReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Cmm.Reg.XmmReg],
+   Unfolding: Core: <vanilla> GHC.Cmm.Reg.XmmReg 2#]
+cd94a4838bdc53a15f46f57502d6c3ac
+  activeStgRegs25 :: GHC.Cmm.Reg.GlobalReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Cmm.Reg.DoubleReg],
+   Unfolding: Core: <vanilla> GHC.Cmm.Reg.DoubleReg 2#]
+62f50448b8d4e73975a47d3c69790335
+  activeStgRegs26 :: GHC.Cmm.Reg.GlobalReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Cmm.Reg.FloatReg],
+   Unfolding: Core: <vanilla> GHC.Cmm.Reg.FloatReg 2#]
+542242142008d105f21aad927affe3e4
+  activeStgRegs27 :: GHC.Cmm.Reg.GlobalReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Cmm.Reg.XmmReg],
+   Unfolding: Core: <vanilla> GHC.Cmm.Reg.XmmReg 1#]
+b7bf1cb768d86f17ad4f0244b3713067
+  activeStgRegs28 :: GHC.Cmm.Reg.GlobalReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Cmm.Reg.DoubleReg],
+   Unfolding: Core: <vanilla> GHC.Cmm.Reg.DoubleReg 1#]
+220266fc2ce649ef1437c1fc42744475
+  activeStgRegs29 :: GHC.Cmm.Reg.GlobalReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Cmm.Reg.FloatReg],
+   Unfolding: Core: <vanilla> GHC.Cmm.Reg.FloatReg 1#]
+9bccdc0396b5d3f7cd051d72960f464a
+  activeStgRegs3 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.: @GHC.Cmm.Reg.GlobalReg activeStgRegs35 activeStgRegs4]
+fd0fe383002b2e445fc9937771d9149b
+  activeStgRegs30 :: GHC.Cmm.Reg.GlobalReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Cmm.Reg.VanillaReg],
+   Unfolding: Core: <vanilla> GHC.Cmm.Reg.VanillaReg 6#]
+422d83bdd1f53719b457d8636963ba61
+  activeStgRegs31 :: GHC.Cmm.Reg.GlobalReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Cmm.Reg.VanillaReg],
+   Unfolding: Core: <vanilla> GHC.Cmm.Reg.VanillaReg 5#]
+faeb0846d2c35b33209bc857e14c082a
+  activeStgRegs32 :: GHC.Cmm.Reg.GlobalReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Cmm.Reg.VanillaReg],
+   Unfolding: Core: <vanilla> GHC.Cmm.Reg.VanillaReg 4#]
+53feba14d6834e33748d7582062a4302
+  activeStgRegs33 :: GHC.Cmm.Reg.GlobalReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Cmm.Reg.VanillaReg],
+   Unfolding: Core: <vanilla> GHC.Cmm.Reg.VanillaReg 3#]
+9afd3ff287f08fa25063aca731ad2dec
+  activeStgRegs34 :: GHC.Cmm.Reg.GlobalReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Cmm.Reg.VanillaReg],
+   Unfolding: Core: <vanilla> GHC.Cmm.Reg.VanillaReg 2#]
+9edf1ec678fffa6cbbf1a4c8c7c8bc20
+  activeStgRegs35 :: GHC.Cmm.Reg.GlobalReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Cmm.Reg.VanillaReg],
+   Unfolding: Core: <vanilla> GHC.Cmm.Reg.VanillaReg 1#]
+b6cbab2f3116eee178bf0e347499bd16
+  activeStgRegs4 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.: @GHC.Cmm.Reg.GlobalReg activeStgRegs34 activeStgRegs5]
+122ebc3f14d02b6bf31bbc8893ce5aa0
+  activeStgRegs5 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.: @GHC.Cmm.Reg.GlobalReg activeStgRegs33 activeStgRegs6]
+a338e796683fea295dacf71985e29c18
+  activeStgRegs6 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.: @GHC.Cmm.Reg.GlobalReg activeStgRegs32 activeStgRegs7]
+7f6652f7ed9e3a4c81e5e492e9273a53
+  activeStgRegs7 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.: @GHC.Cmm.Reg.GlobalReg activeStgRegs31 activeStgRegs8]
+24c53aa6f223650b076023795d98be1e
+  activeStgRegs8 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.: @GHC.Cmm.Reg.GlobalReg activeStgRegs30 activeStgRegs9]
+a5340a071854fe316b91860dac78348a
+  activeStgRegs9 :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.:
+                @GHC.Cmm.Reg.GlobalReg
+                GHC.Cmm.Reg.SpLim
+                activeStgRegs10]
+04c8e1e3529d256839f838420c756a7e
+  callerSaves :: GHC.Cmm.Reg.GlobalReg -> GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <A>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Types.Many] :: GHC.Cmm.Reg.GlobalReg) ->
+              GHC.Types.False]
+f0006c755a90057814991d8760766bbb
+  freeReg :: GHC.Platform.Reg.RegNo -> GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1!P(1L)>, Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (ds['GHC.Types.Many] :: GHC.Platform.Reg.RegNo) ->
+              case ds of wild { GHC.Types.I# ww -> $wfreeReg ww }]
+43009631d51c54e67f649a0c75ae4d78
+  globalRegMaybe ::
+    GHC.Cmm.Reg.GlobalReg -> GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Types.Many] :: GHC.Cmm.Reg.GlobalReg) ->
+              case ds of wild {
+                DEFAULT -> GHC.Maybe.Nothing @GHC.Platform.Reg.RealReg
+                GHC.Cmm.Reg.VanillaReg bx
+                -> case bx of ds1 {
+                     DEFAULT -> GHC.Maybe.Nothing @GHC.Platform.Reg.RealReg
+                     1# -> globalRegMaybe39
+                     2# -> globalRegMaybe37
+                     3# -> globalRegMaybe35
+                     4# -> globalRegMaybe33
+                     5# -> globalRegMaybe31
+                     6# -> globalRegMaybe29 }
+                GHC.Cmm.Reg.FloatReg bx
+                -> case bx of ds1 {
+                     DEFAULT -> GHC.Maybe.Nothing @GHC.Platform.Reg.RealReg
+                     1# -> globalRegMaybe27
+                     2# -> globalRegMaybe25
+                     3# -> globalRegMaybe23
+                     4# -> globalRegMaybe21 }
+                GHC.Cmm.Reg.DoubleReg bx
+                -> case bx of ds1 {
+                     DEFAULT -> GHC.Maybe.Nothing @GHC.Platform.Reg.RealReg
+                     1# -> globalRegMaybe19
+                     2# -> globalRegMaybe17
+                     3# -> globalRegMaybe15
+                     4# -> globalRegMaybe13 }
+                GHC.Cmm.Reg.XmmReg bx
+                -> case bx of ds1 {
+                     DEFAULT -> GHC.Maybe.Nothing @GHC.Platform.Reg.RealReg
+                     1# -> globalRegMaybe11
+                     2# -> globalRegMaybe9 }
+                GHC.Cmm.Reg.Sp -> globalRegMaybe7
+                GHC.Cmm.Reg.SpLim -> globalRegMaybe5
+                GHC.Cmm.Reg.Hp -> globalRegMaybe3
+                GHC.Cmm.Reg.BaseReg -> globalRegMaybe1 }]
+be3deb5e28ded07c2012802105c8aa34
+  globalRegMaybe1 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe2 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+7147fb761d29b66a0db5b0366ae2854c
+  globalRegMaybe10 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 37#]
+d8bf4bcbbcb7b788fa9c6a0967a1ba01
+  globalRegMaybe11 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe12 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+828a7f15c6b7b6296c50cffefb8b9bac
+  globalRegMaybe12 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 36#]
+7f1374ae682cfd4cef8b32d4d3aaea4c
+  globalRegMaybe13 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe14 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+1ca31d514207889627537a07c31c11d2
+  globalRegMaybe14 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 47#]
+a0d6ec2e68f07e5b0eb0f15fc424d69f
+  globalRegMaybe15 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe16 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+fb101db9cfb3223fa2b543ab0674d07b
+  globalRegMaybe16 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 46#]
+64137b1ea5d25283e798c4b744a09b93
+  globalRegMaybe17 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe18 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+2cb72231c17cc8dfad8ac98f7ba177b6
+  globalRegMaybe18 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 45#]
+d3406cee17a447c61023e7238a0d9cbe
+  globalRegMaybe19 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe20 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+9f17ebeb7bc8df8dab8f48cec414041e
+  globalRegMaybe2 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 19#]
+34b3ae5f066566921c751e8766dad449
+  globalRegMaybe20 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 44#]
+95e94d297034208ee70ac763016c0dad
+  globalRegMaybe21 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe22 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+31443b89f7a1cac22140bfc2e2831ad3
+  globalRegMaybe22 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 43#]
+9348c5f96ba5addc81830bd0080d4180
+  globalRegMaybe23 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe24 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+5f1a9eedd93f57281dcf3773fabe189c
+  globalRegMaybe24 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 42#]
+eb0f4ad712f07c1d43e4fdf981bfe4f7
+  globalRegMaybe25 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe26 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+4e31c9843e73dfaef2548bdde4ccd991
+  globalRegMaybe26 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 41#]
+f58c672777e6ab888bc30cdf7efa8b27
+  globalRegMaybe27 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe28 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+198434ee260804005b28191cadb3ae4e
+  globalRegMaybe28 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 40#]
+ebdcd943a2851048c1b267eebf87099a
+  globalRegMaybe29 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe30 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+a3e3b5f31472e6b6bb2d0a0ba81e17e7
+  globalRegMaybe3 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe4 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+557621a5089f362f76e1d2e979b15086
+  globalRegMaybe30 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 27#]
+eb4b323950f78e459c2d42dffa923450
+  globalRegMaybe31 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe32 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+178f1d63ad91b98b6c38a6620f273848
+  globalRegMaybe32 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 26#]
+f9dd80142f055050a5fd4594b98d12a8
+  globalRegMaybe33 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe34 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+a0d0e946ed28a512f483321a15fe882c
+  globalRegMaybe34 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 25#]
+be82e3e261c1420c9a433e9d2ae9f425
+  globalRegMaybe35 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe36 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+9bb149000863616d8f7b0e53bfe66136
+  globalRegMaybe36 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 24#]
+bcb5e82ae8352cf8e81dd89e53c292a7
+  globalRegMaybe37 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe38 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+b25b339d6904625a84bc481da819355a
+  globalRegMaybe38 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 23#]
+221804fda9aba578c02951bc099c5514
+  globalRegMaybe39 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe40 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+4ed3f29c2b9665221cd025e1d672f899
+  globalRegMaybe4 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 21#]
+af635bdb3d6babc96b5676fd513e749c
+  globalRegMaybe40 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 22#]
+2df8b1860ca1e777e139184105c0ccf1
+  globalRegMaybe5 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe6 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+1c1edc1967dfcab2cf7a2fb2df86eaed
+  globalRegMaybe6 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 28#]
+47b440da2bdc0b86847ff7d6f312318d
+  globalRegMaybe7 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe8 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+a36d62377f0e24ee4fb153938558ed38
+  globalRegMaybe8 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 20#]
+5b1557d549defe6f36c17d845a8c4eb3
+  globalRegMaybe9 :: GHC.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Maybe.Just
+                @GHC.Platform.Reg.RealReg
+                globalRegMaybe10 `cast` (Sym (GHC.Platform.Reg.N:RealReg[0]))]
+f9ae93e1518e6b9d972b2a24dc2236c9
+  haveRegBase :: GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.True],
+   Unfolding: Core: <vanilla> GHC.Types.True]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

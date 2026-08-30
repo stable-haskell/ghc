@@ -1,0 +1,1338 @@
+{
+  "schema_version": 1,
+  "kind": "stage1-iface-hash-only-causal-edge",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge",
+  "baseline_out": "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14",
+  "check_out_copy": ".cache/forensics/rev49-104500Z/0jjr0d6jky965iiivsh20fz94v7j20aj-ghc-jvm-native-oracle-9.14",
+  "parent_characterization": "2026-08-30T114500Z-0020-rev49-cabal-placeholder-same-drv-residual-characterization",
+  "interface_hash_only_count": 40,
+  "analyzed_count": 40,
+  "true_root_count": 24,
+  "propagated_count": 16,
+  "propagated_from_paths_usage_hash_count": 12,
+  "propagated_from_unequal_direct_hi_count": 4,
+  "root_earliest_cause_counts": {
+    "opaque_interface_hash_only": 24
+  },
+  "propagated_reason_counts": {
+    "propagated_from_paths_usage_hash": 12,
+    "propagated_from_unequal_direct_hi": 4
+  },
+  "true_root_basenames": {
+    "AArch64.hi": 2,
+    "ARM.hi": 2,
+    "LA64.hi": 2,
+    "NoRegs.hi": 2,
+    "PPC.hi": 2,
+    "RISCV64.hi": 2,
+    "S390X.hi": 2,
+    "Wasm32.hi": 2,
+    "X86.hi": 2,
+    "X86_64.hi": 2,
+    "Layout.hi": 2,
+    "TagCheck.hi": 2
+  },
+  "verified_first_causal_edge": {
+    "id": "paths_tool_abi_src_to_iface_hash_only_via_usage_hash",
+    "label": "FACT",
+    "statement": "First verified causal edge into the 40 interface_hash_only files: tool Paths_*.hi (abi_or_src_changed; realization $out embedded) seed ProduceCode/Main consumers via unequal `import -/ Paths_*` usage hashes.",
+    "upstream_example": {
+      "rel": "cabal-store/stage1/build/aarch64-apple-darwin/lib/happy-lib-2.1.7-l-tabular-f6c6d9a86b8355bdf59d404cbe4d5e009aa6276ebc2be4bb59fce274c0e56478/Paths_happy_lib.hi",
+      "class_114500Z": "abi_or_src_changed",
+      "byte_equal": false,
+      "md5_orig": "320f8e4167a5f06eb6e5f28cf7183c07",
+      "md5_check": "09d380c13992d934fd78f34292beadb1",
+      "embeds_baseline_out": true,
+      "embeds_check_out": false
+    },
+    "downstream_example": {
+      "rel": "cabal-store/stage1/build/aarch64-apple-darwin/lib/happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803/Happy/Backend/LALR/ProduceCode.hi",
+      "paths_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "Paths_happy_lib",
+          "usage_orig": "5f0b72766672f1a69984464b54d20bb3",
+          "usage_check": "6a68ad40810539546d61f7f4607ab5c4"
+        }
+      ],
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: ca9cd63cba3e617c86888b252e50b614",
+        "check": "  interface hash: 46f6af37053a78388409d4a79cfb4f57"
+      },
+      "first_diff_offset_raw": 32
+    },
+    "paths_seeded_count": 12,
+    "correction": "Home-package and unit-id-qualified Paths_* usage-hash diffs were missed by .hi-only import resolution; ProduceCode/Main are propagated, not roots.",
+    "non_goal": "Do not re-placeholder Paths_alex / Paths_happy / Paths_happy_lib / Paths_hsc2hs."
+  },
+  "intra_iface_hash_propagation": {
+    "label": "FACT",
+    "count": 4,
+    "statement": "Within the interface_hash_only set, StgToCmm/Layout and ByteCode/Asm differ because they directly import unequal Runtime/Heap/Layout.hi (and Asm also imports unequal StgToCmm/Layout.hi).",
+    "modules": [
+      {
+        "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/ByteCode/Asm.hi",
+        "unequal_direct_hi": [
+          {
+            "mod": "ghc-9.14:GHC.Runtime.Heap.Layout",
+            "hi": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Runtime/Heap/Layout.hi",
+            "byte_equal": false,
+            "in_iface_hash_only_set": true
+          },
+          {
+            "mod": "ghc-9.14:GHC.StgToCmm.Layout",
+            "hi": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/StgToCmm/Layout.hi",
+            "byte_equal": false,
+            "in_iface_hash_only_set": true
+          }
+        ]
+      },
+      {
+        "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/StgToCmm/Layout.hi",
+        "unequal_direct_hi": [
+          {
+            "mod": "ghc-9.14:GHC.Runtime.Heap.Layout",
+            "hi": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Runtime/Heap/Layout.hi",
+            "byte_equal": false,
+            "in_iface_hash_only_set": true
+          }
+        ]
+      },
+      {
+        "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/ByteCode/Asm.hi",
+        "unequal_direct_hi": [
+          {
+            "mod": "ghc-9.14:GHC.Runtime.Heap.Layout",
+            "hi": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Runtime/Heap/Layout.hi",
+            "byte_equal": false,
+            "in_iface_hash_only_set": true
+          },
+          {
+            "mod": "ghc-9.14:GHC.StgToCmm.Layout",
+            "hi": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/StgToCmm/Layout.hi",
+            "byte_equal": false,
+            "in_iface_hash_only_set": true
+          }
+        ]
+      },
+      {
+        "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/StgToCmm/Layout.hi",
+        "unequal_direct_hi": [
+          {
+            "mod": "ghc-9.14:GHC.Runtime.Heap.Layout",
+            "hi": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Runtime/Heap/Layout.hi",
+            "byte_equal": false,
+            "in_iface_hash_only_set": true
+          }
+        ]
+      }
+    ]
+  },
+  "remaining_opaque_true_roots": {
+    "label": "FACT",
+    "count": 24,
+    "statement": "True roots (direct resolved ghc imports byte-equal): Platform/* arches, Runtime/Heap/Layout, StgToCmm/TagCheck. For these, abi/export/orphan/flag/opt/hpc/plugin/src hashes match; addDependentFile content hashes match after store-path norm; import usage hashes match; show-iface text equals after blanking only the interface hash line. Earliest differing dumped field is interface hash (raw offset ~31\u201347).",
+    "basenames": {
+      "AArch64.hi": 2,
+      "ARM.hi": 2,
+      "LA64.hi": 2,
+      "NoRegs.hi": 2,
+      "PPC.hi": 2,
+      "RISCV64.hi": 2,
+      "S390X.hi": 2,
+      "Wasm32.hi": 2,
+      "X86.hi": 2,
+      "X86_64.hi": 2,
+      "Layout.hi": 2,
+      "TagCheck.hi": 2
+    },
+    "example": {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/AArch64.hi",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "import_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "first_diff_offset_raw": 33,
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 7ce73191dd352ace67d43a5bb0cc9f6a",
+        "check": "  interface hash: e0cacbb56a415bc4e3236d6cfe37c0f8"
+      }
+    },
+    "inference": "No verified non-Paths upstream field for opaque Platform/Layout/TagCheck roots yet; do not propose a fix from interface_hash symptom alone."
+  },
+  "true_roots": [
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/AArch64.hi",
+      "name": "AArch64.hi",
+      "iface_orig": "7ce73191dd352ace67d43a5bb0cc9f6a",
+      "iface_check": "e0cacbb56a415bc4e3236d6cfe37c0f8",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 33,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 7ce73191dd352ace67d43a5bb0cc9f6a",
+        "check": "  interface hash: e0cacbb56a415bc4e3236d6cfe37c0f8"
+      }
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/ARM.hi",
+      "name": "ARM.hi",
+      "iface_orig": "2d3585db4074419fb4081bb93837db48",
+      "iface_check": "545cbba678621e584810acd29f59e4a6",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 31,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 2d3585db4074419fb4081bb93837db48",
+        "check": "  interface hash: 545cbba678621e584810acd29f59e4a6"
+      }
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/LA64.hi",
+      "name": "LA64.hi",
+      "iface_orig": "63e5f050ea09d97db539d963ad0ee1a3",
+      "iface_check": "c7549047607f55d28e64886cf726ced1",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 32,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 63e5f050ea09d97db539d963ad0ee1a3",
+        "check": "  interface hash: c7549047607f55d28e64886cf726ced1"
+      }
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/NoRegs.hi",
+      "name": "NoRegs.hi",
+      "iface_orig": "b749cdc08721eead2eccde47f68e5d63",
+      "iface_check": "b6f6c481caf7ef184dcd22c69d28c6b8",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 47,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: b749cdc08721eead2eccde47f68e5d63",
+        "check": "  interface hash: b6f6c481caf7ef184dcd22c69d28c6b8"
+      }
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/PPC.hi",
+      "name": "PPC.hi",
+      "iface_orig": "b00731a51601158129898e2dde3fef39",
+      "iface_check": "902c84b06a20181ce129ab49bc949e92",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 31,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: b00731a51601158129898e2dde3fef39",
+        "check": "  interface hash: 902c84b06a20181ce129ab49bc949e92"
+      }
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/RISCV64.hi",
+      "name": "RISCV64.hi",
+      "iface_orig": "427f2dc071b215a1fdb874066ef45869",
+      "iface_check": "f96c530d2b9d77dba5de1753d2bbee2c",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 31,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 427f2dc071b215a1fdb874066ef45869",
+        "check": "  interface hash: f96c530d2b9d77dba5de1753d2bbee2c"
+      }
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/S390X.hi",
+      "name": "S390X.hi",
+      "iface_orig": "b411857aef01fa2306d2dd9d2f20f801",
+      "iface_check": "62a79b49279b51f183aa050450a0e840",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 47,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: b411857aef01fa2306d2dd9d2f20f801",
+        "check": "  interface hash: 62a79b49279b51f183aa050450a0e840"
+      }
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/Wasm32.hi",
+      "name": "Wasm32.hi",
+      "iface_orig": "394369baddec1a1386d819852257c77b",
+      "iface_check": "00d2f753f7fbe8c59a75c4c368370e7b",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 32,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 394369baddec1a1386d819852257c77b",
+        "check": "  interface hash: 00d2f753f7fbe8c59a75c4c368370e7b"
+      }
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/X86.hi",
+      "name": "X86.hi",
+      "iface_orig": "0c539fd836397ed8d983eafe20d499f4",
+      "iface_check": "80465bf3e7919e7c1239d3f55418a5f6",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 46,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 0c539fd836397ed8d983eafe20d499f4",
+        "check": "  interface hash: 80465bf3e7919e7c1239d3f55418a5f6"
+      }
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/X86_64.hi",
+      "name": "X86_64.hi",
+      "iface_orig": "79e7f5d97854ba4f8b875e96da827e22",
+      "iface_check": "909df0e97589d335469b771478fd0d96",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 46,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 79e7f5d97854ba4f8b875e96da827e22",
+        "check": "  interface hash: 909df0e97589d335469b771478fd0d96"
+      }
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Runtime/Heap/Layout.hi",
+      "name": "Layout.hi",
+      "iface_orig": "7ac4fc50e3a7d48c2474b3dcc211c8ca",
+      "iface_check": "9e7f0783d1a4dddf4b4987ed96917eaa",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 32,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 7ac4fc50e3a7d48c2474b3dcc211c8ca",
+        "check": "  interface hash: 9e7f0783d1a4dddf4b4987ed96917eaa"
+      }
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/StgToCmm/TagCheck.hi",
+      "name": "TagCheck.hi",
+      "iface_orig": "d6eaa1c641917f497d7be115ef715795",
+      "iface_check": "a93ce9be2e79f6005bad65c3a25a37c0",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 46,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: d6eaa1c641917f497d7be115ef715795",
+        "check": "  interface hash: a93ce9be2e79f6005bad65c3a25a37c0"
+      }
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Platform/AArch64.hi",
+      "name": "AArch64.hi",
+      "iface_orig": "7ce73191dd352ace67d43a5bb0cc9f6a",
+      "iface_check": "e0cacbb56a415bc4e3236d6cfe37c0f8",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 33,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 7ce73191dd352ace67d43a5bb0cc9f6a",
+        "check": "  interface hash: e0cacbb56a415bc4e3236d6cfe37c0f8"
+      }
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Platform/ARM.hi",
+      "name": "ARM.hi",
+      "iface_orig": "2d3585db4074419fb4081bb93837db48",
+      "iface_check": "545cbba678621e584810acd29f59e4a6",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 31,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 2d3585db4074419fb4081bb93837db48",
+        "check": "  interface hash: 545cbba678621e584810acd29f59e4a6"
+      }
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Platform/LA64.hi",
+      "name": "LA64.hi",
+      "iface_orig": "63e5f050ea09d97db539d963ad0ee1a3",
+      "iface_check": "c7549047607f55d28e64886cf726ced1",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 32,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 63e5f050ea09d97db539d963ad0ee1a3",
+        "check": "  interface hash: c7549047607f55d28e64886cf726ced1"
+      }
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Platform/NoRegs.hi",
+      "name": "NoRegs.hi",
+      "iface_orig": "b749cdc08721eead2eccde47f68e5d63",
+      "iface_check": "b6f6c481caf7ef184dcd22c69d28c6b8",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 47,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: b749cdc08721eead2eccde47f68e5d63",
+        "check": "  interface hash: b6f6c481caf7ef184dcd22c69d28c6b8"
+      }
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Platform/PPC.hi",
+      "name": "PPC.hi",
+      "iface_orig": "b00731a51601158129898e2dde3fef39",
+      "iface_check": "902c84b06a20181ce129ab49bc949e92",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 31,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: b00731a51601158129898e2dde3fef39",
+        "check": "  interface hash: 902c84b06a20181ce129ab49bc949e92"
+      }
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Platform/RISCV64.hi",
+      "name": "RISCV64.hi",
+      "iface_orig": "427f2dc071b215a1fdb874066ef45869",
+      "iface_check": "f96c530d2b9d77dba5de1753d2bbee2c",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 31,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 427f2dc071b215a1fdb874066ef45869",
+        "check": "  interface hash: f96c530d2b9d77dba5de1753d2bbee2c"
+      }
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Platform/S390X.hi",
+      "name": "S390X.hi",
+      "iface_orig": "b411857aef01fa2306d2dd9d2f20f801",
+      "iface_check": "62a79b49279b51f183aa050450a0e840",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 47,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: b411857aef01fa2306d2dd9d2f20f801",
+        "check": "  interface hash: 62a79b49279b51f183aa050450a0e840"
+      }
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Platform/Wasm32.hi",
+      "name": "Wasm32.hi",
+      "iface_orig": "394369baddec1a1386d819852257c77b",
+      "iface_check": "00d2f753f7fbe8c59a75c4c368370e7b",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 32,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 394369baddec1a1386d819852257c77b",
+        "check": "  interface hash: 00d2f753f7fbe8c59a75c4c368370e7b"
+      }
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Platform/X86.hi",
+      "name": "X86.hi",
+      "iface_orig": "0c539fd836397ed8d983eafe20d499f4",
+      "iface_check": "80465bf3e7919e7c1239d3f55418a5f6",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 46,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 0c539fd836397ed8d983eafe20d499f4",
+        "check": "  interface hash: 80465bf3e7919e7c1239d3f55418a5f6"
+      }
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Platform/X86_64.hi",
+      "name": "X86_64.hi",
+      "iface_orig": "79e7f5d97854ba4f8b875e96da827e22",
+      "iface_check": "909df0e97589d335469b771478fd0d96",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 46,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 79e7f5d97854ba4f8b875e96da827e22",
+        "check": "  interface hash: 909df0e97589d335469b771478fd0d96"
+      }
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Runtime/Heap/Layout.hi",
+      "name": "Layout.hi",
+      "iface_orig": "7ac4fc50e3a7d48c2474b3dcc211c8ca",
+      "iface_check": "9e7f0783d1a4dddf4b4987ed96917eaa",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 32,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 7ac4fc50e3a7d48c2474b3dcc211c8ca",
+        "check": "  interface hash: 9e7f0783d1a4dddf4b4987ed96917eaa"
+      }
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/StgToCmm/TagCheck.hi",
+      "name": "TagCheck.hi",
+      "iface_orig": "d6eaa1c641917f497d7be115ef715795",
+      "iface_check": "a93ce9be2e79f6005bad65c3a25a37c0",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 46,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": true,
+      "earliest_cause_class": "opaque_interface_hash_only",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: d6eaa1c641917f497d7be115ef715795",
+        "check": "  interface hash: a93ce9be2e79f6005bad65c3a25a37c0"
+      }
+    }
+  ],
+  "propagated": [
+    {
+      "rel": "cabal-store/stage1/build/aarch64-apple-darwin/lib/happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1/Happy/Backend/GLR/ProduceCode.hi",
+      "name": "ProduceCode.hi",
+      "iface_orig": "58505f5e235c5008575c00823e812d9f",
+      "iface_check": "833f1549f49db8cec7319770f34685b0",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 32,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": false,
+      "import_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "Paths_happy_lib",
+          "usage_orig": "5f0b72766672f1a69984464b54d20bb3",
+          "usage_check": "6a68ad40810539546d61f7f4607ab5c4"
+        }
+      ],
+      "paths_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "Paths_happy_lib",
+          "usage_orig": "5f0b72766672f1a69984464b54d20bb3",
+          "usage_check": "6a68ad40810539546d61f7f4607ab5c4"
+        }
+      ],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": false,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": false,
+      "earliest_cause_class": "propagated_from_paths_usage_hash",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 58505f5e235c5008575c00823e812d9f",
+        "check": "  interface hash: 833f1549f49db8cec7319770f34685b0"
+      }
+    },
+    {
+      "rel": "cabal-store/stage1/build/aarch64-apple-darwin/lib/happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803/Happy/Backend/LALR/ProduceCode.hi",
+      "name": "ProduceCode.hi",
+      "iface_orig": "ca9cd63cba3e617c86888b252e50b614",
+      "iface_check": "46f6af37053a78388409d4a79cfb4f57",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 32,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": false,
+      "import_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "Paths_happy_lib",
+          "usage_orig": "5f0b72766672f1a69984464b54d20bb3",
+          "usage_check": "6a68ad40810539546d61f7f4607ab5c4"
+        }
+      ],
+      "paths_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "Paths_happy_lib",
+          "usage_orig": "5f0b72766672f1a69984464b54d20bb3",
+          "usage_check": "6a68ad40810539546d61f7f4607ab5c4"
+        }
+      ],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": false,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": false,
+      "earliest_cause_class": "propagated_from_paths_usage_hash",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: ca9cd63cba3e617c86888b252e50b614",
+        "check": "  interface hash: 46f6af37053a78388409d4a79cfb4f57"
+      }
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/build/alex/alex-tmp/Main.hi",
+      "name": "Main.hi",
+      "iface_orig": "dcdeb36c7a6724ccfb4f8e3ea405eb23",
+      "iface_check": "b5d32788d997b398627c58185a5fcd6d",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 33,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": false,
+      "import_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25:Paths_alex",
+          "usage_orig": "17932e2e14c17db0530cb02e2719c16a",
+          "usage_check": "05d8ad39a76d602e5e8dc110fa695e4c"
+        }
+      ],
+      "paths_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25:Paths_alex",
+          "usage_orig": "17932e2e14c17db0530cb02e2719c16a",
+          "usage_check": "05d8ad39a76d602e5e8dc110fa695e4c"
+        }
+      ],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": false,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": false,
+      "earliest_cause_class": "propagated_from_paths_usage_hash",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: dcdeb36c7a6724ccfb4f8e3ea405eb23",
+        "check": "  interface hash: b5d32788d997b398627c58185a5fcd6d"
+      }
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/build/happy/happy-tmp/Main.hi",
+      "name": "Main.hi",
+      "iface_orig": "53180e765c5301c13b83fe97160e3836",
+      "iface_check": "493603173bed414e7bea0abad11fd3a9",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 33,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": false,
+      "import_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "Happy.Backend.GLR",
+          "usage_orig": "e6b8d30e65b920fd65cc735d777d8578",
+          "usage_check": "36aca24d8296dbf7d474ca78638807aa"
+        },
+        {
+          "flag": "-/",
+          "mod": "Happy.Backend.LALR",
+          "usage_orig": "e7318d21b386c1decb4e91945a864b79",
+          "usage_check": "c49e6ebf4c9ea0a3684cb9510dc86484"
+        },
+        {
+          "flag": "-/",
+          "mod": "happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab:Paths_happy",
+          "usage_orig": "fde5b87658910518646c3508b070e243",
+          "usage_check": "0689c288f5ea937ce5667610fec9492d"
+        }
+      ],
+      "paths_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab:Paths_happy",
+          "usage_orig": "fde5b87658910518646c3508b070e243",
+          "usage_check": "0689c288f5ea937ce5667610fec9492d"
+        }
+      ],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": false,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": false,
+      "earliest_cause_class": "propagated_from_paths_usage_hash",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 53180e765c5301c13b83fe97160e3836",
+        "check": "  interface hash: 493603173bed414e7bea0abad11fd3a9"
+      }
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1/build/backend-glr/Happy/Backend/GLR/ProduceCode.hi",
+      "name": "ProduceCode.hi",
+      "iface_orig": "58505f5e235c5008575c00823e812d9f",
+      "iface_check": "833f1549f49db8cec7319770f34685b0",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 32,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": false,
+      "import_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "Paths_happy_lib",
+          "usage_orig": "5f0b72766672f1a69984464b54d20bb3",
+          "usage_check": "6a68ad40810539546d61f7f4607ab5c4"
+        }
+      ],
+      "paths_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "Paths_happy_lib",
+          "usage_orig": "5f0b72766672f1a69984464b54d20bb3",
+          "usage_check": "6a68ad40810539546d61f7f4607ab5c4"
+        }
+      ],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": false,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": false,
+      "earliest_cause_class": "propagated_from_paths_usage_hash",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 58505f5e235c5008575c00823e812d9f",
+        "check": "  interface hash: 833f1549f49db8cec7319770f34685b0"
+      }
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803/build/backend-lalr/Happy/Backend/LALR/ProduceCode.hi",
+      "name": "ProduceCode.hi",
+      "iface_orig": "ca9cd63cba3e617c86888b252e50b614",
+      "iface_check": "46f6af37053a78388409d4a79cfb4f57",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 32,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": false,
+      "import_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "Paths_happy_lib",
+          "usage_orig": "5f0b72766672f1a69984464b54d20bb3",
+          "usage_check": "6a68ad40810539546d61f7f4607ab5c4"
+        }
+      ],
+      "paths_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "Paths_happy_lib",
+          "usage_orig": "5f0b72766672f1a69984464b54d20bb3",
+          "usage_check": "6a68ad40810539546d61f7f4607ab5c4"
+        }
+      ],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": false,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": false,
+      "earliest_cause_class": "propagated_from_paths_usage_hash",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: ca9cd63cba3e617c86888b252e50b614",
+        "check": "  interface hash: 46f6af37053a78388409d4a79cfb4f57"
+      }
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/hsc2hs-0.68.10-hsc2hs/build/hsc2hs/hsc2hs-tmp/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/hsc2hs-0.68.10-hsc2hs/build/hsc2hs/hsc2hs-tmp/Main.hi",
+      "name": "Main.hi",
+      "iface_orig": "fc4e721db1180171e533d4f0c9cc65a3",
+      "iface_check": "264fc3ce1890297efbce471b14b97bc6",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 32,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": false,
+      "import_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "hsc2hs-0.68.10-hsc2hs:Paths_hsc2hs",
+          "usage_orig": "1d813464ffe966cf9a9a46bb90cf8131",
+          "usage_check": "5ae3df8ba3427bb29be119ae17b841a2"
+        }
+      ],
+      "paths_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "hsc2hs-0.68.10-hsc2hs:Paths_hsc2hs",
+          "usage_orig": "1d813464ffe966cf9a9a46bb90cf8131",
+          "usage_check": "5ae3df8ba3427bb29be119ae17b841a2"
+        }
+      ],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": false,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": false,
+      "earliest_cause_class": "propagated_from_paths_usage_hash",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: fc4e721db1180171e533d4f0c9cc65a3",
+        "check": "  interface hash: 264fc3ce1890297efbce471b14b97bc6"
+      }
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/hsc2hs-0.68.10-hsc2hs/build/hsc2hs/hsc2hs-tmp/Main.hi",
+      "name": "Main.hi",
+      "iface_orig": "fc4e721db1180171e533d4f0c9cc65a3",
+      "iface_check": "264fc3ce1890297efbce471b14b97bc6",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 32,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": false,
+      "import_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "hsc2hs-0.68.10-hsc2hs:Paths_hsc2hs",
+          "usage_orig": "1d813464ffe966cf9a9a46bb90cf8131",
+          "usage_check": "5ae3df8ba3427bb29be119ae17b841a2"
+        }
+      ],
+      "paths_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "hsc2hs-0.68.10-hsc2hs:Paths_hsc2hs",
+          "usage_orig": "1d813464ffe966cf9a9a46bb90cf8131",
+          "usage_check": "5ae3df8ba3427bb29be119ae17b841a2"
+        }
+      ],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": false,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": false,
+      "earliest_cause_class": "propagated_from_paths_usage_hash",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: fc4e721db1180171e533d4f0c9cc65a3",
+        "check": "  interface hash: 264fc3ce1890297efbce471b14b97bc6"
+      }
+    },
+    {
+      "rel": "stage1/src/alex-3.5.4.0/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/build/alex/alex-tmp/Main.hi",
+      "name": "Main.hi",
+      "iface_orig": "dcdeb36c7a6724ccfb4f8e3ea405eb23",
+      "iface_check": "b5d32788d997b398627c58185a5fcd6d",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 33,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": false,
+      "import_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25:Paths_alex",
+          "usage_orig": "17932e2e14c17db0530cb02e2719c16a",
+          "usage_check": "05d8ad39a76d602e5e8dc110fa695e4c"
+        }
+      ],
+      "paths_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25:Paths_alex",
+          "usage_orig": "17932e2e14c17db0530cb02e2719c16a",
+          "usage_check": "05d8ad39a76d602e5e8dc110fa695e4c"
+        }
+      ],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": false,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": false,
+      "earliest_cause_class": "propagated_from_paths_usage_hash",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: dcdeb36c7a6724ccfb4f8e3ea405eb23",
+        "check": "  interface hash: b5d32788d997b398627c58185a5fcd6d"
+      }
+    },
+    {
+      "rel": "stage1/src/happy-2.1.7/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/build/happy/happy-tmp/Main.hi",
+      "name": "Main.hi",
+      "iface_orig": "53180e765c5301c13b83fe97160e3836",
+      "iface_check": "493603173bed414e7bea0abad11fd3a9",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 33,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": false,
+      "import_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "Happy.Backend.GLR",
+          "usage_orig": "e6b8d30e65b920fd65cc735d777d8578",
+          "usage_check": "36aca24d8296dbf7d474ca78638807aa"
+        },
+        {
+          "flag": "-/",
+          "mod": "Happy.Backend.LALR",
+          "usage_orig": "e7318d21b386c1decb4e91945a864b79",
+          "usage_check": "c49e6ebf4c9ea0a3684cb9510dc86484"
+        },
+        {
+          "flag": "-/",
+          "mod": "happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab:Paths_happy",
+          "usage_orig": "fde5b87658910518646c3508b070e243",
+          "usage_check": "0689c288f5ea937ce5667610fec9492d"
+        }
+      ],
+      "paths_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab:Paths_happy",
+          "usage_orig": "fde5b87658910518646c3508b070e243",
+          "usage_check": "0689c288f5ea937ce5667610fec9492d"
+        }
+      ],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": false,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": false,
+      "earliest_cause_class": "propagated_from_paths_usage_hash",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 53180e765c5301c13b83fe97160e3836",
+        "check": "  interface hash: 493603173bed414e7bea0abad11fd3a9"
+      }
+    },
+    {
+      "rel": "stage1/src/happy-lib-2.1.7/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1/build/backend-glr/Happy/Backend/GLR/ProduceCode.hi",
+      "name": "ProduceCode.hi",
+      "iface_orig": "58505f5e235c5008575c00823e812d9f",
+      "iface_check": "833f1549f49db8cec7319770f34685b0",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 32,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": false,
+      "import_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "Paths_happy_lib",
+          "usage_orig": "5f0b72766672f1a69984464b54d20bb3",
+          "usage_check": "6a68ad40810539546d61f7f4607ab5c4"
+        }
+      ],
+      "paths_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "Paths_happy_lib",
+          "usage_orig": "5f0b72766672f1a69984464b54d20bb3",
+          "usage_check": "6a68ad40810539546d61f7f4607ab5c4"
+        }
+      ],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": false,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": false,
+      "earliest_cause_class": "propagated_from_paths_usage_hash",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: 58505f5e235c5008575c00823e812d9f",
+        "check": "  interface hash: 833f1549f49db8cec7319770f34685b0"
+      }
+    },
+    {
+      "rel": "stage1/src/happy-lib-2.1.7/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803/build/backend-lalr/Happy/Backend/LALR/ProduceCode.hi",
+      "name": "ProduceCode.hi",
+      "iface_orig": "ca9cd63cba3e617c86888b252e50b614",
+      "iface_check": "46f6af37053a78388409d4a79cfb4f57",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 32,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": false,
+      "import_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "Paths_happy_lib",
+          "usage_orig": "5f0b72766672f1a69984464b54d20bb3",
+          "usage_check": "6a68ad40810539546d61f7f4607ab5c4"
+        }
+      ],
+      "paths_usage_hash_diffs": [
+        {
+          "flag": "-/",
+          "mod": "Paths_happy_lib",
+          "usage_orig": "5f0b72766672f1a69984464b54d20bb3",
+          "usage_check": "6a68ad40810539546d61f7f4607ab5c4"
+        }
+      ],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": false,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": false,
+      "earliest_cause_class": "propagated_from_paths_usage_hash",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: ca9cd63cba3e617c86888b252e50b614",
+        "check": "  interface hash: 46f6af37053a78388409d4a79cfb4f57"
+      }
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/ByteCode/Asm.hi",
+      "name": "Asm.hi",
+      "iface_orig": "db5d976444580747729005847bf2a3a0",
+      "iface_check": "c92e27dd26f9dd5e3f2c62857f9c193a",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 46,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": false,
+      "earliest_cause_class": "propagated_from_unequal_direct_hi",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: db5d976444580747729005847bf2a3a0",
+        "check": "  interface hash: c92e27dd26f9dd5e3f2c62857f9c193a"
+      },
+      "unequal_direct_hi": [
+        {
+          "mod": "ghc-9.14:GHC.Runtime.Heap.Layout",
+          "hi": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Runtime/Heap/Layout.hi",
+          "byte_equal": false,
+          "in_iface_hash_only_set": true
+        },
+        {
+          "mod": "ghc-9.14:GHC.StgToCmm.Layout",
+          "hi": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/StgToCmm/Layout.hi",
+          "byte_equal": false,
+          "in_iface_hash_only_set": true
+        }
+      ]
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/StgToCmm/Layout.hi",
+      "name": "Layout.hi",
+      "iface_orig": "b7533bd6f62fae8900e151fd8e9734d6",
+      "iface_check": "748c4a7b5ced5f18f76efd4f0c79e091",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 33,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": false,
+      "earliest_cause_class": "propagated_from_unequal_direct_hi",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: b7533bd6f62fae8900e151fd8e9734d6",
+        "check": "  interface hash: 748c4a7b5ced5f18f76efd4f0c79e091"
+      },
+      "unequal_direct_hi": [
+        {
+          "mod": "ghc-9.14:GHC.Runtime.Heap.Layout",
+          "hi": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Runtime/Heap/Layout.hi",
+          "byte_equal": false,
+          "in_iface_hash_only_set": true
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/ByteCode/Asm.hi",
+      "name": "Asm.hi",
+      "iface_orig": "db5d976444580747729005847bf2a3a0",
+      "iface_check": "c92e27dd26f9dd5e3f2c62857f9c193a",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 46,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": false,
+      "earliest_cause_class": "propagated_from_unequal_direct_hi",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: db5d976444580747729005847bf2a3a0",
+        "check": "  interface hash: c92e27dd26f9dd5e3f2c62857f9c193a"
+      },
+      "unequal_direct_hi": [
+        {
+          "mod": "ghc-9.14:GHC.Runtime.Heap.Layout",
+          "hi": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Runtime/Heap/Layout.hi",
+          "byte_equal": false,
+          "in_iface_hash_only_set": true
+        },
+        {
+          "mod": "ghc-9.14:GHC.StgToCmm.Layout",
+          "hi": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/StgToCmm/Layout.hi",
+          "byte_equal": false,
+          "in_iface_hash_only_set": true
+        }
+      ]
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/StgToCmm/Layout.hi",
+      "name": "Layout.hi",
+      "iface_orig": "b7533bd6f62fae8900e151fd8e9734d6",
+      "iface_check": "748c4a7b5ced5f18f76efd4f0c79e091",
+      "header_field_diffs": [
+        "interface_hash"
+      ],
+      "first_diff_offset_raw": 33,
+      "show_iface_equal_after_blanking_iface_hash_and_store_norm": true,
+      "import_usage_hash_diffs": [],
+      "paths_usage_hash_diffs": [],
+      "addDependentFile_equal_after_path_norm": true,
+      "embeds_baseline_out_hash": true,
+      "embeds_check_out_hash": false,
+      "is_root_candidate": false,
+      "earliest_cause_class": "propagated_from_unequal_direct_hi",
+      "first_differing_show_iface_line_after_store_norm": {
+        "index": 7,
+        "orig": "  interface hash: b7533bd6f62fae8900e151fd8e9734d6",
+        "check": "  interface hash: 748c4a7b5ced5f18f76efd4f0c79e091"
+      },
+      "unequal_direct_hi": [
+        {
+          "mod": "ghc-9.14:GHC.Runtime.Heap.Layout",
+          "hi": "stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/GHC/Runtime/Heap/Layout.hi",
+          "byte_equal": false,
+          "in_iface_hash_only_set": true
+        }
+      ]
+    }
+  ],
+  "facts": [
+    "40 interface_hash_only stage1 .hi after Cabal-scoped placeholder (114500Z).",
+    "12/40 propagated from tool Paths_* usage-hash drift (ProduceCode/Main).",
+    "4/40 propagated from unequal direct .hi inside the iface-hash-only set (Asm/StgToCmm.Layout <- Heap.Layout).",
+    "24/40 true roots remain opaque_interface_hash_only (Platform/*, Heap.Layout, TagCheck).",
+    "No fix proposed; tool Paths re-placeholder forbidden; no heavy build."
+  ],
+  "fix_proposed": false,
+  "ac6": false,
+  "push": false
+}

@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 8529,
-      "sha256": "09ebe8b97adc161d343dbd6af8182b14757bdf0d7533f8d7dd11e48f415914b4"
+      "bytes": 8696,
+      "sha256": "23721a90c50f132151914d495ebc35a71b1b0677ea650c7f258748eeec663d49"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 126766,
-      "sha256": "a150350d7aa01e39675e644de27907198492df8b06765655f81eb0b80cc3254c"
+      "bytes": 127711,
+      "sha256": "54c1e661f099ed5fdbed5452c4f95e1f10d5768109a15e15008f3587f2440f2a"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -22556,8 +22556,8 @@
     },
     {
       "path": "tests/docs/test_progress_report.py",
-      "bytes": 9721,
-      "sha256": "211397b6b0fc441a55b9b761df7828ff6fc2eff74e57e4b347cb56726f3ddd78"
+      "bytes": 9877,
+      "sha256": "ac7a25d17ae22816e0f125794b085f1f36f250b2531a443932f59bec0d4b3f10"
     },
     {
       "path": "tests/foundation/fakes/denylist.py",

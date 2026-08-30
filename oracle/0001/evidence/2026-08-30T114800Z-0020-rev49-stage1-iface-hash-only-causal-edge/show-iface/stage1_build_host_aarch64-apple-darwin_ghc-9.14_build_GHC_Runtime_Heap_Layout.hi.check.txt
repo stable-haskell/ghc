@@ -1,0 +1,2998 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9084,
+         got    9084
+Way: Wanted ,
+     got    
+interface GHC.Runtime.Heap.Layout 9084
+  interface hash: 9e7f0783d1a4dddf4b4987ed96917eaa
+  ABI hash: c1c61b514120f6753127e6759713c392
+  export-list hash: e6a4b8ce067f59abe4401c0ff2fde11e
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  flag hash: d179921665c95035d6ba6a3797f3c8f8
+  opt_hash: 2baa0e49ee665c1a3b757eaa86d4f5f6
+  hpc_hash: 93b885adfe0da089cdf634904fd59f71
+  plugin_hash: ad164012d6b1e14942349d58b1132007
+  src_hash: 3b952179d0b33099f529f2f3644fd097
+  sig of: Nothing
+  used TH splices: False
+  where
+exports:
+  aRG_GEN
+  aRG_GEN_BIG
+  arrPtrsHdrSize
+  arrPtrsHdrSizeW
+  arrPtrsRep
+  arrWordsHdrSize
+  arrWordsHdrSizeW
+  arrWordsRep
+  blackHoleRep
+  bytesToWordsRoundUp
+  card
+  cardRoundUp
+  cardTableSizeB
+  cardTableSizeW
+  fixedHdrSize
+  fixedHdrSizeW
+  fromStgHalfWord
+  fromStgWord
+  halfWordSize
+  halfWordSizeInBits
+  hdrSize
+  hdrSizeW
+  heapClosureSizeW
+  indStaticRep
+  isConRep
+  isFunRep
+  isStackRep
+  isStaticNoCafCon
+  isStaticRep
+  isThunkRep
+  mkHeapRep
+  mkRTSRep
+  mkStackRep
+  nonHdrSize
+  nonHdrSizeW
+  profHdrSize
+  rET_BIG
+  rET_SMALL
+  roundUpTo
+  roundUpToWords
+  rtsClosureType
+  smallArrPtrsHdrSize
+  smallArrPtrsHdrSizeW
+  smallArrPtrsRep
+  thunkHdrSize
+  toStgHalfWord
+  toStgWord
+  wordsToBytes
+  ArgDescr{ArgGen ArgSpec ArgUnknown}
+  ByteOff
+  ClosureTypeInfo{BlackHole Constr Fun IndStatic Thunk ThunkSelector}
+  ConstrDescription
+  IsStatic
+  Liveness
+  SMRep{ArrayPtrsRep ArrayWordsRep HeapRep RTSRep SmallArrayPtrsRep StackRep}
+  StgHalfWord
+  StgWord
+  WordOff
+direct module dependencies: ghc-9.14:GHC.Platform
+                            ghc-9.14:GHC.Platform.Profile ghc-9.14:GHC.Prelude
+                            ghc-9.14:GHC.Types.Basic ghc-9.14:GHC.Utils.Outputable
+                            ghc-9.14:GHC.Utils.Panic
+boot module dependencies: (ghc-9.14, GHC.Hs.Doc {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Name {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Name.Occurrence {-# SOURCE #-})
+                          (ghc-9.14, GHC.Unit.Types {-# SOURCE #-})
+                          (ghc-9.14, Language.Haskell.Syntax.Expr {-# SOURCE #-})
+                          (ghc-9.14, Language.Haskell.Syntax.Type {-# SOURCE #-})
+direct package dependencies: base-4.19.2.0 bytestring-0.12.1.0
+plugin package dependencies:
+orphans: GHC.Base GHC.Float Data.Binary.Generic
+         Data.ByteString.Builder GHC.Types.Basic GHC.ForeignSrcLang
+         GHC.LanguageExtensions GHC.Prim.Ext Control.Monad.STM
+         Data.Time.Calendar.Gregorian Data.Time.Format.Format.Instances
+         Data.Time.Format.Parse Data.Time.Format.Parse.Instances
+         Data.Time.LocalTime.Internal.LocalTime
+         Data.Time.LocalTime.Internal.ZonedTime
+family instance modules: Control.Applicative Control.Arrow
+                         Data.Array.Byte Data.Complex Data.Functor.Compose
+                         Data.Functor.Const Data.Functor.Identity Data.Functor.Product
+                         Data.Functor.Sum Data.Monoid Data.Semigroup Data.Semigroup.Internal
+                         Data.Type.Ord Data.Version GHC.ByteOrder GHC.Generics
+                         GHC.IO.Exception GHC.IsList GHC.RTS.Flags
+                         Data.ByteString.Internal.Type Data.ByteString.Lazy.Internal
+                         Data.ByteString.Short.Internal Data.Graph Data.IntMap.Internal
+                         Data.IntSet.Internal Data.Map.Internal Data.Sequence.Internal
+                         Data.Set.Internal Data.Tree Control.DeepSeq GHC.Data.TrieMap
+                         GHC.Data.Word64Map.Internal GHC.Data.Word64Set.Internal
+                         GHC.Utils.Outputable GHC.ForeignSrcLang.Type
+                         GHC.LanguageExtensions.Type GHC.Internal.ForeignSrcLang
+                         GHC.Internal.LanguageExtensions System.OsString.Internal.Types
+                         Text.PrettyPrint.Annotated.HughesPJ Text.PrettyPrint.HughesPJ
+                         Language.Haskell.TH.Syntax Control.Monad.Trans.Cont
+                         Control.Monad.Trans.Except Control.Monad.Trans.Identity
+                         Control.Monad.Trans.Maybe Control.Monad.Trans.RWS.Lazy
+                         Control.Monad.Trans.RWS.Strict Control.Monad.Trans.Reader
+                         Control.Monad.Trans.State.Lazy Control.Monad.Trans.State.Strict
+                         Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict
+import  -/  Data.Foldable bb55c229e9f8cfcd3c6ce90c5c41708c
+import  -/  Data.Word a6f537092466003c779ed183910077ba
+import  -/  GHC.Base 7005ab33aeb89db631d4bff83b554cb0
+import  -/  GHC.Bits b97a28cff393e41e3cc86e2386de70a2
+import  -/  GHC.Num 8dbd961deb5127fab9ac9d203a4ee37f
+import  -/  GHC.Real d5dfc45da166e3f90672775542b02954
+import  -/  GHC.Show 5a2b2726b9bd0a310d2549ac2f2cac99
+import  -/  GHC.Word 02220348dcfdae1ebaf0189e8564cbf8
+import  -/  Data.ByteString 3bdbb2e2194d0b663eb2a26eda9c8068
+import  -/  Data.ByteString.Internal.Type 13624be6338ea73ec5070818bc295d67
+import  -/  ghc-9.14:GHC.Platform 6b082b6064134013e59e784863595a50
+  exports: 7b5662c173604a7116bf7625d258c770
+  PW4 4a525cce7d2df025fb97e80594329a6f
+  PW8 394965af311d87f598292acff5f23f58
+  Platform a334eaf87aa30d4c280259e26fa8f8aa
+  platformConstants 24ccfd4c1e94bfc32d40c4f8dc45ff5c
+  platformWordSize 3f1e6d7e8dd07d952479f3fa3bc103da
+  platformWordSizeInBits dd93e6fb23a11eb6c02395ff46de2337
+  platformWordSizeInBytes 04e5778df20a7cda905490fb2f16654e
+import  -/  ghc-9.14:GHC.Platform.Constants a7d01405209b9c338085825eea90784a
+  pc_MIN_PAYLOAD_SIZE 7c82cb04752ae948803e74b05351a0c2
+  pc_MUT_ARR_PTRS_CARD_BITS 511c4ab7e3bf79ddab4dd8eed05c4d89
+  pc_PROF_HDR_SIZE d6ef28d60f426ccf4a9ebcd6fc8d9573
+  pc_SIZEOF_StgArrBytes_NoHdr e34d397c10b267e24674a6f854bba2bf
+  pc_SIZEOF_StgMutArrPtrs_NoHdr 457929e4e8c6144e169c5b16685c1ab7
+  pc_SIZEOF_StgSMPThunkHeader f53da8644fe020fe5e30d9d8819de374
+  pc_SIZEOF_StgSmallMutArrPtrs_NoHdr 42cf26bd8def8788c770eb318ca50598
+  pc_STD_HDR_SIZE f3a941e18b766421e98d854d9bc3090d
+import  -/  ghc-9.14:GHC.Platform.Profile 4e079bfed002bfae7ffecc2fa173b212
+  exports: 105628e496c60a4ce7f6f7d5eb5373f0
+  Profile 7a3177a00efaa4ab8ba89fc37c1d89fc
+  profileConstants b1a29a52c75303a801ed82015357dcdd
+  profileIsProfiling 600d5002f22959f1e9c4a72b60521e3d
+  profilePlatform 2144a019feda5c68a39cb31d8f2e22ab
+import  -/  ghc-9.14:GHC.Prelude 9cf1a848f57d5df9bd1fa5e032ea5c38
+  exports: 480e2ee218efe95492e466e0ea455f33
+import  -/  ghc-9.14:GHC.Prelude.Basic d45faa5dbbcae0ede62819c8a2220418
+  shiftL fe60c9965bee6fa84195ca756d9222b7
+  shiftR 8865af811c5a1e1eed509f2e4e005364
+import  -/  ghc-9.14:GHC.Types.Basic c8c86d7e05950035918fb7230199c86f
+  exports: 2041b5ad01b51ba06238b7188db2b060
+  ConTagZ eb6c7726c984de3a0b65d0b0e9f5a615
+import  -/  ghc-9.14:GHC.Utils.Outputable c423953353837f57877f6e37b53a3f0a
+  exports: 142581e3f13144788e123a0baa1688e3
+  <+> fd442ee68647a04ca0cf337b630ad193
+  <> 897439fa7a94baca09299eb1bf1167cf
+  Outputable 8da08fd8e1bf6dd9a3bf930a65d49969
+  SDoc 1fa4dbc8ae4dae4b29732d8d67edd3e0
+  braces c4e64ec1697341761939631322f9822e
+  empty 82862deaa6ae32f957726523c192b035
+  hang d4be539d54bcbce6b7c773551f05a79b
+  int e7303af66237fa99eee04701e692862b
+  integer ae7e9f2f9b54db057546ec2136f8b83e
+  lbrace 6906f824d9c81c2aade58073a9be8dcc
+  ppr 1c094bd5bda0d404e300fb1d13e83e0a
+  rbrace 723b87eeab406fa43b0aa28f55d49a36
+  sep fc5a9b79114a451ea6d34d344cbfe5d1
+  text cb8c26a55b44c2b77df19b2f0a4ac3b2
+import  -/  ghc-9.14:GHC.Utils.Panic 0d629e7e1c1c36d0f94371c4fd72c604
+  exports: cc0422bed4ad8e1a80f35b6124a701ea
+import  -/  ghc-9.14:GHC.Utils.Panic.Plain d182c0192af6a56d56bf12d401a8616d
+  panic 89c924cfdf742c8c41a23983ef90e8c5
+import  -/  GHC.Classes edf48f98cea918f56491bf2c2a437e60
+import  -/  GHC.Types d21e9113c2eb756e6c8f3cebc313e0b2
+addDependentFile "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/rts/storage/FunTypes.h" 20f40c98806b45b11949de1bc163c0a9
+addDependentFile "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/rts/storage/ClosureTypes.h" 10593379450087fd906cd1e278a99fb3
+addDependentFile ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h" 6f7358c84eb0475d61761f4b4c345898
+dc455a0d5644ce244b0bd2eead17efaf
+  $fBitsStgWord :: GHC.Bits.Bits StgWord
+  DFunId
+  [TagSig: <TagProper>, LambdaFormInfo: LFCon[GHC.Bits.C:Bits],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @StgWord
+                $fEqStgWord
+                GHC.Word.$fBitsWord64_$c.&.
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0]))
+                GHC.Word.$fBitsWord64_$c.|.
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0]))
+                GHC.Word.$fBitsWord64_$cxor
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0]))
+                GHC.Word.$fBitsWord64_$ccomplement
+                  `cast`
+                (Sym (N:StgWord[0]) %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0]))
+                GHC.Word.$fBitsWord64_$cshift
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R <GHC.Types.Int>_R
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0]))
+                GHC.Word.$fBitsWord64_$crotate
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R <GHC.Types.Int>_R
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0]))
+                GHC.Word.$fBitsWord64_$czeroBits `cast` (Sym (N:StgWord[0]))
+                GHC.Word.$fBitsWord64_$cbit
+                  `cast`
+                (<GHC.Types.Int>_R %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0]))
+                GHC.Word.$fBitsWord64_$csetBit
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R <GHC.Types.Int>_R
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0]))
+                GHC.Word.$fBitsWord64_$cclearBit
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R <GHC.Types.Int>_R
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0]))
+                GHC.Word.$fBitsWord64_$ccomplementBit
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R <GHC.Types.Int>_R
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0]))
+                GHC.Word.$fBitsWord64_$ctestBit
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R <GHC.Types.Int -> GHC.Types.Bool>_R)
+                GHC.Word.$fBitsWord64_$cbitSizeMaybe
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R <GHC.Maybe.Maybe GHC.Types.Int>_R)
+                GHC.Word.$fBitsWord64_$cbitSize
+                  `cast`
+                (Sym (N:StgWord[0]) %<'GHC.Types.Many>_N ->_R <GHC.Types.Int>_R)
+                GHC.Word.$fBitsWord64_$cisSigned
+                  `cast`
+                (Sym (N:StgWord[0]) %<'GHC.Types.Many>_N ->_R <GHC.Types.Bool>_R)
+                GHC.Word.$fBitsWord64_$cshiftL
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R <GHC.Types.Int>_R
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0]))
+                GHC.Word.$fBitsWord64_$cunsafeShiftL
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R <GHC.Types.Int>_R
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0]))
+                GHC.Word.$fBitsWord64_$cshiftR
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R <GHC.Types.Int>_R
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0]))
+                GHC.Word.$fBitsWord64_$cunsafeShiftR
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R <GHC.Types.Int>_R
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0]))
+                GHC.Word.$fBitsWord64_$crotateL
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R <GHC.Types.Int>_R
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0]))
+                GHC.Word.$fBitsWord64_$crotateR
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R <GHC.Types.Int>_R
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0]))
+                GHC.Word.$fBitsWord64_$cpopCount
+                  `cast`
+                (Sym (N:StgWord[0]) %<'GHC.Types.Many>_N ->_R <GHC.Types.Int>_R)]
+8c81467769917b2009aab15231eee7dc
+  $fEqArgDescr :: GHC.Classes.Eq ArgDescr
+  DFunId
+  [TagSig: <TagProper>, LambdaFormInfo: LFCon[GHC.Classes.C:Eq],
+   Inline: CONLIKE,
+   Unfolding: DFun:. @ArgDescr $fEqArgDescr_$c== $fEqArgDescr_$c/=]
+7a2e3c54ca8756e7902b561856300342
+  $fEqArgDescr1 :: ()
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+e98c2a9693eec06b20ab7a25b884d31e
+  $fEqArgDescr_$c/= :: ArgDescr -> ArgDescr -> GHC.Types.Bool
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <SL><SL>,
+   Inline: (sat-args=2),
+   Unfolding: Core: StableUser <2,FalseFalse>
+              \ (x['GHC.Types.Many] :: ArgDescr)
+                (y['GHC.Types.Many] :: ArgDescr) ->
+              case GHC.Prim.dataToTag# @ArgDescr x of a# { DEFAULT ->
+              case GHC.Prim.dataToTag# @ArgDescr y of b# { DEFAULT ->
+              case GHC.Prim./=# a# b# of ds {
+                DEFAULT
+                -> case x of wild {
+                     ArgSpec bx
+                     -> case y of wild1 {
+                          DEFAULT -> case $fEqArgDescr1 ret_ty GHC.Types.Bool of {}
+                          ArgSpec bx1
+                          -> case GHC.Prim.==# bx bx1 of lwild {
+                               DEFAULT -> GHC.Types.True 1# -> GHC.Types.False } }
+                     ArgGen a15
+                     -> case y of wild1 {
+                          DEFAULT -> case $fEqArgDescr1 ret_ty GHC.Types.Bool of {}
+                          ArgGen b1
+                          -> case GHC.Classes.$fEqList_$c==
+                                    @GHC.Types.Bool
+                                    GHC.Classes.$fEqBool
+                                    a15
+                                    b1 of wild2 {
+                               GHC.Types.False -> GHC.Types.True
+                               GHC.Types.True -> GHC.Types.False } }
+                     ArgUnknown -> GHC.Types.False }
+                1# -> GHC.Types.True } } }]
+b4716b9c570d64a0ed0eaa4dca948c96
+  $fEqArgDescr_$c== :: ArgDescr -> ArgDescr -> GHC.Types.Bool
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <SL><SL>,
+   Unfolding: Core: <vanilla>
+              \ (a15['GHC.Types.Many] :: ArgDescr)
+                (b['GHC.Types.Many] :: ArgDescr) ->
+              case GHC.Prim.dataToTag# @ArgDescr a15 of a# { DEFAULT ->
+              case GHC.Prim.dataToTag# @ArgDescr b of b# { DEFAULT ->
+              case GHC.Prim./=# a# b# of ds {
+                DEFAULT
+                -> case a15 of wild {
+                     ArgSpec bx
+                     -> case b of wild1 {
+                          DEFAULT -> case $fEqArgDescr1 ret_ty GHC.Types.Bool of {}
+                          ArgSpec bx1
+                          -> GHC.Prim.tagToEnum# @GHC.Types.Bool (GHC.Prim.==# bx bx1) }
+                     ArgGen a16
+                     -> case b of wild1 {
+                          DEFAULT -> case $fEqArgDescr1 ret_ty GHC.Types.Bool of {}
+                          ArgGen b1
+                          -> GHC.Classes.$fEqList_$c==
+                               @GHC.Types.Bool
+                               GHC.Classes.$fEqBool
+                               a16
+                               b1 }
+                     ArgUnknown -> GHC.Types.True }
+                1# -> GHC.Types.False } } }]
+54b290fd8e7c87157152e93d204ec87d
+  $fEqClosureTypeInfo :: GHC.Classes.Eq ClosureTypeInfo
+  DFunId
+  [TagSig: <TagProper>, LambdaFormInfo: LFCon[GHC.Classes.C:Eq],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @ClosureTypeInfo $fEqClosureTypeInfo_$c== $fEqClosureTypeInfo_$c/=]
+080eae1f535c31be2b47e67dcc848f97
+  $fEqClosureTypeInfo1 :: ()
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+c52b3913962348a8794dd4850dcdae02
+  $fEqClosureTypeInfo_$c/= ::
+    ClosureTypeInfo -> ClosureTypeInfo -> GHC.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SL><SL>, Inline: (sat-args=2),
+   Unfolding: Core: StableUser <2,FalseFalse>
+              \ (x['GHC.Types.Many] :: ClosureTypeInfo)
+                (y['GHC.Types.Many] :: ClosureTypeInfo) ->
+              case $fEqClosureTypeInfo_$c== x y of wild {
+                GHC.Types.False -> GHC.Types.True
+                GHC.Types.True -> GHC.Types.False }]
+c6edf1e3fe7fec270eeb4c19c030c27f
+  $fEqClosureTypeInfo_$c== ::
+    ClosureTypeInfo -> ClosureTypeInfo -> GHC.Types.Bool
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <SL><SL>,
+   Unfolding: Core: <vanilla>
+              \ (a15['GHC.Types.Many] :: ClosureTypeInfo)
+                (b['GHC.Types.Many] :: ClosureTypeInfo) ->
+              case GHC.Prim.dataToTag# @ClosureTypeInfo a15 of a# { DEFAULT ->
+              case GHC.Prim.dataToTag# @ClosureTypeInfo b of b# { DEFAULT ->
+              case GHC.Prim./=# a# b# of ds {
+                DEFAULT
+                -> case a15 of wild {
+                     DEFAULT -> GHC.Types.True
+                     Constr a16 a17
+                     -> case b of wild1 {
+                          DEFAULT -> case $fEqClosureTypeInfo1 ret_ty GHC.Types.Bool of {}
+                          Constr b1 b2
+                          -> case a16 of wild2 { GHC.Types.I# x ->
+                             case b1 of wild3 { GHC.Types.I# y ->
+                             case GHC.Prim.==# x y of lwild {
+                               DEFAULT -> GHC.Types.False
+                               1# -> Data.ByteString.Internal.Type.eq a17 b2 } } } }
+                     Fun a16 a17
+                     -> case b of wild1 {
+                          DEFAULT -> case $fEqClosureTypeInfo1 ret_ty GHC.Types.Bool of {}
+                          Fun b1 b2
+                          -> case a16 of wild2 { GHC.Types.I# x ->
+                             case b1 of wild3 { GHC.Types.I# y ->
+                             case GHC.Prim.==# x y of lwild {
+                               DEFAULT -> GHC.Types.False 1# -> $fEqArgDescr_$c== a17 b2 } } } }
+                     ThunkSelector a16
+                     -> case b of wild1 {
+                          DEFAULT -> case $fEqClosureTypeInfo1 ret_ty GHC.Types.Bool of {}
+                          ThunkSelector b1 -> GHC.Classes.eqInt a16 b1 } }
+                1# -> GHC.Types.False } } }]
+02515849da23569698a26e06e564b20a
+  $fEqSMRep :: GHC.Classes.Eq SMRep
+  DFunId
+  [TagSig: <TagProper>, LambdaFormInfo: LFCon[GHC.Classes.C:Eq],
+   Inline: CONLIKE,
+   Unfolding: DFun:. @SMRep $fEqSMRep_$c== $fEqSMRep_$c/=]
+6270d03506e38946b16d3998620c4f96
+  $fEqSMRep_$c/= :: SMRep -> SMRep -> GHC.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SL><SL>, Inline: (sat-args=2),
+   Unfolding: Core: StableUser <2,FalseFalse>
+              \ (x['GHC.Types.Many] :: SMRep) (y['GHC.Types.Many] :: SMRep) ->
+              case $fEqSMRep_$c== x y of wild {
+                GHC.Types.False -> GHC.Types.True
+                GHC.Types.True -> GHC.Types.False }]
+61f3bc671e33605f295f53b3ba63bed7
+  $fEqSMRep_$c== :: SMRep -> SMRep -> GHC.Types.Bool
+  [TagSig: <TagDunno>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SL><SL>]
+314e96f0dd1c9c1c76a9d35dbd09ed88
+  $fEqStgHalfWord :: GHC.Classes.Eq StgHalfWord
+  DFunId
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Classes.C:Eq], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @StgHalfWord
+                GHC.Word.eqWord32
+                  `cast`
+                (Sym (N:StgHalfWord[0])
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgHalfWord[0])
+                 %<'GHC.Types.Many>_N ->_R <GHC.Types.Bool>_R)
+                GHC.Word.neWord32
+                  `cast`
+                (Sym (N:StgHalfWord[0])
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgHalfWord[0])
+                 %<'GHC.Types.Many>_N ->_R <GHC.Types.Bool>_R)]
+008e97057adf8b4f329ebd33353781e1
+  $fEqStgWord :: GHC.Classes.Eq StgWord
+  DFunId
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Classes.C:Eq], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @StgWord
+                GHC.Word.eqWord64
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R <GHC.Types.Bool>_R)
+                GHC.Word.neWord64
+                  `cast`
+                (Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R Sym (N:StgWord[0])
+                 %<'GHC.Types.Many>_N ->_R <GHC.Types.Bool>_R)]
+d584bae0da194124db7414ff828082af
+  $fOrdArgDescr :: GHC.Classes.Ord ArgDescr
+  DFunId
+  [TagSig: <TagProper>, LambdaFormInfo: LFCon[GHC.Classes.C:Ord],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @ArgDescr
+                $fEqArgDescr
+                $fOrdArgDescr_$ccompare
+                $fOrdArgDescr_$c<
+                $fOrdArgDescr_$c<=
+                $fOrdArgDescr_$c>
+                $fOrdArgDescr_$c>=
+                $fOrdArgDescr_$cmax
+                $fOrdArgDescr_$cmin]
+1c8b9ef6af0c6a3dfaaa096f6211ecd3
+  $fOrdArgDescr_$c< :: ArgDescr -> ArgDescr -> GHC.Types.Bool
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (a15['GHC.Types.Many] :: ArgDescr)
+                (b['GHC.Types.Many] :: ArgDescr) ->
+              case a15 of wild {
+                ArgSpec bx
+                -> case b of wild1 {
+                     DEFAULT -> GHC.Types.True
+                     ArgSpec bx1
+                     -> GHC.Prim.tagToEnum# @GHC.Types.Bool (GHC.Prim.<# bx bx1) }
+                ArgGen a16
+                -> case b of wild1 {
+                     ArgSpec bx -> GHC.Types.False
+                     ArgGen b1
+                     -> case GHC.Classes.$fOrdList_$ccompare
+                               @GHC.Types.Bool
+                               GHC.Classes.$fOrdBool
+                               b1
+                               a16 of wild2 {
+                          DEFAULT -> GHC.Types.False GHC.Types.GT -> GHC.Types.True }
+                     ArgUnknown -> GHC.Types.True }
+                ArgUnknown -> case b of wild1 { DEFAULT -> GHC.Types.False } }]
+8f32d09779d603833f198761d4d40483
+  $fOrdArgDescr_$c<= :: ArgDescr -> ArgDescr -> GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (a15['GHC.Types.Many] :: ArgDescr)
+                (b['GHC.Types.Many] :: ArgDescr) ->
+              case b of wild {
+                ArgSpec bx
+                -> case a15 of wild1 {
+                     DEFAULT -> GHC.Types.False
+                     ArgSpec bx1
+                     -> case GHC.Prim.<# bx bx1 of lwild {
+                          DEFAULT -> GHC.Types.True 1# -> GHC.Types.False } }
+                ArgGen a16
+                -> case a15 of wild1 {
+                     ArgSpec bx -> GHC.Types.True
+                     ArgGen b1
+                     -> case GHC.Classes.$fOrdList_$ccompare
+                               @GHC.Types.Bool
+                               GHC.Classes.$fOrdBool
+                               b1
+                               a16 of wild2 {
+                          DEFAULT -> GHC.Types.True GHC.Types.GT -> GHC.Types.False }
+                     ArgUnknown -> GHC.Types.False }
+                ArgUnknown -> case a15 of wild1 { DEFAULT -> GHC.Types.True } }]
+17703ab2fe95769871605909362e3c3b
+  $fOrdArgDescr_$c> :: ArgDescr -> ArgDescr -> GHC.Types.Bool
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (a15['GHC.Types.Many] :: ArgDescr)
+                (b['GHC.Types.Many] :: ArgDescr) ->
+              $fOrdArgDescr_$c< b a15]
+fbad73575a981022ab7a21acdeb85fbe
+  $fOrdArgDescr_$c>= :: ArgDescr -> ArgDescr -> GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (a15['GHC.Types.Many] :: ArgDescr)
+                (b['GHC.Types.Many] :: ArgDescr) ->
+              case a15 of wild {
+                ArgSpec bx
+                -> case b of wild1 {
+                     DEFAULT -> GHC.Types.False
+                     ArgSpec bx1
+                     -> case GHC.Prim.<# bx bx1 of lwild {
+                          DEFAULT -> GHC.Types.True 1# -> GHC.Types.False } }
+                ArgGen a16
+                -> case b of wild1 {
+                     ArgSpec bx -> GHC.Types.True
+                     ArgGen b1
+                     -> case GHC.Classes.$fOrdList_$ccompare
+                               @GHC.Types.Bool
+                               GHC.Classes.$fOrdBool
+                               b1
+                               a16 of wild2 {
+                          DEFAULT -> GHC.Types.True GHC.Types.GT -> GHC.Types.False }
+                     ArgUnknown -> GHC.Types.False }
+                ArgUnknown -> case b of wild1 { DEFAULT -> GHC.Types.True } }]
+21686e89c8e58ccf598893d3217ce9be
+  $fOrdArgDescr_$ccompare ::
+    ArgDescr -> ArgDescr -> GHC.Types.Ordering
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (a15['GHC.Types.Many] :: ArgDescr)
+                (b['GHC.Types.Many] :: ArgDescr) ->
+              case a15 of wild {
+                ArgSpec bx
+                -> case b of wild1 {
+                     DEFAULT -> GHC.Types.LT
+                     ArgSpec bx1 -> GHC.Classes.compareInt# bx bx1 }
+                ArgGen a16
+                -> case b of wild1 {
+                     ArgSpec bx -> GHC.Types.GT
+                     ArgGen b1
+                     -> GHC.Classes.$fOrdList_$ccompare
+                          @GHC.Types.Bool
+                          GHC.Classes.$fOrdBool
+                          a16
+                          b1
+                     ArgUnknown -> GHC.Types.LT }
+                ArgUnknown
+                -> case b of wild1 {
+                     DEFAULT -> GHC.Types.GT ArgUnknown -> GHC.Types.EQ } }]
+e51aa0e9619177782e6a79528164583d
+  $fOrdArgDescr_$cmax :: ArgDescr -> ArgDescr -> ArgDescr
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Types.Many] :: ArgDescr)
+                (y['GHC.Types.Many] :: ArgDescr) ->
+              case y of wild {
+                ArgSpec bx
+                -> case x of wild1 {
+                     DEFAULT -> wild1
+                     ArgSpec bx1
+                     -> case GHC.Prim.<# bx bx1 of lwild {
+                          DEFAULT -> wild 1# -> wild1 } }
+                ArgGen a15
+                -> case x of wild1 {
+                     ArgSpec bx -> wild
+                     ArgGen b1
+                     -> case GHC.Classes.$fOrdList_$ccompare
+                               @GHC.Types.Bool
+                               GHC.Classes.$fOrdBool
+                               b1
+                               a15 of wild2 {
+                          DEFAULT -> wild GHC.Types.GT -> wild1 }
+                     ArgUnknown -> ArgUnknown }
+                ArgUnknown -> case x of wild1 { DEFAULT -> ArgUnknown } }]
+15728272c7807e9ea5b6cfedc0ca033a
+  $fOrdArgDescr_$cmin :: ArgDescr -> ArgDescr -> ArgDescr
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1L>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Types.Many] :: ArgDescr)
+                (y['GHC.Types.Many] :: ArgDescr) ->
+              case y of wild {
+                ArgSpec bx
+                -> case x of wild1 {
+                     DEFAULT -> wild
+                     ArgSpec bx1
+                     -> case GHC.Prim.<# bx bx1 of lwild {
+                          DEFAULT -> wild1 1# -> wild } }
+                ArgGen a15
+                -> case x of wild1 {
+                     ArgSpec bx -> wild1
+                     ArgGen b1
+                     -> case GHC.Classes.$fOrdList_$ccompare
+                               @GHC.Types.Bool
+                               GHC.Classes.$fOrdBool
+                               b1
+                               a15 of wild2 {
+                          DEFAULT -> wild1 GHC.Types.GT -> wild }
+                     ArgUnknown -> wild }
+                ArgUnknown -> x }]
+bdd5638c92ee3037a6d306bd308c68de
+  $fOrdClosureTypeInfo :: GHC.Classes.Ord ClosureTypeInfo
+  DFunId
+  [TagSig: <TagProper>, LambdaFormInfo: LFCon[GHC.Classes.C:Ord],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @ClosureTypeInfo
+                $fEqClosureTypeInfo
+                $fOrdClosureTypeInfo_$ccompare
+                $fOrdClosureTypeInfo_$c<
+                $fOrdClosureTypeInfo_$c<=
+                $fOrdClosureTypeInfo_$c>
+                $fOrdClosureTypeInfo_$c>=
+                $fOrdClosureTypeInfo_$cmax
+                $fOrdClosureTypeInfo_$cmin]
+7b53a05c5f2b5b71e418bb4a0ee1c946
+  $fOrdClosureTypeInfo_$c< ::
+    ClosureTypeInfo -> ClosureTypeInfo -> GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <SL><1L>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Types.Many] :: ClosureTypeInfo)
+                (y['GHC.Types.Many] :: ClosureTypeInfo) ->
+              case $fOrdClosureTypeInfo_$ccompare y x of wild {
+                DEFAULT -> GHC.Types.False GHC.Types.GT -> GHC.Types.True }]
+c0aa61de5bf321852741b3a10d06f4a5
+  $fOrdClosureTypeInfo_$c<= ::
+    ClosureTypeInfo -> ClosureTypeInfo -> GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1L><SL>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Types.Many] :: ClosureTypeInfo)
+                (y['GHC.Types.Many] :: ClosureTypeInfo) ->
+              case $fOrdClosureTypeInfo_$ccompare x y of wild {
+                DEFAULT -> GHC.Types.True GHC.Types.GT -> GHC.Types.False }]
+efe83018c7a9c020018cea5745f5063a
+  $fOrdClosureTypeInfo_$c> ::
+    ClosureTypeInfo -> ClosureTypeInfo -> GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1L><SL>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Types.Many] :: ClosureTypeInfo)
+                (y['GHC.Types.Many] :: ClosureTypeInfo) ->
+              case $fOrdClosureTypeInfo_$ccompare x y of wild {
+                DEFAULT -> GHC.Types.False GHC.Types.GT -> GHC.Types.True }]
+d800eb362f317fcfd5f1ed8d48f3d602
+  $fOrdClosureTypeInfo_$c>= ::
+    ClosureTypeInfo -> ClosureTypeInfo -> GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <SL><1L>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Types.Many] :: ClosureTypeInfo)
+                (y['GHC.Types.Many] :: ClosureTypeInfo) ->
+              $fOrdClosureTypeInfo_$c<= y x]
+f8d988b711402915f9aceccb404c837b
+  $fOrdClosureTypeInfo_$ccompare ::
+    ClosureTypeInfo -> ClosureTypeInfo -> GHC.Types.Ordering
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><SL>,
+   Unfolding: Core: <vanilla>
+              \ (a15['GHC.Types.Many] :: ClosureTypeInfo)
+                (b['GHC.Types.Many] :: ClosureTypeInfo) ->
+              case a15 of wild {
+                DEFAULT
+                -> case GHC.Prim.dataToTag#
+                          @ClosureTypeInfo
+                          wild of a# { DEFAULT ->
+                   case GHC.Prim.dataToTag# @ClosureTypeInfo b of b# { DEFAULT ->
+                   case GHC.Prim.<# a# b# of lwild {
+                     DEFAULT
+                     -> case GHC.Prim.==# a# b# of lwild1 {
+                          DEFAULT -> GHC.Types.GT 1# -> GHC.Types.EQ }
+                     1# -> GHC.Types.LT } } }
+                Constr a16 a17
+                -> case b of wild1 {
+                     DEFAULT -> GHC.Types.LT
+                     Constr b1 b2
+                     -> case a16 of wild2 { GHC.Types.I# x# ->
+                        case b1 of wild3 { GHC.Types.I# y# ->
+                        case GHC.Prim.<# x# y# of lwild {
+                          DEFAULT
+                          -> case GHC.Prim.==# x# y# of lwild1 {
+                               DEFAULT -> GHC.Types.GT
+                               1# -> Data.ByteString.Internal.Type.compareBytes a17 b2 }
+                          1# -> GHC.Types.LT } } } }
+                Fun a16 a17
+                -> case b of wild1 {
+                     DEFAULT -> GHC.Types.LT
+                     Constr ds ds1 -> GHC.Types.GT
+                     Fun b1 b2
+                     -> case a16 of wild2 { GHC.Types.I# x# ->
+                        case b1 of wild3 { GHC.Types.I# y# ->
+                        case GHC.Prim.<# x# y# of lwild {
+                          DEFAULT
+                          -> case GHC.Prim.==# x# y# of lwild1 {
+                               DEFAULT -> GHC.Types.GT 1# -> $fOrdArgDescr_$ccompare a17 b2 }
+                          1# -> GHC.Types.LT } } } }
+                ThunkSelector a16
+                -> case GHC.Prim.dataToTag# @ClosureTypeInfo b of b# { DEFAULT ->
+                   case GHC.Prim.<# b# 3# of lwild {
+                     DEFAULT
+                     -> case b of wild1 {
+                          DEFAULT -> GHC.Types.LT
+                          ThunkSelector b1 -> GHC.Classes.compareInt a16 b1 }
+                     1# -> GHC.Types.GT } } }]
+73e9cca94a01d008b873402b2303d07e
+  $fOrdClosureTypeInfo_$cmax ::
+    ClosureTypeInfo -> ClosureTypeInfo -> ClosureTypeInfo
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SL><SL>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Types.Many] :: ClosureTypeInfo)
+                (y['GHC.Types.Many] :: ClosureTypeInfo) ->
+              case $fOrdClosureTypeInfo_$ccompare x y of wild {
+                DEFAULT -> y GHC.Types.GT -> x }]
+0d63af5356213b7a292689db3ad9de89
+  $fOrdClosureTypeInfo_$cmin ::
+    ClosureTypeInfo -> ClosureTypeInfo -> ClosureTypeInfo
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SL><SL>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Types.Many] :: ClosureTypeInfo)
+                (y['GHC.Types.Many] :: ClosureTypeInfo) ->
+              case $fOrdClosureTypeInfo_$ccompare x y of wild {
+                DEFAULT -> x GHC.Types.GT -> y }]
+406fc9f08f09a1e6c758a73b61cb0a0d
+  $fOrdSMRep :: GHC.Classes.Ord SMRep
+  DFunId
+  [TagSig: <TagProper>, LambdaFormInfo: LFCon[GHC.Classes.C:Ord],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @SMRep
+                $fEqSMRep
+                $fOrdSMRep_$ccompare
+                $fOrdSMRep_$c<
+                $fOrdSMRep_$c<=
+                $fOrdSMRep_$c>
+                $fOrdSMRep_$c>=
+                $fOrdSMRep_$cmax
+                $fOrdSMRep_$cmin]
+856f0b3f49704971bc398988901c3d73
+  $fOrdSMRep_$c< :: SMRep -> SMRep -> GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <SL><1L>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Types.Many] :: SMRep) (y['GHC.Types.Many] :: SMRep) ->
+              case $fOrdSMRep_$ccompare y x of wild {
+                DEFAULT -> GHC.Types.False GHC.Types.GT -> GHC.Types.True }]
+e8426e4e197ce0a63e3a74636663e55e
+  $fOrdSMRep_$c<= :: SMRep -> SMRep -> GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1L><SL>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Types.Many] :: SMRep) (y['GHC.Types.Many] :: SMRep) ->
+              case $fOrdSMRep_$ccompare x y of wild {
+                DEFAULT -> GHC.Types.True GHC.Types.GT -> GHC.Types.False }]
+c2317cb8f64891d691d3e68b956e06ac
+  $fOrdSMRep_$c> :: SMRep -> SMRep -> GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1L><SL>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Types.Many] :: SMRep) (y['GHC.Types.Many] :: SMRep) ->
+              case $fOrdSMRep_$ccompare x y of wild {
+                DEFAULT -> GHC.Types.False GHC.Types.GT -> GHC.Types.True }]
+46a3783354655c38bc6e3e5cc2dbacb4
+  $fOrdSMRep_$c>= :: SMRep -> SMRep -> GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <SL><1L>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Types.Many] :: SMRep) (y['GHC.Types.Many] :: SMRep) ->
+              $fOrdSMRep_$c<= y x]
+f863d9cf63cd87df8e03f58776b1b9e4
+  $fOrdSMRep_$ccompare :: SMRep -> SMRep -> GHC.Types.Ordering
+  [HasNoCafRefs, TagSig: <TagDunno>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1L><SL>]
+89a9b3fd6d0689636edaa10582fd570f
+  $fOrdSMRep_$cmax :: SMRep -> SMRep -> SMRep
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SL><SL>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Types.Many] :: SMRep) (y['GHC.Types.Many] :: SMRep) ->
+              case $fOrdSMRep_$ccompare x y of wild {
+                DEFAULT -> y GHC.Types.GT -> x }]
+400f983c9e6082218d8677c31ddaa854
+  $fOrdSMRep_$cmin :: SMRep -> SMRep -> SMRep
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SL><SL>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Types.Many] :: SMRep) (y['GHC.Types.Many] :: SMRep) ->
+              case $fOrdSMRep_$ccompare x y of wild {
+                DEFAULT -> x GHC.Types.GT -> y }]
+ff600071693df995ba690a26d172c141
+  $fOutputableArgDescr :: GHC.Utils.Outputable.Outputable ArgDescr
+  DFunId
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><L>,
+   Inline: (sat-args=0),
+   Unfolding: Core: StableUser <0,FalseTrue>
+              $fOutputableArgDescr1
+                `cast`
+              (<ArgDescr>_R
+               %<'GHC.Types.Many>_N ->_R Sym (GHC.Utils.Outputable.N:SDoc[0])
+               ; Sym (GHC.Utils.Outputable.N:Outputable[0] <ArgDescr>_N))]
+ffda6429d8d641b6e7b24fa65ddb53cf
+  $fOutputableArgDescr1 ::
+    ArgDescr -> GHC.Utils.Outputable.SDocContext -> GHC.Utils.Ppr.Doc
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><L>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Types.Many] :: ArgDescr)
+                (eta['GHC.Types.Many] :: GHC.Utils.Outputable.SDocContext)[OneShot] ->
+              case ds of wild {
+                ArgSpec bx
+                -> let {
+                     s :: GHC.Base.String []
+                     = GHC.Show.itos bx (GHC.Types.[] @GHC.Types.Char)
+                   } in
+                   case GHC.List.$wlenAcc @GHC.Types.Char s 0# of ww1 { DEFAULT ->
+                   GHC.Utils.Ppr.Beside
+                     $fOutputableArgDescr7
+                     GHC.Types.True
+                     (GHC.Utils.Ppr.TextBeside
+                        (GHC.Utils.Ppr.Str s)
+                        ww1
+                        GHC.Utils.Ppr.Empty) }
+                ArgGen ls
+                -> case GHC.Utils.Outputable.$fOutputableIntMap14
+                          @GHC.Types.Bool
+                          GHC.Utils.Outputable.$fOutputableBool1
+                            `cast`
+                          (<GHC.Types.Bool>_R
+                           %<'GHC.Types.Many>_N ->_R Sym (GHC.Utils.Outputable.N:SDoc[0]))
+                          ls
+                          eta of wild1 {
+                     DEFAULT
+                     -> GHC.Utils.Ppr.Beside
+                          $fOutputableArgDescr5
+                          GHC.Types.True
+                          (GHC.Utils.Ppr.Beside
+                             (GHC.Utils.Ppr.Beside
+                                GHC.Utils.Outputable.$fOutputableIntMap5
+                                GHC.Types.False
+                                wild1)
+                             GHC.Types.False
+                             GHC.Utils.Outputable.$fOutputableIntMap3)
+                     GHC.Utils.Ppr.Empty -> $fOutputableArgDescr4 }
+                ArgUnknown -> $fOutputableArgDescr2 }]
+b1a271863d11d973dfb3947efe5cb713
+  $fOutputableArgDescr2 :: GHC.Utils.Ppr.Doc
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Utils.Ppr.TextBeside],
+   Unfolding: Core: <vanilla>
+              GHC.Utils.Ppr.TextBeside
+                $fOutputableArgDescr3
+                10#
+                GHC.Utils.Ppr.Empty]
+84e9dc37586896837c086d5249003074
+  $fOutputableArgDescr3 :: GHC.Utils.Ppr.TextDetails
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Utils.Ppr.LStr],
+   Unfolding: Core: <vanilla>
+              GHC.Utils.Ppr.LStr $fOutputableArgDescr_a 10#]
+021c3502e5e5c48cf71417f117201bd3
+  $fOutputableArgDescr4 :: GHC.Utils.Ppr.Doc
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Utils.Ppr.Beside],
+   Unfolding: Core: <vanilla>
+              GHC.Utils.Ppr.Beside
+                $fOutputableArgDescr5
+                GHC.Types.True
+                GHC.Utils.Outputable.$fOutputableIntMap2]
+4e4365ca7f3a2a1b2650d861baa9b265
+  $fOutputableArgDescr5 :: GHC.Utils.Ppr.Doc
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Utils.Ppr.TextBeside],
+   Unfolding: Core: <vanilla>
+              GHC.Utils.Ppr.TextBeside
+                $fOutputableArgDescr6
+                6#
+                GHC.Utils.Ppr.Empty]
+887701f695f95d8ce9e36065fec358ac
+  $fOutputableArgDescr6 :: GHC.Utils.Ppr.TextDetails
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Utils.Ppr.LStr],
+   Unfolding: Core: <vanilla>
+              GHC.Utils.Ppr.LStr $fOutputableArgDescr_a1 6#]
+31aea822f2f408adb7f5d624c076609b
+  $fOutputableArgDescr7 :: GHC.Utils.Ppr.Doc
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Utils.Ppr.TextBeside],
+   Unfolding: Core: <vanilla>
+              GHC.Utils.Ppr.TextBeside
+                $fOutputableArgDescr8
+                7#
+                GHC.Utils.Ppr.Empty]
+da30115a15cca9ac78c92f1a29e6016d
+  $fOutputableArgDescr8 :: GHC.Utils.Ppr.TextDetails
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Utils.Ppr.LStr],
+   Unfolding: Core: <vanilla>
+              GHC.Utils.Ppr.LStr $fOutputableArgDescr_a2 7#]
+9a5ccdfd4f8e368c2a963f745305abbd
+  $fOutputableArgDescr_a :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ArgUnknown"#]
+35eab1055148f97df89f057682abd74c
+  $fOutputableArgDescr_a1 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ArgGen"#]
+95cf6a14c91d7bd5fbec9b9a2a33dee6
+  $fOutputableArgDescr_a2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ArgSpec"#]
+6c6e6acb56289e232bb71bfd579ed398
+  $fOutputableClosureTypeInfo ::
+    GHC.Utils.Outputable.Outputable ClosureTypeInfo
+  DFunId
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><L>,
+   Inline: (sat-args=0),
+   Unfolding: Core: StableUser <0,FalseTrue>
+              $fOutputableClosureTypeInfo1
+                `cast`
+              (<ClosureTypeInfo>_R
+               %<'GHC.Types.Many>_N ->_R Sym (GHC.Utils.Outputable.N:SDoc[0])
+               ; Sym (GHC.Utils.Outputable.N:Outputable[0] <ClosureTypeInfo>_N))]
+810281bd63c3b5fbc76773cb0de96f55
+  $fOutputableClosureTypeInfo1 ::
+    ClosureTypeInfo
+    -> GHC.Utils.Outputable.SDocContext -> GHC.Utils.Ppr.Doc
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><L>]
+c5f8229c69aa42c97d0b6298e715ad68
+  $fOutputableSMRep :: GHC.Utils.Outputable.Outputable SMRep
+  DFunId
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><L>,
+   Inline: (sat-args=0),
+   Unfolding: Core: StableUser <0,FalseTrue>
+              $fOutputableSMRep1
+                `cast`
+              (<SMRep>_R
+               %<'GHC.Types.Many>_N ->_R Sym (GHC.Utils.Outputable.N:SDoc[0])
+               ; Sym (GHC.Utils.Outputable.N:Outputable[0] <SMRep>_N))]
+a9de3594f7979af60974ffadbdbbf7e5
+  $fOutputableSMRep1 ::
+    SMRep -> GHC.Utils.Outputable.SDocContext -> GHC.Utils.Ppr.Doc
+  [TagSig: <TagDunno>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><L>]
+fac372ff90a106fa2111a4d79a5bf6c3
+  $fOutputableStgHalfWord ::
+    GHC.Utils.Outputable.Outputable StgHalfWord
+  DFunId
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(L)><A>, Inline: (sat-args=0),
+   Unfolding: Core: StableUser <0,FalseTrue>
+              $fOutputableStgHalfWord1
+                `cast`
+              (<StgHalfWord>_R
+               %<'GHC.Types.Many>_N ->_R Sym (GHC.Utils.Outputable.N:SDoc[0])
+               ; Sym (GHC.Utils.Outputable.N:Outputable[0] <StgHalfWord>_N))]
+a791f84d822b5dfb918385bf90517061
+  $fOutputableStgHalfWord1 ::
+    StgHalfWord
+    -> GHC.Utils.Outputable.SDocContext -> GHC.Utils.Ppr.Doc
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(L)><A>, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (ds['GHC.Types.Many] :: StgHalfWord)
+                (v['GHC.Types.Many] :: GHC.Utils.Outputable.SDocContext)[OneShot] ->
+              case ds `cast` (N:StgHalfWord[0]) of wild { GHC.Word.W32# ww ->
+              $w$cppr ww }]
+10114d8ade9c580dbf3bfc0f34ff02e6
+  $fOutputableStgWord :: GHC.Utils.Outputable.Outputable StgWord
+  DFunId
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(L)><A>, Inline: (sat-args=0),
+   Unfolding: Core: StableUser <0,FalseTrue>
+              $fOutputableStgWord1
+                `cast`
+              (<StgWord>_R
+               %<'GHC.Types.Many>_N ->_R Sym (GHC.Utils.Outputable.N:SDoc[0])
+               ; Sym (GHC.Utils.Outputable.N:Outputable[0] <StgWord>_N))]
+3e56059868a1020f52238f8ecc6e728f
+  $fOutputableStgWord1 ::
+    StgWord -> GHC.Utils.Outputable.SDocContext -> GHC.Utils.Ppr.Doc
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(L)><A>, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (ds['GHC.Types.Many] :: StgWord)
+                (v['GHC.Types.Many] :: GHC.Utils.Outputable.SDocContext)[OneShot] ->
+              case ds `cast` (N:StgWord[0]) of wild { GHC.Word.W64# ww ->
+              $w$cppr1 ww }]
+cad54f1d5cf4f44d57c46dd0049b8d2a
+  $tc'ArgGen :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                6028194702205932411#Word64
+                9287764931858056366#Word64
+                $trModule
+                $tc'ArgGen2
+                0#
+                $tc'ArgGen1]
+1c1bed2a5a6f0e509cd9305104b10a19
+  $tc'ArgGen1 :: GHC.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.KindRepFun], Inline: [~]]
+23d2cfa77386a28e0a8862c47e753152
+  $tc'ArgGen2 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'ArgGen3]
+b4d51cbbbc679b0dbe04f1573fe71a74
+  $tc'ArgGen3 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'ArgGen"#]
+18fb1288ea59eaef22f4433023055589
+  $tc'ArgSpec :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                808062690509068020#Word64
+                11098254512617765123#Word64
+                $trModule
+                $tc'ArgSpec2
+                0#
+                $tc'ArgSpec1]
+74cc2e0c3b96c854192b2ee877a2d0d6
+  $tc'ArgSpec1 :: GHC.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.KindRepFun], Inline: [~]]
+94a975b35160e81b9e2347859670d217
+  $tc'ArgSpec2 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'ArgSpec3]
+37feca282f4b6193094194f273b0e933
+  $tc'ArgSpec3 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'ArgSpec"#]
+33da6989f6fd9e208fa778311ad94708
+  $tc'ArgUnknown :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                18031649731586851798#Word64
+                4917423243186473047#Word64
+                $trModule
+                $tc'ArgUnknown2
+                0#
+                $tc'ArgUnknown1]
+3bb59715b7109fe982ca1e0959cd42d3
+  $tc'ArgUnknown1 :: GHC.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.KindRepTyConApp], Inline: [~]]
+9a168afffa83f320ea0b3d77a3ecc910
+  $tc'ArgUnknown2 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'ArgUnknown3]
+099ab447e935584c984ddcee4f685b66
+  $tc'ArgUnknown3 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'ArgUnknown"#]
+c34d723af946f4ce1a485386efae9886
+  $tc'ArrayPtrsRep :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                3228359451940422865#Word64
+                12823879175152218496#Word64
+                $trModule
+                $tc'ArrayPtrsRep2
+                0#
+                $tc'ArrayPtrsRep1]
+4d19beb89f9c5d18513f87adc133fb40
+  $tc'ArrayPtrsRep1 :: GHC.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.KindRepFun], Inline: [~]]
+484ab5a60d4bb4a5fcc0cacfd2bfb375
+  $tc'ArrayPtrsRep2 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'ArrayPtrsRep3]
+5ba7fc70481142bd183ecded6296d0ec
+  $tc'ArrayPtrsRep3 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'ArrayPtrsRep"#]
+168d7d19e098355148d533ea6268d286
+  $tc'ArrayWordsRep :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                14283252514523958993#Word64
+                8035529262597729482#Word64
+                $trModule
+                $tc'ArrayWordsRep2
+                0#
+                $tc'ArrayWordsRep1]
+40ed7d84e2314cfb99c860ebe3856728
+  $tc'ArrayWordsRep1 :: GHC.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.KindRepFun], Inline: [~]]
+4ba642e20c44479044d9272d35479251
+  $tc'ArrayWordsRep2 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'ArrayWordsRep3]
+4b18d1dff2ed77b139dc64fb3fdbdbf7
+  $tc'ArrayWordsRep3 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'ArrayWordsRep"#]
+0c8805ef8c27105a21f450cc207aa51a
+  $tc'BlackHole :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                7347422347975345828#Word64
+                1306939482564933306#Word64
+                $trModule
+                $tc'BlackHole2
+                0#
+                $tc'BlackHole1]
+6b66ee1470b32e16b07209259bfe8042
+  $tc'BlackHole1 :: GHC.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.KindRepTyConApp], Inline: [~]]
+b20e3c29ea433476c41f508976a5a769
+  $tc'BlackHole2 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'BlackHole3]
+ebb19b31d3ef20d87e8b18acec4cae2b
+  $tc'BlackHole3 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'BlackHole"#]
+fde97e86a172009600a8529e33e7c5af
+  $tc'Constr :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                5093986774377902281#Word64
+                8419228210967449291#Word64
+                $trModule
+                $tc'Constr2
+                0#
+                $tc'Constr1]
+ff870e61c296d91765be3a991f5cc8ff
+  $tc'Constr1 :: GHC.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.KindRepFun], Inline: [~]]
+b0235045f615620abc9866d2a2b1ab84
+  $tc'Constr2 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'Constr3]
+b638ff52015c20a9d1b1913b3901a354
+  $tc'Constr3 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'Constr"#]
+d399cc3f64cf34836e67d95840002984
+  $tc'Fun :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                1670162203721870806#Word64
+                6637100859076173631#Word64
+                $trModule
+                $tc'Fun2
+                0#
+                $tc'Fun1]
+cc65305ad93316ae8b9549def41926e5
+  $tc'Fun1 :: GHC.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.KindRepFun], Inline: [~]]
+f13576af9aee5a3f2d3a8efe0c8788b3
+  $tc'Fun2 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'Fun3]
+0df4a3cf3cd2296159f76edc46c447ad
+  $tc'Fun3 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'Fun"#]
+bfe37676ea4b4e26b7d9dc353657115f
+  $tc'HeapRep :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                2723849910389189658#Word64
+                880413169976231017#Word64
+                $trModule
+                $tc'HeapRep2
+                0#
+                $tc'HeapRep1]
+acaa5968dbf19b3f1fd30fa3e9fdba5b
+  $tc'HeapRep1 :: GHC.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.KindRepFun], Inline: [~]]
+7a6c43e87534a4014a2fb193d629db12
+  $tc'HeapRep2 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'HeapRep3]
+cbeb90a2f7ef8ba4f115f13ad26246c4
+  $tc'HeapRep3 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'HeapRep"#]
+0d9a925d532ee48a9da7d383dae7a116
+  $tc'IndStatic :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                1178010457912580297#Word64
+                9914567021409814121#Word64
+                $trModule
+                $tc'IndStatic1
+                0#
+                $tc'BlackHole1]
+811e87b4c6f3a579b7c9feb75f3e4b8c
+  $tc'IndStatic1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'IndStatic2]
+da87bfdb6700d154da61d36b37d7cae4
+  $tc'IndStatic2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'IndStatic"#]
+9fdf55b95bea52915056bcb5ee5e2ed6
+  $tc'RTSRep :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                12150409863733579134#Word64
+                18254298227728934316#Word64
+                $trModule
+                $tc'RTSRep2
+                0#
+                $tc'RTSRep1]
+c8bc08f49a0b5346bddecf9bcce5ee5e
+  $tc'RTSRep1 :: GHC.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.KindRepFun], Inline: [~]]
+1efb3502a67b9c15f09073668520ae97
+  $tc'RTSRep2 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'RTSRep3]
+9bf18834e8a9111e13a4e953793c1faf
+  $tc'RTSRep3 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'RTSRep"#]
+5b54c2427ca043db6856873054445003
+  $tc'SmallArrayPtrsRep :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                3046896336598770301#Word64
+                5327767321791518629#Word64
+                $trModule
+                $tc'SmallArrayPtrsRep1
+                0#
+                $tc'ArrayWordsRep1]
+4710e98250ac8959759b172918a5d5fa
+  $tc'SmallArrayPtrsRep1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TrNameS $tc'SmallArrayPtrsRep2]
+0689eff144b904ac4a3edbb21a7b9173
+  $tc'SmallArrayPtrsRep2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'SmallArrayPtrsRep"#]
+6235281dddbdce3ddafb0b52b6171a5d
+  $tc'StackRep :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                3907826452146941772#Word64
+                13050861552363332090#Word64
+                $trModule
+                $tc'StackRep2
+                0#
+                $tc'StackRep1]
+85a79e49d0ebbced348142b09a343f62
+  $tc'StackRep1 :: GHC.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.KindRepFun], Inline: [~]]
+1abd6ec91459079034894974803d6448
+  $tc'StackRep2 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'StackRep3]
+1165211c9253dd8ba6aeccabb2e44ee5
+  $tc'StackRep3 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'StackRep"#]
+f407a7b76c467f2bfc733348c2348557
+  $tc'StgHalfWord :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                4005296129058813353#Word64
+                8786402714543750768#Word64
+                $trModule
+                $tc'StgHalfWord2
+                0#
+                $tc'StgHalfWord1]
+5b982d19bbb3fa668a31af3ec8480104
+  $tc'StgHalfWord1 :: GHC.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.KindRepFun], Inline: [~]]
+b2ec2dc92d8ea27ca3b77f7efaa2684e
+  $tc'StgHalfWord2 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'StgHalfWord3]
+2da3a6a02878d2451f68e53c3947129e
+  $tc'StgHalfWord3 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'StgHalfWord"#]
+b261c4de871452b7b1dfbc1722cfc29f
+  $tc'StgWord :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                4636199565376524691#Word64
+                15605651085583317927#Word64
+                $trModule
+                $tc'StgWord2
+                0#
+                $tc'StgWord1]
+72fad88e58eec64cbb8a7cb73e9bf105
+  $tc'StgWord1 :: GHC.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.KindRepFun], Inline: [~]]
+dc2f668e644885857c5bd354bc119657
+  $tc'StgWord2 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'StgWord3]
+809d7c7e5a100b6b62f52f92df6a4cdf
+  $tc'StgWord3 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'StgWord"#]
+7d49214066a7c41ecdf06c6395905bb9
+  $tc'Thunk :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                16928508630719568608#Word64
+                5453379586781857120#Word64
+                $trModule
+                $tc'Thunk1
+                0#
+                $tc'BlackHole1]
+b6f4d768937ebf89e0f89734992e1787
+  $tc'Thunk1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'Thunk2]
+2c1d75c7076b63be1e7797a393f6ebca
+  $tc'Thunk2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'Thunk"#]
+1a4f5fe82bbcd86cfc35c6a5625a0658
+  $tc'ThunkSelector :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                13310586963162971019#Word64
+                759654496467026995#Word64
+                $trModule
+                $tc'ThunkSelector2
+                0#
+                $tc'ThunkSelector1]
+a75f981d54843248b568d7a92d2dcbfb
+  $tc'ThunkSelector1 :: GHC.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.KindRepFun], Inline: [~]]
+5c784fdade4fd652ea4d979755b1176e
+  $tc'ThunkSelector2 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tc'ThunkSelector3]
+9f5447fb6413371f2074135ce7957631
+  $tc'ThunkSelector3 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'ThunkSelector"#]
+497afdadac9b1bb1663b2347ed19fa8b
+  $tcArgDescr :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                12858718475013704253#Word64
+                10065165095972935489#Word64
+                $trModule
+                $tcArgDescr1
+                0#
+                GHC.Types.krep$*]
+bfe1abc8c22af04e4f7e12f785454d14
+  $tcArgDescr1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tcArgDescr2]
+a9d41048bade17bb60974266df13cae2
+  $tcArgDescr2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ArgDescr"#]
+a60b615e406930d872edd1be112b9bc7
+  $tcClosureTypeInfo :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                6248339879414487742#Word64
+                8047938713788343358#Word64
+                $trModule
+                $tcClosureTypeInfo1
+                0#
+                GHC.Types.krep$*]
+6bec4a857bcd641f85bde109f8f32d46
+  $tcClosureTypeInfo1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tcClosureTypeInfo2]
+38e2fc2db06d04bdfd87f5a1e9e80fef
+  $tcClosureTypeInfo2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ClosureTypeInfo"#]
+517ebfa3efaacfc87573e457ef289364
+  $tcSMRep :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                16194035638891387028#Word64
+                11408848261059897346#Word64
+                $trModule
+                $tcSMRep1
+                0#
+                GHC.Types.krep$*]
+523e39c7caa43a2057eeb097fd78de05
+  $tcSMRep1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tcSMRep2]
+5fbb5d18aa61a754d7fba6d1b681aa44
+  $tcSMRep2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "SMRep"#]
+a2739aaf0e5c929c4e3618818ddd1b35
+  $tcStgHalfWord :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                5781436945290071275#Word64
+                621114049155315313#Word64
+                $trModule
+                $tcStgHalfWord1
+                0#
+                GHC.Types.krep$*]
+1e1835d099e9c91dab496ff8ca6c6b34
+  $tcStgHalfWord1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tcStgHalfWord2]
+ee178738369474afe8881557852f8bcc
+  $tcStgHalfWord2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "StgHalfWord"#]
+0a6ce2e19836f016eb84924a232d78df
+  $tcStgWord :: GHC.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Types.TyCon
+                8321288086430624095#Word64
+                5433921909787111693#Word64
+                $trModule
+                $tcStgWord1
+                0#
+                GHC.Types.krep$*]
+687515f162eac2970ede7b411ba5e452
+  $tcStgWord1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $tcStgWord2]
+6e34a8901c3982d13f65ebca8b364eaa
+  $tcStgWord2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "StgWord"#]
+ca3506d53b4dfe5c3fd32a79f94dee43
+  $trModule :: GHC.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.Module],
+   Unfolding: Core: <vanilla> GHC.Types.Module $trModule3 $trModule1]
+b5927e8bdc26bd6b229006087990a53b
+  $trModule1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $trModule2]
+df1502edd1a2fa53a5d4a32a1eaf5302
+  $trModule2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "GHC.Runtime.Heap.Layout"#]
+502abca60d927094965fdf7225803e78
+  $trModule3 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $trModule4]
+5b89e4eb334a12555e89fbdb45627435
+  $trModule4 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ghc-9.14"#]
+aa01410609213a9e64a54bf574fd2e48
+  $w$cppr :: GHC.Prim.Word32# -> GHC.Utils.Ppr.Doc
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <L>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (ww['GHC.Types.Many] :: GHC.Prim.Word32#) ->
+              let {
+                s :: GHC.Base.String []
+                = GHC.Show.$w$cshowsPrec1
+                    0#
+                    (GHC.Num.Integer.integerFromWord# (GHC.Prim.word32ToWord# ww))
+                    (GHC.Types.[] @GHC.Types.Char)
+              } in
+              case GHC.List.$wlenAcc @GHC.Types.Char s 0# of ww1 { DEFAULT ->
+              GHC.Utils.Ppr.TextBeside
+                (GHC.Utils.Ppr.Str s)
+                ww1
+                GHC.Utils.Ppr.Empty }]
+a1c97f8b2e6c39bef20693f477e81dd9
+  $w$cppr1 :: GHC.Prim.Word64# -> GHC.Utils.Ppr.Doc
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <L>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (ww['GHC.Types.Many] :: GHC.Prim.Word64#) ->
+              let {
+                s :: GHC.Base.String []
+                = GHC.Show.$w$cshowsPrec1
+                    0#
+                    (GHC.Num.Integer.integerFromWord64# ww)
+                    (GHC.Types.[] @GHC.Types.Char)
+              } in
+              case GHC.List.$wlenAcc @GHC.Types.Char s 0# of ww1 { DEFAULT ->
+              GHC.Utils.Ppr.TextBeside
+                (GHC.Utils.Ppr.Str s)
+                ww1
+                GHC.Utils.Ppr.Empty }]
+f70d426b2c2c028b4b589beff9606de4
+  $wclosureTypeHdrSize ::
+    GHC.Platform.PlatformWordSize
+    -> GHC.Maybe.Maybe GHC.Platform.Constants.PlatformConstants
+    -> GHC.Platform.Ways.Ways
+    -> ClosureTypeInfo
+    -> GHC.Prim.Int#
+  StrWork([!, !, !, !])
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <1L><1L><1L><1L>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (ww['GHC.Types.Many] :: GHC.Platform.PlatformWordSize)
+                (ww1['GHC.Types.Many] :: GHC.Maybe.Maybe
+                                           GHC.Platform.Constants.PlatformConstants)
+                (ww2['GHC.Types.Many] :: GHC.Platform.Ways.Ways)
+                (ty['GHC.Types.Many] :: ClosureTypeInfo) ->
+              case ww of ww3 { DEFAULT ->
+              case ty of wild {
+                DEFAULT
+                -> case ww1 of wild2 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty GHC.Prim.Int# of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild1 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww2 of wild3 {
+                          GHC.Types.False -> bx1 GHC.Types.True -> GHC.Prim.+# bx1 bx2 } } }
+                Thunk
+                -> case ww1 of wild2 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty GHC.Prim.Int# of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild1 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww2 of wild3 {
+                          GHC.Types.False
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4 -> GHC.Prim.+# bx1 (GHC.Prim.quotInt# bx70 4#)
+                               GHC.Platform.PW8 -> GHC.Prim.+# bx1 (GHC.Prim.quotInt# bx70 8#) }
+                          GHC.Types.True
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4
+                               -> GHC.Prim.+# (GHC.Prim.+# bx1 bx2) (GHC.Prim.quotInt# bx70 4#)
+                               GHC.Platform.PW8
+                               -> GHC.Prim.+#
+                                    (GHC.Prim.+# bx1 bx2)
+                                    (GHC.Prim.quotInt# bx70 8#) } } } }
+                ThunkSelector ds
+                -> case ww1 of wild2 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty GHC.Prim.Int# of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild1 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww2 of wild3 {
+                          GHC.Types.False
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4 -> GHC.Prim.+# bx1 (GHC.Prim.quotInt# bx70 4#)
+                               GHC.Platform.PW8 -> GHC.Prim.+# bx1 (GHC.Prim.quotInt# bx70 8#) }
+                          GHC.Types.True
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4
+                               -> GHC.Prim.+# (GHC.Prim.+# bx1 bx2) (GHC.Prim.quotInt# bx70 4#)
+                               GHC.Platform.PW8
+                               -> GHC.Prim.+#
+                                    (GHC.Prim.+# bx1 bx2)
+                                    (GHC.Prim.quotInt# bx70 8#) } } } }
+                BlackHole
+                -> case ww1 of wild2 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty GHC.Prim.Int# of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild1 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww2 of wild3 {
+                          GHC.Types.False
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4 -> GHC.Prim.+# bx1 (GHC.Prim.quotInt# bx70 4#)
+                               GHC.Platform.PW8 -> GHC.Prim.+# bx1 (GHC.Prim.quotInt# bx70 8#) }
+                          GHC.Types.True
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4
+                               -> GHC.Prim.+# (GHC.Prim.+# bx1 bx2) (GHC.Prim.quotInt# bx70 4#)
+                               GHC.Platform.PW8
+                               -> GHC.Prim.+#
+                                    (GHC.Prim.+# bx1 bx2)
+                                    (GHC.Prim.quotInt# bx70 8#) } } } }
+                IndStatic
+                -> case ww1 of wild2 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty GHC.Prim.Int# of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild1 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww2 of wild3 {
+                          GHC.Types.False
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4 -> GHC.Prim.+# bx1 (GHC.Prim.quotInt# bx70 4#)
+                               GHC.Platform.PW8 -> GHC.Prim.+# bx1 (GHC.Prim.quotInt# bx70 8#) }
+                          GHC.Types.True
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4
+                               -> GHC.Prim.+# (GHC.Prim.+# bx1 bx2) (GHC.Prim.quotInt# bx70 4#)
+                               GHC.Platform.PW8
+                               -> GHC.Prim.+#
+                                    (GHC.Prim.+# bx1 bx2)
+                                    (GHC.Prim.quotInt# bx70 8#) } } } } } }]
+96cec7b6779f2be5a2c9e09f5bbebf17
+  $whdrSizeW ::
+    GHC.Platform.PlatformWordSize
+    -> GHC.Maybe.Maybe GHC.Platform.Constants.PlatformConstants
+    -> GHC.Platform.Ways.Ways
+    -> SMRep
+    -> WordOff
+  StrWork([!, !, !, !])
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <1L><1L><1L><1L>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (ww['GHC.Types.Many] :: GHC.Platform.PlatformWordSize)
+                (ww1['GHC.Types.Many] :: GHC.Maybe.Maybe
+                                           GHC.Platform.Constants.PlatformConstants)
+                (ww2['GHC.Types.Many] :: GHC.Platform.Ways.Ways)
+                (ds['GHC.Types.Many] :: SMRep) ->
+              case ww of ww3 { DEFAULT ->
+              case ds of wild {
+                DEFAULT -> hdrSize1
+                HeapRep ds1 bx bx1 ty
+                -> case $wclosureTypeHdrSize ww3 ww1 ww2 ty of ww4 { DEFAULT ->
+                   GHC.Types.I# ww4 }
+                ArrayPtrsRep bx bx1
+                -> case ww1 of wild2 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty WordOff of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild1 { GHC.Platform.Constants.PlatformConstants bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 bx128 bx129 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww2 of wild3 {
+                          GHC.Types.False
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4
+                               -> GHC.Types.I# (GHC.Prim.+# bx3 (GHC.Prim.quotInt# bx83 4#))
+                               GHC.Platform.PW8
+                               -> GHC.Types.I# (GHC.Prim.+# bx3 (GHC.Prim.quotInt# bx83 8#)) }
+                          GHC.Types.True
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+# (GHC.Prim.+# bx3 bx4) (GHC.Prim.quotInt# bx83 4#))
+                               GHC.Platform.PW8
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+#
+                                       (GHC.Prim.+# bx3 bx4)
+                                       (GHC.Prim.quotInt# bx83 8#)) } } } }
+                SmallArrayPtrsRep bx
+                -> case ww1 of wild2 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty WordOff of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild1 { GHC.Platform.Constants.PlatformConstants bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 bx128 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww2 of wild3 {
+                          GHC.Types.False
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4
+                               -> GHC.Types.I# (GHC.Prim.+# bx2 (GHC.Prim.quotInt# bx85 4#))
+                               GHC.Platform.PW8
+                               -> GHC.Types.I# (GHC.Prim.+# bx2 (GHC.Prim.quotInt# bx85 8#)) }
+                          GHC.Types.True
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+# (GHC.Prim.+# bx2 bx3) (GHC.Prim.quotInt# bx85 4#))
+                               GHC.Platform.PW8
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+#
+                                       (GHC.Prim.+# bx2 bx3)
+                                       (GHC.Prim.quotInt# bx85 8#)) } } } }
+                ArrayWordsRep bx
+                -> case ww1 of wild2 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty WordOff of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild1 { GHC.Platform.Constants.PlatformConstants bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 bx128 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww2 of wild3 {
+                          GHC.Types.False
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4
+                               -> GHC.Types.I# (GHC.Prim.+# bx2 (GHC.Prim.quotInt# bx87 4#))
+                               GHC.Platform.PW8
+                               -> GHC.Types.I# (GHC.Prim.+# bx2 (GHC.Prim.quotInt# bx87 8#)) }
+                          GHC.Types.True
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+# (GHC.Prim.+# bx2 bx3) (GHC.Prim.quotInt# bx87 4#))
+                               GHC.Platform.PW8
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+#
+                                       (GHC.Prim.+# bx2 bx3)
+                                       (GHC.Prim.quotInt# bx87 8#)) } } } } } }]
+d1f91ee6c429cb9f2f6a5dacb0e661e3
+  $wheapClosureSizeW ::
+    GHC.Platform.PlatformWordSize
+    -> GHC.Maybe.Maybe GHC.Platform.Constants.PlatformConstants
+    -> GHC.Platform.Ways.Ways
+    -> SMRep
+    -> WordOff
+  StrWork([!, !, !, !])
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <1L><1L><1L><1L>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (ww['GHC.Types.Many] :: GHC.Platform.PlatformWordSize)
+                (ww1['GHC.Types.Many] :: GHC.Maybe.Maybe
+                                           GHC.Platform.Constants.PlatformConstants)
+                (ww2['GHC.Types.Many] :: GHC.Platform.Ways.Ways)
+                (rep['GHC.Types.Many] :: SMRep) ->
+              case ww of ww3 { DEFAULT ->
+              case rep of wild {
+                DEFAULT -> heapClosureSizeW1
+                HeapRep ds bx bx1 ty
+                -> case $wclosureTypeHdrSize ww3 ww1 ww2 ty of ww4 { DEFAULT ->
+                   GHC.Types.I# (GHC.Prim.+# (GHC.Prim.+# ww4 bx) bx1) }
+                ArrayPtrsRep bx bx1
+                -> case ww1 of wild2 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty WordOff of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild1 { GHC.Platform.Constants.PlatformConstants bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 bx128 bx129 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww2 of wild3 {
+                          GHC.Types.False
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+#
+                                       (GHC.Prim.+#
+                                          (GHC.Prim.+# bx3 (GHC.Prim.quotInt# bx83 4#))
+                                          bx)
+                                       bx1)
+                               GHC.Platform.PW8
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+#
+                                       (GHC.Prim.+#
+                                          (GHC.Prim.+# bx3 (GHC.Prim.quotInt# bx83 8#))
+                                          bx)
+                                       bx1) }
+                          GHC.Types.True
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+#
+                                       (GHC.Prim.+#
+                                          (GHC.Prim.+#
+                                             (GHC.Prim.+# bx3 bx4)
+                                             (GHC.Prim.quotInt# bx83 4#))
+                                          bx)
+                                       bx1)
+                               GHC.Platform.PW8
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+#
+                                       (GHC.Prim.+#
+                                          (GHC.Prim.+#
+                                             (GHC.Prim.+# bx3 bx4)
+                                             (GHC.Prim.quotInt# bx83 8#))
+                                          bx)
+                                       bx1) } } } }
+                SmallArrayPtrsRep bx
+                -> case ww1 of wild2 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty WordOff of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild1 { GHC.Platform.Constants.PlatformConstants bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 bx128 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww2 of wild3 {
+                          GHC.Types.False
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+# (GHC.Prim.+# bx2 (GHC.Prim.quotInt# bx85 4#)) bx)
+                               GHC.Platform.PW8
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+# (GHC.Prim.+# bx2 (GHC.Prim.quotInt# bx85 8#)) bx) }
+                          GHC.Types.True
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+#
+                                       (GHC.Prim.+#
+                                          (GHC.Prim.+# bx2 bx3)
+                                          (GHC.Prim.quotInt# bx85 4#))
+                                       bx)
+                               GHC.Platform.PW8
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+#
+                                       (GHC.Prim.+#
+                                          (GHC.Prim.+# bx2 bx3)
+                                          (GHC.Prim.quotInt# bx85 8#))
+                                       bx) } } } }
+                ArrayWordsRep bx
+                -> case ww1 of wild2 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty WordOff of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild1 { GHC.Platform.Constants.PlatformConstants bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 bx128 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww2 of wild3 {
+                          GHC.Types.False
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+# (GHC.Prim.+# bx2 (GHC.Prim.quotInt# bx87 4#)) bx)
+                               GHC.Platform.PW8
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+# (GHC.Prim.+# bx2 (GHC.Prim.quotInt# bx87 8#)) bx) }
+                          GHC.Types.True
+                          -> case ww3 of wild4 {
+                               GHC.Platform.PW4
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+#
+                                       (GHC.Prim.+#
+                                          (GHC.Prim.+# bx2 bx3)
+                                          (GHC.Prim.quotInt# bx87 4#))
+                                       bx)
+                               GHC.Platform.PW8
+                               -> GHC.Types.I#
+                                    (GHC.Prim.+#
+                                       (GHC.Prim.+#
+                                          (GHC.Prim.+# bx2 bx3)
+                                          (GHC.Prim.quotInt# bx87 8#))
+                                       bx) } } } } } }]
+15526aa668a67fac96df1b71081235e4
+  $wmkHeapRep ::
+    GHC.Platform.Profile.Profile
+    -> IsStatic
+    -> GHC.Prim.Int#
+    -> GHC.Prim.Int#
+    -> ClosureTypeInfo
+    -> (# IsStatic, GHC.Prim.Int#, GHC.Prim.Int#, ClosureTypeInfo #)
+  StrWork([~, !])
+  [LambdaFormInfo: LFReEntrant 5, Arity: 5,
+   Strictness: <MP(1P(A,1L,A,A,A,A,A,A,A,A,A,1L),SL)><1L><L><L><L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (profile['GHC.Types.Many] :: GHC.Platform.Profile.Profile)
+                (is_static['GHC.Types.Many] :: IsStatic)
+                (ww['GHC.Types.Many] :: GHC.Prim.Int#)
+                (ww1['GHC.Types.Many] :: GHC.Prim.Int#)
+                (cl_type_info['GHC.Types.Many] :: ClosureTypeInfo) ->
+              case is_static of wild {
+                GHC.Types.False
+                -> case profile of wild1 { GHC.Platform.Profile.Profile ds3 ds4 ->
+                   case ds3 of wild2 { GHC.Platform.Platform ds5 ds6 ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ds15 ds16 ->
+                   case ds16 of wild3 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1
+                        ret_ty (# IsStatic, GHC.Prim.Int#, GHC.Prim.Int#,
+                                  ClosureTypeInfo #)
+                        of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild4 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds1 ds2 ds18 ds19 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ds4 of wild5 {
+                          GHC.Types.False
+                          -> case $wclosureTypeHdrSize
+                                    ds6
+                                    wild3
+                                    ds4
+                                    cl_type_info of ww2 { DEFAULT ->
+                             let {
+                               y1 :: GHC.Prim.Int# []
+                               = GHC.Prim.-#
+                                   (GHC.Prim.+# bx1 bx102)
+                                   (GHC.Prim.+# ww2 (GHC.Prim.+# ww ww1))
+                             } in
+                             case GHC.Prim.<=# 0# y1 of lwild {
+                               DEFAULT -> (# GHC.Types.False, ww, ww1, cl_type_info #)
+                               1#
+                               -> (# GHC.Types.False, ww, GHC.Prim.+# ww1 y1, cl_type_info #) } }
+                          GHC.Types.True
+                          -> case $wclosureTypeHdrSize
+                                    ds6
+                                    wild3
+                                    ds4
+                                    cl_type_info of ww2 { DEFAULT ->
+                             let {
+                               y1 :: GHC.Prim.Int# []
+                               = GHC.Prim.-#
+                                   (GHC.Prim.+# (GHC.Prim.+# bx1 bx2) bx102)
+                                   (GHC.Prim.+# ww2 (GHC.Prim.+# ww ww1))
+                             } in
+                             case GHC.Prim.<=# 0# y1 of lwild {
+                               DEFAULT -> (# GHC.Types.False, ww, ww1, cl_type_info #)
+                               1#
+                               -> (# GHC.Types.False, ww, GHC.Prim.+# ww1 y1,
+                                     cl_type_info #) } } } } } } }
+                GHC.Types.True -> (# GHC.Types.True, ww, ww1, cl_type_info #) }]
+a711309580e9ffa1c74ac5d6bde57097
+  $wnonHdrSizeW :: SMRep -> GHC.Prim.Int#
+  StrWork([!])
+  [HasNoCafRefs, TagSig: <TagDunno>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1L>, Inline: [2]]
+f049470368239a76862bab63cf1a8808
+  type ArgDescr :: *
+  data ArgDescr
+    = ArgSpec {-# UNPACK #-}GHC.Types.Int
+    | ArgGen Liveness
+    | ArgUnknown
+af716532c0d1fcccdc519d77e372aa42
+  type ByteOff :: *
+  type ByteOff = GHC.Types.Int
+549497a03d33b25689091cd685bde056
+  type ClosureTypeInfo :: *
+  data ClosureTypeInfo
+    = Constr GHC.Types.Basic.ConTagZ ConstrDescription
+    | Fun FunArity ArgDescr
+    | Thunk
+    | ThunkSelector SelectorOffset
+    | BlackHole
+    | IndStatic
+e4e835d0741a897d823ddbf042a8c4e1
+  type ConstrDescription :: *
+  type ConstrDescription = Data.ByteString.Internal.Type.ByteString
+245717d39cd3840fba772f1006dfbe91
+  type FunArity :: *
+  type FunArity = GHC.Types.Int
+39c23bb2052f6dbdb510748356bb0fd4
+  type IsStatic :: *
+  type IsStatic = GHC.Types.Bool
+66626b336f029c3fc1fb5e585e00dd6f
+  type Liveness :: *
+  type Liveness = [GHC.Types.Bool]
+dba52957f3ab96118d6edaecd009fae9
+  type SMRep :: *
+  data SMRep
+    = HeapRep IsStatic
+              {-# UNPACK #-}WordOff
+              {-# UNPACK #-}WordOff
+              ClosureTypeInfo
+    | ArrayPtrsRep {-# UNPACK #-}WordOff {-# UNPACK #-}WordOff
+    | SmallArrayPtrsRep {-# UNPACK #-}WordOff
+    | ArrayWordsRep {-# UNPACK #-}WordOff
+    | StackRep Liveness
+    | RTSRep GHC.Types.Int SMRep
+db34718ee8cd11b112733e44b0270700
+  type SelectorOffset :: *
+  type SelectorOffset = GHC.Types.Int
+214ca57d8a650dac614f92759189082b
+  type StgHalfWord :: *
+  newtype StgHalfWord = StgHalfWord GHC.Word.Word32
+d3a7bc12d23ba214b8b3ccdce193d7cc
+  type StgWord :: *
+  newtype StgWord = StgWord GHC.Word.Word64
+6882ec57b25cbd4f358cdb7fe56d671c
+  type WordOff :: *
+  type WordOff = GHC.Types.Int
+6dc277a6afc5284c269dacabc67f9259
+  aRG_GEN :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 0#]
+ae81f6ea656c10966f93a48a368881f7
+  aRG_GEN_BIG :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 1#]
+d5d5edef6d05d786d7b3e1a2f9337f86
+  arrPtrsHdrSize :: GHC.Platform.Profile.Profile -> ByteOff
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1!P(A,1L,A,A,A,A,A,A,A,A,A,1L),1L)>, CPR: 1,
+   Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (profile['GHC.Types.Many] :: GHC.Platform.Profile.Profile) ->
+              case profile of wild { GHC.Platform.Profile.Profile ww ww1 ->
+              case ww of wild1 { GHC.Platform.Platform ww2 ww3 ww4 ww5 ww6 ww7 ww8 ww9 ww10 ww11 ww12 ww13 ->
+              case ww3 of wild2 {
+                GHC.Platform.PW4
+                -> case ww13 of wild3 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild4 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww1 of wild5 {
+                          GHC.Types.False
+                          -> GHC.Types.I# (GHC.Prim.+# (GHC.Prim.*# 4# bx1) bx81)
+                          GHC.Types.True
+                          -> GHC.Types.I#
+                               (GHC.Prim.+# (GHC.Prim.*# 4# (GHC.Prim.+# bx1 bx2)) bx81) } } }
+                GHC.Platform.PW8
+                -> case ww13 of wild3 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild4 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww1 of wild5 {
+                          GHC.Types.False
+                          -> GHC.Types.I# (GHC.Prim.+# (GHC.Prim.*# 8# bx1) bx81)
+                          GHC.Types.True
+                          -> GHC.Types.I#
+                               (GHC.Prim.+#
+                                  (GHC.Prim.*# 8# (GHC.Prim.+# bx1 bx2))
+                                  bx81) } } } } } }]
+7b6e4dd09ceeb762efee04cb50469805
+  arrPtrsHdrSizeW :: GHC.Platform.Profile.Profile -> WordOff
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1!P(A,1L,A,A,A,A,A,A,A,A,A,1L),1L)>, CPR: 1,
+   Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (profile['GHC.Types.Many] :: GHC.Platform.Profile.Profile) ->
+              case profile of wild { GHC.Platform.Profile.Profile ww ww1 ->
+              case ww of wild1 { GHC.Platform.Platform ww2 ww3 ww4 ww5 ww6 ww7 ww8 ww9 ww10 ww11 ww12 ww13 ->
+              case ww13 of wild2 {
+                GHC.Maybe.Nothing
+                -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                GHC.Maybe.Just c
+                -> case c of wild3 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                   case GHC.Platform.Ways.hasWay_go4
+                          GHC.Platform.Ways.WayProf
+                          ww1 of wild4 {
+                     GHC.Types.False
+                     -> case ww3 of wild5 {
+                          GHC.Platform.PW4
+                          -> GHC.Types.I# (GHC.Prim.+# bx1 (GHC.Prim.quotInt# bx81 4#))
+                          GHC.Platform.PW8
+                          -> GHC.Types.I# (GHC.Prim.+# bx1 (GHC.Prim.quotInt# bx81 8#)) }
+                     GHC.Types.True
+                     -> case ww3 of wild5 {
+                          GHC.Platform.PW4
+                          -> GHC.Types.I#
+                               (GHC.Prim.+# (GHC.Prim.+# bx1 bx2) (GHC.Prim.quotInt# bx81 4#))
+                          GHC.Platform.PW8
+                          -> GHC.Types.I#
+                               (GHC.Prim.+#
+                                  (GHC.Prim.+# bx1 bx2)
+                                  (GHC.Prim.quotInt# bx81 8#)) } } } } } }]
+f6ae12e54e69bef340c3b315db996f04
+  arrPtrsRep :: GHC.Platform.Platform -> WordOff -> SMRep
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(A,1L,A,A,A,A,A,A,A,A,A,1L)><1!P(L)>, CPR: 2,
+   Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (platform['GHC.Types.Many] :: GHC.Platform.Platform)
+                (elems['GHC.Types.Many] :: WordOff) ->
+              case platform of wild { GHC.Platform.Platform ww ww1 ww2 ww3 ww4 ww5 ww6 ww7 ww8 ww9 ww10 ww11 ->
+              case elems of wild1 { GHC.Types.I# ww12 ->
+              case ww1 of wild2 {
+                GHC.Platform.PW4
+                -> case ww11 of wild3 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty SMRep of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild4 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                        ArrayPtrsRep
+                          ww12
+                          (GHC.Prim.quotInt#
+                             (GHC.Prim.+#
+                                3#
+                                (GHC.Prim.uncheckedIShiftRA#
+                                   (GHC.Prim.-#
+                                      (GHC.Prim.+# ww12 (GHC.Prim.uncheckedIShiftL# 1# bx107))
+                                      1#)
+                                   bx107))
+                             4#) } }
+                GHC.Platform.PW8
+                -> case ww11 of wild3 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty SMRep of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild4 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                        ArrayPtrsRep
+                          ww12
+                          (GHC.Prim.quotInt#
+                             (GHC.Prim.+#
+                                7#
+                                (GHC.Prim.uncheckedIShiftRA#
+                                   (GHC.Prim.-#
+                                      (GHC.Prim.+# ww12 (GHC.Prim.uncheckedIShiftL# 1# bx107))
+                                      1#)
+                                   bx107))
+                             8#) } } } } }]
+ea4b3e037d04535211bd957732f1cfe5
+  arrWordsHdrSize :: GHC.Platform.Profile.Profile -> ByteOff
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1!P(A,1L,A,A,A,A,A,A,A,A,A,1L),1L)>, CPR: 1,
+   Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (profile['GHC.Types.Many] :: GHC.Platform.Profile.Profile) ->
+              case profile of wild { GHC.Platform.Profile.Profile ww ww1 ->
+              case ww of wild1 { GHC.Platform.Platform ww2 ww3 ww4 ww5 ww6 ww7 ww8 ww9 ww10 ww11 ww12 ww13 ->
+              case ww3 of wild2 {
+                GHC.Platform.PW4
+                -> case ww13 of wild3 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild4 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww1 of wild5 {
+                          GHC.Types.False
+                          -> GHC.Types.I# (GHC.Prim.+# (GHC.Prim.*# 4# bx1) bx86)
+                          GHC.Types.True
+                          -> GHC.Types.I#
+                               (GHC.Prim.+# (GHC.Prim.*# 4# (GHC.Prim.+# bx1 bx2)) bx86) } } }
+                GHC.Platform.PW8
+                -> case ww13 of wild3 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild4 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww1 of wild5 {
+                          GHC.Types.False
+                          -> GHC.Types.I# (GHC.Prim.+# (GHC.Prim.*# 8# bx1) bx86)
+                          GHC.Types.True
+                          -> GHC.Types.I#
+                               (GHC.Prim.+#
+                                  (GHC.Prim.*# 8# (GHC.Prim.+# bx1 bx2))
+                                  bx86) } } } } } }]
+976399d192d6dad09cd218570b61ea29
+  arrWordsHdrSizeW :: GHC.Platform.Profile.Profile -> WordOff
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1!P(A,1L,A,A,A,A,A,A,A,A,A,1L),1L)>, CPR: 1,
+   Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (profile['GHC.Types.Many] :: GHC.Platform.Profile.Profile) ->
+              case profile of wild { GHC.Platform.Profile.Profile ww ww1 ->
+              case ww of wild1 { GHC.Platform.Platform ww2 ww3 ww4 ww5 ww6 ww7 ww8 ww9 ww10 ww11 ww12 ww13 ->
+              case ww13 of wild2 {
+                GHC.Maybe.Nothing
+                -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                GHC.Maybe.Just c
+                -> case c of wild3 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                   case GHC.Platform.Ways.hasWay_go4
+                          GHC.Platform.Ways.WayProf
+                          ww1 of wild4 {
+                     GHC.Types.False
+                     -> case ww3 of wild5 {
+                          GHC.Platform.PW4
+                          -> GHC.Types.I# (GHC.Prim.+# bx1 (GHC.Prim.quotInt# bx86 4#))
+                          GHC.Platform.PW8
+                          -> GHC.Types.I# (GHC.Prim.+# bx1 (GHC.Prim.quotInt# bx86 8#)) }
+                     GHC.Types.True
+                     -> case ww3 of wild5 {
+                          GHC.Platform.PW4
+                          -> GHC.Types.I#
+                               (GHC.Prim.+# (GHC.Prim.+# bx1 bx2) (GHC.Prim.quotInt# bx86 4#))
+                          GHC.Platform.PW8
+                          -> GHC.Types.I#
+                               (GHC.Prim.+#
+                                  (GHC.Prim.+# bx1 bx2)
+                                  (GHC.Prim.quotInt# bx86 8#)) } } } } } }]
+cb54c611076d0f4c1b2964e87bd5d0ba
+  arrWordsRep :: GHC.Platform.Platform -> ByteOff -> SMRep
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1!P(A,1L,A,A,A,A,A,A,A,A,A,A)><1!P(L)>,
+   CPR: 4,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (platform['GHC.Types.Many] :: GHC.Platform.Platform)
+                (bytes['GHC.Types.Many] :: ByteOff) ->
+              case platform of wild { GHC.Platform.Platform ds3 ds4 ds5 ds6 ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ->
+              case ds4 of wild1 {
+                GHC.Platform.PW4
+                -> case bytes of wild2 { GHC.Types.I# x ->
+                   ArrayWordsRep (GHC.Prim.quotInt# (GHC.Prim.+# 3# x) 4#) }
+                GHC.Platform.PW8
+                -> case bytes of wild2 { GHC.Types.I# x ->
+                   ArrayWordsRep (GHC.Prim.quotInt# (GHC.Prim.+# 7# x) 8#) } } }]
+3a31d3036a9e574b4aa6d7f9280b67a1
+  blackHoleRep :: SMRep
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[HeapRep],
+   Unfolding: Core: <vanilla> HeapRep GHC.Types.False 0# 0# BlackHole]
+50e72424b0373a6eb1eaa5149c2ee0fb
+  bytesToWordsRoundUp :: GHC.Platform.Platform -> ByteOff -> WordOff
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1!P(A,1L,A,A,A,A,A,A,A,A,A,A)><1!P(L)>,
+   CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (platform['GHC.Types.Many] :: GHC.Platform.Platform)
+                (n['GHC.Types.Many] :: ByteOff) ->
+              case platform of wild { GHC.Platform.Platform ds3 ds4 ds5 ds6 ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ->
+              case ds4 of wild1 {
+                GHC.Platform.PW4
+                -> case n of wild2 { GHC.Types.I# x ->
+                   GHC.Types.I# (GHC.Prim.quotInt# (GHC.Prim.+# 3# x) 4#) }
+                GHC.Platform.PW8
+                -> case n of wild2 { GHC.Types.I# x ->
+                   GHC.Types.I# (GHC.Prim.quotInt# (GHC.Prim.+# 7# x) 8#) } } }]
+864ad7cfc3496ab613efe87fe1d4920f
+  card :: GHC.Platform.Platform -> GHC.Types.Int -> GHC.Types.Int
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(A,A,A,A,A,A,A,A,A,A,A,1L)><1!P(L)>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (platform['GHC.Types.Many] :: GHC.Platform.Platform)
+                (i['GHC.Types.Many] :: GHC.Types.Int) ->
+              case i of wild { GHC.Types.I# x# ->
+              case platform of wild1 { GHC.Platform.Platform ds3 ds4 ds5 ds6 ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ->
+              case ds14 of wild2 {
+                GHC.Maybe.Nothing
+                -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                GHC.Maybe.Just c
+                -> case c of wild3 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds1 ds2 ds18 ds19 ->
+                   GHC.Types.I# (GHC.Prim.uncheckedIShiftRA# x# bx107) } } } }]
+f32f5b4b34979dcb1717b4194e34e669
+  cardRoundUp ::
+    GHC.Platform.Platform -> GHC.Types.Int -> GHC.Types.Int
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(A,A,A,A,A,A,A,A,A,A,A,1L)><1!P(L)>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (platform['GHC.Types.Many] :: GHC.Platform.Platform)
+                (i['GHC.Types.Many] :: GHC.Types.Int) ->
+              case i of wild { GHC.Types.I# x ->
+              case platform of wild1 { GHC.Platform.Platform ds3 ds4 ds5 ds6 ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ->
+              case ds14 of wild2 {
+                GHC.Maybe.Nothing
+                -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                GHC.Maybe.Just c
+                -> case c of wild3 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds1 ds2 ds18 ds19 ->
+                   GHC.Types.I#
+                     (GHC.Prim.uncheckedIShiftRA#
+                        (GHC.Prim.-#
+                           (GHC.Prim.+# x (GHC.Prim.uncheckedIShiftL# 1# bx107))
+                           1#)
+                        bx107) } } } }]
+2ea7ed45abdbfc37911caa6f1f74475c
+  cardTableSizeB :: GHC.Platform.Platform -> GHC.Types.Int -> ByteOff
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(A,A,A,A,A,A,A,A,A,A,A,1L)><1!P(L)>, CPR: 1,
+   Unfolding: Core: <vanilla> cardRoundUp]
+e937fcf3bdb03d2b064a6af5007dde13
+  cardTableSizeW :: GHC.Platform.Platform -> GHC.Types.Int -> WordOff
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(A,1L,A,A,A,A,A,A,A,A,A,1L)><1!P(L)>, CPR: 1,
+   Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (platform['GHC.Types.Many] :: GHC.Platform.Platform)
+                (elems['GHC.Types.Many] :: GHC.Types.Int) ->
+              case platform of wild { GHC.Platform.Platform ww ww1 ww2 ww3 ww4 ww5 ww6 ww7 ww8 ww9 ww10 ww11 ->
+              case elems of wild1 { GHC.Types.I# ww12 ->
+              case ww1 of wild2 {
+                GHC.Platform.PW4
+                -> case ww11 of wild3 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild4 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                        GHC.Types.I#
+                          (GHC.Prim.quotInt#
+                             (GHC.Prim.+#
+                                3#
+                                (GHC.Prim.uncheckedIShiftRA#
+                                   (GHC.Prim.-#
+                                      (GHC.Prim.+# ww12 (GHC.Prim.uncheckedIShiftL# 1# bx107))
+                                      1#)
+                                   bx107))
+                             4#) } }
+                GHC.Platform.PW8
+                -> case ww11 of wild3 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild4 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                        GHC.Types.I#
+                          (GHC.Prim.quotInt#
+                             (GHC.Prim.+#
+                                7#
+                                (GHC.Prim.uncheckedIShiftRA#
+                                   (GHC.Prim.-#
+                                      (GHC.Prim.+# ww12 (GHC.Prim.uncheckedIShiftL# 1# bx107))
+                                      1#)
+                                   bx107))
+                             8#) } } } } }]
+5f0027ddd7760281cefcf33169f7dca0
+  fixedHdrSize :: GHC.Platform.Profile.Profile -> ByteOff
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1!P(A,1L,A,A,A,A,A,A,A,A,A,1L),1L)>, CPR: 1,
+   Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (profile['GHC.Types.Many] :: GHC.Platform.Profile.Profile) ->
+              case profile of wild { GHC.Platform.Profile.Profile ww ww1 ->
+              case ww of wild1 { GHC.Platform.Platform ww2 ww3 ww4 ww5 ww6 ww7 ww8 ww9 ww10 ww11 ww12 ww13 ->
+              case ww3 of wild2 {
+                GHC.Platform.PW4
+                -> case ww13 of wild3 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild4 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww1 of wild5 {
+                          GHC.Types.False -> GHC.Types.I# (GHC.Prim.*# 4# bx1)
+                          GHC.Types.True
+                          -> GHC.Types.I# (GHC.Prim.*# 4# (GHC.Prim.+# bx1 bx2)) } } }
+                GHC.Platform.PW8
+                -> case ww13 of wild3 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild4 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww1 of wild5 {
+                          GHC.Types.False -> GHC.Types.I# (GHC.Prim.*# 8# bx1)
+                          GHC.Types.True
+                          -> GHC.Types.I# (GHC.Prim.*# 8# (GHC.Prim.+# bx1 bx2)) } } } } } }]
+ae208b90aa8c00fbf264601f6ebe67db
+  fixedHdrSizeW :: GHC.Platform.Profile.Profile -> WordOff
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1!P(A,A,A,A,A,A,A,A,A,A,A,1L),1L)>, CPR: 1,
+   Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (profile['GHC.Types.Many] :: GHC.Platform.Profile.Profile) ->
+              case profile of wild { GHC.Platform.Profile.Profile ww ww1 ->
+              case ww of wild1 { GHC.Platform.Platform ww2 ww3 ww4 ww5 ww6 ww7 ww8 ww9 ww10 ww11 ww12 ww13 ->
+              case ww13 of wild2 {
+                GHC.Maybe.Nothing
+                -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                GHC.Maybe.Just c
+                -> case c of wild3 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                   case GHC.Platform.Ways.hasWay_go4
+                          GHC.Platform.Ways.WayProf
+                          ww1 of wild4 {
+                     GHC.Types.False -> GHC.Types.I# bx1
+                     GHC.Types.True -> GHC.Types.I# (GHC.Prim.+# bx1 bx2) } } } } }]
+46b9c88eca43a2e2f55c9a51f57500a0
+  fromStgHalfWord :: StgHalfWord -> GHC.Num.Integer.Integer
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(L)>,
+   Unfolding: Core: <vanilla>
+              GHC.Word.$fIntegralWord32_$ctoInteger
+                `cast`
+              (Sym (N:StgHalfWord[0])
+               %<'GHC.Types.Many>_N ->_R <GHC.Num.Integer.Integer>_R)]
+d901c0e9da3d48f113f93cdabac350e2
+  fromStgWord :: StgWord -> GHC.Num.Integer.Integer
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(L)>,
+   Unfolding: Core: <vanilla>
+              GHC.Word.$fIntegralWord64_$ctoInteger
+                `cast`
+              (Sym (N:StgWord[0])
+               %<'GHC.Types.Many>_N ->_R <GHC.Num.Integer.Integer>_R)]
+7eadcf89ca9da45e12d5dde7bd112baf
+  halfWordSize :: GHC.Platform.Platform -> ByteOff
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(A,1L,A,A,A,A,A,A,A,A,A,A)>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (platform['GHC.Types.Many] :: GHC.Platform.Platform) ->
+              case platform of wild { GHC.Platform.Platform ds3 ds4 ds5 ds6 ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ->
+              case ds4 of wild1 {
+                GHC.Platform.PW4 -> GHC.Types.I# 2#
+                GHC.Platform.PW8 -> GHC.Types.I# 4# } }]
+3cd883808470bf54e128a9e8d7223507
+  halfWordSizeInBits :: GHC.Platform.Platform -> GHC.Types.Int
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(A,1L,A,A,A,A,A,A,A,A,A,A)>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (platform['GHC.Types.Many] :: GHC.Platform.Platform) ->
+              case platform of wild { GHC.Platform.Platform ds3 ds4 ds5 ds6 ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ->
+              case ds4 of wild1 {
+                GHC.Platform.PW4 -> GHC.Types.I# 16#
+                GHC.Platform.PW8 -> GHC.Types.I# 32# } }]
+73c376221aaad834dd22efbaa95690af
+  hdrSize :: GHC.Platform.Profile.Profile -> SMRep -> ByteOff
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(1!P(A,1L,A,A,A,A,A,A,A,A,A,1L),1L)><1L>, CPR: 1,
+   Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (profile['GHC.Types.Many] :: GHC.Platform.Profile.Profile)
+                (rep['GHC.Types.Many] :: SMRep) ->
+              case profile of wild { GHC.Platform.Profile.Profile ww ww1 ->
+              case ww of wild1 { GHC.Platform.Platform ww2 ww3 ww4 ww5 ww6 ww7 ww8 ww9 ww10 ww11 ww12 ww13 ->
+              case ww3 of wild2 {
+                GHC.Platform.PW4
+                -> case $whdrSizeW
+                          GHC.Platform.PW4
+                          ww13
+                          ww1
+                          rep of wild3 { GHC.Types.I# y ->
+                   GHC.Types.I# (GHC.Prim.*# 4# y) }
+                GHC.Platform.PW8
+                -> case $whdrSizeW
+                          GHC.Platform.PW8
+                          ww13
+                          ww1
+                          rep of wild3 { GHC.Types.I# y ->
+                   GHC.Types.I# (GHC.Prim.*# 8# y) } } } }]
+1c411786ce9a465712d0e5f9a188e329
+  hdrSize1 :: WordOff
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+1b4471152d5dbfbd0cf2f4189a8e2c20
+  hdrSizeW :: GHC.Platform.Profile.Profile -> SMRep -> WordOff
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(1!P(A,1L,A,A,A,A,A,A,A,A,A,1L),1L)><1L>,
+   Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (profile['GHC.Types.Many] :: GHC.Platform.Profile.Profile)
+                (ds['GHC.Types.Many] :: SMRep) ->
+              case profile of wild { GHC.Platform.Profile.Profile ww ww1 ->
+              case ww of wild1 { GHC.Platform.Platform ww2 ww3 ww4 ww5 ww6 ww7 ww8 ww9 ww10 ww11 ww12 ww13 ->
+              $whdrSizeW ww3 ww13 ww1 ds } }]
+e142cb7c6fb3afc758290956d5ce75cb
+  heapClosureSizeW ::
+    GHC.Platform.Profile.Profile -> SMRep -> WordOff
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(1!P(A,1L,A,A,A,A,A,A,A,A,A,1L),1L)><1L>,
+   Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (profile['GHC.Types.Many] :: GHC.Platform.Profile.Profile)
+                (rep['GHC.Types.Many] :: SMRep) ->
+              case profile of wild { GHC.Platform.Profile.Profile ww ww1 ->
+              case ww of wild1 { GHC.Platform.Platform ww2 ww3 ww4 ww5 ww6 ww7 ww8 ww9 ww10 ww11 ww12 ww13 ->
+              $wheapClosureSizeW ww3 ww13 ww1 rep } }]
+5306a2091eb12505b02df70bd62f33f6
+  heapClosureSizeW1 :: WordOff
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+0929c69894923f09ef6eb5139572ff08
+  indStaticRep :: SMRep
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[HeapRep],
+   Unfolding: Core: <vanilla> HeapRep GHC.Types.True 1# 0# IndStatic]
+9b2a98fd03583c7a68390934df30a855
+  isConRep :: SMRep -> GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Types.Many] :: SMRep) ->
+              case ds of wild {
+                DEFAULT -> GHC.Types.False
+                HeapRep ds1 bx bx1 ds2
+                -> case ds2 of wild1 {
+                     DEFAULT -> GHC.Types.False Constr ds3 ds4 -> GHC.Types.True } }]
+6def14db75ef7f071ffc35d4f3d71596
+  isFunRep :: SMRep -> GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Types.Many] :: SMRep) ->
+              case ds of wild {
+                DEFAULT -> GHC.Types.False
+                HeapRep ds1 bx bx1 ds2
+                -> case ds2 of wild1 {
+                     DEFAULT -> GHC.Types.False Fun ds3 ds4 -> GHC.Types.True } }]
+81f84fca439e2ec983e6863ad2099b8b
+  isStackRep :: SMRep -> GHC.Types.Bool
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>]
+cdf6dcbb92b2aed10e9f2d45736d6ea2
+  isStaticNoCafCon :: SMRep -> GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Types.Many] :: SMRep) ->
+              case ds of wild {
+                DEFAULT -> GHC.Types.False
+                HeapRep ds1 bx bx1 ds2
+                -> case bx of ds3 {
+                     DEFAULT -> GHC.Types.False
+                     0#
+                     -> case ds2 of wild1 {
+                          DEFAULT -> GHC.Types.False Constr ds4 ds5 -> GHC.Types.True } } }]
+c3019df0fcc0e5cf1c80b043aa71c4be
+  isStaticRep :: SMRep -> IsStatic
+  [HasNoCafRefs, TagSig: <TagDunno>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1L>]
+27126603c92d267d7cacbf7c06e0b58e
+  isThunkRep :: SMRep -> GHC.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Types.Many] :: SMRep) ->
+              case ds of wild {
+                DEFAULT -> GHC.Types.False
+                HeapRep ds1 bx bx1 ds2
+                -> case ds2 of wild1 {
+                     DEFAULT -> GHC.Types.False
+                     Thunk -> GHC.Types.True
+                     ThunkSelector ds3 -> GHC.Types.True
+                     BlackHole -> GHC.Types.True
+                     IndStatic -> GHC.Types.True } }]
+f38497a432efd3a5e5f583ab19a74212
+  mkHeapRep ::
+    GHC.Platform.Profile.Profile
+    -> IsStatic -> WordOff -> WordOff -> ClosureTypeInfo -> SMRep
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 5, Arity: 5,
+   Strictness: <MP(1P(A,1L,A,A,A,A,A,A,A,A,A,1L),SL)><1L><1!P(L)><1!P(L)><L>,
+   CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <5,TrueFalse>
+              \ (profile['GHC.Types.Many] :: GHC.Platform.Profile.Profile)
+                (is_static['GHC.Types.Many] :: IsStatic)
+                (ptr_wds['GHC.Types.Many] :: WordOff)
+                (nonptr_wds['GHC.Types.Many] :: WordOff)
+                (cl_type_info['GHC.Types.Many] :: ClosureTypeInfo) ->
+              case ptr_wds of wild { GHC.Types.I# ww ->
+              case nonptr_wds of wild1 { GHC.Types.I# ww1 ->
+              case $wmkHeapRep
+                     profile
+                     is_static
+                     ww
+                     ww1
+                     cl_type_info of wild2 { (#,,,#) ww2 ww3 ww4 ww5 ->
+              HeapRep ww2 ww3 ww4 ww5 } } }]
+2a2c04910ae8c4387fd9351eeeaa2e30
+  mkRTSRep :: GHC.Types.Int -> SMRep -> SMRep
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <L><L>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Types.Many] :: GHC.Types.Int)
+                (ds1['GHC.Types.Many] :: SMRep) ->
+              RTSRep ds ds1]
+5afd1913ed6d81ace3cd60bd36fa6a77
+  mkStackRep :: [GHC.Types.Bool] -> SMRep
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <L>, CPR: 5,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (liveness['GHC.Types.Many] :: [GHC.Types.Bool]) ->
+              StackRep liveness]
+b01ea9f969214f53b6cc9c1fd646ed2c
+  nonHdrSize :: GHC.Platform.Platform -> SMRep -> ByteOff
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1!P(A,1L,A,A,A,A,A,A,A,A,A,A)><1L>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (platform['GHC.Types.Many] :: GHC.Platform.Platform)
+                (rep['GHC.Types.Many] :: SMRep) ->
+              case platform of wild { GHC.Platform.Platform ds3 ds4 ds5 ds6 ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ->
+              case ds4 of wild1 {
+                GHC.Platform.PW4
+                -> case nonHdrSizeW rep of wild2 { GHC.Types.I# y ->
+                   GHC.Types.I# (GHC.Prim.*# 4# y) }
+                GHC.Platform.PW8
+                -> case nonHdrSizeW rep of wild2 { GHC.Types.I# y ->
+                   GHC.Types.I# (GHC.Prim.*# 8# y) } } }]
+743c2b7726ac015f1136e86353b7056e
+  nonHdrSizeW :: SMRep -> WordOff
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1L>, CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (ds['GHC.Types.Many] :: SMRep) ->
+              case $wnonHdrSizeW ds of ww { DEFAULT -> GHC.Types.I# ww }]
+44e36bf1e3337fecc21b6124d77a70e2
+  profHdrSize :: GHC.Platform.Profile.Profile -> WordOff
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1!P(A,A,A,A,A,A,A,A,A,A,A,ML),1L)>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (profile['GHC.Types.Many] :: GHC.Platform.Profile.Profile) ->
+              case profile of wild { GHC.Platform.Profile.Profile ds3 ds4 ->
+              case GHC.Platform.Ways.hasWay_go4
+                     GHC.Platform.Ways.WayProf
+                     ds4 of wild1 {
+                GHC.Types.False -> aRG_GEN
+                GHC.Types.True
+                -> case ds3 of wild2 { GHC.Platform.Platform ds5 ds6 ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ds15 ds16 ->
+                   case ds16 of wild3 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild4 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds1 ds2 ds18 ds19 ->
+                        GHC.Types.I# bx2 } } } } }]
+5ea8f79a543a45ed1720f3ca45fc7814
+  rET_BIG :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 31#]
+eb5baa983f8f7e6eb71df758ce4ca6a3
+  rET_SMALL :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 30#]
+caa5d7cc1390124c44b5392a1b2d3760
+  roundUpTo :: ByteOff -> ByteOff -> ByteOff
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1!P(L)><1!P(L)>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (base['GHC.Types.Many] :: ByteOff)
+                (size['GHC.Types.Many] :: ByteOff) ->
+              case base of wild { GHC.Types.I# x ->
+              case size of wild1 { GHC.Types.I# x1 ->
+              GHC.Types.I#
+                (GHC.Prim.andI#
+                   (GHC.Prim.-# (GHC.Prim.+# x x1) 1#)
+                   (GHC.Prim.notI# (GHC.Prim.-# x1 1#))) } }]
+b769c2dcae826436ed77cbeb18d54edc
+  roundUpToWords :: GHC.Platform.Platform -> ByteOff -> ByteOff
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1!P(A,1L,A,A,A,A,A,A,A,A,A,A)><1!P(L)>,
+   CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (platform['GHC.Types.Many] :: GHC.Platform.Platform)
+                (n['GHC.Types.Many] :: ByteOff) ->
+              case n of wild { GHC.Types.I# x ->
+              case platform of wild1 { GHC.Platform.Platform ds3 ds4 ds5 ds6 ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ->
+              case ds4 of wild2 {
+                GHC.Platform.PW4
+                -> GHC.Types.I# (GHC.Prim.andI# (GHC.Prim.+# 3# x) -4#)
+                GHC.Platform.PW8
+                -> GHC.Types.I# (GHC.Prim.andI# (GHC.Prim.+# 7# x) -8#) } } }]
+6f9352ee57881b3843a7b2f81c97d474
+  rtsClosureType :: SMRep -> GHC.Types.Int
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>]
+f5948010658b539dfc2091186ce6a3b8
+  smallArrPtrsHdrSize :: GHC.Platform.Profile.Profile -> ByteOff
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1!P(A,1L,A,A,A,A,A,A,A,A,A,1L),1L)>, CPR: 1,
+   Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (profile['GHC.Types.Many] :: GHC.Platform.Profile.Profile) ->
+              case profile of wild { GHC.Platform.Profile.Profile ww ww1 ->
+              case ww of wild1 { GHC.Platform.Platform ww2 ww3 ww4 ww5 ww6 ww7 ww8 ww9 ww10 ww11 ww12 ww13 ->
+              case ww3 of wild2 {
+                GHC.Platform.PW4
+                -> case ww13 of wild3 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild4 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww1 of wild5 {
+                          GHC.Types.False
+                          -> GHC.Types.I# (GHC.Prim.+# (GHC.Prim.*# 4# bx1) bx84)
+                          GHC.Types.True
+                          -> GHC.Types.I#
+                               (GHC.Prim.+# (GHC.Prim.*# 4# (GHC.Prim.+# bx1 bx2)) bx84) } } }
+                GHC.Platform.PW8
+                -> case ww13 of wild3 {
+                     GHC.Maybe.Nothing
+                     -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                     GHC.Maybe.Just c
+                     -> case c of wild4 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                        case GHC.Platform.Ways.hasWay_go4
+                               GHC.Platform.Ways.WayProf
+                               ww1 of wild5 {
+                          GHC.Types.False
+                          -> GHC.Types.I# (GHC.Prim.+# (GHC.Prim.*# 8# bx1) bx84)
+                          GHC.Types.True
+                          -> GHC.Types.I#
+                               (GHC.Prim.+#
+                                  (GHC.Prim.*# 8# (GHC.Prim.+# bx1 bx2))
+                                  bx84) } } } } } }]
+854ca74181caf0d18136a7a0effd1433
+  smallArrPtrsHdrSizeW :: GHC.Platform.Profile.Profile -> WordOff
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1!P(A,1L,A,A,A,A,A,A,A,A,A,1L),1L)>, CPR: 1,
+   Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (profile['GHC.Types.Many] :: GHC.Platform.Profile.Profile) ->
+              case profile of wild { GHC.Platform.Profile.Profile ww ww1 ->
+              case ww of wild1 { GHC.Platform.Platform ww2 ww3 ww4 ww5 ww6 ww7 ww8 ww9 ww10 ww11 ww12 ww13 ->
+              case ww13 of wild2 {
+                GHC.Maybe.Nothing
+                -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                GHC.Maybe.Just c
+                -> case c of wild3 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                   case GHC.Platform.Ways.hasWay_go4
+                          GHC.Platform.Ways.WayProf
+                          ww1 of wild4 {
+                     GHC.Types.False
+                     -> case ww3 of wild5 {
+                          GHC.Platform.PW4
+                          -> GHC.Types.I# (GHC.Prim.+# bx1 (GHC.Prim.quotInt# bx84 4#))
+                          GHC.Platform.PW8
+                          -> GHC.Types.I# (GHC.Prim.+# bx1 (GHC.Prim.quotInt# bx84 8#)) }
+                     GHC.Types.True
+                     -> case ww3 of wild5 {
+                          GHC.Platform.PW4
+                          -> GHC.Types.I#
+                               (GHC.Prim.+# (GHC.Prim.+# bx1 bx2) (GHC.Prim.quotInt# bx84 4#))
+                          GHC.Platform.PW8
+                          -> GHC.Types.I#
+                               (GHC.Prim.+#
+                                  (GHC.Prim.+# bx1 bx2)
+                                  (GHC.Prim.quotInt# bx84 8#)) } } } } } }]
+8cc42a070afd9e3401a5da1172ca624c
+  smallArrPtrsRep :: WordOff -> SMRep
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1!P(L)>, CPR: 3,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (elems['GHC.Types.Many] :: WordOff) -> $WSmallArrayPtrsRep elems]
+c04bb785e99d9ec86517df7454787767
+  thunkHdrSize :: GHC.Platform.Profile.Profile -> WordOff
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1!P(A,1L,A,A,A,A,A,A,A,A,A,1L),1L)>, CPR: 1,
+   Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (profile['GHC.Types.Many] :: GHC.Platform.Profile.Profile) ->
+              case profile of wild { GHC.Platform.Profile.Profile ww ww1 ->
+              case ww of wild1 { GHC.Platform.Platform ww2 ww3 ww4 ww5 ww6 ww7 ww8 ww9 ww10 ww11 ww12 ww13 ->
+              case ww13 of wild2 {
+                GHC.Maybe.Nothing
+                -> case GHC.Platform.platformConstants1 ret_ty GHC.Types.Int of {}
+                GHC.Maybe.Just c
+                -> case c of wild3 { GHC.Platform.Constants.PlatformConstants bx bx1 bx2 bx3 bx4 bx5 bx6 bx7 bx8 bx9 bx10 bx11 bx12 bx13 bx14 bx15 bx16 bx17 bx18 bx19 bx20 bx21 bx22 bx23 bx24 bx25 bx26 bx27 bx28 bx29 bx30 bx31 bx32 bx33 bx34 bx35 bx36 bx37 bx38 bx39 bx40 bx41 bx42 bx43 bx44 bx45 bx46 bx47 bx48 bx49 bx50 bx51 bx52 bx53 bx54 bx55 bx56 bx57 bx58 bx59 bx60 bx61 bx62 bx63 bx64 bx65 bx66 bx67 bx68 bx69 bx70 bx71 bx72 bx73 bx74 bx75 bx76 bx77 bx78 bx79 bx80 bx81 bx82 bx83 bx84 bx85 bx86 bx87 bx88 bx89 bx90 bx91 bx92 bx93 bx94 bx95 bx96 bx97 bx98 bx99 bx100 bx101 bx102 bx103 bx104 bx105 bx106 bx107 bx108 bx109 bx110 bx111 bx112 bx113 bx114 bx115 bx116 bx117 bx118 bx119 bx120 bx121 bx122 bx123 bx124 bx125 bx126 bx127 ds4 ds5 ds6 ds7 ->
+                   case GHC.Platform.Ways.hasWay_go4
+                          GHC.Platform.Ways.WayProf
+                          ww1 of wild4 {
+                     GHC.Types.False
+                     -> case ww3 of wild5 {
+                          GHC.Platform.PW4
+                          -> GHC.Types.I# (GHC.Prim.+# bx1 (GHC.Prim.quotInt# bx70 4#))
+                          GHC.Platform.PW8
+                          -> GHC.Types.I# (GHC.Prim.+# bx1 (GHC.Prim.quotInt# bx70 8#)) }
+                     GHC.Types.True
+                     -> case ww3 of wild5 {
+                          GHC.Platform.PW4
+                          -> GHC.Types.I#
+                               (GHC.Prim.+# (GHC.Prim.+# bx1 bx2) (GHC.Prim.quotInt# bx70 4#))
+                          GHC.Platform.PW8
+                          -> GHC.Types.I#
+                               (GHC.Prim.+#
+                                  (GHC.Prim.+# bx1 bx2)
+                                  (GHC.Prim.quotInt# bx70 8#)) } } } } } }]
+1aabf05d707dada1f7eb1e657cea548d
+  toStgHalfWord ::
+    GHC.Platform.Platform -> GHC.Num.Integer.Integer -> StgHalfWord
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1!P(A,1L,A,A,A,A,A,A,A,A,A,A)><1L>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (platform['GHC.Types.Many] :: GHC.Platform.Platform)
+                (i['GHC.Types.Many] :: GHC.Num.Integer.Integer) ->
+              case platform of wild { GHC.Platform.Platform ds4 ds5 ds6 ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ds15 ->
+              case ds5 of wild1 {
+                GHC.Platform.PW4
+                -> case GHC.Prim.wordToWord16#
+                          (GHC.Num.Integer.integerToWord# i) of ds { DEFAULT ->
+                   (GHC.Word.W32#
+                      (GHC.Prim.wordToWord32# (GHC.Prim.word16ToWord# ds)))
+                     `cast`
+                   (Sym (N:StgHalfWord[0])) }
+                GHC.Platform.PW8
+                -> (GHC.Word.$fNumWord32_$cfromInteger i)
+                     `cast`
+                   (Sym (N:StgHalfWord[0])) } }]
+ca91b598c0385b5b82744c02237b2649
+  toStgWord ::
+    GHC.Platform.Platform -> GHC.Num.Integer.Integer -> StgWord
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1!P(A,1L,A,A,A,A,A,A,A,A,A,A)><1L>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (platform['GHC.Types.Many] :: GHC.Platform.Platform)
+                (i['GHC.Types.Many] :: GHC.Num.Integer.Integer) ->
+              case platform of wild { GHC.Platform.Platform ds4 ds5 ds6 ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ds15 ->
+              case ds5 of wild1 {
+                GHC.Platform.PW4
+                -> case GHC.Prim.wordToWord32#
+                          (GHC.Num.Integer.integerToWord# i) of ds { DEFAULT ->
+                   (GHC.Word.W64#
+                      (GHC.Prim.wordToWord64# (GHC.Prim.word32ToWord# ds)))
+                     `cast`
+                   (Sym (N:StgWord[0])) }
+                GHC.Platform.PW8
+                -> (GHC.Word.$fNumWord64_$cfromInteger i)
+                     `cast`
+                   (Sym (N:StgWord[0])) } }]
+668acb9bf1c9a8d1c633dbbcaa40f4ae
+  wordsToBytes :: GHC.Num.Num a => GHC.Platform.Platform -> a -> a
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,A,1C(1,C(1,L)),A,A,A,MC(1,L))><MP(A,1L,A,A,A,A,A,A,A,A,A,A)><L>,
+   Unfolding: Core: <vanilla>
+              \ @a15
+                ($dNum['GHC.Types.Many] :: GHC.Num.Num a15)
+                (platform['GHC.Types.Many] :: GHC.Platform.Platform)
+                (n['GHC.Types.Many] :: a15) ->
+              GHC.Num.*
+                @a15
+                $dNum
+                (GHC.Num.fromInteger
+                   @a15
+                   $dNum
+                   (case platform of wild { GHC.Platform.Platform ds3 ds4 ds5 ds6 ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ->
+                    case ds4 of wild1 {
+                      GHC.Platform.PW4 -> wordsToBytes2
+                      GHC.Platform.PW8 -> wordsToBytes1 } }))
+                n]
+c4d19c8987e54a5e23b108e60e38f2f0
+  wordsToBytes1 :: GHC.Num.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Num.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Num.Integer.IS 8#]
+4ddcabf1fb45d7be4864d0406ca0d3e2
+  wordsToBytes2 :: GHC.Num.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Num.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Num.Integer.IS 4#]
+96d1913730133615d34dbe4f14e7512a
+  wordsToBytes_$swordsToBytes ::
+    GHC.Platform.Platform
+    -> GHC.Num.Integer.Integer -> GHC.Num.Integer.Integer
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(A,1L,A,A,A,A,A,A,A,A,A,A)><SL>,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (platform['GHC.Types.Many] :: GHC.Platform.Platform)
+                (n['GHC.Types.Many] :: GHC.Num.Integer.Integer) ->
+              case platform of wild { GHC.Platform.Platform ds3 ds4 ds5 ds6 ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ->
+              case ds4 of wild1 {
+                GHC.Platform.PW4
+                -> GHC.Num.Integer.integerMul (GHC.Num.Integer.IS 4#) n
+                GHC.Platform.PW8
+                -> GHC.Num.Integer.integerMul (GHC.Num.Integer.IS 8#) n } }]
+dc2fd5657619bcd8cb7166206e9dff76
+  wordsToBytes_$swordsToBytes1 ::
+    GHC.Platform.Platform -> GHC.Types.Word -> GHC.Types.Word
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1!P(A,1L,A,A,A,A,A,A,A,A,A,A)><1!P(L)>,
+   CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (platform['GHC.Types.Many] :: GHC.Platform.Platform)
+                (n['GHC.Types.Many] :: GHC.Types.Word) ->
+              case platform of wild { GHC.Platform.Platform ds3 ds4 ds5 ds6 ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ->
+              case ds4 of wild1 {
+                GHC.Platform.PW4
+                -> case n of wild2 { GHC.Types.W# y# ->
+                   GHC.Types.W# (GHC.Prim.timesWord# 4## y#) }
+                GHC.Platform.PW8
+                -> case n of wild2 { GHC.Types.W# y# ->
+                   GHC.Types.W# (GHC.Prim.timesWord# 8## y#) } } }]
+c1d4315c57a1c2291e665f011b5c9a9d
+  wordsToBytes_$swordsToBytes2 ::
+    GHC.Platform.Platform -> GHC.Types.Int -> GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1!P(A,1L,A,A,A,A,A,A,A,A,A,A)><1!P(L)>,
+   CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (platform['GHC.Types.Many] :: GHC.Platform.Platform)
+                (n['GHC.Types.Many] :: GHC.Types.Int) ->
+              case platform of wild { GHC.Platform.Platform ds3 ds4 ds5 ds6 ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ->
+              case ds4 of wild1 {
+                GHC.Platform.PW4
+                -> case n of wild2 { GHC.Types.I# y ->
+                   GHC.Types.I# (GHC.Prim.*# 4# y) }
+                GHC.Platform.PW8
+                -> case n of wild2 { GHC.Types.I# y ->
+                   GHC.Types.I# (GHC.Prim.*# 8# y) } } }]
+instance GHC.Bits.Bits [StgWord] = $fBitsStgWord
+instance GHC.Classes.Eq [ArgDescr] = $fEqArgDescr
+instance GHC.Classes.Eq [ClosureTypeInfo] = $fEqClosureTypeInfo
+instance GHC.Classes.Eq [SMRep] = $fEqSMRep
+instance GHC.Classes.Eq [StgHalfWord] = $fEqStgHalfWord
+instance GHC.Classes.Eq [StgWord] = $fEqStgWord
+instance GHC.Classes.Ord [ArgDescr] = $fOrdArgDescr
+instance GHC.Classes.Ord [ClosureTypeInfo] = $fOrdClosureTypeInfo
+instance GHC.Classes.Ord [SMRep] = $fOrdSMRep
+instance GHC.Utils.Outputable.Outputable [ArgDescr]
+  = $fOutputableArgDescr
+instance GHC.Utils.Outputable.Outputable [ClosureTypeInfo]
+  = $fOutputableClosureTypeInfo
+instance GHC.Utils.Outputable.Outputable [SMRep]
+  = $fOutputableSMRep
+instance GHC.Utils.Outputable.Outputable [StgHalfWord]
+  = $fOutputableStgHalfWord
+instance GHC.Utils.Outputable.Outputable [StgWord]
+  = $fOutputableStgWord
+"USPEC wordsToBytes @Int" forall ($dNum['GHC.Types.Many] :: GHC.Num.Num
+                                                              GHC.Types.Int).
+  wordsToBytes @GHC.Types.Int $dNum = wordsToBytes_$swordsToBytes2
+"USPEC wordsToBytes @Integer" forall ($dNum['GHC.Types.Many] :: GHC.Num.Num
+                                                                  GHC.Num.Integer.Integer).
+  wordsToBytes @GHC.Num.Integer.Integer $dNum
+  = wordsToBytes_$swordsToBytes
+"USPEC wordsToBytes @Word" forall ($dNum['GHC.Types.Many] :: GHC.Num.Num
+                                                               GHC.Types.Word).
+  wordsToBytes @GHC.Types.Word $dNum = wordsToBytes_$swordsToBytes1
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

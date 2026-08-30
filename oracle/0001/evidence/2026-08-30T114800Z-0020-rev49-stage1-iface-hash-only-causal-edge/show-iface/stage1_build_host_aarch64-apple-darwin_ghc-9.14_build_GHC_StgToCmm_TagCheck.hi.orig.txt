@@ -1,0 +1,996 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9084,
+         got    9084
+Way: Wanted ,
+     got    
+interface GHC.StgToCmm.TagCheck 9084
+  interface hash: d6eaa1c641917f497d7be115ef715795
+  ABI hash: 59c12176d65790b73b86d74f401fe36b
+  export-list hash: 186b94161c99b02a07d718fab7ba5071
+  orphan hash: 85e9453702cd571bb7a9ed22246d4892
+  flag hash: d179921665c95035d6ba6a3797f3c8f8
+  opt_hash: 2baa0e49ee665c1a3b757eaa86d4f5f6
+  hpc_hash: 93b885adfe0da089cdf634904fd59f71
+  plugin_hash: ad164012d6b1e14942349d58b1132007
+  src_hash: 92351169ce88b43a2d14d4c57eb78c7a
+  sig of: Nothing
+  used TH splices: False
+  where
+exports:
+  checkArg
+  checkArgStatic
+  checkConArgsDyn
+  checkConArgsStatic
+  checkFunctionArgTags
+  emitArgTagCheck
+  emitTagAssertion
+  whenCheckTags
+direct module dependencies: ghc-9.14:GHC.Cmm
+                            ghc-9.14:GHC.Cmm.BlockId ghc-9.14:GHC.Cmm.Graph
+                            ghc-9.14:GHC.Cmm.Info ghc-9.14:GHC.Cmm.Switch
+                            ghc-9.14:GHC.Core.DataCon ghc-9.14:GHC.Core.Type
+                            ghc-9.14:GHC.Data.FastString ghc-9.14:GHC.Prelude
+                            ghc-9.14:GHC.Stg.Syntax ghc-9.14:GHC.StgToCmm.Closure
+                            ghc-9.14:GHC.StgToCmm.Env ghc-9.14:GHC.StgToCmm.Monad
+                            ghc-9.14:GHC.StgToCmm.Types ghc-9.14:GHC.StgToCmm.Utils
+                            ghc-9.14:GHC.Types.Basic ghc-9.14:GHC.Types.Id
+                            ghc-9.14:GHC.Types.RepType ghc-9.14:GHC.Utils.Misc
+                            ghc-9.14:GHC.Utils.Outputable ghc-9.14:GHC.Utils.Panic
+boot module dependencies: (ghc-9.14, GHC.Builtin.PrimOps)
+                          (ghc-9.14, GHC.Builtin.Types) (ghc-9.14, GHC.Cmm.BlockId)
+                          (ghc-9.14, GHC.Cmm.CLabel) (ghc-9.14, GHC.Core)
+                          (ghc-9.14, GHC.Core.Coercion) (ghc-9.14, GHC.Core.DataCon)
+                          (ghc-9.14, GHC.Core.Ppr) (ghc-9.14, GHC.Core.TyCo.FVs)
+                          (ghc-9.14, GHC.Core.TyCo.Ppr) (ghc-9.14, GHC.Core.TyCo.Rep)
+                          (ghc-9.14, GHC.Core.TyCon) (ghc-9.14, GHC.Core.Type)
+                          (ghc-9.14, GHC.CoreToIface {-# SOURCE #-}) (ghc-9.14, GHC.Hs.Doc)
+                          (ghc-9.14, GHC.Hs.Expr) (ghc-9.14, GHC.Hs.Pat)
+                          (ghc-9.14, GHC.Iface.Type)
+                          (ghc-9.14, GHC.StgToCmm.Foreign {-# SOURCE #-})
+                          (ghc-9.14, GHC.Tc.Types.LclEnv {-# SOURCE #-})
+                          (ghc-9.14, GHC.Tc.Types.Origin {-# SOURCE #-})
+                          (ghc-9.14, GHC.Tc.Utils.TcType) (ghc-9.14, GHC.Types.Id)
+                          (ghc-9.14, GHC.Types.Id.Info)
+                          (ghc-9.14, GHC.Types.Id.Make {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Name) (ghc-9.14, GHC.Types.Name.Occurrence)
+                          (ghc-9.14, GHC.Types.TyThing) (ghc-9.14, GHC.Types.Var)
+                          (ghc-9.14, GHC.Unit.Types) (ghc-9.14, Language.Haskell.Syntax.Expr)
+                          (ghc-9.14, Language.Haskell.Syntax.Pat)
+                          (ghc-9.14, Language.Haskell.Syntax.Type)
+direct package dependencies: base-4.19.2.0 containers-0.6.8
+plugin package dependencies:
+orphans: GHC.Base GHC.Float Data.Binary.Generic
+         Data.ByteString.Builder GHC.Core.Coercion.Axiom GHC.Core.DataCon
+         GHC.Core.Ppr GHC.Data.BooleanFormula GHC.Hs.Basic GHC.Hs.Binds
+         GHC.Hs.Decls GHC.Hs.Expr GHC.Hs.Extension GHC.Hs.Lit GHC.Hs.Pat
+         GHC.Hs.Specificity GHC.Hs.Type GHC.Types.Basic GHC.Types.FieldLabel
+         GHC.Types.Hint.Ppr GHC.Types.Name GHC.ForeignSrcLang
+         GHC.LanguageExtensions GHC.Prim.Ext Control.Monad.STM
+         Data.Time.Calendar.Gregorian Data.Time.Format.Format.Instances
+         Data.Time.Format.Parse Data.Time.Format.Parse.Instances
+         Data.Time.LocalTime.Internal.LocalTime
+         Data.Time.LocalTime.Internal.ZonedTime
+family instance modules: Control.Applicative Control.Arrow
+                         Data.Array.Byte Data.Complex Data.Functor.Compose
+                         Data.Functor.Const Data.Functor.Identity Data.Functor.Product
+                         Data.Functor.Sum Data.Monoid Data.Semigroup Data.Semigroup.Internal
+                         Data.Type.Ord Data.Version GHC.ByteOrder GHC.Generics
+                         GHC.IO.Exception GHC.IsList GHC.RTS.Flags
+                         Data.ByteString.Internal.Type Data.ByteString.Lazy.Internal
+                         Data.ByteString.Short.Internal Data.Graph Data.IntMap.Internal
+                         Data.IntSet.Internal Data.Map.Internal Data.Sequence.Internal
+                         Data.Set.Internal Data.Tree Control.DeepSeq GHC.Cmm.Dataflow.Block
+                         GHC.Cmm.Dataflow.Label GHC.Core.InstEnv GHC.Core.Map.Type
+                         GHC.Data.Bag GHC.Data.BooleanFormula GHC.Data.TrieMap
+                         GHC.Data.Word64Map.Internal GHC.Data.Word64Set.Internal
+                         GHC.Hs.Binds GHC.Hs.Decls GHC.Hs.Expr GHC.Hs.Extension GHC.Hs.Lit
+                         GHC.Hs.Pat GHC.Hs.Type GHC.Stg.Syntax GHC.Types.Error
+                         GHC.Types.Tickish GHC.Unit.Module.Warnings GHC.Utils.Outputable
+                         GHC.ForeignSrcLang.Type GHC.LanguageExtensions.Type
+                         GHC.Internal.ForeignSrcLang GHC.Internal.LanguageExtensions
+                         GHC.Internal.TH.Syntax System.OsString.Internal.Types
+                         Text.PrettyPrint.Annotated.HughesPJ Text.PrettyPrint.HughesPJ
+                         Language.Haskell.TH.Syntax Control.Monad.Trans.Cont
+                         Control.Monad.Trans.Except Control.Monad.Trans.Identity
+                         Control.Monad.Trans.Maybe Control.Monad.Trans.RWS.Lazy
+                         Control.Monad.Trans.RWS.Strict Control.Monad.Trans.Reader
+                         Control.Monad.Trans.State.Lazy Control.Monad.Trans.State.Strict
+                         Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict
+import  -/  Control.Monad e36ffab7e28c705c37ddb44989659496
+import  -/  Data.Foldable bb55c229e9f8cfcd3c6ce90c5c41708c
+import  -/  Data.Functor 6757f9a70c8aea6d296fc5658b48ebf6
+import  -/  Data.Traversable 0b8a40fd564c8de8f979c5b2b280ac25
+import  -/  GHC.Base 7005ab33aeb89db631d4bff83b554cb0
+import  -/  GHC.List 3e7ee9bd832c5399e1d3060bb4c4f383
+import  -/  Data.Map 42edf5e22930850ed6420c48d2495d68
+import  -/  Data.Map.Internal 0c977218cf4932f944538c8a863a92c1
+import  -/  ghc-9.14:GHC.Cmm aeaa66dd4f6d87b5e7efec68aee5bc4a
+  exports: 481c954d73fd46b94ede00f6ba11af6e
+import  -/  ghc-9.14:GHC.Cmm.BlockId 0955c6f00a595e268c16b596b90d9c6c
+  exports: 5c3f090b6ae2b5cca4cb3952babe87f8
+  BlockId 2f78c1c4201cea9015fe3cde444802c5
+  newBlockId 469740b09e8e2ff37282201bd80223d9
+import  -/  ghc-9.14:GHC.Cmm.Expr 83e9a0fe548b00477d98a70abb8ee9af
+  CmmExpr ce2061d6980e8f3adea5df535232cfde
+import  -/  ghc-9.14:GHC.Cmm.Graph 045daca1ab07e7503520ff405ae10589
+  exports: e46dad3c2278a857b96f42362d634281
+  mkBranch 17f6cfe7d3126f3ef811cb00f5cd3863
+  mkCbranch 765ce8e01c08adf551e4a45c3a5cbf4c
+  mkSwitch a2010ee81b356982bea3412d047a23b4
+import  -/  ghc-9.14:GHC.Cmm.Info d2d06db209c0bd96c579b6b543bff9fa
+  exports: 2e31bb9fd95c657c1b5221c07c995642
+  cmmGetClosureType 120598e079ffd520502bab1f5ab7a482
+import  -/  ghc-9.14:GHC.Cmm.Switch c231e8dbb16c3f417462b6db6a211a23
+  exports: afa56bb8c699219090790acb785000e8
+  mkSwitchTargets 5e4f59cd58e1ba5b8900145c44d161ea
+import  -/  ghc-9.14:GHC.Cmm.Utils a2b48fb2370839b676ae0e0f3a0d9612
+  cmmIsTagged 811aed8272f9faf30953b7ebb3841a04
+import  -/  ghc-9.14:GHC.Core.DataCon c4b2da1a784467eb9b0ce927d6ba6f60
+  exports: 30127a073b9a089ef62dfb5c583f4619
+  DataCon 09b6574c92d56f95cafd245d97843708
+  MarkedStrict d78146ebd1ca6626960e376868aeaaf1
+  NotMarkedStrict a8cd7d2850b754ff65b0cf53ccaba7ce
+  StrictnessMark 5ea795f2c9b3a42dfb16074ea21c1bd2
+  cbvFromStrictMark 74e093bc62e378ddab3ad9a729eeb71e
+import  -/  ghc-9.14:GHC.Core.Type 3054b592f8d6b9a935964069283a4b6f
+  exports: e1c8b8d8bb67832a58e4aa5fce00d6f9
+  isBoxedType 1e407c6acf40803810ae84b86c777adc
+import  -/  ghc-9.14:GHC.Data.FastString 7883217165d217b62ae1e48fd6f72192
+  exports: 4cfafce9f23fa73a1ab98c4f9fb2bb57
+  mkFastString d7b864d1d623c7656dceb0592a4cc4da
+import  -/  ghc-9.14:GHC.Prelude 9cf1a848f57d5df9bd1fa5e032ea5c38
+  exports: 480e2ee218efe95492e466e0ea455f33
+import  -/  ghc-9.14:GHC.Stg.Syntax 86f75d0f9912ecb1552af7f17ba3d138
+  exports: c865246d6791915907085ddce55b5576
+  StgArg 020b9a58c9dae70f1b40c9396802ab29
+  StgLitArg 93660f3f16c7e922f3cbb9bf14bba568
+  StgVarArg ba7a7f4dc640b272365f1808f62e8d88
+import  -/  ghc-9.14:GHC.StgToCmm.Closure 64b126c15abbeeb797a98097f1950288
+  exports: 61e9268c2e76fc875f5565be5cd7403c
+  CmmLoc 3adae308e6e7733b3395ee2a4ddf5a17
+  LneLoc bc5addd5e23b22b9516efb7617cf0866
+import  -/  ghc-9.14:GHC.StgToCmm.Config da8ac051327279e0d1dc07c00daaa29c
+  stgToCmmAlignCheck 80f8e52c873882caeef6dde4476fc4a8
+  stgToCmmDoTagCheck 369380beb3f21ec5b7d5e91f4089b8e9
+import  -/  ghc-9.14:GHC.StgToCmm.Env 2116f81c8671d54c8c3aab47f30eb2ca
+  exports: 108e035d542ca6fef954d969e6d8df51
+  getCgIdInfo 04d80976d1d0de86e8a34e7f34ff250f
+  idInfoToAmode 48a5f37e2260f94ff8217a74bc55aa3d
+import  -/  ghc-9.14:GHC.StgToCmm.Monad 3214af1df1f94259bf5faa412c6c412c
+  exports: 9846531d5ac0d036d8d9d7c28385950d
+  CgIdInfo 40244f8c8e3947c37796f6fc6f68ecfe
+  FCode b24234728de60c410e78bfcd4b340c26
+  cg_lf 2947a71ed8e31d057966c492fc94982c
+  cg_loc 4a0b10503ec01468b80c0a304fce85b7
+  emit 65644dd4a686fe468a50f3ddad1eef85
+  emitComment 719a1cc8bf0c041edc5a71a468681edc
+  emitLabel bf7698c8705be7329dade0b0a273d269
+  getModuleName 474d9513b2e45599e8d06b1880257aab
+  getPlatform 1680b25ca669f9eb3335c6247271de8f
+  getProfile 170454a0dd8a1dcf44320feaccb2e812
+  getStgToCmmConfig a5b5c136c7aec48e2101618771245870
+import  -/  ghc-9.14:GHC.StgToCmm.Types d4d9cf55dfa8e1c5b477a9ce2d34e375
+  exports: f7a88e9444ea35de6105e0f799ee84a4
+  LFCon ec01af08844c90e4cac0a154c4302f95
+  LFLetNoEscape fdef0f8620c9575b4150634bdf77f4b9
+  LFReEntrant f120079a543ae3cf77e97d80eab1b8f4
+  LFThunk 8dae576f6b2d0f6bc26a7e459dcd96ad
+  LFUnknown 776dab49df3c91ba60eada0385b9896b
+  LFUnlifted 5594d2e2f74389307359392425f52feb
+import  -/  ghc-9.14:GHC.StgToCmm.Utils 3d7e595614fb95d39a0cd6709fcc32c5
+  exports: 0405f0111ba59e10d894f31b4f0b621d
+  emitBarf c9e20ef93902d1ff738584e266766e17
+import  -/  ghc-9.14:GHC.Types.Basic c8c86d7e05950035918fb7230199c86f
+  exports: 2041b5ad01b51ba06238b7188db2b060
+  CbvMark 3d580c9eb472fd2dc99c3917f61b4a29
+  MarkedCbv 79014c7bdd93311c18f7dcf234299fcc
+  NotMarkedCbv 448a41cf9b49b340f25adeca206a4423
+  isMarkedCbv a244f3c253710d0752fcc571e211b16c
+import  -/  ghc-9.14:GHC.Types.Id f0dbfa5f64e65ee67a9e182503ed8d5c
+  exports: b96b2e92a140d27037c4c205de2e6519
+  idCbvMarks_maybe 4efe4eb529e13656b2165df0ab21ed71
+  idType 7a643e3a08ce0ce407ed9bed6858d219
+import  -/  ghc-9.14:GHC.Types.RepType 386b2449b960ab23b6f3a5f38a3c52c3
+  exports: 18df5dec9e09387284d5c329c94d2ae0
+  dataConRuntimeRepStrictness 8fcbee60a7ba69b89ab17c37504d0e4f
+import  -/  ghc-9.14:GHC.Types.Var de1e2ce99eda036ed3da48e5a682128f
+  Id cf781f5615b46b44ac82c04e227b5a5b
+import  -/  ghc-9.14:GHC.Utils.Misc 85b84dd0aa276d94a0c0e403ac0dc299
+  exports: 92952f68e484a5327320d38eb443662f
+  filterByList fe1e9aa62d19971067b01848a2fa9637
+  onJust 1fdd45096abc6cc125e6069141136b52
+import  -/  ghc-9.14:GHC.Utils.Outputable c423953353837f57877f6e37b53a3f0a
+  exports: 142581e3f13144788e123a0baa1688e3
+  <+> fd442ee68647a04ca0cf337b630ad193
+  <> 897439fa7a94baca09299eb1bf1167cf
+  SDoc 1fa4dbc8ae4dae4b29732d8d67edd3e0
+  char f386c777d73b30c5a49789b96d27eb15
+  ppr 1c094bd5bda0d404e300fb1d13e83e0a
+  showPprUnsafe 838d992b9fa6c91703cc16d0748bfe6e
+  text cb8c26a55b44c2b77df19b2f0a4ac3b2
+import  -/  ghc-9.14:GHC.Utils.Panic 0d629e7e1c1c36d0f94371c4fd72c604
+  exports: cc0422bed4ad8e1a80f35b6124a701ea
+  pprPanic 24be83da81e80dd9bd5463305fcb3417
+import  -/  ghc-9.14:GHC.Utils.Panic.Plain d182c0192af6a56d56bf12d401a8616d
+  panic 89c924cfdf742c8c41a23983ef90e8c5
+addDependentFile "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/rts/storage/ClosureTypes.h" 10593379450087fd906cd1e278a99fb3
+addDependentFile ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h" 6f7358c84eb0475d61761f4b4c345898
+160a4890e85385499ef8e0c207b47d76
+  $sfromList ::
+    [(GHC.Num.Integer.Integer, a)]
+    -> Data.Map.Internal.Map GHC.Num.Integer.Integer a
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Inline:,
+   Unfolding: Core: <vanilla>
+              \ @a1 (ds['GHC.Types.Many] :: [(GHC.Num.Integer.Integer, a1)]) ->
+              case ds of wild {
+                [] -> Data.Map.Internal.Tip @GHC.Num.Integer.Integer @a1
+                : ds1 ds2
+                -> case ds1 of wild1 { (,) kx x ->
+                   case ds2 of wild2 {
+                     []
+                     -> case kx of conrep { DEFAULT ->
+                        Data.Map.Internal.Bin
+                          @GHC.Num.Integer.Integer
+                          @a1
+                          1#
+                          conrep
+                          x
+                          (Data.Map.Internal.Tip @GHC.Num.Integer.Integer @a1)
+                          (Data.Map.Internal.Tip @GHC.Num.Integer.Integer @a1) }
+                     : ipv ipv1
+                     -> case ipv of wild3 { (,) ky ds3 ->
+                        case GHC.Num.Integer.integerGe kx ky of wild4 {
+                          GHC.Types.False
+                          -> case kx of conrep { DEFAULT ->
+                             $wpoly_go15
+                               @a1
+                               1#
+                               (Data.Map.Internal.Bin
+                                  @GHC.Num.Integer.Integer
+                                  @a1
+                                  1#
+                                  conrep
+                                  x
+                                  (Data.Map.Internal.Tip @GHC.Num.Integer.Integer @a1)
+                                  (Data.Map.Internal.Tip @GHC.Num.Integer.Integer @a1))
+                               wild2 }
+                          GHC.Types.True
+                          -> case kx of conrep { DEFAULT ->
+                             $sfromList1
+                               @a1
+                               wild2
+                               (Data.Map.Internal.Bin
+                                  @GHC.Num.Integer.Integer
+                                  @a1
+                                  1#
+                                  conrep
+                                  x
+                                  (Data.Map.Internal.Tip @GHC.Num.Integer.Integer @a1)
+                                  (Data.Map.Internal.Tip @GHC.Num.Integer.Integer @a1)) } } } } } }]
+fa6c897e0cbbd7c4295f6fec6114bacc
+  $sfromList1 ::
+    [(GHC.Num.Integer.Integer, a)]
+    -> Data.Map.Internal.Map GHC.Num.Integer.Integer a
+    -> Data.Map.Internal.Map GHC.Num.Integer.Integer a
+  [TagSig: <TagDunno>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1L>]
+c5880c18de91777fea53503e31dc9127
+  $sinsert_$sgo15 ::
+    GHC.Num.Integer.Integer
+    -> GHC.Num.Integer.Integer
+    -> a1
+    -> Data.Map.Internal.Map GHC.Num.Integer.Integer a1
+    -> Data.Map.Internal.Map GHC.Num.Integer.Integer a1
+  [TagSig: <TagDunno>, LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <L><1L><L><1L>]
+1f38cd86dda554eee68fef1e52ac995c
+  $trModule :: GHC.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.Module],
+   Unfolding: Core: <vanilla> GHC.Types.Module $trModule3 $trModule1]
+b9a7a15c75d0bd81d9ddf3cb2123804e
+  $trModule1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $trModule2]
+120c981b05ece24f8f5cce27cb1f9cdc
+  $trModule2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "GHC.StgToCmm.TagCheck"#]
+4c140a607a2ceeee670031c975108d52
+  $trModule3 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $trModule4]
+510b41c8b853cfbd437f2f4681910e9c
+  $trModule4 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ghc-9.14"#]
+97f202f71853ae27392e4c3f199a75a2
+  $wcheckArg ::
+    GHC.Utils.Outputable.SDoc
+    -> GHC.Types.Basic.CbvMark
+    -> GHC.Stg.Syntax.StgArg
+    -> GHC.StgToCmm.Config.StgToCmmConfig
+    -> GHC.StgToCmm.Monad.FCodeState
+    -> GHC.StgToCmm.Monad.CgState
+    -> (# GHC.StgToCmm.Monad.CgState #)
+  StrWork([~, !])
+  [LambdaFormInfo: LFReEntrant 6, Arity: 6,
+   Strictness: <MC(1,L)><1L><ML><MP(LP(LP(LP(L,A),L,A,L,A,A,A,A,A,L,A,L),L),A,A,A,A,A,A,A,A,A,A,A,A,L,A,A,A,A,A,A,A,A,A,A,A,A,A,1L,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><LP(L,A,A,A,L)><L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Types.Many] :: GHC.Utils.Outputable.SDoc)
+                (ds1['GHC.Types.Many] :: GHC.Types.Basic.CbvMark)
+                (ds2['GHC.Types.Many] :: GHC.Stg.Syntax.StgArg)
+                (eta['GHC.Types.Many] :: GHC.StgToCmm.Config.StgToCmmConfig)[OneShot]
+                (eta1['GHC.Types.Many] :: GHC.StgToCmm.Monad.FCodeState)[OneShot]
+                (eta2['GHC.Types.Many] :: GHC.StgToCmm.Monad.CgState)[OneShot] ->
+              case ds1 of wild {
+                GHC.Types.Basic.MarkedCbv
+                -> case eta of wild1 { GHC.StgToCmm.Config.StgToCmmConfig ds3 ds4 ds5 ds6 ds7 ds8 bx ds9 ds10 ds11 ds12 ds13 ds14 ds15 ds16 ds17 ds18 ds19 ds20 ds21 ds22 ds23 ds24 ds25 ds26 ds27 ds28 ds29 ds30 ds31 ds32 ds33 ds34 ds35 ds36 ds37 ds38 ds39 ds40 ds41 ds42 ds43 ds44 ds45 ->
+                   case ds29 of wild2 {
+                     GHC.Types.False -> (# eta2 #)
+                     GHC.Types.True
+                     -> case ds2 of wild3 {
+                          GHC.Stg.Syntax.StgVarArg v
+                          -> case GHC.StgToCmm.Env.$wgetCgIdInfo
+                                    v
+                                    wild1
+                                    eta2 of wild4 { (#,#) ww ww1 ->
+                             case ww of wild5 { GHC.StgToCmm.Monad.CgIdInfo ds46 ds47 ds48 ->
+                             let {
+                               $j :: (# GHC.StgToCmm.Monad.CgState #) <join 0> []
+                               = case ds48 of wild6 {
+                                   GHC.StgToCmm.Closure.CmmLoc loc7
+                                   -> $wemitTagAssertion
+                                        (case GHC.Stg.Syntax.$fOutputableStgArg1
+                                                wild3
+                                                GHC.Utils.Outputable.defaultSDocContext of wild7 {
+                                           DEFAULT
+                                           -> case ds `cast` (GHC.Utils.Outputable.N:SDoc[0])
+                                                     GHC.Utils.Outputable.defaultSDocContext of wild8 {
+                                                DEFAULT
+                                                -> GHC.Utils.Ppr.fullRender
+                                                     @GHC.Base.String
+                                                     GHC.Utils.Outputable.pprDebugAndThen1
+                                                     GHC.Utils.Outputable.showPprUnsafe1
+                                                     GHC.Utils.Ppr.$fShowDoc2
+                                                     GHC.Utils.Ppr.txtPrinter
+                                                     (GHC.Types.[] @GHC.Types.Char)
+                                                     (GHC.Utils.Ppr.Beside
+                                                        (GHC.Utils.Ppr.Beside
+                                                           wild8
+                                                           GHC.Types.True
+                                                           checkArg5)
+                                                        GHC.Types.False
+                                                        wild7)
+                                                GHC.Utils.Ppr.Empty
+                                                -> GHC.Utils.Ppr.fullRender
+                                                     @GHC.Base.String
+                                                     GHC.Utils.Outputable.pprDebugAndThen1
+                                                     GHC.Utils.Outputable.showPprUnsafe1
+                                                     GHC.Utils.Ppr.$fShowDoc2
+                                                     GHC.Utils.Ppr.txtPrinter
+                                                     (GHC.Types.[] @GHC.Types.Char)
+                                                     (GHC.Utils.Ppr.Beside
+                                                        checkArg5
+                                                        GHC.Types.False
+                                                        wild7) }
+                                           GHC.Utils.Ppr.Empty
+                                           -> case ds `cast` (GHC.Utils.Outputable.N:SDoc[0])
+                                                     GHC.Utils.Outputable.defaultSDocContext of wild8 {
+                                                DEFAULT
+                                                -> GHC.Utils.Ppr.fullRender
+                                                     @GHC.Base.String
+                                                     GHC.Utils.Outputable.pprDebugAndThen1
+                                                     GHC.Utils.Outputable.showPprUnsafe1
+                                                     GHC.Utils.Ppr.$fShowDoc2
+                                                     GHC.Utils.Ppr.txtPrinter
+                                                     (GHC.Types.[] @GHC.Types.Char)
+                                                     (GHC.Utils.Ppr.Beside
+                                                        wild8
+                                                        GHC.Types.True
+                                                        checkArg5)
+                                                GHC.Utils.Ppr.Empty -> checkArg4 } })
+                                        loc7
+                                        wild1
+                                        eta1
+                                        ww1
+                                   GHC.StgToCmm.Closure.LneLoc ds49 ds50
+                                   -> case checkArg3 ret_ty (# GHC.StgToCmm.Monad.CgState #) of {} }
+                             } in
+                             case ds47 of wild6 {
+                               DEFAULT -> (# ww1 #)
+                               GHC.StgToCmm.Types.LFThunk ds49 ds50 ds51 ds52 ds53 -> $j
+                               GHC.StgToCmm.Types.LFUnknown ds49 -> $j
+                               GHC.StgToCmm.Types.LFLetNoEscape
+                               -> case checkArg2
+                                  ret_ty (# GHC.StgToCmm.Monad.CgState #)
+                                  of {} } } }
+                          GHC.Stg.Syntax.StgLitArg ds46 -> (# eta2 #) } } }
+                GHC.Types.Basic.NotMarkedCbv -> (# eta2 #) }]
+9e4f26b81ca64fb150f34de2c6cea86b
+  $wcheckArgStatic ::
+    GHC.Utils.Outputable.SDoc
+    -> GHC.Core.DataCon.StrictnessMark
+    -> GHC.Stg.Syntax.StgArg
+    -> GHC.StgToCmm.Config.StgToCmmConfig
+    -> GHC.StgToCmm.Monad.CgState
+    -> (# GHC.StgToCmm.Monad.CgState #)
+  StrWork([~, !])
+  [LambdaFormInfo: LFReEntrant 5, Arity: 5,
+   Strictness: <LC(S,L)><1L><ML><MP(LP(SP(A,L,A,A,A,A,A,A,A,A,A,L),A),A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,1L,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Types.Many] :: GHC.Utils.Outputable.SDoc)
+                (ds1['GHC.Types.Many] :: GHC.Core.DataCon.StrictnessMark)
+                (ds2['GHC.Types.Many] :: GHC.Stg.Syntax.StgArg)
+                (eta['GHC.Types.Many] :: GHC.StgToCmm.Config.StgToCmmConfig)[OneShot]
+                (eta1['GHC.Types.Many] :: GHC.StgToCmm.Monad.CgState)[OneShot] ->
+              case ds1 of wild {
+                GHC.Core.DataCon.MarkedStrict
+                -> case eta of wild1 { GHC.StgToCmm.Config.StgToCmmConfig ds3 ds4 ds5 ds6 ds7 ds8 bx ds9 ds10 ds11 ds12 ds13 ds14 ds15 ds16 ds17 ds18 ds19 ds20 ds21 ds22 ds23 ds24 ds25 ds26 ds27 ds28 ds29 ds30 ds31 ds32 ds33 ds34 ds35 ds36 ds37 ds38 ds39 ds40 ds41 ds42 ds43 ds44 ds45 ->
+                   case ds29 of wild2 {
+                     GHC.Types.False -> (# eta1 #)
+                     GHC.Types.True
+                     -> case ds2 of wild3 {
+                          GHC.Stg.Syntax.StgVarArg v
+                          -> case GHC.StgToCmm.Env.$wgetCgIdInfo
+                                    v
+                                    wild1
+                                    eta1 of wild4 { (#,#) ww ww1 ->
+                             case ww of wild5 { GHC.StgToCmm.Monad.CgIdInfo ds46 ds47 ds48 ->
+                             case ds47 of wild6 {
+                               DEFAULT -> (# ww1 #)
+                               GHC.StgToCmm.Types.LFThunk ds49 ds50 ds51 ds52 ds53
+                               -> case checkArgStatic2 wild3 ds
+                                  ret_ty (# GHC.StgToCmm.Monad.CgState #)
+                                  of {}
+                               GHC.StgToCmm.Types.LFUnknown ds49
+                               -> case checkArgStatic2 wild3 ds
+                                  ret_ty (# GHC.StgToCmm.Monad.CgState #)
+                                  of {}
+                               GHC.StgToCmm.Types.LFLetNoEscape
+                               -> case checkArg2
+                                  ret_ty (# GHC.StgToCmm.Monad.CgState #)
+                                  of {} } } }
+                          GHC.Stg.Syntax.StgLitArg ds46 -> (# eta1 #) } } }
+                GHC.Core.DataCon.NotMarkedStrict -> (# eta1 #) }]
+8c0453876bf555252cb4cc63f13b62fc
+  $wcheckConArgsDyn ::
+    GHC.Utils.Outputable.SDoc
+    -> GHC.Core.DataCon.DataCon
+    -> [GHC.Stg.Syntax.StgArg]
+    -> GHC.StgToCmm.Config.StgToCmmConfig
+    -> GHC.StgToCmm.Monad.FCodeState
+    -> GHC.StgToCmm.Monad.CgState
+    -> (# GHC.StgToCmm.Monad.CgState #)
+  StrWork([~, ~, ~, !])
+  [TagSig: <TagTuple[TagDunno]>, LambdaFormInfo: LFReEntrant 6,
+   Arity: 6,
+   Strictness: <LC(S,L)><ML><ML><1P(LP(LP(LP(L,A),L,A,L,A,A,A,A,A,L,A,L),L),A,A,A,A,A,A,A,A,A,A,A,A,L,A,A,A,A,A,A,A,A,A,A,A,A,A,SL,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><LP(L,A,A,A,L)><L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (msg['GHC.Types.Many] :: GHC.Utils.Outputable.SDoc)
+                (con['GHC.Types.Many] :: GHC.Core.DataCon.DataCon)
+                (args['GHC.Types.Many] :: [GHC.Stg.Syntax.StgArg])
+                (v['GHC.Types.Many] :: GHC.StgToCmm.Config.StgToCmmConfig)[OneShot]
+                (v1['GHC.Types.Many] :: GHC.StgToCmm.Monad.FCodeState)[OneShot]
+                (v2['GHC.Types.Many] :: GHC.StgToCmm.Monad.CgState)[OneShot] ->
+              case v of wild { GHC.StgToCmm.Config.StgToCmmConfig ds1 ds2 ds3 ds4 ds5 ds6 bx ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ds15 ds16 ds17 ds18 ds19 ds20 ds21 ds22 ds23 ds24 ds25 ds26 ds27 ds28 ds29 ds30 ds31 ds32 ds33 ds34 ds35 ds36 ds37 ds38 ds39 ds40 ds41 ds42 ds43 ->
+              case ds27 of wild1 {
+                GHC.Types.False -> (# v2 #)
+                GHC.Types.True
+                -> letrec {
+                     go1 :: [GHC.Core.DataCon.StrictnessMark]
+                            -> [GHC.Stg.Syntax.StgArg]
+                            -> GHC.StgToCmm.Config.StgToCmmConfig
+                            -> GHC.StgToCmm.Monad.FCodeState
+                            -> GHC.StgToCmm.Monad.CgState
+                            -> (# GHC.StgToCmm.Monad.CgState #)
+                       <join 5> [Arity: 5,
+                                 Strictness: <1L><ML><LP(LP(LP(LP(L,A),L,A,L,A,A,A,A,A,L,A,L),L),A,A,A,A,A,A,A,A,A,A,A,A,L,A,A,A,A,A,A,A,A,A,A,A,A,A,L,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><LP(L,A,A,A,L)><L>]
+                     = \ (ds['GHC.Types.Many] :: [GHC.Core.DataCon.StrictnessMark])
+                         (eta['GHC.Types.Many] :: [GHC.Stg.Syntax.StgArg])
+                         (eta1['GHC.Types.Many] :: GHC.StgToCmm.Config.StgToCmmConfig)
+                         (eta2['GHC.Types.Many] :: GHC.StgToCmm.Monad.FCodeState)
+                         (eta3['GHC.Types.Many] :: GHC.StgToCmm.Monad.CgState) ->
+                       case ds of wild2 {
+                         [] -> (# eta3 #)
+                         : y ys
+                         -> case eta of wild3 {
+                              [] -> (# eta3 #)
+                              : y1 ys1
+                              -> case y of wild4 {
+                                   GHC.Core.DataCon.MarkedStrict
+                                   -> case $wcheckArg
+                                             msg
+                                             GHC.Types.Basic.MarkedCbv
+                                             y1
+                                             eta1
+                                             eta2
+                                             eta3 of wild5 { Solo# ww ->
+                                      go1 ys ys1 eta1 eta2 ww }
+                                   GHC.Core.DataCon.NotMarkedStrict
+                                   -> case $wcheckArg
+                                             msg
+                                             GHC.Types.Basic.NotMarkedCbv
+                                             y1
+                                             eta1
+                                             eta2
+                                             eta3 of wild5 { Solo# ww ->
+                                      go1 ys ys1 eta1 eta2 ww } } } }
+                   } in
+                   go1
+                     (GHC.Types.RepType.dataConRuntimeRepStrictness1 con)
+                     args
+                     wild
+                     v1
+                     v2 } }]
+d9090ed60fdbc90ec6400386533f7584
+  $wcheckConArgsStatic ::
+    GHC.Utils.Outputable.SDoc
+    -> GHC.Core.DataCon.DataCon
+    -> [GHC.Stg.Syntax.StgArg]
+    -> GHC.StgToCmm.Config.StgToCmmConfig
+    -> GHC.StgToCmm.Monad.CgState
+    -> (# GHC.StgToCmm.Monad.CgState #)
+  StrWork([~, ~, ~, !])
+  [TagSig: <TagTuple[TagDunno]>, LambdaFormInfo: LFReEntrant 5,
+   Arity: 5,
+   Strictness: <LC(S,L)><ML><ML><1P(LP(LP(A,L,A,A,A,A,A,A,A,A,A,L),A),A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,SL,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (msg['GHC.Types.Many] :: GHC.Utils.Outputable.SDoc)
+                (con['GHC.Types.Many] :: GHC.Core.DataCon.DataCon)
+                (args['GHC.Types.Many] :: [GHC.Stg.Syntax.StgArg])
+                (v['GHC.Types.Many] :: GHC.StgToCmm.Config.StgToCmmConfig)[OneShot]
+                (v2['GHC.Types.Many] :: GHC.StgToCmm.Monad.CgState)[OneShot] ->
+              case v of wild { GHC.StgToCmm.Config.StgToCmmConfig ds1 ds2 ds3 ds4 ds5 ds6 bx ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ds15 ds16 ds17 ds18 ds19 ds20 ds21 ds22 ds23 ds24 ds25 ds26 ds27 ds28 ds29 ds30 ds31 ds32 ds33 ds34 ds35 ds36 ds37 ds38 ds39 ds40 ds41 ds42 ds43 ->
+              case ds27 of wild1 {
+                GHC.Types.False -> (# v2 #)
+                GHC.Types.True
+                -> letrec {
+                     $wgo :: [GHC.Core.DataCon.StrictnessMark]
+                             -> [GHC.Stg.Syntax.StgArg]
+                             -> GHC.StgToCmm.Config.StgToCmmConfig
+                             -> GHC.StgToCmm.Monad.CgState
+                             -> (# GHC.StgToCmm.Monad.CgState #)
+                       <join 4> [Arity: 4,
+                                 Strictness: <1L><ML><LP(LP(LP(A,L,A,A,A,A,A,A,A,A,A,L),A),A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,L,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><L>,
+                                 Inline: [2]]
+                     = \ (ds['GHC.Types.Many] :: [GHC.Core.DataCon.StrictnessMark])
+                         (_ys['GHC.Types.Many] :: [GHC.Stg.Syntax.StgArg])
+                         (eta['GHC.Types.Many] :: GHC.StgToCmm.Config.StgToCmmConfig)
+                         (eta1['GHC.Types.Many] :: GHC.StgToCmm.Monad.CgState) ->
+                       case ds of wild2 {
+                         [] -> (# eta1 #)
+                         : ipv ipv1
+                         -> case _ys of wild3 {
+                              [] -> (# eta1 #)
+                              : ipv2 ipv3
+                              -> case $wcheckArgStatic
+                                        msg
+                                        ipv
+                                        ipv2
+                                        eta
+                                        eta1 of wild4 { Solo# ww ->
+                                 $wgo ipv1 ipv3 eta ww } } }
+                   } in
+                   $wgo
+                     (GHC.Types.RepType.dataConRuntimeRepStrictness1 con)
+                     args
+                     wild
+                     v2 } }]
+18d21656bae9eaa7d621c486e81ef074
+  $wcheckFunctionArgTags ::
+    GHC.Utils.Outputable.SDoc
+    -> GHC.Types.Var.Id
+    -> [GHC.Types.Var.Id]
+    -> GHC.StgToCmm.Config.StgToCmmConfig
+    -> GHC.StgToCmm.Monad.FCodeState
+    -> GHC.StgToCmm.Monad.CgState
+    -> (# GHC.StgToCmm.Monad.CgState #)
+  StrWork([~, ~, ~, !])
+  [TagSig: <TagTuple[TagDunno]>, LambdaFormInfo: LFReEntrant 6,
+   Arity: 6,
+   Strictness: <MC(1,L)><ML><ML><1P(LP(LP(LP(L,A),L,A,L,A,A,A,A,A,L,A,L),L),A,A,A,A,A,A,A,A,A,A,A,A,L,A,A,A,A,A,A,A,A,A,A,A,A,A,1L,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><LP(L,A,A,A,L)><L>,
+   Inline: [2]]
+a57016477721444628154a4f2d985406
+  $wemitArgTagCheck ::
+    GHC.Utils.Outputable.SDoc
+    -> [GHC.Types.Basic.CbvMark]
+    -> [GHC.Types.Var.Id]
+    -> GHC.StgToCmm.Config.StgToCmmConfig
+    -> GHC.StgToCmm.Monad.FCodeState
+    -> GHC.StgToCmm.Monad.CgState
+    -> (# GHC.StgToCmm.Monad.CgState #)
+  StrWork([~, ~, ~, !])
+  [LambdaFormInfo: LFReEntrant 6, Arity: 6,
+   Strictness: <MC(1,L)><ML><ML><1P(LP(LP(LP(L,A),L,A,L,A,A,A,A,A,L,A,L),L),MP(L,SL),A,A,A,A,A,A,A,A,A,A,A,L,A,A,A,A,A,A,A,A,A,A,A,A,A,1L,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><LP(L,A,A,A,L)><L>,
+   Inline: [2]]
+cca872ea3c72d374a394be99bf9094c7
+  $wemitTagAssertion ::
+    GHC.Base.String
+    -> GHC.Cmm.Expr.CmmExpr
+    -> GHC.StgToCmm.Config.StgToCmmConfig
+    -> GHC.StgToCmm.Monad.FCodeState
+    -> GHC.StgToCmm.Monad.CgState
+    -> (# GHC.StgToCmm.Monad.CgState #)
+  [TagSig: <TagTuple[TagDunno]>, LambdaFormInfo: LFReEntrant 5,
+   Arity: 5,
+   Strictness: <ML><L><LP(LP(LP(LP(L,A),L,A,L,A,A,A,A,A,ML,A,L),L),A,A,A,A,A,A,A,A,A,A,A,A,ML,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><LP(L,A,A,A,L)><LP(ML,L,L,L,L)>,
+   Inline: [2]]
+a36b0ff108536eddc84472d07ea40985
+  $wpoly_go15 ::
+    GHC.Prim.Int#
+    -> Data.Map.Internal.Map GHC.Num.Integer.Integer a
+    -> [(GHC.Num.Integer.Integer, a)]
+    -> Data.Map.Internal.Map GHC.Num.Integer.Integer a
+  StrWork([~, !, !])
+  [TagSig: <TagDunno>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <L><1L><1L>, Inline: [2]]
+75ee5526914cd389354f6baf41039478
+  checkArg ::
+    GHC.Utils.Outputable.SDoc
+    -> GHC.Types.Basic.CbvMark
+    -> GHC.Stg.Syntax.StgArg
+    -> GHC.StgToCmm.Monad.FCode ()
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 6, Arity: 6,
+   Strictness: <MC(1,L)><1L><ML><MP(LP(LP(LP(L,A),L,A,L,A,A,A,A,A,L,A,L),L),A,A,A,A,A,A,A,A,A,A,A,A,L,A,A,A,A,A,A,A,A,A,A,A,A,A,1L,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><LP(L,A,A,A,L)><L>,
+   CPR: 1(1,),
+   Unfolding: Core: <vanilla>
+              checkArg1
+                `cast`
+              (<GHC.Utils.Outputable.SDoc>_R
+               %<'GHC.Types.Many>_N ->_R <GHC.Types.Basic.CbvMark>_R
+               %<'GHC.Types.Many>_N ->_R <GHC.Stg.Syntax.StgArg>_R
+               %<'GHC.Types.Many>_N ->_R Sym (GHC.StgToCmm.Monad.N:FCode[0]
+                                                  <()>_R))]
+671cac7f182410f136b1e8f15a3ad46d
+  checkArg1 ::
+    GHC.Utils.Outputable.SDoc
+    -> GHC.Types.Basic.CbvMark
+    -> GHC.Stg.Syntax.StgArg
+    -> GHC.StgToCmm.Config.StgToCmmConfig
+    -> GHC.StgToCmm.Monad.FCodeState
+    -> GHC.StgToCmm.Monad.CgState
+    -> ((), GHC.StgToCmm.Monad.CgState)
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 6, Arity: 6,
+   Strictness: <MC(1,L)><1L><ML><MP(LP(LP(LP(L,A),L,A,L,A,A,A,A,A,L,A,L),L),A,A,A,A,A,A,A,A,A,A,A,A,L,A,A,A,A,A,A,A,A,A,A,A,A,A,1L,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><LP(L,A,A,A,L)><L>,
+   CPR: 1(1,), Inline: [2],
+   Unfolding: Core: StableSystem <6,TrueFalse>
+              \ (ds['GHC.Types.Many] :: GHC.Utils.Outputable.SDoc)
+                (ds1['GHC.Types.Many] :: GHC.Types.Basic.CbvMark)
+                (ds2['GHC.Types.Many] :: GHC.Stg.Syntax.StgArg)
+                (eta['GHC.Types.Many] :: GHC.StgToCmm.Config.StgToCmmConfig)[OneShot]
+                (eta1['GHC.Types.Many] :: GHC.StgToCmm.Monad.FCodeState)[OneShot]
+                (eta2['GHC.Types.Many] :: GHC.StgToCmm.Monad.CgState)[OneShot] ->
+              case $wcheckArg ds ds1 ds2 eta eta1 eta2 of wild { Solo# ww ->
+              (GHC.Tuple.Prim.(), ww) }]
+86290d0196d63990ab73961a21527e3c
+  checkArg2 :: GHC.Types.Bool
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+5fedf22a9a102bca741a2573467cb7d0
+  checkArg3 :: GHC.StgToCmm.Monad.FCode ()
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+352d0db31b2cf40b218e3bc4e96dea16
+  checkArg4 :: GHC.Base.String
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Utils.Ppr.fullRender
+                @GHC.Base.String
+                GHC.Utils.Outputable.pprDebugAndThen1
+                GHC.Utils.Outputable.showPprUnsafe1
+                GHC.Utils.Ppr.$fShowDoc2
+                GHC.Utils.Ppr.txtPrinter
+                (GHC.Types.[] @GHC.Types.Char)
+                checkArg5]
+12fcfc27125151d6182cebaeb556d552
+  checkArg5 :: GHC.Utils.Ppr.Doc
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Utils.Ppr.TextBeside],
+   Unfolding: Core: <vanilla>
+              GHC.Utils.Ppr.TextBeside checkArg6 4# GHC.Utils.Ppr.Empty]
+c1dbad9a32f0ac0e731fe0ff92bdc90f
+  checkArg6 :: GHC.Utils.Ppr.TextDetails
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Utils.Ppr.LStr],
+   Unfolding: Core: <vanilla> GHC.Utils.Ppr.LStr checkArg_a 4#]
+5033e7ba51342c4f6691a261a3f365ff
+  checkArgStatic ::
+    GHC.Utils.Outputable.SDoc
+    -> GHC.Core.DataCon.StrictnessMark
+    -> GHC.Stg.Syntax.StgArg
+    -> GHC.StgToCmm.Monad.FCode ()
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 6, Arity: 6,
+   Strictness: <LC(S,L)><1L><ML><MP(LP(SP(A,L,A,A,A,A,A,A,A,A,A,L),A),A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,1L,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><A><L>,
+   CPR: 1(1,),
+   Unfolding: Core: <vanilla>
+              checkArgStatic1
+                `cast`
+              (<GHC.Utils.Outputable.SDoc>_R
+               %<'GHC.Types.Many>_N ->_R <GHC.Core.DataCon.StrictnessMark>_R
+               %<'GHC.Types.Many>_N ->_R <GHC.Stg.Syntax.StgArg>_R
+               %<'GHC.Types.Many>_N ->_R Sym (GHC.StgToCmm.Monad.N:FCode[0]
+                                                  <()>_R))]
+f0a34138cf5bbb9d99e600ef316f1b27
+  checkArgStatic1 ::
+    GHC.Utils.Outputable.SDoc
+    -> GHC.Core.DataCon.StrictnessMark
+    -> GHC.Stg.Syntax.StgArg
+    -> GHC.StgToCmm.Config.StgToCmmConfig
+    -> GHC.StgToCmm.Monad.FCodeState
+    -> GHC.StgToCmm.Monad.CgState
+    -> ((), GHC.StgToCmm.Monad.CgState)
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 6, Arity: 6,
+   Strictness: <LC(S,L)><1L><ML><MP(LP(SP(A,L,A,A,A,A,A,A,A,A,A,L),A),A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,1L,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><A><L>,
+   CPR: 1(1,), Inline: [2],
+   Unfolding: Core: StableSystem <6,TrueFalse>
+              \ (ds['GHC.Types.Many] :: GHC.Utils.Outputable.SDoc)
+                (ds1['GHC.Types.Many] :: GHC.Core.DataCon.StrictnessMark)
+                (ds2['GHC.Types.Many] :: GHC.Stg.Syntax.StgArg)
+                (eta['GHC.Types.Many] :: GHC.StgToCmm.Config.StgToCmmConfig)[OneShot]
+                (eta1['GHC.Types.Many] :: GHC.StgToCmm.Monad.FCodeState)[OneShot]
+                (eta2['GHC.Types.Many] :: GHC.StgToCmm.Monad.CgState)[OneShot] ->
+              case $wcheckArgStatic ds ds1 ds2 eta eta2 of wild { Solo# ww ->
+              (GHC.Tuple.Prim.(), ww) }]
+76995fa726babb8effb5323c19a48399
+  checkArgStatic2 ::
+    GHC.Stg.Syntax.StgArg
+    -> GHC.Utils.Outputable.SDoc -> GHC.StgToCmm.Monad.FCode ()
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <S><SC(S,L)>b, CPR: b]
+f0bfd38c1750831ca69ac8353d225213
+  checkArg_a :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "arg:"#]
+045bc9b21a8d40de637293d71ff5ebad
+  checkConArgsDyn ::
+    GHC.Utils.Outputable.SDoc
+    -> GHC.Core.DataCon.DataCon
+    -> [GHC.Stg.Syntax.StgArg]
+    -> GHC.StgToCmm.Monad.FCode ()
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 6, Arity: 6,
+   Strictness: <LC(S,L)><ML><ML><1P(LP(LP(LP(L,A),L,A,L,A,A,A,A,A,L,A,L),L),A,A,A,A,A,A,A,A,A,A,A,A,L,A,A,A,A,A,A,A,A,A,A,A,A,A,SL,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><LP(L,A,A,A,L)><L>,
+   CPR: 1(1,),
+   Unfolding: Core: <vanilla>
+              checkConArgsDyn1
+                `cast`
+              (<GHC.Utils.Outputable.SDoc>_R
+               %<'GHC.Types.Many>_N ->_R <GHC.Core.DataCon.DataCon>_R
+               %<'GHC.Types.Many>_N ->_R <[GHC.Stg.Syntax.StgArg]>_R
+               %<'GHC.Types.Many>_N ->_R Sym (GHC.StgToCmm.Monad.N:FCode[0]
+                                                  <()>_R))]
+d803b15c3992b40ea5f885af59c6ac70
+  checkConArgsDyn1 ::
+    GHC.Utils.Outputable.SDoc
+    -> GHC.Core.DataCon.DataCon
+    -> [GHC.Stg.Syntax.StgArg]
+    -> GHC.StgToCmm.Config.StgToCmmConfig
+    -> GHC.StgToCmm.Monad.FCodeState
+    -> GHC.StgToCmm.Monad.CgState
+    -> ((), GHC.StgToCmm.Monad.CgState)
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 6, Arity: 6,
+   Strictness: <LC(S,L)><ML><ML><1P(LP(LP(LP(L,A),L,A,L,A,A,A,A,A,L,A,L),L),A,A,A,A,A,A,A,A,A,A,A,A,L,A,A,A,A,A,A,A,A,A,A,A,A,A,SL,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><LP(L,A,A,A,L)><L>,
+   CPR: 1(1,), Inline: [2],
+   Unfolding: Core: StableSystem <6,TrueFalse>
+              \ (msg['GHC.Types.Many] :: GHC.Utils.Outputable.SDoc)
+                (con['GHC.Types.Many] :: GHC.Core.DataCon.DataCon)
+                (args['GHC.Types.Many] :: [GHC.Stg.Syntax.StgArg])
+                (v['GHC.Types.Many] :: GHC.StgToCmm.Config.StgToCmmConfig)[OneShot]
+                (v1['GHC.Types.Many] :: GHC.StgToCmm.Monad.FCodeState)[OneShot]
+                (v2['GHC.Types.Many] :: GHC.StgToCmm.Monad.CgState)[OneShot] ->
+              case $wcheckConArgsDyn msg con args v v1 v2 of wild { Solo# ww ->
+              (GHC.Tuple.Prim.(), ww) }]
+ebd623b42b3c7578ce33a12fa8b3dc3c
+  checkConArgsStatic ::
+    GHC.Utils.Outputable.SDoc
+    -> GHC.Core.DataCon.DataCon
+    -> [GHC.Stg.Syntax.StgArg]
+    -> GHC.StgToCmm.Monad.FCode ()
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 6, Arity: 6,
+   Strictness: <LC(S,L)><ML><ML><1P(LP(LP(A,L,A,A,A,A,A,A,A,A,A,L),A),A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,SL,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><A><L>,
+   CPR: 1(1,),
+   Unfolding: Core: <vanilla>
+              checkConArgsStatic1
+                `cast`
+              (<GHC.Utils.Outputable.SDoc>_R
+               %<'GHC.Types.Many>_N ->_R <GHC.Core.DataCon.DataCon>_R
+               %<'GHC.Types.Many>_N ->_R <[GHC.Stg.Syntax.StgArg]>_R
+               %<'GHC.Types.Many>_N ->_R Sym (GHC.StgToCmm.Monad.N:FCode[0]
+                                                  <()>_R))]
+ccfab4a9d3125516bd1b783f838f9d3b
+  checkConArgsStatic1 ::
+    GHC.Utils.Outputable.SDoc
+    -> GHC.Core.DataCon.DataCon
+    -> [GHC.Stg.Syntax.StgArg]
+    -> GHC.StgToCmm.Config.StgToCmmConfig
+    -> GHC.StgToCmm.Monad.FCodeState
+    -> GHC.StgToCmm.Monad.CgState
+    -> ((), GHC.StgToCmm.Monad.CgState)
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 6, Arity: 6,
+   Strictness: <LC(S,L)><ML><ML><1P(LP(LP(A,L,A,A,A,A,A,A,A,A,A,L),A),A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,SL,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><A><L>,
+   CPR: 1(1,), Inline: [2],
+   Unfolding: Core: StableSystem <6,TrueFalse>
+              \ (msg['GHC.Types.Many] :: GHC.Utils.Outputable.SDoc)
+                (con['GHC.Types.Many] :: GHC.Core.DataCon.DataCon)
+                (args['GHC.Types.Many] :: [GHC.Stg.Syntax.StgArg])
+                (v['GHC.Types.Many] :: GHC.StgToCmm.Config.StgToCmmConfig)[OneShot]
+                (v1['GHC.Types.Many] :: GHC.StgToCmm.Monad.FCodeState)[OneShot]
+                (v2['GHC.Types.Many] :: GHC.StgToCmm.Monad.CgState)[OneShot] ->
+              case $wcheckConArgsStatic msg con args v v2 of wild { Solo# ww ->
+              (GHC.Tuple.Prim.(), ww) }]
+fb20aacc253d2d355d4fa6bae70c9d96
+  checkFunctionArgTags ::
+    GHC.Utils.Outputable.SDoc
+    -> GHC.Types.Var.Id
+    -> [GHC.Types.Var.Id]
+    -> GHC.StgToCmm.Monad.FCode ()
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 6, Arity: 6,
+   Strictness: <MC(1,L)><ML><ML><1P(LP(LP(LP(L,A),L,A,L,A,A,A,A,A,L,A,L),L),A,A,A,A,A,A,A,A,A,A,A,A,L,A,A,A,A,A,A,A,A,A,A,A,A,A,1L,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><LP(L,A,A,A,L)><L>,
+   CPR: 1(1,),
+   Unfolding: Core: <vanilla>
+              checkFunctionArgTags1
+                `cast`
+              (<GHC.Utils.Outputable.SDoc>_R
+               %<'GHC.Types.Many>_N ->_R <GHC.Types.Var.Id>_R
+               %<'GHC.Types.Many>_N ->_R <[GHC.Types.Var.Id]>_R
+               %<'GHC.Types.Many>_N ->_R Sym (GHC.StgToCmm.Monad.N:FCode[0]
+                                                  <()>_R))]
+d1a62c90697417e492953690ae827ec3
+  checkFunctionArgTags1 ::
+    GHC.Utils.Outputable.SDoc
+    -> GHC.Types.Var.Id
+    -> [GHC.Types.Var.Id]
+    -> GHC.StgToCmm.Config.StgToCmmConfig
+    -> GHC.StgToCmm.Monad.FCodeState
+    -> GHC.StgToCmm.Monad.CgState
+    -> ((), GHC.StgToCmm.Monad.CgState)
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 6, Arity: 6,
+   Strictness: <MC(1,L)><ML><ML><1P(LP(LP(LP(L,A),L,A,L,A,A,A,A,A,L,A,L),L),A,A,A,A,A,A,A,A,A,A,A,A,L,A,A,A,A,A,A,A,A,A,A,A,A,A,1L,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><LP(L,A,A,A,L)><L>,
+   CPR: 1(1,), Inline: [2],
+   Unfolding: Core: StableSystem <6,TrueFalse>
+              \ (msg['GHC.Types.Many] :: GHC.Utils.Outputable.SDoc)
+                (f['GHC.Types.Many] :: GHC.Types.Var.Id)
+                (args['GHC.Types.Many] :: [GHC.Types.Var.Id])
+                (v['GHC.Types.Many] :: GHC.StgToCmm.Config.StgToCmmConfig)[OneShot]
+                (v1['GHC.Types.Many] :: GHC.StgToCmm.Monad.FCodeState)[OneShot]
+                (v2['GHC.Types.Many] :: GHC.StgToCmm.Monad.CgState)[OneShot] ->
+              case $wcheckFunctionArgTags
+                     msg
+                     f
+                     args
+                     v
+                     v1
+                     v2 of wild { Solo# ww ->
+              (GHC.Tuple.Prim.(), ww) }]
+fbafe7ccf0c2181f0ad33ab20cd585be
+  emitArgTagCheck ::
+    GHC.Utils.Outputable.SDoc
+    -> [GHC.Types.Basic.CbvMark]
+    -> [GHC.Types.Var.Id]
+    -> GHC.StgToCmm.Monad.FCode ()
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 6, Arity: 6,
+   Strictness: <MC(1,L)><ML><ML><1P(LP(LP(LP(L,A),L,A,L,A,A,A,A,A,L,A,L),L),MP(L,SL),A,A,A,A,A,A,A,A,A,A,A,L,A,A,A,A,A,A,A,A,A,A,A,A,A,1L,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><LP(L,A,A,A,L)><L>,
+   CPR: 1(1,),
+   Unfolding: Core: <vanilla>
+              emitArgTagCheck1
+                `cast`
+              (<GHC.Utils.Outputable.SDoc>_R
+               %<'GHC.Types.Many>_N ->_R <[GHC.Types.Basic.CbvMark]>_R
+               %<'GHC.Types.Many>_N ->_R <[GHC.Types.Var.Id]>_R
+               %<'GHC.Types.Many>_N ->_R Sym (GHC.StgToCmm.Monad.N:FCode[0]
+                                                  <()>_R))]
+85c6e6eb2420b3c071ce395d82e04851
+  emitArgTagCheck1 ::
+    GHC.Utils.Outputable.SDoc
+    -> [GHC.Types.Basic.CbvMark]
+    -> [GHC.Types.Var.Id]
+    -> GHC.StgToCmm.Config.StgToCmmConfig
+    -> GHC.StgToCmm.Monad.FCodeState
+    -> GHC.StgToCmm.Monad.CgState
+    -> ((), GHC.StgToCmm.Monad.CgState)
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 6, Arity: 6,
+   Strictness: <MC(1,L)><ML><ML><1P(LP(LP(LP(L,A),L,A,L,A,A,A,A,A,L,A,L),L),MP(L,SL),A,A,A,A,A,A,A,A,A,A,A,L,A,A,A,A,A,A,A,A,A,A,A,A,A,1L,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><LP(L,A,A,A,L)><L>,
+   CPR: 1(1,), Inline: [2],
+   Unfolding: Core: StableSystem <6,TrueFalse>
+              \ (info['GHC.Types.Many] :: GHC.Utils.Outputable.SDoc)
+                (marks['GHC.Types.Many] :: [GHC.Types.Basic.CbvMark])
+                (args['GHC.Types.Many] :: [GHC.Types.Var.Id])
+                (v['GHC.Types.Many] :: GHC.StgToCmm.Config.StgToCmmConfig)[OneShot]
+                (v1['GHC.Types.Many] :: GHC.StgToCmm.Monad.FCodeState)[OneShot]
+                (v2['GHC.Types.Many] :: GHC.StgToCmm.Monad.CgState)[OneShot] ->
+              case $wemitArgTagCheck
+                     info
+                     marks
+                     args
+                     v
+                     v1
+                     v2 of wild { Solo# ww ->
+              (GHC.Tuple.Prim.(), ww) }]
+5e021d2b0db4877c8fa75c887365c04f
+  emitTagAssertion ::
+    GHC.Base.String
+    -> GHC.Cmm.Expr.CmmExpr -> GHC.StgToCmm.Monad.FCode ()
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 5, Arity: 5,
+   Strictness: <ML><L><LP(LP(LP(LP(L,A),L,A,L,A,A,A,A,A,L,A,L),L),A,A,A,A,A,A,A,A,A,A,A,A,L,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><LP(L,A,A,A,L)><L>,
+   CPR: 1(1,),
+   Unfolding: Core: <vanilla>
+              emitTagAssertion1
+                `cast`
+              (<GHC.Base.String>_R
+               %<'GHC.Types.Many>_N ->_R <GHC.Cmm.Expr.CmmExpr>_R
+               %<'GHC.Types.Many>_N ->_R Sym (GHC.StgToCmm.Monad.N:FCode[0]
+                                                  <()>_R))]
+a1a57dad6b44f5edf288d700af4ae718
+  emitTagAssertion1 ::
+    GHC.Base.String
+    -> GHC.Cmm.Expr.CmmExpr
+    -> GHC.StgToCmm.Config.StgToCmmConfig
+    -> GHC.StgToCmm.Monad.FCodeState
+    -> GHC.StgToCmm.Monad.CgState
+    -> ((), GHC.StgToCmm.Monad.CgState)
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 5, Arity: 5,
+   Strictness: <ML><L><LP(LP(LP(LP(L,A),L,A,L,A,A,A,A,A,L,A,L),L),A,A,A,A,A,A,A,A,A,A,A,A,L,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A,A)><LP(L,A,A,A,L)><L>,
+   CPR: 1(1,), Inline: [2],
+   Unfolding: Core: StableSystem <5,TrueFalse>
+              \ (onWhat['GHC.Types.Many] :: GHC.Base.String)
+                (fun['GHC.Types.Many] :: GHC.Cmm.Expr.CmmExpr)
+                (v['GHC.Types.Many] :: GHC.StgToCmm.Config.StgToCmmConfig)[OneShot]
+                (v1['GHC.Types.Many] :: GHC.StgToCmm.Monad.FCodeState)[OneShot]
+                (v2['GHC.Types.Many] :: GHC.StgToCmm.Monad.CgState)[OneShot] ->
+              case $wemitTagAssertion onWhat fun v v1 v2 of wild { Solo# ww ->
+              (GHC.Tuple.Prim.(), ww) }]
+c068f3d06b8ab6207764e0ec18017ee3
+  whenCheckTags ::
+    GHC.StgToCmm.Monad.FCode () -> GHC.StgToCmm.Monad.FCode ()
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <MC(1,C(1,C(1,L)))><1P(L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,SL,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L)><L><L>,
+   Unfolding: Core: <vanilla>
+              whenCheckTags1
+                `cast`
+              (<GHC.StgToCmm.Monad.FCode ()>_R
+               %<'GHC.Types.Many>_N ->_R Sym (GHC.StgToCmm.Monad.N:FCode[0]
+                                                  <()>_R))]
+12812b029c67673306b2dc6ab4964d4e
+  whenCheckTags1 ::
+    GHC.StgToCmm.Monad.FCode ()
+    -> GHC.StgToCmm.Config.StgToCmmConfig
+    -> GHC.StgToCmm.Monad.FCodeState
+    -> GHC.StgToCmm.Monad.CgState
+    -> ((), GHC.StgToCmm.Monad.CgState)
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <MC(1,C(1,C(1,L)))><1P(L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,SL,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L,L)><L><L>,
+   Unfolding: Core: <vanilla>
+              \ (act['GHC.Types.Many] :: GHC.StgToCmm.Monad.FCode ())
+                (v['GHC.Types.Many] :: GHC.StgToCmm.Config.StgToCmmConfig)[OneShot]
+                (v1['GHC.Types.Many] :: GHC.StgToCmm.Monad.FCodeState)[OneShot]
+                (v2['GHC.Types.Many] :: GHC.StgToCmm.Monad.CgState)[OneShot] ->
+              case v of wild { GHC.StgToCmm.Config.StgToCmmConfig ds1 ds2 ds3 ds4 ds5 ds6 bx ds7 ds8 ds9 ds10 ds11 ds12 ds13 ds14 ds15 ds16 ds17 ds18 ds19 ds20 ds21 ds22 ds23 ds24 ds25 ds26 ds27 ds28 ds29 ds30 ds31 ds32 ds33 ds34 ds35 ds36 ds37 ds38 ds39 ds40 ds41 ds42 ds43 ->
+              case ds27 of wild1 {
+                GHC.Types.False -> (GHC.Tuple.Prim.(), v2)
+                GHC.Types.True
+                -> act `cast` (GHC.StgToCmm.Monad.N:FCode[0] <()>_R)
+                     wild
+                     v1
+                     v2 } }]
+"SPEC/GHC.StgToCmm.TagCheck fromList @Integer @_" [orphan] forall @a1
+                                                                  ($dOrd['GHC.Types.Many] :: GHC.Classes.Ord
+                                                                                               GHC.Num.Integer.Integer).
+  Data.Map.Internal.fromList @GHC.Num.Integer.Integer @a1 $dOrd
+  = $sfromList @a1
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+
