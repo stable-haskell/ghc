@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "kind": "same-drv-check-full-comparison",
+  "not_an_oracle": true,
+  "baseline_out": "/nix/store/w83jjgvypphqld50ansn57lb6jmv5xx4-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/rrg5ni7qihhjb7n1mhc1k7bmvsrk2jj3-ghc-jvm-native-oracle-9.14",
+  "baseline_hash": "w83jjgvypphqld50ansn57lb6jmv5xx4",
+  "check_hash": "rrg5ni7qihhjb7n1mhc1k7bmvsrk2jj3",
+  "n_files_baseline": 26514,
+  "n_files_check": 26514,
+  "n_only_baseline": 0,
+  "n_only_check": 0,
+  "n_common": 26514,
+  "n_md5_equal": 17901,
+  "n_md5_differ": 8613,
+  "hi_equal": 7903,
+  "hi_differ": 5682,
+  "hi_diff_by_class": {
+    "other_hi": 5622,
+    "platform": 57,
+    "heap_layout": 3
+  },
+  "outputs_identical": false
+}

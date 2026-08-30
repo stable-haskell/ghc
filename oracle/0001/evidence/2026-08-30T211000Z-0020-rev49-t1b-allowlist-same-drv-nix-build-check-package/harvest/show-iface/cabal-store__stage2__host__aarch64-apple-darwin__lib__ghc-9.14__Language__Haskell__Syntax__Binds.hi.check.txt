@@ -1,0 +1,1207 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Language.Haskell.Syntax.Binds [self-recomp] 9140
+  ABI hash: 6e94f9f221b61c041d1d2c522da945da
+  interface hash: b65d97c300ef8df3f1049e345fa967d5
+  export avails hash: 431453521d24a24cd20022d48908cde2
+  orphan-like hash: decd1e4d2ac1073046941cab42b0f381
+Self-Recomp
+  src hash: 833b18b294504d3f93961b594d625ff0
+  flags: fingerprint: 2fe3a100aa09e9b73556543be24a0df2
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import  -/  Data.Bool 11910bd5e53f193f78d011bd05b209f2,
+           import  -/  Data.Maybe 1f13b3b08e4194d192bc82f99f71e7d6,
+           import  -/  ghc-9.14:GHC.Types.Basic df447c8c1bf3d9531b4f9b1d32b48828
+             exports: {orphan_like: aa75da100c4373d67ee47581dfee62de , imported avails: {explicit: [GHC.Types.Basic.InlinePragma{GHC.Types.Basic.InlinePragma}] , implicit_parents: {}}}
+             InlinePragma fe08c41d27660db5f377eb6533a48c83,
+           import  -/  ghc-9.14:GHC.Types.SourceText 7a051d773383a2e03269960a4c38c350
+             exports: {orphan_like: 0cb5a9bfd46b4255db36e988a5aa83bf , imported avails: {explicit: [GHC.Types.SourceText.StringLiteral{GHC.Types.SourceText.StringLiteral}] , implicit_parents: {}}}
+             StringLiteral e357619198fac3000bf003d561446021,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.Basic 47b99add60c52d0480e2e562e5cbd399
+             exports: {orphan_like: 2eb6f5165930474504e2207a3e13b242 , imported avails: {explicit: [Language.Haskell.Syntax.Basic.Fixity{Language.Haskell.Syntax.Basic.Fixity}] , implicit_parents: {}}}
+             Fixity 626fd0a8a67e5f66c4b0244bafabe5cf,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.BooleanFormula 71596cf13451b4c36f041454f09dac89
+             exports: {orphan_like: a5142221d6c1eeb85ba0312657a095af , imported avails: {explicit: [Language.Haskell.Syntax.BooleanFormula.LBooleanFormula{Language.Haskell.Syntax.BooleanFormula.LBooleanFormula}] , implicit_parents: {}}}
+             LBooleanFormula 36f5de85a8366e0ab5dbf839a879e5c8,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.Expr 00e6a80e6476b395df5ec327bab8435a
+             exports: {orphan_like: a5142221d6c1eeb85ba0312657a095af , imported avails: {explicit: [Language.Haskell.Syntax.Expr.GRHSs{Language.Haskell.Syntax.Expr.GRHSs},
+                                                                                                    Language.Haskell.Syntax.Expr.LHsExpr{Language.Haskell.Syntax.Expr.LHsExpr},
+                                                                                                    Language.Haskell.Syntax.Expr.MatchGroup{Language.Haskell.Syntax.Expr.MatchGroup}] , implicit_parents: {}}}
+             GRHSs 7d9a0be563aeffd5e7ac46e2ad404b4b
+             LHsExpr b5fe9cfa9f529bd0cfe7c76a44f6b208
+             MatchGroup dd19d641459b998fe6ad97effecc754f,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.Extension 975b9ae361dce8b693252dee981d6e21
+             exports: {orphan_like: a5142221d6c1eeb85ba0312657a095af , imported avails: {implicit: ef6ceb0417c820ffcc77bbd96bd30150}}
+             IdP b81a4d5623a6af35027976d45d7ea826
+             LIdP df545cdd8d99cc626d8cb36969cf2dc1
+             NoGhcTc 23f7d4b18c4038bc7d4ee2703206077f
+             UnXRec bdeb11005f4b52aa5cd8f2aca198bfdf
+             XCIPBind bf63b9ab43d84fe4b4413ab6ebd4c0a1
+             XCRuleBndr c69d0cee21add585a2e639fa2b3a6a16
+             XCRuleBndrs 75ed2d8302ba14bd2539e12bf578af30
+             XClassOpSig f8f6c05c4a0e2f30d62e221c312195ce
+             XCompleteMatchSig dec007881ea4411c82d37ecd62ab8e45
+             XEmptyLocalBinds ea84f29c90ccfdb147f607989f4fc445
+             XFixSig fea7dce4ba19ac940997a669580b4f65
+             XFixitySig 2c25575d699c3a7b6b72456be8631810
+             XFunBind a77c080120b32e48d6f849325320b9f5
+             XHsIPBinds dcc4b2ed43ae197b443f9f2507b355d9
+             XHsValBinds 71702fcf7faed0edf692826cfdd0c159
+             XIPBinds 33758ddcf3c18fd38eeb945347576b12
+             XInlineSig 53dba4f961be9710d9db4a60472b810c
+             XMinimalSig 9e4f55650e0908da60f8bdaef326a1a3
+             XPSB 42e378d55ce55e7cbd5780202b999254
+             XPatBind 0faf7cd29abebb13e9910b0d901d0620
+             XPatSynBind f5c872cd826de77d7b9ef3f612c05568
+             XPatSynSig a19eb0155b24fc1d143cf0098622bbee
+             XRec 8970754ffe6d7e515e1144e3b76fc378
+             XRuleBndrSig 36b4ec04a784ade9b53ca2f7c1e9c8ec
+             XSCCFunSig 8c17b0b5cf445274ccc96882596ba29c
+             XSpecInstSig 3bab6ff275f9663e32f68cde988aa145
+             XSpecSig 9e66796512d1b75af1d55b951f903b29
+             XSpecSigE ec81a2e2b2738abee40def33dee879f0
+             XTypeSig 73a04b50df99cc63bb6b125d155d7ee4
+             XValBinds 60a02d52dcd52d530772d43330b27edb
+             XVarBind 1d0448481e1f37dcb993a24c695fb2f9
+             XXFixitySig 5b874348eeef9db4efd70f17bc60dfca
+             XXHsBindsLR 53d5f626b164c43a41ccdff8eebdf7dd
+             XXHsIPBinds 539cbe28da9b8df20e28774f07c00181
+             XXHsLocalBindsLR 30e8939160a2f894f268cc40ecb54ab4
+             XXIPBind 9170e21ccfd359044fe7e5c85e0e7079
+             XXPatSynBind 810a5ee32cf841e1a30777cffa7c664c
+             XXRuleBndr 7ee512b2cf9995de52c4209c78834abd
+             XXRuleBndrs ba4447110953d1b34ac277e229e2b70a
+             XXSig c5dca8302f66a8ff1956c0762aaf8c52
+             XXValBindsLR aef707fc8508f168bd3a6d2d2e88ffb9
+             unXRec c827ebaf954a7503de07163e1e51eedf,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.Pat ae04708d7cc5dd551491c8b7ee5dad0e
+             exports: {orphan_like: 0c4e8d0fa5765dfd6db7aaf49d05f8f9 , imported avails: {explicit: [Language.Haskell.Syntax.Pat.LPat{Language.Haskell.Syntax.Pat.LPat}] , implicit_parents: {}}}
+             LPat 3a291268a4d7327d12f9967965d62333,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.Type ee5005d77b5c925c64db1c1f2a9cc23a
+             exports: {orphan_like: 594e8f06be076a429bd3fb92a45510c8 , imported avails: {implicit: 403e4df267ab58190934025e322290b5}}
+             FieldOcc 7de9898921a45cf1e7427e1d625389b5
+             HsConDetails 503bef5cc6eb07adefe21a6db68d320b
+             HsIPName 72713ef7b81397542c8aecd233e72886
+             HsMultAnn f20fcaed2d2075b0796db3ffd6982ef4
+             HsPatSigType 1efac3c1580a9c2f083ba235498ff717
+             LHsSigType eeb80d32904fb9b25d0ba346bffc9496
+             LHsSigWcType 7a46efa00fb311df5687017b62ac451d
+             LHsTyVarBndr 2c9cb30f7e8b02470ec87e8256a1b9f1]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  collectRuleBndrSigTys
+  isCompleteMatchSig
+  isFixityLSig
+  isInlineLSig
+  isMinimalLSig
+  isPragLSig
+  isSCCFunSig
+  isSpecInstLSig
+  isSpecLSig
+  isTypeLSig
+  FixitySig{FixitySig XFixitySig}
+  HsBind
+  HsBindLR{FunBind PatBind PatSynBind VarBind XHsBindsLR fun_ext fun_id fun_matches pat_ext pat_lhs pat_mult pat_rhs var_ext var_id var_rhs}
+  HsIPBinds{IPBinds XHsIPBinds}
+  HsLocalBinds
+  HsLocalBindsLR{EmptyLocalBinds HsIPBinds HsValBinds XHsLocalBindsLR}
+  HsPatSynDetails
+  HsPatSynDir{ExplicitBidirectional ImplicitBidirectional Unidirectional}
+  HsValBinds
+  HsValBindsLR{ValBinds XValBindsLR}
+  IPBind{IPBind XIPBind}
+  LFixitySig
+  LHsBind
+  LHsBindLR
+  LHsBinds
+  LHsBindsLR
+  LHsLocalBinds
+  LHsLocalBindsLR
+  LIPBind
+  LRuleBndr
+  LSig
+  PatSynBind{PSB XPatSynBind psb_args psb_def psb_dir psb_ext psb_id}
+  RecordPatSynField{RecordPatSynField recordPatSynField recordPatSynPatVar}
+  RuleBndr{RuleBndr RuleBndrSig XRuleBndr}
+  RuleBndrs{RuleBndrs XRuleBndrs rb_ext rb_tmvs rb_tyvs}
+  Sig{ClassOpSig CompleteMatchSig FixSig InlineSig MinimalSig PatSynSig SCCFunSig SpecInstSig SpecSig SpecSigE TypeSig XSig}
+defaults:
+direct module dependencies: normal ghc-9.14:GHC.Types.Basic
+                            normal ghc-9.14:GHC.Types.SourceText
+                            normal ghc-9.14:Language.Haskell.Syntax.Basic
+                            normal ghc-9.14:Language.Haskell.Syntax.BooleanFormula
+                            ghc-9.14:Language.Haskell.Syntax.Expr [boot]
+                            normal ghc-9.14:Language.Haskell.Syntax.Extension
+                            ghc-9.14:Language.Haskell.Syntax.Pat [boot]
+                            normal ghc-9.14:Language.Haskell.Syntax.Type
+boot module dependencies: (ghc-9.14,
+                           GHC.Builtin.Types {-# SOURCE #-})
+                          (ghc-9.14, GHC.Core.DataCon {-# SOURCE #-})
+                          (ghc-9.14, GHC.Core.TyCo.Ppr {-# SOURCE #-})
+                          (ghc-9.14, GHC.Core.TyCo.Rep {-# SOURCE #-})
+                          (ghc-9.14, GHC.Core.TyCon {-# SOURCE #-}) (ghc-9.14, GHC.Hs.Doc)
+                          (ghc-9.14, GHC.Tc.Types.Origin {-# SOURCE #-})
+                          (ghc-9.14, GHC.Tc.Utils.TcType {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Id {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Id.Info {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Name) (ghc-9.14, GHC.Types.Name.Occurrence)
+                          (ghc-9.14, GHC.Types.TyThing {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Var) (ghc-9.14, GHC.Unit.Types)
+                          (ghc-9.14, Language.Haskell.Syntax.Expr {-# SOURCE #-})
+                          (ghc-9.14, Language.Haskell.Syntax.Pat {-# SOURCE #-})
+                          (ghc-9.14, Language.Haskell.Syntax.Type)
+direct package dependencies: (normal, base-4.22.0.0)
+plugin package dependencies:
+orphans: Data.Binary.Generic Data.ByteString.Builder
+         GHC.Hs.Extension GHC.Hs.Specificity GHC.Types.Basic
+         GHC.Types.FieldLabel GHC.Types.Name GHC.ForeignSrcLang
+         GHC.LanguageExtensions GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext Control.Monad.STM
+         Data.Time.Calendar.Gregorian Data.Time.Format.Format.Instances
+         Data.Time.Format.ISO8601 Data.Time.Format.Parse
+         Data.Time.Format.Parse.Instances
+         Data.Time.LocalTime.Internal.LocalTime
+         Data.Time.LocalTime.Internal.ZonedTime
+family instance modules: Control.Applicative Data.Array.Byte
+                         Data.Complex Data.Functor.Compose Data.Functor.Product
+                         Data.Functor.Sum Data.Semigroup Data.ByteString.Builder.Internal
+                         Data.ByteString.Internal.Type Data.ByteString.Lazy.Internal
+                         Data.ByteString.Short.Internal Data.Graph Data.IntMap.Internal
+                         Data.IntSet.Internal Data.Map.Internal Data.Sequence.Internal
+                         Data.Set.Internal Data.Tree Control.DeepSeq GHC.Data.Bag
+                         GHC.Data.TrieMap GHC.Data.Word64Map.Internal
+                         GHC.Data.Word64Set.Internal GHC.Hs.Extension GHC.Utils.Outputable
+                         GHC.Internal.ByteOrder GHC.Internal.Control.Arrow
+                         GHC.Internal.Data.Functor.Const GHC.Internal.Data.Functor.Identity
+                         GHC.Internal.Data.Monoid GHC.Internal.Data.Semigroup.Internal
+                         GHC.Internal.Data.Type.Ord GHC.Internal.Data.Version
+                         GHC.Internal.ForeignSrcLang GHC.Internal.Functor.ZipList
+                         GHC.Internal.Generics GHC.Internal.IO.Exception GHC.Internal.IsList
+                         GHC.Internal.LanguageExtensions GHC.Internal.TH.Syntax
+                         System.OsString.Internal.Types Text.PrettyPrint.Annotated.HughesPJ
+                         Text.PrettyPrint.HughesPJ Data.Time.Calendar.CalendarDiffDays
+                         Data.Time.Calendar.Days Data.Time.Calendar.Month
+                         Data.Time.Calendar.Quarter Data.Time.Calendar.Week
+                         Data.Time.Clock.Internal.SystemTime
+                         Data.Time.Clock.Internal.UTCTime
+                         Data.Time.Clock.Internal.UniversalTime
+                         Data.Time.LocalTime.Internal.CalendarDiffTime
+                         Data.Time.LocalTime.Internal.LocalTime
+                         Data.Time.LocalTime.Internal.TimeOfDay
+                         Data.Time.LocalTime.Internal.TimeZone
+                         Data.Time.LocalTime.Internal.ZonedTime Control.Monad.Trans.Cont
+                         Control.Monad.Trans.Except Control.Monad.Trans.Identity
+                         Control.Monad.Trans.Maybe Control.Monad.Trans.RWS.Lazy
+                         Control.Monad.Trans.RWS.Strict Control.Monad.Trans.Reader
+                         Control.Monad.Trans.State.Lazy Control.Monad.Trans.State.Strict
+                         Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict
+8de0c7f0951509ad8c72786d0fc5433b
+  $tc'ImplicitBidirectional :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                18082028796335705579#Word64
+                4574543523062318743#Word64
+                $trModule
+                $tc'ImplicitBidirectional2
+                1#
+                $tc'ImplicitBidirectional1]
+62880f6904b552a66a26d49aed507183
+  $tc'ImplicitBidirectional1 :: GHC.Internal.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.KindRepTyConApp],
+   Inline: [~]]
+4b4438affbc421bc4a3c74c07600ef46
+  $tc'ImplicitBidirectional2 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'ImplicitBidirectional3]
+6a0fced25a12d080f8313aa29788f35b
+  $tc'ImplicitBidirectional3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'ImplicitBidirectional"#]
+7a87fae5672650682ce9867c7f524e3a
+  $tc'Unidirectional :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                3870515357256392052#Word64
+                6319512969500046740#Word64
+                $trModule
+                $tc'Unidirectional1
+                1#
+                $tc'ImplicitBidirectional1]
+61bb791c382afd9eb80109b0dc163fba
+  $tc'Unidirectional1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'Unidirectional2]
+8dc0e6a8b3266c214a029b91099fe6e8
+  $tc'Unidirectional2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'Unidirectional"#]
+f67ffdfae7f8d82d902e14f17b698d84
+  $tcFixitySig :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                7140744458629816628#Word64
+                7355004101056598177#Word64
+                $trModule
+                $tcFixitySig1
+                0#
+                GHC.Internal.Types.krep$*Arr*]
+3d7fa6ecf1f5e045107af59050c9f839
+  $tcFixitySig1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcFixitySig2]
+9a8e389495619c7ae23d6e5a1b750324
+  $tcFixitySig2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "FixitySig"#]
+a476e4d8479fe2ef3997c55f118fe4c3
+  $tcHsBindLR :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                6719168503405995309#Word64
+                9549686598657907634#Word64
+                $trModule
+                $tcHsBindLR1
+                0#
+                GHC.Internal.Types.krep$*->*->*]
+50d9deb971750357119735b63caefcf0
+  $tcHsBindLR1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $tcHsBindLR2]
+57b9839ba05b210ceea1ff1253ebdab5
+  $tcHsBindLR2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "HsBindLR"#]
+75b033c5fde8bf25cb51159a64f8d0bc
+  $tcHsIPBinds :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                1915111996826980209#Word64
+                8664505941822130379#Word64
+                $trModule
+                $tcHsIPBinds1
+                0#
+                GHC.Internal.Types.krep$*Arr*]
+0322157a38e900d884593a8c4116a9ce
+  $tcHsIPBinds1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcHsIPBinds2]
+2436f79c29f5798fdcfeec438cb17bc1
+  $tcHsIPBinds2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "HsIPBinds"#]
+87b2a649fb46ccbc0a5f1c543388fb3c
+  $tcHsLocalBindsLR :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                2993492684759778076#Word64
+                18005849724146511053#Word64
+                $trModule
+                $tcHsLocalBindsLR1
+                0#
+                GHC.Internal.Types.krep$*->*->*]
+c70d9e1f76c876410eb01330437b21d2
+  $tcHsLocalBindsLR1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcHsLocalBindsLR2]
+73d0717ab49e78dcd04a42f4352c8716
+  $tcHsLocalBindsLR2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "HsLocalBindsLR"#]
+9f6308dff4dfa338be0f2859ca204b20
+  $tcHsPatSynDir :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                324427658962479006#Word64
+                15997849699224379799#Word64
+                $trModule
+                $tcHsPatSynDir1
+                0#
+                GHC.Internal.Types.krep$*Arr*]
+5a6e8939e98dcef7283609ff512e1486
+  $tcHsPatSynDir1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcHsPatSynDir2]
+993e92db8e4c449f6054b3eb7d10a455
+  $tcHsPatSynDir2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "HsPatSynDir"#]
+8515123e89d4c5442bbde63ffa706826
+  $tcHsValBindsLR :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                15206302242543641234#Word64
+                13711699431800280546#Word64
+                $trModule
+                $tcHsValBindsLR1
+                0#
+                GHC.Internal.Types.krep$*->*->*]
+8fbeaf6d39e8e2fb75b6ad0d4a168bf3
+  $tcHsValBindsLR1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcHsValBindsLR2]
+62ab9e2ea7032d3e2a346a460d01a133
+  $tcHsValBindsLR2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "HsValBindsLR"#]
+6b7a077ae432df0f178f842b690e0946
+  $tcIPBind :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                9510366754729288317#Word64
+                12189114871105842123#Word64
+                $trModule
+                $tcIPBind1
+                0#
+                GHC.Internal.Types.krep$*Arr*]
+b65869343b7ab17b4396e04b8920cf38
+  $tcIPBind1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $tcIPBind2]
+2a70a69647f4787c115256bbc0fffdfa
+  $tcIPBind2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "IPBind"#]
+fa006cf55c0103d98bfc22c6ed10c26f
+  $tcPatSynBind :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                8809448774719636652#Word64
+                503309530959617718#Word64
+                $trModule
+                $tcPatSynBind1
+                0#
+                GHC.Internal.Types.krep$*->*->*]
+df0a5003d6d96a6a267018e735045fd0
+  $tcPatSynBind1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcPatSynBind2]
+381095580e08a08c1eb25aad79b805fa
+  $tcPatSynBind2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "PatSynBind"#]
+a3840553f0749e93c663ef20d1dff40c
+  $tcRecordPatSynField :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                12466259704693564580#Word64
+                7566828376059390800#Word64
+                $trModule
+                $tcRecordPatSynField1
+                0#
+                GHC.Internal.Types.krep$*Arr*]
+58cf8e0d138d1f79c079b0b3ec1b11f6
+  $tcRecordPatSynField1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcRecordPatSynField2]
+c7b00087af60d1ab10d4ad0319920c4b
+  $tcRecordPatSynField2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "RecordPatSynField"#]
+02f43d442c6ebc0bf63ece30b9e0c232
+  $tcRuleBndr :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                6480735139519714069#Word64
+                6368266762390322071#Word64
+                $trModule
+                $tcRuleBndr1
+                0#
+                GHC.Internal.Types.krep$*Arr*]
+4900f1aa9497ed120ad7e75779b54e8a
+  $tcRuleBndr1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $tcRuleBndr2]
+1eca76dc59db0d0ed007f48cb30f93b2
+  $tcRuleBndr2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "RuleBndr"#]
+09f482c572758ff29397a0f1407be612
+  $tcRuleBndrs :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                1512517694395494189#Word64
+                8339492123599323756#Word64
+                $trModule
+                $tcRuleBndrs1
+                0#
+                GHC.Internal.Types.krep$*Arr*]
+e06376082c44a0ae33448084f64ada83
+  $tcRuleBndrs1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcRuleBndrs2]
+4e38bd04837d7ee6c6bf0149cc036e9f
+  $tcRuleBndrs2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "RuleBndrs"#]
+aecd81a503f7cd31f0c3b85962e97ce4
+  $tcSig :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                6300087450230166157#Word64
+                16760648868648356798#Word64
+                $trModule
+                $tcSig1
+                0#
+                GHC.Internal.Types.krep$*Arr*]
+5dae29fb4c6ed3c608be2f2920e4180f
+  $tcSig1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $tcSig2]
+418e132f01d680715257c7758edbf97d
+  $tcSig2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Sig"#]
+914728bc16b09f413db7c0ae5e492242
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+102e1af8983357f6a24d79cb8c621a49
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+64cd15eb18d02ce73f74595b663c2cec
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Language.Haskell.Syntax.Binds"#]
+5e1339c6fa7f35c6296d46b5a66f037c
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+2934c50d09398cba0a7933778e95ed20
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ghc-9.14"#]
+7a1c2f33415030c5b518d2f301423596
+  type role FixitySig nominal
+  type FixitySig :: * -> *
+  data FixitySig pass
+    = FixitySig (Language.Haskell.Syntax.Extension.XFixitySig pass)
+                [Language.Haskell.Syntax.Extension.LIdP pass]
+                Language.Haskell.Syntax.Basic.Fixity
+    | XFixitySig !(Language.Haskell.Syntax.Extension.XXFixitySig pass)
+c685d172711cb9dc502c09be92aa65b8
+  type HsBind :: * -> *
+  type HsBind id = HsBindLR id id
+0dad53b96927d4e3ad3dca998d83b2f8
+  type role HsBindLR nominal nominal
+  type HsBindLR :: * -> * -> *
+  data HsBindLR idL idR
+    = FunBind {fun_ext :: Language.Haskell.Syntax.Extension.XFunBind
+                            idL idR,
+               fun_id :: Language.Haskell.Syntax.Extension.LIdP idL,
+               fun_matches :: Language.Haskell.Syntax.Expr.MatchGroup
+                                idR (Language.Haskell.Syntax.Expr.LHsExpr idR)}
+    | PatBind {pat_ext :: Language.Haskell.Syntax.Extension.XPatBind
+                            idL idR,
+               pat_lhs :: Language.Haskell.Syntax.Pat.LPat idL,
+               pat_mult :: Language.Haskell.Syntax.Type.HsMultAnn idL,
+               pat_rhs :: Language.Haskell.Syntax.Expr.GRHSs
+                            idR (Language.Haskell.Syntax.Expr.LHsExpr idR)}
+    | VarBind {var_ext :: Language.Haskell.Syntax.Extension.XVarBind
+                            idL idR,
+               var_id :: Language.Haskell.Syntax.Extension.IdP idL,
+               var_rhs :: Language.Haskell.Syntax.Expr.LHsExpr idR}
+    | PatSynBind (Language.Haskell.Syntax.Extension.XPatSynBind
+                    idL idR)
+                 (PatSynBind idL idR)
+    | XHsBindsLR !(Language.Haskell.Syntax.Extension.XXHsBindsLR
+                     idL idR)
+fd5096cdc043905ff591f3bc35ae624b
+  type role HsIPBinds nominal
+  type HsIPBinds :: * -> *
+  data HsIPBinds id
+    = IPBinds (Language.Haskell.Syntax.Extension.XIPBinds id)
+              [LIPBind id]
+    | XHsIPBinds !(Language.Haskell.Syntax.Extension.XXHsIPBinds id)
+60482dd67667ee728b4e80231d22fbf9
+  type HsLocalBinds :: * -> *
+  type HsLocalBinds id = HsLocalBindsLR id id
+ef4fa2f84829bfd7635043af5d6c3b6a
+  type role HsLocalBindsLR nominal nominal
+  type HsLocalBindsLR :: * -> * -> *
+  data HsLocalBindsLR idL idR
+    = HsValBinds (Language.Haskell.Syntax.Extension.XHsValBinds
+                    idL idR)
+                 (HsValBindsLR idL idR)
+    | HsIPBinds (Language.Haskell.Syntax.Extension.XHsIPBinds idL idR)
+                (HsIPBinds idR)
+    | EmptyLocalBinds (Language.Haskell.Syntax.Extension.XEmptyLocalBinds
+                         idL idR)
+    | XHsLocalBindsLR !(Language.Haskell.Syntax.Extension.XXHsLocalBindsLR
+                          idL idR)
+b4d330aeb4475998f6f7c4b3f0f9f7e6
+  type HsPatSynDetails :: * -> *
+  type HsPatSynDetails pass =
+    Language.Haskell.Syntax.Type.HsConDetails
+      (Language.Haskell.Syntax.Extension.LIdP pass)
+      [RecordPatSynField pass]
+4887bdf0d594a0cb4d6d3417a347d8db
+  type role HsPatSynDir nominal
+  type HsPatSynDir :: * -> *
+  data HsPatSynDir id
+    = Unidirectional
+    | ImplicitBidirectional
+    | ExplicitBidirectional (Language.Haskell.Syntax.Expr.MatchGroup
+                               id (Language.Haskell.Syntax.Expr.LHsExpr id))
+74fd21e7ce532ab6b9719e960e524a4f
+  type HsValBinds :: * -> *
+  type HsValBinds id = HsValBindsLR id id
+ef874fc8be7171e43bad46d8655d552d
+  type role HsValBindsLR nominal nominal
+  type HsValBindsLR :: * -> * -> *
+  data HsValBindsLR idL idR
+    = ValBinds (Language.Haskell.Syntax.Extension.XValBinds idL idR)
+               (LHsBindsLR idL idR)
+               [LSig idR]
+    | XValBindsLR !(Language.Haskell.Syntax.Extension.XXValBindsLR
+                      idL idR)
+70bfa41d841c22c247f7c18927300081
+  type role IPBind nominal
+  type IPBind :: * -> *
+  data IPBind id
+    = IPBind (Language.Haskell.Syntax.Extension.XCIPBind id)
+             (Language.Haskell.Syntax.Extension.XRec
+                id Language.Haskell.Syntax.Type.HsIPName)
+             (Language.Haskell.Syntax.Expr.LHsExpr id)
+    | XIPBind !(Language.Haskell.Syntax.Extension.XXIPBind id)
+b963ebcd1dff0aaabf9ab0906c7819f1
+  type LFixitySig :: * -> *
+  type LFixitySig pass =
+    Language.Haskell.Syntax.Extension.XRec pass (FixitySig pass)
+e11e7777fcc70fca1ce54a26582eccd9
+  type LHsBind :: * -> *
+  type LHsBind id = LHsBindLR id id
+42a604bca537fd27233c3bbf00a95e30
+  type LHsBindLR :: * -> * -> *
+  type LHsBindLR idL idR =
+    Language.Haskell.Syntax.Extension.XRec idL (HsBindLR idL idR)
+9c26369ca94bcd9ffb5c05296f481532
+  type LHsBinds :: * -> *
+  type LHsBinds id = LHsBindsLR id id
+554ed0a970f77dd83fe79df1900e0519
+  type LHsBindsLR :: * -> * -> *
+  type LHsBindsLR idL idR = [LHsBindLR idL idR]
+88b0abe8cc0881706d72b417f8bcce2e
+  type LHsLocalBinds :: * -> *
+  type LHsLocalBinds id =
+    Language.Haskell.Syntax.Extension.XRec id (HsLocalBinds id)
+5f9ace800ac30b656d19f0b470464600
+  type LHsLocalBindsLR :: * -> * -> *
+  type LHsLocalBindsLR idL idR =
+    Language.Haskell.Syntax.Extension.XRec idL (HsLocalBindsLR idL idR)
+29c2db655b6a509a97f8eab8b3113cf2
+  type LIPBind :: * -> *
+  type LIPBind id =
+    Language.Haskell.Syntax.Extension.XRec id (IPBind id)
+e45b8926168c54532f2a223dcb2e3891
+  type LRuleBndr :: * -> *
+  type LRuleBndr pass =
+    Language.Haskell.Syntax.Extension.XRec pass (RuleBndr pass)
+4a63f07690d5e0a82b01751d842396c2
+  type LSig :: * -> *
+  type LSig pass =
+    Language.Haskell.Syntax.Extension.XRec pass (Sig pass)
+262fea1ef70463f759382d8b7928467b
+  type role PatSynBind nominal nominal
+  type PatSynBind :: * -> * -> *
+  data PatSynBind idL idR
+    = PSB {psb_ext :: Language.Haskell.Syntax.Extension.XPSB idL idR,
+           psb_id :: Language.Haskell.Syntax.Extension.LIdP idL,
+           psb_args :: HsPatSynDetails idR,
+           psb_def :: Language.Haskell.Syntax.Pat.LPat idR,
+           psb_dir :: HsPatSynDir idR}
+    | XPatSynBind !(Language.Haskell.Syntax.Extension.XXPatSynBind
+                      idL idR)
+88e42b77feee9e6a884e81c34656ddc1
+  type role RecordPatSynField nominal
+  type RecordPatSynField :: * -> *
+  data RecordPatSynField pass
+    = RecordPatSynField {recordPatSynField :: Language.Haskell.Syntax.Type.FieldOcc
+                                                pass,
+                         recordPatSynPatVar :: Language.Haskell.Syntax.Extension.LIdP pass}
+d1c2f4a06e8056f65312a2f676a91beb
+  type role RuleBndr nominal
+  type RuleBndr :: * -> *
+  data RuleBndr pass
+    = RuleBndr (Language.Haskell.Syntax.Extension.XCRuleBndr pass)
+               (Language.Haskell.Syntax.Extension.LIdP pass)
+    | RuleBndrSig (Language.Haskell.Syntax.Extension.XRuleBndrSig pass)
+                  (Language.Haskell.Syntax.Extension.LIdP pass)
+                  (Language.Haskell.Syntax.Type.HsPatSigType pass)
+    | XRuleBndr !(Language.Haskell.Syntax.Extension.XXRuleBndr pass)
+bc5fae16464d8c8a5411675c3a315499
+  type role RuleBndrs nominal
+  type RuleBndrs :: * -> *
+  data RuleBndrs pass
+    = RuleBndrs {rb_ext :: Language.Haskell.Syntax.Extension.XCRuleBndrs
+                             pass,
+                 rb_tyvs :: GHC.Internal.Maybe.Maybe
+                              [Language.Haskell.Syntax.Type.LHsTyVarBndr
+                                 () (Language.Haskell.Syntax.Extension.NoGhcTc pass)],
+                 rb_tmvs :: [LRuleBndr
+                               (Language.Haskell.Syntax.Extension.NoGhcTc pass)]}
+    | XRuleBndrs !(Language.Haskell.Syntax.Extension.XXRuleBndrs pass)
+df33685e0cf24cfc4dc1bf21032fe4c1
+  type role Sig nominal
+  type Sig :: * -> *
+  data Sig pass
+    = TypeSig (Language.Haskell.Syntax.Extension.XTypeSig pass)
+              [Language.Haskell.Syntax.Extension.LIdP pass]
+              (Language.Haskell.Syntax.Type.LHsSigWcType pass)
+    | PatSynSig (Language.Haskell.Syntax.Extension.XPatSynSig pass)
+                [Language.Haskell.Syntax.Extension.LIdP pass]
+                (Language.Haskell.Syntax.Type.LHsSigType pass)
+    | ClassOpSig (Language.Haskell.Syntax.Extension.XClassOpSig pass)
+                 GHC.Internal.Types.Bool
+                 [Language.Haskell.Syntax.Extension.LIdP pass]
+                 (Language.Haskell.Syntax.Type.LHsSigType pass)
+    | FixSig (Language.Haskell.Syntax.Extension.XFixSig pass)
+             (FixitySig pass)
+    | InlineSig (Language.Haskell.Syntax.Extension.XInlineSig pass)
+                (Language.Haskell.Syntax.Extension.LIdP pass)
+                GHC.Types.Basic.InlinePragma
+    | SpecSig (Language.Haskell.Syntax.Extension.XSpecSig pass)
+              (Language.Haskell.Syntax.Extension.LIdP pass)
+              [Language.Haskell.Syntax.Type.LHsSigType pass]
+              GHC.Types.Basic.InlinePragma
+    | SpecSigE (Language.Haskell.Syntax.Extension.XSpecSigE pass)
+               (RuleBndrs pass)
+               (Language.Haskell.Syntax.Expr.LHsExpr pass)
+               GHC.Types.Basic.InlinePragma
+    | SpecInstSig (Language.Haskell.Syntax.Extension.XSpecInstSig pass)
+                  (Language.Haskell.Syntax.Type.LHsSigType pass)
+    | MinimalSig (Language.Haskell.Syntax.Extension.XMinimalSig pass)
+                 (Language.Haskell.Syntax.BooleanFormula.LBooleanFormula pass)
+    | SCCFunSig (Language.Haskell.Syntax.Extension.XSCCFunSig pass)
+                (Language.Haskell.Syntax.Extension.LIdP pass)
+                (GHC.Internal.Maybe.Maybe
+                   (Language.Haskell.Syntax.Extension.XRec
+                      pass GHC.Types.SourceText.StringLiteral))
+    | CompleteMatchSig (Language.Haskell.Syntax.Extension.XCompleteMatchSig
+                          pass)
+                       [Language.Haskell.Syntax.Extension.LIdP pass]
+                       (GHC.Internal.Maybe.Maybe
+                          (Language.Haskell.Syntax.Extension.LIdP pass))
+    | XSig !(Language.Haskell.Syntax.Extension.XXSig pass)
+17349461ba6cebca45d91022ea9d4115
+  collectRuleBndrSigTys ::
+    [RuleBndr pass] -> [Language.Haskell.Syntax.Type.HsPatSigType pass]
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>]
+b3c2b6dfd2f508ff7f6aee641d51cd6e
+  fun_ext ::
+    HsBindLR idL idR
+    -> Language.Haskell.Syntax.Extension.XFunBind idL idR
+  RecSel Left HsBindLR
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @idL @idR (ds['GHC.Internal.Types.Many] :: HsBindLR idL idR) ->
+              case ds of wild {
+                DEFAULT -> fun_ext1 @idR @idL FunBind ds1 ds2 ds3 -> ds1 }]
+816d9e58805810d130605714ce5623e9
+  fun_ext1 :: Language.Haskell.Syntax.Extension.XFunBind idL idR
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+877aed05cdc85b25617fb786ebe64fb5
+  fun_id ::
+    HsBindLR idL idR -> Language.Haskell.Syntax.Extension.LIdP idL
+  RecSel Left HsBindLR
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @idL @idR (ds['GHC.Internal.Types.Many] :: HsBindLR idL idR) ->
+              case ds of wild {
+                DEFAULT -> fun_id1 @idL FunBind ds1 ds2 ds3 -> ds2 }]
+d9408d2b7c78c9149a22aa87c3b9caf8
+  fun_id1 :: Language.Haskell.Syntax.Extension.LIdP idL
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+b481e194063973fc129e6e4453692cf2
+  fun_matches ::
+    HsBindLR idL idR
+    -> Language.Haskell.Syntax.Expr.MatchGroup
+         idR (Language.Haskell.Syntax.Expr.LHsExpr idR)
+  RecSel Left HsBindLR
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @idL @idR (ds['GHC.Internal.Types.Many] :: HsBindLR idL idR) ->
+              case ds of wild {
+                DEFAULT -> fun_matches1 @idR FunBind ds1 ds2 ds3 -> ds3 }]
+95016ec9a5407367ca0e996387e5540a
+  fun_matches1 ::
+    Language.Haskell.Syntax.Expr.MatchGroup
+      idR (Language.Haskell.Syntax.Expr.LHsExpr idR)
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+c6e49cbd80ee6d516254f06d25af0f23
+  isCompleteMatchSig ::
+    Language.Haskell.Syntax.Extension.UnXRec p =>
+    LSig p -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1P(1C(1,L))><L>,
+   Unfolding: Core: <vanilla>
+              \ @p
+                ($dUnXRec['GHC.Internal.Types.Many] :: Language.Haskell.Syntax.Extension.UnXRec
+                                                         p)
+                (ds['GHC.Internal.Types.Many] :: LSig p) ->
+              case Language.Haskell.Syntax.Extension.unXRec
+                     @p
+                     $dUnXRec
+                     @(Sig p)
+                     ds of wild {
+                DEFAULT -> GHC.Internal.Types.False
+                CompleteMatchSig ds1 ds2 ds3 -> GHC.Internal.Types.True }]
+813f5d9daec8bdd8f80c4f762b28a40c
+  isFixityLSig ::
+    Language.Haskell.Syntax.Extension.UnXRec p =>
+    LSig p -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1P(1C(1,L))><L>,
+   Unfolding: Core: <vanilla>
+              \ @p
+                ($dUnXRec['GHC.Internal.Types.Many] :: Language.Haskell.Syntax.Extension.UnXRec
+                                                         p)
+                (ds['GHC.Internal.Types.Many] :: LSig p) ->
+              case Language.Haskell.Syntax.Extension.unXRec
+                     @p
+                     $dUnXRec
+                     @(Sig p)
+                     ds of wild {
+                DEFAULT -> GHC.Internal.Types.False
+                FixSig ds1 ds2 -> GHC.Internal.Types.True }]
+89350ba6098fce7d7080f77cdf252537
+  isInlineLSig ::
+    Language.Haskell.Syntax.Extension.UnXRec p =>
+    LSig p -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1P(1C(1,L))><L>,
+   Unfolding: Core: <vanilla>
+              \ @p
+                ($dUnXRec['GHC.Internal.Types.Many] :: Language.Haskell.Syntax.Extension.UnXRec
+                                                         p)
+                (ds['GHC.Internal.Types.Many] :: LSig p) ->
+              case Language.Haskell.Syntax.Extension.unXRec
+                     @p
+                     $dUnXRec
+                     @(Sig p)
+                     ds of wild {
+                DEFAULT -> GHC.Internal.Types.False
+                InlineSig ds1 ds2 ds3 -> GHC.Internal.Types.True }]
+2e1066c89877d73a0d80456d7a63b374
+  isMinimalLSig ::
+    Language.Haskell.Syntax.Extension.UnXRec p =>
+    LSig p -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1P(1C(1,L))><L>,
+   Unfolding: Core: <vanilla>
+              \ @p
+                ($dUnXRec['GHC.Internal.Types.Many] :: Language.Haskell.Syntax.Extension.UnXRec
+                                                         p)
+                (ds['GHC.Internal.Types.Many] :: LSig p) ->
+              case Language.Haskell.Syntax.Extension.unXRec
+                     @p
+                     $dUnXRec
+                     @(Sig p)
+                     ds of wild {
+                DEFAULT -> GHC.Internal.Types.False
+                MinimalSig ds1 ds2 -> GHC.Internal.Types.True }]
+0d4ecb3bf17701b9414fb000a5d787c3
+  isPragLSig ::
+    Language.Haskell.Syntax.Extension.UnXRec p =>
+    LSig p -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1P(1C(1,L))><L>,
+   Unfolding: Core: <vanilla>
+              \ @p
+                ($dUnXRec['GHC.Internal.Types.Many] :: Language.Haskell.Syntax.Extension.UnXRec
+                                                         p)
+                (ds['GHC.Internal.Types.Many] :: LSig p) ->
+              case Language.Haskell.Syntax.Extension.unXRec
+                     @p
+                     $dUnXRec
+                     @(Sig p)
+                     ds of wild {
+                DEFAULT -> GHC.Internal.Types.False
+                InlineSig ds1 ds2 ds3 -> GHC.Internal.Types.True
+                SpecSig ds1 ds2 ds3 ds4 -> GHC.Internal.Types.True
+                SpecSigE ds1 ds2 ds3 ds4 -> GHC.Internal.Types.True
+                SCCFunSig ds1 ds2 ds3 -> GHC.Internal.Types.True
+                CompleteMatchSig ds1 ds2 ds3 -> GHC.Internal.Types.True }]
+b09847d78af6c9b2d81fbecd95db44ad
+  isSCCFunSig ::
+    Language.Haskell.Syntax.Extension.UnXRec p =>
+    LSig p -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1P(1C(1,L))><L>,
+   Unfolding: Core: <vanilla>
+              \ @p
+                ($dUnXRec['GHC.Internal.Types.Many] :: Language.Haskell.Syntax.Extension.UnXRec
+                                                         p)
+                (ds['GHC.Internal.Types.Many] :: LSig p) ->
+              case Language.Haskell.Syntax.Extension.unXRec
+                     @p
+                     $dUnXRec
+                     @(Sig p)
+                     ds of wild {
+                DEFAULT -> GHC.Internal.Types.False
+                SCCFunSig ds1 ds2 ds3 -> GHC.Internal.Types.True }]
+82f42bf33b21c70cf3b78845735a55ce
+  isSpecInstLSig ::
+    Language.Haskell.Syntax.Extension.UnXRec p =>
+    LSig p -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1P(1C(1,L))><L>,
+   Unfolding: Core: <vanilla>
+              \ @p
+                ($dUnXRec['GHC.Internal.Types.Many] :: Language.Haskell.Syntax.Extension.UnXRec
+                                                         p)
+                (ds['GHC.Internal.Types.Many] :: LSig p) ->
+              case Language.Haskell.Syntax.Extension.unXRec
+                     @p
+                     $dUnXRec
+                     @(Sig p)
+                     ds of wild {
+                DEFAULT -> GHC.Internal.Types.False
+                SpecInstSig ds1 ds2 -> GHC.Internal.Types.True }]
+f7bf61750d18bfbedaeedffb7bd80b2c
+  isSpecLSig ::
+    Language.Haskell.Syntax.Extension.UnXRec p =>
+    LSig p -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1P(1C(1,L))><L>,
+   Unfolding: Core: <vanilla>
+              \ @p
+                ($dUnXRec['GHC.Internal.Types.Many] :: Language.Haskell.Syntax.Extension.UnXRec
+                                                         p)
+                (ds['GHC.Internal.Types.Many] :: LSig p) ->
+              case Language.Haskell.Syntax.Extension.unXRec
+                     @p
+                     $dUnXRec
+                     @(Sig p)
+                     ds of wild {
+                DEFAULT -> GHC.Internal.Types.False
+                SpecSig ds1 ds2 ds3 ds4 -> GHC.Internal.Types.True
+                SpecSigE ds1 ds2 ds3 ds4 -> GHC.Internal.Types.True }]
+4610f7ebb716f70cf138847e785eb2bf
+  isTypeLSig ::
+    Language.Haskell.Syntax.Extension.UnXRec p =>
+    LSig p -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1P(1C(1,L))><L>,
+   Unfolding: Core: <vanilla>
+              \ @p
+                ($dUnXRec['GHC.Internal.Types.Many] :: Language.Haskell.Syntax.Extension.UnXRec
+                                                         p)
+                (ds['GHC.Internal.Types.Many] :: LSig p) ->
+              case Language.Haskell.Syntax.Extension.unXRec
+                     @p
+                     $dUnXRec
+                     @(Sig p)
+                     ds of wild {
+                DEFAULT -> GHC.Internal.Types.False
+                TypeSig ds1 ds2 ds3 -> GHC.Internal.Types.True
+                ClassOpSig ds1 ds2 ds3 ds4 -> GHC.Internal.Types.True
+                XSig ds1 -> GHC.Internal.Types.True }]
+d4500efe4443f0a519d07c82b135f73c
+  pat_ext ::
+    HsBindLR idL idR
+    -> Language.Haskell.Syntax.Extension.XPatBind idL idR
+  RecSel Left HsBindLR
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @idL @idR (ds['GHC.Internal.Types.Many] :: HsBindLR idL idR) ->
+              case ds of wild {
+                DEFAULT -> pat_ext1 @idR @idL PatBind ds1 ds2 ds3 ds4 -> ds1 }]
+c209a1db0238315587e4152b625b2f0c
+  pat_ext1 :: Language.Haskell.Syntax.Extension.XPatBind idL idR
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+3d0508efd023a845271783a1c3e5cbeb
+  pat_lhs :: HsBindLR idL idR -> Language.Haskell.Syntax.Pat.LPat idL
+  RecSel Left HsBindLR
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @idL @idR (ds['GHC.Internal.Types.Many] :: HsBindLR idL idR) ->
+              case ds of wild {
+                DEFAULT -> pat_lhs1 @idL PatBind ds1 ds2 ds3 ds4 -> ds2 }]
+8769d019092a17e5059885713cbe13d9
+  pat_lhs1 :: Language.Haskell.Syntax.Pat.LPat idL
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+a7f7fdf9fa4ee1128b80c84064186a88
+  pat_mult ::
+    HsBindLR idL idR -> Language.Haskell.Syntax.Type.HsMultAnn idL
+  RecSel Left HsBindLR
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @idL @idR (ds['GHC.Internal.Types.Many] :: HsBindLR idL idR) ->
+              case ds of wild {
+                DEFAULT -> pat_mult1 @idL PatBind ds1 ds2 ds3 ds4 -> ds3 }]
+3dd391cfc35f6ded02cffa4947b69edf
+  pat_mult1 :: Language.Haskell.Syntax.Type.HsMultAnn idL
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+7f06e05e52fa2b041f3bd5d260927920
+  pat_rhs ::
+    HsBindLR idL idR
+    -> Language.Haskell.Syntax.Expr.GRHSs
+         idR (Language.Haskell.Syntax.Expr.LHsExpr idR)
+  RecSel Left HsBindLR
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @idL @idR (ds['GHC.Internal.Types.Many] :: HsBindLR idL idR) ->
+              case ds of wild {
+                DEFAULT -> pat_rhs1 @idR PatBind ds1 ds2 ds3 ds4 -> ds4 }]
+bb17fc1f5360ab3036a1cabacabe74cf
+  pat_rhs1 ::
+    Language.Haskell.Syntax.Expr.GRHSs
+      idR (Language.Haskell.Syntax.Expr.LHsExpr idR)
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+a39b7acfbe61db65a46d903e309f8d6a
+  psb_args :: PatSynBind idL idR -> HsPatSynDetails idR
+  RecSel Left PatSynBind
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @idL @idR (ds['GHC.Internal.Types.Many] :: PatSynBind idL idR) ->
+              case ds of wild {
+                PSB ds1 ds2 ds3 ds4 ds5 -> ds3 XPatSynBind ipv -> psb_args1 @idR }]
+95b737cd9430466dc5494cfb68c14ea2
+  psb_args1 :: HsPatSynDetails idR
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+77c503bdf24fbab5b65f9b82ecdaa1ad
+  psb_def ::
+    PatSynBind idL idR -> Language.Haskell.Syntax.Pat.LPat idR
+  RecSel Left PatSynBind
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @idL @idR (ds['GHC.Internal.Types.Many] :: PatSynBind idL idR) ->
+              case ds of wild {
+                PSB ds1 ds2 ds3 ds4 ds5 -> ds4 XPatSynBind ipv -> psb_def1 @idR }]
+bacd00bc7d034dd45d66abf3388d26d1
+  psb_def1 :: Language.Haskell.Syntax.Pat.LPat idR
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+67002f97cfff80a5c5feef9a3240ee77
+  psb_dir :: PatSynBind idL idR -> HsPatSynDir idR
+  RecSel Left PatSynBind
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @idL @idR (ds['GHC.Internal.Types.Many] :: PatSynBind idL idR) ->
+              case ds of wild {
+                PSB ds1 ds2 ds3 ds4 ds5 -> ds5 XPatSynBind ipv -> psb_dir1 @idR }]
+c154f29d5a24cac909cbe24e070a8c04
+  psb_dir1 :: HsPatSynDir idR
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+9840c944648abf0fbe3c613937205084
+  psb_ext ::
+    PatSynBind idL idR
+    -> Language.Haskell.Syntax.Extension.XPSB idL idR
+  RecSel Left PatSynBind
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @idL @idR (ds['GHC.Internal.Types.Many] :: PatSynBind idL idR) ->
+              case ds of wild {
+                PSB ds1 ds2 ds3 ds4 ds5 -> ds1
+                XPatSynBind ipv -> psb_ext1 @idR @idL }]
+f816d10c6a2f42a3c0c6e5aacd23e5a9
+  psb_ext1 :: Language.Haskell.Syntax.Extension.XPSB idL idR
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+e4de2713daf6fcbfeaed162f3bb2e8f1
+  psb_id ::
+    PatSynBind idL idR -> Language.Haskell.Syntax.Extension.LIdP idL
+  RecSel Left PatSynBind
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @idL @idR (ds['GHC.Internal.Types.Many] :: PatSynBind idL idR) ->
+              case ds of wild {
+                PSB ds1 ds2 ds3 ds4 ds5 -> ds2 XPatSynBind ipv -> psb_id1 @idL }]
+df0a685b6ffe2a9f8a8abf8c8c0ace87
+  psb_id1 :: Language.Haskell.Syntax.Extension.LIdP idL
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+cf7f8730b43e61a05a5b77222967ea11
+  rb_ext ::
+    RuleBndrs pass
+    -> Language.Haskell.Syntax.Extension.XCRuleBndrs pass
+  RecSel Left RuleBndrs
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @pass (ds['GHC.Internal.Types.Many] :: RuleBndrs pass) ->
+              case ds of wild {
+                RuleBndrs ds1 ds2 ds3 -> ds1 XRuleBndrs ipv -> rb_ext1 @pass }]
+f0bfde233480d1ec6818852167d6fdbc
+  rb_ext1 :: Language.Haskell.Syntax.Extension.XCRuleBndrs pass
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+d09e6f63b5eaf360dccd4b162912c24f
+  rb_tmvs ::
+    RuleBndrs pass
+    -> [LRuleBndr (Language.Haskell.Syntax.Extension.NoGhcTc pass)]
+  RecSel Left RuleBndrs
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @pass (ds['GHC.Internal.Types.Many] :: RuleBndrs pass) ->
+              case ds of wild {
+                RuleBndrs ds1 ds2 ds3 -> ds3 XRuleBndrs ipv -> rb_tmvs1 @pass }]
+bae96ce8fe68249ce6443256a6aff5a7
+  rb_tmvs1 ::
+    [LRuleBndr (Language.Haskell.Syntax.Extension.NoGhcTc pass)]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+11208e22e7bb9271acf4490aa2500f6f
+  rb_tyvs ::
+    RuleBndrs pass
+    -> GHC.Internal.Maybe.Maybe
+         [Language.Haskell.Syntax.Type.LHsTyVarBndr
+            () (Language.Haskell.Syntax.Extension.NoGhcTc pass)]
+  RecSel Left RuleBndrs
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @pass (ds['GHC.Internal.Types.Many] :: RuleBndrs pass) ->
+              case ds of wild {
+                RuleBndrs ds1 ds2 ds3 -> ds2 XRuleBndrs ipv -> rb_tyvs1 @pass }]
+693decea9a9b0addc0f5e413b312933d
+  rb_tyvs1 ::
+    GHC.Internal.Maybe.Maybe
+      [Language.Haskell.Syntax.Type.LHsTyVarBndr
+         () (Language.Haskell.Syntax.Extension.NoGhcTc pass)]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+9f6b858553c5b47c3979bc0f42bf2eed
+  recordPatSynField ::
+    RecordPatSynField pass
+    -> Language.Haskell.Syntax.Type.FieldOcc pass
+  RecSel Left RecordPatSynField
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1L,A)>,
+   Unfolding: Core: <vanilla>
+              \ @pass (ds['GHC.Internal.Types.Many] :: RecordPatSynField pass) ->
+              case ds of wild { RecordPatSynField ds1 ds2 -> ds1 }]
+4246bdfaff98be1d8edad718fc7779ac
+  recordPatSynPatVar ::
+    RecordPatSynField pass
+    -> Language.Haskell.Syntax.Extension.LIdP pass
+  RecSel Left RecordPatSynField
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(A,1L)>,
+   Unfolding: Core: <vanilla>
+              \ @pass (ds['GHC.Internal.Types.Many] :: RecordPatSynField pass) ->
+              case ds of wild { RecordPatSynField ds1 ds2 -> ds2 }]
+874c77be2472abfdc63297de10b04f68
+  var_ext ::
+    HsBindLR idL idR
+    -> Language.Haskell.Syntax.Extension.XVarBind idL idR
+  RecSel Left HsBindLR
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @idL @idR (ds['GHC.Internal.Types.Many] :: HsBindLR idL idR) ->
+              case ds of wild {
+                DEFAULT -> var_ext1 @idR @idL VarBind ds1 ds2 ds3 -> ds1 }]
+fc0f8f4c8c235d34c47f79a994cbf3ec
+  var_ext1 :: Language.Haskell.Syntax.Extension.XVarBind idL idR
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+9a93a8143a648f4157d5eacf6918059f
+  var_id ::
+    HsBindLR idL idR -> Language.Haskell.Syntax.Extension.IdP idL
+  RecSel Left HsBindLR
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @idL @idR (ds['GHC.Internal.Types.Many] :: HsBindLR idL idR) ->
+              case ds of wild {
+                DEFAULT -> var_id1 @idL VarBind ds1 ds2 ds3 -> ds2 }]
+a4d3267652e9252b6550f4d59020c204
+  var_id1 :: Language.Haskell.Syntax.Extension.IdP idL
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+885f7ea80c6a8c1879b6e43c381d3639
+  var_rhs ::
+    HsBindLR idL idR -> Language.Haskell.Syntax.Expr.LHsExpr idR
+  RecSel Left HsBindLR
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @idL @idR (ds['GHC.Internal.Types.Many] :: HsBindLR idL idR) ->
+              case ds of wild {
+                DEFAULT -> var_rhs1 @idR VarBind ds1 ds2 ds3 -> ds3 }]
+c00733599350d5219f15844e5483e26d
+  var_rhs1 :: Language.Haskell.Syntax.Expr.LHsExpr idR
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

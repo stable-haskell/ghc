@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 140292,
-      "sha256": "ecbe42d52e305fc2ed67bf43fd485178ec1b1b2ae785ded863a351dbae04a21e"
+      "bytes": 140932,
+      "sha256": "bb3f45a8c6c05be05b682b3da221adca197d1e25a464f295b8e9e5b91b9f6724"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -23930,11 +23930,6 @@
       "sha256": "1c7d6178e13e000a47b72a64e049ace3ee403dec5c8d65cfdfdf1599f292c6e2"
     },
     {
-      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/AUTHORIZED",
-      "bytes": 598,
-      "sha256": "e7a78217b47c6dd785b4d00767cd1cc7d7810a374e99e854d0861aa213066a17"
-    },
-    {
       "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/README.md",
       "bytes": 393,
       "sha256": "22de6b5cab7b942330a3fe7e852b94e5359376b9cecc076bff4a4b99b0a86dcd"
@@ -23948,6 +23943,11 @@
       "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/expected-check-scratch.txt",
       "bytes": 71,
       "sha256": "be85682db952b364f7214c69ff29e4f0295cc3a3dceb51b6b11d49c79b710158"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/launch-command.json",
+      "bytes": 874,
+      "sha256": "c015cb125c7f6f51fe684dc26d022b68b0ac2bcfef3609eccd3332154961facd"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/preflight.md",
@@ -23966,8 +23966,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/retry-package.json",
-      "bytes": 2314,
-      "sha256": "303db8a1a585df7f234a0e39cd780bf4dee1a89ca2ed2fee88b061d97f350183"
+      "bytes": 2313,
+      "sha256": "2df455a9dedc08a1348d8855ddc598d92d41bb89f58447c746148d4e12809d0f"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/serial-gates/package-make-check-20260830T211000Z.log",

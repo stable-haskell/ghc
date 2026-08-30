@@ -1,0 +1,3929 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Language.Haskell.Syntax.ImpExp [self-recomp] 9140
+  ABI hash: baf2bf4b3113de03b75f21ddc964c31d
+  interface hash: 293de606c8af034de172d1acff8ff49a
+  export avails hash: 87a8c35f7e0e403762f70596c5517f3c
+  orphan-like hash: 5f74c61a46510ad4bcf1de5e62213c41
+Self-Recomp
+  src hash: a2f47b13dec2aa5c2558cbd2ead9321b
+  flags: fingerprint: 200cffc2c65612c0f863308775087f19
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import  -/  Data.Bool 11910bd5e53f193f78d011bd05b209f2,
+           import  -/  Data.Data 11b255a83cbece473880a577bbe9b845,
+           import  -/  Data.Eq 01282a82c57df77e2a7fb3d3bc224f0c,
+           import  -/  Data.Int abe41b96f72f70768108b9ebc09eb9ea,
+           import  -/  Data.Maybe 1f13b3b08e4194d192bc82f99f71e7d6,
+           import  -/  Data.String 9820101e727e2f78785c4f25d66e6c0c,
+           import  -/  Control.DeepSeq b2d4d733f190098a0d32ae9dc72bbc7b,
+           import  -/  ghc-9.14:GHC.Hs.Doc e0f21c08817fd25ce74e61f65872a4c4
+             exports: {orphan_like: 1fc85a604db0d8fde5c9ee4e8dce6224 , imported avails: {explicit: [GHC.Hs.Doc.LHsDoc{GHC.Hs.Doc.LHsDoc}] , implicit_parents: {}}}
+             LHsDoc 050bc01ce4e2fc373c8539eafc7cf08d,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.Extension 975b9ae361dce8b693252dee981d6e21
+             exports: {orphan_like: a5142221d6c1eeb85ba0312657a095af , imported avails: {implicit: ef6ceb0417c820ffcc77bbd96bd30150}}
+             ImportDeclPkgQual 6266076fc3c12d01fb0adc51299c8082
+             LIdP df545cdd8d99cc626d8cb36969cf2dc1
+             XCImportDecl 2e025cfe9cf76b24f193a7fe8bf4ba9d
+             XIEData 174a670e8f7fdc05fc83dafd6ce78edd
+             XIEDefault bd4d17179dad872f4f117e588f0d8d59
+             XIEDoc 488317f6b80fe397d6e8cb94bcdc59f4
+             XIEDocNamed 34c5f4f6976dca31bd44e7f5c1343b76
+             XIEGroup 0baceff8dfc275c6f4c9df18ad562820
+             XIEModuleContents 5224414a95bf7cfa534a937f8c4ec1f0
+             XIEName aa8223990a452e98c8d3363e29a54ed0
+             XIEPattern 98a096aac8ba1c915e7e118fc58270a1
+             XIEThingAbs 63e436a4fbb000a4df4841d1bcfd84ae
+             XIEThingAll 31d1d3e68c2a8c0a05ab7147e0e4750c
+             XIEThingWith 680122a3f2ab5cacb1e7d4ca1e781e03
+             XIEType 2054e06a7383fa19263c71f17cc733bf
+             XIEVar 8e0b10832f8015fe0bd3dd0aa219f862
+             XRec 8970754ffe6d7e515e1144e3b76fc378
+             XXIE 4e164e6621adc6e01146a4be3813bd63
+             XXIEWrappedName 610ffe9939035ae6c3e0e6103359f16d
+             XXImportDecl 4a53fb4543805e4b4107a2c9d858316e,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.ImpExp.IsBoot cbe382c940b24936efa0f887c7df8f0b
+             exports: {orphan_like: cfa62cedab8378daa8e05f90236ca369 , imported avails: {explicit: [Language.Haskell.Syntax.ImpExp.IsBoot.IsBootInterface{Language.Haskell.Syntax.ImpExp.IsBoot.IsBootInterface,
+                                                                                                                                                          Language.Haskell.Syntax.ImpExp.IsBoot.IsBoot,
+                                                                                                                                                          Language.Haskell.Syntax.ImpExp.IsBoot.NotBoot}] , implicit_parents: {Language.Haskell.Syntax.ImpExp.IsBoot.IsBootInterface}}}
+             IsBoot 1c9c787d5cbe77d4653f517866703ced
+             IsBootInterface 86dbec928c4fbc1a998f25a85e828a46
+             NotBoot 3c5675d8ec33594ead3f56a51729b76e,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.Module.Name 1bc78d98040e6e6f31c2eb37b846aa16
+             exports: {orphan_like: 7221f4c0bfdf7fc6674f93397d4b3744 , imported avails: {implicit: 8d6a92455e55719646f98727661c0037}}
+             ModuleName 428c56c249592c1a6fc5134c374b67ed,
+           import  -/  GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,
+           import  -/  GHC.Internal.Data.Data 6f69bcc2c73a4c6debd26d6d6a09db17,
+           import  -/  GHC.Internal.Magic 45abce605d92ae034fbc7bd70202698e]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  ExportDoc
+  IE{IEDoc IEDocNamed IEGroup IEModuleContents IEThingAbs IEThingAll IEThingWith IEVar XIE}
+  IEWildcard{IEWildcard NoIEWildcard}
+  IEWrappedName{IEData IEDefault IEName IEPattern IEType XIEWrappedName}
+  ImportDecl{ImportDecl XImportDecl ideclAs ideclExt ideclImportList ideclLevelSpec ideclName ideclPkgQual ideclQualified ideclSafe ideclSource}
+  ImportDeclLevel{ImportDeclQuote ImportDeclSplice}
+  ImportDeclLevelStyle{LevelStylePost LevelStylePre NotLevelled}
+  ImportDeclQualifiedStyle{NotQualified QualifiedPost QualifiedPre}
+  ImportListInterpretation{EverythingBut Exactly}
+  LIE
+  LIEWrappedName
+  LImportDecl
+  Language.Haskell.Syntax.ImpExp.IsBoot.IsBootInterface{Language.Haskell.Syntax.ImpExp.IsBoot.IsBoot Language.Haskell.Syntax.ImpExp.IsBoot.NotBoot}
+defaults:
+direct module dependencies: ghc-9.14:GHC.Hs.Doc [boot]
+                            normal ghc-9.14:Language.Haskell.Syntax.Extension
+                            normal ghc-9.14:Language.Haskell.Syntax.ImpExp.IsBoot
+                            normal ghc-9.14:Language.Haskell.Syntax.Module.Name
+boot module dependencies: (ghc-9.14, GHC.Hs.Doc {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Name {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Name.Occurrence {-# SOURCE #-})
+                          (ghc-9.14, GHC.Unit.Types {-# SOURCE #-})
+direct package dependencies: (normal, base-4.22.0.0)
+                             (normal, deepseq-1.5.1.0)
+plugin package dependencies:
+orphans: Data.Binary.Generic Data.ByteString.Builder
+         GHC.LanguageExtensions GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext Control.Monad.STM
+         Data.Time.Calendar.Gregorian Data.Time.Format.Format.Instances
+         Data.Time.Format.ISO8601 Data.Time.Format.Parse
+         Data.Time.Format.Parse.Instances
+         Data.Time.LocalTime.Internal.LocalTime
+         Data.Time.LocalTime.Internal.ZonedTime
+family instance modules: Control.Applicative Data.Array.Byte
+                         Data.Complex Data.Functor.Compose Data.Functor.Product
+                         Data.Functor.Sum Data.Semigroup Data.ByteString.Builder.Internal
+                         Data.ByteString.Internal.Type Data.ByteString.Lazy.Internal
+                         Data.ByteString.Short.Internal Data.Graph Data.IntMap.Internal
+                         Data.IntSet.Internal Data.Map.Internal Data.Sequence.Internal
+                         Data.Set.Internal Data.Tree Control.DeepSeq GHC.Data.TrieMap
+                         GHC.Data.Word64Map.Internal GHC.Data.Word64Set.Internal
+                         GHC.Utils.Outputable GHC.Internal.ByteOrder
+                         GHC.Internal.Control.Arrow GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Data.Version GHC.Internal.ForeignSrcLang
+                         GHC.Internal.Functor.ZipList GHC.Internal.Generics
+                         GHC.Internal.IO.Exception GHC.Internal.IsList
+                         GHC.Internal.LanguageExtensions GHC.Internal.TH.Syntax
+                         System.OsString.Internal.Types Text.PrettyPrint.Annotated.HughesPJ
+                         Text.PrettyPrint.HughesPJ Data.Time.Calendar.CalendarDiffDays
+                         Data.Time.Calendar.Days Data.Time.Calendar.Month
+                         Data.Time.Calendar.Quarter Data.Time.Calendar.Week
+                         Data.Time.Clock.Internal.SystemTime
+                         Data.Time.Clock.Internal.UTCTime
+                         Data.Time.Clock.Internal.UniversalTime
+                         Data.Time.LocalTime.Internal.CalendarDiffTime
+                         Data.Time.LocalTime.Internal.LocalTime
+                         Data.Time.LocalTime.Internal.TimeOfDay
+                         Data.Time.LocalTime.Internal.TimeZone
+                         Data.Time.LocalTime.Internal.ZonedTime Control.Monad.Trans.Cont
+                         Control.Monad.Trans.Except Control.Monad.Trans.Identity
+                         Control.Monad.Trans.Maybe Control.Monad.Trans.RWS.Lazy
+                         Control.Monad.Trans.RWS.Strict Control.Monad.Trans.Reader
+                         Control.Monad.Trans.State.Lazy Control.Monad.Trans.State.Strict
+                         Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict
+f82b83c602304bab961b10a38edb99b5
+  $fDataIEWildcard :: GHC.Internal.Data.Data.Data IEWildcard
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Data.Data.C:Data],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @IEWildcard
+                (GHC.Internal.Data.Typeable.Internal.C:Typeable
+                   @(*)
+                   @IEWildcard
+                   $fDataIEWildcard22)
+                $fDataIEWildcard_$cgfoldl
+                $fDataIEWildcard_$cgunfold
+                $fDataIEWildcard_$ctoConstr
+                $fDataIEWildcard_$cdataTypeOf
+                $fDataIEWildcard_$cdataCast1
+                $fDataIEWildcard_$cdataCast2
+                $fDataIEWildcard6
+                  `cast`
+                (<forall b. GHC.Internal.Data.Data.Data b => b -> b>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <IEWildcard>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R GHC.Internal.Data.Functor.Identity.N:Identity
+                                                        <IEWildcard>_R)
+                $fDataIEWildcard5
+                  `cast`
+                (forall (r :: <*>_N) (r' :: <*>_N).
+                 <r -> r' -> r>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <r>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <forall d.
+                                                     GHC.Internal.Data.Data.Data d =>
+                                                     d -> r'>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <IEWildcard>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R GHC.Internal.Data.Functor.Const.N:Const
+                                                        <*>_N <r>_R <IEWildcard>_P)
+                $fDataIEWildcard_$cgmapQr
+                $fDataIEWildcard_$cgmapQ
+                $fDataIEWildcard_$cgmapQi
+                $fDataIEWildcard_$cgmapM
+                $fDataIEWildcard_$cgmapMp
+                $fDataIEWildcard_$cgmapMo]
+4b826a4018690ba6f0011b58510a0078
+  $fDataIEWildcard1 ::
+    (GHC.Internal.Types.Int -> IEWildcard, GHC.Internal.Types.Bool)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[(,)],
+   Unfolding: Core: <vanilla>
+              ($fDataIEWildcard2, GHC.Internal.Types.False)]
+7efc229fb805e2f8d9ad6bda9172f41d
+  $fDataIEWildcard10 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataIEWildcard11]
+baf9e4d570272928e1ba152b3612ab61
+  $fDataIEWildcard11 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "Language.Haskell.Syntax.ImpExp.IEWildcard"#]
+3761abce0f30d95ae221ec8041c90910
+  $fDataIEWildcard12 :: GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.Constr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.Constr
+                $fDataIEWildcard15
+                $fDataIEWildcard13
+                (GHC.Internal.Types.[] @GHC.Internal.Base.String)
+                GHC.Internal.Data.Data.Prefix
+                $fDataIEWildcard7]
+3fdde682e7a0f0d862ca394150ccc319
+  $fDataIEWildcard13 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataIEWildcard14]
+efbea5d5f7b1acfd7ea3189ed881db7e
+  $fDataIEWildcard14 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "IEWildcard"#]
+3113f922abc401cf336c96d021df4dd6
+  $fDataIEWildcard15 :: GHC.Internal.Data.Data.ConstrRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Data.Data.AlgConstr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.AlgConstr $fDataIEWildcard16]
+5b71ff40f57bea3c4d3489b72f37558f
+  $fDataIEWildcard16 :: GHC.Internal.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.I# 2#]
+337124451409d0e4bed86395083494ee
+  $fDataIEWildcard17 :: GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.Constr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.Constr
+                $fDataIEWildcard20
+                $fDataIEWildcard18
+                (GHC.Internal.Types.[] @GHC.Internal.Base.String)
+                GHC.Internal.Data.Data.Prefix
+                $fDataIEWildcard7]
+15c565be0d9283590a6788938f98c7b3
+  $fDataIEWildcard18 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataIEWildcard19]
+aa20cbfd4e12e4543fdee36223cf553c
+  $fDataIEWildcard19 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "NoIEWildcard"#]
+51b818e5e0da77b22cb867d460f505e8
+  $fDataIEWildcard2 :: GHC.Internal.Types.Int -> IEWildcard
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <L>, CPR: 2,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int) ->
+              IEWildcard ds]
+1a5f75a2ee8772f6d82f11ed96461fec
+  $fDataIEWildcard20 :: GHC.Internal.Data.Data.ConstrRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Data.Data.AlgConstr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.AlgConstr $fDataIEWildcard21]
+e07263d1e6b3417060037ef3b87959d8
+  $fDataIEWildcard21 :: GHC.Internal.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.I# 1#]
+daeb6d31ac63bca14d460bcbd13ef32d
+  $fDataIEWildcard22 ::
+    GHC.Internal.Data.Typeable.Internal.TypeRep IEWildcard
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Typeable.Internal.mkTrCon
+                @(*)
+                @IEWildcard
+                $tcIEWildcard
+                (GHC.Internal.Types.[]
+                   @GHC.Internal.Data.Typeable.Internal.SomeTypeRep)]
+02eba6a4f06d43742af03496c1aca909
+  $fDataIEWildcard3 :: (IEWildcard, GHC.Internal.Types.Bool)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[(,)],
+   Unfolding: Core: <vanilla>
+              (NoIEWildcard, GHC.Internal.Types.False)]
+821558c6ca32c2fab2d6a9704e9575c7
+  $fDataIEWildcard4 :: u
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+010ac840671957157c4903a2b5f91308
+  $fDataIEWildcard5 ::
+    (r -> r' -> r)
+    -> r
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> r')
+    -> IEWildcard
+    -> GHC.Internal.Data.Functor.Const.Const r IEWildcard
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <MC(1,C(1,L))><L><MC(1,C(1,L))><1L>,
+   Unfolding: Core: <vanilla>
+              \ @r
+                @r'
+                (o['GHC.Internal.Types.Many] :: r -> r' -> r)
+                (r1['GHC.Internal.Types.Many] :: r)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> r')
+                (x['GHC.Internal.Types.Many] :: IEWildcard) ->
+              case x of wild {
+                NoIEWildcard
+                -> r1
+                     `cast`
+                   (Sym (GHC.Internal.Data.Functor.Const.N:Const
+                             <*>_N <r>_R <IEWildcard>_P))
+                IEWildcard a1
+                -> (o r1
+                      (f @GHC.Internal.Types.Int GHC.Internal.Data.Data.$fDataInt a1))
+                     `cast`
+                   (Sym (GHC.Internal.Data.Functor.Const.N:Const
+                             <*>_N <r>_R <IEWildcard>_P)) }]
+16215e65e61b7b8195a19d4f72e8dfa3
+  $fDataIEWildcard6 ::
+    (forall b. GHC.Internal.Data.Data.Data b => b -> b)
+    -> IEWildcard
+    -> GHC.Internal.Data.Functor.Identity.Identity IEWildcard
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <MC(1,C(1,L))><1L>,
+   Unfolding: Core: <vanilla>
+              \ (f['GHC.Internal.Types.Many] :: forall b.
+                                                GHC.Internal.Data.Data.Data b =>
+                                                b -> b)
+                (x0['GHC.Internal.Types.Many] :: IEWildcard) ->
+              case x0 of wild {
+                NoIEWildcard
+                -> NoIEWildcard
+                     `cast`
+                   (Sym (GHC.Internal.Data.Functor.Identity.N:Identity
+                             <IEWildcard>_R))
+                IEWildcard a1
+                -> (IEWildcard
+                      (f @GHC.Internal.Types.Int GHC.Internal.Data.Data.$fDataInt a1))
+                     `cast`
+                   (Sym (GHC.Internal.Data.Functor.Identity.N:Identity
+                             <IEWildcard>_R)) }]
+de6d5e5dc265734df3728de619032aa1
+  $fDataIEWildcard7 :: GHC.Internal.Data.Data.DataType
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.DataType],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.DataType
+                $fDataIEWildcard10
+                $fDataIEWildcard8]
+ed9e139da1009a2928a8af265eeacebc
+  $fDataIEWildcard8 :: GHC.Internal.Data.Data.DataRep
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.AlgRep],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.AlgRep $fDataIEWildcard9]
+7d09b93ffb8c6b8ebc4ddf0ada57255b
+  $fDataIEWildcard9 :: [GHC.Internal.Data.Data.Constr]
+  [LambdaFormInfo: LFCon[:]]
+73e62d2401c78941cba86f877d1336a3
+  $fDataIEWildcard_$cdataCast1 ::
+    GHC.Internal.Data.Typeable.Internal.Typeable t =>
+    (forall d. GHC.Internal.Data.Data.Data d => c (t d))
+    -> GHC.Internal.Maybe.Maybe (c IEWildcard)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @t :: * -> *
+                @c :: * -> *
+                ($dTypeable['GHC.Internal.Types.Many] :: GHC.Internal.Data.Typeable.Internal.Typeable
+                                                           t)
+                (ds['GHC.Internal.Types.Many] :: forall d.
+                                                 GHC.Internal.Data.Data.Data d =>
+                                                 c (t d)) ->
+              GHC.Internal.Maybe.Nothing @(c IEWildcard)]
+07059d0b049117e588767187bac07018
+  $fDataIEWildcard_$cdataCast2 ::
+    GHC.Internal.Data.Typeable.Internal.Typeable t =>
+    (forall d e.
+     (GHC.Internal.Data.Data.Data d, GHC.Internal.Data.Data.Data e) =>
+     c (t d e))
+    -> GHC.Internal.Maybe.Maybe (c IEWildcard)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @t :: * -> * -> *
+                @c :: * -> *
+                ($dTypeable['GHC.Internal.Types.Many] :: GHC.Internal.Data.Typeable.Internal.Typeable
+                                                           t)
+                (ds['GHC.Internal.Types.Many] :: forall d e.
+                                                 (GHC.Internal.Data.Data.Data d,
+                                                  GHC.Internal.Data.Data.Data e) =>
+                                                 c (t d e)) ->
+              GHC.Internal.Maybe.Nothing @(c IEWildcard)]
+f2df6e36c49a271d1671ba4e60ba4f2b
+  $fDataIEWildcard_$cdataTypeOf ::
+    IEWildcard -> GHC.Internal.Data.Data.DataType
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <A>,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: IEWildcard) ->
+              $fDataIEWildcard7]
+1cdd0804af251e67147fe0d837375b92
+  $fDataIEWildcard_$cgfoldl ::
+    (forall d b.
+     GHC.Internal.Data.Data.Data d =>
+     c (d -> b) -> d -> c b)
+    -> (forall g. g -> c g) -> IEWildcard -> c IEWildcard
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <MC(1,C(1,C(1,L)))><MC(1,L)><1L>,
+   Unfolding: Core: <vanilla>
+              \ @c :: * -> *
+                (k['GHC.Internal.Types.Many] :: forall d b.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                c (d -> b) -> d -> c b)
+                (z['GHC.Internal.Types.Many] :: forall g. g -> c g)
+                (ds['GHC.Internal.Types.Many] :: IEWildcard) ->
+              case ds of wild {
+                NoIEWildcard -> z @IEWildcard NoIEWildcard
+                IEWildcard a1
+                -> k @GHC.Internal.Types.Int
+                     @IEWildcard
+                     GHC.Internal.Data.Data.$fDataInt
+                     (z @(GHC.Internal.Types.Int -> IEWildcard) $fDataIEWildcard2)
+                     a1 }]
+2ef885104201a0493b7f87cb8ce12897
+  $fDataIEWildcard_$cgmapM ::
+    GHC.Internal.Base.Monad m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> IEWildcard -> m IEWildcard
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,LC(S,C(1,L)),A,L)><MC(1,C(1,L))><1L>,
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonad['GHC.Internal.Types.Many] :: GHC.Internal.Base.Monad m)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> m d)
+                (eta['GHC.Internal.Types.Many] :: IEWildcard) ->
+              case eta of wild {
+                NoIEWildcard
+                -> GHC.Internal.Base.return @m $dMonad @IEWildcard NoIEWildcard
+                IEWildcard a1
+                -> let {
+                     lvl21 :: m GHC.Internal.Types.Int NotJoinPoint []
+                     = f @GHC.Internal.Types.Int GHC.Internal.Data.Data.$fDataInt a1
+                   } in
+                   GHC.Internal.Base.>>=
+                     @m
+                     $dMonad
+                     @(GHC.Internal.Types.Int -> IEWildcard)
+                     @IEWildcard
+                     (GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(GHC.Internal.Types.Int -> IEWildcard)
+                        $fDataIEWildcard2)
+                     (\ (c'['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int
+                                                         -> IEWildcard) ->
+                      GHC.Internal.Base.>>=
+                        @m
+                        $dMonad
+                        @GHC.Internal.Types.Int
+                        @IEWildcard
+                        lvl21
+                        (\ (x'['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int) ->
+                         GHC.Internal.Base.return @m $dMonad @IEWildcard (c' x'))) }]
+11a8baaaadb3de17ac0b65a4d23754cf
+  $fDataIEWildcard_$cgmapMo ::
+    GHC.Internal.Base.MonadPlus m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> IEWildcard -> m IEWildcard
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,1P(A,SC(S,C(1,L)),A,L),ML,LC(S,C(1,L)))><MC(1,C(1,L))><ML>,
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonadPlus['GHC.Internal.Types.Many] :: GHC.Internal.Base.MonadPlus
+                                                            m)
+                (eta['GHC.Internal.Types.Many] :: forall d.
+                                                  GHC.Internal.Data.Data.Data d =>
+                                                  d -> m d)
+                (eta1['GHC.Internal.Types.Many] :: IEWildcard) ->
+              let {
+                lvl21 :: m IEWildcard NotJoinPoint []
+                = GHC.Internal.Base.mzero @m $dMonadPlus @IEWildcard
+              } in
+              let {
+                $dMonad :: GHC.Internal.Base.Monad m NotJoinPoint []
+                = GHC.Internal.Base.$p2MonadPlus @m $dMonadPlus
+              } in
+              GHC.Internal.Base.>>=
+                @m
+                $dMonad
+                @(IEWildcard, GHC.Internal.Types.Bool)
+                @IEWildcard
+                (case eta1 of wild {
+                   NoIEWildcard
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(IEWildcard, GHC.Internal.Types.Bool)
+                        $fDataIEWildcard3
+                   IEWildcard a1
+                   -> let {
+                        lvl22 :: m GHC.Internal.Types.Int NotJoinPoint []
+                        = eta @GHC.Internal.Types.Int GHC.Internal.Data.Data.$fDataInt a1
+                      } in
+                      GHC.Internal.Base.>>=
+                        @m
+                        $dMonad
+                        @(GHC.Internal.Types.Int -> IEWildcard, GHC.Internal.Types.Bool)
+                        @(IEWildcard, GHC.Internal.Types.Bool)
+                        (GHC.Internal.Base.return
+                           @m
+                           $dMonad
+                           @(GHC.Internal.Types.Int -> IEWildcard, GHC.Internal.Types.Bool)
+                           $fDataIEWildcard1)
+                        (\ (ds1['GHC.Internal.Types.Many] :: (GHC.Internal.Types.Int
+                                                              -> IEWildcard,
+                                                              GHC.Internal.Types.Bool)) ->
+                         case ds1 of wild1 { (,) h b1 ->
+                         case b1 of wild2 {
+                           GHC.Internal.Types.False
+                           -> GHC.Internal.Base.mplus
+                                @m
+                                $dMonadPlus
+                                @(IEWildcard, GHC.Internal.Types.Bool)
+                                (GHC.Internal.Base.>>=
+                                   @m
+                                   $dMonad
+                                   @GHC.Internal.Types.Int
+                                   @(IEWildcard, GHC.Internal.Types.Bool)
+                                   lvl22
+                                   (\ (y'['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int) ->
+                                    GHC.Internal.Base.return
+                                      @m
+                                      $dMonad
+                                      @(IEWildcard, GHC.Internal.Types.Bool)
+                                      (h y', GHC.Internal.Types.True)))
+                                (GHC.Internal.Base.return
+                                   @m
+                                   $dMonad
+                                   @(IEWildcard, GHC.Internal.Types.Bool)
+                                   (h a1, GHC.Internal.Types.False))
+                           GHC.Internal.Types.True
+                           -> GHC.Internal.Base.return
+                                @m
+                                $dMonad
+                                @(IEWildcard, GHC.Internal.Types.Bool)
+                                (h a1, GHC.Internal.Types.True) } }) })
+                (\ (ds['GHC.Internal.Types.Many] :: (IEWildcard,
+                                                     GHC.Internal.Types.Bool)) ->
+                 case ds of wild { (,) x' b ->
+                 case b of wild1 {
+                   GHC.Internal.Types.False -> lvl21
+                   GHC.Internal.Types.True
+                   -> GHC.Internal.Base.return @m $dMonad @IEWildcard x' } })]
+692675176f9c89ee3d944dbac8eda156
+  $fDataIEWildcard_$cgmapMp ::
+    GHC.Internal.Base.MonadPlus m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> IEWildcard -> m IEWildcard
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,1P(A,SC(S,C(1,L)),A,L),ML,LC(S,C(1,L)))><MC(1,C(1,L))><ML>,
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonadPlus['GHC.Internal.Types.Many] :: GHC.Internal.Base.MonadPlus
+                                                            m)
+                (eta['GHC.Internal.Types.Many] :: forall d.
+                                                  GHC.Internal.Data.Data.Data d =>
+                                                  d -> m d)
+                (eta1['GHC.Internal.Types.Many] :: IEWildcard) ->
+              let {
+                lvl21 :: m IEWildcard NotJoinPoint []
+                = GHC.Internal.Base.mzero @m $dMonadPlus @IEWildcard
+              } in
+              let {
+                $dMonad :: GHC.Internal.Base.Monad m NotJoinPoint []
+                = GHC.Internal.Base.$p2MonadPlus @m $dMonadPlus
+              } in
+              GHC.Internal.Base.>>=
+                @m
+                $dMonad
+                @(IEWildcard, GHC.Internal.Types.Bool)
+                @IEWildcard
+                (case eta1 of wild {
+                   NoIEWildcard
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(IEWildcard, GHC.Internal.Types.Bool)
+                        $fDataIEWildcard3
+                   IEWildcard a1
+                   -> let {
+                        lvl22 :: m GHC.Internal.Types.Int NotJoinPoint []
+                        = eta @GHC.Internal.Types.Int GHC.Internal.Data.Data.$fDataInt a1
+                      } in
+                      GHC.Internal.Base.>>=
+                        @m
+                        $dMonad
+                        @(GHC.Internal.Types.Int -> IEWildcard, GHC.Internal.Types.Bool)
+                        @(IEWildcard, GHC.Internal.Types.Bool)
+                        (GHC.Internal.Base.return
+                           @m
+                           $dMonad
+                           @(GHC.Internal.Types.Int -> IEWildcard, GHC.Internal.Types.Bool)
+                           $fDataIEWildcard1)
+                        (\ (ds1['GHC.Internal.Types.Many] :: (GHC.Internal.Types.Int
+                                                              -> IEWildcard,
+                                                              GHC.Internal.Types.Bool)) ->
+                         case ds1 of wild1 { (,) h b1 ->
+                         GHC.Internal.Base.mplus
+                           @m
+                           $dMonadPlus
+                           @(IEWildcard, GHC.Internal.Types.Bool)
+                           (GHC.Internal.Base.>>=
+                              @m
+                              $dMonad
+                              @GHC.Internal.Types.Int
+                              @(IEWildcard, GHC.Internal.Types.Bool)
+                              lvl22
+                              (\ (y'['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int) ->
+                               GHC.Internal.Base.return
+                                 @m
+                                 $dMonad
+                                 @(IEWildcard, GHC.Internal.Types.Bool)
+                                 (h y', GHC.Internal.Types.True)))
+                           (GHC.Internal.Base.return
+                              @m
+                              $dMonad
+                              @(IEWildcard, GHC.Internal.Types.Bool)
+                              (h a1, b1)) }) })
+                (\ (ds['GHC.Internal.Types.Many] :: (IEWildcard,
+                                                     GHC.Internal.Types.Bool)) ->
+                 case ds of wild { (,) x' b ->
+                 case b of wild1 {
+                   GHC.Internal.Types.False -> lvl21
+                   GHC.Internal.Types.True
+                   -> GHC.Internal.Base.return @m $dMonad @IEWildcard x' } })]
+45b8b6d50315f943d2f709cd6fe6a071
+  $fDataIEWildcard_$cgmapQ ::
+    (forall d. GHC.Internal.Data.Data.Data d => d -> u)
+    -> IEWildcard -> [u]
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <MC(1,C(1,L))><1L>,
+   Unfolding: Core: <vanilla>
+              \ @u
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> u)
+                (eta['GHC.Internal.Types.Many] :: IEWildcard) ->
+              case eta of wild {
+                NoIEWildcard -> GHC.Internal.Types.[] @u
+                IEWildcard a1
+                -> GHC.Internal.Types.:
+                     @u
+                     (f @GHC.Internal.Types.Int GHC.Internal.Data.Data.$fDataInt a1)
+                     (GHC.Internal.Types.[] @u) }]
+f2e302eee82d91fbb19dc77f3286b8fb
+  $fDataIEWildcard_$cgmapQi ::
+    GHC.Internal.Types.Int
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> u)
+    -> IEWildcard
+    -> u
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <1!P(1L)><1C(1,C(1,L))><1L>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @u
+                (eta['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int)
+                (eta1['GHC.Internal.Types.Many] :: forall d.
+                                                   GHC.Internal.Data.Data.Data d =>
+                                                   d -> u)
+                (eta2['GHC.Internal.Types.Many] :: IEWildcard) ->
+              case eta2 of wild {
+                NoIEWildcard -> $fDataIEWildcard4 @u
+                IEWildcard a1
+                -> case eta of wild1 { GHC.Internal.Types.I# x ->
+                   case x of wild2 {
+                     DEFAULT -> $fDataIEWildcard4 @u
+                     0#
+                     -> eta1
+                          @GHC.Internal.Types.Int
+                          GHC.Internal.Data.Data.$fDataInt
+                          a1 } } }]
+b6fd18f442285e62afffc7823c7a4936
+  $fDataIEWildcard_$cgmapQr ::
+    (r' -> r -> r)
+    -> r
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> r')
+    -> IEWildcard
+    -> r
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <MC(1,C(1,L))><L><MC(1,C(1,L))><1L>,
+   Unfolding: Core: <vanilla>
+              \ @r
+                @r'
+                (o['GHC.Internal.Types.Many] :: r' -> r -> r)
+                (r0['GHC.Internal.Types.Many] :: r)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> r')
+                (x0['GHC.Internal.Types.Many] :: IEWildcard) ->
+              case x0 of wild {
+                NoIEWildcard -> r0
+                IEWildcard a1
+                -> o (f @GHC.Internal.Types.Int
+                        GHC.Internal.Data.Data.$fDataInt
+                        a1)
+                     r0 }]
+49f0bada01107ba9383f63cb650f61ae
+  $fDataIEWildcard_$cgunfold ::
+    (forall b r. GHC.Internal.Data.Data.Data b => c (b -> r) -> c r)
+    -> (forall r. r -> c r)
+    -> GHC.Internal.Data.Data.Constr
+    -> c IEWildcard
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <MC(1,C(1,L))><MC(1,L)><1L>,
+   Unfolding: Core: <vanilla>
+              \ @c :: * -> *
+                (k['GHC.Internal.Types.Many] :: forall b r.
+                                                GHC.Internal.Data.Data.Data b =>
+                                                c (b -> r) -> c r)
+                (z['GHC.Internal.Types.Many] :: forall r. r -> c r)
+                (c1['GHC.Internal.Types.Many] :: GHC.Internal.Data.Data.Constr) ->
+              case c1 of wild { GHC.Internal.Data.Data.Constr ds ds1 ds2 ds3 ds4 ->
+              case ds of wild1 {
+                DEFAULT
+                -> case GHC.Internal.Data.Data.$fData:+:20 wild
+                   ret_ty (c IEWildcard)
+                   of {}
+                GHC.Internal.Data.Data.AlgConstr idx
+                -> case idx of wild2 { GHC.Internal.Types.I# ds7 ->
+                   case ds7 of ds8 {
+                     DEFAULT
+                     -> k @GHC.Internal.Types.Int
+                          @IEWildcard
+                          GHC.Internal.Data.Data.$fDataInt
+                          (z @(GHC.Internal.Types.Int -> IEWildcard) $fDataIEWildcard2)
+                     1# -> z @IEWildcard NoIEWildcard } } } }]
+0265b1ea1c8eb76d8606fec4e79aab49
+  $fDataIEWildcard_$ctoConstr ::
+    IEWildcard -> GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: IEWildcard) ->
+              case ds of wild {
+                NoIEWildcard -> $fDataIEWildcard17
+                IEWildcard ds1 -> $fDataIEWildcard12 }]
+5d46ea199de871d5144e20e14f7d56f1
+  $fDataImportDeclLevel ::
+    GHC.Internal.Data.Data.Data ImportDeclLevel
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Data.Data.C:Data],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @ImportDeclLevel
+                (GHC.Internal.Data.Typeable.Internal.C:Typeable
+                   @(*)
+                   @ImportDeclLevel
+                   $fDataImportDeclLevel16)
+                $fDataImportDeclLevel_$cgfoldl
+                $fDataImportDeclLevel_$cgunfold
+                $fDataImportDeclLevel_$ctoConstr
+                $fDataImportDeclLevel_$cdataTypeOf
+                $fDataImportDeclLevel_$cdataCast1
+                $fDataImportDeclLevel_$cdataCast2
+                $fDataImportDeclLevel4
+                $fDataImportDeclLevel3
+                  `cast`
+                (forall (r :: <*>_N) (r' :: <*>_N).
+                 <r -> r' -> r>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <r>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <forall d.
+                                                     GHC.Internal.Data.Data.Data d =>
+                                                     d -> r'>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <ImportDeclLevel>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R GHC.Internal.Data.Functor.Const.N:Const
+                                                        <*>_N <r>_R <ImportDeclLevel>_P)
+                $fDataImportDeclLevel_$cgmapQr
+                $fDataImportDeclLevel_$cgmapQ
+                $fDataImportDeclLevel_$cgmapQi
+                $fDataImportDeclLevel_$cgmapM
+                $fDataImportDeclLevel_$cgmapMp
+                $fDataImportDeclLevel_$cgmapMo]
+dc5603bfc8b6abd42c97f1d960c34042
+  $fDataImportDeclLevel1 ::
+    (ImportDeclLevel, GHC.Internal.Types.Bool)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[(,)],
+   Unfolding: Core: <vanilla>
+              (ImportDeclSplice, GHC.Internal.Types.False)]
+e0bf36f6cfc1e291402c2538ab7fa779
+  $fDataImportDeclLevel10 :: GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.Constr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.Constr
+                $fDataIEWildcard15
+                $fDataImportDeclLevel11
+                (GHC.Internal.Types.[] @GHC.Internal.Base.String)
+                GHC.Internal.Data.Data.Prefix
+                $fDataImportDeclLevel5]
+1ec078393b663194c26bb07931ab05f6
+  $fDataImportDeclLevel11 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataImportDeclLevel12]
+6fca225edece85037f230503b7690568
+  $fDataImportDeclLevel12 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ImportDeclSplice"#]
+97bfe6a2461c4cdc01fc4e8dee4f7627
+  $fDataImportDeclLevel13 :: GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.Constr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.Constr
+                $fDataIEWildcard20
+                $fDataImportDeclLevel14
+                (GHC.Internal.Types.[] @GHC.Internal.Base.String)
+                GHC.Internal.Data.Data.Prefix
+                $fDataImportDeclLevel5]
+ff35b6b2a46ac94eb3a76498ff1bc46a
+  $fDataImportDeclLevel14 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataImportDeclLevel15]
+889004e950b682a273dbc93f4789a64d
+  $fDataImportDeclLevel15 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ImportDeclQuote"#]
+2f2f83536455f476e7da5ab6266f82ae
+  $fDataImportDeclLevel16 ::
+    GHC.Internal.Data.Typeable.Internal.TypeRep ImportDeclLevel
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Typeable.Internal.mkTrCon
+                @(*)
+                @ImportDeclLevel
+                $tcImportDeclLevel
+                (GHC.Internal.Types.[]
+                   @GHC.Internal.Data.Typeable.Internal.SomeTypeRep)]
+676a06ffa0d4ae4350502ff9990c1388
+  $fDataImportDeclLevel2 ::
+    (ImportDeclLevel, GHC.Internal.Types.Bool)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[(,)],
+   Unfolding: Core: <vanilla>
+              (ImportDeclQuote, GHC.Internal.Types.False)]
+e547139d2101c33fc30b43205657cf2c
+  $fDataImportDeclLevel3 ::
+    (r -> r' -> r)
+    -> r
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> r')
+    -> ImportDeclLevel
+    -> GHC.Internal.Data.Functor.Const.Const r ImportDeclLevel
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <A><1L><A><1A>,
+   Unfolding: Core: StableSystem <4,TrueTrue>
+              \ @r
+                @r'
+                (o['GHC.Internal.Types.Many] :: r -> r' -> r)
+                (r1['GHC.Internal.Types.Many] :: r)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> r')
+                (x['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+              case x of wild { DEFAULT ->
+              r1
+                `cast`
+              (Sym (GHC.Internal.Data.Functor.Const.N:Const
+                        <*>_N <r>_R <ImportDeclLevel>_P)) }]
+d29fe893976a721379ca9955f18ef8b8
+  $fDataImportDeclLevel4 ::
+    (forall b. GHC.Internal.Data.Data.Data b => b -> b)
+    -> ImportDeclLevel -> ImportDeclLevel
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <A><1L>,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ (f['GHC.Internal.Types.Many] :: forall b.
+                                                GHC.Internal.Data.Data.Data b =>
+                                                b -> b)
+                (x0['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+              x0]
+0cc3cf1a06837eb421f344ee875f2b68
+  $fDataImportDeclLevel5 :: GHC.Internal.Data.Data.DataType
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.DataType],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.DataType
+                $fDataImportDeclLevel8
+                $fDataImportDeclLevel6]
+796605840d50091febef6ba194d35224
+  $fDataImportDeclLevel6 :: GHC.Internal.Data.Data.DataRep
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.AlgRep],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.AlgRep $fDataImportDeclLevel7]
+908d95c339e57766f2347c5d6a2a3260
+  $fDataImportDeclLevel7 :: [GHC.Internal.Data.Data.Constr]
+  [LambdaFormInfo: LFCon[:]]
+b94401ae6e87ea977a8c9f806f5484a2
+  $fDataImportDeclLevel8 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataImportDeclLevel9]
+1c8f20e68db5c9905ccfd35690bb6d84
+  $fDataImportDeclLevel9 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "Language.Haskell.Syntax.ImpExp.ImportDeclLevel"#]
+305a01033ecdf52d57ccd5e9e9c87751
+  $fDataImportDeclLevelStyle ::
+    GHC.Internal.Data.Data.Data ImportDeclLevelStyle
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Data.Data.C:Data],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @ImportDeclLevelStyle
+                (GHC.Internal.Data.Typeable.Internal.C:Typeable
+                   @(*)
+                   @ImportDeclLevelStyle
+                   $fDataImportDeclLevelStyle24)
+                $fDataImportDeclLevelStyle_$cgfoldl
+                $fDataImportDeclLevelStyle_$cgunfold
+                $fDataImportDeclLevelStyle_$ctoConstr
+                $fDataImportDeclLevelStyle_$cdataTypeOf
+                $fDataImportDeclLevelStyle_$cdataCast1
+                $fDataImportDeclLevelStyle_$cdataCast2
+                $fDataImportDeclLevelStyle7
+                  `cast`
+                (<forall b. GHC.Internal.Data.Data.Data b => b -> b>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <ImportDeclLevelStyle>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R GHC.Internal.Data.Functor.Identity.N:Identity
+                                                        <ImportDeclLevelStyle>_R)
+                $fDataImportDeclLevelStyle6
+                  `cast`
+                (forall (r :: <*>_N) (r' :: <*>_N).
+                 <r -> r' -> r>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <r>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <forall d.
+                                                     GHC.Internal.Data.Data.Data d =>
+                                                     d -> r'>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <ImportDeclLevelStyle>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R GHC.Internal.Data.Functor.Const.N:Const
+                                                        <*>_N <r>_R <ImportDeclLevelStyle>_P)
+                $fDataImportDeclLevelStyle_$cgmapQr
+                $fDataImportDeclLevelStyle_$cgmapQ
+                $fDataImportDeclLevelStyle_$cgmapQi
+                $fDataImportDeclLevelStyle_$cgmapM
+                $fDataImportDeclLevelStyle_$cgmapMp
+                $fDataImportDeclLevelStyle_$cgmapMo]
+e14afdd299ac8a3789f6abb1f42e59f4
+  $fDataImportDeclLevelStyle1 ::
+    (ImportDeclLevelStyle, GHC.Internal.Types.Bool)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[(,)],
+   Unfolding: Core: <vanilla> (NotLevelled, GHC.Internal.Types.False)]
+a73daf2cb5d861915f4607cc3891b8d1
+  $fDataImportDeclLevelStyle10 :: [GHC.Internal.Data.Data.Constr]
+  [LambdaFormInfo: LFCon[:]]
+f352e3ad092e1ad7e9ba81c4e31111ed
+  $fDataImportDeclLevelStyle11 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataImportDeclLevelStyle12]
+b7699293a8a07877282809f9d744a7b4
+  $fDataImportDeclLevelStyle12 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "Language.Haskell.Syntax.ImpExp.ImportDeclLevelStyle"#]
+68942407ac021614b903f55929e56e65
+  $fDataImportDeclLevelStyle13 :: GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.Constr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.Constr
+                $fDataImportDeclLevelStyle16
+                $fDataImportDeclLevelStyle14
+                (GHC.Internal.Types.[] @GHC.Internal.Base.String)
+                GHC.Internal.Data.Data.Prefix
+                $fDataImportDeclLevelStyle8]
+6bfc347ccbd13fc288045f96ae45de70
+  $fDataImportDeclLevelStyle14 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataImportDeclLevelStyle15]
+5ceb5de2a28558963651a4d6a19dd166
+  $fDataImportDeclLevelStyle15 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "NotLevelled"#]
+be96273d4fb6187c63dbb8d2cff37193
+  $fDataImportDeclLevelStyle16 :: GHC.Internal.Data.Data.ConstrRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Data.Data.AlgConstr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.AlgConstr $fDataImportDeclLevelStyle17]
+31249919e36b425c18d664b43a9835de
+  $fDataImportDeclLevelStyle17 :: GHC.Internal.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.I# 3#]
+ca36832b5d1594e6ffc7d3c803d51835
+  $fDataImportDeclLevelStyle18 :: GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.Constr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.Constr
+                $fDataIEWildcard15
+                $fDataImportDeclLevelStyle19
+                (GHC.Internal.Types.[] @GHC.Internal.Base.String)
+                GHC.Internal.Data.Data.Prefix
+                $fDataImportDeclLevelStyle8]
+cd537966e614594747a4241c747a7e06
+  $fDataImportDeclLevelStyle19 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataImportDeclLevelStyle20]
+e41820cfbde682c34bb8d06107e2b7cb
+  $fDataImportDeclLevelStyle2 ::
+    (ImportDeclLevel -> ImportDeclLevelStyle, GHC.Internal.Types.Bool)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[(,)],
+   Unfolding: Core: <vanilla>
+              ($fDataImportDeclLevelStyle3, GHC.Internal.Types.False)]
+17aa04a09334891aa4ba001d9f807881
+  $fDataImportDeclLevelStyle20 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "LevelStylePost"#]
+cd50b6201833eda2b60e6acb34357632
+  $fDataImportDeclLevelStyle21 :: GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.Constr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.Constr
+                $fDataIEWildcard20
+                $fDataImportDeclLevelStyle22
+                (GHC.Internal.Types.[] @GHC.Internal.Base.String)
+                GHC.Internal.Data.Data.Prefix
+                $fDataImportDeclLevelStyle8]
+f31f92db78cdd69cb6134acbf031a90e
+  $fDataImportDeclLevelStyle22 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataImportDeclLevelStyle23]
+2953531d58eb1c3abf6a2f06529edd92
+  $fDataImportDeclLevelStyle23 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "LevelStylePre"#]
+b0d51880df38718965a28799b39dda8b
+  $fDataImportDeclLevelStyle24 ::
+    GHC.Internal.Data.Typeable.Internal.TypeRep ImportDeclLevelStyle
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Typeable.Internal.mkTrCon
+                @(*)
+                @ImportDeclLevelStyle
+                $tcImportDeclLevelStyle
+                (GHC.Internal.Types.[]
+                   @GHC.Internal.Data.Typeable.Internal.SomeTypeRep)]
+67d3a79639827aab56c97f2fbe01355c
+  $fDataImportDeclLevelStyle3 ::
+    ImportDeclLevel -> ImportDeclLevelStyle
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <L>, CPR: 2,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+              LevelStylePost ds]
+2b07b4a0b20a2ad96cdbc897556f8b02
+  $fDataImportDeclLevelStyle4 ::
+    (ImportDeclLevel -> ImportDeclLevelStyle, GHC.Internal.Types.Bool)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[(,)],
+   Unfolding: Core: <vanilla>
+              ($fDataImportDeclLevelStyle5, GHC.Internal.Types.False)]
+de103172e35a9686f87a1b0d17bf8ed8
+  $fDataImportDeclLevelStyle5 ::
+    ImportDeclLevel -> ImportDeclLevelStyle
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <L>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+              LevelStylePre ds]
+765ee1143ec78679077c6db8bc161e90
+  $fDataImportDeclLevelStyle6 ::
+    (r -> r' -> r)
+    -> r
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> r')
+    -> ImportDeclLevelStyle
+    -> GHC.Internal.Data.Functor.Const.Const r ImportDeclLevelStyle
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <MC(1,C(1,L))><L><MC(1,C(1,L))><1L>,
+   Unfolding: Core: <vanilla>
+              \ @r
+                @r'
+                (o['GHC.Internal.Types.Many] :: r -> r' -> r)
+                (r1['GHC.Internal.Types.Many] :: r)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> r')
+                (eta['GHC.Internal.Types.Many] :: ImportDeclLevelStyle) ->
+              case eta of wild {
+                LevelStylePre a1
+                -> (o r1 (f @ImportDeclLevel $fDataImportDeclLevel a1))
+                     `cast`
+                   (Sym (GHC.Internal.Data.Functor.Const.N:Const
+                             <*>_N <r>_R <ImportDeclLevelStyle>_P))
+                LevelStylePost a1
+                -> (o r1 (f @ImportDeclLevel $fDataImportDeclLevel a1))
+                     `cast`
+                   (Sym (GHC.Internal.Data.Functor.Const.N:Const
+                             <*>_N <r>_R <ImportDeclLevelStyle>_P))
+                NotLevelled
+                -> r1
+                     `cast`
+                   (Sym (GHC.Internal.Data.Functor.Const.N:Const
+                             <*>_N <r>_R <ImportDeclLevelStyle>_P)) }]
+a3f7d8705f1507b104ee0403df0259f2
+  $fDataImportDeclLevelStyle7 ::
+    (forall b. GHC.Internal.Data.Data.Data b => b -> b)
+    -> ImportDeclLevelStyle
+    -> GHC.Internal.Data.Functor.Identity.Identity ImportDeclLevelStyle
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <MC(1,C(1,L))><1L>,
+   Unfolding: Core: <vanilla>
+              \ (f['GHC.Internal.Types.Many] :: forall b.
+                                                GHC.Internal.Data.Data.Data b =>
+                                                b -> b)
+                (x0['GHC.Internal.Types.Many] :: ImportDeclLevelStyle) ->
+              case x0 of wild {
+                LevelStylePre a1
+                -> (LevelStylePre (f @ImportDeclLevel $fDataImportDeclLevel a1))
+                     `cast`
+                   (Sym (GHC.Internal.Data.Functor.Identity.N:Identity
+                             <ImportDeclLevelStyle>_R))
+                LevelStylePost a1
+                -> (LevelStylePost (f @ImportDeclLevel $fDataImportDeclLevel a1))
+                     `cast`
+                   (Sym (GHC.Internal.Data.Functor.Identity.N:Identity
+                             <ImportDeclLevelStyle>_R))
+                NotLevelled
+                -> NotLevelled
+                     `cast`
+                   (Sym (GHC.Internal.Data.Functor.Identity.N:Identity
+                             <ImportDeclLevelStyle>_R)) }]
+89d7adb9ef8c3ddceeb2063e6097a9e9
+  $fDataImportDeclLevelStyle8 :: GHC.Internal.Data.Data.DataType
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.DataType],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.DataType
+                $fDataImportDeclLevelStyle11
+                $fDataImportDeclLevelStyle9]
+e433bb230f0d9d1cc53c0abb7a8cee3f
+  $fDataImportDeclLevelStyle9 :: GHC.Internal.Data.Data.DataRep
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.AlgRep],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.AlgRep $fDataImportDeclLevelStyle10]
+b0e2d16010f84f6e43a67d1afc8dd1cd
+  $fDataImportDeclLevelStyle_$cdataCast1 ::
+    GHC.Internal.Data.Typeable.Internal.Typeable t =>
+    (forall d. GHC.Internal.Data.Data.Data d => c (t d))
+    -> GHC.Internal.Maybe.Maybe (c ImportDeclLevelStyle)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @t :: * -> *
+                @c :: * -> *
+                ($dTypeable['GHC.Internal.Types.Many] :: GHC.Internal.Data.Typeable.Internal.Typeable
+                                                           t)
+                (ds['GHC.Internal.Types.Many] :: forall d.
+                                                 GHC.Internal.Data.Data.Data d =>
+                                                 c (t d)) ->
+              GHC.Internal.Maybe.Nothing @(c ImportDeclLevelStyle)]
+3666feb669a418ed50b953ea121baf0c
+  $fDataImportDeclLevelStyle_$cdataCast2 ::
+    GHC.Internal.Data.Typeable.Internal.Typeable t =>
+    (forall d e.
+     (GHC.Internal.Data.Data.Data d, GHC.Internal.Data.Data.Data e) =>
+     c (t d e))
+    -> GHC.Internal.Maybe.Maybe (c ImportDeclLevelStyle)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @t :: * -> * -> *
+                @c :: * -> *
+                ($dTypeable['GHC.Internal.Types.Many] :: GHC.Internal.Data.Typeable.Internal.Typeable
+                                                           t)
+                (ds['GHC.Internal.Types.Many] :: forall d e.
+                                                 (GHC.Internal.Data.Data.Data d,
+                                                  GHC.Internal.Data.Data.Data e) =>
+                                                 c (t d e)) ->
+              GHC.Internal.Maybe.Nothing @(c ImportDeclLevelStyle)]
+160f2e5b75aebc867e23a79be92d5b60
+  $fDataImportDeclLevelStyle_$cdataTypeOf ::
+    ImportDeclLevelStyle -> GHC.Internal.Data.Data.DataType
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <A>,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: ImportDeclLevelStyle) ->
+              $fDataImportDeclLevelStyle8]
+9f76a020d9b884ef504fe6078435a123
+  $fDataImportDeclLevelStyle_$cgfoldl ::
+    (forall d b.
+     GHC.Internal.Data.Data.Data d =>
+     c (d -> b) -> d -> c b)
+    -> (forall g. g -> c g)
+    -> ImportDeclLevelStyle
+    -> c ImportDeclLevelStyle
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <MC(1,C(1,C(1,L)))><MC(1,L)><1L>,
+   Unfolding: Core: <vanilla>
+              \ @c :: * -> *
+                (k['GHC.Internal.Types.Many] :: forall d b.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                c (d -> b) -> d -> c b)
+                (z['GHC.Internal.Types.Many] :: forall g. g -> c g)
+                (ds['GHC.Internal.Types.Many] :: ImportDeclLevelStyle) ->
+              case ds of wild {
+                LevelStylePre a1
+                -> k @ImportDeclLevel
+                     @ImportDeclLevelStyle
+                     $fDataImportDeclLevel
+                     (z @(ImportDeclLevel -> ImportDeclLevelStyle)
+                        $fDataImportDeclLevelStyle5)
+                     a1
+                LevelStylePost a1
+                -> k @ImportDeclLevel
+                     @ImportDeclLevelStyle
+                     $fDataImportDeclLevel
+                     (z @(ImportDeclLevel -> ImportDeclLevelStyle)
+                        $fDataImportDeclLevelStyle3)
+                     a1
+                NotLevelled -> z @ImportDeclLevelStyle NotLevelled }]
+84e9973291cb7f4cff3912b59432da80
+  $fDataImportDeclLevelStyle_$cgmapM ::
+    GHC.Internal.Base.Monad m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> ImportDeclLevelStyle -> m ImportDeclLevelStyle
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,LC(S,C(1,L)),A,L)><MC(1,C(1,L))><1L>,
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonad['GHC.Internal.Types.Many] :: GHC.Internal.Base.Monad m)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> m d)
+                (eta['GHC.Internal.Types.Many] :: ImportDeclLevelStyle) ->
+              let {
+                $sk :: forall b. m (ImportDeclLevel -> b) -> ImportDeclLevel -> m b
+                  NotJoinPoint [Arity: 2, Strictness: <L><L>]
+                = \ @b
+                    (c['GHC.Internal.Types.Many] :: m (ImportDeclLevel -> b))[OneShot]
+                    (x['GHC.Internal.Types.Many] :: ImportDeclLevel)[OneShot] ->
+                  let {
+                    lvl21 :: m ImportDeclLevel NotJoinPoint []
+                    = f @ImportDeclLevel $fDataImportDeclLevel x
+                  } in
+                  GHC.Internal.Base.>>=
+                    @m
+                    $dMonad
+                    @(ImportDeclLevel -> b)
+                    @b
+                    c
+                    (\ (c'['GHC.Internal.Types.Many] :: ImportDeclLevel -> b) ->
+                     GHC.Internal.Base.>>=
+                       @m
+                       $dMonad
+                       @ImportDeclLevel
+                       @b
+                       lvl21
+                       (\ (x'['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+                        GHC.Internal.Base.return @m $dMonad @b (c' x')))
+              } in
+              case eta of wild {
+                LevelStylePre a1
+                -> $sk
+                     @ImportDeclLevelStyle
+                     (GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(ImportDeclLevel -> ImportDeclLevelStyle)
+                        $fDataImportDeclLevelStyle5)
+                     a1
+                LevelStylePost a1
+                -> $sk
+                     @ImportDeclLevelStyle
+                     (GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(ImportDeclLevel -> ImportDeclLevelStyle)
+                        $fDataImportDeclLevelStyle3)
+                     a1
+                NotLevelled
+                -> GHC.Internal.Base.return
+                     @m
+                     $dMonad
+                     @ImportDeclLevelStyle
+                     NotLevelled }]
+407ca2b3d9baf6f5ce4c1bb9f61f6893
+  $fDataImportDeclLevelStyle_$cgmapMo ::
+    GHC.Internal.Base.MonadPlus m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> ImportDeclLevelStyle -> m ImportDeclLevelStyle
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,1P(A,SC(S,C(1,L)),A,L),ML,LC(S,C(1,L)))><MC(1,C(1,L))><ML>]
+94e1efe1cb43b920203b24dde4911d32
+  $fDataImportDeclLevelStyle_$cgmapMp ::
+    GHC.Internal.Base.MonadPlus m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> ImportDeclLevelStyle -> m ImportDeclLevelStyle
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,1P(A,SC(S,C(1,L)),A,L),ML,LC(S,C(1,L)))><MC(1,C(1,L))><ML>,
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonadPlus['GHC.Internal.Types.Many] :: GHC.Internal.Base.MonadPlus
+                                                            m)
+                (eta['GHC.Internal.Types.Many] :: forall d.
+                                                  GHC.Internal.Data.Data.Data d =>
+                                                  d -> m d)
+                (eta1['GHC.Internal.Types.Many] :: ImportDeclLevelStyle) ->
+              let {
+                lvl21 :: m ImportDeclLevelStyle NotJoinPoint []
+                = GHC.Internal.Base.mzero @m $dMonadPlus @ImportDeclLevelStyle
+              } in
+              let {
+                $dMonad :: GHC.Internal.Base.Monad m NotJoinPoint []
+                = GHC.Internal.Base.$p2MonadPlus @m $dMonadPlus
+              } in
+              GHC.Internal.Base.>>=
+                @m
+                $dMonad
+                @(ImportDeclLevelStyle, GHC.Internal.Types.Bool)
+                @ImportDeclLevelStyle
+                (let {
+                   $sk :: forall b.
+                          GHC.Internal.Data.Data.Mp m (ImportDeclLevel -> b)
+                          -> ImportDeclLevel -> m (b, GHC.Internal.Types.Bool)
+                     NotJoinPoint [Arity: 2, Strictness: <L><L>]
+                   = \ @b
+                       (ds['GHC.Internal.Types.Many] :: GHC.Internal.Data.Data.Mp
+                                                          m (ImportDeclLevel -> b))[OneShot]
+                       (y['GHC.Internal.Types.Many] :: ImportDeclLevel)[OneShot] ->
+                     let {
+                       lvl22 :: m ImportDeclLevel NotJoinPoint []
+                       = eta @ImportDeclLevel $fDataImportDeclLevel y
+                     } in
+                     GHC.Internal.Base.>>=
+                       @m
+                       $dMonad
+                       @(ImportDeclLevel -> b, GHC.Internal.Types.Bool)
+                       @(b, GHC.Internal.Types.Bool)
+                       ds
+                         `cast`
+                       (GHC.Internal.Data.Data.N:Mp <m>_R <ImportDeclLevel -> b>_N)
+                       (\ (ds1['GHC.Internal.Types.Many] :: (ImportDeclLevel -> b,
+                                                             GHC.Internal.Types.Bool)) ->
+                        case ds1 of wild { (,) h b1 ->
+                        GHC.Internal.Base.mplus
+                          @m
+                          $dMonadPlus
+                          @(b, GHC.Internal.Types.Bool)
+                          (GHC.Internal.Base.>>=
+                             @m
+                             $dMonad
+                             @ImportDeclLevel
+                             @(b, GHC.Internal.Types.Bool)
+                             lvl22
+                             (\ (y'['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+                              GHC.Internal.Base.return
+                                @m
+                                $dMonad
+                                @(b, GHC.Internal.Types.Bool)
+                                (h y', GHC.Internal.Types.True)))
+                          (GHC.Internal.Base.return
+                             @m
+                             $dMonad
+                             @(b, GHC.Internal.Types.Bool)
+                             (h y, b1)) })
+                 } in
+                 case eta1 of wild {
+                   LevelStylePre a1
+                   -> $sk
+                        @ImportDeclLevelStyle
+                        (GHC.Internal.Base.return
+                           @m
+                           $dMonad
+                           @(ImportDeclLevel -> ImportDeclLevelStyle, GHC.Internal.Types.Bool)
+                           $fDataImportDeclLevelStyle4)
+                          `cast`
+                        (Sym (GHC.Internal.Data.Data.N:Mp
+                                  <m>_R <ImportDeclLevel -> ImportDeclLevelStyle>_N))
+                        a1
+                   LevelStylePost a1
+                   -> $sk
+                        @ImportDeclLevelStyle
+                        (GHC.Internal.Base.return
+                           @m
+                           $dMonad
+                           @(ImportDeclLevel -> ImportDeclLevelStyle, GHC.Internal.Types.Bool)
+                           $fDataImportDeclLevelStyle2)
+                          `cast`
+                        (Sym (GHC.Internal.Data.Data.N:Mp
+                                  <m>_R <ImportDeclLevel -> ImportDeclLevelStyle>_N))
+                        a1
+                   NotLevelled
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(ImportDeclLevelStyle, GHC.Internal.Types.Bool)
+                        $fDataImportDeclLevelStyle1 })
+                (\ (ds['GHC.Internal.Types.Many] :: (ImportDeclLevelStyle,
+                                                     GHC.Internal.Types.Bool)) ->
+                 case ds of wild { (,) x' b ->
+                 case b of wild1 {
+                   GHC.Internal.Types.False -> lvl21
+                   GHC.Internal.Types.True
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @ImportDeclLevelStyle
+                        x' } })]
+f7a06444c8ed2c7061fb1a6a583ad16b
+  $fDataImportDeclLevelStyle_$cgmapQ ::
+    (forall d. GHC.Internal.Data.Data.Data d => d -> u)
+    -> ImportDeclLevelStyle -> [u]
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <MC(1,C(1,L))><1L>,
+   Unfolding: Core: <vanilla>
+              \ @u
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> u)
+                (eta['GHC.Internal.Types.Many] :: ImportDeclLevelStyle) ->
+              case eta of wild {
+                LevelStylePre a1
+                -> GHC.Internal.Types.:
+                     @u
+                     (f @ImportDeclLevel $fDataImportDeclLevel a1)
+                     (GHC.Internal.Types.[] @u)
+                LevelStylePost a1
+                -> GHC.Internal.Types.:
+                     @u
+                     (f @ImportDeclLevel $fDataImportDeclLevel a1)
+                     (GHC.Internal.Types.[] @u)
+                NotLevelled -> GHC.Internal.Types.[] @u }]
+f54ae841b10ccb34f178f446b157118e
+  $fDataImportDeclLevelStyle_$cgmapQi ::
+    GHC.Internal.Types.Int
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> u)
+    -> ImportDeclLevelStyle
+    -> u
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <1!P(1L)><1C(1,C(1,L))><1L>, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @u
+                (eta['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int)
+                (eta1['GHC.Internal.Types.Many] :: forall d.
+                                                   GHC.Internal.Data.Data.Data d =>
+                                                   d -> u)
+                (eta2['GHC.Internal.Types.Many] :: ImportDeclLevelStyle) ->
+              case eta of wild { GHC.Internal.Types.I# ww ->
+              $w$cgmapQi @u ww eta1 eta2 }]
+658db298ea80bd4e3b952072f819aaa0
+  $fDataImportDeclLevelStyle_$cgmapQr ::
+    (r' -> r -> r)
+    -> r
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> r')
+    -> ImportDeclLevelStyle
+    -> r
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <MC(1,C(1,L))><L><MC(1,C(1,L))><1L>,
+   Unfolding: Core: <vanilla>
+              \ @r
+                @r'
+                (o['GHC.Internal.Types.Many] :: r' -> r -> r)
+                (r0['GHC.Internal.Types.Many] :: r)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> r')
+                (x0['GHC.Internal.Types.Many] :: ImportDeclLevelStyle) ->
+              case x0 of wild {
+                LevelStylePre a1
+                -> o (f @ImportDeclLevel $fDataImportDeclLevel a1) r0
+                LevelStylePost a1
+                -> o (f @ImportDeclLevel $fDataImportDeclLevel a1) r0
+                NotLevelled -> r0 }]
+eb2ab6f36f9bc93c81973719029b6749
+  $fDataImportDeclLevelStyle_$cgunfold ::
+    (forall b r. GHC.Internal.Data.Data.Data b => c (b -> r) -> c r)
+    -> (forall r. r -> c r)
+    -> GHC.Internal.Data.Data.Constr
+    -> c ImportDeclLevelStyle
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <MC(1,C(1,L))><MC(1,L)><1L>,
+   Unfolding: Core: <vanilla>
+              \ @c :: * -> *
+                (k['GHC.Internal.Types.Many] :: forall b r.
+                                                GHC.Internal.Data.Data.Data b =>
+                                                c (b -> r) -> c r)
+                (z['GHC.Internal.Types.Many] :: forall r. r -> c r)
+                (c1['GHC.Internal.Types.Many] :: GHC.Internal.Data.Data.Constr) ->
+              case c1 of wild { GHC.Internal.Data.Data.Constr ds ds1 ds2 ds3 ds4 ->
+              case ds of wild1 {
+                DEFAULT
+                -> case GHC.Internal.Data.Data.$fData:+:20 wild
+                   ret_ty (c ImportDeclLevelStyle)
+                   of {}
+                GHC.Internal.Data.Data.AlgConstr idx
+                -> case idx of wild2 { GHC.Internal.Types.I# ds7 ->
+                   case ds7 of ds8 {
+                     DEFAULT -> z @ImportDeclLevelStyle NotLevelled
+                     1#
+                     -> k @ImportDeclLevel
+                          @ImportDeclLevelStyle
+                          $fDataImportDeclLevel
+                          (z @(ImportDeclLevel -> ImportDeclLevelStyle)
+                             $fDataImportDeclLevelStyle5)
+                     2#
+                     -> k @ImportDeclLevel
+                          @ImportDeclLevelStyle
+                          $fDataImportDeclLevel
+                          (z @(ImportDeclLevel -> ImportDeclLevelStyle)
+                             $fDataImportDeclLevelStyle3) } } } }]
+0b4ec4a8ed845ac7f55123212f1e07ed
+  $fDataImportDeclLevelStyle_$ctoConstr ::
+    ImportDeclLevelStyle -> GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: ImportDeclLevelStyle) ->
+              case ds of wild {
+                LevelStylePre ds1 -> $fDataImportDeclLevelStyle21
+                LevelStylePost ds1 -> $fDataImportDeclLevelStyle18
+                NotLevelled -> $fDataImportDeclLevelStyle13 }]
+ced806e7b814ad6ea49d82319531541c
+  $fDataImportDeclLevel_$cdataCast1 ::
+    GHC.Internal.Data.Typeable.Internal.Typeable t =>
+    (forall d. GHC.Internal.Data.Data.Data d => c (t d))
+    -> GHC.Internal.Maybe.Maybe (c ImportDeclLevel)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @t :: * -> *
+                @c :: * -> *
+                ($dTypeable['GHC.Internal.Types.Many] :: GHC.Internal.Data.Typeable.Internal.Typeable
+                                                           t)
+                (ds['GHC.Internal.Types.Many] :: forall d.
+                                                 GHC.Internal.Data.Data.Data d =>
+                                                 c (t d)) ->
+              GHC.Internal.Maybe.Nothing @(c ImportDeclLevel)]
+6a216ba33c8e0ff485b15095ebb92644
+  $fDataImportDeclLevel_$cdataCast2 ::
+    GHC.Internal.Data.Typeable.Internal.Typeable t =>
+    (forall d e.
+     (GHC.Internal.Data.Data.Data d, GHC.Internal.Data.Data.Data e) =>
+     c (t d e))
+    -> GHC.Internal.Maybe.Maybe (c ImportDeclLevel)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @t :: * -> * -> *
+                @c :: * -> *
+                ($dTypeable['GHC.Internal.Types.Many] :: GHC.Internal.Data.Typeable.Internal.Typeable
+                                                           t)
+                (ds['GHC.Internal.Types.Many] :: forall d e.
+                                                 (GHC.Internal.Data.Data.Data d,
+                                                  GHC.Internal.Data.Data.Data e) =>
+                                                 c (t d e)) ->
+              GHC.Internal.Maybe.Nothing @(c ImportDeclLevel)]
+9a9e15927e0e84c5ab6b39274e977507
+  $fDataImportDeclLevel_$cdataTypeOf ::
+    ImportDeclLevel -> GHC.Internal.Data.Data.DataType
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <A>,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+              $fDataImportDeclLevel5]
+9628a639eb56256099026813924fa48a
+  $fDataImportDeclLevel_$cgfoldl ::
+    (forall d b.
+     GHC.Internal.Data.Data.Data d =>
+     c (d -> b) -> d -> c b)
+    -> (forall g. g -> c g) -> ImportDeclLevel -> c ImportDeclLevel
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <A><1C(1,L)><1L>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @c :: * -> *
+                (k['GHC.Internal.Types.Many] :: forall d b.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                c (d -> b) -> d -> c b)
+                (z['GHC.Internal.Types.Many] :: forall g. g -> c g)
+                (ds['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+              case ds of wild {
+                ImportDeclQuote -> z @ImportDeclLevel ImportDeclQuote
+                ImportDeclSplice -> z @ImportDeclLevel ImportDeclSplice }]
+91fd2d3d4c9c1193339a76cf251a5c94
+  $fDataImportDeclLevel_$cgmapM ::
+    GHC.Internal.Base.Monad m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> ImportDeclLevel -> m ImportDeclLevel
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <1P(A,A,A,1C(1,L))><A><1L>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @m :: * -> *
+                ($dMonad['GHC.Internal.Types.Many] :: GHC.Internal.Base.Monad m)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> m d)
+                (eta['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+              case eta of wild {
+                ImportDeclQuote
+                -> GHC.Internal.Base.return
+                     @m
+                     $dMonad
+                     @ImportDeclLevel
+                     ImportDeclQuote
+                ImportDeclSplice
+                -> GHC.Internal.Base.return
+                     @m
+                     $dMonad
+                     @ImportDeclLevel
+                     ImportDeclSplice }]
+d90af1229ca9d7ff1b7ba17b18127ee0
+  $fDataImportDeclLevel_$cgmapMo ::
+    GHC.Internal.Base.MonadPlus m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> ImportDeclLevel -> m ImportDeclLevel
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,SP(A,SC(S,C(1,L)),A,L),L,A)><A><ML>, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueTrue>
+              \ @m :: * -> *
+                ($dMonadPlus['GHC.Internal.Types.Many] :: GHC.Internal.Base.MonadPlus
+                                                            m)
+                (eta['GHC.Internal.Types.Many] :: forall d.
+                                                  GHC.Internal.Data.Data.Data d =>
+                                                  d -> m d)
+                (eta1['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+              $w$cgmapMo @m $dMonadPlus eta1]
+9a93d253fb617fb1fe646efcbe4eebe2
+  $fDataImportDeclLevel_$cgmapMp ::
+    GHC.Internal.Base.MonadPlus m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> ImportDeclLevel -> m ImportDeclLevel
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,SP(A,SC(S,C(1,L)),A,L),L,A)><A><ML>, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueTrue>
+              \ @m :: * -> *
+                ($dMonadPlus['GHC.Internal.Types.Many] :: GHC.Internal.Base.MonadPlus
+                                                            m)
+                (eta['GHC.Internal.Types.Many] :: forall d.
+                                                  GHC.Internal.Data.Data.Data d =>
+                                                  d -> m d)
+                (eta1['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+              $w$cgmapMp @m $dMonadPlus eta1]
+5d603fbd7acf851ef1f9b53846c64240
+  $fDataImportDeclLevel_$cgmapQ ::
+    (forall d. GHC.Internal.Data.Data.Data d => d -> u)
+    -> ImportDeclLevel -> [u]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><1A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @u
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> u)
+                (eta['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+              case eta of wild { DEFAULT -> GHC.Internal.Types.[] @u }]
+7d3250c8f2b76bcc0e608b9a046df9c1
+  $fDataImportDeclLevel_$cgmapQi ::
+    GHC.Internal.Types.Int
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> u)
+    -> ImportDeclLevel
+    -> u
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <B><B><1B>b, CPR: b,
+   Unfolding: Core: StableSystem <3,TrueTrue>
+              \ @u
+                (eta['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int)
+                (eta1['GHC.Internal.Types.Many] :: forall d.
+                                                   GHC.Internal.Data.Data.Data d =>
+                                                   d -> u)
+                (eta2['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+              case eta2 of wild { DEFAULT -> $fDataIEWildcard4 @u }]
+37db539a21c5f7118a9048e61365e1d5
+  $fDataImportDeclLevel_$cgmapQr ::
+    (r' -> r -> r)
+    -> r
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> r')
+    -> ImportDeclLevel
+    -> r
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <A><1L><A><1A>,
+   Unfolding: Core: StableSystem <4,TrueTrue>
+              \ @r
+                @r'
+                (o['GHC.Internal.Types.Many] :: r' -> r -> r)
+                (r0['GHC.Internal.Types.Many] :: r)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> r')
+                (x0['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+              case x0 of wild { DEFAULT -> r0 }]
+571eaae8cc09658018e5a6522e6e2345
+  $fDataImportDeclLevel_$cgunfold ::
+    (forall b r. GHC.Internal.Data.Data.Data b => c (b -> r) -> c r)
+    -> (forall r. r -> c r)
+    -> GHC.Internal.Data.Data.Constr
+    -> c ImportDeclLevel
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <A><1C(1,L)><1L>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @c :: * -> *
+                (k['GHC.Internal.Types.Many] :: forall b r.
+                                                GHC.Internal.Data.Data.Data b =>
+                                                c (b -> r) -> c r)
+                (z['GHC.Internal.Types.Many] :: forall r. r -> c r)
+                (c1['GHC.Internal.Types.Many] :: GHC.Internal.Data.Data.Constr) ->
+              case c1 of wild { GHC.Internal.Data.Data.Constr ds ds1 ds2 ds3 ds4 ->
+              case ds of wild1 {
+                DEFAULT
+                -> case GHC.Internal.Data.Data.$fData:+:20 wild
+                   ret_ty (c ImportDeclLevel)
+                   of {}
+                GHC.Internal.Data.Data.AlgConstr idx
+                -> case idx of wild2 { GHC.Internal.Types.I# ds7 ->
+                   case ds7 of ds8 {
+                     DEFAULT -> z @ImportDeclLevel ImportDeclSplice
+                     1# -> z @ImportDeclLevel ImportDeclQuote } } } }]
+50197209f8ad9dbc47ffe2999b3c685a
+  $fDataImportDeclLevel_$ctoConstr ::
+    ImportDeclLevel -> GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+              case ds of wild {
+                ImportDeclQuote -> $fDataImportDeclLevel13
+                ImportDeclSplice -> $fDataImportDeclLevel10 }]
+ce5ef5b0b17b1ddcfc083b387fc2e5b5
+  $fDataImportDeclQualifiedStyle ::
+    GHC.Internal.Data.Data.Data ImportDeclQualifiedStyle
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Data.Data.C:Data],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @ImportDeclQualifiedStyle
+                (GHC.Internal.Data.Typeable.Internal.C:Typeable
+                   @(*)
+                   @ImportDeclQualifiedStyle
+                   $fDataImportDeclQualifiedStyle20)
+                $fDataImportDeclQualifiedStyle_$cgfoldl
+                $fDataImportDeclQualifiedStyle_$cgunfold
+                $fDataImportDeclQualifiedStyle_$ctoConstr
+                $fDataImportDeclQualifiedStyle_$cdataTypeOf
+                $fDataImportDeclQualifiedStyle_$cdataCast1
+                $fDataImportDeclQualifiedStyle_$cdataCast2
+                $fDataImportDeclQualifiedStyle5
+                $fDataImportDeclQualifiedStyle4
+                  `cast`
+                (forall (r :: <*>_N) (r' :: <*>_N).
+                 <r -> r' -> r>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <r>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <forall d.
+                                                     GHC.Internal.Data.Data.Data d =>
+                                                     d -> r'>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <ImportDeclQualifiedStyle>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R GHC.Internal.Data.Functor.Const.N:Const
+                                                        <*>_N <r>_R <ImportDeclQualifiedStyle>_P)
+                $fDataImportDeclQualifiedStyle_$cgmapQr
+                $fDataImportDeclQualifiedStyle_$cgmapQ
+                $fDataImportDeclQualifiedStyle_$cgmapQi
+                $fDataImportDeclQualifiedStyle_$cgmapM
+                $fDataImportDeclQualifiedStyle_$cgmapMp
+                $fDataImportDeclQualifiedStyle_$cgmapMo]
+4c35e5a191e0aa0b79b5dc1863b1eb2b
+  $fDataImportDeclQualifiedStyle1 ::
+    (ImportDeclQualifiedStyle, GHC.Internal.Types.Bool)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[(,)],
+   Unfolding: Core: <vanilla>
+              (NotQualified, GHC.Internal.Types.False)]
+8172aac4b4a121963c7135e17a00ef9f
+  $fDataImportDeclQualifiedStyle10 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "Language.Haskell.Syntax.ImpExp.ImportDeclQualifiedStyle"#]
+9be7a0b0e7bfba8e927d839f6a5ef44e
+  $fDataImportDeclQualifiedStyle11 :: GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.Constr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.Constr
+                $fDataImportDeclLevelStyle16
+                $fDataImportDeclQualifiedStyle12
+                (GHC.Internal.Types.[] @GHC.Internal.Base.String)
+                GHC.Internal.Data.Data.Prefix
+                $fDataImportDeclQualifiedStyle6]
+a708e1c13e46a75e5394464746b2b8eb
+  $fDataImportDeclQualifiedStyle12 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString#
+                $fDataImportDeclQualifiedStyle13]
+a9ba03558bc2bd7b97d8c5a2f4948a9c
+  $fDataImportDeclQualifiedStyle13 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "NotQualified"#]
+b9bed2e885c9618e62fb29671d6efeda
+  $fDataImportDeclQualifiedStyle14 :: GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.Constr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.Constr
+                $fDataIEWildcard15
+                $fDataImportDeclQualifiedStyle15
+                (GHC.Internal.Types.[] @GHC.Internal.Base.String)
+                GHC.Internal.Data.Data.Prefix
+                $fDataImportDeclQualifiedStyle6]
+b780590e7b518b0301ae649e2b27512e
+  $fDataImportDeclQualifiedStyle15 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString#
+                $fDataImportDeclQualifiedStyle16]
+be053f9adbf176eb152a9718a00fafbd
+  $fDataImportDeclQualifiedStyle16 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "QualifiedPost"#]
+88fd383cac11f5a11e9ef19459e47f99
+  $fDataImportDeclQualifiedStyle17 :: GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.Constr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.Constr
+                $fDataIEWildcard20
+                $fDataImportDeclQualifiedStyle18
+                (GHC.Internal.Types.[] @GHC.Internal.Base.String)
+                GHC.Internal.Data.Data.Prefix
+                $fDataImportDeclQualifiedStyle6]
+0be55db7413c94216e119f9eb5abbad8
+  $fDataImportDeclQualifiedStyle18 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString#
+                $fDataImportDeclQualifiedStyle19]
+ff0d19a4bf96116e8353756838d10897
+  $fDataImportDeclQualifiedStyle19 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "QualifiedPre"#]
+b0eea03270384b3a9afd4cd073a85423
+  $fDataImportDeclQualifiedStyle2 ::
+    (ImportDeclQualifiedStyle, GHC.Internal.Types.Bool)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[(,)],
+   Unfolding: Core: <vanilla>
+              (QualifiedPost, GHC.Internal.Types.False)]
+25244d8edef1d568c0907350f4210d56
+  $fDataImportDeclQualifiedStyle20 ::
+    GHC.Internal.Data.Typeable.Internal.TypeRep
+      ImportDeclQualifiedStyle
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Typeable.Internal.mkTrCon
+                @(*)
+                @ImportDeclQualifiedStyle
+                $tcImportDeclQualifiedStyle
+                (GHC.Internal.Types.[]
+                   @GHC.Internal.Data.Typeable.Internal.SomeTypeRep)]
+94180d9625588c47c7cb7c6cc5da5e1b
+  $fDataImportDeclQualifiedStyle3 ::
+    (ImportDeclQualifiedStyle, GHC.Internal.Types.Bool)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[(,)],
+   Unfolding: Core: <vanilla>
+              (QualifiedPre, GHC.Internal.Types.False)]
+a327f4fdd4255aeff67cf1eb33295a2c
+  $fDataImportDeclQualifiedStyle4 ::
+    (r -> r' -> r)
+    -> r
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> r')
+    -> ImportDeclQualifiedStyle
+    -> GHC.Internal.Data.Functor.Const.Const r ImportDeclQualifiedStyle
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <A><1L><A><1A>,
+   Unfolding: Core: StableSystem <4,TrueTrue>
+              \ @r
+                @r'
+                (o['GHC.Internal.Types.Many] :: r -> r' -> r)
+                (r1['GHC.Internal.Types.Many] :: r)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> r')
+                (x['GHC.Internal.Types.Many] :: ImportDeclQualifiedStyle) ->
+              case x of wild { DEFAULT ->
+              r1
+                `cast`
+              (Sym (GHC.Internal.Data.Functor.Const.N:Const
+                        <*>_N <r>_R <ImportDeclQualifiedStyle>_P)) }]
+c32ba8d2188dd3c07f0cd5a2f8ff4004
+  $fDataImportDeclQualifiedStyle5 ::
+    (forall b. GHC.Internal.Data.Data.Data b => b -> b)
+    -> ImportDeclQualifiedStyle -> ImportDeclQualifiedStyle
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <A><1L>,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ (f['GHC.Internal.Types.Many] :: forall b.
+                                                GHC.Internal.Data.Data.Data b =>
+                                                b -> b)
+                (x0['GHC.Internal.Types.Many] :: ImportDeclQualifiedStyle) ->
+              x0]
+074c9a88b5d3836b71bcf8edecaf8765
+  $fDataImportDeclQualifiedStyle6 :: GHC.Internal.Data.Data.DataType
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.DataType],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.DataType
+                $fDataImportDeclQualifiedStyle9
+                $fDataImportDeclQualifiedStyle7]
+6d728980a943e86ee3c2b3ae5f1e4b9f
+  $fDataImportDeclQualifiedStyle7 :: GHC.Internal.Data.Data.DataRep
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.AlgRep],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.AlgRep $fDataImportDeclQualifiedStyle8]
+e27544d65916539e7a8cbfe624475a31
+  $fDataImportDeclQualifiedStyle8 :: [GHC.Internal.Data.Data.Constr]
+  [LambdaFormInfo: LFCon[:]]
+a61ea75bd8cd97278cf2478419205418
+  $fDataImportDeclQualifiedStyle9 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString#
+                $fDataImportDeclQualifiedStyle10]
+9241401c7cc06936cd6237921f01303a
+  $fDataImportDeclQualifiedStyle_$cdataCast1 ::
+    GHC.Internal.Data.Typeable.Internal.Typeable t =>
+    (forall d. GHC.Internal.Data.Data.Data d => c (t d))
+    -> GHC.Internal.Maybe.Maybe (c ImportDeclQualifiedStyle)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @t :: * -> *
+                @c :: * -> *
+                ($dTypeable['GHC.Internal.Types.Many] :: GHC.Internal.Data.Typeable.Internal.Typeable
+                                                           t)
+                (ds['GHC.Internal.Types.Many] :: forall d.
+                                                 GHC.Internal.Data.Data.Data d =>
+                                                 c (t d)) ->
+              GHC.Internal.Maybe.Nothing @(c ImportDeclQualifiedStyle)]
+fc7224a65ab2e3effbe7cc7e7cf66ac1
+  $fDataImportDeclQualifiedStyle_$cdataCast2 ::
+    GHC.Internal.Data.Typeable.Internal.Typeable t =>
+    (forall d e.
+     (GHC.Internal.Data.Data.Data d, GHC.Internal.Data.Data.Data e) =>
+     c (t d e))
+    -> GHC.Internal.Maybe.Maybe (c ImportDeclQualifiedStyle)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @t :: * -> * -> *
+                @c :: * -> *
+                ($dTypeable['GHC.Internal.Types.Many] :: GHC.Internal.Data.Typeable.Internal.Typeable
+                                                           t)
+                (ds['GHC.Internal.Types.Many] :: forall d e.
+                                                 (GHC.Internal.Data.Data.Data d,
+                                                  GHC.Internal.Data.Data.Data e) =>
+                                                 c (t d e)) ->
+              GHC.Internal.Maybe.Nothing @(c ImportDeclQualifiedStyle)]
+9e2b23bdfcf3dc3137711873b580a127
+  $fDataImportDeclQualifiedStyle_$cdataTypeOf ::
+    ImportDeclQualifiedStyle -> GHC.Internal.Data.Data.DataType
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <A>,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: ImportDeclQualifiedStyle) ->
+              $fDataImportDeclQualifiedStyle6]
+5ce27d72145ed9f49ccd03c7021ad275
+  $fDataImportDeclQualifiedStyle_$cgfoldl ::
+    (forall d b.
+     GHC.Internal.Data.Data.Data d =>
+     c (d -> b) -> d -> c b)
+    -> (forall g. g -> c g)
+    -> ImportDeclQualifiedStyle
+    -> c ImportDeclQualifiedStyle
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <A><1C(1,L)><1L>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @c :: * -> *
+                (k['GHC.Internal.Types.Many] :: forall d b.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                c (d -> b) -> d -> c b)
+                (z['GHC.Internal.Types.Many] :: forall g. g -> c g)
+                (ds['GHC.Internal.Types.Many] :: ImportDeclQualifiedStyle) ->
+              case ds of wild {
+                QualifiedPre -> z @ImportDeclQualifiedStyle QualifiedPre
+                QualifiedPost -> z @ImportDeclQualifiedStyle QualifiedPost
+                NotQualified -> z @ImportDeclQualifiedStyle NotQualified }]
+70b2433d5c700d871da38d30c41eb075
+  $fDataImportDeclQualifiedStyle_$cgmapM ::
+    GHC.Internal.Base.Monad m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> ImportDeclQualifiedStyle -> m ImportDeclQualifiedStyle
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <1P(A,A,A,1C(1,L))><A><1L>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @m :: * -> *
+                ($dMonad['GHC.Internal.Types.Many] :: GHC.Internal.Base.Monad m)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> m d)
+                (eta['GHC.Internal.Types.Many] :: ImportDeclQualifiedStyle) ->
+              case eta of wild {
+                QualifiedPre
+                -> GHC.Internal.Base.return
+                     @m
+                     $dMonad
+                     @ImportDeclQualifiedStyle
+                     QualifiedPre
+                QualifiedPost
+                -> GHC.Internal.Base.return
+                     @m
+                     $dMonad
+                     @ImportDeclQualifiedStyle
+                     QualifiedPost
+                NotQualified
+                -> GHC.Internal.Base.return
+                     @m
+                     $dMonad
+                     @ImportDeclQualifiedStyle
+                     NotQualified }]
+d08260f383dbf94a4412fbb766fcf097
+  $fDataImportDeclQualifiedStyle_$cgmapMo ::
+    GHC.Internal.Base.MonadPlus m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> ImportDeclQualifiedStyle -> m ImportDeclQualifiedStyle
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,SP(A,SC(S,C(1,L)),A,L),L,A)><A><ML>, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueTrue>
+              \ @m :: * -> *
+                ($dMonadPlus['GHC.Internal.Types.Many] :: GHC.Internal.Base.MonadPlus
+                                                            m)
+                (eta['GHC.Internal.Types.Many] :: forall d.
+                                                  GHC.Internal.Data.Data.Data d =>
+                                                  d -> m d)
+                (eta1['GHC.Internal.Types.Many] :: ImportDeclQualifiedStyle) ->
+              $w$cgmapMo1 @m $dMonadPlus eta1]
+55e426c179d716ec0b52f6d853575ccd
+  $fDataImportDeclQualifiedStyle_$cgmapMp ::
+    GHC.Internal.Base.MonadPlus m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> ImportDeclQualifiedStyle -> m ImportDeclQualifiedStyle
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,SP(A,SC(S,C(1,L)),A,L),L,A)><A><ML>, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueTrue>
+              \ @m :: * -> *
+                ($dMonadPlus['GHC.Internal.Types.Many] :: GHC.Internal.Base.MonadPlus
+                                                            m)
+                (eta['GHC.Internal.Types.Many] :: forall d.
+                                                  GHC.Internal.Data.Data.Data d =>
+                                                  d -> m d)
+                (eta1['GHC.Internal.Types.Many] :: ImportDeclQualifiedStyle) ->
+              $w$cgmapMp1 @m $dMonadPlus eta1]
+44b30ca7d8f3f7b726fbfc0046bc1bb0
+  $fDataImportDeclQualifiedStyle_$cgmapQ ::
+    (forall d. GHC.Internal.Data.Data.Data d => d -> u)
+    -> ImportDeclQualifiedStyle -> [u]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><1A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @u
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> u)
+                (eta['GHC.Internal.Types.Many] :: ImportDeclQualifiedStyle) ->
+              case eta of wild { DEFAULT -> GHC.Internal.Types.[] @u }]
+626109c96f45ccb0fdbc640488da5c90
+  $fDataImportDeclQualifiedStyle_$cgmapQi ::
+    GHC.Internal.Types.Int
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> u)
+    -> ImportDeclQualifiedStyle
+    -> u
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <B><B><1B>b, CPR: b,
+   Unfolding: Core: StableSystem <3,TrueTrue>
+              \ @u
+                (eta['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int)
+                (eta1['GHC.Internal.Types.Many] :: forall d.
+                                                   GHC.Internal.Data.Data.Data d =>
+                                                   d -> u)
+                (eta2['GHC.Internal.Types.Many] :: ImportDeclQualifiedStyle) ->
+              case eta2 of wild { DEFAULT -> $fDataIEWildcard4 @u }]
+5ead74d5e77b5aee36011a3487de934d
+  $fDataImportDeclQualifiedStyle_$cgmapQr ::
+    (r' -> r -> r)
+    -> r
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> r')
+    -> ImportDeclQualifiedStyle
+    -> r
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <A><1L><A><1A>,
+   Unfolding: Core: StableSystem <4,TrueTrue>
+              \ @r
+                @r'
+                (o['GHC.Internal.Types.Many] :: r' -> r -> r)
+                (r0['GHC.Internal.Types.Many] :: r)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> r')
+                (x0['GHC.Internal.Types.Many] :: ImportDeclQualifiedStyle) ->
+              case x0 of wild { DEFAULT -> r0 }]
+a330b3dea56d1c38f3eebcbf49985322
+  $fDataImportDeclQualifiedStyle_$cgunfold ::
+    (forall b r. GHC.Internal.Data.Data.Data b => c (b -> r) -> c r)
+    -> (forall r. r -> c r)
+    -> GHC.Internal.Data.Data.Constr
+    -> c ImportDeclQualifiedStyle
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <A><1C(1,L)><1L>, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueTrue>
+              \ @c :: * -> *
+                (k['GHC.Internal.Types.Many] :: forall b r.
+                                                GHC.Internal.Data.Data.Data b =>
+                                                c (b -> r) -> c r)
+                (z['GHC.Internal.Types.Many] :: forall r. r -> c r)
+                (c1['GHC.Internal.Types.Many] :: GHC.Internal.Data.Data.Constr) ->
+              $w$cgunfold @c z c1]
+3049d30d356c47a294b7160a243e124b
+  $fDataImportDeclQualifiedStyle_$ctoConstr ::
+    ImportDeclQualifiedStyle -> GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: ImportDeclQualifiedStyle) ->
+              case ds of wild {
+                QualifiedPre -> $fDataImportDeclQualifiedStyle17
+                QualifiedPost -> $fDataImportDeclQualifiedStyle14
+                NotQualified -> $fDataImportDeclQualifiedStyle11 }]
+ff734edd30235ad9d8e683d1e64b8ea5
+  $fDataImportListInterpretation ::
+    GHC.Internal.Data.Data.Data ImportListInterpretation
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Data.Data.C:Data],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @ImportListInterpretation
+                (GHC.Internal.Data.Typeable.Internal.C:Typeable
+                   @(*)
+                   @ImportListInterpretation
+                   $fDataImportListInterpretation16)
+                $fDataImportListInterpretation_$cgfoldl
+                $fDataImportListInterpretation_$cgunfold
+                $fDataImportListInterpretation_$ctoConstr
+                $fDataImportListInterpretation_$cdataTypeOf
+                $fDataImportListInterpretation_$cdataCast1
+                $fDataImportListInterpretation_$cdataCast2
+                $fDataImportListInterpretation4
+                $fDataImportListInterpretation3
+                  `cast`
+                (forall (r :: <*>_N) (r' :: <*>_N).
+                 <r -> r' -> r>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <r>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <forall d.
+                                                     GHC.Internal.Data.Data.Data d =>
+                                                     d -> r'>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <ImportListInterpretation>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R GHC.Internal.Data.Functor.Const.N:Const
+                                                        <*>_N <r>_R <ImportListInterpretation>_P)
+                $fDataImportListInterpretation_$cgmapQr
+                $fDataImportListInterpretation_$cgmapQ
+                $fDataImportListInterpretation_$cgmapQi
+                $fDataImportListInterpretation_$cgmapM
+                $fDataImportListInterpretation_$cgmapMp
+                $fDataImportListInterpretation_$cgmapMo]
+dc227ce3d08063a7885f2f3505909097
+  $fDataImportListInterpretation1 ::
+    (ImportListInterpretation, GHC.Internal.Types.Bool)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[(,)],
+   Unfolding: Core: <vanilla>
+              (EverythingBut, GHC.Internal.Types.False)]
+fb70b835fda5453df645d006274993c7
+  $fDataImportListInterpretation10 :: GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.Constr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.Constr
+                $fDataIEWildcard15
+                $fDataImportListInterpretation11
+                (GHC.Internal.Types.[] @GHC.Internal.Base.String)
+                GHC.Internal.Data.Data.Prefix
+                $fDataImportListInterpretation5]
+ad126e61f87d3d51a88a136ff3488089
+  $fDataImportListInterpretation11 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString#
+                $fDataImportListInterpretation12]
+dac7a9eb24ea95218bf68526c2c48b0b
+  $fDataImportListInterpretation12 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "EverythingBut"#]
+9dea47f9322892a26bca2a2467c66ce7
+  $fDataImportListInterpretation13 :: GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.Constr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.Constr
+                $fDataIEWildcard20
+                $fDataImportListInterpretation14
+                (GHC.Internal.Types.[] @GHC.Internal.Base.String)
+                GHC.Internal.Data.Data.Prefix
+                $fDataImportListInterpretation5]
+66e86bc45033125d7a6d6889618a411a
+  $fDataImportListInterpretation14 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString#
+                $fDataImportListInterpretation15]
+473faaa60acc8253ae46b241f788c859
+  $fDataImportListInterpretation15 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Exactly"#]
+1464cff9e4082e01df7d068bce2a09f5
+  $fDataImportListInterpretation16 ::
+    GHC.Internal.Data.Typeable.Internal.TypeRep
+      ImportListInterpretation
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Typeable.Internal.mkTrCon
+                @(*)
+                @ImportListInterpretation
+                $tcImportListInterpretation
+                (GHC.Internal.Types.[]
+                   @GHC.Internal.Data.Typeable.Internal.SomeTypeRep)]
+a3d745f9dd0022d15f8077f33bbc90e8
+  $fDataImportListInterpretation2 ::
+    (ImportListInterpretation, GHC.Internal.Types.Bool)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[(,)],
+   Unfolding: Core: <vanilla> (Exactly, GHC.Internal.Types.False)]
+71bf8954055a381ad2064286b09b9dae
+  $fDataImportListInterpretation3 ::
+    (r -> r' -> r)
+    -> r
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> r')
+    -> ImportListInterpretation
+    -> GHC.Internal.Data.Functor.Const.Const r ImportListInterpretation
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <A><1L><A><1A>,
+   Unfolding: Core: StableSystem <4,TrueTrue>
+              \ @r
+                @r'
+                (o['GHC.Internal.Types.Many] :: r -> r' -> r)
+                (r1['GHC.Internal.Types.Many] :: r)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> r')
+                (x['GHC.Internal.Types.Many] :: ImportListInterpretation) ->
+              case x of wild { DEFAULT ->
+              r1
+                `cast`
+              (Sym (GHC.Internal.Data.Functor.Const.N:Const
+                        <*>_N <r>_R <ImportListInterpretation>_P)) }]
+dbc9f8094d50feba00d846ec83321ac3
+  $fDataImportListInterpretation4 ::
+    (forall b. GHC.Internal.Data.Data.Data b => b -> b)
+    -> ImportListInterpretation -> ImportListInterpretation
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <A><1L>,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ (f['GHC.Internal.Types.Many] :: forall b.
+                                                GHC.Internal.Data.Data.Data b =>
+                                                b -> b)
+                (x0['GHC.Internal.Types.Many] :: ImportListInterpretation) ->
+              x0]
+809a92e43a8a08e8bc19501d129d510d
+  $fDataImportListInterpretation5 :: GHC.Internal.Data.Data.DataType
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.DataType],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.DataType
+                $fDataImportListInterpretation8
+                $fDataImportListInterpretation6]
+34b5bf5c6a58dbbd7d200921e4f66cd7
+  $fDataImportListInterpretation6 :: GHC.Internal.Data.Data.DataRep
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.AlgRep],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.AlgRep $fDataImportListInterpretation7]
+6400c57e0b72a4c2002ae1ed30ac5e43
+  $fDataImportListInterpretation7 :: [GHC.Internal.Data.Data.Constr]
+  [LambdaFormInfo: LFCon[:]]
+abbc5bd8cbfb7d890c49c36069d659e5
+  $fDataImportListInterpretation8 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString#
+                $fDataImportListInterpretation9]
+b1d8cb89d4b148a325c8b1953324d903
+  $fDataImportListInterpretation9 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "Language.Haskell.Syntax.ImpExp.ImportListInterpretation"#]
+1d0dd7ea2f76f72c0b13509d2b1b257b
+  $fDataImportListInterpretation_$cdataCast1 ::
+    GHC.Internal.Data.Typeable.Internal.Typeable t =>
+    (forall d. GHC.Internal.Data.Data.Data d => c (t d))
+    -> GHC.Internal.Maybe.Maybe (c ImportListInterpretation)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @t :: * -> *
+                @c :: * -> *
+                ($dTypeable['GHC.Internal.Types.Many] :: GHC.Internal.Data.Typeable.Internal.Typeable
+                                                           t)
+                (ds['GHC.Internal.Types.Many] :: forall d.
+                                                 GHC.Internal.Data.Data.Data d =>
+                                                 c (t d)) ->
+              GHC.Internal.Maybe.Nothing @(c ImportListInterpretation)]
+59213c64c7a947cf262489c4a9c39582
+  $fDataImportListInterpretation_$cdataCast2 ::
+    GHC.Internal.Data.Typeable.Internal.Typeable t =>
+    (forall d e.
+     (GHC.Internal.Data.Data.Data d, GHC.Internal.Data.Data.Data e) =>
+     c (t d e))
+    -> GHC.Internal.Maybe.Maybe (c ImportListInterpretation)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @t :: * -> * -> *
+                @c :: * -> *
+                ($dTypeable['GHC.Internal.Types.Many] :: GHC.Internal.Data.Typeable.Internal.Typeable
+                                                           t)
+                (ds['GHC.Internal.Types.Many] :: forall d e.
+                                                 (GHC.Internal.Data.Data.Data d,
+                                                  GHC.Internal.Data.Data.Data e) =>
+                                                 c (t d e)) ->
+              GHC.Internal.Maybe.Nothing @(c ImportListInterpretation)]
+db5db5950e063ec6a02c136db08fd848
+  $fDataImportListInterpretation_$cdataTypeOf ::
+    ImportListInterpretation -> GHC.Internal.Data.Data.DataType
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <A>,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: ImportListInterpretation) ->
+              $fDataImportListInterpretation5]
+9fdb91e8d7863c5d43c31b9eeb2ddc38
+  $fDataImportListInterpretation_$cgfoldl ::
+    (forall d b.
+     GHC.Internal.Data.Data.Data d =>
+     c (d -> b) -> d -> c b)
+    -> (forall g. g -> c g)
+    -> ImportListInterpretation
+    -> c ImportListInterpretation
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <A><1C(1,L)><1L>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @c :: * -> *
+                (k['GHC.Internal.Types.Many] :: forall d b.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                c (d -> b) -> d -> c b)
+                (z['GHC.Internal.Types.Many] :: forall g. g -> c g)
+                (ds['GHC.Internal.Types.Many] :: ImportListInterpretation) ->
+              case ds of wild {
+                Exactly -> z @ImportListInterpretation Exactly
+                EverythingBut -> z @ImportListInterpretation EverythingBut }]
+6aeeb7181bb1b7be9dcc19386f3d6316
+  $fDataImportListInterpretation_$cgmapM ::
+    GHC.Internal.Base.Monad m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> ImportListInterpretation -> m ImportListInterpretation
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <1P(A,A,A,1C(1,L))><A><1L>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @m :: * -> *
+                ($dMonad['GHC.Internal.Types.Many] :: GHC.Internal.Base.Monad m)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> m d)
+                (eta['GHC.Internal.Types.Many] :: ImportListInterpretation) ->
+              case eta of wild {
+                Exactly
+                -> GHC.Internal.Base.return
+                     @m
+                     $dMonad
+                     @ImportListInterpretation
+                     Exactly
+                EverythingBut
+                -> GHC.Internal.Base.return
+                     @m
+                     $dMonad
+                     @ImportListInterpretation
+                     EverythingBut }]
+682490397fb60e6bfe9781d55cdfc143
+  $fDataImportListInterpretation_$cgmapMo ::
+    GHC.Internal.Base.MonadPlus m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> ImportListInterpretation -> m ImportListInterpretation
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,SP(A,SC(S,C(1,L)),A,L),L,A)><A><ML>, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueTrue>
+              \ @m :: * -> *
+                ($dMonadPlus['GHC.Internal.Types.Many] :: GHC.Internal.Base.MonadPlus
+                                                            m)
+                (eta['GHC.Internal.Types.Many] :: forall d.
+                                                  GHC.Internal.Data.Data.Data d =>
+                                                  d -> m d)
+                (eta1['GHC.Internal.Types.Many] :: ImportListInterpretation) ->
+              $w$cgmapMo2 @m $dMonadPlus eta1]
+0dc027e2b0c9344b630014ff3c576ab4
+  $fDataImportListInterpretation_$cgmapMp ::
+    GHC.Internal.Base.MonadPlus m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> ImportListInterpretation -> m ImportListInterpretation
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,SP(A,SC(S,C(1,L)),A,L),L,A)><A><ML>, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueTrue>
+              \ @m :: * -> *
+                ($dMonadPlus['GHC.Internal.Types.Many] :: GHC.Internal.Base.MonadPlus
+                                                            m)
+                (eta['GHC.Internal.Types.Many] :: forall d.
+                                                  GHC.Internal.Data.Data.Data d =>
+                                                  d -> m d)
+                (eta1['GHC.Internal.Types.Many] :: ImportListInterpretation) ->
+              $w$cgmapMp2 @m $dMonadPlus eta1]
+eca338d11ba2258435d3b2edced0dff5
+  $fDataImportListInterpretation_$cgmapQ ::
+    (forall d. GHC.Internal.Data.Data.Data d => d -> u)
+    -> ImportListInterpretation -> [u]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><1A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @u
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> u)
+                (eta['GHC.Internal.Types.Many] :: ImportListInterpretation) ->
+              case eta of wild { DEFAULT -> GHC.Internal.Types.[] @u }]
+6a7f29236d1d9ea753b7ba740c3d224d
+  $fDataImportListInterpretation_$cgmapQi ::
+    GHC.Internal.Types.Int
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> u)
+    -> ImportListInterpretation
+    -> u
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <B><B><1B>b, CPR: b,
+   Unfolding: Core: StableSystem <3,TrueTrue>
+              \ @u
+                (eta['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int)
+                (eta1['GHC.Internal.Types.Many] :: forall d.
+                                                   GHC.Internal.Data.Data.Data d =>
+                                                   d -> u)
+                (eta2['GHC.Internal.Types.Many] :: ImportListInterpretation) ->
+              case eta2 of wild { DEFAULT -> $fDataIEWildcard4 @u }]
+941172e6d90071ba487e9f2fc60c96b8
+  $fDataImportListInterpretation_$cgmapQr ::
+    (r' -> r -> r)
+    -> r
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> r')
+    -> ImportListInterpretation
+    -> r
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <A><1L><A><1A>,
+   Unfolding: Core: StableSystem <4,TrueTrue>
+              \ @r
+                @r'
+                (o['GHC.Internal.Types.Many] :: r' -> r -> r)
+                (r0['GHC.Internal.Types.Many] :: r)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> r')
+                (x0['GHC.Internal.Types.Many] :: ImportListInterpretation) ->
+              case x0 of wild { DEFAULT -> r0 }]
+0d662b83252ef879655e7492ed5ebced
+  $fDataImportListInterpretation_$cgunfold ::
+    (forall b r. GHC.Internal.Data.Data.Data b => c (b -> r) -> c r)
+    -> (forall r. r -> c r)
+    -> GHC.Internal.Data.Data.Constr
+    -> c ImportListInterpretation
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <A><1C(1,L)><1L>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @c :: * -> *
+                (k['GHC.Internal.Types.Many] :: forall b r.
+                                                GHC.Internal.Data.Data.Data b =>
+                                                c (b -> r) -> c r)
+                (z['GHC.Internal.Types.Many] :: forall r. r -> c r)
+                (c1['GHC.Internal.Types.Many] :: GHC.Internal.Data.Data.Constr) ->
+              case c1 of wild { GHC.Internal.Data.Data.Constr ds ds1 ds2 ds3 ds4 ->
+              case ds of wild1 {
+                DEFAULT
+                -> case GHC.Internal.Data.Data.$fData:+:20 wild
+                   ret_ty (c ImportListInterpretation)
+                   of {}
+                GHC.Internal.Data.Data.AlgConstr idx
+                -> case idx of wild2 { GHC.Internal.Types.I# ds7 ->
+                   case ds7 of ds8 {
+                     DEFAULT -> z @ImportListInterpretation EverythingBut
+                     1# -> z @ImportListInterpretation Exactly } } } }]
+611c04d033994bd7a1aad6bdc5d7a544
+  $fDataImportListInterpretation_$ctoConstr ::
+    ImportListInterpretation -> GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: ImportListInterpretation) ->
+              case ds of wild {
+                Exactly -> $fDataImportListInterpretation13
+                EverythingBut -> $fDataImportListInterpretation10 }]
+91c567dac64b1e336cd8c2c6c767f902
+  $fEqIEWildcard :: GHC.Internal.Classes.Eq IEWildcard
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Classes.C:Eq], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @IEWildcard $fEqIEWildcard_$c== $fEqIEWildcard_$c/=]
+d1bad43efe9f255a15802322c2058266
+  $fEqIEWildcard1 :: ()
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+0f150fba9b67648efd06fc341df20ccc
+  $fEqIEWildcard_$c/= ::
+    IEWildcard -> IEWildcard -> GHC.Internal.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SL><SL>, Inline: (sat-args=2),
+   Unfolding: Core: StableUser <2,FalseFalse>
+              \ (x['GHC.Internal.Types.Many] :: IEWildcard)
+                (y['GHC.Internal.Types.Many] :: IEWildcard) ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @IEWildcard
+                     x of a# { DEFAULT ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @IEWildcard
+                     y of b# { DEFAULT ->
+              case GHC.Internal.Prim./=# a# b# of ds {
+                DEFAULT
+                -> case x of wild {
+                     NoIEWildcard -> GHC.Internal.Types.False
+                     IEWildcard a1
+                     -> case y of wild1 {
+                          NoIEWildcard
+                          -> case $fEqIEWildcard1 ret_ty GHC.Internal.Types.Bool of {}
+                          IEWildcard b1
+                          -> case GHC.Internal.Classes.eqInt a1 b1 of wild2 {
+                               GHC.Internal.Types.False -> GHC.Internal.Types.True
+                               GHC.Internal.Types.True -> GHC.Internal.Types.False } } }
+                1# -> GHC.Internal.Types.True } } }]
+642de38cbeed3484675315ff762767e3
+  $fEqIEWildcard_$c== ::
+    IEWildcard -> IEWildcard -> GHC.Internal.Types.Bool
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <SL><SL>,
+   Unfolding: Core: <vanilla>
+              \ (a['GHC.Internal.Types.Many] :: IEWildcard)
+                (b['GHC.Internal.Types.Many] :: IEWildcard) ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @IEWildcard
+                     a of a# { DEFAULT ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @IEWildcard
+                     b of b# { DEFAULT ->
+              case GHC.Internal.Prim./=# a# b# of ds {
+                DEFAULT
+                -> case a of wild {
+                     NoIEWildcard -> GHC.Internal.Types.True
+                     IEWildcard a1
+                     -> case b of wild1 {
+                          NoIEWildcard
+                          -> case $fEqIEWildcard1 ret_ty GHC.Internal.Types.Bool of {}
+                          IEWildcard b1 -> GHC.Internal.Classes.eqInt a1 b1 } }
+                1# -> GHC.Internal.Types.False } } }]
+2409a697a3560c7ff32cb62b5c7cdeef
+  $fEqImportDeclLevel :: GHC.Internal.Classes.Eq ImportDeclLevel
+  DFunId
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Classes.C:Eq], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @ImportDeclLevel $fEqImportDeclLevel_$c== $fEqImportDeclLevel_$c/=]
+b24d8af393c1dcd8951c5c7ac9176791
+  $fEqImportDeclLevelStyle ::
+    GHC.Internal.Classes.Eq ImportDeclLevelStyle
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Classes.C:Eq], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @ImportDeclLevelStyle
+                $fEqImportDeclLevelStyle_$c==
+                $fEqImportDeclLevelStyle_$c/=]
+f12a67b8413a3804fe9d3d6b878b0cf6
+  $fEqImportDeclLevelStyle1 :: ()
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+9ec8e6130fe027832b61630d83c40173
+  $fEqImportDeclLevelStyle_$c/= ::
+    ImportDeclLevelStyle
+    -> ImportDeclLevelStyle -> GHC.Internal.Types.Bool
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SL><SL>, Inline: (sat-args=2),
+   Unfolding: Core: StableUser <2,FalseFalse>
+              \ (x['GHC.Internal.Types.Many] :: ImportDeclLevelStyle)
+                (y['GHC.Internal.Types.Many] :: ImportDeclLevelStyle) ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @ImportDeclLevelStyle
+                     x of a# { DEFAULT ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @ImportDeclLevelStyle
+                     y of b# { DEFAULT ->
+              case GHC.Internal.Prim./=# a# b# of ds {
+                DEFAULT
+                -> case x of wild {
+                     LevelStylePre a1
+                     -> case y of wild1 {
+                          DEFAULT
+                          -> case $fEqImportDeclLevelStyle1
+                             ret_ty GHC.Internal.Types.Bool
+                             of {}
+                          LevelStylePre b1
+                          -> case GHC.Internal.Prim.dataToTagSmall#
+                                    @'GHC.Internal.Types.Lifted
+                                    @ImportDeclLevel
+                                    a1 of a#1 { DEFAULT ->
+                             case GHC.Internal.Prim.dataToTagSmall#
+                                    @'GHC.Internal.Types.Lifted
+                                    @ImportDeclLevel
+                                    b1 of b#1 { DEFAULT ->
+                             case GHC.Internal.Prim.==# a#1 b#1 of lwild {
+                               DEFAULT -> GHC.Internal.Types.True
+                               1# -> GHC.Internal.Types.False } } } }
+                     LevelStylePost a1
+                     -> case y of wild1 {
+                          DEFAULT
+                          -> case $fEqImportDeclLevelStyle1
+                             ret_ty GHC.Internal.Types.Bool
+                             of {}
+                          LevelStylePost b1
+                          -> case GHC.Internal.Prim.dataToTagSmall#
+                                    @'GHC.Internal.Types.Lifted
+                                    @ImportDeclLevel
+                                    a1 of a#1 { DEFAULT ->
+                             case GHC.Internal.Prim.dataToTagSmall#
+                                    @'GHC.Internal.Types.Lifted
+                                    @ImportDeclLevel
+                                    b1 of b#1 { DEFAULT ->
+                             case GHC.Internal.Prim.==# a#1 b#1 of lwild {
+                               DEFAULT -> GHC.Internal.Types.True
+                               1# -> GHC.Internal.Types.False } } } }
+                     NotLevelled -> GHC.Internal.Types.False }
+                1# -> GHC.Internal.Types.True } } }]
+c180a99d406a161f999b7f5e585d1243
+  $fEqImportDeclLevelStyle_$c== ::
+    ImportDeclLevelStyle
+    -> ImportDeclLevelStyle -> GHC.Internal.Types.Bool
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <SL><SL>,
+   Unfolding: Core: <vanilla>
+              \ (a['GHC.Internal.Types.Many] :: ImportDeclLevelStyle)
+                (b['GHC.Internal.Types.Many] :: ImportDeclLevelStyle) ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @ImportDeclLevelStyle
+                     a of a# { DEFAULT ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @ImportDeclLevelStyle
+                     b of b# { DEFAULT ->
+              case GHC.Internal.Prim./=# a# b# of ds {
+                DEFAULT
+                -> case a of wild {
+                     LevelStylePre a1
+                     -> case b of wild1 {
+                          DEFAULT
+                          -> case $fEqImportDeclLevelStyle1
+                             ret_ty GHC.Internal.Types.Bool
+                             of {}
+                          LevelStylePre b1
+                          -> case GHC.Internal.Prim.dataToTagSmall#
+                                    @'GHC.Internal.Types.Lifted
+                                    @ImportDeclLevel
+                                    a1 of a#1 { DEFAULT ->
+                             case GHC.Internal.Prim.dataToTagSmall#
+                                    @'GHC.Internal.Types.Lifted
+                                    @ImportDeclLevel
+                                    b1 of b#1 { DEFAULT ->
+                             GHC.Internal.Prim.tagToEnum#
+                               @GHC.Internal.Types.Bool
+                               (GHC.Internal.Prim.==# a#1 b#1) } } }
+                     LevelStylePost a1
+                     -> case b of wild1 {
+                          DEFAULT
+                          -> case $fEqImportDeclLevelStyle1
+                             ret_ty GHC.Internal.Types.Bool
+                             of {}
+                          LevelStylePost b1
+                          -> case GHC.Internal.Prim.dataToTagSmall#
+                                    @'GHC.Internal.Types.Lifted
+                                    @ImportDeclLevel
+                                    a1 of a#1 { DEFAULT ->
+                             case GHC.Internal.Prim.dataToTagSmall#
+                                    @'GHC.Internal.Types.Lifted
+                                    @ImportDeclLevel
+                                    b1 of b#1 { DEFAULT ->
+                             GHC.Internal.Prim.tagToEnum#
+                               @GHC.Internal.Types.Bool
+                               (GHC.Internal.Prim.==# a#1 b#1) } } }
+                     NotLevelled -> GHC.Internal.Types.True }
+                1# -> GHC.Internal.Types.False } } }]
+73ed55753c2255ef24145c01a06da6ab
+  $fEqImportDeclLevel_$c/= ::
+    ImportDeclLevel -> ImportDeclLevel -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <SL><SL>, Inline: (sat-args=2),
+   Unfolding: Core: StableUser <2,FalseFalse>
+              \ (x['GHC.Internal.Types.Many] :: ImportDeclLevel)
+                (y['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @ImportDeclLevel
+                     x of a# { DEFAULT ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @ImportDeclLevel
+                     y of b# { DEFAULT ->
+              case GHC.Internal.Prim.==# a# b# of lwild {
+                DEFAULT -> GHC.Internal.Types.True
+                1# -> GHC.Internal.Types.False } } }]
+9e3ed5927d2bcf25247bdc1c8b8292a9
+  $fEqImportDeclLevel_$c== ::
+    ImportDeclLevel -> ImportDeclLevel -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SL><SL>,
+   Unfolding: Core: <vanilla>
+              \ (a['GHC.Internal.Types.Many] :: ImportDeclLevel)
+                (b['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @ImportDeclLevel
+                     a of a# { DEFAULT ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @ImportDeclLevel
+                     b of b# { DEFAULT ->
+              GHC.Internal.Prim.tagToEnum#
+                @GHC.Internal.Types.Bool
+                (GHC.Internal.Prim.==# a# b#) } }]
+72cb7f5807b5b93c05aeedd639c593f3
+  $fEqImportDeclQualifiedStyle ::
+    GHC.Internal.Classes.Eq ImportDeclQualifiedStyle
+  DFunId
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Classes.C:Eq], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @ImportDeclQualifiedStyle
+                $fEqImportDeclQualifiedStyle_$c==
+                $fEqImportDeclQualifiedStyle_$c/=]
+6bf73ecd8f901a905409cfa231f00037
+  $fEqImportDeclQualifiedStyle_$c/= ::
+    ImportDeclQualifiedStyle
+    -> ImportDeclQualifiedStyle -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <SL><SL>, Inline: (sat-args=2),
+   Unfolding: Core: StableUser <2,FalseFalse>
+              \ (x['GHC.Internal.Types.Many] :: ImportDeclQualifiedStyle)
+                (y['GHC.Internal.Types.Many] :: ImportDeclQualifiedStyle) ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @ImportDeclQualifiedStyle
+                     x of a# { DEFAULT ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @ImportDeclQualifiedStyle
+                     y of b# { DEFAULT ->
+              case GHC.Internal.Prim.==# a# b# of lwild {
+                DEFAULT -> GHC.Internal.Types.True
+                1# -> GHC.Internal.Types.False } } }]
+96221cd3d6551e52d3d899eddd568073
+  $fEqImportDeclQualifiedStyle_$c== ::
+    ImportDeclQualifiedStyle
+    -> ImportDeclQualifiedStyle -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SL><SL>,
+   Unfolding: Core: <vanilla>
+              \ (a['GHC.Internal.Types.Many] :: ImportDeclQualifiedStyle)
+                (b['GHC.Internal.Types.Many] :: ImportDeclQualifiedStyle) ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @ImportDeclQualifiedStyle
+                     a of a# { DEFAULT ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @ImportDeclQualifiedStyle
+                     b of b# { DEFAULT ->
+              GHC.Internal.Prim.tagToEnum#
+                @GHC.Internal.Types.Bool
+                (GHC.Internal.Prim.==# a# b#) } }]
+53ed10669a9d1cbb6656380cc19c48ed
+  $fEqImportListInterpretation ::
+    GHC.Internal.Classes.Eq ImportListInterpretation
+  DFunId
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Classes.C:Eq], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @ImportListInterpretation
+                $fEqImportListInterpretation_$c==
+                $fEqImportListInterpretation_$c/=]
+cb859958a0a13071ad73be7512600764
+  $fEqImportListInterpretation_$c/= ::
+    ImportListInterpretation
+    -> ImportListInterpretation -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <SL><SL>, Inline: (sat-args=2),
+   Unfolding: Core: StableUser <2,FalseFalse>
+              \ (x['GHC.Internal.Types.Many] :: ImportListInterpretation)
+                (y['GHC.Internal.Types.Many] :: ImportListInterpretation) ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @ImportListInterpretation
+                     x of a# { DEFAULT ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @ImportListInterpretation
+                     y of b# { DEFAULT ->
+              case GHC.Internal.Prim.==# a# b# of lwild {
+                DEFAULT -> GHC.Internal.Types.True
+                1# -> GHC.Internal.Types.False } } }]
+d40c0646ed10932d48486e2894e14d90
+  $fEqImportListInterpretation_$c== ::
+    ImportListInterpretation
+    -> ImportListInterpretation -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SL><SL>,
+   Unfolding: Core: <vanilla>
+              \ (a['GHC.Internal.Types.Many] :: ImportListInterpretation)
+                (b['GHC.Internal.Types.Many] :: ImportListInterpretation) ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @ImportListInterpretation
+                     a of a# { DEFAULT ->
+              case GHC.Internal.Prim.dataToTagSmall#
+                     @'GHC.Internal.Types.Lifted
+                     @ImportListInterpretation
+                     b of b# { DEFAULT ->
+              GHC.Internal.Prim.tagToEnum#
+                @GHC.Internal.Types.Bool
+                (GHC.Internal.Prim.==# a# b#) } }]
+cc73e10880e7cca3ede7f3d8a0cb0bba
+  $fNFDataImportListInterpretation ::
+    Control.DeepSeq.NFData ImportListInterpretation
+  DFunId
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Inline: CONLIKE,
+   Unfolding: Core: StableSystem <0,TrueTrue>
+              Control.DeepSeq.C:NFData
+                @ImportListInterpretation
+                (\ (v['GHC.Internal.Types.Many] :: ImportListInterpretation) ->
+                 case v of v1 { DEFAULT -> GHC.Internal.Tuple.() })]
+f13fd5c8f1d02b4159b2966021ec98aa
+  $tc'EverythingBut :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                2758634773218137454#Word64
+                18427640589299743348#Word64
+                $trModule
+                $tc'EverythingBut2
+                0#
+                $tc'EverythingBut1]
+db08d37a160f2cb5dd3e49a0552ac908
+  $tc'EverythingBut1 :: GHC.Internal.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.KindRepTyConApp],
+   Inline: [~]]
+a8bf53868f503de5524fa92312628200
+  $tc'EverythingBut2 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'EverythingBut3]
+dd865963c26728c4b667195f518a919a
+  $tc'EverythingBut3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'EverythingBut"#]
+b305284782b92750f64fbc9bbb8b8a47
+  $tc'Exactly :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                12406161442930375381#Word64
+                13784400705928196405#Word64
+                $trModule
+                $tc'Exactly1
+                0#
+                $tc'EverythingBut1]
+42ada45b3513568966efdebd72a3d94c
+  $tc'Exactly1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $tc'Exactly2]
+9dbbfcadd01365e8cf82329bca062d0d
+  $tc'Exactly2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'Exactly"#]
+ca324802d4a4592c1daf8130d127175f
+  $tc'IEWildcard :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                4555685993119945488#Word64
+                9773763587634904641#Word64
+                $trModule
+                $tc'IEWildcard2
+                0#
+                $tc'IEWildcard1]
+0af385c86fbf0e64e8edd1ffb94b9f2a
+  $tc'IEWildcard1 :: GHC.Internal.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.KindRepFun], Inline: [~]]
+4b91728cd5def5c857f9da8e085d6660
+  $tc'IEWildcard2 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'IEWildcard3]
+672bd895a2ecdeade9d9444cefe4b6de
+  $tc'IEWildcard3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'IEWildcard"#]
+3a78dff5fd371c35a49afb002bd3324b
+  $tc'ImportDeclQuote :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                15161215662560974399#Word64
+                14799708348824376407#Word64
+                $trModule
+                $tc'ImportDeclQuote2
+                0#
+                $tc'ImportDeclQuote1]
+0730ce7e618e4194238647822fb42e63
+  $tc'ImportDeclQuote1 :: GHC.Internal.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.KindRepTyConApp],
+   Inline: [~]]
+aa0ee4e150700fa9965928c9125650e2
+  $tc'ImportDeclQuote2 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'ImportDeclQuote3]
+cc4ab301749bab2b87564585056cc903
+  $tc'ImportDeclQuote3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'ImportDeclQuote"#]
+753faa1337ab51e3a7b058ca154211a2
+  $tc'ImportDeclSplice :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                18084257485436044291#Word64
+                320226622415839254#Word64
+                $trModule
+                $tc'ImportDeclSplice1
+                0#
+                $tc'ImportDeclQuote1]
+eddd92aa8316bd474f1a80369e332eed
+  $tc'ImportDeclSplice1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'ImportDeclSplice2]
+495905a0d81d77c392b16def88d68882
+  $tc'ImportDeclSplice2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'ImportDeclSplice"#]
+5e0136e1f0752704ff2a4c8df5f732af
+  $tc'LevelStylePost :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                12637980726165273275#Word64
+                15902366901162142520#Word64
+                $trModule
+                $tc'LevelStylePost2
+                0#
+                $tc'LevelStylePost1]
+614d082703b9e8d6bb61f3b4e3f51122
+  $tc'LevelStylePost1 :: GHC.Internal.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.KindRepFun], Inline: [~]]
+36a961d27fb2b796c50f51f78f085989
+  $tc'LevelStylePost2 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'LevelStylePost3]
+45c9882378b9c8b9bcdc8e8595a8292b
+  $tc'LevelStylePost3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'LevelStylePost"#]
+e7a117759bdb0d31cee4526e245856f7
+  $tc'LevelStylePre :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                11601926991043106936#Word64
+                13053494861042783858#Word64
+                $trModule
+                $tc'LevelStylePre1
+                0#
+                $tc'LevelStylePost1]
+79dc74f603030971e89779f840277b8c
+  $tc'LevelStylePre1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'LevelStylePre2]
+2e94d74751ca4e33283900b965459e21
+  $tc'LevelStylePre2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'LevelStylePre"#]
+77c5f5cc81ff6705b8db02e755b35474
+  $tc'NoIEWildcard :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                15498110742560011767#Word64
+                10869148309639731958#Word64
+                $trModule
+                $tc'NoIEWildcard2
+                0#
+                $tc'NoIEWildcard1]
+04300475e6c324b0d988d957e036c703
+  $tc'NoIEWildcard1 :: GHC.Internal.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.KindRepTyConApp],
+   Inline: [~]]
+48d706b544b7bad41a1379a90c027e62
+  $tc'NoIEWildcard2 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'NoIEWildcard3]
+976912e3ee9e7f43a7fa36d6dbbc8589
+  $tc'NoIEWildcard3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'NoIEWildcard"#]
+9075157bcb2d60e43a9ff28a2a20f716
+  $tc'NotLevelled :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                10695618267199016433#Word64
+                12188110843480585403#Word64
+                $trModule
+                $tc'NotLevelled2
+                0#
+                $tc'NotLevelled1]
+ecf81d5aec53c281853533febd0a8846
+  $tc'NotLevelled1 :: GHC.Internal.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.KindRepTyConApp],
+   Inline: [~]]
+480b3cef19a0162c8684574351e5b058
+  $tc'NotLevelled2 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'NotLevelled3]
+95acbe4bc82008f7e32b2213e3005d29
+  $tc'NotLevelled3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'NotLevelled"#]
+1152b0c752347bf5cd6248276cc1480b
+  $tc'NotQualified :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                15724506115643534742#Word64
+                3884260319853768989#Word64
+                $trModule
+                $tc'NotQualified2
+                0#
+                $tc'NotQualified1]
+1eeee706592e1242356c97b63d214086
+  $tc'NotQualified1 :: GHC.Internal.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.KindRepTyConApp],
+   Inline: [~]]
+9c11e796cb3e359d5b57da22ca3b2182
+  $tc'NotQualified2 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'NotQualified3]
+1b0e0aeffec52b891f934354e1da640d
+  $tc'NotQualified3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'NotQualified"#]
+c3ebc654e65c3801ef14d0eadf156e88
+  $tc'QualifiedPost :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                10841965849662722176#Word64
+                6800687576625255044#Word64
+                $trModule
+                $tc'QualifiedPost1
+                0#
+                $tc'NotQualified1]
+4bb0be482ea50a47c98aecf9a745f386
+  $tc'QualifiedPost1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'QualifiedPost2]
+847a24db86e0d130bd94410f92c473fc
+  $tc'QualifiedPost2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'QualifiedPost"#]
+f5fb6e7ff556545f7f7637dff903c171
+  $tc'QualifiedPre :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                9007147524149090978#Word64
+                5785795564930935920#Word64
+                $trModule
+                $tc'QualifiedPre1
+                0#
+                $tc'NotQualified1]
+59e5a01a69bcbaf914c2661c4f951d8e
+  $tc'QualifiedPre1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'QualifiedPre2]
+b68b75aec630fd7496a9ff9fa287ddb5
+  $tc'QualifiedPre2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'QualifiedPre"#]
+d2c63fe69d18240a1be325a3af919056
+  $tcIE :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                13522909978932047256#Word64
+                4899373543547266805#Word64
+                $trModule
+                $tcIE1
+                0#
+                GHC.Internal.Types.krep$*Arr*]
+d48ebf82b812039281a696d65dfdf20b
+  $tcIE1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $tcIE2]
+57e3f9ae55307db95b64d2cf1578eece
+  $tcIE2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "IE"#]
+08632716ab26bf9df0c078ab155ecd61
+  $tcIEWildcard :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                13482555699323441247#Word64
+                14605418984582798565#Word64
+                $trModule
+                $tcIEWildcard1
+                0#
+                GHC.Internal.Types.krep$*]
+9b7a52226d00ca54d9fd0b0f9e3ad445
+  $tcIEWildcard1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $fDataIEWildcard14]
+cdfe7ab6a017c5ba6b3ee6c61a2685e0
+  $tcIEWrappedName :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                8263486322994582481#Word64
+                3713311437369813737#Word64
+                $trModule
+                $tcIEWrappedName1
+                0#
+                GHC.Internal.Types.krep$*Arr*]
+01a3fc1088e9af6e5e0319a6a0a50809
+  $tcIEWrappedName1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcIEWrappedName2]
+e1a8b60feeb1603b8f3e67eae1dfbe6e
+  $tcIEWrappedName2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "IEWrappedName"#]
+612ab500f776dc0c395eee6b756eb03d
+  $tcImportDecl :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                14791527793450482445#Word64
+                17680028161336694687#Word64
+                $trModule
+                $tcImportDecl1
+                0#
+                GHC.Internal.Types.krep$*Arr*]
+f54e9bd4d746db2b034695fe46eac19f
+  $tcImportDecl1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcImportDecl2]
+d65304b5b6de531c62f1ff9e0571d8e0
+  $tcImportDecl2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ImportDecl"#]
+8e8d51d4f5a323e07e6d50296a1981e1
+  $tcImportDeclLevel :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                8864398483265797617#Word64
+                18027040648322840565#Word64
+                $trModule
+                $tcImportDeclLevel1
+                0#
+                GHC.Internal.Types.krep$*]
+fdca7ddbf7f0bf3d9f5d0c5b96109a6e
+  $tcImportDeclLevel1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcImportDeclLevel2]
+23c6a239da93aa3c76af5c3826527bdb
+  $tcImportDeclLevel2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ImportDeclLevel"#]
+f72626dd2b9b929e387315f39b725131
+  $tcImportDeclLevelStyle :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                1133477616708260067#Word64
+                10741778035994583493#Word64
+                $trModule
+                $tcImportDeclLevelStyle1
+                0#
+                GHC.Internal.Types.krep$*]
+cbb6c202b5b1e22a587a9087fc2e4a4e
+  $tcImportDeclLevelStyle1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcImportDeclLevelStyle2]
+4957e16a9508f28d67baab9474aa1b08
+  $tcImportDeclLevelStyle2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ImportDeclLevelStyle"#]
+5394e756bd1b8d58684401933cefe13f
+  $tcImportDeclQualifiedStyle :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                17023537207224259138#Word64
+                461668787830040211#Word64
+                $trModule
+                $tcImportDeclQualifiedStyle1
+                0#
+                GHC.Internal.Types.krep$*]
+33e5d95abb593fc8f02783f146741846
+  $tcImportDeclQualifiedStyle1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcImportDeclQualifiedStyle2]
+feeed365b90df178514ff2663a115715
+  $tcImportDeclQualifiedStyle2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ImportDeclQualifiedStyle"#]
+1a8aefc0343bbeec01d3a53a19ccd9f2
+  $tcImportListInterpretation :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                821481976325518816#Word64
+                731428787681360798#Word64
+                $trModule
+                $tcImportListInterpretation1
+                0#
+                GHC.Internal.Types.krep$*]
+357092d89db020d4ec55d21ca91431e6
+  $tcImportListInterpretation1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcImportListInterpretation2]
+35c3276be38c7fad3bd46e1e71f61343
+  $tcImportListInterpretation2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ImportListInterpretation"#]
+c9861b1378e4cf0ea4c805f747c16f59
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+5cffc7df5e4a027b6f733036f953db25
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+728f210087a4bd3775c720d9c8027b2b
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Language.Haskell.Syntax.ImpExp"#]
+d66c83b43ceacd547cb32cda752e86c3
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+d2a3b5cc657a71167056a44955267c37
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ghc-9.14"#]
+73b15fb0bbffdb61ca54e0bd763357d1
+  $w$cgmapMo ::
+    GHC.Internal.Base.MonadPlus m =>
+    ImportDeclLevel -> m ImportDeclLevel
+  StrWork([!])
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SP(A,1P(A,1C(1,C(1,L)),A,L),ML,A)><ML>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonadPlus['GHC.Internal.Types.Many] :: GHC.Internal.Base.MonadPlus
+                                                            m)
+                (eta1['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+              let {
+                lvl21 :: m ImportDeclLevel NotJoinPoint []
+                = GHC.Internal.Base.mzero @m $dMonadPlus @ImportDeclLevel
+              } in
+              let {
+                $dMonad :: GHC.Internal.Base.Monad m NotJoinPoint []
+                = GHC.Internal.Base.$p2MonadPlus @m $dMonadPlus
+              } in
+              GHC.Internal.Base.>>=
+                @m
+                $dMonad
+                @(ImportDeclLevel, GHC.Internal.Types.Bool)
+                @ImportDeclLevel
+                (case eta1 of wild {
+                   ImportDeclQuote
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(ImportDeclLevel, GHC.Internal.Types.Bool)
+                        $fDataImportDeclLevel2
+                   ImportDeclSplice
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(ImportDeclLevel, GHC.Internal.Types.Bool)
+                        $fDataImportDeclLevel1 })
+                (\ (ds['GHC.Internal.Types.Many] :: (ImportDeclLevel,
+                                                     GHC.Internal.Types.Bool)) ->
+                 case ds of wild { (,) x' b ->
+                 case b of wild1 {
+                   GHC.Internal.Types.False -> lvl21
+                   GHC.Internal.Types.True
+                   -> GHC.Internal.Base.return @m $dMonad @ImportDeclLevel x' } })]
+bb7483d12115c290af5c6bcc89b311c1
+  $w$cgmapMo1 ::
+    GHC.Internal.Base.MonadPlus m =>
+    ImportDeclQualifiedStyle -> m ImportDeclQualifiedStyle
+  StrWork([!])
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SP(A,1P(A,1C(1,C(1,L)),A,L),ML,A)><ML>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonadPlus['GHC.Internal.Types.Many] :: GHC.Internal.Base.MonadPlus
+                                                            m)
+                (eta1['GHC.Internal.Types.Many] :: ImportDeclQualifiedStyle) ->
+              let {
+                lvl21 :: m ImportDeclQualifiedStyle NotJoinPoint []
+                = GHC.Internal.Base.mzero @m $dMonadPlus @ImportDeclQualifiedStyle
+              } in
+              let {
+                $dMonad :: GHC.Internal.Base.Monad m NotJoinPoint []
+                = GHC.Internal.Base.$p2MonadPlus @m $dMonadPlus
+              } in
+              GHC.Internal.Base.>>=
+                @m
+                $dMonad
+                @(ImportDeclQualifiedStyle, GHC.Internal.Types.Bool)
+                @ImportDeclQualifiedStyle
+                (case eta1 of wild {
+                   QualifiedPre
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(ImportDeclQualifiedStyle, GHC.Internal.Types.Bool)
+                        $fDataImportDeclQualifiedStyle3
+                   QualifiedPost
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(ImportDeclQualifiedStyle, GHC.Internal.Types.Bool)
+                        $fDataImportDeclQualifiedStyle2
+                   NotQualified
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(ImportDeclQualifiedStyle, GHC.Internal.Types.Bool)
+                        $fDataImportDeclQualifiedStyle1 })
+                (\ (ds['GHC.Internal.Types.Many] :: (ImportDeclQualifiedStyle,
+                                                     GHC.Internal.Types.Bool)) ->
+                 case ds of wild { (,) x' b ->
+                 case b of wild1 {
+                   GHC.Internal.Types.False -> lvl21
+                   GHC.Internal.Types.True
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @ImportDeclQualifiedStyle
+                        x' } })]
+5b7c4c26eb58bd39f2bec78294db6963
+  $w$cgmapMo2 ::
+    GHC.Internal.Base.MonadPlus m =>
+    ImportListInterpretation -> m ImportListInterpretation
+  StrWork([!])
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SP(A,1P(A,1C(1,C(1,L)),A,L),ML,A)><ML>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonadPlus['GHC.Internal.Types.Many] :: GHC.Internal.Base.MonadPlus
+                                                            m)
+                (eta1['GHC.Internal.Types.Many] :: ImportListInterpretation) ->
+              let {
+                lvl21 :: m ImportListInterpretation NotJoinPoint []
+                = GHC.Internal.Base.mzero @m $dMonadPlus @ImportListInterpretation
+              } in
+              let {
+                $dMonad :: GHC.Internal.Base.Monad m NotJoinPoint []
+                = GHC.Internal.Base.$p2MonadPlus @m $dMonadPlus
+              } in
+              GHC.Internal.Base.>>=
+                @m
+                $dMonad
+                @(ImportListInterpretation, GHC.Internal.Types.Bool)
+                @ImportListInterpretation
+                (case eta1 of wild {
+                   Exactly
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(ImportListInterpretation, GHC.Internal.Types.Bool)
+                        $fDataImportListInterpretation2
+                   EverythingBut
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(ImportListInterpretation, GHC.Internal.Types.Bool)
+                        $fDataImportListInterpretation1 })
+                (\ (ds['GHC.Internal.Types.Many] :: (ImportListInterpretation,
+                                                     GHC.Internal.Types.Bool)) ->
+                 case ds of wild { (,) x' b ->
+                 case b of wild1 {
+                   GHC.Internal.Types.False -> lvl21
+                   GHC.Internal.Types.True
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @ImportListInterpretation
+                        x' } })]
+99d085ac9d041e2225519218789ac9e5
+  $w$cgmapMp ::
+    GHC.Internal.Base.MonadPlus m =>
+    ImportDeclLevel -> m ImportDeclLevel
+  StrWork([!])
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SP(A,1P(A,1C(1,C(1,L)),A,L),ML,A)><ML>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonadPlus['GHC.Internal.Types.Many] :: GHC.Internal.Base.MonadPlus
+                                                            m)
+                (eta1['GHC.Internal.Types.Many] :: ImportDeclLevel) ->
+              let {
+                lvl21 :: m ImportDeclLevel NotJoinPoint []
+                = GHC.Internal.Base.mzero @m $dMonadPlus @ImportDeclLevel
+              } in
+              let {
+                $dMonad :: GHC.Internal.Base.Monad m NotJoinPoint []
+                = GHC.Internal.Base.$p2MonadPlus @m $dMonadPlus
+              } in
+              GHC.Internal.Base.>>=
+                @m
+                $dMonad
+                @(ImportDeclLevel, GHC.Internal.Types.Bool)
+                @ImportDeclLevel
+                (case eta1 of wild {
+                   ImportDeclQuote
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(ImportDeclLevel, GHC.Internal.Types.Bool)
+                        $fDataImportDeclLevel2
+                   ImportDeclSplice
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(ImportDeclLevel, GHC.Internal.Types.Bool)
+                        $fDataImportDeclLevel1 })
+                (\ (ds['GHC.Internal.Types.Many] :: (ImportDeclLevel,
+                                                     GHC.Internal.Types.Bool)) ->
+                 case ds of wild { (,) x' b ->
+                 case b of wild1 {
+                   GHC.Internal.Types.False -> lvl21
+                   GHC.Internal.Types.True
+                   -> GHC.Internal.Base.return @m $dMonad @ImportDeclLevel x' } })]
+97a955173b6dea8bb0450ee0b36591e1
+  $w$cgmapMp1 ::
+    GHC.Internal.Base.MonadPlus m =>
+    ImportDeclQualifiedStyle -> m ImportDeclQualifiedStyle
+  StrWork([!])
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SP(A,1P(A,1C(1,C(1,L)),A,L),ML,A)><ML>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonadPlus['GHC.Internal.Types.Many] :: GHC.Internal.Base.MonadPlus
+                                                            m)
+                (eta1['GHC.Internal.Types.Many] :: ImportDeclQualifiedStyle) ->
+              let {
+                lvl21 :: m ImportDeclQualifiedStyle NotJoinPoint []
+                = GHC.Internal.Base.mzero @m $dMonadPlus @ImportDeclQualifiedStyle
+              } in
+              let {
+                $dMonad :: GHC.Internal.Base.Monad m NotJoinPoint []
+                = GHC.Internal.Base.$p2MonadPlus @m $dMonadPlus
+              } in
+              GHC.Internal.Base.>>=
+                @m
+                $dMonad
+                @(ImportDeclQualifiedStyle, GHC.Internal.Types.Bool)
+                @ImportDeclQualifiedStyle
+                (case eta1 of wild {
+                   QualifiedPre
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(ImportDeclQualifiedStyle, GHC.Internal.Types.Bool)
+                        $fDataImportDeclQualifiedStyle3
+                   QualifiedPost
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(ImportDeclQualifiedStyle, GHC.Internal.Types.Bool)
+                        $fDataImportDeclQualifiedStyle2
+                   NotQualified
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(ImportDeclQualifiedStyle, GHC.Internal.Types.Bool)
+                        $fDataImportDeclQualifiedStyle1 })
+                (\ (ds['GHC.Internal.Types.Many] :: (ImportDeclQualifiedStyle,
+                                                     GHC.Internal.Types.Bool)) ->
+                 case ds of wild { (,) x' b ->
+                 case b of wild1 {
+                   GHC.Internal.Types.False -> lvl21
+                   GHC.Internal.Types.True
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @ImportDeclQualifiedStyle
+                        x' } })]
+297a0d8b44f0e59bfdfd42f6916276f2
+  $w$cgmapMp2 ::
+    GHC.Internal.Base.MonadPlus m =>
+    ImportListInterpretation -> m ImportListInterpretation
+  StrWork([!])
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SP(A,1P(A,1C(1,C(1,L)),A,L),ML,A)><ML>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonadPlus['GHC.Internal.Types.Many] :: GHC.Internal.Base.MonadPlus
+                                                            m)
+                (eta1['GHC.Internal.Types.Many] :: ImportListInterpretation) ->
+              let {
+                lvl21 :: m ImportListInterpretation NotJoinPoint []
+                = GHC.Internal.Base.mzero @m $dMonadPlus @ImportListInterpretation
+              } in
+              let {
+                $dMonad :: GHC.Internal.Base.Monad m NotJoinPoint []
+                = GHC.Internal.Base.$p2MonadPlus @m $dMonadPlus
+              } in
+              GHC.Internal.Base.>>=
+                @m
+                $dMonad
+                @(ImportListInterpretation, GHC.Internal.Types.Bool)
+                @ImportListInterpretation
+                (case eta1 of wild {
+                   Exactly
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(ImportListInterpretation, GHC.Internal.Types.Bool)
+                        $fDataImportListInterpretation2
+                   EverythingBut
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @(ImportListInterpretation, GHC.Internal.Types.Bool)
+                        $fDataImportListInterpretation1 })
+                (\ (ds['GHC.Internal.Types.Many] :: (ImportListInterpretation,
+                                                     GHC.Internal.Types.Bool)) ->
+                 case ds of wild { (,) x' b ->
+                 case b of wild1 {
+                   GHC.Internal.Types.False -> lvl21
+                   GHC.Internal.Types.True
+                   -> GHC.Internal.Base.return
+                        @m
+                        $dMonad
+                        @ImportListInterpretation
+                        x' } })]
+cb4d72b6d551ce5c3d0f1ec01297cc21
+  $w$cgmapQi ::
+    GHC.Internal.Prim.Int#
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> u)
+    -> ImportDeclLevelStyle
+    -> u
+  StrWork([~, !, !])
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <1L><1C(1,C(1,L))><1L>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @u
+                (ww['GHC.Internal.Types.Many] :: GHC.Internal.Prim.Int#)
+                (eta1['GHC.Internal.Types.Many] :: forall d.
+                                                   GHC.Internal.Data.Data.Data d =>
+                                                   d -> u)
+                (eta2['GHC.Internal.Types.Many] :: ImportDeclLevelStyle) ->
+              case eta2 of wild {
+                LevelStylePre a1
+                -> case ww of wild1 {
+                     DEFAULT -> $fDataIEWildcard4 @u
+                     0# -> eta1 @ImportDeclLevel $fDataImportDeclLevel a1 }
+                LevelStylePost a1
+                -> case ww of wild1 {
+                     DEFAULT -> $fDataIEWildcard4 @u
+                     0# -> eta1 @ImportDeclLevel $fDataImportDeclLevel a1 }
+                NotLevelled -> $fDataIEWildcard4 @u }]
+27da804866af1f1c456ef6d4fef9f278
+  $w$cgunfold ::
+    (forall r. r -> c r)
+    -> GHC.Internal.Data.Data.Constr -> c ImportDeclQualifiedStyle
+  StrWork([!, !])
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1C(1,L)><1L>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @c :: * -> *
+                (z['GHC.Internal.Types.Many] :: forall r. r -> c r)
+                (c1['GHC.Internal.Types.Many] :: GHC.Internal.Data.Data.Constr) ->
+              case c1 of wild { GHC.Internal.Data.Data.Constr ds ds1 ds2 ds3 ds4 ->
+              case ds of wild1 {
+                DEFAULT
+                -> case GHC.Internal.Data.Data.$fData:+:20 wild
+                   ret_ty (c ImportDeclQualifiedStyle)
+                   of {}
+                GHC.Internal.Data.Data.AlgConstr idx
+                -> case idx of wild2 { GHC.Internal.Types.I# ds7 ->
+                   case ds7 of ds8 {
+                     DEFAULT -> z @ImportDeclQualifiedStyle NotQualified
+                     1# -> z @ImportDeclQualifiedStyle QualifiedPre
+                     2# -> z @ImportDeclQualifiedStyle QualifiedPost } } } }]
+0f8a33559819f210133fee19fac2404c
+  type ExportDoc :: * -> *
+  type ExportDoc pass = GHC.Hs.Doc.LHsDoc pass
+1f948b5282bdc1001dca7a08b81b2304
+  type role IE nominal
+  type IE :: * -> *
+  data IE pass
+    = IEVar (Language.Haskell.Syntax.Extension.XIEVar pass)
+            (LIEWrappedName pass)
+            (GHC.Internal.Maybe.Maybe (ExportDoc pass))
+    | IEThingAbs (Language.Haskell.Syntax.Extension.XIEThingAbs pass)
+                 (LIEWrappedName pass)
+                 (GHC.Internal.Maybe.Maybe (ExportDoc pass))
+    | IEThingAll (Language.Haskell.Syntax.Extension.XIEThingAll pass)
+                 (LIEWrappedName pass)
+                 (GHC.Internal.Maybe.Maybe (ExportDoc pass))
+    | IEThingWith (Language.Haskell.Syntax.Extension.XIEThingWith pass)
+                  (LIEWrappedName pass)
+                  IEWildcard
+                  [LIEWrappedName pass]
+                  (GHC.Internal.Maybe.Maybe (ExportDoc pass))
+    | IEModuleContents (Language.Haskell.Syntax.Extension.XIEModuleContents
+                          pass)
+                       (Language.Haskell.Syntax.Extension.XRec
+                          pass Language.Haskell.Syntax.Module.Name.ModuleName)
+    | IEGroup (Language.Haskell.Syntax.Extension.XIEGroup pass)
+              GHC.Internal.Types.Int
+              (GHC.Hs.Doc.LHsDoc pass)
+    | IEDoc (Language.Haskell.Syntax.Extension.XIEDoc pass)
+            (GHC.Hs.Doc.LHsDoc pass)
+    | IEDocNamed (Language.Haskell.Syntax.Extension.XIEDocNamed pass)
+                 GHC.Internal.Base.String
+    | XIE !(Language.Haskell.Syntax.Extension.XXIE pass)
+1136bb5f2a59ebca8dc08e7ab23e929a
+  type IEWildcard :: *
+  data IEWildcard = NoIEWildcard | IEWildcard GHC.Internal.Types.Int
+5dd8bbcd9cd6693cd6429f580d571f2c
+  type role IEWrappedName nominal
+  type IEWrappedName :: * -> *
+  data IEWrappedName p
+    = IEName (Language.Haskell.Syntax.Extension.XIEName p)
+             (Language.Haskell.Syntax.Extension.LIdP p)
+    | IEDefault (Language.Haskell.Syntax.Extension.XIEDefault p)
+                (Language.Haskell.Syntax.Extension.LIdP p)
+    | IEPattern (Language.Haskell.Syntax.Extension.XIEPattern p)
+                (Language.Haskell.Syntax.Extension.LIdP p)
+    | IEType (Language.Haskell.Syntax.Extension.XIEType p)
+             (Language.Haskell.Syntax.Extension.LIdP p)
+    | IEData (Language.Haskell.Syntax.Extension.XIEData p)
+             (Language.Haskell.Syntax.Extension.LIdP p)
+    | XIEWrappedName !(Language.Haskell.Syntax.Extension.XXIEWrappedName
+                         p)
+81a90987f0d4ea244ca53f5707384cbb
+  type role ImportDecl nominal
+  type ImportDecl :: * -> *
+  data ImportDecl pass
+    = ImportDecl {ideclExt :: Language.Haskell.Syntax.Extension.XCImportDecl
+                                pass,
+                  ideclName :: Language.Haskell.Syntax.Extension.XRec
+                                 pass Language.Haskell.Syntax.Module.Name.ModuleName,
+                  ideclPkgQual :: Language.Haskell.Syntax.Extension.ImportDeclPkgQual
+                                    pass,
+                  ideclSource :: Language.Haskell.Syntax.ImpExp.IsBoot.IsBootInterface,
+                  ideclLevelSpec :: ImportDeclLevelStyle,
+                  ideclSafe :: GHC.Internal.Types.Bool,
+                  ideclQualified :: ImportDeclQualifiedStyle,
+                  ideclAs :: GHC.Internal.Maybe.Maybe
+                               (Language.Haskell.Syntax.Extension.XRec
+                                  pass Language.Haskell.Syntax.Module.Name.ModuleName),
+                  ideclImportList :: GHC.Internal.Maybe.Maybe
+                                       (ImportListInterpretation,
+                                        Language.Haskell.Syntax.Extension.XRec pass [LIE pass])}
+    | XImportDecl !(Language.Haskell.Syntax.Extension.XXImportDecl
+                      pass)
+1eb9972584f5e37f9f5ed2ed68af4d6b
+  type ImportDeclLevel :: *
+  data ImportDeclLevel = ImportDeclQuote | ImportDeclSplice
+c0a25da5d51077c3d54c8ac9adc33870
+  type ImportDeclLevelStyle :: *
+  data ImportDeclLevelStyle
+    = LevelStylePre ImportDeclLevel
+    | LevelStylePost ImportDeclLevel
+    | NotLevelled
+9b260bf245c199e64e2c6b0d4cf382e0
+  type ImportDeclQualifiedStyle :: *
+  data ImportDeclQualifiedStyle
+    = QualifiedPre | QualifiedPost | NotQualified
+bfa4bdc45ba7ead61a8c69fcc65d7bd4
+  type ImportListInterpretation :: *
+  data ImportListInterpretation = Exactly | EverythingBut
+08962788bccfa1398a0275405aca00ea
+  type LIE :: * -> *
+  type LIE pass =
+    Language.Haskell.Syntax.Extension.XRec pass (IE pass)
+88909679c9d765b6215fcf0985518358
+  type LIEWrappedName :: * -> *
+  type LIEWrappedName p =
+    Language.Haskell.Syntax.Extension.XRec p (IEWrappedName p)
+fe3f9ff4c0fcd5dff0bb0c6c7f9d9969
+  type LImportDecl :: * -> *
+  type LImportDecl pass =
+    Language.Haskell.Syntax.Extension.XRec pass (ImportDecl pass)
+6694233c87ee4cc89d598ed21b2d19d7
+  ideclAs ::
+    ImportDecl pass
+    -> GHC.Internal.Maybe.Maybe
+         (Language.Haskell.Syntax.Extension.XRec
+            pass Language.Haskell.Syntax.Module.Name.ModuleName)
+  RecSel Left ImportDecl
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @pass (ds['GHC.Internal.Types.Many] :: ImportDecl pass) ->
+              case ds of wild {
+                ImportDecl ds1 ds2 ds3 ds4 ds5 ds6 ds7 ds8 ds9 -> ds8
+                XImportDecl ipv -> ideclAs1 @pass }]
+a2f8f680dd38c52c0ce80af7c8b988df
+  ideclAs1 ::
+    GHC.Internal.Maybe.Maybe
+      (Language.Haskell.Syntax.Extension.XRec
+         pass Language.Haskell.Syntax.Module.Name.ModuleName)
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+3805e26305981422256fb895cbd65a7d
+  ideclExt ::
+    ImportDecl pass
+    -> Language.Haskell.Syntax.Extension.XCImportDecl pass
+  RecSel Left ImportDecl
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @pass (ds['GHC.Internal.Types.Many] :: ImportDecl pass) ->
+              case ds of wild {
+                ImportDecl ds1 ds2 ds3 ds4 ds5 ds6 ds7 ds8 ds9 -> ds1
+                XImportDecl ipv -> ideclExt1 @pass }]
+38e40f369f9d6c497075a83bbee74700
+  ideclExt1 :: Language.Haskell.Syntax.Extension.XCImportDecl pass
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+2e2c82bd8e1634ec48b928be9a5ab1b2
+  ideclImportList ::
+    ImportDecl pass
+    -> GHC.Internal.Maybe.Maybe
+         (ImportListInterpretation,
+          Language.Haskell.Syntax.Extension.XRec pass [LIE pass])
+  RecSel Left ImportDecl
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @pass (ds['GHC.Internal.Types.Many] :: ImportDecl pass) ->
+              case ds of wild {
+                ImportDecl ds1 ds2 ds3 ds4 ds5 ds6 ds7 ds8 ds9 -> ds9
+                XImportDecl ipv -> ideclImportList1 @pass }]
+12e987670c0602b9e4f346ef35757af0
+  ideclImportList1 ::
+    GHC.Internal.Maybe.Maybe
+      (ImportListInterpretation,
+       Language.Haskell.Syntax.Extension.XRec pass [LIE pass])
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+1e2bec82a629c17ff2916843f6639c34
+  ideclLevelSpec :: ImportDecl pass -> ImportDeclLevelStyle
+  RecSel Left ImportDecl
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @pass (ds['GHC.Internal.Types.Many] :: ImportDecl pass) ->
+              case ds of wild {
+                ImportDecl ds1 ds2 ds3 ds4 ds5 ds6 ds7 ds8 ds9 -> ds5
+                XImportDecl ipv -> ideclLevelSpec1 }]
+f90c616042353c2e4f21f3a8ad2067c3
+  ideclLevelSpec1 :: ImportDeclLevelStyle
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+44c87463ddb3479e7db99a1bc0e4ed6b
+  ideclName ::
+    ImportDecl pass
+    -> Language.Haskell.Syntax.Extension.XRec
+         pass Language.Haskell.Syntax.Module.Name.ModuleName
+  RecSel Left ImportDecl
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @pass (ds['GHC.Internal.Types.Many] :: ImportDecl pass) ->
+              case ds of wild {
+                ImportDecl ds1 ds2 ds3 ds4 ds5 ds6 ds7 ds8 ds9 -> ds2
+                XImportDecl ipv -> ideclName1 @pass }]
+111785ad0c8d6db3c8fe6f2fe0bd3fa0
+  ideclName1 ::
+    Language.Haskell.Syntax.Extension.XRec
+      pass Language.Haskell.Syntax.Module.Name.ModuleName
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+5ae19922e2996c6fdba6478b6a154def
+  ideclPkgQual ::
+    ImportDecl pass
+    -> Language.Haskell.Syntax.Extension.ImportDeclPkgQual pass
+  RecSel Left ImportDecl
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @pass (ds['GHC.Internal.Types.Many] :: ImportDecl pass) ->
+              case ds of wild {
+                ImportDecl ds1 ds2 ds3 ds4 ds5 ds6 ds7 ds8 ds9 -> ds3
+                XImportDecl ipv -> ideclPkgQual1 @pass }]
+8d6bc4c3819b3fc831fa18212852daa5
+  ideclPkgQual1 ::
+    Language.Haskell.Syntax.Extension.ImportDeclPkgQual pass
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+3f001fba5ca346705ece93ae029e21a5
+  ideclQualified :: ImportDecl pass -> ImportDeclQualifiedStyle
+  RecSel Left ImportDecl
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @pass (ds['GHC.Internal.Types.Many] :: ImportDecl pass) ->
+              case ds of wild {
+                ImportDecl ds1 ds2 ds3 ds4 ds5 ds6 ds7 ds8 ds9 -> ds7
+                XImportDecl ipv -> ideclQualified1 }]
+e5b58a063d7457a98cf23cb343c12b08
+  ideclQualified1 :: ImportDeclQualifiedStyle
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+a0d122f76f61fe22f9ca0bbacb2492c7
+  ideclSafe :: ImportDecl pass -> GHC.Internal.Types.Bool
+  RecSel Left ImportDecl
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @pass (ds['GHC.Internal.Types.Many] :: ImportDecl pass) ->
+              case ds of wild {
+                ImportDecl ds1 ds2 ds3 ds4 ds5 ds6 ds7 ds8 ds9 -> ds6
+                XImportDecl ipv -> ideclSafe1 }]
+e83de7140c72d857ff7178c0b114447e
+  ideclSafe1 :: GHC.Internal.Types.Bool
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+40f3015e33fec65f66cc5e37c4629b84
+  ideclSource ::
+    ImportDecl pass
+    -> Language.Haskell.Syntax.ImpExp.IsBoot.IsBootInterface
+  RecSel Left ImportDecl
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @pass (ds['GHC.Internal.Types.Many] :: ImportDecl pass) ->
+              case ds of wild {
+                ImportDecl ds1 ds2 ds3 ds4 ds5 ds6 ds7 ds8 ds9 -> ds4
+                XImportDecl ipv -> ideclSource1 }]
+3cbcfb09d0bf33946daac595e9825c46
+  ideclSource1 ::
+    Language.Haskell.Syntax.ImpExp.IsBoot.IsBootInterface
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+instance GHC.Internal.Data.Data.Data [IEWildcard]
+  = $fDataIEWildcard
+instance GHC.Internal.Data.Data.Data [ImportDeclLevel]
+  = $fDataImportDeclLevel
+instance GHC.Internal.Data.Data.Data [ImportDeclLevelStyle]
+  = $fDataImportDeclLevelStyle
+instance GHC.Internal.Data.Data.Data [ImportDeclQualifiedStyle]
+  = $fDataImportDeclQualifiedStyle
+instance GHC.Internal.Data.Data.Data [ImportListInterpretation]
+  = $fDataImportListInterpretation
+instance GHC.Internal.Classes.Eq [IEWildcard] = $fEqIEWildcard
+instance GHC.Internal.Classes.Eq [ImportDeclLevel]
+  = $fEqImportDeclLevel
+instance GHC.Internal.Classes.Eq [ImportDeclLevelStyle]
+  = $fEqImportDeclLevelStyle
+instance GHC.Internal.Classes.Eq [ImportDeclQualifiedStyle]
+  = $fEqImportDeclQualifiedStyle
+instance GHC.Internal.Classes.Eq [ImportListInterpretation]
+  = $fEqImportListInterpretation
+instance Control.DeepSeq.NFData [ImportListInterpretation]
+  = $fNFDataImportListInterpretation
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

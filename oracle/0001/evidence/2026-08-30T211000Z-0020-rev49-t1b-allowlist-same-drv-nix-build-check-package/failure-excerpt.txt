@@ -1,0 +1,4 @@
+error: derivation '/nix/store/amgpg9ijrzhq09glqb9wbrih4r93vi51-ghc-jvm-native-oracle-9.14.drv' may not be deterministic: output "/nix/store/w83jjgvypphqld50ansn57lb6jmv5xx4-ghc-jvm-native-oracle-9.14" differs
+wrapper: done exit=1 wall=2375.8s
+check scratch: /nix/store/rrg5ni7qihhjb7n1mhc1k7bmvsrk2jj3-ghc-jvm-native-oracle-9.14 (nix-invalid)
+T1b Paths_*.hi closed; stage1 .hi equal; residual stage1 .o/Mach-O + stage2 ABI propagation.

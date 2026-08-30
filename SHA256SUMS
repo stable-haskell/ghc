@@ -26,7 +26,7 @@ b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f  docs/architect
 fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530  docs/operations/RESOURCE-BUDGETS.md
 d463cbf4dec23ef38abbff053a4c4c32cd0e1dae4a59a303a7ac76a2d92608ab  docs/operations/REVIEW-CHECKLIST.md
 7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe  docs/operations/SECURITY-AND-SUPPLY-CHAIN.md
-ecbe42d52e305fc2ed67bf43fd485178ec1b1b2ae785ded863a351dbae04a21e  docs/progress/index.html
+bb3f45a8c6c05be05b682b3da221adca197d1e25a464f295b8e9e5b91b9f6724  docs/progress/index.html
 c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/SOURCE-REGISTER.md
 5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3  docs/roadmap/FILE-OWNERSHIP.md
 52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09  docs/roadmap/INTERFACE-MAP.md
@@ -4783,14 +4783,14 @@ b756bf3d2d60ea8efb061e516704cf7e2d6812a2e3796348c54a7a1967a85643  oracle/0001/ev
 b756bf3d2d60ea8efb061e516704cf7e2d6812a2e3796348c54a7a1967a85643  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/wrapper.log
 acbfb19339b6d4055172bd4e6b4b32748ca9fc1376073d932c88672296e6837f  oracle/0001/evidence/2026-08-30T200500Z-0020-rev49-t1b-allowlist-launch-review/README.md
 1c7d6178e13e000a47b72a64e049ace3ee403dec5c8d65cfdfdf1599f292c6e2  oracle/0001/evidence/2026-08-30T200500Z-0020-rev49-t1b-allowlist-launch-review/review.json
-e7a78217b47c6dd785b4d00767cd1cc7d7810a374e99e854d0861aa213066a17  oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/AUTHORIZED
 22de6b5cab7b942330a3fe7e852b94e5359376b9cecc076bff4a4b99b0a86dcd  oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/README.md
 4d3194ccd4545acbceecb4ae41ac0cd56ec9be18a42d58a6a5bf1eec7c3e82e9  oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/compare_outs.py
 be85682db952b364f7214c69ff29e4f0295cc3a3dceb51b6b11d49c79b710158  oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/expected-check-scratch.txt
+c015cb125c7f6f51fe684dc26d022b68b0ac2bcfef3609eccd3332154961facd  oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/launch-command.json
 2a43ad425e9f9d5cee25e1cb08e9eb6759a0e324360d78abda1bde6d607048c3  oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/preflight.md
 e04edabc96d25aa1ba2b9f80d5c930e6033a023e049b7364df877f35f34512a2  oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/preserved-baseline-out.txt
 779967d1d08de09cb53c8a8d3b96b1300fb303057c7b53e90feb3c4abf083846  oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/reattach_supervise.py
-303db8a1a585df7f234a0e39cd780bf4dee1a89ca2ed2fee88b061d97f350183  oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/retry-package.json
+2df455a9dedc08a1348d8855ddc598d92d41bb89f58447c746148d4e12809d0f  oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/retry-package.json
 72a8bf31593354f78e122d10ae52f864dc616286d852ad490fcb28df351c9e5b  oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/serial-gates/package-make-check-20260830T211000Z.log
 dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22  oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/serial-gates/package-make-check-20260830T211000Z.marker
 10dd2628a475ad9c0298f09402fff0179551c66aaa6ef5d026812afbec0890c3  oracle/0001/evidence/2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package/serial-gates/package-make-ready-20260830T211000Z.log

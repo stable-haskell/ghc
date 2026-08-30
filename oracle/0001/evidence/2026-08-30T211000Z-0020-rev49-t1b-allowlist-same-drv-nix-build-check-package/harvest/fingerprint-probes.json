@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "kind": "fingerprint-probes",
+  "not_an_oracle": true,
+  "macho_uuid_bins": [
+    {
+      "rel": "bin/ghc",
+      "md5_eq": false,
+      "uuid_b": [
+        "AD1CB56D-6A82-33B3-A264-B176D0ECAE08"
+      ],
+      "uuid_c": [
+        "090D82C1-9FB2-3BDB-AC0D-B8BE1E8CFF5B"
+      ]
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+      "md5_eq": false,
+      "uuid_b": [
+        "6808D6FD-CA2E-3933-8B25-9D5EC6B148A3"
+      ],
+      "uuid_c": [
+        "E2E0F110-0E8D-37ED-BBE5-06B37AF572F5"
+      ]
+    },
+    {
+      "rel": "e4-host-ghc/bin/ghc",
+      "md5_eq": true,
+      "uuid_b": [],
+      "uuid_c": []
+    }
+  ],
+  "diff_by_suffix_full_walk": [
+    [
+      ".hi",
+      5682
+    ],
+    [
+      ".o",
+      2563
+    ],
+    [
+      "setup-config",
+      75
+    ],
+    [
+      "build",
+      73
+    ],
+    [
+      "config",
+      64
+    ],
+    [
+      ".conf",
+      30
+    ],
+    [
+      ".a",
+      25
+    ],
+    [
+      ".log",
+      19
+    ]
+  ],
+  "stage1_object_archive_differ": 2013,
+  "stage2_NoRegs": {
+    "rel": "cabal-store/stage2/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/NoRegs.hi",
+    "src_equal": true,
+    "opt_equal": true,
+    "ABI_equal": false,
+    "iface_equal": false,
+    "class": "abi_iface_propagation_src_opt_equal"
+  },
+  "stage2_ComponentsGraph": {
+    "rel": "cabal-store/stage2/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Backpack/ComponentsGraph.hi",
+    "src_equal": true,
+    "opt_equal": true,
+    "ABI_equal": false,
+    "iface_equal": false,
+    "class": "abi_iface_propagation_src_opt_equal"
+  },
+  "stage1_ComponentsGraph_md5_equal": true
+}

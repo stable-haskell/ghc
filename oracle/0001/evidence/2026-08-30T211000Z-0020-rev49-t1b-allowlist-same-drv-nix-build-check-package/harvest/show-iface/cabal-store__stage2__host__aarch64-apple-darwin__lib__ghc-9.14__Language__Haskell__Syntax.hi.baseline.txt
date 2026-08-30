@@ -1,0 +1,2207 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Language.Haskell.Syntax [self-recomp] 9140
+  ABI hash: 6a8985c9b6849d420a76cab8ce09a9a2
+  interface hash: ebb7b3fec17b0166145443a92e3fbdf3
+  export avails hash: 323b9b973d33f285ecddbe51e0383bd5
+  orphan-like hash: bee113c7c7043827a1f8fd92c8d7246b
+Self-Recomp
+  src hash: 78097e3f805a382c826167de9ffe85aa
+  flags: fingerprint: c313257e5a76a55ace47b28740097f7c
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import  -/  Data.Maybe 1f13b3b08e4194d192bc82f99f71e7d6,
+           import  -/  ghc-9.14:GHC.Types.Basic 4c93038cec0fad446087ea9e5deea98b
+             DataType d74630b57a6769bc05b618821b659c3f
+             NewOrData 1f970d066a314d32778850aaae3378e1
+             NewType 0f1cd3aac045d64d2f70965e3bf53fe0,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.Binds 2dd5c3864d063719268b8407bf4ed273
+             exports: {orphan_like: 0315e5eae570fd6af2da02f45a8f72e4 , imported avails: {implicit: 431453521d24a24cd20022d48908cde2}}
+             ClassOpSig 7bcfe5e618e2ea6d9fac0867068cb3f5
+             CompleteMatchSig f49ca64c5e1f2cbe02f221b2545c17e2
+             EmptyLocalBinds 43dd4ecbb96c0a495d8d529815519027
+             ExplicitBidirectional e17e2911527b13f0306719b8a8a7ffc4
+             FixSig b22418053562f5da8d73304c351b3a50
+             FixitySig 36c44b47e28e72bf8da559adf6e75143
+             FixitySig 7a1c2f33415030c5b518d2f301423596
+             FunBind 0d4a6b348e6d4db94318b9eb867e96e9
+             HsBind fe5560cda64351bc73a5e5b70580c623
+             HsBindLR 5721b92395635029daee4b46acf0cf7d
+             HsIPBinds d57744456a2ca3bfaa0b7709a2b70cc4
+             HsIPBinds fd5096cdc043905ff591f3bc35ae624b
+             HsLocalBinds cd7920432e4e7435a3c335b442fc0afc
+             HsLocalBindsLR 778e0639beafb2c68887bf4bc24288a7
+             HsPatSynDetails b4d330aeb4475998f6f7c4b3f0f9f7e6
+             HsPatSynDir 4887bdf0d594a0cb4d6d3417a347d8db
+             HsValBinds ca899a53a7e12276e6d29dd81036be72
+             HsValBinds 21fe43cf69e36c6404038716de9b8578
+             HsValBindsLR d57ab93994e42003b54060b8c4ad2a88
+             IPBind 59facf793305043b94e4d2eab54a096d
+             IPBind 70bfa41d841c22c247f7c18927300081
+             IPBinds 6c6fdfafb70b9ce472442dce37d652a7
+             ImplicitBidirectional 0327c2e4e639a929ef05ab86a37f079e
+             InlineSig 2ac103802ecbcaf499b95d8a8adf148c
+             LFixitySig b963ebcd1dff0aaabf9ab0906c7819f1
+             LHsBind e152ebfb042c747df534d6f29e1d1ad1
+             LHsBindLR 19d5aee0e5c8cb78ae99743c0d075a52
+             LHsBinds 425dd5a4da52a50b50dbcce779f8e88e
+             LHsBindsLR 1d7fbb4a51aa6980523189edc58c2234
+             LHsLocalBinds fcd84cd29aac5c37f23015b913dd305e
+             LHsLocalBindsLR 0d6a69ceaa04975ae1c129f426f2ea31
+             LIPBind 29c2db655b6a509a97f8eab8b3113cf2
+             LRuleBndr 1031e593b1152b0abd53ffe1a8765de0
+             LSig 5e2516ff866b83606a1a16ed813f7cb7
+             MinimalSig 5dfdadb0d772b584d76612b906f96746
+             PSB 2c3b2a52047338c2c3559c83b9556c6a
+             PatBind c00a9a8fc6cd48e40a63e46ad5c723db
+             PatSynBind 46af0f38a76f478c037c74479a049b5a
+             PatSynBind a10f68cc64e57d09b7bc55f63f387f6a
+             PatSynSig 34a54163cd7850dd936cf0aa52107fb3
+             RecordPatSynField ea10ebd1cf4ee2f2b2c4550e056d7569
+             RecordPatSynField 88e42b77feee9e6a884e81c34656ddc1
+             RuleBndr b2db406dad2c757a74bab062f747abb2
+             RuleBndr f12200b7d387de90f552e19ffbad17ad
+             RuleBndrSig 9822b61c7fc846e9b8381520d86afeae
+             RuleBndrs e2f12215b7a0c0688aa2c4ec8a6f7a16
+             RuleBndrs 6a9edbd8a23aa42e2f5b4669c21400e4
+             SCCFunSig f17f2e4ad0eb08d47b31e71b528f4d9f
+             Sig 495f3d20bdf7b980dc4c36803d9b8b50
+             SpecInstSig 455e12ba6f6299232706ba705ac206da
+             SpecSig 78ccd4652c250f9287154decc3040912
+             SpecSigE 52d1db72f3029dd1ba17718c19268120
+             TypeSig 3c8866ce4af30bf9a8f24380dd13c6fe
+             Unidirectional 0cf66e437065e601a26b387b52893913
+             ValBinds 99ca2e39805c46fba2b1cbc4575e95b4
+             VarBind 56d5e7dc3529502c7227f1628c20ec42
+             XFixitySig b57d7d4ea872c4972aaaa45b2b49187d
+             XHsBindsLR 81c69a88c7d6515d41ebfe7ba108d673
+             XHsIPBinds 6b99c815e30b7b913aab8360e62401cd
+             XHsLocalBindsLR 379732e4da8e0f71f02b8aafea3796d8
+             XIPBind fe7aa2146b73e0c7c34ca7e8d483aa90
+             XPatSynBind 35127006913a0bba1f3aa2f0a3d54f15
+             XRuleBndr c857b002d51c3838ba85d0976c47be2d
+             XRuleBndrs 7e2d9b1cc3287b63fc85ab2384a033ef
+             XSig 2111c24f30aab796db406f7ac506b7db
+             XValBindsLR caa9bfacf79787eb0af388ae3f309bb6
+             collectRuleBndrSigTys 16adb662d7d744eaca283f6cd626a0c7
+             fun_ext a4c5541478fb09d29f4aa3733d7d36a8
+             fun_id 6b612394cc65cdf6c4216dd9e355664b
+             fun_matches 11c253f22243e93558f5939cda28dedb
+             isCompleteMatchSig 24bdd4d14cf1081b320519b96860609c
+             isFixityLSig 6fe5ffab67761cb5417f32077b6c55c6
+             isInlineLSig bd32752c6530a449614eec54deba9c4a
+             isMinimalLSig 8c4b5358ca4cc29cf515bddce7d772a0
+             isPragLSig 9c7f61105810e71248956a04087adc66
+             isSCCFunSig 25d329d57b2ca77268da53477e87f577
+             isSpecInstLSig affbf870a361c26a6f16e5cd1c9007b0
+             isSpecLSig 893f84da2b8a6b5def03f35d42595366
+             isTypeLSig d64edd0805bee9eaa42acdab8acf4f66
+             pat_ext d7cfe97f79190a128f1b2377002327d7
+             pat_lhs 38cbb892d83656b9267b9c7466a448b7
+             pat_mult 3c617fc3c0f175b29419e01e053eff46
+             pat_rhs d70772a495da604e89ceafb989a7c00f
+             psb_args 547730ef1a2ccdd338644455892d0a7a
+             psb_def 6c2282c637f69dd91cc0a70e7fec9868
+             psb_dir d3e36e3c6201949dcd2a72cf6e7ce210
+             psb_ext 351990dee9f880bc5c76ce441f1a64da
+             psb_id ac373428bb9b8e3a2e55946ee5eea32e
+             rb_ext e9115225babf04cd467564e11195bacb
+             rb_tmvs 0e6a29caf12cda47972f8e0f419d5a21
+             rb_tyvs 7088ac016419c72c832c1a96eb77f61b
+             recordPatSynField 9f6b858553c5b47c3979bc0f42bf2eed
+             recordPatSynPatVar 4246bdfaff98be1d8edad718fc7779ac
+             var_ext 2c0ce4becb008fc95c5bd2a10d6505a8
+             var_id 1c2bdd47269ad9537bfa0c89b7e8a268
+             var_rhs 2e3831fea865257b7bb930d4bb7592d3,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.Decls 108e15cd34a1c05541a18572beb7dfa7
+             exports: {orphan_like: 5b8191159dd961ad3d0b7a8d7f90d463 , imported avails: {implicit: b4c149a4575a911fbad21e85936e9257}}
+             AnnD a0636e07a7c39b890864feef9a7ca425
+             AnnDecl 150d2acad514b4004868511c261a7de7
+             AnnProvenance 65d6ccbcdbdc297fda8ad7c2410d7c79
+             AnyclassStrategy e1ea515172b48d6412917f8a3f7641f4
+             BareSplice 4e68dd73bfb85ac264c090d0d9d96c62
+             CExport b2e573772f4183ac12f34c86cfcdc200
+             CFunction 91d368e3a86a50591894b767c56a63bd
+             CImport 55dbc13e9e22df1d7f1521a95a43cd8b
+             CImportSpec 53ae576c72f2f6c43734cdcaf3ef8485
+             CLabel 4a5a892f6e7b3a302b31e77150f51029
+             CWrapper 52b263c17da35874c440dc0887eebdd3
+             ClassDecl 2fa5c4d196d1c0597336a556c7711389
+             ClosedTypeFamily 1d3c83315e1dbc841e4e6f5cab1bf151
+             ClsInstD e853f3c7513c27adb23870c1bee393e5
+             ClsInstDecl 3750562a8e0f68f9a6c372d01e5a626f
+             ClsInstDecl b09b6be7504f7b20b62222aa9f559630
+             ConDecl ebf11ebf2027ec5a219353dff3362454
+             ConDeclGADT b1c9d5a47f19237d2e8d5f07001d988c
+             ConDeclH98 277b00aa5df62c7d7b96eb4571f03473
+             DataDecl 3d3b1c5a5550ea4d61107784aeb3bb35
+             DataDefnCons f2a382333cb6476853ada09a5ca09c4f
+             DataFamInstD 09e83f2ee075af1328171d309cc288a8
+             DataFamInstDecl 493969d514676822a3dcc4f09aa88a36
+             DataFamInstDecl eaa2b11a21ee8774a6d6067ef5e0b344
+             DataFamily 145ae86fd87cb50014313d6b4641f0bb
+             DataTypeCons 151e166427db933830d8de892ef1a5fb
+             DctMulti 686ae57873f7ccc12d78a0b54f73f1b9
+             DctSingle 8a67404af255dd7469776e9f0df90412
+             DefD fb5e019ec68afd2dc14898fad76a14b3
+             DefaultDecl fb40d2c09266decb2044e6bded3d879e
+             DefaultDecl 0cb799d0a2e7c966461fc6de917afbd0
+             DerivClauseTys 2dc62d71c95db84142cb2e083c3ac99e
+             DerivD a012dfeb5f791d5217ec984d68cd8920
+             DerivDecl 2fe62c0efe4ec96dbb9a960d41f1589e
+             DerivDecl 05573ff2075dfa0a34c7953e0beeaebf
+             DerivStrategy c692b45b30f1277ad59554ae423eab6c
+             DocCommentNamed 6d319b7b4c6594560e76665deaa9677a
+             DocCommentNext d0227ef109dd07731aa888e9f33c813c
+             DocCommentPrev 5ff93da26981460b0960ff95046290e3
+             DocD 2be645413cf7b5a970a7809b37ec8a8a
+             DocDecl af208d1e6a69cad4eee51dc8a8b2c73f
+             DocGroup 551621c76ec5c0a6c16b40569401f25c
+             DollarSplice 3264a6209803794c40c1d8b77556f781
+             FamDecl f1f82fae7aa42367537af35c99648d29
+             FamEqn efc589c58250107c2a17d114ae991801
+             FamEqn c386d02a04393882367eafcc8ec90fb7
+             FamilyDecl 100f22c92812991f88dc968b4c31515a
+             FamilyDecl abb8776bb167c4314642c03c2bb306d2
+             FamilyInfo 17075dacbb1fd67579968ab3e06199f2
+             FamilyResultSig d08f5d677a448521eda179c5d50f53e2
+             ForD 1cc8757eee6bb8ef2dcd33696f01b82e
+             ForeignDecl 1fde7a5b055183946979c13c512df33f
+             ForeignExport afdcf71fbef590123e561d42060be6d5
+             ForeignExport d380dcf1c799ff70058e007a57110442
+             ForeignImport d76f8b70aa24beef93e38faa9aebe32a
+             ForeignImport 14e005f0fae7419c542c35f0ce8d826c
+             FunDep 1bd29837fa78957a294f6a1a7cb63390
+             FunDep e87ab6c0705f93b9e01d21216d2be70a
+             HsAnnotation 0faf534ccc8846e7f8c4602e2140a8ff
+             HsConDeclGADTDetails 33f9f0dc64624ede0f3fe7fd1ee42b03
+             HsConDeclH98Details 6b2f18f75610b108ba9961eb7764e0cf
+             HsDataDefn e1cc45a9b8992a039454f0513159ccc0
+             HsDataDefn 1cddc14d45c4f583b4b29f597719fa25
+             HsDecl 72ab1fcf8a9a215b525f44749239d545
+             HsDeriving e02df54b579eac3bf16ee33cf0b5b0a2
+             HsDerivingClause 2fa52518a1aa767e67498709312934be
+             HsDerivingClause dbc807fbfe456d21e1596693595292ef
+             HsFamEqnPats 6989a6a215ff6e566d765b56fec9083d
+             HsGroup 281c58abeac73f8dbd4b0c5e63ea9f91
+             HsGroup 05a3b1fb28ddd4d172c6e4f1928eb432
+             HsRule a105f3fcc47fbc8601ae45e4dd5f4a98
+             HsRules 8bbc63b2e3c0f1010ee1a7a4fd3746c6
+             InjectivityAnn 93e83e69e81e33eb7cd9a7e2e2d9a50e
+             InjectivityAnn 5425f7aa4a4f7adf5b7e3316362a9ffa
+             InstD 6dc77d698977dbb39c5544cb83c621dc
+             InstDecl f8a6a390e4047cb7286d54160d6e7832
+             KindSig dc29644b7af6a77fe24b982537913d23
+             KindSigD e8249bf9341898ffefc0076a3e86b1d2
+             LAnnDecl f49f33233a3aae018fceced373ee2fc9
+             LClsInstDecl 523e905a2f7a2d7618a379ce11ef78f4
+             LConDecl 0002a6afadf925fe7a1a836bc4c874c7
+             LDataFamInstDecl a675e4f7658b93fa1c3909c56fe2e01e
+             LDefaultDecl 223cdf549226b3f99976a1398c21447a
+             LDerivClauseTys ba90ad1ce309282ce82f66b5fefff17f
+             LDerivDecl ef02d57ac615c41ed92295a6691a230e
+             LDerivStrategy 4e875b2c809b44ca4b0c3ebe3a5d6459
+             LDocDecl bcfab2e33819cae1cf91462f8843f177
+             LFamilyDecl d619b7c76eb76c1f67cc421431df3c58
+             LFamilyResultSig 043a528cde1c0a66795f4e41a0fc0845
+             LForeignDecl 5270cef7a2f250724be36a52ee0a7f15
+             LHsDecl b530ec170fe99f534c7d05dda8dc9f2a
+             LHsDerivingClause 8bdf9631efc8fc2897c775e3d158278b
+             LHsFunDep b58a4ec2384fd29e64b5420975f506f3
+             LInjectivityAnn 0f45d24615db76525de78035d000731e
+             LInstDecl 7575963251b695e4fae2148d695e079b
+             LRoleAnnotDecl e6b9a21b7d2a86a67cf0aa6d307fdb75
+             LRuleDecl a1f369a15d30c7703d940d9dbd67dd20
+             LRuleDecls 0063b55327f44610f1d1b658d3317636
+             LSpliceDecl 58c07dbc387db91fd72a0dc4d2859713
+             LStandaloneKindSig 770e454f0f17377fbdff4b1edec2c4ad
+             LTyClDecl dd0275f1ad34b87d604011c18357f23d
+             LTyFamDefltDecl b9a798ef34dec2a5d59b08692c4f4d63
+             LTyFamInstDecl 017128085572aa1cbd69eb77e435dd26
+             LTyFamInstEqn 1d2301449aeb897645896f2140fd74d9
+             LWarnDecl 0b57776dc4d12675735c9e7b8f70e1f8
+             LWarnDecls d5bf64196a75cba8e8d8c21e1af944df
+             ModuleAnnProvenance 2c7fe864127b13d1173460a3994efb15
+             NewTypeCon 1dbd5b964ad9e9229fbaac0624d2a241
+             NewtypeStrategy 28375d2994fdd8b1506b182d0eef1491
+             NoSig fa2f2c3ee8185c4ce2eb3333130d0607
+             OpenTypeFamily 97cf91884ebc144e09e450c400303d67
+             PrefixConGADT 28c14101b53db04e25a9db43fce8eb82
+             RecConGADT 7a6d51c7f70bb15cc36e36a99093da42
+             RoleAnnotD 3e8d73a03beb19e8a97e9950f00dbd2a
+             RoleAnnotDecl 9ef895c21612d9374a9493b2262a2760
+             RoleAnnotDecl 6b962418a94093c9e1c44618106a60fc
+             RuleD 9c16eac448c5d2a04bb9498d4e881e85
+             RuleDecl a4fb1cdb8bfff589ef4d748944d9d27c
+             RuleDecls 5aec69199f655367d70fbeb050df4d54
+             SigD b8cceb083d097c72176a2192dc9cbffd
+             SpliceD 6cd67a8f47c634e672a46d800c8a841d
+             SpliceDecl 962a9e6a5b29159e1cdceb097b2f5813
+             SpliceDecl a50690517a838c2fdebe5865d5942829
+             SpliceDecoration 576cf00007bdc9f99b1d0961a4f93f79
+             StandaloneKindSig b89355e0554905bc4f617bb047329f06
+             StandaloneKindSig ee48f4e9196c42c738843944c1fa1fbb
+             StockStrategy fd687e92c5ce6af89ae790c0919aa18c
+             SynDecl ca81c7b58ceca5f31f326b3aaff781b9
+             TyClD 7bc7e237d118b3ecf60f46787623bdc0
+             TyClDecl 29bd367a32dd888039cd607594c8cd02
+             TyClGroup 031331a2444e4188a24e08da9df89fef
+             TyClGroup da637c6654acaff03414ea6f8c2006e2
+             TyFamDefltDecl bbc6af67b876ff6b77100788be0126e6
+             TyFamInstD 4b05ae4b850d89be5501753959809dde
+             TyFamInstDecl d13f0dbcdce2977ffa8d730876ddbc82
+             TyFamInstDecl e6de5914a31d2af0ab77253e94b9c595
+             TyFamInstEqn be2bde81f0d4b634744b75ce21c19f29
+             TyVarSig 3f1452a150cb2f15e0818ab8631c7ddb
+             TypeAnnProvenance a27acce5b4ed0333c26f4e851a92f3be
+             ValD 7ca71ff286cd95ee4587574fc69402ac
+             ValueAnnProvenance aaaf01c139717a39bb5031a2f73c3d2c
+             ViaStrategy 1ade71d73af7feda076d551851f9e95e
+             WarnDecl 4a9dc4596524d1f3508368a32f8a21ee
+             WarnDecls bc74fe0716c48d3425662cf3b8fa4f88
+             Warning 1106c454306d8917fc0000a60b4a1883
+             WarningD 894a5299c0a4083a1c6599b59743227a
+             Warnings 28d9791a349b7ca857523c9cb82cdb3a
+             XAnnDecl 609df0bf50460405ab703a9c6ce15a05
+             XClsInstDecl 5c6172cb1a2c490304a6c105d08b6bfb
+             XConDecl 1c926bb2caeb5a3e54ac0fe8c9fc54f9
+             XConDeclGADTDetails 306e51f185e86b8bf2bbff369fabddd5
+             XDefaultDecl 42a7f3fd5666759b46c38e7c60729adb
+             XDerivClauseTys 5dbf25422f6f72f62a26446fadd11a5a
+             XDerivDecl 652f8c264b0d92d8341172473b37c3d0
+             XFamEqn e8be8f11de2fdccb35317b6f5ec67e01
+             XFamilyDecl ef9627560520025783e3444fc442b201
+             XFamilyResultSig a8f6cff37badedb58a2eb45bca716c47
+             XForeignDecl 451b5e4a71f3338f137db9a54881cf0e
+             XForeignExport be964d2a7fdcbcbcc4f3e5bbe5cbf1fc
+             XForeignImport 8372ae274d85a353fab1695ed9c4f056
+             XFunDep e025925665e5fb159c64907c4b0b2466
+             XHsDataDefn 6b93b17560a892fb2a8eb32f7c96a5d9
+             XHsDecl 26bb1e9ccf827d5e60ebb47dcc2699cf
+             XHsDerivingClause 45221b149aa68445cdd3e0bc5a44eb3b
+             XHsGroup d023435fd4877233d95603a9c31b411b
+             XInjectivityAnn 33f13fa465b10c1d42a769ac921fee65
+             XInstDecl 51b49d15866e7448232ed0f96ed5d610
+             XPrefixConGADT 116287603c08857c24ec1fbeb0dd9f7a
+             XRecConGADT 4e973efb8c410458b322b4d7e10085c1
+             XRoleAnnotDecl 9cd9e76dca9783fc608fd6a5137d4497
+             XRuleDecl b8be12ca7d83eb247951786e4a8da7a9
+             XRuleDecls 1137d66d510c7aa5e5cad6a8cba585ce
+             XSpliceDecl 0eb25ca1a6c9dec8d26aa0324d33b508
+             XStandaloneKindSig c168c8199be5e074ad67d9db10ea44e2
+             XTyClDecl 863d96a4a29df93b9368f939f2ab5cd3
+             XTyClGroup 8cb61a5292c3de443be02f618084e413
+             XTyFamInstDecl 2926ec123c3c15330cc61e201f0eb94d
+             XWarnDecl 2b651d8951c17978718add3b11c8bd33
+             XWarnDecls 4a92971d98003b618351c2fbe0e99400
+             XXConDeclGADTDetails b0745446599bebc055285f0f0cf757e1
+             annProvenanceName_maybe 9b3edcb3b7c043746bf9879996c6a441
+             cid_binds 2ee615d2c274bef63ea4bd009e8dafd9
+             cid_d_ext dfc0d0440d7a5f3ae3a5966cf4ed0b80
+             cid_datafam_insts 3e658ad40dac933053c7298036583dc2
+             cid_ext 11e208b1f75d74d03dcdee817affb28a
+             cid_inst 4982d1a48f7df14141f0c2f5e6475ae1
+             cid_overlap_mode cd610b611c9a5060a3d6b3744d5ed9b9
+             cid_poly_ty 1d5c9f93a8c06ec259000ae0793fef30
+             cid_sigs a1c0eeffad6c8b32f1cbdf85fa8c4228
+             cid_tyfam_insts 9e60529deb8b324ffdddf80bffd24b59
+             con_args 696a9e76f62e51e243061e0627cf9456
+             con_doc 950fe9d282d48a7b364b8b6c476a5f0b
+             con_ex_tvs ba7043bb5a3f48687fb055fb52900227
+             con_ext b4baed8d5d401f32347ad7183f2f1f78
+             con_forall 36da69dbf89b49b71707d88ea38e0790
+             con_g_args c70106880e695515b1c1c4b2d698eb1b
+             con_g_ext eb58e56a66ed1083f1efd0711e03599c
+             con_inner_bndrs efe7a8c9eede26d2dec60e3f0eafcc0e
+             con_mb_cxt e5b915bcae98746737c16dcd679ba4a0
+             con_name 768c94171e9b6c9093e635d476f8fcdb
+             con_names b5913d093adf3be8b148612a510eebcc
+             con_outer_bndrs e8a27fc5c9d19c8bafeb03a13970ca00
+             con_res_ty fb19a97d00f81d47aa860de6bbb31a9c
+             dataDefnConsNewOrData 8e00130ff54881667a1d05b7e44f13d1
+             dd_cType d14cd71f1d4b3f08ece68ec5714963ef
+             dd_cons 7617aa614295b09f2ab0b30d3e927987
+             dd_ctxt 60dbc4ae5b4171cb2ebf6e2a88b6b251
+             dd_derivs f5a99e2cd407107aba3cd7eec0295a0b
+             dd_ext d86de36e0c0842786c884d2a37e8c159
+             dd_kindSig 202033ff1f832376b94b88f2c07ba7cf
+             defd_class c74ba21adc1edd851aee76605a303298
+             defd_defaults b2d78bd407a897f01d906daaefe617b8
+             defd_ext ca85607db1e37de7b1f9525a0e02a4cf
+             deriv_clause_ext cacb2a5d866c94438db5eb614d4861d7
+             deriv_clause_strategy 30393da57a1320eba3903b358bc8af1e
+             deriv_clause_tys 5e75c3bdd6c7f2bc5ba04f25b7c0e9c3
+             deriv_ext c5016f36b87bb9e05e04f7322e7454b8
+             deriv_overlap_mode baaba2c5b0e10283a53d96ff2acea98a
+             deriv_strategy 0de341e2c504261ed4f96c268f0b07bc
+             deriv_type cc2d308d818401eda64cb6b1e0c732c0
+             dfid_eqn 8e469e846f69fe2df76fb72965f0569b
+             dfid_ext f7933ad3394c726531c39059972999ad
+             dfid_inst 00309677b26085ca88a1352b672f4c6c
+             docDeclDoc 71d4310c8403ecc9f6cb0bc7cd58adf0
+             familyInfoTyConFlavour 0307f52e71bedffc8b6161d723cc3a4c
+             fdExt 8a5f2d9f73d86a740bfd1972d2a5a39a
+             fdFixity d3f9cec2addd1df6e392f455d0a76484
+             fdInfo 320bf7771097eee74afaf53873529b11
+             fdInjectivityAnn 2610598ec3129b3a9a04d7174bc40f23
+             fdLName 71dfec49e076e115c8c4ba1aa7d634ac
+             fdResultSig 5719907036bfd9d8c7e6ac0ccc2a13db
+             fdTopLevel 300fbf29fbf3941ad2e4c1ccd82a32cd
+             fdTyVars 833cd1ea90984df0f24717e2afc18ef5
+             fd_e_ext c22e897daf27ee1129eb68a7754a2ecd
+             fd_fe 3327e1bb308c7c473a4446c148949b27
+             fd_fi 7112fd10b18f0895794a6171fbd447ba
+             fd_i_ext b47884c06fe9c316d931eff164040a3c
+             fd_name b7ce73189570c4d14b33915949cb7ad8
+             fd_sig_ty 0b12e9c8fbb7d2de7de35d6706886946
+             feqn_bndrs 9b30d9697593806c6f0af5e7aeda84bd
+             feqn_ext 1b946d6379fd16ac89b5f09ce51e1aa8
+             feqn_fixity de4c77b9483a7d27ba03e064594c2c1e
+             feqn_pats e867039ef057811d7274a30cd444e08e
+             feqn_rhs 9a515c5f609e3b1bf8db43b28369069c
+             feqn_tycon 79501d363b6a6718d34e2106193b8e9e
+             firstDataDefnCon 9cc31603985ec113733a56a0bec0ef65
+             group_ext d83865603b75b4cf3b38bf808d4c7645
+             group_instds 0d12ccd132e8189588c5b9414ff495f3
+             group_kisigs 10fdc0b9dbb4f3ca14de969dd20b7da4
+             group_roles 4cc8cf509900cb815eaf718a59a65028
+             group_tyclds 618a4552c85f946d332cde46929c6369
+             hs_annds af45daf575819da3200019ead07de2ab
+             hs_defds a4b05ee9031a37c7cbcf09f119e26533
+             hs_derivds 5ea62f97b580b3e7740a5a33872bfc94
+             hs_docs 69919898d05c96b6423222c3f6a9fb09
+             hs_ext 640fc9b132e4a6589c9235d2171cd633
+             hs_fixds b44528c4525d41b0a7ad5f5537ab3725
+             hs_fords fbfb8e26c1b2eca5499c98dc6c12b5a7
+             hs_ruleds 677eab53dbefeeedec439673a827d3a9
+             hs_splcds d78dc8d5bb0181b790e5bcdecefe2e99
+             hs_tyclds 1cb84d01a603a50c6c0e3fa4f6b285ea
+             hs_valds ca3dd69a7bd469e6ab65610496754b80
+             hs_warnds a783043c0d39ccca09160e3c84a0fdbf
+             isClassDecl a3fde51063e908d6de62bd1739e80892
+             isClosedTypeFamilyInfo 2fe1e8e03000349c77bd7f59bea331dd
+             isDataDecl 9ba9e80fbd10b18a403b19c2fa4a8728
+             isDataFamilyDecl e8da00388bce989dc2b7ed4d53972d5c
+             isFamilyDecl f849d85eca8ebc775fa89b3f1ea9e5f3
+             isOpenTypeFamilyInfo 8afd766bf72621e96dbd7d98abd31e4d
+             isSynDecl ed6610b4be551931b47779d595864a14
+             isTypeDataDefnCons 86578ee65547f5324f2df4f4ad79e134
+             isTypeFamilyDecl c55edf78c6e12eb66636ab45d2b8ce36
+             rd_act e599bf34507345e9d76273e051225107
+             rd_bndrs dc48aa61de53f9ba9e7a77f6976e7a3d
+             rd_ext fc79b82b76d135beb6ac37bb4d3dea86
+             rd_lhs 727e16efbda979a8bbba92879fb2f054
+             rd_name b8d40a108af14a67a5bc75f806386b9e
+             rd_rhs 7bac1836cc8f06ec037367dcc1712a25
+             rds_ext fa4e70596b3420dccf4b31b6b152e947
+             rds_rules 36303db4cfd57d3d54cca2d00d555f57
+             tcdATDefs 364caf7c0a57ec309108d9f3d6407999
+             tcdATs 1a40413ffb94701ae1379a0981edaeab
+             tcdCExt fe6e2ac0a9ba812f9c9beb65338db2f2
+             tcdCtxt c6f1b49a8aa03a8de41c74bb6bf1bcde
+             tcdDExt 10efbcf335e9eb73e166cf687756fb99
+             tcdDataDefn 70a158697ad211d2998f5600483e7f48
+             tcdDocs 622113500df4bad9e3162fe54072b723
+             tcdFDs b297737daf4e39ca4d0e68a38d36a4cb
+             tcdFExt 223cbe12854c671b547b6f252f74594b
+             tcdFam 46cc46415de24ba166eaedb7eb6f07d3
+             tcdFixity 16504bb30190bb111a68879ae4d82272
+             tcdLName e81090d4cf6690b9bdc3c493bd02e103
+             tcdMeths de832d1ee47be86768815c76e08db209
+             tcdRhs 18865bc81f5af810bf0ea513c3be0acc
+             tcdSExt 909a1c6408434125fa04030bc40acc81
+             tcdSigs 8d9f2de12110b40a0a202385bcee90a2
+             tcdTyVars 909a7d63d517ec09a4f7e6d41dc7183d
+             tfid_eqn deee4414ec7e7e1cd0270a00b839a88e
+             tfid_ext 6fa3708b063dabccec22a8c6240d8985
+             tfid_inst 56f3b46545079c80774a153f838e31d9
+             tfid_xtn af4deb69f9d984cfaa0ee88a3fb61c84
+             wd_ext 177934d8468402dcb252229c02356390
+             wd_warnings fd277d5bedb69111e1d211e769bd41f7,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.Expr bf54ffcd6264794025b1d43d08524c2b
+             exports: {orphan_like: 8d2300539dbcff38b67e2c129a2a03c6 , imported avails: {implicit: 642c96eee4dfb997631961b128a876ba}}
+             ArithSeq 30346430cdd8d7532cad21996af14884
+             ArithSeqInfo 146dabd13619d56d81be54ca694872b5
+             ArrowCaseAlt f2bb2563028aeeceea37976d1729b9bd
+             ArrowExpr 7510f848cfbbfa540df3cf8090c085db
+             ArrowLamAlt c36144ce152aa5019a8f3b92aa69e9b9
+             ArrowMatchCtxt a147416a12487d977ef20b2eb8715cff
+             BindStmt cb1be3f7768d251e73e97d6caa7654ea
+             BodyStmt ed0a3456c28aeaa5646002e8b715e634
+             CaseAlt dcd056492c1044117b59d36784e1aa36
+             CmdLStmt b82bdf65d0e12e35aa29463e02cb56e1
+             CmdStmt 2d4f5a63e56c416f284a8d9680b15cc2
+             DecBrG 63469ee0648ff06e32fa76465df3a77a
+             DecBrL c856742c0b30d1748b336cf621be8ff2
+             DoExpr d8b1a3f14b01919ceb043a603d30814f
+             DotFieldOcc e896d0c6e0ddf93fffe9457256dffc95
+             DotFieldOcc 4c6a0720c9ef66186e84a5fce468c872
+             ExpBr e6131ebe486509f349482897cefcb385
+             ExplicitList 9cc6f74267570c40873dda8ae4473d9d
+             ExplicitSum ee320237e68a974eb685ea13a68288df
+             ExplicitTuple b3b2a9333c2b9d0d9f96476ce4c07c13
+             ExprLStmt bad0ffeb1662d365be3b680b751c75dd
+             ExprStmt e8abaa29b06c1e6aed19136acc791d39
+             ExprWithTySig 4378f27dc6d8b89d7b17a8eca829219e
+             FailOperator 4ae188e1540919b21dd2e95112c1bead
+             FieldLabelStrings 33831dc1cd2db93a029971002616adca
+             FieldLabelStrings 306b384e85dace7e82f2bf0fe129c136
+             From ac35acc5cc21169744969e66cc2f2c2d
+             FromThen a2ceb801c860ae55ab62e8956c4bb128
+             FromThenTo 161e0816d05c9617402128cfc16319dd
+             FromTo 085460987ad1418608fabe0795e696af
+             FunRhs b43c7e045edd7b09583ca5472e78234b
+             GRHS 25abdbf68cb08f4f62870f7fb4f738da
+             GRHS a9aa3e7a731953b3f933064893f449f1
+             GRHSs 3cdedd6c6538d4f2aa266899595b09f9
+             GRHSs 416e214b0d0f61b0c81ae5470c400399
+             GhciLStmt f6cf557ea3d0c311d432a80c7081d107
+             GhciStmt b4545fc025c98df59f48c4d932e8e764
+             GhciStmtCtxt 586bb38597df2dcde4ba5784c33a87f2
+             GroupForm 76294af5b1bf956e1666b098255872eb
+             GuardLStmt f602d9d1aa715a7131de1e751c378d43
+             GuardStmt 63eb78fbfef4c9dd86a3b7e6e96de8e2
+             HsApp e79878fa93112f35218bc05c3eeacc31
+             HsAppType 7bd6b95f81e2ad496279e2d2bd5678b8
+             HsArrAppType 4762311a99f010285637d1448a00f893
+             HsArrowMatchContext 886c830ce31805e87f1b88f427a57664
+             HsCase f7a099df7db09239fdeceff0f20a4b16
+             HsCmd cb27d61523f4f24effbcb56b2a230a97
+             HsCmdApp 28ebace461b4d6dd6fb3bd9fb389fa31
+             HsCmdArrApp 7e4608ef459f708fa865303113c09551
+             HsCmdArrForm 3cf594075d22408e98e4e1619a71ba62
+             HsCmdCase bd1853f81d273f42195e302bbde47604
+             HsCmdDo cbacde52bdf255dc38baaf7eae27765e
+             HsCmdIf 18a002bc3c59237514a790015093629c
+             HsCmdLam 54d4aef378d96f2c8d1dd2b789539fc2
+             HsCmdLet cb4a63c2fb3032a2429716e8d4ce5384
+             HsCmdPar 1b2281669d4f3bcce80b857ce22fd551
+             HsCmdTop a2b70f0875f96ae94abc423816724c55
+             HsCmdTop 8b54b8d5032edece7fe50c2c0d8ed715
+             HsDo 3beab403b8f5593c7eacfe061045edba
+             HsDoFlavour 62506502c41ee08225e679f452b14238
+             HsDoStmt ffe908b7642a95bdb1c80ec13947f69f
+             HsEmbTy f5a65022b21f97ef98fb5eb72680f42f
+             HsExpr 00f3fe3cd6b70c8b2ce2bacaa2f8f1c2
+             HsFirstOrderApp 738632307a6f70e692dc853489076e97
+             HsForAll 7365d4842e5e73a40cd2a22defafe837
+             HsFunArr 66385fa0adb8a67593bc2e7895d8722b
+             HsGetField 0e80d0ed6a77e63837f4cd08b2f4f989
+             HsHigherOrderApp be35fac0c20160750685fab0518124bb
+             HsHole 5890b1576cb02839c6db2dff401bde3c
+             HsIPVar c28751294f9933ce8215547505e7702e
+             HsIf 1d84bbf28a19715f6532929f73d23697
+             HsLam af76456a14c54377fccf6318bf104d1b
+             HsLamVariant 86511def64468e1ff3f5e82c503c3e0c
+             HsLet bf881a23dd6d487418a3c23c0404489a
+             HsLit bd0b1fb128e445d3b0b7bc96534a7dee
+             HsMatchContext d12a2ddb5a2d138024d99220ba78101f
+             HsMultiIf b8d0cf6c3da76b270fa8c015971244fd
+             HsOverLabel b826729b985374a3e9101b2bd61a2fbe
+             HsOverLit a03d91ce443b560996231df4e873c3fc
+             HsPar a999fe0bf94f9408b0afb33cfe051e6d
+             HsPragE d2ae578c8894fa56197082d6ed711883
+             HsPragE 11956b76fd99d0612d6f2c52c7dfd6eb
+             HsPragSCC 335735ac80d6f45247d9fd7de3c39b0b
+             HsProc 5478f41862bffff289b08f2fc5db17ea
+             HsProjection 0fc172b7a3096da0b4911780eddfa6af
+             HsQual b923e77f99fc279586dbc3db112b7987
+             HsQuasiQuote eb451df57cf4ae902fb53e8aa94c8c0b
+             HsQuote 2df2f7c9d98fe3705b62e54f33ceb1dd
+             HsRecordBinds 10d5c734bf4015518d8cd0a898b32128
+             HsStatic 93bb7b3cfdd344cc4381bfa138a0e289
+             HsStmtContext 1297b39c67e48fea987467b8e8fc4351
+             HsTupArg c69aa86b7d41a1bef4d8070e66fb8426
+             HsTypedBracket 261136177c53fd4618033e872396cc60
+             HsTypedSplice 53ae257c62be922007090ebdaff82389
+             HsTypedSplice 7b7c138fd71504f6008b9b8708561d26
+             HsTypedSpliceExpr 9c70389c9ead5e4dc21282bdcb85d5a5
+             HsUntypedBracket 26e38b2df78489716f9238a781063617
+             HsUntypedSplice 3369afda96a07c172b5338d16ec78d71
+             HsUntypedSplice 51298d217f7a71773f675180136852fb
+             HsUntypedSpliceExpr 4a1250a3677f1554b8b6ee3962ddd05f
+             HsVar 7b1fb75ce08d1022026fc23b5b59f98b
+             IfAlt 53273f82c8d5c21caf03966b9658f2ab
+             LFieldLabelStrings 0c516118a87a95320b13d44f188cd54d
+             LGRHS b727658898a95d513391843d7e704183
+             LHsCmd 0bb14b46d9ce55be3363b23f5256d133
+             LHsCmdTop 042cd786956202383f0c5ed05c11c4f1
+             LHsExpr 953c63a167db0a7cfec04a1b2e421a4c
+             LHsRecProj c3566087654f359d562beb0e8349b734
+             LHsRecUpdFields e23609762be04d1c3cbb9b9944274789
+             LHsRecUpdProj 8add6b8ab5ba9c7cb28a0d6dae16326e
+             LHsTupArg 9d80fbd15742a727402593f95d145297
+             LMatch 0a9cf6d125a8bda20911c1cba02294b2
+             LStmt 34f4a0b3cf7256a23947efdb9611ffab
+             LStmtLR 33eb52fde56b8e43a4bb2385412e1818
+             LamAlt a2a74a3595fe770b8429b90f034cde6a
+             LamCase 9248f6dca7327d94b898d11155b1c0f8
+             LamCases 2fcaaff053dc957bef1fb63718134714
+             LamSingle 23b796600e84658f7dbc87cf1df692c8
+             LastStmt df2c647161e3f42170840c533265608c
+             LazyPatCtx 7e64bbf642172343ba5517b9baf01e02
+             LetStmt c443fb62c883c366e5035a9cdf234eed
+             ListComp da290f01fcac4d27d2a347c77f4b2c1d
+             MDoExpr 4467e0d8dfba79c49acbcd263f349a20
+             MG 8f9e04bcdf5a0292ba363ce99b64f09f
+             Match f4e4175c8f875754e9a7745d0e36f89c
+             Match 4354cf68e4aa5e0b79a57d79b3d3a33f
+             MatchGroup 06fd9d97bbf84d32438d1777e3b31f62
+             Missing 9f647bd321ea6a358f502122d9f06b44
+             MonadComp 85b0527cd257b62e900cb4c74a09a1dc
+             NegApp f228d51b2b000551db61d7586930280f
+             OpApp afcc13c30b77fb51978373da85c4fe5e
+             OverloadedRecUpdFields 248a0072e805b1634cc6dffb55e60013
+             ParStmt 24f3a1c08df64587fdba875a02bd1b17
+             ParStmtBlock e035cbaefee74a78261a9c37266fb578
+             ParStmtBlock 7625cd641fbebf4f39913fd45e998612
+             ParStmtCtxt c3e01f23fd4ccfc377de365c0de60c37
+             PatBindGuards 62020c96279b9cad7ed6d652181fa6b0
+             PatBindRhs 3531e79e7eb4f155535a82e89c14a9a8
+             PatBr 04dd563052550d3622ed4b76f8d25b99
+             PatGuard 800a0b6277555bfa9ef520f513dcf67b
+             PatSyn 02ff1aecf1a1b3751f7cc31eee671852
+             Present bb6d38dafb19110c059df18e10fc0b04
+             ProcExpr 97d1047b9a56dd8086e31883234a5b38
+             RecProj ffd42a1d57bea9881ca41a2e8353bf49
+             RecStmt 3fc4fe24b250e1b63188722fbe4b64d8
+             RecUpd 9fd12969610b6299b52d6de2efe046f8
+             RecUpdProj cd55350aede3a2e15090cbb72799bd0b
+             RecordCon 54d94bc5c60b8c41c13a858b1eaa35bc
+             RecordUpd 9cc52d5e104b34801437da3e9418bf29
+             RegularRecUpdFields 5ed3ee6ebf3a3db8232463f060e5bd62
+             SectionL 6e3c51150c0947d9fc9571aee4c596ba
+             SectionR 87927d6240d201eee0452406ed8da48b
+             Stmt a18b48d0d6f37edd63c34d8f37b3d569
+             StmtCtxt 8f658190f52e75f210d9e4c0c3adc5f8
+             StmtLR 7df41e800c61ec7c3c92662d727a1018
+             SyntaxExpr 703b5fbbaf50a29fe1882ba1e1144e9d
+             ThPatQuote 06a599c5befb923368f9ec1c9894a151
+             ThPatSplice ea182875222f1d6755b04ded00112bc8
+             ThenForm 8c02013f758cdd4981644621d60cddb1
+             TransForm cd0090a3835f5f67f2285e475b63e9d0
+             TransStmt 2235d157b1ce7710caf6f3d6760a1373
+             TransStmtCtxt 82b6e230ad4061656af8693dc426c42e
+             TypBr 7431e7caa7b646f766774879dcfe4b06
+             VarBr 7e1dbf5748c27ad4cc4e3a8f00bf18f5
+             XCmd 0bc05ce74d2bd535679b71539f203992
+             XCmdTop 347067c9b1787919d9a08e797623a74b
+             XDotFieldOcc c44978609ebfce9faabdd9588305a5e6
+             XExpr 1065362ae59f19074463e96bdc9b3332
+             XGRHS 54763dc9a3651b61d7600eea11eb0a7b
+             XGRHSs f423ead3992b372d40dbaf0e09d30e15
+             XHsPragE e7b992386dacaeab5c6007afcd709b5e
+             XMatch 0887a5505a0de64933007a1be02af69c
+             XMatchGroup e75b0b760838814b64aa2cfa2bf70f69
+             XParStmtBlock 3af45b910a7bf296ee80757465a376e2
+             XQuote 446f682723f87e207ea052c8f286a1ff
+             XStmtLR f98691700e7ceb674013da497f3bf166
+             XTupArg 09e260d1d017ca89a18a643c8b533a1c
+             XTypedSplice ecb0f73666bbfd8f48895ef4d8deb589
+             XUntypedSplice 322a6ee1470b21e7c4e785dd64e7839a
+             dfoExt 06d2c103cffd8633f5ac610be534e93f
+             dfoLabel 631d094338d21289c1a193dcbc687b29
+             gf_expr cfabe560457c833783b0e3cfb1ba8698
+             gf_ext a06b0d752e772b5093fb6b8b98bde25d
+             gf_field a7c5ce6df137714a2f280c3678ae1795
+             grhssExt 784d337704c51e2a34ba8ff252ae02e2
+             grhssGRHSs 9ada327c0db9b3bdb4c35a319f97a2b4
+             grhssLocalBinds 9fe5e2a1235801cbf72cb82cad341577
+             isComprehensionContext 0070bdc223231eba8336c949e5655770
+             isDoComprehensionContext d10ac6a5b038372422698a79bef4858a
+             isMonadCompContext 093f40e7bdc35619a147e994187d3154
+             isMonadDoCompContext 08bdaa25296e50563b90b4bc4eb4fb72
+             isMonadDoStmtContext 53bbfca7ff1c3f5c45be168b8aa660ad
+             isMonadStmtContext 508d6ffd504b0311ed8df63458e4abc7
+             isPatSynCtxt 6a2f1c93e0552e283f6a010d2415d34d
+             m_ctxt f721936320bfb5f5c436b801a4a7b1fd
+             m_ext dc027b8f3929d13a709debb1559c1484
+             m_grhss 7c94704720a013371a661e7b4c28c68c
+             m_pats 00a0da67ce32894836d381fe98e0e259
+             mc_an c508f1b86418360988c2ec8da8f0517f
+             mc_fixity f2262cabd90909c0bce2b54553cf0e31
+             mc_fun 13598091097277c4beee058ad3f80ae4
+             mc_strictness c8358902c9b09d5130acaca5ce2bc7b4
+             mg_alts a33bc59c951631d9db730d6e208ed038
+             mg_ext e8c54792875fe6b74e32f44787d2be5a
+             olRecUpdFields 957941871a3b3527cad341cd0ed1f83f
+             proj_ext a62ab9bf4bace9705398d89bca827604
+             proj_flds 75b503a9029b6b45876e628ce6c15acc
+             qualifiedDoModuleName_maybe 8eba92d86d3129f0341e6631c7a890ed
+             rcon_con 52611b548107785329f45859cc3b7d7c
+             rcon_ext 6b2b73de0cfad8a82986f3ef923717a2
+             rcon_flds a0a6dac042a2e7a550ca8c5b9b50cdcb
+             recS_bind_fn 229aeb5a07548cb5bd2fed71391819dc
+             recS_ext 61352161183842a033faf40370e83555
+             recS_later_ids 3870f26c496903d1a58cfb99f550f6d2
+             recS_mfix_fn 649fd595437c2847530783ecf43dc05b
+             recS_rec_ids 82599eb520b803b144dc33c00639604a
+             recS_ret_fn c9eeb336dee25dc93404356a6b1943ef
+             recS_stmts de8f5832ef37ac0bbbbaa170b63ceb94
+             recUpdFields f66cf9a686a8b25a126fcbcfb8059e17
+             rupd_expr fa7653f134f93825e598a9ea0d8d0307
+             rupd_ext 70222777bccce013792bf8b1139aeabe
+             rupd_flds fe93f96788929690f98d63b2503f9089
+             trS_bind 67863ca56578aaa82bb092a7a838bb0b
+             trS_bndrs b7e8b56c023c0a251c060ea079352a79
+             trS_by 08a82d398dbcb0a43409d6eb575571ab
+             trS_ext 6c767a6aa447d185b7c05d8b1bc41391
+             trS_fmap 1363096fb9cd49a43cdcb71dafa356b9
+             trS_form ef807b5aeff7fc3b11b0c951034d747f
+             trS_ret 07f04c5deaa18c8d9cbe80c5269fd6cb
+             trS_stmts 0d99819ac35e45ece3fb1a83bbb5d1f5
+             trS_using 5651b9cd1fa6f5bf2b25238644f7a28b
+             xOLRecUpdFields 5eda8746f09c726c36cdfc00316e63a0
+             xRecUpdFields a86137b8517493570cc2d3de7ced6676,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.Extension 975b9ae361dce8b693252dee981d6e21
+             exports: {orphan_like: a5142221d6c1eeb85ba0312657a095af , imported avails: {implicit: ef6ceb0417c820ffcc77bbd96bd30150}}
+             Anno a012cfad6819940d9e398a4eed0ce91d
+             DataConCantHappen 188bd68e28d995cb2aadb012d52939ee
+             IdOccP b42622c2c7ef684995bc663b937ffed2
+             IdP b81a4d5623a6af35027976d45d7ea826
+             ImportDeclPkgQual 6266076fc3c12d01fb0adc51299c8082
+             LIdOccP d73c364850e1e46756f85a08afdf29b4
+             LIdP df545cdd8d99cc626d8cb36969cf2dc1
+             MapXRec 2219cbbcd5b4b336e9228857edc5a540
+             NoExtField 34f2033e6cee5047e1b262818ef2233c
+             NoExtField 174af99b4ed20a7a8d0abe8650ba09f6
+             NoGhcTc 23f7d4b18c4038bc7d4ee2703206077f
+             UnXRec bdeb11005f4b52aa5cd8f2aca198bfdf
+             WrapXRec db15fe094ec5ec145cd0f0dc36b0201b
+             XAnnD 9bbe617e5cc93c153d2fbdf8d907cce5
+             XAnyClassStrategy 7a01ea75752345bea923d72d1bd97d6d
+             XApp df83ab29b30dfc83ccae1f698351f9f3
+             XAppKindTy c18bb53c9d2c13d5bacdca28c413d050
+             XAppTy e141af4c8f59890145492f53af1ce3aa
+             XAppTypeE 92d41d30526cb273967f827f21124a96
+             XArithSeq e03990cf59f0ed1eb842e5d6b66b117c
+             XAsPat c14519a67dce208651b60a42b17f0ec3
+             XBangPat d66109db2242130045169154be0f5620
+             XBinTick 7dea0ea0429f6c5719d9d928a530a8aa
+             XBindStmt 227fdae239bdd61eb98c1393ea5d5669
+             XBodyStmt e11c2ffe2ec5c91b84299c0cea213d6d
+             XCClsInstDecl 4dda3ed24418b88ef69021eb1f77ac3b
+             XCDefaultDecl c6fd7e557fd7f59f04e4547c679cb55d
+             XCDerivDecl 9af975bac8260344868ded7d64453a8f
+             XCDotFieldOcc fd33fb72acebab716cd6076c8dd05aa8
+             XCExport db90fcc68a5bf10ff8832488dd3255aa
+             XCFamEqn f1c0e1ecebe92e92a9d169339a95e5fa
+             XCFamilyDecl 89112a3fe17ae627459913c370eb2ee8
+             XCFieldOcc f83d3f27321c8d309b541ddf3a300d3b
+             XCFunDep c8705bcd959eba4a9c6f4f5f7efa3831
+             XCGRHS 19ff81e38161343b6298b3ddda0d33a7
+             XCGRHSs 8115b66a9ecc133db0cf04c9717900a3
+             XCHsDataDefn ac60081fb4a35dc7b241d8dfdb17c2aa
+             XCHsDerivingClause cc3ec6532f54a71a8a1f52ac017589a6
+             XCHsGroup 0071db8db1558592cccd6f75d44f3148
+             XCIPBind bf63b9ab43d84fe4b4413ab6ebd4c0a1
+             XCImport d64000650bbbd8a787d201e4ed1b4ab5
+             XCImportDecl 2e025cfe9cf76b24f193a7fe8bf4ba9d
+             XCInjectivityAnn f1c958b62c459b52dde5d1701aebe2c8
+             XCKindSig 49103ed429a6cd33a692892e51575116
+             XCMatch e26f3099cd8de7a1aab0d3bf085c248a
+             XCModule 281935c31f3d274eb6ffc422211229b8
+             XCRoleAnnotDecl eb42fb3dc5ab2ecfeaeddb50d33926a0
+             XCRuleBndr c69d0cee21add585a2e639fa2b3a6a16
+             XCRuleBndrs 75ed2d8302ba14bd2539e12bf578af30
+             XCRuleDecls 31257817bca37a97bca3d9479fb71635
+             XCTyClGroup 08a678d64de5c0b3b79c32c3ee809479
+             XCTyFamInstDecl d6baef7aa3c7901bd4810b9a2838e72d
+             XCase 34a0dc7b74948e44e2e50bd4dfc2d958
+             XCharTy 6de2e9d6ce6803210961bc4aa375dafb
+             XClassDecl f4d2d94baa1eed747973b0ef8cf9089c
+             XClassOpSig f8f6c05c4a0e2f30d62e221c312195ce
+             XClsInstD 52a65a1d62aacb5c915c267ba6f01384
+             XCmdApp 8e10e957e2f1506f698126f3794017d5
+             XCmdArrApp 2ac8bfe4e02bab71eab3389eb545930b
+             XCmdArrForm 8547d503f931e1a09ad31258a752ae05
+             XCmdCase cedd21d16b5d50bf8ef3cedd7d493b1c
+             XCmdDo da2870a0e0cb1eba6c7c9c05e07ae22f
+             XCmdIf 9ba2cb5e7598a661da52114555f3c49e
+             XCmdLam b36c7a10af754835a557a31873663201
+             XCmdLamCase f9ba6067ae5ad4fe5ea8290bea54af00
+             XCmdLet fbac4345cb812b98b8dae0d5b2780342
+             XCmdPar e316d0eea32d64aa66db1e428e4fffe1
+             XCmdTop b76b234154f6537df1ee03058a430aaa
+             XCmdWrap ac8a85c712377dc150024cc2f3956a46
+             XCoPat f3d0e7720541664bdd726bade9b33bee
+             XCompleteMatchSig dec007881ea4411c82d37ecd62ab8e45
+             XConDeclField 7b25318fb9e2e9a21a8e386522ccd15e
+             XConDeclGADT e8eff402eb34a3881cb615707ac8bf05
+             XConDeclH98 5646c42df4f4428937a8775901f23e31
+             XConDeclRecField 296b04d6ba2c81675050607de069b9e2
+             XConPat e3616f81780aba51cb4e4bad5e740913
+             XDataDecl 8b3eda7e9eed38cb8ef4e6a32a37dd19
+             XDataFamInstD 954cd3a22e4cef7e46b4a78f5ef10987
+             XDctMulti 6148c8aff10eb2a676a21c6328130433
+             XDctSingle f6f7ce67e8033742a01fc950169399fa
+             XDecBrG 8e53513180079aba785de0e48befa5ff
+             XDecBrL 5a2627cf94eae62ee451bc706a01a39f
+             XDefD d61896b6aca293e93bb2757d08f480e5
+             XDerivD dae92068d2d2a3dca8f60f5f53d485ea
+             XDo 1c991ce5fd6ff7d94a1aaca74ef4deb9
+             XDocD b1168cdbdeba799a155280e532f81e82
+             XDocTy 83c7a4a85ab7bfd92ed438a95b603547
+             XEmbTy 7195c0de10e24a78a374bb6684dd6065
+             XEmbTyPat ae38cbd5e505737eeea56964e99371cd
+             XEmptyLocalBinds ea84f29c90ccfdb147f607989f4fc445
+             XExpBr 123c2b335a035e873a6523aa2a8dcafb
+             XExplicitList 47d5174bdbaecf085523d6eb921aaf85
+             XExplicitListTy f49b7ccd2bbc18b07ecf11fa2a71346e
+             XExplicitSum 7f1b8fd05e82d0d639c482190b85f1c9
+             XExplicitTuple d44caaa7aaa435e4956861b518524d0b
+             XExplicitTupleTy 7736d2b30785e772d04cad826c4ff953
+             XExprWithTySig 22297ea862e8006618f3dc2315cf148e
+             XFamDecl a20e7e47ebce0f15b66c58b3c8d8fe5c
+             XFixSig fea7dce4ba19ac940997a669580b4f65
+             XFixitySig 2c25575d699c3a7b6b72456be8631810
+             XForAll 9bf7c75ad52323afe6373a2ac4166924
+             XForAllTy 6eea1e3f0a124f2346656339d7218111
+             XForD f9a45de689b7e99985952ebc325e8f39
+             XForeignExport ebe996208ce23c4cbf7ded96f39a712f
+             XForeignImport 6e3c9edfddc43b356dae9c3b8b35f837
+             XFunArr a7c92e460c7b0048a289676dea7886fb
+             XFunBind a77c080120b32e48d6f849325320b9f5
+             XFunRhs d1076d04a7367a1d081f8ac2d265a86a
+             XFunTy 3383fc8f969d4e6699de293e95764286
+             XGetField 5e19aa4268f865f2e63ad1653f38ea5d
+             XHole 03c3cc2f4df6916803f63fbee58a52de
+             XHsAnnotation eab1f1d3d378f4fb385a516305711d6e
+             XHsChar 095e07c724ad6d2a37f69b1debfa51d1
+             XHsCharPrim df3ac40a6806c21f3a442a078469f155
+             XHsDoublePrim 9c44ee1681d14c2f1ada4e3f3ada89d4
+             XHsFieldBind 1c28b235e6d51f4419a46d9f0b9fd8aa
+             XHsFloatPrim 6c9c1cd386f239866819f7ee652c77e8
+             XHsForAllInvis e9c48e59530fd86db472091b47358f87
+             XHsForAllVis 6b1df4d575565b8d7500ed17a3f9b35f
+             XHsIPBinds dcc4b2ed43ae197b443f9f2507b355d9
+             XHsInt 895eac7cc2cfaf4ff08b85aa8f059bbb
+             XHsInt16Prim 6d6f0da664cab57dc065f9e4ed77212f
+             XHsInt32Prim 769dd10a2b8c6d2891a2333bc54f87bd
+             XHsInt64Prim e3bc9151456c2b3c3d7fb84ec7c68166
+             XHsInt8Prim 9dc1a6a9c60c9602a4337507acc4bd07
+             XHsIntPrim ad93edd27fb0318e87eac3e23675fa40
+             XHsMultilineString 569da0c87c46ff976a47666e082a70c2
+             XHsOuterExplicit bd7d7f54cd40a9d825dab7c1e4c34671
+             XHsOuterImplicit 90ff0ae0847cb641e871bb7ea6af397a
+             XHsPS 6d755180b065f7625e500bd52acad4c1
+             XHsQTvs ea98d6e9a45ac634ebc81c51f7f5cbc1
+             XHsRule d9e0dfbdb75e9efcaab2109c37e27d4d
+             XHsSig da1b0681fbb5348bd538b37fe1845ab4
+             XHsString 1cd66885c633b5c1d5bfb580e68f088f
+             XHsStringPrim ec0d1c29df0129863125d4d3a1649294
+             XHsTP 7528eab04ee455a36bc773f9f12e8e86
+             XHsValBinds 71702fcf7faed0edf692826cfdd0c159
+             XHsWC 875d82f99b8e5f9ecd7f756f342ca09d
+             XHsWord16Prim 2cafb25bcfc92eec2ec348fdb92dc9db
+             XHsWord32Prim c53ff6a4e71981beb8a32af8af51db30
+             XHsWord64Prim 44674c7525a3ef373ff85a7084b915ac
+             XHsWord8Prim e8545093c714b361f5f35941db40bc8f
+             XHsWordPrim ce64b5ff94131e57f8a9a2d5ddda9046
+             XIEData 174a670e8f7fdc05fc83dafd6ce78edd
+             XIEDefault bd4d17179dad872f4f117e588f0d8d59
+             XIEDoc 488317f6b80fe397d6e8cb94bcdc59f4
+             XIEDocNamed 34c5f4f6976dca31bd44e7f5c1343b76
+             XIEGroup 0baceff8dfc275c6f4c9df18ad562820
+             XIEModuleContents 5224414a95bf7cfa534a937f8c4ec1f0
+             XIEName aa8223990a452e98c8d3363e29a54ed0
+             XIEPattern 98a096aac8ba1c915e7e118fc58270a1
+             XIEThingAbs 63e436a4fbb000a4df4841d1bcfd84ae
+             XIEThingAll 31d1d3e68c2a8c0a05ab7147e0e4750c
+             XIEThingWith 680122a3f2ab5cacb1e7d4ca1e781e03
+             XIEType 2054e06a7383fa19263c71f17cc733bf
+             XIEVar 8e0b10832f8015fe0bd3dd0aa219f862
+             XIPBinds 33758ddcf3c18fd38eeb945347576b12
+             XIPVar 23c49eb2e735cddc1a8f5f9a522cf833
+             XIParamTy 411f11de1a6d2706a676f9144248be5f
+             XIdSig f664e1722bb1a00f78e8566411f04774
+             XIf d282478be3dbb27cf0b2baa582373862
+             XInlineSig 53dba4f961be9710d9db4a60472b810c
+             XInstD efde4a4dca32280b8f58c8d2f88b9be3
+             XInvisPat 09a0c790d70876b75bcc68d230681f27
+             XKindSig 695cf19c6e5cc1d2cbe1c9208441fa17
+             XKindSigD 2400125153c7cd6a63feb3b0b86ac154
+             XLHsOLRecUpdLabels f274b44be49221964b545eb33029dcd0
+             XLHsRecUpdLabels caaeeab7a476699f8e2aca4d66d25fe6
+             XLam 9a06c154a80c4c3ed973b2addd9ee05b
+             XLamCase 506f7c5528bcafe5599fdbde40871cc3
+             XLastStmt a6701a54c41669c3a55a8f6a495a255e
+             XLazyPat e7c9c0d7e9d8b49373690898be2dedf3
+             XLet 8e927ec71d0ed49c1531c5f323202f75
+             XLetStmt 0f2fa40138ffea4f492987f9f1ed9882
+             XListPat 4ac0a0bf9cf48cf9a551fcb36b6cdc2d
+             XListTy ff977e25d73938b257e0026929517917
+             XLitE 1de904ef440b058d2d751797a7840b81
+             XLitPat e25f092addf5a44688b143d369e95048
+             XMG 114bea6dcfd2a7a870da31a2ec11fd46
+             XMinimalSig 9e4f55650e0908da60f8bdaef326a1a3
+             XMissing 08093bdbd698023b1f7e0bbc029d2d5f
+             XMultiIf 3ef55a561c0de8ff192688076096bda6
+             XNPat 519cb04ef3229ef20bbdb6655ef99b01
+             XNPlusKPat f83c91201c627eac04799d9774474d61
+             XNegApp 17045374e2ceaaff01db29aa118a0bcd
+             XNewtypeStrategy 2b718a7e12cb4dfc48070e565f2373db
+             XNoSig 6e0134c441e553ce9c9060302171541c
+             XNumTy f4d928f714c51a55c46c622b0cf5de58
+             XOpApp bb8bb415a828c17807298c0480c1d89b
+             XOpTy 34e50c358c25d4676db1d92165125366
+             XOrPat b8b0b329415144b18b911ac6edebfec7
+             XOverLabel 6744eee2cfb7a557f18c0063103c08ee
+             XOverLit 1ad04fac23b259a65995f4c4053fb37e
+             XOverLitE 32d2a6fb644d3d28e09baa9b9fbfe2d5
+             XPSB 42e378d55ce55e7cbd5780202b999254
+             XPar 4c1c63f181396640f7f4e0c4eb3ae83b
+             XParPat 2d61b362c08ce4fab594545c4e2b6aa0
+             XParStmt 3716fa02d24a44b5c5ecc1d56f947de1
+             XParStmtBlock 6c5729bba88544d73098f629794e541c
+             XParTy fcb8931b7711e311513a1bdcb112f02b
+             XPatBind 0faf7cd29abebb13e9910b0d901d0620
+             XPatBr 51ba3d93dcbc590fadd3da917ec96105
+             XPatSynBind f5c872cd826de77d7b9ef3f612c05568
+             XPatSynSig a19eb0155b24fc1d143cf0098622bbee
+             XPragE bd2ebedf08dca305061919aa0e3c5017
+             XPresent ca08a07a62b0790cea15e538cbb68b3d
+             XProc 75ed641c22c5a7bffb56318c6acc4c7a
+             XProjection daa32cc284ebe029f290c1ea4904e879
+             XQual 1b9637122f142ea64c3a02c1b976c0df
+             XQualTy 94da5484505d5da7a72acf0693f8b118
+             XQuasiQuote 01c0c70d75d4bb4ea17845c79be333b8
+             XRec 8970754ffe6d7e515e1144e3b76fc378
+             XRecSel f6d96652953f58770b1506173d07e801
+             XRecStmt 625897247b73294e77252acc57bca8fa
+             XRecordCon 7792eafc35e7a84a64bbf1d522961df5
+             XRecordUpd c3cf9ab10a6700fe90dca07e80d91cea
+             XRoleAnnotD 8fa26c53fc88ffa0430cd0a03ca6b7b1
+             XRuleBndrSig 36b4ec04a784ade9b53ca2f7c1e9c8ec
+             XRuleD 742228fa035e99be7050c38887c8a180
+             XSCC a325356989662654044e775bd6f72a8e
+             XSCCFunSig 8c17b0b5cf445274ccc96882596ba29c
+             XSectionL 2d79b5b9da3e73a2bff4c67f7d508f4c
+             XSectionR 2de83917b1a43c78dbcd4e844f31eac9
+             XSigD fa8195a90572685ffec1e6cccffd8f53
+             XSigPat 7048b3c2c74175390128a8a3e1fcb296
+             XSpecInstSig 3bab6ff275f9663e32f68cde988aa145
+             XSpecSig 9e66796512d1b75af1d55b951f903b29
+             XSpecSigE ec81a2e2b2738abee40def33dee879f0
+             XSpliceD ccad41ba8286089d5aaf9c92512f6986
+             XSpliceDecl b6123fafb65efa2bf3d85c786d540d0c
+             XSplicePat 492a5939cfab81b494b262c6e57919d2
+             XSpliceTy c14602392d5dd9fc8e3600c739f1375a
+             XStandaloneKindSig 072dbaaa493f8246cf8b04078bfe7a3a
+             XStarTy 1204120fef3fa40a7b71476fde8a3524
+             XStatic 03a0bd5e7a482732db838b6aec5f40f5
+             XStockStrategy 31de18ddefd4aa80dc47ec1a20db62b2
+             XStrTy 186b45ff8e6dff62895897e05716a19d
+             XSumPat eb9e93979e18f211279fd0a82f2031b6
+             XSumTy d4839ad48b50a3731244e9f266072102
+             XSynDecl 7e455d4f0e9930dbd0a0a0b142598a5c
+             XTick 5e9bb6092490c21dc12c009b20743108
+             XTransStmt f5ef017566d15ac1d51ca9d036514831
+             XTuplePat 25ee0a84770bca89e6228b0d1bf78e26
+             XTupleTy 70b0dac51830484fa622d960089d85ff
+             XTyClD 9a923382b7e535eee215280d3a93b98c
+             XTyFamInstD 5e3d2569dc20abb974bd76408465430d
+             XTyLit 5e62d6ba108367b589c42f71cb44587d
+             XTyVar 7b3bef14174727c4ad441b29fad6b503
+             XTyVarBndr ee3ddea854487f73b697252964e1a2d4
+             XTyVarSig 77025b8d7432a8f5b8fc5bb63b9a0753
+             XTypBr 48fc8a060e149fa8faf7b5f71889583f
+             XTypeSig 73a04b50df99cc63bb6b125d155d7ee4
+             XTypedBracket 8e74ca261b826e365fc07ae7b8d9b7b4
+             XTypedSplice 8e109721ca1f23d5d28a9b1e7ce4fcd6
+             XTypedSpliceExpr 2f3408fae140b9ecc7140bba998dc075
+             XUnboundVar 8c18ae76b9f3226029245119ee757cd4
+             XUntypedBracket ee2dc0b2a518ae1b4e6dde6a7b1014c3
+             XUntypedSplice addcf98286fe8beddc1fa0e4e285f467
+             XUntypedSpliceExpr 775d2bc50def434f45f2f8bd48d1c798
+             XValBinds 60a02d52dcd52d530772d43330b27edb
+             XValD fbee554a685a42d0dafcfcde17c69847
+             XVar c7fad672623a630256a110bbc805eedc
+             XVarBind 1d0448481e1f37dcb993a24c695fb2f9
+             XVarBr 08a72d75af9279acd8d7f0cd360d7a5a
+             XVarPat b98bb59a00a7b3d08ffbfc6d8ecefd84
+             XViaStrategy 7400320476685769fdd10fbe87117c80
+             XViewPat b242ca015fcf5a60e07d67c4bb665cfb
+             XWarning 8a71cb8773762d51601a4dd2f70c96fc
+             XWarningD 339e67bc76c972ae54d319f5f851f69a
+             XWarnings 1521c3d7e20cc51c5548bbab40dfcf88
+             XWildCardTy e2f539229fcd6abd10b4f264d5874534
+             XWildPat 1f6167e8508720a316453af12405456e
+             XXAnnDecl 50ced1dfbf2ef59215cd7fb459efa3e0
+             XXClsInstDecl 65330b4f5076a01ec718aa3408aa7db2
+             XXCmd 9bf6f111c6e36402b2ceaca39ed80b36
+             XXCmdTop a344342f0d71ddf96c76b04c4654f387
+             XXConDecl 0ad2a269aa30fb8876f61c31ea8a48e5
+             XXConDeclField 6b84cf91fdca48ec0d7252b3d2845ea2
+             XXConDeclRecField 997d7961814d69ce0fc38ded048eb61e
+             XXDefaultDecl 1d99c05852e95269b58b832028353c4c
+             XXDerivClauseTys 34461af4cb586084eb26a0e664da4a0a
+             XXDerivDecl f2dcb2d20836219b01cb0867b837de15
+             XXDotFieldOcc 6da25ffb9c01559a5c963ac8a0b83427
+             XXExpr 64aa3566703da7170c76c436f3d8d785
+             XXFamEqn b5bc0f075927c245c2abfd090374df11
+             XXFamilyDecl da0848e335083d307a86b9717b619396
+             XXFamilyResultSig 3f1565be5546ec69b6892c9e45e5347e
+             XXFieldOcc 2f3ab50a3a6e18224183310cc2ff48ce
+             XXFixitySig 5b874348eeef9db4efd70f17bc60dfca
+             XXForeignDecl 9b677c3868ec648068e3f22e00c651a6
+             XXForeignExport 1ae53324134b559ebd487c8f40227809
+             XXForeignImport 122ad61d9b81bcd47e3f939531f4570e
+             XXFunDep 37fc99a25f48c25ea5b91f5c565f4a7e
+             XXGRHS 9c1f575fa4ba987cf8232b02f2112531
+             XXGRHSs 2c1bb4765ca57cc03f4d0204f096f503
+             XXHsBindsLR 53d5f626b164c43a41ccdff8eebdf7dd
+             XXHsDataDefn 6cb41f1b0912387883d34e1ce5986547
+             XXHsDecl c5f9ea6a76512301a8b5bd19dab93306
+             XXHsDerivingClause 07ee698771dece7701c7a85db97d9a5a
+             XXHsForAllTelescope 0eeaefdf9b1893d509d46df0bebae9e7
+             XXHsGroup 64e4ab3d65d3e6f3f14373b25ee46e32
+             XXHsIPBinds 539cbe28da9b8df20e28774f07c00181
+             XXHsLocalBindsLR 30e8939160a2f894f268cc40ecb54ab4
+             XXHsOuterTyVarBndrs 998d51f3e5a97c825703890d9bb824fd
+             XXHsPatSigType 1d4099e3cea195eead37ddf5d73b9a96
+             XXHsSigType 249b85fdef0b944985e0c89f5354144c
+             XXHsTyPat 20d22eea03d96413db24768dff4dc709
+             XXHsWildCardBndrs 36b5e53c5ec6875578a04a0d9b4e0f5c
+             XXIE 4e164e6621adc6e01146a4be3813bd63
+             XXIEWrappedName 610ffe9939035ae6c3e0e6103359f16d
+             XXIPBind 9170e21ccfd359044fe7e5c85e0e7079
+             XXImportDecl 4a53fb4543805e4b4107a2c9d858316e
+             XXInjectivityAnn edbf808efdb9928fab23a09867bedb23
+             XXInstDecl bd8e6c3ac0dd10e027074b49794b3196
+             XXLHsQTyVars efe9bc2de49e21110fe4f4a3402ff670
+             XXLit ab95cc0db9d99b57757eb755c9af493e
+             XXMatch e526e602d2b75afd04189917877ed4d0
+             XXMatchGroup 7a6f28e66b2d6d392c00ef21a92344e2
+             XXModule ea388db8f85c0d52543e3e5ef560840f
+             XXOverLit 47f129dabca7c6db1d942690b7b22436
+             XXParStmtBlock 33207f7e149fedf5b2531fec04dc91c4
+             XXPat 8e3737f122edac01c2b0a73a69c6ec06
+             XXPatSynBind 810a5ee32cf841e1a30777cffa7c664c
+             XXPragE 79db49d9ed3038b2da47f6a3fe07b287
+             XXQuote 0b318b5d77b8aec16e8043c7f87ae82a
+             XXRoleAnnotDecl 9af586568e0b72331d2e67732def866e
+             XXRuleBndr 7ee512b2cf9995de52c4209c78834abd
+             XXRuleBndrs ba4447110953d1b34ac277e229e2b70a
+             XXRuleDecl f9f5397c575569798cf8df9fa8a99b7a
+             XXRuleDecls a74e45f761b23cb34e86c9a08eb26225
+             XXSig c5dca8302f66a8ff1956c0762aaf8c52
+             XXSpliceDecl 39dd51523707b49cecd52e5365bb810c
+             XXStandaloneKindSig 45b831e4bcc9aa6950c2608b5e89d51e
+             XXStmtLR 0a00b31646bad93084b644bcf063236c
+             XXTupArg f67e87345b349381632510bcb3ff37cf
+             XXTyClDecl 5e97d55f9cca132cc4897bbb94f1ef38
+             XXTyClGroup 1e9e3d5f7a494c832855e5519f2c31ac
+             XXTyFamInstDecl b6fca3919c99052be5a83485297a5149
+             XXTyLit 529647e6fab8d45c8b6f5ea582b1b690
+             XXTyVarBndr 3dcb8e80ead7c2d2fe3eb9fa37503a2f
+             XXType 8082d0029b11761cde387abd07f57d48
+             XXTypedSplice 4cb755f21beeeedc53d2d63e8bcec307
+             XXUntypedSplice dedfd70f37b894de5395b41b58be59ac
+             XXValBindsLR aef707fc8508f168bd3a6d2d2e88ffb9
+             XXWarnDecl 5d2d018dd15d2ebb33603a5f2cc4f0dc
+             XXWarnDecls 40da670f84a739bf5bafc1f5ebb92f66
+             dataConCantHappen b966be174ad6ae819a36bb7e2812b73d
+             mapXRec e4c7b9375ae43661e6e59c1080080798
+             noExtField d5bace97bfaee375a09f7fb52be47c7f
+             unXRec c827ebaf954a7503de07163e1e51eedf
+             wrapXRec d920e25a4e49e673f0128d9c847c566f,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.ImpExp baf2bf4b3113de03b75f21ddc964c31d
+             exports: {orphan_like: 5f74c61a46510ad4bcf1de5e62213c41 , imported avails: {implicit: 87a8c35f7e0e403762f70596c5517f3c}}
+             EverythingBut 90819775c6c9de733ea9fef2ce76cd0c
+             Exactly 893e6f6441b1c82d9f405796de24bf44
+             ExportDoc 0f8a33559819f210133fee19fac2404c
+             IE 1f948b5282bdc1001dca7a08b81b2304
+             IEData c7001b879001a89cbe6ac5ba99f2afe1
+             IEDefault 14c4a3e23580f20fef6af2b1038fc7d9
+             IEDoc d0a92415bd134cca0b242e9e627adf9b
+             IEDocNamed 56b1c0431b6f6f7b984763309ca8507b
+             IEGroup 00f5f0f3b945ef5442d73e1c9dba7101
+             IEModuleContents 1109ae23fb0e97c0af3df6fc3c793e38
+             IEName 38d12e9b54e342dd50e57ba8118bcfcf
+             IEPattern ebc7ed27626f30c2945b21254b843d92
+             IEThingAbs f607bc3dce27acdb44ee068d5c4f762d
+             IEThingAll 40a873bef2df21fe8d8086ebf3dc8b76
+             IEThingWith 10852ec97bf5b5c45795f26cc921b7b0
+             IEType b7cb45ab975e177e01fb495ffafb9e12
+             IEVar f1828cbce228d6997be8f275d12da09c
+             IEWildcard 4dbf5073fdae705cfec43733a1262962
+             IEWildcard 1136bb5f2a59ebca8dc08e7ab23e929a
+             IEWrappedName 5dd8bbcd9cd6693cd6429f580d571f2c
+             ImportDecl c31d168edaccafdc4bbd21a5d312d204
+             ImportDecl 81a90987f0d4ea244ca53f5707384cbb
+             ImportDeclLevel 1eb9972584f5e37f9f5ed2ed68af4d6b
+             ImportDeclLevelStyle c0a25da5d51077c3d54c8ac9adc33870
+             ImportDeclQualifiedStyle 9b260bf245c199e64e2c6b0d4cf382e0
+             ImportDeclQuote cb4d1238698443edffba852a1e25491a
+             ImportDeclSplice 2ed47ea2acdf454e460baa7c8d8e2786
+             ImportListInterpretation bfa4bdc45ba7ead61a8c69fcc65d7bd4
+             LIE 08962788bccfa1398a0275405aca00ea
+             LIEWrappedName 88909679c9d765b6215fcf0985518358
+             LImportDecl fe3f9ff4c0fcd5dff0bb0c6c7f9d9969
+             LevelStylePost e79e03d2fc36ceac637d824491b427e8
+             LevelStylePre 1a3d14c6621a7a6c9b3f077c8ff09057
+             NoIEWildcard e27c685a4cfb2fef3a8514bbf377cc17
+             NotLevelled ba6d667a271bf20fb052d1e4f24f97c6
+             NotQualified 7ab95916b5adb04c57e2f8889ce52ec0
+             QualifiedPost 2da9bdd5dbc584e07739bbc1fc2d9e23
+             QualifiedPre bf0e59967f23e6dc224e766ecb6dc316
+             XIE 9401f4ccabc3c629b5047f2d6fd75508
+             XIEWrappedName 9953af493a6ccac2d61a834190c698a7
+             XImportDecl 3fc5135909a5ee028bb4bd461c9403ac
+             ideclAs 6694233c87ee4cc89d598ed21b2d19d7
+             ideclExt 3805e26305981422256fb895cbd65a7d
+             ideclImportList 2e2c82bd8e1634ec48b928be9a5ab1b2
+             ideclLevelSpec 1e2bec82a629c17ff2916843f6639c34
+             ideclName 44c87463ddb3479e7db99a1bc0e4ed6b
+             ideclPkgQual 5ae19922e2996c6fdba6478b6a154def
+             ideclQualified 3f001fba5ca346705ece93ae029e21a5
+             ideclSafe a0d122f76f61fe22f9ca0bbacb2492c7
+             ideclSource 40f3015e33fec65f66cc5e37c4629b84,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.ImpExp.IsBoot cbe382c940b24936efa0f887c7df8f0b
+             IsBoot 1c9c787d5cbe77d4653f517866703ced
+             IsBootInterface 86dbec928c4fbc1a998f25a85e828a46
+             NotBoot 3c5675d8ec33594ead3f56a51729b76e,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.Lit 0b1377d743058b82d45b78a0d41ca4d9
+             exports: {orphan_like: 1fc85a604db0d8fde5c9ee4e8dce6224 , imported avails: {implicit: 4b430b4fa346f83dfad251b596ac7108}}
+             HsChar f4497af65989790e12026209065b6dd7
+             HsCharPrim 62188411c7d0db63b3100c6ac786358e
+             HsDoublePrim c031de5b27fbd2fe20b531d54369ef3f
+             HsFloatPrim 37597e0b10466f79decd7d77a0b74794
+             HsFractional 3e51442646985289363ade225f838167
+             HsInt 4902bd00839ab9b0d1b1c4648d07539c
+             HsInt16Prim 7884d2145d2f71d20bd2e150b9692209
+             HsInt32Prim 22f82e997e8578cd6ddb1e327581e83b
+             HsInt64Prim 0f04d041024304fb1729a71b46bffe63
+             HsInt8Prim 62d49368899f9976c5c24160cdd85476
+             HsIntPrim 242a8c0d86091b708c309e31bd28f8ea
+             HsIntegral cc55deb52b2ad3026c16ea51615588bf
+             HsIsString ccd85760733625453e05e50297169352
+             HsLit a268f7b50aa3c81ac3467d421a7f4489
+             HsMultilineString b7bc73b1b499e8056fe408013bee28f6
+             HsOverLit 609650f9e636a1b4b2a5cd463246b389
+             HsString 68b33881db58bcab3ecd544a6f3618fe
+             HsStringPrim 0475a6010d507ef2220d617f54361247
+             HsWord16Prim 56b3eb52b84005a57f7932ff47d939ee
+             HsWord32Prim 237193b8a53dc556a1231ae2abcfe278
+             HsWord64Prim 00b67433d4d45b467c5568aa0be36c3e
+             HsWord8Prim 8b3920ec8f66af92b7c64ba5a1a4bd16
+             HsWordPrim 418596345d718c4e9eb66562330fa3ac
+             OverLit c0d4e13674c8782fb78c6c01b9ab4b6b
+             OverLitVal 998746bcbf396fd0ec167bde52274283
+             XLit 34ba5a4ec417cc3017b3c55b3b640726
+             XOverLit 502337307fbbbff21ddcf994669b6c8d
+             ol_ext 22e837ed2c503aea2908378451fbe3ee
+             ol_val 12101ec55e40bef7a2cc281d80d22f67,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.Module.Name 1bc78d98040e6e6f31c2eb37b846aa16
+             exports: {orphan_like: 7221f4c0bfdf7fc6674f93397d4b3744 , imported avails: {implicit: 8d6a92455e55719646f98727661c0037}}
+             ModuleName 6a189d012f63ca22f237f0c014925442
+             ModuleName 428c56c249592c1a6fc5134c374b67ed
+             mkModuleName 48d93624e758a18c3c46373fdea90033
+             mkModuleNameFS afac4b1e86d5bbd015a1b6633ec542c7
+             moduleNameColons 1c27fcdc660a87ced73e01d96047d463
+             moduleNameFS befbbdf717fcf6d592616f6d59b4b361
+             moduleNameSlashes bb361e224826813862b5acfa1a813c21
+             moduleNameString 82e1e2ab80fbde971b4b18ce1f46e218
+             parseModuleName bdc2fef11194e324c57efc0f9cabbe63
+             stableModuleNameCmp 9802a0b5912d35a884bb3ddd8b4ea52b,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.Pat c7e43e3bcd32475d0bcbb30e4cd05405
+             exports: {orphan_like: a74f2dec3663c7c01478b42604a50d0f , imported avails: {implicit: 80ba489282e8caa9a6088cefdd81c263}}
+             AsPat 5aba37bc1d83eda019cc60fa5e7447de
+             BangPat 5b7f8e90d726e124be85c05341f16de5
+             ConLikeP 1523481fc89c1ec06f7650a6fcc90925
+             ConPat dc7cd78c7266125b7fb5446807b2b4aa
+             EmbTyPat fa35ccb564c0e37de5f7ac6e969b94a4
+             HsConPatDetails 6801f3fc0d8a95a243d677176d3c88f8
+             HsFieldBind 469736e4c481cea17b619803f1e2a578
+             HsFieldBind c55c07a2a932c7bad25a6e4bdea64751
+             HsRecField 43411e7cf9e8a4c9517acf569c83ba1a
+             HsRecFields f88c5f6138b7aaae3a8708083edcb312
+             HsRecFields 14ad7571ee98c9871713cabcc316b753
+             HsRecUpdField e9d073cc90d847850416248d063bea68
+             InvisPat 52b94379dee16ebe7f31323ef10a5f04
+             LHsFieldBind 5c637b4935846e75b239985cc67d53b6
+             LHsRecField f39c8860020899706b7f72d000b2fd59
+             LHsRecUpdField 922a24dee1ee44a8736cac799f492d4c
+             LPat b66c595e9d7b6ad915da0ece31366d59
+             LazyPat 4b57a4265439c46e5c0efd6ec30c92b1
+             ListPat 821e94c0d49d18c7f09bcb6b133dd169
+             LitPat cb6bb031b6918a2ce939e17353eeae2c
+             NPat f3f843e645cf45dbd21598d95995dbba
+             NPlusKPat 1917d6197e87824c17512464be35d22c
+             OrPat 4e9bc50fe8d4b3e77ed4a064b4f1b093
+             ParPat cab76ce9b4c257a810a7c1d25570f473
+             Pat ea26d5e99dfed633f7e7e3674895e959
+             RecFieldsDotDot 1275868dfc428605cdf4bc9621d1b744
+             RecFieldsDotDot 1d2636a7be401fa7496ab7e1745d844e
+             SigPat f6f8530a21a21feb1843e5ac44f17e64
+             SplicePat ca8be134b40f9864eeeb8d42bf022700
+             SumPat 7c07349e3201d4c70133a9ba1ba07bed
+             TuplePat d23064b6b9f4a1354e2f97b326d56493
+             VarPat 7059ebe1ca95943a057930d75e7f9b06
+             ViewPat 7d600ff529d3ed5b76f267cf89c67032
+             WildPat 730cbc0e0e1e54c0308eaad2f877c2b2
+             XHsRecFields 0e8ca46d42f1d2a637f96a71f8ef8a9e
+             XPat 0c29d7f4860b39ab00e583ce2df935e7
+             dropHsConPatTyArgs 699d1411af6c932e641f39f337efbe87
+             hfbAnn 051dae949390fade9316bc86e84daee6
+             hfbLHS 303f2baa634f6065c75cd6136062dd30
+             hfbPun ff16fcb1f3c1dc9477064311b66002ac
+             hfbRHS 7d3853d234a1b3858142111ce092958d
+             hsConPatArgs 6d7b05ea8a1e6d27888e2a01f83cf3ae
+             isInvisArgLPat 15571307cc00a1454ecf2ac50518955c
+             isInvisArgPat 0b1eef7f3603bec7fd8656b51234c071
+             isVisArgLPat 213a662c8daad3eb226680805728ad15
+             isVisArgPat c57b3f659a78418a06c22b7ec192c379
+             pat_args 81f81efd972e1145457a018bada7fb5f
+             pat_con a6ad53c67c044b8eb83e72e9a3f26fb1
+             pat_con_ext b825460c9c691eca99bd9c22860a7037
+             rec_dotdot e47de8014064127c21b8abf06abbf50e
+             rec_ext 3bdb2213460029ffe2a62e481f1b4bfa
+             rec_flds 608b9685df9085b7dbac4968c9042668
+             takeHsConPatTyArgs 1c97604118c09a39ac1b090ecd48cbbf
+             unRecFieldsDotDot 6a69c4efb0ca059708e862b633f9e099,
+           import  -/  ghc-9.14:Language.Haskell.Syntax.Type f76a22af231f70902d9ab6532af91593
+             exports: {orphan_like: 5bdead1f3ab7f580be758c46abeebfb9 , imported avails: {implicit: 403e4df267ab58190934025e322290b5}}
+             CDF 1e4170421b72da2c8a850fb000b9c0fc
+             FieldOcc 1f61539b75174c3ef5035e90855539a5
+             FieldOcc 7de9898921a45cf1e7427e1d625389b5
+             HsAppKindTy 5b8fd7bdb5712337569c0e8453896324
+             HsAppTy 19fb6b6174eff6f0643ff673de947367
+             HsArg bf42abdad05d8a865c06c9b48af4ffd0
+             HsArgPar 4358e3e354f789030fb7bf576f893f5c
+             HsBndrInvisible 45b13bd1fd7b697d0f33cbe6376abba7
+             HsBndrKind e5cee0bc58fb8ab440e47b0031f7ae1d
+             HsBndrKind fcff8d63d35ed99bb4392ee537b67652
+             HsBndrNoKind b7630c5c267163ec1b6f0336463d3c80
+             HsBndrRequired 4bc9632a269ee51cd24729e196ba9c9e
+             HsBndrVar 86648f99c277a6093d223e267ee71d68
+             HsBndrVar 4c74f67564fd581aa695a1b89920c8a6
+             HsBndrVis 7efdc44f1a5d22895dc71d3f7a20602f
+             HsBndrWildCard 702cfac8dda26448ccd828b28f93c316
+             HsBoxedOrConstraintTuple eb1cf1beb3c7344130d2531ecf89bc26
+             HsCharTy 1a15e9ea14b1fad3393118e1a766c53c
+             HsConDeclField 1aa4b42c0255d84c2a77973e9397557d
+             HsConDeclRecField 02d92b03e690447b658ab6178043497a
+             HsConDeclRecField c6c0a647defce93830b24257a7d37b2e
+             HsConDetails 503bef5cc6eb07adefe21a6db68d320b
+             HsContext b560c0858fe693e2b98e67295d7b991c
+             HsDocTy e7f03ef659e25f8afc68a847e11e154d
+             HsExplicitListTy 9c6ca1bb68577e406f088f45bc4ff737
+             HsExplicitMult d7b2c0cda9e20d413371dbf4279e7b5e
+             HsExplicitTupleTy a1c3a357262824e7db888b9c3567f2c4
+             HsForAllInvis c1c669673c74edab9f059d42e0ce8900
+             HsForAllTelescope 1a92f3f2b02d37d8c26e34db8ff233dd
+             HsForAllTy d7a98387a78eb5c731daa4a50c0a03e3
+             HsForAllVis 1d3ccef0dc963d0e20a7355fa696a968
+             HsFunTy c42d322de181abefab9134f734828c02
+             HsIPName 7fb94d709a951008092d452b7d2cfae3
+             HsIPName 72713ef7b81397542c8aecd233e72886
+             HsIParamTy 394ab11a62338e94f2e51408471b1807
+             HsKind b06d56221ddefca0fb20c5f3178712ef
+             HsKindSig b6d9b39cb3d5c8f3a94eef37d2f6e865
+             HsLinearAnn ba182047eaada1e136083300a213c5d9
+             HsListTy 0fbf8c99fe03bde8944af382897db900
+             HsMultAnn f8f45c0a4c9a68b5dfdb8fb0863d1e3d
+             HsMultAnnOf 709347aa36b5c387bfd28306339f0977
+             HsNumTy 36c42eec579b9fc09380ac6fd577d28d
+             HsOpTy aacdc3dadb692dbe7726557253a6f4d0
+             HsOuterExplicit ef24f55f3d470ea60f9dddbd3653a1f3
+             HsOuterFamEqnTyVarBndrs fbb48293158cf7d72ad5d76bc072e294
+             HsOuterImplicit 7490444e5cc6dbf0c948101a96fc710a
+             HsOuterSigTyVarBndrs fc7705cf5e5c5afdbe64f375386b00d9
+             HsOuterTyVarBndrs 30b91eb9ae28f637a6afd66dc98d67ca
+             HsPS d67e111be7231d8615f838a630e11d32
+             HsParTy 306e601cf93dfea6c8889c773df40ffc
+             HsPatSigType 81c9fcaa9faf38359426eaf319ca84eb
+             HsQTvs b4ebaa2daf2a5d2cdc08ce11d9c0b6b4
+             HsQualTy 5bea3cb0023c494952c50364de5933e5
+             HsSig 99380c4fbaa82d99f2413ec94b0ac8ad
+             HsSigType ef624a83df7e09e76d656009eace3055
+             HsSpliceTy f6edcdd68f1e1a546dff4c4eced65092
+             HsStarTy 52effda7ca93139734273bd91fec2b76
+             HsStrTy 1badd75cd8d3e0ead03fc70a4936708d
+             HsSumTy cd9909fd6a8dd79d59ff95cd7ef7078a
+             HsTP 64a671baf09d911cd0dc20f3135a0c54
+             HsTupleSort 736e7e490e3d33d183010321ea1376bd
+             HsTupleTy e84fc8bddc2a237e9e7b48a37baaae6a
+             HsTvb 2e00592b6b84a8ace8f960b2a00c84bc
+             HsTyLit c913f239471fae9d24b829007111070a
+             HsTyLit f7340e43e5a2d267383d03e1dd610ce5
+             HsTyPat 7a9b827266874cb48f17de052644b773
+             HsTyVar 67cf1d0c4fac8fc8deb52a2ebd592db2
+             HsTyVarBndr 113ad729dd51b4adee3da958e60129b8
+             HsType 1690b57da3bec511ab700c7da2d0af42
+             HsTypeArg 6ec2639eb684ab29d2fda51f2a4b8c78
+             HsUnannotated 5587947e39514857c917e76d54e06053
+             HsUnboxedTuple e28604e6e09bdc530ecdbb1487d9ed11
+             HsValArg d8561103305b5851cea7b29bee6d5f70
+             HsWC f24cde9a0dea499eaadca90e1637f559
+             HsWildCardBndrs d2894914bd3af471e97bb1227304f6b3
+             HsWildCardTy c7588bd0c286e0e1b373371abddc59d3
+             InfixCon 1ee4bc9b9d8a210be9d770a786a72485
+             IsPromoted 1bc7d49730745194cdd261967e17ac33
+             LFieldOcc 9ea9ef92f0124f0bcd2df28577ae3f06
+             LHsConDeclRecField 608fff9e5dabebe051d87171584cba0c
+             LHsContext 6044af59f06c903c05c7def07d74a155
+             LHsKind 4fa848ee299edf623cdc4f788bfcedcf
+             LHsQTyVars 5afd4ae7fae178fe4f8ec0f64ac95cfc
+             LHsSigType 3c3f9606c79c218bb49e6510ce215213
+             LHsSigWcType ebeafb56fffadabc25ba93b74f60fa5c
+             LHsTyPat 80479881877d96fa0daa9b49d618efc8
+             LHsTyVarBndr df498bd5d9bbc4fc6ed40ba7607ea17b
+             LHsType 40f2e96ae4fc922d1df7d61092791b9b
+             LHsTypeArg 493f592bbdbcdbc61cdb3ddf44133fe1
+             LHsWcType 79a341cd47dd272d8b2d9d14d663ef30
+             NotPromoted a31e22a82f2faa70819e313e723c0609
+             PrefixCon 64648e391a99a30116bab672c23ff371
+             PromotionFlag a0ed2c57c8c0df7255488d8cb7097ff1
+             RecCon e024e0d7e71bffe47e0a5b7847a580e7
+             XArg 6ae7fa871812acd9c6dd23961a41cc64
+             XArgPar ad77ca00bd9616c19c7ef39e5458d511
+             XBndrInvisible f35c0ea52a685334d6c440e6f8b4d3f1
+             XBndrKind c64d990282c6abe6e92274af6ead6dff
+             XBndrKind 70dbbe15197386aaac7fecf6fb9551c1
+             XBndrNoKind 7ecfcd6e6cda98d8377b0bdb411abc17
+             XBndrRequired cd122f054c2d3e5e24c37c348b62f28d
+             XBndrVar e6547278a7074a80e652e7a0a2e191fc
+             XBndrVar 9908781273f8d918e72c9a21d819c1cb
+             XBndrVis 13240d67670721bcb62c9c6fca09328e
+             XBndrWildCard 148f390f94624fc79eb32135ef3c6a05
+             XConDeclRecField 4531d5cd105f37f89ad8427ae8d62891
+             XExplicitMult fa50048d06fea20643d455fbdd0fa587
+             XFieldOcc d3d7fd3c21641d3e7d82a769b4b489ee
+             XHsForAllTelescope 8dbb19fa00e31a73f71ba1069318e5ea
+             XHsOuterTyVarBndrs 3812ee2046e729a9a9c4a984c3cd3c5a
+             XHsPatSigType 02fba6299b6b306fdd4f8a5e42b1252c
+             XHsSigType c12245adfb42af937c67031d60a70ff4
+             XHsTyPat afbd5a0ca38492ce5120f1cbd2e79dbf
+             XHsType 25cff359915e9d47a4d5af305b5d34e7
+             XHsWildCardBndrs 56b18773427e767a4dab48726cb8c9a2
+             XLHsQTyVars fc982837cc613af18251b488a7aad242
+             XLinearAnn c9306f90c65cbc7b3ae612ffa0f2af21
+             XMultAnnOf 5a236c8318a94ef325aaaea05572d69e
+             XTyLit 3af66c15ac633a52001e4731ed816ec6
+             XTyVarBndr 23768751c1fe89d619db4c9471290e09
+             XTypeArg 70e407a1127a2dd0a3612a0063ead462
+             XUnannotated 2ca81e4571e61d336e2f17b17ebb1754
+             XValArg 8dd93b49517c219a5cf4ca2e54040d9f
+             XXArg 9d703b8cb0366882524c158c2bd7b91b
+             XXBndrKind e215bc9b75e9f5b5e74db1733522117a
+             XXBndrVar 1beba51b89c89c80fc9807993b2fabbf
+             XXBndrVis 68b6c8bff599d4013230060c0b687dab
+             XXMultAnnOf 03c140a5f4b7c7812000ec3be496a20f
+             cdf_bang 07e9d933096b6e77e5b6e9dc8cc5f811
+             cdf_doc 9537c00dd3866e396481b30d6e6e6885
+             cdf_ext 28ba6cd86fb56a24c2f95cd583be1ebb
+             cdf_multiplicity c09fc81579c476b28813a4bf66f7a268
+             cdf_type 57730f161086b5f292f7f579b14bac9a
+             cdf_unpack dbd0a35838806f0ebb9741761924c4df
+             cdrf_ext 9ea99f41c04170c92fb56bd561e95320
+             cdrf_names fbe201077b5cf424b8c41c6e98d8d151
+             cdrf_spec 0a534d889583be50a6ffe03b4eb68a8c
+             foExt 746c47de0483c3c600ad6891ba5b0e5d
+             foLabel de16b80def21308f84243457abe8a531
+             hsIPNameFS b15bd8fe1ff8ed551a212cb8429d2685
+             hsQTvExplicit e3f4a3f00bdfc1b87c39d74618d7a271
+             hsf_invis_bndrs 1ed3089f3d637fede4d714cdb1a4a9d5
+             hsf_vis_bndrs c5af8da150fbb51ef94490647ddfabf0
+             hsf_xinvis 7969ecf21d086e581429fd3efe09a1de
+             hsf_xvis a44de51d3df883e9382ac5d97af93cfe
+             hso_bndrs 1b1c74e22e11c9f463f61ef850c67d02
+             hso_xexplicit fe905ca2ff852a93ca9fda1df1be02be
+             hso_ximplicit fc446b7df1d6cacc32f09a0e0456c5f9
+             hsps_body b093c0ffdf720ea4e1e6ce81448109ec
+             hsps_ext 20f63227207415c908699206fb91048d
+             hsq_explicit 11d84dcf5f92afbafd1bde9956309b60
+             hsq_ext b0ace507d3c82dc7b13b94fa6781464c
+             hst_body d37fe13738d328d14b5f5d7f6186d8c1
+             hst_ctxt ea39c68021b2b74ce58d5d7be1489538
+             hst_tele 23215a03bdc311710526178d838b7155
+             hst_xforall 61c60b863de072046d313c4f6ded5818
+             hst_xqual e1f7f19c297c1b24466cfa5ea41d33f1
+             hstp_body bfcd4b5928a55cf430eb91b266c6581d
+             hstp_ext 6d1a637943e4f5680cdeb9ffa4560839
+             hswc_body 610135bcdee49bb9866937b4b27e555e
+             hswc_ext 8639059a84d606f26a8bfdbe48f84f1b
+             isHsBndrInvisible 75874271aec8d4899da4cf4705096f82
+             isHsBndrWildCard 9a9d37a6051518c5728872d0744ab004
+             isHsKindedTyVar 593d2883d8e5ccc91b13bfc38a17636f
+             isPromoted d694d670eafadbb59132219a64119bf6
+             mapHsOuterImplicit 5d06ed43bfdf5bed93e9acd536723f5f
+             sig_bndrs c337447753b9690572348e12f605fc64
+             sig_body 0aa576d4e1fcc5ab566263b7c859fcd6
+             sig_ext 8cfd55a67f5f05d15ff727e22e92c48b
+             tvb_ext 096edcd7d7c8946e4fdb0c43824ecfc3
+             tvb_flag dba9ae2a5758e4f8796f60b92ac44014
+             tvb_kind 583315f7322e1356763051bef2aab8ed
+             tvb_var 687d13a52577147da1580341b5807881]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  Language.Haskell.Syntax.Binds.collectRuleBndrSigTys
+  Language.Haskell.Syntax.Binds.isCompleteMatchSig
+  Language.Haskell.Syntax.Binds.isFixityLSig
+  Language.Haskell.Syntax.Binds.isInlineLSig
+  Language.Haskell.Syntax.Binds.isMinimalLSig
+  Language.Haskell.Syntax.Binds.isPragLSig
+  Language.Haskell.Syntax.Binds.isSCCFunSig
+  Language.Haskell.Syntax.Binds.isSpecInstLSig
+  Language.Haskell.Syntax.Binds.isSpecLSig
+  Language.Haskell.Syntax.Binds.isTypeLSig
+  Language.Haskell.Syntax.Decls.annProvenanceName_maybe
+  Language.Haskell.Syntax.Decls.dataDefnConsNewOrData
+  Language.Haskell.Syntax.Decls.docDeclDoc
+  Language.Haskell.Syntax.Decls.familyInfoTyConFlavour
+  Language.Haskell.Syntax.Decls.firstDataDefnCon
+  Language.Haskell.Syntax.Decls.isClassDecl
+  Language.Haskell.Syntax.Decls.isClosedTypeFamilyInfo
+  Language.Haskell.Syntax.Decls.isDataDecl
+  Language.Haskell.Syntax.Decls.isDataFamilyDecl
+  Language.Haskell.Syntax.Decls.isFamilyDecl
+  Language.Haskell.Syntax.Decls.isOpenTypeFamilyInfo
+  Language.Haskell.Syntax.Decls.isSynDecl
+  Language.Haskell.Syntax.Decls.isTypeDataDefnCons
+  Language.Haskell.Syntax.Decls.isTypeFamilyDecl
+  Language.Haskell.Syntax.Expr.isComprehensionContext
+  Language.Haskell.Syntax.Expr.isDoComprehensionContext
+  Language.Haskell.Syntax.Expr.isMonadCompContext
+  Language.Haskell.Syntax.Expr.isMonadDoCompContext
+  Language.Haskell.Syntax.Expr.isMonadDoStmtContext
+  Language.Haskell.Syntax.Expr.isMonadStmtContext
+  Language.Haskell.Syntax.Expr.isPatSynCtxt
+  Language.Haskell.Syntax.Expr.qualifiedDoModuleName_maybe
+  Language.Haskell.Syntax.Extension.dataConCantHappen
+  Language.Haskell.Syntax.Extension.noExtField
+  Language.Haskell.Syntax.Module.Name.mkModuleName
+  Language.Haskell.Syntax.Module.Name.mkModuleNameFS
+  Language.Haskell.Syntax.Module.Name.moduleNameColons
+  Language.Haskell.Syntax.Module.Name.moduleNameFS
+  Language.Haskell.Syntax.Module.Name.moduleNameSlashes
+  Language.Haskell.Syntax.Module.Name.moduleNameString
+  Language.Haskell.Syntax.Module.Name.parseModuleName
+  Language.Haskell.Syntax.Module.Name.stableModuleNameCmp
+  Language.Haskell.Syntax.Pat.dropHsConPatTyArgs
+  Language.Haskell.Syntax.Pat.hsConPatArgs
+  Language.Haskell.Syntax.Pat.isInvisArgLPat
+  Language.Haskell.Syntax.Pat.isInvisArgPat
+  Language.Haskell.Syntax.Pat.isVisArgLPat
+  Language.Haskell.Syntax.Pat.isVisArgPat
+  Language.Haskell.Syntax.Pat.takeHsConPatTyArgs
+  Language.Haskell.Syntax.Type.hsIPNameFS
+  Language.Haskell.Syntax.Type.hsQTvExplicit
+  Language.Haskell.Syntax.Type.isHsBndrInvisible
+  Language.Haskell.Syntax.Type.isHsBndrWildCard
+  Language.Haskell.Syntax.Type.isHsKindedTyVar
+  Language.Haskell.Syntax.Type.isPromoted
+  Language.Haskell.Syntax.Type.mapHsOuterImplicit
+  GHC.Types.Basic.NewOrData{GHC.Types.Basic.DataType GHC.Types.Basic.NewType}
+  HsModule{HsModule XModule hsmodDecls hsmodExports hsmodExt hsmodImports hsmodName}
+  Language.Haskell.Syntax.Binds.FixitySig{Language.Haskell.Syntax.Binds.FixitySig Language.Haskell.Syntax.Binds.XFixitySig}
+  Language.Haskell.Syntax.Binds.HsBind
+  Language.Haskell.Syntax.Binds.HsBindLR{Language.Haskell.Syntax.Binds.FunBind Language.Haskell.Syntax.Binds.PatBind Language.Haskell.Syntax.Binds.PatSynBind Language.Haskell.Syntax.Binds.VarBind Language.Haskell.Syntax.Binds.XHsBindsLR Language.Haskell.Syntax.Binds.fun_ext Language.Haskell.Syntax.Binds.fun_id Language.Haskell.Syntax.Binds.fun_matches Language.Haskell.Syntax.Binds.pat_ext Language.Haskell.Syntax.Binds.pat_lhs Language.Haskell.Syntax.Binds.pat_mult Language.Haskell.Syntax.Binds.pat_rhs Language.Haskell.Syntax.Binds.var_ext Language.Haskell.Syntax.Binds.var_id Language.Haskell.Syntax.Binds.var_rhs}
+  Language.Haskell.Syntax.Binds.HsIPBinds{Language.Haskell.Syntax.Binds.IPBinds Language.Haskell.Syntax.Binds.XHsIPBinds}
+  Language.Haskell.Syntax.Binds.HsLocalBinds
+  Language.Haskell.Syntax.Binds.HsLocalBindsLR{Language.Haskell.Syntax.Binds.EmptyLocalBinds Language.Haskell.Syntax.Binds.HsIPBinds Language.Haskell.Syntax.Binds.HsValBinds Language.Haskell.Syntax.Binds.XHsLocalBindsLR}
+  Language.Haskell.Syntax.Binds.HsPatSynDetails
+  Language.Haskell.Syntax.Binds.HsPatSynDir{Language.Haskell.Syntax.Binds.ExplicitBidirectional Language.Haskell.Syntax.Binds.ImplicitBidirectional Language.Haskell.Syntax.Binds.Unidirectional}
+  Language.Haskell.Syntax.Binds.HsValBinds
+  Language.Haskell.Syntax.Binds.HsValBindsLR{Language.Haskell.Syntax.Binds.ValBinds Language.Haskell.Syntax.Binds.XValBindsLR}
+  Language.Haskell.Syntax.Binds.IPBind{Language.Haskell.Syntax.Binds.IPBind Language.Haskell.Syntax.Binds.XIPBind}
+  Language.Haskell.Syntax.Binds.LFixitySig
+  Language.Haskell.Syntax.Binds.LHsBind
+  Language.Haskell.Syntax.Binds.LHsBindLR
+  Language.Haskell.Syntax.Binds.LHsBinds
+  Language.Haskell.Syntax.Binds.LHsBindsLR
+  Language.Haskell.Syntax.Binds.LHsLocalBinds
+  Language.Haskell.Syntax.Binds.LHsLocalBindsLR
+  Language.Haskell.Syntax.Binds.LIPBind
+  Language.Haskell.Syntax.Binds.LRuleBndr
+  Language.Haskell.Syntax.Binds.LSig
+  Language.Haskell.Syntax.Binds.PatSynBind{Language.Haskell.Syntax.Binds.PSB Language.Haskell.Syntax.Binds.XPatSynBind Language.Haskell.Syntax.Binds.psb_args Language.Haskell.Syntax.Binds.psb_def Language.Haskell.Syntax.Binds.psb_dir Language.Haskell.Syntax.Binds.psb_ext Language.Haskell.Syntax.Binds.psb_id}
+  Language.Haskell.Syntax.Binds.RecordPatSynField{Language.Haskell.Syntax.Binds.RecordPatSynField Language.Haskell.Syntax.Binds.recordPatSynField Language.Haskell.Syntax.Binds.recordPatSynPatVar}
+  Language.Haskell.Syntax.Binds.RuleBndr{Language.Haskell.Syntax.Binds.RuleBndr Language.Haskell.Syntax.Binds.RuleBndrSig Language.Haskell.Syntax.Binds.XRuleBndr}
+  Language.Haskell.Syntax.Binds.RuleBndrs{Language.Haskell.Syntax.Binds.RuleBndrs Language.Haskell.Syntax.Binds.XRuleBndrs Language.Haskell.Syntax.Binds.rb_ext Language.Haskell.Syntax.Binds.rb_tmvs Language.Haskell.Syntax.Binds.rb_tyvs}
+  Language.Haskell.Syntax.Binds.Sig{Language.Haskell.Syntax.Binds.ClassOpSig Language.Haskell.Syntax.Binds.CompleteMatchSig Language.Haskell.Syntax.Binds.FixSig Language.Haskell.Syntax.Binds.InlineSig Language.Haskell.Syntax.Binds.MinimalSig Language.Haskell.Syntax.Binds.PatSynSig Language.Haskell.Syntax.Binds.SCCFunSig Language.Haskell.Syntax.Binds.SpecInstSig Language.Haskell.Syntax.Binds.SpecSig Language.Haskell.Syntax.Binds.SpecSigE Language.Haskell.Syntax.Binds.TypeSig Language.Haskell.Syntax.Binds.XSig}
+  Language.Haskell.Syntax.Decls.AnnDecl{Language.Haskell.Syntax.Decls.HsAnnotation Language.Haskell.Syntax.Decls.XAnnDecl}
+  Language.Haskell.Syntax.Decls.AnnProvenance{Language.Haskell.Syntax.Decls.ModuleAnnProvenance Language.Haskell.Syntax.Decls.TypeAnnProvenance Language.Haskell.Syntax.Decls.ValueAnnProvenance}
+  Language.Haskell.Syntax.Decls.CImportSpec{Language.Haskell.Syntax.Decls.CFunction Language.Haskell.Syntax.Decls.CLabel Language.Haskell.Syntax.Decls.CWrapper}
+  Language.Haskell.Syntax.Decls.ClsInstDecl{Language.Haskell.Syntax.Decls.ClsInstDecl Language.Haskell.Syntax.Decls.XClsInstDecl Language.Haskell.Syntax.Decls.cid_binds Language.Haskell.Syntax.Decls.cid_datafam_insts Language.Haskell.Syntax.Decls.cid_ext Language.Haskell.Syntax.Decls.cid_overlap_mode Language.Haskell.Syntax.Decls.cid_poly_ty Language.Haskell.Syntax.Decls.cid_sigs Language.Haskell.Syntax.Decls.cid_tyfam_insts}
+  Language.Haskell.Syntax.Decls.ConDecl{Language.Haskell.Syntax.Decls.ConDeclGADT Language.Haskell.Syntax.Decls.ConDeclH98 Language.Haskell.Syntax.Decls.XConDecl Language.Haskell.Syntax.Decls.con_args Language.Haskell.Syntax.Decls.con_doc Language.Haskell.Syntax.Decls.con_ex_tvs Language.Haskell.Syntax.Decls.con_ext Language.Haskell.Syntax.Decls.con_forall Language.Haskell.Syntax.Decls.con_g_args Language.Haskell.Syntax.Decls.con_g_ext Language.Haskell.Syntax.Decls.con_inner_bndrs Language.Haskell.Syntax.Decls.con_mb_cxt Language.Haskell.Syntax.Decls.con_name Language.Haskell.Syntax.Decls.con_names Language.Haskell.Syntax.Decls.con_outer_bndrs Language.Haskell.Syntax.Decls.con_res_ty}
+  Language.Haskell.Syntax.Decls.DataDefnCons{Language.Haskell.Syntax.Decls.DataTypeCons Language.Haskell.Syntax.Decls.NewTypeCon}
+  Language.Haskell.Syntax.Decls.DataFamInstDecl{Language.Haskell.Syntax.Decls.DataFamInstDecl Language.Haskell.Syntax.Decls.dfid_eqn}
+  Language.Haskell.Syntax.Decls.DefaultDecl{Language.Haskell.Syntax.Decls.DefaultDecl Language.Haskell.Syntax.Decls.XDefaultDecl Language.Haskell.Syntax.Decls.defd_class Language.Haskell.Syntax.Decls.defd_defaults Language.Haskell.Syntax.Decls.defd_ext}
+  Language.Haskell.Syntax.Decls.DerivClauseTys{Language.Haskell.Syntax.Decls.DctMulti Language.Haskell.Syntax.Decls.DctSingle Language.Haskell.Syntax.Decls.XDerivClauseTys}
+  Language.Haskell.Syntax.Decls.DerivDecl{Language.Haskell.Syntax.Decls.DerivDecl Language.Haskell.Syntax.Decls.XDerivDecl Language.Haskell.Syntax.Decls.deriv_ext Language.Haskell.Syntax.Decls.deriv_overlap_mode Language.Haskell.Syntax.Decls.deriv_strategy Language.Haskell.Syntax.Decls.deriv_type}
+  Language.Haskell.Syntax.Decls.DerivStrategy{Language.Haskell.Syntax.Decls.AnyclassStrategy Language.Haskell.Syntax.Decls.NewtypeStrategy Language.Haskell.Syntax.Decls.StockStrategy Language.Haskell.Syntax.Decls.ViaStrategy}
+  Language.Haskell.Syntax.Decls.DocDecl{Language.Haskell.Syntax.Decls.DocCommentNamed Language.Haskell.Syntax.Decls.DocCommentNext Language.Haskell.Syntax.Decls.DocCommentPrev Language.Haskell.Syntax.Decls.DocGroup}
+  Language.Haskell.Syntax.Decls.FamEqn{Language.Haskell.Syntax.Decls.FamEqn Language.Haskell.Syntax.Decls.XFamEqn Language.Haskell.Syntax.Decls.feqn_bndrs Language.Haskell.Syntax.Decls.feqn_ext Language.Haskell.Syntax.Decls.feqn_fixity Language.Haskell.Syntax.Decls.feqn_pats Language.Haskell.Syntax.Decls.feqn_rhs Language.Haskell.Syntax.Decls.feqn_tycon}
+  Language.Haskell.Syntax.Decls.FamilyDecl{Language.Haskell.Syntax.Decls.FamilyDecl Language.Haskell.Syntax.Decls.XFamilyDecl Language.Haskell.Syntax.Decls.fdExt Language.Haskell.Syntax.Decls.fdFixity Language.Haskell.Syntax.Decls.fdInfo Language.Haskell.Syntax.Decls.fdInjectivityAnn Language.Haskell.Syntax.Decls.fdLName Language.Haskell.Syntax.Decls.fdResultSig Language.Haskell.Syntax.Decls.fdTopLevel Language.Haskell.Syntax.Decls.fdTyVars}
+  Language.Haskell.Syntax.Decls.FamilyInfo{Language.Haskell.Syntax.Decls.ClosedTypeFamily Language.Haskell.Syntax.Decls.DataFamily Language.Haskell.Syntax.Decls.OpenTypeFamily}
+  Language.Haskell.Syntax.Decls.FamilyResultSig{Language.Haskell.Syntax.Decls.KindSig Language.Haskell.Syntax.Decls.NoSig Language.Haskell.Syntax.Decls.TyVarSig Language.Haskell.Syntax.Decls.XFamilyResultSig}
+  Language.Haskell.Syntax.Decls.ForeignDecl{Language.Haskell.Syntax.Decls.ForeignExport Language.Haskell.Syntax.Decls.ForeignImport Language.Haskell.Syntax.Decls.XForeignDecl Language.Haskell.Syntax.Decls.fd_e_ext Language.Haskell.Syntax.Decls.fd_fe Language.Haskell.Syntax.Decls.fd_fi Language.Haskell.Syntax.Decls.fd_i_ext Language.Haskell.Syntax.Decls.fd_name Language.Haskell.Syntax.Decls.fd_sig_ty}
+  Language.Haskell.Syntax.Decls.ForeignExport{Language.Haskell.Syntax.Decls.CExport Language.Haskell.Syntax.Decls.XForeignExport}
+  Language.Haskell.Syntax.Decls.ForeignImport{Language.Haskell.Syntax.Decls.CImport Language.Haskell.Syntax.Decls.XForeignImport}
+  Language.Haskell.Syntax.Decls.FunDep{Language.Haskell.Syntax.Decls.FunDep Language.Haskell.Syntax.Decls.XFunDep}
+  Language.Haskell.Syntax.Decls.HsConDeclGADTDetails{Language.Haskell.Syntax.Decls.PrefixConGADT Language.Haskell.Syntax.Decls.RecConGADT Language.Haskell.Syntax.Decls.XConDeclGADTDetails}
+  Language.Haskell.Syntax.Decls.HsConDeclH98Details
+  Language.Haskell.Syntax.Decls.HsDataDefn{Language.Haskell.Syntax.Decls.HsDataDefn Language.Haskell.Syntax.Decls.XHsDataDefn Language.Haskell.Syntax.Decls.dd_cType Language.Haskell.Syntax.Decls.dd_cons Language.Haskell.Syntax.Decls.dd_ctxt Language.Haskell.Syntax.Decls.dd_derivs Language.Haskell.Syntax.Decls.dd_ext Language.Haskell.Syntax.Decls.dd_kindSig}
+  Language.Haskell.Syntax.Decls.HsDecl{Language.Haskell.Syntax.Decls.AnnD Language.Haskell.Syntax.Decls.DefD Language.Haskell.Syntax.Decls.DerivD Language.Haskell.Syntax.Decls.DocD Language.Haskell.Syntax.Decls.ForD Language.Haskell.Syntax.Decls.InstD Language.Haskell.Syntax.Decls.KindSigD Language.Haskell.Syntax.Decls.RoleAnnotD Language.Haskell.Syntax.Decls.RuleD Language.Haskell.Syntax.Decls.SigD Language.Haskell.Syntax.Decls.SpliceD Language.Haskell.Syntax.Decls.TyClD Language.Haskell.Syntax.Decls.ValD Language.Haskell.Syntax.Decls.WarningD Language.Haskell.Syntax.Decls.XHsDecl}
+  Language.Haskell.Syntax.Decls.HsDeriving
+  Language.Haskell.Syntax.Decls.HsDerivingClause{Language.Haskell.Syntax.Decls.HsDerivingClause Language.Haskell.Syntax.Decls.XHsDerivingClause Language.Haskell.Syntax.Decls.deriv_clause_ext Language.Haskell.Syntax.Decls.deriv_clause_strategy Language.Haskell.Syntax.Decls.deriv_clause_tys}
+  Language.Haskell.Syntax.Decls.HsFamEqnPats
+  Language.Haskell.Syntax.Decls.HsGroup{Language.Haskell.Syntax.Decls.HsGroup Language.Haskell.Syntax.Decls.XHsGroup Language.Haskell.Syntax.Decls.hs_annds Language.Haskell.Syntax.Decls.hs_defds Language.Haskell.Syntax.Decls.hs_derivds Language.Haskell.Syntax.Decls.hs_docs Language.Haskell.Syntax.Decls.hs_ext Language.Haskell.Syntax.Decls.hs_fixds Language.Haskell.Syntax.Decls.hs_fords Language.Haskell.Syntax.Decls.hs_ruleds Language.Haskell.Syntax.Decls.hs_splcds Language.Haskell.Syntax.Decls.hs_tyclds Language.Haskell.Syntax.Decls.hs_valds Language.Haskell.Syntax.Decls.hs_warnds}
+  Language.Haskell.Syntax.Decls.InjectivityAnn{Language.Haskell.Syntax.Decls.InjectivityAnn Language.Haskell.Syntax.Decls.XInjectivityAnn}
+  Language.Haskell.Syntax.Decls.InstDecl{Language.Haskell.Syntax.Decls.ClsInstD Language.Haskell.Syntax.Decls.DataFamInstD Language.Haskell.Syntax.Decls.TyFamInstD Language.Haskell.Syntax.Decls.XInstDecl Language.Haskell.Syntax.Decls.cid_d_ext Language.Haskell.Syntax.Decls.cid_inst Language.Haskell.Syntax.Decls.dfid_ext Language.Haskell.Syntax.Decls.dfid_inst Language.Haskell.Syntax.Decls.tfid_ext Language.Haskell.Syntax.Decls.tfid_inst}
+  Language.Haskell.Syntax.Decls.LAnnDecl
+  Language.Haskell.Syntax.Decls.LClsInstDecl
+  Language.Haskell.Syntax.Decls.LConDecl
+  Language.Haskell.Syntax.Decls.LDataFamInstDecl
+  Language.Haskell.Syntax.Decls.LDefaultDecl
+  Language.Haskell.Syntax.Decls.LDerivClauseTys
+  Language.Haskell.Syntax.Decls.LDerivDecl
+  Language.Haskell.Syntax.Decls.LDerivStrategy
+  Language.Haskell.Syntax.Decls.LDocDecl
+  Language.Haskell.Syntax.Decls.LFamilyDecl
+  Language.Haskell.Syntax.Decls.LFamilyResultSig
+  Language.Haskell.Syntax.Decls.LForeignDecl
+  Language.Haskell.Syntax.Decls.LHsDecl
+  Language.Haskell.Syntax.Decls.LHsDerivingClause
+  Language.Haskell.Syntax.Decls.LHsFunDep
+  Language.Haskell.Syntax.Decls.LInjectivityAnn
+  Language.Haskell.Syntax.Decls.LInstDecl
+  Language.Haskell.Syntax.Decls.LRoleAnnotDecl
+  Language.Haskell.Syntax.Decls.LRuleDecl
+  Language.Haskell.Syntax.Decls.LRuleDecls
+  Language.Haskell.Syntax.Decls.LSpliceDecl
+  Language.Haskell.Syntax.Decls.LStandaloneKindSig
+  Language.Haskell.Syntax.Decls.LTyClDecl
+  Language.Haskell.Syntax.Decls.LTyFamDefltDecl
+  Language.Haskell.Syntax.Decls.LTyFamInstDecl
+  Language.Haskell.Syntax.Decls.LTyFamInstEqn
+  Language.Haskell.Syntax.Decls.LWarnDecl
+  Language.Haskell.Syntax.Decls.LWarnDecls
+  Language.Haskell.Syntax.Decls.RoleAnnotDecl{Language.Haskell.Syntax.Decls.RoleAnnotDecl Language.Haskell.Syntax.Decls.XRoleAnnotDecl}
+  Language.Haskell.Syntax.Decls.RuleDecl{Language.Haskell.Syntax.Decls.HsRule Language.Haskell.Syntax.Decls.XRuleDecl Language.Haskell.Syntax.Decls.rd_act Language.Haskell.Syntax.Decls.rd_bndrs Language.Haskell.Syntax.Decls.rd_ext Language.Haskell.Syntax.Decls.rd_lhs Language.Haskell.Syntax.Decls.rd_name Language.Haskell.Syntax.Decls.rd_rhs}
+  Language.Haskell.Syntax.Decls.RuleDecls{Language.Haskell.Syntax.Decls.HsRules Language.Haskell.Syntax.Decls.XRuleDecls Language.Haskell.Syntax.Decls.rds_ext Language.Haskell.Syntax.Decls.rds_rules}
+  Language.Haskell.Syntax.Decls.SpliceDecl{Language.Haskell.Syntax.Decls.SpliceDecl Language.Haskell.Syntax.Decls.XSpliceDecl}
+  Language.Haskell.Syntax.Decls.SpliceDecoration{Language.Haskell.Syntax.Decls.BareSplice Language.Haskell.Syntax.Decls.DollarSplice}
+  Language.Haskell.Syntax.Decls.StandaloneKindSig{Language.Haskell.Syntax.Decls.StandaloneKindSig Language.Haskell.Syntax.Decls.XStandaloneKindSig}
+  Language.Haskell.Syntax.Decls.TyClDecl{Language.Haskell.Syntax.Decls.ClassDecl Language.Haskell.Syntax.Decls.DataDecl Language.Haskell.Syntax.Decls.FamDecl Language.Haskell.Syntax.Decls.SynDecl Language.Haskell.Syntax.Decls.XTyClDecl Language.Haskell.Syntax.Decls.tcdATDefs Language.Haskell.Syntax.Decls.tcdATs Language.Haskell.Syntax.Decls.tcdCExt Language.Haskell.Syntax.Decls.tcdCtxt Language.Haskell.Syntax.Decls.tcdDExt Language.Haskell.Syntax.Decls.tcdDataDefn Language.Haskell.Syntax.Decls.tcdDocs Language.Haskell.Syntax.Decls.tcdFDs Language.Haskell.Syntax.Decls.tcdFExt Language.Haskell.Syntax.Decls.tcdFam Language.Haskell.Syntax.Decls.tcdFixity Language.Haskell.Syntax.Decls.tcdLName Language.Haskell.Syntax.Decls.tcdMeths Language.Haskell.Syntax.Decls.tcdRhs Language.Haskell.Syntax.Decls.tcdSExt Language.Haskell.Syntax.Decls.tcdSigs Language.Haskell.Syntax.Decls.tcdTyVars}
+  Language.Haskell.Syntax.Decls.TyClGroup{Language.Haskell.Syntax.Decls.TyClGroup Language.Haskell.Syntax.Decls.XTyClGroup Language.Haskell.Syntax.Decls.group_ext Language.Haskell.Syntax.Decls.group_instds Language.Haskell.Syntax.Decls.group_kisigs Language.Haskell.Syntax.Decls.group_roles Language.Haskell.Syntax.Decls.group_tyclds}
+  Language.Haskell.Syntax.Decls.TyFamDefltDecl
+  Language.Haskell.Syntax.Decls.TyFamInstDecl{Language.Haskell.Syntax.Decls.TyFamInstDecl Language.Haskell.Syntax.Decls.XTyFamInstDecl Language.Haskell.Syntax.Decls.tfid_eqn Language.Haskell.Syntax.Decls.tfid_xtn}
+  Language.Haskell.Syntax.Decls.TyFamInstEqn
+  Language.Haskell.Syntax.Decls.WarnDecl{Language.Haskell.Syntax.Decls.Warning Language.Haskell.Syntax.Decls.XWarnDecl}
+  Language.Haskell.Syntax.Decls.WarnDecls{Language.Haskell.Syntax.Decls.Warnings Language.Haskell.Syntax.Decls.XWarnDecls Language.Haskell.Syntax.Decls.wd_ext Language.Haskell.Syntax.Decls.wd_warnings}
+  Language.Haskell.Syntax.Decls.XPrefixConGADT
+  Language.Haskell.Syntax.Decls.XRecConGADT
+  Language.Haskell.Syntax.Decls.XXConDeclGADTDetails
+  Language.Haskell.Syntax.Expr.ArithSeqInfo{Language.Haskell.Syntax.Expr.From Language.Haskell.Syntax.Expr.FromThen Language.Haskell.Syntax.Expr.FromThenTo Language.Haskell.Syntax.Expr.FromTo}
+  Language.Haskell.Syntax.Expr.CmdLStmt
+  Language.Haskell.Syntax.Expr.CmdStmt
+  Language.Haskell.Syntax.Expr.DotFieldOcc{Language.Haskell.Syntax.Expr.DotFieldOcc Language.Haskell.Syntax.Expr.XDotFieldOcc Language.Haskell.Syntax.Expr.dfoExt Language.Haskell.Syntax.Expr.dfoLabel}
+  Language.Haskell.Syntax.Expr.ExprLStmt
+  Language.Haskell.Syntax.Expr.ExprStmt
+  Language.Haskell.Syntax.Expr.FailOperator
+  Language.Haskell.Syntax.Expr.FieldLabelStrings{Language.Haskell.Syntax.Expr.FieldLabelStrings}
+  Language.Haskell.Syntax.Expr.GRHS{Language.Haskell.Syntax.Expr.GRHS Language.Haskell.Syntax.Expr.XGRHS}
+  Language.Haskell.Syntax.Expr.GRHSs{Language.Haskell.Syntax.Expr.GRHSs Language.Haskell.Syntax.Expr.XGRHSs Language.Haskell.Syntax.Expr.grhssExt Language.Haskell.Syntax.Expr.grhssGRHSs Language.Haskell.Syntax.Expr.grhssLocalBinds}
+  Language.Haskell.Syntax.Expr.GhciLStmt
+  Language.Haskell.Syntax.Expr.GhciStmt
+  Language.Haskell.Syntax.Expr.GuardLStmt
+  Language.Haskell.Syntax.Expr.GuardStmt
+  Language.Haskell.Syntax.Expr.HsArrAppType{Language.Haskell.Syntax.Expr.HsFirstOrderApp Language.Haskell.Syntax.Expr.HsHigherOrderApp}
+  Language.Haskell.Syntax.Expr.HsArrowMatchContext{Language.Haskell.Syntax.Expr.ArrowCaseAlt Language.Haskell.Syntax.Expr.ArrowLamAlt Language.Haskell.Syntax.Expr.ProcExpr}
+  Language.Haskell.Syntax.Expr.HsCmd{Language.Haskell.Syntax.Expr.HsCmdApp Language.Haskell.Syntax.Expr.HsCmdArrApp Language.Haskell.Syntax.Expr.HsCmdArrForm Language.Haskell.Syntax.Expr.HsCmdCase Language.Haskell.Syntax.Expr.HsCmdDo Language.Haskell.Syntax.Expr.HsCmdIf Language.Haskell.Syntax.Expr.HsCmdLam Language.Haskell.Syntax.Expr.HsCmdLet Language.Haskell.Syntax.Expr.HsCmdPar Language.Haskell.Syntax.Expr.XCmd}
+  Language.Haskell.Syntax.Expr.HsCmdTop{Language.Haskell.Syntax.Expr.HsCmdTop Language.Haskell.Syntax.Expr.XCmdTop}
+  Language.Haskell.Syntax.Expr.HsDoFlavour{Language.Haskell.Syntax.Expr.DoExpr Language.Haskell.Syntax.Expr.GhciStmtCtxt Language.Haskell.Syntax.Expr.ListComp Language.Haskell.Syntax.Expr.MDoExpr Language.Haskell.Syntax.Expr.MonadComp}
+  Language.Haskell.Syntax.Expr.HsExpr{Language.Haskell.Syntax.Expr.ArithSeq Language.Haskell.Syntax.Expr.ExplicitList Language.Haskell.Syntax.Expr.ExplicitSum Language.Haskell.Syntax.Expr.ExplicitTuple Language.Haskell.Syntax.Expr.ExprWithTySig Language.Haskell.Syntax.Expr.HsApp Language.Haskell.Syntax.Expr.HsAppType Language.Haskell.Syntax.Expr.HsCase Language.Haskell.Syntax.Expr.HsDo Language.Haskell.Syntax.Expr.HsEmbTy Language.Haskell.Syntax.Expr.HsForAll Language.Haskell.Syntax.Expr.HsFunArr Language.Haskell.Syntax.Expr.HsGetField Language.Haskell.Syntax.Expr.HsHole Language.Haskell.Syntax.Expr.HsIPVar Language.Haskell.Syntax.Expr.HsIf Language.Haskell.Syntax.Expr.HsLam Language.Haskell.Syntax.Expr.HsLet Language.Haskell.Syntax.Expr.HsLit Language.Haskell.Syntax.Expr.HsMultiIf Language.Haskell.Syntax.Expr.HsOverLabel Language.Haskell.Syntax.Expr.HsOverLit Language.Haskell.Syntax.Expr.HsPar Language.Haskell.Syntax.Expr.HsPragE Language.Haskell.Syntax.Expr.HsProc Language.Haskell.Syntax.Expr.HsProjection Language.Haskell.Syntax.Expr.HsQual Language.Haskell.Syntax.Expr.HsStatic Language.Haskell.Syntax.Expr.HsTypedBracket Language.Haskell.Syntax.Expr.HsTypedSplice Language.Haskell.Syntax.Expr.HsUntypedBracket Language.Haskell.Syntax.Expr.HsUntypedSplice Language.Haskell.Syntax.Expr.HsVar Language.Haskell.Syntax.Expr.NegApp Language.Haskell.Syntax.Expr.OpApp Language.Haskell.Syntax.Expr.RecordCon Language.Haskell.Syntax.Expr.RecordUpd Language.Haskell.Syntax.Expr.SectionL Language.Haskell.Syntax.Expr.SectionR Language.Haskell.Syntax.Expr.XExpr Language.Haskell.Syntax.Expr.gf_expr Language.Haskell.Syntax.Expr.gf_ext Language.Haskell.Syntax.Expr.gf_field Language.Haskell.Syntax.Expr.proj_ext Language.Haskell.Syntax.Expr.proj_flds Language.Haskell.Syntax.Expr.rcon_con Language.Haskell.Syntax.Expr.rcon_ext Language.Haskell.Syntax.Expr.rcon_flds Language.Haskell.Syntax.Expr.rupd_expr Language.Haskell.Syntax.Expr.rupd_ext Language.Haskell.Syntax.Expr.rupd_flds}
+  Language.Haskell.Syntax.Expr.HsLamVariant{Language.Haskell.Syntax.Expr.LamCase Language.Haskell.Syntax.Expr.LamCases Language.Haskell.Syntax.Expr.LamSingle}
+  Language.Haskell.Syntax.Expr.HsMatchContext{Language.Haskell.Syntax.Expr.ArrowMatchCtxt Language.Haskell.Syntax.Expr.CaseAlt Language.Haskell.Syntax.Expr.FunRhs Language.Haskell.Syntax.Expr.IfAlt Language.Haskell.Syntax.Expr.LamAlt Language.Haskell.Syntax.Expr.LazyPatCtx Language.Haskell.Syntax.Expr.PatBindGuards Language.Haskell.Syntax.Expr.PatBindRhs Language.Haskell.Syntax.Expr.PatSyn Language.Haskell.Syntax.Expr.RecUpd Language.Haskell.Syntax.Expr.StmtCtxt Language.Haskell.Syntax.Expr.ThPatQuote Language.Haskell.Syntax.Expr.ThPatSplice Language.Haskell.Syntax.Expr.mc_an Language.Haskell.Syntax.Expr.mc_fixity Language.Haskell.Syntax.Expr.mc_fun Language.Haskell.Syntax.Expr.mc_strictness}
+  Language.Haskell.Syntax.Expr.HsPragE{Language.Haskell.Syntax.Expr.HsPragSCC Language.Haskell.Syntax.Expr.XHsPragE}
+  Language.Haskell.Syntax.Expr.HsQuote{Language.Haskell.Syntax.Expr.DecBrG Language.Haskell.Syntax.Expr.DecBrL Language.Haskell.Syntax.Expr.ExpBr Language.Haskell.Syntax.Expr.PatBr Language.Haskell.Syntax.Expr.TypBr Language.Haskell.Syntax.Expr.VarBr Language.Haskell.Syntax.Expr.XQuote}
+  Language.Haskell.Syntax.Expr.HsRecordBinds
+  Language.Haskell.Syntax.Expr.HsStmtContext{Language.Haskell.Syntax.Expr.ArrowExpr Language.Haskell.Syntax.Expr.HsDoStmt Language.Haskell.Syntax.Expr.ParStmtCtxt Language.Haskell.Syntax.Expr.PatGuard Language.Haskell.Syntax.Expr.TransStmtCtxt}
+  Language.Haskell.Syntax.Expr.HsTupArg{Language.Haskell.Syntax.Expr.Missing Language.Haskell.Syntax.Expr.Present Language.Haskell.Syntax.Expr.XTupArg}
+  Language.Haskell.Syntax.Expr.HsTypedSplice{Language.Haskell.Syntax.Expr.HsTypedSpliceExpr Language.Haskell.Syntax.Expr.XTypedSplice}
+  Language.Haskell.Syntax.Expr.HsUntypedSplice{Language.Haskell.Syntax.Expr.HsQuasiQuote Language.Haskell.Syntax.Expr.HsUntypedSpliceExpr Language.Haskell.Syntax.Expr.XUntypedSplice}
+  Language.Haskell.Syntax.Expr.LFieldLabelStrings
+  Language.Haskell.Syntax.Expr.LGRHS
+  Language.Haskell.Syntax.Expr.LHsCmd
+  Language.Haskell.Syntax.Expr.LHsCmdTop
+  Language.Haskell.Syntax.Expr.LHsExpr
+  Language.Haskell.Syntax.Expr.LHsRecProj
+  Language.Haskell.Syntax.Expr.LHsRecUpdFields{Language.Haskell.Syntax.Expr.OverloadedRecUpdFields Language.Haskell.Syntax.Expr.RegularRecUpdFields Language.Haskell.Syntax.Expr.olRecUpdFields Language.Haskell.Syntax.Expr.recUpdFields Language.Haskell.Syntax.Expr.xOLRecUpdFields Language.Haskell.Syntax.Expr.xRecUpdFields}
+  Language.Haskell.Syntax.Expr.LHsRecUpdProj
+  Language.Haskell.Syntax.Expr.LHsTupArg
+  Language.Haskell.Syntax.Expr.LMatch
+  Language.Haskell.Syntax.Expr.LStmt
+  Language.Haskell.Syntax.Expr.LStmtLR
+  Language.Haskell.Syntax.Expr.Match{Language.Haskell.Syntax.Expr.Match Language.Haskell.Syntax.Expr.XMatch Language.Haskell.Syntax.Expr.m_ctxt Language.Haskell.Syntax.Expr.m_ext Language.Haskell.Syntax.Expr.m_grhss Language.Haskell.Syntax.Expr.m_pats}
+  Language.Haskell.Syntax.Expr.MatchGroup{Language.Haskell.Syntax.Expr.MG Language.Haskell.Syntax.Expr.XMatchGroup Language.Haskell.Syntax.Expr.mg_alts Language.Haskell.Syntax.Expr.mg_ext}
+  Language.Haskell.Syntax.Expr.ParStmtBlock{Language.Haskell.Syntax.Expr.ParStmtBlock Language.Haskell.Syntax.Expr.XParStmtBlock}
+  Language.Haskell.Syntax.Expr.RecProj
+  Language.Haskell.Syntax.Expr.RecUpdProj
+  Language.Haskell.Syntax.Expr.Stmt
+  Language.Haskell.Syntax.Expr.StmtLR{Language.Haskell.Syntax.Expr.BindStmt Language.Haskell.Syntax.Expr.BodyStmt Language.Haskell.Syntax.Expr.LastStmt Language.Haskell.Syntax.Expr.LetStmt Language.Haskell.Syntax.Expr.ParStmt Language.Haskell.Syntax.Expr.RecStmt Language.Haskell.Syntax.Expr.TransStmt Language.Haskell.Syntax.Expr.XStmtLR Language.Haskell.Syntax.Expr.recS_bind_fn Language.Haskell.Syntax.Expr.recS_ext Language.Haskell.Syntax.Expr.recS_later_ids Language.Haskell.Syntax.Expr.recS_mfix_fn Language.Haskell.Syntax.Expr.recS_rec_ids Language.Haskell.Syntax.Expr.recS_ret_fn Language.Haskell.Syntax.Expr.recS_stmts Language.Haskell.Syntax.Expr.trS_bind Language.Haskell.Syntax.Expr.trS_bndrs Language.Haskell.Syntax.Expr.trS_by Language.Haskell.Syntax.Expr.trS_ext Language.Haskell.Syntax.Expr.trS_fmap Language.Haskell.Syntax.Expr.trS_form Language.Haskell.Syntax.Expr.trS_ret Language.Haskell.Syntax.Expr.trS_stmts Language.Haskell.Syntax.Expr.trS_using}
+  Language.Haskell.Syntax.Expr.SyntaxExpr
+  Language.Haskell.Syntax.Expr.TransForm{Language.Haskell.Syntax.Expr.GroupForm Language.Haskell.Syntax.Expr.ThenForm}
+  Language.Haskell.Syntax.Extension.Anno
+  Language.Haskell.Syntax.Extension.DataConCantHappen
+  Language.Haskell.Syntax.Extension.IdOccP
+  Language.Haskell.Syntax.Extension.IdP
+  Language.Haskell.Syntax.Extension.ImportDeclPkgQual
+  Language.Haskell.Syntax.Extension.LIdOccP
+  Language.Haskell.Syntax.Extension.LIdP
+  Language.Haskell.Syntax.Extension.MapXRec{Language.Haskell.Syntax.Extension.mapXRec}
+  Language.Haskell.Syntax.Extension.NoExtField{Language.Haskell.Syntax.Extension.NoExtField}
+  Language.Haskell.Syntax.Extension.NoGhcTc
+  Language.Haskell.Syntax.Extension.UnXRec{Language.Haskell.Syntax.Extension.unXRec}
+  Language.Haskell.Syntax.Extension.WrapXRec{Language.Haskell.Syntax.Extension.wrapXRec}
+  Language.Haskell.Syntax.Extension.XAnnD
+  Language.Haskell.Syntax.Extension.XAnyClassStrategy
+  Language.Haskell.Syntax.Extension.XApp
+  Language.Haskell.Syntax.Extension.XAppKindTy
+  Language.Haskell.Syntax.Extension.XAppTy
+  Language.Haskell.Syntax.Extension.XAppTypeE
+  Language.Haskell.Syntax.Extension.XArithSeq
+  Language.Haskell.Syntax.Extension.XAsPat
+  Language.Haskell.Syntax.Extension.XBangPat
+  Language.Haskell.Syntax.Extension.XBinTick
+  Language.Haskell.Syntax.Extension.XBindStmt
+  Language.Haskell.Syntax.Extension.XBodyStmt
+  Language.Haskell.Syntax.Extension.XCClsInstDecl
+  Language.Haskell.Syntax.Extension.XCDefaultDecl
+  Language.Haskell.Syntax.Extension.XCDerivDecl
+  Language.Haskell.Syntax.Extension.XCDotFieldOcc
+  Language.Haskell.Syntax.Extension.XCExport
+  Language.Haskell.Syntax.Extension.XCFamEqn
+  Language.Haskell.Syntax.Extension.XCFamilyDecl
+  Language.Haskell.Syntax.Extension.XCFieldOcc
+  Language.Haskell.Syntax.Extension.XCFunDep
+  Language.Haskell.Syntax.Extension.XCGRHS
+  Language.Haskell.Syntax.Extension.XCGRHSs
+  Language.Haskell.Syntax.Extension.XCHsDataDefn
+  Language.Haskell.Syntax.Extension.XCHsDerivingClause
+  Language.Haskell.Syntax.Extension.XCHsGroup
+  Language.Haskell.Syntax.Extension.XCIPBind
+  Language.Haskell.Syntax.Extension.XCImport
+  Language.Haskell.Syntax.Extension.XCImportDecl
+  Language.Haskell.Syntax.Extension.XCInjectivityAnn
+  Language.Haskell.Syntax.Extension.XCKindSig
+  Language.Haskell.Syntax.Extension.XCMatch
+  Language.Haskell.Syntax.Extension.XCModule
+  Language.Haskell.Syntax.Extension.XCRoleAnnotDecl
+  Language.Haskell.Syntax.Extension.XCRuleBndr
+  Language.Haskell.Syntax.Extension.XCRuleBndrs
+  Language.Haskell.Syntax.Extension.XCRuleDecls
+  Language.Haskell.Syntax.Extension.XCTyClGroup
+  Language.Haskell.Syntax.Extension.XCTyFamInstDecl
+  Language.Haskell.Syntax.Extension.XCase
+  Language.Haskell.Syntax.Extension.XCharTy
+  Language.Haskell.Syntax.Extension.XClassDecl
+  Language.Haskell.Syntax.Extension.XClassOpSig
+  Language.Haskell.Syntax.Extension.XClsInstD
+  Language.Haskell.Syntax.Extension.XCmdApp
+  Language.Haskell.Syntax.Extension.XCmdArrApp
+  Language.Haskell.Syntax.Extension.XCmdArrForm
+  Language.Haskell.Syntax.Extension.XCmdCase
+  Language.Haskell.Syntax.Extension.XCmdDo
+  Language.Haskell.Syntax.Extension.XCmdIf
+  Language.Haskell.Syntax.Extension.XCmdLam
+  Language.Haskell.Syntax.Extension.XCmdLamCase
+  Language.Haskell.Syntax.Extension.XCmdLet
+  Language.Haskell.Syntax.Extension.XCmdPar
+  Language.Haskell.Syntax.Extension.XCmdTop
+  Language.Haskell.Syntax.Extension.XCmdWrap
+  Language.Haskell.Syntax.Extension.XCoPat
+  Language.Haskell.Syntax.Extension.XCompleteMatchSig
+  Language.Haskell.Syntax.Extension.XConDeclField
+  Language.Haskell.Syntax.Extension.XConDeclGADT
+  Language.Haskell.Syntax.Extension.XConDeclH98
+  Language.Haskell.Syntax.Extension.XConDeclRecField
+  Language.Haskell.Syntax.Extension.XConPat
+  Language.Haskell.Syntax.Extension.XDataDecl
+  Language.Haskell.Syntax.Extension.XDataFamInstD
+  Language.Haskell.Syntax.Extension.XDctMulti
+  Language.Haskell.Syntax.Extension.XDctSingle
+  Language.Haskell.Syntax.Extension.XDecBrG
+  Language.Haskell.Syntax.Extension.XDecBrL
+  Language.Haskell.Syntax.Extension.XDefD
+  Language.Haskell.Syntax.Extension.XDerivD
+  Language.Haskell.Syntax.Extension.XDo
+  Language.Haskell.Syntax.Extension.XDocD
+  Language.Haskell.Syntax.Extension.XDocTy
+  Language.Haskell.Syntax.Extension.XEmbTy
+  Language.Haskell.Syntax.Extension.XEmbTyPat
+  Language.Haskell.Syntax.Extension.XEmptyLocalBinds
+  Language.Haskell.Syntax.Extension.XExpBr
+  Language.Haskell.Syntax.Extension.XExplicitList
+  Language.Haskell.Syntax.Extension.XExplicitListTy
+  Language.Haskell.Syntax.Extension.XExplicitSum
+  Language.Haskell.Syntax.Extension.XExplicitTuple
+  Language.Haskell.Syntax.Extension.XExplicitTupleTy
+  Language.Haskell.Syntax.Extension.XExprWithTySig
+  Language.Haskell.Syntax.Extension.XFamDecl
+  Language.Haskell.Syntax.Extension.XFixSig
+  Language.Haskell.Syntax.Extension.XFixitySig
+  Language.Haskell.Syntax.Extension.XForAll
+  Language.Haskell.Syntax.Extension.XForAllTy
+  Language.Haskell.Syntax.Extension.XForD
+  Language.Haskell.Syntax.Extension.XForeignExport
+  Language.Haskell.Syntax.Extension.XForeignImport
+  Language.Haskell.Syntax.Extension.XFunArr
+  Language.Haskell.Syntax.Extension.XFunBind
+  Language.Haskell.Syntax.Extension.XFunRhs
+  Language.Haskell.Syntax.Extension.XFunTy
+  Language.Haskell.Syntax.Extension.XGetField
+  Language.Haskell.Syntax.Extension.XHole
+  Language.Haskell.Syntax.Extension.XHsAnnotation
+  Language.Haskell.Syntax.Extension.XHsChar
+  Language.Haskell.Syntax.Extension.XHsCharPrim
+  Language.Haskell.Syntax.Extension.XHsDoublePrim
+  Language.Haskell.Syntax.Extension.XHsFieldBind
+  Language.Haskell.Syntax.Extension.XHsFloatPrim
+  Language.Haskell.Syntax.Extension.XHsForAllInvis
+  Language.Haskell.Syntax.Extension.XHsForAllVis
+  Language.Haskell.Syntax.Extension.XHsIPBinds
+  Language.Haskell.Syntax.Extension.XHsInt
+  Language.Haskell.Syntax.Extension.XHsInt16Prim
+  Language.Haskell.Syntax.Extension.XHsInt32Prim
+  Language.Haskell.Syntax.Extension.XHsInt64Prim
+  Language.Haskell.Syntax.Extension.XHsInt8Prim
+  Language.Haskell.Syntax.Extension.XHsIntPrim
+  Language.Haskell.Syntax.Extension.XHsMultilineString
+  Language.Haskell.Syntax.Extension.XHsOuterExplicit
+  Language.Haskell.Syntax.Extension.XHsOuterImplicit
+  Language.Haskell.Syntax.Extension.XHsPS
+  Language.Haskell.Syntax.Extension.XHsQTvs
+  Language.Haskell.Syntax.Extension.XHsRule
+  Language.Haskell.Syntax.Extension.XHsSig
+  Language.Haskell.Syntax.Extension.XHsString
+  Language.Haskell.Syntax.Extension.XHsStringPrim
+  Language.Haskell.Syntax.Extension.XHsTP
+  Language.Haskell.Syntax.Extension.XHsValBinds
+  Language.Haskell.Syntax.Extension.XHsWC
+  Language.Haskell.Syntax.Extension.XHsWord16Prim
+  Language.Haskell.Syntax.Extension.XHsWord32Prim
+  Language.Haskell.Syntax.Extension.XHsWord64Prim
+  Language.Haskell.Syntax.Extension.XHsWord8Prim
+  Language.Haskell.Syntax.Extension.XHsWordPrim
+  Language.Haskell.Syntax.Extension.XIEData
+  Language.Haskell.Syntax.Extension.XIEDefault
+  Language.Haskell.Syntax.Extension.XIEDoc
+  Language.Haskell.Syntax.Extension.XIEDocNamed
+  Language.Haskell.Syntax.Extension.XIEGroup
+  Language.Haskell.Syntax.Extension.XIEModuleContents
+  Language.Haskell.Syntax.Extension.XIEName
+  Language.Haskell.Syntax.Extension.XIEPattern
+  Language.Haskell.Syntax.Extension.XIEThingAbs
+  Language.Haskell.Syntax.Extension.XIEThingAll
+  Language.Haskell.Syntax.Extension.XIEThingWith
+  Language.Haskell.Syntax.Extension.XIEType
+  Language.Haskell.Syntax.Extension.XIEVar
+  Language.Haskell.Syntax.Extension.XIPBinds
+  Language.Haskell.Syntax.Extension.XIPVar
+  Language.Haskell.Syntax.Extension.XIParamTy
+  Language.Haskell.Syntax.Extension.XIdSig
+  Language.Haskell.Syntax.Extension.XIf
+  Language.Haskell.Syntax.Extension.XInlineSig
+  Language.Haskell.Syntax.Extension.XInstD
+  Language.Haskell.Syntax.Extension.XInvisPat
+  Language.Haskell.Syntax.Extension.XKindSig
+  Language.Haskell.Syntax.Extension.XKindSigD
+  Language.Haskell.Syntax.Extension.XLHsOLRecUpdLabels
+  Language.Haskell.Syntax.Extension.XLHsRecUpdLabels
+  Language.Haskell.Syntax.Extension.XLam
+  Language.Haskell.Syntax.Extension.XLamCase
+  Language.Haskell.Syntax.Extension.XLastStmt
+  Language.Haskell.Syntax.Extension.XLazyPat
+  Language.Haskell.Syntax.Extension.XLet
+  Language.Haskell.Syntax.Extension.XLetStmt
+  Language.Haskell.Syntax.Extension.XListPat
+  Language.Haskell.Syntax.Extension.XListTy
+  Language.Haskell.Syntax.Extension.XLitE
+  Language.Haskell.Syntax.Extension.XLitPat
+  Language.Haskell.Syntax.Extension.XMG
+  Language.Haskell.Syntax.Extension.XMinimalSig
+  Language.Haskell.Syntax.Extension.XMissing
+  Language.Haskell.Syntax.Extension.XMultiIf
+  Language.Haskell.Syntax.Extension.XNPat
+  Language.Haskell.Syntax.Extension.XNPlusKPat
+  Language.Haskell.Syntax.Extension.XNegApp
+  Language.Haskell.Syntax.Extension.XNewtypeStrategy
+  Language.Haskell.Syntax.Extension.XNoSig
+  Language.Haskell.Syntax.Extension.XNumTy
+  Language.Haskell.Syntax.Extension.XOpApp
+  Language.Haskell.Syntax.Extension.XOpTy
+  Language.Haskell.Syntax.Extension.XOrPat
+  Language.Haskell.Syntax.Extension.XOverLabel
+  Language.Haskell.Syntax.Extension.XOverLit
+  Language.Haskell.Syntax.Extension.XOverLitE
+  Language.Haskell.Syntax.Extension.XPSB
+  Language.Haskell.Syntax.Extension.XPar
+  Language.Haskell.Syntax.Extension.XParPat
+  Language.Haskell.Syntax.Extension.XParStmt
+  Language.Haskell.Syntax.Extension.XParStmtBlock
+  Language.Haskell.Syntax.Extension.XParTy
+  Language.Haskell.Syntax.Extension.XPatBind
+  Language.Haskell.Syntax.Extension.XPatBr
+  Language.Haskell.Syntax.Extension.XPatSynBind
+  Language.Haskell.Syntax.Extension.XPatSynSig
+  Language.Haskell.Syntax.Extension.XPragE
+  Language.Haskell.Syntax.Extension.XPresent
+  Language.Haskell.Syntax.Extension.XProc
+  Language.Haskell.Syntax.Extension.XProjection
+  Language.Haskell.Syntax.Extension.XQual
+  Language.Haskell.Syntax.Extension.XQualTy
+  Language.Haskell.Syntax.Extension.XQuasiQuote
+  Language.Haskell.Syntax.Extension.XRec
+  Language.Haskell.Syntax.Extension.XRecSel
+  Language.Haskell.Syntax.Extension.XRecStmt
+  Language.Haskell.Syntax.Extension.XRecordCon
+  Language.Haskell.Syntax.Extension.XRecordUpd
+  Language.Haskell.Syntax.Extension.XRoleAnnotD
+  Language.Haskell.Syntax.Extension.XRuleBndrSig
+  Language.Haskell.Syntax.Extension.XRuleD
+  Language.Haskell.Syntax.Extension.XSCC
+  Language.Haskell.Syntax.Extension.XSCCFunSig
+  Language.Haskell.Syntax.Extension.XSectionL
+  Language.Haskell.Syntax.Extension.XSectionR
+  Language.Haskell.Syntax.Extension.XSigD
+  Language.Haskell.Syntax.Extension.XSigPat
+  Language.Haskell.Syntax.Extension.XSpecInstSig
+  Language.Haskell.Syntax.Extension.XSpecSig
+  Language.Haskell.Syntax.Extension.XSpecSigE
+  Language.Haskell.Syntax.Extension.XSpliceD
+  Language.Haskell.Syntax.Extension.XSpliceDecl
+  Language.Haskell.Syntax.Extension.XSplicePat
+  Language.Haskell.Syntax.Extension.XSpliceTy
+  Language.Haskell.Syntax.Extension.XStandaloneKindSig
+  Language.Haskell.Syntax.Extension.XStarTy
+  Language.Haskell.Syntax.Extension.XStatic
+  Language.Haskell.Syntax.Extension.XStockStrategy
+  Language.Haskell.Syntax.Extension.XStrTy
+  Language.Haskell.Syntax.Extension.XSumPat
+  Language.Haskell.Syntax.Extension.XSumTy
+  Language.Haskell.Syntax.Extension.XSynDecl
+  Language.Haskell.Syntax.Extension.XTick
+  Language.Haskell.Syntax.Extension.XTransStmt
+  Language.Haskell.Syntax.Extension.XTuplePat
+  Language.Haskell.Syntax.Extension.XTupleTy
+  Language.Haskell.Syntax.Extension.XTyClD
+  Language.Haskell.Syntax.Extension.XTyFamInstD
+  Language.Haskell.Syntax.Extension.XTyLit
+  Language.Haskell.Syntax.Extension.XTyVar
+  Language.Haskell.Syntax.Extension.XTyVarBndr
+  Language.Haskell.Syntax.Extension.XTyVarSig
+  Language.Haskell.Syntax.Extension.XTypBr
+  Language.Haskell.Syntax.Extension.XTypeSig
+  Language.Haskell.Syntax.Extension.XTypedBracket
+  Language.Haskell.Syntax.Extension.XTypedSplice
+  Language.Haskell.Syntax.Extension.XTypedSpliceExpr
+  Language.Haskell.Syntax.Extension.XUnboundVar
+  Language.Haskell.Syntax.Extension.XUntypedBracket
+  Language.Haskell.Syntax.Extension.XUntypedSplice
+  Language.Haskell.Syntax.Extension.XUntypedSpliceExpr
+  Language.Haskell.Syntax.Extension.XValBinds
+  Language.Haskell.Syntax.Extension.XValD
+  Language.Haskell.Syntax.Extension.XVar
+  Language.Haskell.Syntax.Extension.XVarBind
+  Language.Haskell.Syntax.Extension.XVarBr
+  Language.Haskell.Syntax.Extension.XVarPat
+  Language.Haskell.Syntax.Extension.XViaStrategy
+  Language.Haskell.Syntax.Extension.XViewPat
+  Language.Haskell.Syntax.Extension.XWarning
+  Language.Haskell.Syntax.Extension.XWarningD
+  Language.Haskell.Syntax.Extension.XWarnings
+  Language.Haskell.Syntax.Extension.XWildCardTy
+  Language.Haskell.Syntax.Extension.XWildPat
+  Language.Haskell.Syntax.Extension.XXAnnDecl
+  Language.Haskell.Syntax.Extension.XXClsInstDecl
+  Language.Haskell.Syntax.Extension.XXCmd
+  Language.Haskell.Syntax.Extension.XXCmdTop
+  Language.Haskell.Syntax.Extension.XXConDecl
+  Language.Haskell.Syntax.Extension.XXConDeclField
+  Language.Haskell.Syntax.Extension.XXConDeclRecField
+  Language.Haskell.Syntax.Extension.XXDefaultDecl
+  Language.Haskell.Syntax.Extension.XXDerivClauseTys
+  Language.Haskell.Syntax.Extension.XXDerivDecl
+  Language.Haskell.Syntax.Extension.XXDotFieldOcc
+  Language.Haskell.Syntax.Extension.XXExpr
+  Language.Haskell.Syntax.Extension.XXFamEqn
+  Language.Haskell.Syntax.Extension.XXFamilyDecl
+  Language.Haskell.Syntax.Extension.XXFamilyResultSig
+  Language.Haskell.Syntax.Extension.XXFieldOcc
+  Language.Haskell.Syntax.Extension.XXFixitySig
+  Language.Haskell.Syntax.Extension.XXForeignDecl
+  Language.Haskell.Syntax.Extension.XXForeignExport
+  Language.Haskell.Syntax.Extension.XXForeignImport
+  Language.Haskell.Syntax.Extension.XXFunDep
+  Language.Haskell.Syntax.Extension.XXGRHS
+  Language.Haskell.Syntax.Extension.XXGRHSs
+  Language.Haskell.Syntax.Extension.XXHsBindsLR
+  Language.Haskell.Syntax.Extension.XXHsDataDefn
+  Language.Haskell.Syntax.Extension.XXHsDecl
+  Language.Haskell.Syntax.Extension.XXHsDerivingClause
+  Language.Haskell.Syntax.Extension.XXHsForAllTelescope
+  Language.Haskell.Syntax.Extension.XXHsGroup
+  Language.Haskell.Syntax.Extension.XXHsIPBinds
+  Language.Haskell.Syntax.Extension.XXHsLocalBindsLR
+  Language.Haskell.Syntax.Extension.XXHsOuterTyVarBndrs
+  Language.Haskell.Syntax.Extension.XXHsPatSigType
+  Language.Haskell.Syntax.Extension.XXHsSigType
+  Language.Haskell.Syntax.Extension.XXHsTyPat
+  Language.Haskell.Syntax.Extension.XXHsWildCardBndrs
+  Language.Haskell.Syntax.Extension.XXIE
+  Language.Haskell.Syntax.Extension.XXIEWrappedName
+  Language.Haskell.Syntax.Extension.XXIPBind
+  Language.Haskell.Syntax.Extension.XXImportDecl
+  Language.Haskell.Syntax.Extension.XXInjectivityAnn
+  Language.Haskell.Syntax.Extension.XXInstDecl
+  Language.Haskell.Syntax.Extension.XXLHsQTyVars
+  Language.Haskell.Syntax.Extension.XXLit
+  Language.Haskell.Syntax.Extension.XXMatch
+  Language.Haskell.Syntax.Extension.XXMatchGroup
+  Language.Haskell.Syntax.Extension.XXModule
+  Language.Haskell.Syntax.Extension.XXOverLit
+  Language.Haskell.Syntax.Extension.XXParStmtBlock
+  Language.Haskell.Syntax.Extension.XXPat
+  Language.Haskell.Syntax.Extension.XXPatSynBind
+  Language.Haskell.Syntax.Extension.XXPragE
+  Language.Haskell.Syntax.Extension.XXQuote
+  Language.Haskell.Syntax.Extension.XXRoleAnnotDecl
+  Language.Haskell.Syntax.Extension.XXRuleBndr
+  Language.Haskell.Syntax.Extension.XXRuleBndrs
+  Language.Haskell.Syntax.Extension.XXRuleDecl
+  Language.Haskell.Syntax.Extension.XXRuleDecls
+  Language.Haskell.Syntax.Extension.XXSig
+  Language.Haskell.Syntax.Extension.XXSpliceDecl
+  Language.Haskell.Syntax.Extension.XXStandaloneKindSig
+  Language.Haskell.Syntax.Extension.XXStmtLR
+  Language.Haskell.Syntax.Extension.XXTupArg
+  Language.Haskell.Syntax.Extension.XXTyClDecl
+  Language.Haskell.Syntax.Extension.XXTyClGroup
+  Language.Haskell.Syntax.Extension.XXTyFamInstDecl
+  Language.Haskell.Syntax.Extension.XXTyLit
+  Language.Haskell.Syntax.Extension.XXTyVarBndr
+  Language.Haskell.Syntax.Extension.XXType
+  Language.Haskell.Syntax.Extension.XXTypedSplice
+  Language.Haskell.Syntax.Extension.XXUntypedSplice
+  Language.Haskell.Syntax.Extension.XXValBindsLR
+  Language.Haskell.Syntax.Extension.XXWarnDecl
+  Language.Haskell.Syntax.Extension.XXWarnDecls
+  Language.Haskell.Syntax.ImpExp.ExportDoc
+  Language.Haskell.Syntax.ImpExp.IE{Language.Haskell.Syntax.ImpExp.IEDoc Language.Haskell.Syntax.ImpExp.IEDocNamed Language.Haskell.Syntax.ImpExp.IEGroup Language.Haskell.Syntax.ImpExp.IEModuleContents Language.Haskell.Syntax.ImpExp.IEThingAbs Language.Haskell.Syntax.ImpExp.IEThingAll Language.Haskell.Syntax.ImpExp.IEThingWith Language.Haskell.Syntax.ImpExp.IEVar Language.Haskell.Syntax.ImpExp.XIE}
+  Language.Haskell.Syntax.ImpExp.IEWildcard{Language.Haskell.Syntax.ImpExp.IEWildcard Language.Haskell.Syntax.ImpExp.NoIEWildcard}
+  Language.Haskell.Syntax.ImpExp.IEWrappedName{Language.Haskell.Syntax.ImpExp.IEData Language.Haskell.Syntax.ImpExp.IEDefault Language.Haskell.Syntax.ImpExp.IEName Language.Haskell.Syntax.ImpExp.IEPattern Language.Haskell.Syntax.ImpExp.IEType Language.Haskell.Syntax.ImpExp.XIEWrappedName}
+  Language.Haskell.Syntax.ImpExp.ImportDecl{Language.Haskell.Syntax.ImpExp.ImportDecl Language.Haskell.Syntax.ImpExp.XImportDecl Language.Haskell.Syntax.ImpExp.ideclAs Language.Haskell.Syntax.ImpExp.ideclExt Language.Haskell.Syntax.ImpExp.ideclImportList Language.Haskell.Syntax.ImpExp.ideclLevelSpec Language.Haskell.Syntax.ImpExp.ideclName Language.Haskell.Syntax.ImpExp.ideclPkgQual Language.Haskell.Syntax.ImpExp.ideclQualified Language.Haskell.Syntax.ImpExp.ideclSafe Language.Haskell.Syntax.ImpExp.ideclSource}
+  Language.Haskell.Syntax.ImpExp.ImportDeclLevel{Language.Haskell.Syntax.ImpExp.ImportDeclQuote Language.Haskell.Syntax.ImpExp.ImportDeclSplice}
+  Language.Haskell.Syntax.ImpExp.ImportDeclLevelStyle{Language.Haskell.Syntax.ImpExp.LevelStylePost Language.Haskell.Syntax.ImpExp.LevelStylePre Language.Haskell.Syntax.ImpExp.NotLevelled}
+  Language.Haskell.Syntax.ImpExp.ImportDeclQualifiedStyle{Language.Haskell.Syntax.ImpExp.NotQualified Language.Haskell.Syntax.ImpExp.QualifiedPost Language.Haskell.Syntax.ImpExp.QualifiedPre}
+  Language.Haskell.Syntax.ImpExp.ImportListInterpretation{Language.Haskell.Syntax.ImpExp.EverythingBut Language.Haskell.Syntax.ImpExp.Exactly}
+  Language.Haskell.Syntax.ImpExp.LIE
+  Language.Haskell.Syntax.ImpExp.LIEWrappedName
+  Language.Haskell.Syntax.ImpExp.LImportDecl
+  Language.Haskell.Syntax.ImpExp.IsBoot.IsBootInterface{Language.Haskell.Syntax.ImpExp.IsBoot.IsBoot Language.Haskell.Syntax.ImpExp.IsBoot.NotBoot}
+  Language.Haskell.Syntax.Lit.HsLit{Language.Haskell.Syntax.Lit.HsChar Language.Haskell.Syntax.Lit.HsCharPrim Language.Haskell.Syntax.Lit.HsDoublePrim Language.Haskell.Syntax.Lit.HsFloatPrim Language.Haskell.Syntax.Lit.HsInt Language.Haskell.Syntax.Lit.HsInt16Prim Language.Haskell.Syntax.Lit.HsInt32Prim Language.Haskell.Syntax.Lit.HsInt64Prim Language.Haskell.Syntax.Lit.HsInt8Prim Language.Haskell.Syntax.Lit.HsIntPrim Language.Haskell.Syntax.Lit.HsMultilineString Language.Haskell.Syntax.Lit.HsString Language.Haskell.Syntax.Lit.HsStringPrim Language.Haskell.Syntax.Lit.HsWord16Prim Language.Haskell.Syntax.Lit.HsWord32Prim Language.Haskell.Syntax.Lit.HsWord64Prim Language.Haskell.Syntax.Lit.HsWord8Prim Language.Haskell.Syntax.Lit.HsWordPrim Language.Haskell.Syntax.Lit.XLit}
+  Language.Haskell.Syntax.Lit.HsOverLit{Language.Haskell.Syntax.Lit.OverLit Language.Haskell.Syntax.Lit.XOverLit Language.Haskell.Syntax.Lit.ol_ext Language.Haskell.Syntax.Lit.ol_val}
+  Language.Haskell.Syntax.Lit.OverLitVal{Language.Haskell.Syntax.Lit.HsFractional Language.Haskell.Syntax.Lit.HsIntegral Language.Haskell.Syntax.Lit.HsIsString}
+  Language.Haskell.Syntax.Module.Name.ModuleName{Language.Haskell.Syntax.Module.Name.ModuleName}
+  Language.Haskell.Syntax.Pat.ConLikeP
+  Language.Haskell.Syntax.Pat.HsConPatDetails
+  Language.Haskell.Syntax.Pat.HsFieldBind{Language.Haskell.Syntax.Pat.HsFieldBind Language.Haskell.Syntax.Pat.hfbAnn Language.Haskell.Syntax.Pat.hfbLHS Language.Haskell.Syntax.Pat.hfbPun Language.Haskell.Syntax.Pat.hfbRHS}
+  Language.Haskell.Syntax.Pat.HsRecField
+  Language.Haskell.Syntax.Pat.HsRecFields{Language.Haskell.Syntax.Pat.HsRecFields Language.Haskell.Syntax.Pat.rec_dotdot Language.Haskell.Syntax.Pat.rec_ext Language.Haskell.Syntax.Pat.rec_flds}
+  Language.Haskell.Syntax.Pat.HsRecUpdField
+  Language.Haskell.Syntax.Pat.LHsFieldBind
+  Language.Haskell.Syntax.Pat.LHsRecField
+  Language.Haskell.Syntax.Pat.LHsRecUpdField
+  Language.Haskell.Syntax.Pat.LPat
+  Language.Haskell.Syntax.Pat.Pat{Language.Haskell.Syntax.Pat.AsPat Language.Haskell.Syntax.Pat.BangPat Language.Haskell.Syntax.Pat.ConPat Language.Haskell.Syntax.Pat.EmbTyPat Language.Haskell.Syntax.Pat.InvisPat Language.Haskell.Syntax.Pat.LazyPat Language.Haskell.Syntax.Pat.ListPat Language.Haskell.Syntax.Pat.LitPat Language.Haskell.Syntax.Pat.NPat Language.Haskell.Syntax.Pat.NPlusKPat Language.Haskell.Syntax.Pat.OrPat Language.Haskell.Syntax.Pat.ParPat Language.Haskell.Syntax.Pat.SigPat Language.Haskell.Syntax.Pat.SplicePat Language.Haskell.Syntax.Pat.SumPat Language.Haskell.Syntax.Pat.TuplePat Language.Haskell.Syntax.Pat.VarPat Language.Haskell.Syntax.Pat.ViewPat Language.Haskell.Syntax.Pat.WildPat Language.Haskell.Syntax.Pat.XPat Language.Haskell.Syntax.Pat.pat_args Language.Haskell.Syntax.Pat.pat_con Language.Haskell.Syntax.Pat.pat_con_ext}
+  Language.Haskell.Syntax.Pat.RecFieldsDotDot{Language.Haskell.Syntax.Pat.RecFieldsDotDot Language.Haskell.Syntax.Pat.unRecFieldsDotDot}
+  Language.Haskell.Syntax.Pat.XHsRecFields
+  Language.Haskell.Syntax.Type.FieldOcc{Language.Haskell.Syntax.Type.FieldOcc Language.Haskell.Syntax.Type.XFieldOcc Language.Haskell.Syntax.Type.foExt Language.Haskell.Syntax.Type.foLabel}
+  Language.Haskell.Syntax.Type.HsArg{Language.Haskell.Syntax.Type.HsArgPar Language.Haskell.Syntax.Type.HsTypeArg Language.Haskell.Syntax.Type.HsValArg Language.Haskell.Syntax.Type.XArg}
+  Language.Haskell.Syntax.Type.HsBndrKind{Language.Haskell.Syntax.Type.HsBndrKind Language.Haskell.Syntax.Type.HsBndrNoKind Language.Haskell.Syntax.Type.XBndrKind}
+  Language.Haskell.Syntax.Type.HsBndrVar{Language.Haskell.Syntax.Type.HsBndrVar Language.Haskell.Syntax.Type.HsBndrWildCard Language.Haskell.Syntax.Type.XBndrVar}
+  Language.Haskell.Syntax.Type.HsBndrVis{Language.Haskell.Syntax.Type.HsBndrInvisible Language.Haskell.Syntax.Type.HsBndrRequired Language.Haskell.Syntax.Type.XBndrVis}
+  Language.Haskell.Syntax.Type.HsConDeclField{Language.Haskell.Syntax.Type.CDF Language.Haskell.Syntax.Type.cdf_bang Language.Haskell.Syntax.Type.cdf_doc Language.Haskell.Syntax.Type.cdf_ext Language.Haskell.Syntax.Type.cdf_multiplicity Language.Haskell.Syntax.Type.cdf_type Language.Haskell.Syntax.Type.cdf_unpack}
+  Language.Haskell.Syntax.Type.HsConDeclRecField{Language.Haskell.Syntax.Type.HsConDeclRecField Language.Haskell.Syntax.Type.XConDeclRecField Language.Haskell.Syntax.Type.cdrf_ext Language.Haskell.Syntax.Type.cdrf_names Language.Haskell.Syntax.Type.cdrf_spec}
+  Language.Haskell.Syntax.Type.HsConDetails{Language.Haskell.Syntax.Type.InfixCon Language.Haskell.Syntax.Type.PrefixCon Language.Haskell.Syntax.Type.RecCon}
+  Language.Haskell.Syntax.Type.HsContext
+  Language.Haskell.Syntax.Type.HsForAllTelescope{Language.Haskell.Syntax.Type.HsForAllInvis Language.Haskell.Syntax.Type.HsForAllVis Language.Haskell.Syntax.Type.XHsForAllTelescope Language.Haskell.Syntax.Type.hsf_invis_bndrs Language.Haskell.Syntax.Type.hsf_vis_bndrs Language.Haskell.Syntax.Type.hsf_xinvis Language.Haskell.Syntax.Type.hsf_xvis}
+  Language.Haskell.Syntax.Type.HsIPName{Language.Haskell.Syntax.Type.HsIPName}
+  Language.Haskell.Syntax.Type.HsKind
+  Language.Haskell.Syntax.Type.HsMultAnn
+  Language.Haskell.Syntax.Type.HsMultAnnOf{Language.Haskell.Syntax.Type.HsExplicitMult Language.Haskell.Syntax.Type.HsLinearAnn Language.Haskell.Syntax.Type.HsUnannotated Language.Haskell.Syntax.Type.XMultAnnOf}
+  Language.Haskell.Syntax.Type.HsOuterFamEqnTyVarBndrs
+  Language.Haskell.Syntax.Type.HsOuterSigTyVarBndrs
+  Language.Haskell.Syntax.Type.HsOuterTyVarBndrs{Language.Haskell.Syntax.Type.HsOuterExplicit Language.Haskell.Syntax.Type.HsOuterImplicit Language.Haskell.Syntax.Type.XHsOuterTyVarBndrs Language.Haskell.Syntax.Type.hso_bndrs Language.Haskell.Syntax.Type.hso_xexplicit Language.Haskell.Syntax.Type.hso_ximplicit}
+  Language.Haskell.Syntax.Type.HsPatSigType{Language.Haskell.Syntax.Type.HsPS Language.Haskell.Syntax.Type.XHsPatSigType Language.Haskell.Syntax.Type.hsps_body Language.Haskell.Syntax.Type.hsps_ext}
+  Language.Haskell.Syntax.Type.HsSigType{Language.Haskell.Syntax.Type.HsSig Language.Haskell.Syntax.Type.XHsSigType Language.Haskell.Syntax.Type.sig_bndrs Language.Haskell.Syntax.Type.sig_body Language.Haskell.Syntax.Type.sig_ext}
+  Language.Haskell.Syntax.Type.HsTupleSort{Language.Haskell.Syntax.Type.HsBoxedOrConstraintTuple Language.Haskell.Syntax.Type.HsUnboxedTuple}
+  Language.Haskell.Syntax.Type.HsTyLit{Language.Haskell.Syntax.Type.HsCharTy Language.Haskell.Syntax.Type.HsNumTy Language.Haskell.Syntax.Type.HsStrTy Language.Haskell.Syntax.Type.XTyLit}
+  Language.Haskell.Syntax.Type.HsTyPat{Language.Haskell.Syntax.Type.HsTP Language.Haskell.Syntax.Type.XHsTyPat Language.Haskell.Syntax.Type.hstp_body Language.Haskell.Syntax.Type.hstp_ext}
+  Language.Haskell.Syntax.Type.HsTyVarBndr{Language.Haskell.Syntax.Type.HsTvb Language.Haskell.Syntax.Type.XTyVarBndr Language.Haskell.Syntax.Type.tvb_ext Language.Haskell.Syntax.Type.tvb_flag Language.Haskell.Syntax.Type.tvb_kind Language.Haskell.Syntax.Type.tvb_var}
+  Language.Haskell.Syntax.Type.HsType{Language.Haskell.Syntax.Type.HsAppKindTy Language.Haskell.Syntax.Type.HsAppTy Language.Haskell.Syntax.Type.HsDocTy Language.Haskell.Syntax.Type.HsExplicitListTy Language.Haskell.Syntax.Type.HsExplicitTupleTy Language.Haskell.Syntax.Type.HsForAllTy Language.Haskell.Syntax.Type.HsFunTy Language.Haskell.Syntax.Type.HsIParamTy Language.Haskell.Syntax.Type.HsKindSig Language.Haskell.Syntax.Type.HsListTy Language.Haskell.Syntax.Type.HsOpTy Language.Haskell.Syntax.Type.HsParTy Language.Haskell.Syntax.Type.HsQualTy Language.Haskell.Syntax.Type.HsSpliceTy Language.Haskell.Syntax.Type.HsStarTy Language.Haskell.Syntax.Type.HsSumTy Language.Haskell.Syntax.Type.HsTupleTy Language.Haskell.Syntax.Type.HsTyLit Language.Haskell.Syntax.Type.HsTyVar Language.Haskell.Syntax.Type.HsWildCardTy Language.Haskell.Syntax.Type.XHsType Language.Haskell.Syntax.Type.hst_body Language.Haskell.Syntax.Type.hst_ctxt Language.Haskell.Syntax.Type.hst_tele Language.Haskell.Syntax.Type.hst_xforall Language.Haskell.Syntax.Type.hst_xqual}
+  Language.Haskell.Syntax.Type.HsWildCardBndrs{Language.Haskell.Syntax.Type.HsWC Language.Haskell.Syntax.Type.XHsWildCardBndrs Language.Haskell.Syntax.Type.hswc_body Language.Haskell.Syntax.Type.hswc_ext}
+  Language.Haskell.Syntax.Type.LFieldOcc
+  Language.Haskell.Syntax.Type.LHsConDeclRecField
+  Language.Haskell.Syntax.Type.LHsContext
+  Language.Haskell.Syntax.Type.LHsKind
+  Language.Haskell.Syntax.Type.LHsQTyVars{Language.Haskell.Syntax.Type.HsQTvs Language.Haskell.Syntax.Type.XLHsQTyVars Language.Haskell.Syntax.Type.hsq_explicit Language.Haskell.Syntax.Type.hsq_ext}
+  Language.Haskell.Syntax.Type.LHsSigType
+  Language.Haskell.Syntax.Type.LHsSigWcType
+  Language.Haskell.Syntax.Type.LHsTyPat
+  Language.Haskell.Syntax.Type.LHsTyVarBndr
+  Language.Haskell.Syntax.Type.LHsType
+  Language.Haskell.Syntax.Type.LHsTypeArg
+  Language.Haskell.Syntax.Type.LHsWcType
+  Language.Haskell.Syntax.Type.PromotionFlag{Language.Haskell.Syntax.Type.IsPromoted Language.Haskell.Syntax.Type.NotPromoted}
+  Language.Haskell.Syntax.Type.XArgPar
+  Language.Haskell.Syntax.Type.XBndrInvisible
+  Language.Haskell.Syntax.Type.XBndrKind
+  Language.Haskell.Syntax.Type.XBndrNoKind
+  Language.Haskell.Syntax.Type.XBndrRequired
+  Language.Haskell.Syntax.Type.XBndrVar
+  Language.Haskell.Syntax.Type.XBndrWildCard
+  Language.Haskell.Syntax.Type.XExplicitMult
+  Language.Haskell.Syntax.Type.XLinearAnn
+  Language.Haskell.Syntax.Type.XTypeArg
+  Language.Haskell.Syntax.Type.XUnannotated
+  Language.Haskell.Syntax.Type.XValArg
+  Language.Haskell.Syntax.Type.XXArg
+  Language.Haskell.Syntax.Type.XXBndrKind
+  Language.Haskell.Syntax.Type.XXBndrVar
+  Language.Haskell.Syntax.Type.XXBndrVis
+  Language.Haskell.Syntax.Type.XXMultAnnOf
+defaults:
+direct module dependencies: normal ghc-9.14:Language.Haskell.Syntax.Binds
+                            normal ghc-9.14:Language.Haskell.Syntax.Decls
+                            normal ghc-9.14:Language.Haskell.Syntax.Expr
+                            normal ghc-9.14:Language.Haskell.Syntax.Extension
+                            normal ghc-9.14:Language.Haskell.Syntax.ImpExp
+                            normal ghc-9.14:Language.Haskell.Syntax.Lit
+                            normal ghc-9.14:Language.Haskell.Syntax.Module.Name
+                            normal ghc-9.14:Language.Haskell.Syntax.Pat
+                            normal ghc-9.14:Language.Haskell.Syntax.Type
+boot module dependencies: (ghc-9.14,
+                           GHC.Builtin.Types {-# SOURCE #-})
+                          (ghc-9.14, GHC.Core.DataCon {-# SOURCE #-})
+                          (ghc-9.14, GHC.Core.TyCo.Ppr {-# SOURCE #-})
+                          (ghc-9.14, GHC.Core.TyCo.Rep {-# SOURCE #-})
+                          (ghc-9.14, GHC.Core.TyCon {-# SOURCE #-}) (ghc-9.14, GHC.Hs.Doc)
+                          (ghc-9.14, GHC.Tc.Types.Origin {-# SOURCE #-})
+                          (ghc-9.14, GHC.Tc.Utils.TcType {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Id {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Id.Info {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Name) (ghc-9.14, GHC.Types.Name.Occurrence)
+                          (ghc-9.14, GHC.Types.TyThing {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Var) (ghc-9.14, GHC.Unit.Types)
+                          (ghc-9.14, Language.Haskell.Syntax.Expr)
+                          (ghc-9.14, Language.Haskell.Syntax.Pat)
+                          (ghc-9.14, Language.Haskell.Syntax.Type)
+direct package dependencies: (normal, base-4.22.0.0)
+plugin package dependencies:
+orphans: Data.Binary.Generic Data.ByteString.Builder
+         GHC.Hs.Extension GHC.Hs.Specificity GHC.Types.Basic
+         GHC.Types.FieldLabel GHC.Types.Name GHC.ForeignSrcLang
+         GHC.LanguageExtensions GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext Control.Monad.STM
+         Data.Time.Calendar.Gregorian Data.Time.Format.Format.Instances
+         Data.Time.Format.ISO8601 Data.Time.Format.Parse
+         Data.Time.Format.Parse.Instances
+         Data.Time.LocalTime.Internal.LocalTime
+         Data.Time.LocalTime.Internal.ZonedTime
+family instance modules: Control.Applicative Data.Array.Byte
+                         Data.Complex Data.Functor.Compose Data.Functor.Product
+                         Data.Functor.Sum Data.Semigroup Data.ByteString.Builder.Internal
+                         Data.ByteString.Internal.Type Data.ByteString.Lazy.Internal
+                         Data.ByteString.Short.Internal Data.Graph Data.IntMap.Internal
+                         Data.IntSet.Internal Data.Map.Internal Data.Sequence.Internal
+                         Data.Set.Internal Data.Tree Control.DeepSeq GHC.Data.Bag
+                         GHC.Data.TrieMap GHC.Data.Word64Map.Internal
+                         GHC.Data.Word64Set.Internal GHC.Hs.Extension
+                         GHC.Unit.Module.Warnings GHC.Utils.Outputable
+                         GHC.Internal.ByteOrder GHC.Internal.Control.Arrow
+                         GHC.Internal.Data.Functor.Const GHC.Internal.Data.Functor.Identity
+                         GHC.Internal.Data.Monoid GHC.Internal.Data.Semigroup.Internal
+                         GHC.Internal.Data.Type.Ord GHC.Internal.Data.Version
+                         GHC.Internal.ForeignSrcLang GHC.Internal.Functor.ZipList
+                         GHC.Internal.Generics GHC.Internal.IO.Exception GHC.Internal.IsList
+                         GHC.Internal.LanguageExtensions GHC.Internal.TH.Syntax
+                         System.OsString.Internal.Types Text.PrettyPrint.Annotated.HughesPJ
+                         Text.PrettyPrint.HughesPJ Data.Time.Calendar.CalendarDiffDays
+                         Data.Time.Calendar.Days Data.Time.Calendar.Month
+                         Data.Time.Calendar.Quarter Data.Time.Calendar.Week
+                         Data.Time.Clock.Internal.SystemTime
+                         Data.Time.Clock.Internal.UTCTime
+                         Data.Time.Clock.Internal.UniversalTime
+                         Data.Time.LocalTime.Internal.CalendarDiffTime
+                         Data.Time.LocalTime.Internal.LocalTime
+                         Data.Time.LocalTime.Internal.TimeOfDay
+                         Data.Time.LocalTime.Internal.TimeZone
+                         Data.Time.LocalTime.Internal.ZonedTime Control.Monad.Trans.Cont
+                         Control.Monad.Trans.Except Control.Monad.Trans.Identity
+                         Control.Monad.Trans.Maybe Control.Monad.Trans.RWS.Lazy
+                         Control.Monad.Trans.RWS.Strict Control.Monad.Trans.Reader
+                         Control.Monad.Trans.State.Lazy Control.Monad.Trans.State.Strict
+                         Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict
+189a62c0c2738134785dbfcfcc62fac2
+  $tcHsModule :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                12333118116363522909#Word64
+                2239717908778650215#Word64
+                $trModule
+                $tcHsModule1
+                0#
+                GHC.Internal.Types.krep$*Arr*]
+2ea6ed40c25b01d679a914d7805ccfb0
+  $tcHsModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $tcHsModule2]
+d5080826fd114183c9c6038690589f9d
+  $tcHsModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "HsModule"#]
+97438a5284611a071b0a680aaeab578a
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+b42e47a999eff11b808982e5eb8514a0
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+95e7f9f9088dfa3721782d66bb6f13f4
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Language.Haskell.Syntax"#]
+adcb05cd21865da060145fd84291c598
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+0bc43b8d92a5f228f3a238117f69844b
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ghc-9.14"#]
+760fa3c10baf3654aa704cc8ecf4b6dc
+  type role HsModule nominal
+  type HsModule :: * -> *
+  data HsModule p
+    = HsModule {hsmodExt :: Language.Haskell.Syntax.Extension.XCModule
+                              p,
+                hsmodName :: GHC.Internal.Maybe.Maybe
+                               (Language.Haskell.Syntax.Extension.XRec
+                                  p Language.Haskell.Syntax.Module.Name.ModuleName),
+                hsmodExports :: GHC.Internal.Maybe.Maybe
+                                  (Language.Haskell.Syntax.Extension.XRec
+                                     p [Language.Haskell.Syntax.ImpExp.LIE p]),
+                hsmodImports :: [Language.Haskell.Syntax.ImpExp.LImportDecl p],
+                hsmodDecls :: [Language.Haskell.Syntax.Decls.LHsDecl p]}
+    | XModule !(Language.Haskell.Syntax.Extension.XXModule p)
+8207b2a9e1fe9af84adfa0834b0d9317
+  hsmodDecls ::
+    HsModule p -> [Language.Haskell.Syntax.Decls.LHsDecl p]
+  RecSel Left HsModule
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @p (ds['GHC.Internal.Types.Many] :: HsModule p) ->
+              case ds of wild {
+                HsModule ds1 ds2 ds3 ds4 ds5 -> ds5
+                XModule ipv -> hsmodDecls1 @p }]
+b841d94ab9a79ef1720557a29b3d7281
+  hsmodDecls1 :: [Language.Haskell.Syntax.Decls.LHsDecl p]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+addcf45272a8a724b82863376a51a9b1
+  hsmodExports ::
+    HsModule p
+    -> GHC.Internal.Maybe.Maybe
+         (Language.Haskell.Syntax.Extension.XRec
+            p [Language.Haskell.Syntax.ImpExp.LIE p])
+  RecSel Left HsModule
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @p (ds['GHC.Internal.Types.Many] :: HsModule p) ->
+              case ds of wild {
+                HsModule ds1 ds2 ds3 ds4 ds5 -> ds3
+                XModule ipv -> hsmodExports1 @p }]
+9fb424a1407fd405ea0ef302c1a206c1
+  hsmodExports1 ::
+    GHC.Internal.Maybe.Maybe
+      (Language.Haskell.Syntax.Extension.XRec
+         p [Language.Haskell.Syntax.ImpExp.LIE p])
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+96679177cdb1de1712a24fca28f18a04
+  hsmodExt ::
+    HsModule p -> Language.Haskell.Syntax.Extension.XCModule p
+  RecSel Left HsModule
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @p (ds['GHC.Internal.Types.Many] :: HsModule p) ->
+              case ds of wild {
+                HsModule ds1 ds2 ds3 ds4 ds5 -> ds1 XModule ipv -> hsmodExt1 @p }]
+4f810c2594ba22be9417bb2f2c78a065
+  hsmodExt1 :: Language.Haskell.Syntax.Extension.XCModule p
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+a26a8e2b00435f715c6cdb0fc3950b7f
+  hsmodImports ::
+    HsModule p -> [Language.Haskell.Syntax.ImpExp.LImportDecl p]
+  RecSel Left HsModule
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @p (ds['GHC.Internal.Types.Many] :: HsModule p) ->
+              case ds of wild {
+                HsModule ds1 ds2 ds3 ds4 ds5 -> ds4
+                XModule ipv -> hsmodImports1 @p }]
+e1a4efa5d4e8bfdb1d281eecf624df78
+  hsmodImports1 :: [Language.Haskell.Syntax.ImpExp.LImportDecl p]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+dac5d70f53866a224a93782624f77b82
+  hsmodName ::
+    HsModule p
+    -> GHC.Internal.Maybe.Maybe
+         (Language.Haskell.Syntax.Extension.XRec
+            p Language.Haskell.Syntax.Module.Name.ModuleName)
+  RecSel Left HsModule
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ @p (ds['GHC.Internal.Types.Many] :: HsModule p) ->
+              case ds of wild {
+                HsModule ds1 ds2 ds3 ds4 ds5 -> ds2 XModule ipv -> hsmodName1 @p }]
+278090a05a3e21b379ab6b3737834748
+  hsmodName1 ::
+    GHC.Internal.Maybe.Maybe
+      (Language.Haskell.Syntax.Extension.XRec
+         p Language.Haskell.Syntax.Module.Name.ModuleName)
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

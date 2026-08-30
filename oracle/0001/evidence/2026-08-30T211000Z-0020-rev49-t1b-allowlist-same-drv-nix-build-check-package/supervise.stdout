@@ -1,0 +1,42 @@
+2026-08-30T21:20:17Z rev49-t1b-allowlist-same-drv-nix-build-check supervisor_pid=5257 wall=14400s no_output=3600s drv=amgpg9ij baseline=w83jjgvy head=c0a833d review=ACCEPT-WITH-ERRATA network=offline_substitute_false argv=nix-build /nix/store/amgpg9ijrzhq09glqb9wbrih4r93vi51-ghc-jvm-native-oracle-9.14.drv --check --max-jobs 1 --cores 4 --option substitute false -o /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev49-t1b-allowlist-nix-build-check
+2026-08-30T21:20:17Z child_started pid=5258 pgid=5258
+2026-08-30T21:21:17Z heartbeat wall=60s log_bytes=17594 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:22:17Z heartbeat wall=120s log_bytes=32149 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:23:17Z heartbeat wall=180s log_bytes=38167 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:24:17Z heartbeat wall=240s log_bytes=41358 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:25:17Z heartbeat wall=300s log_bytes=57910 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:26:17Z heartbeat wall=360s log_bytes=59578 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:27:17Z heartbeat wall=420s log_bytes=60345 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:28:17Z heartbeat wall=480s log_bytes=60412 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:29:17Z heartbeat wall=540s log_bytes=60412 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:30:17Z heartbeat wall=600s log_bytes=60412 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:31:17Z heartbeat wall=660s log_bytes=60412 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:32:17Z heartbeat wall=720s log_bytes=60412 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:33:17Z heartbeat wall=780s log_bytes=71256 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:34:17Z heartbeat wall=840s log_bytes=89029 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:35:17Z heartbeat wall=900s log_bytes=94893 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:36:17Z heartbeat wall=960s log_bytes=94893 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:37:17Z heartbeat wall=1020s log_bytes=94893 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:38:17Z heartbeat wall=1080s log_bytes=94893 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:39:17Z heartbeat wall=1140s log_bytes=112707 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:40:17Z heartbeat wall=1200s log_bytes=120411 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:41:17Z heartbeat wall=1260s log_bytes=124210 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:42:17Z heartbeat wall=1320s log_bytes=126136 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:43:17Z heartbeat wall=1380s log_bytes=126719 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:44:17Z heartbeat wall=1440s log_bytes=135637 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:45:17Z heartbeat wall=1500s log_bytes=137216 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:46:17Z heartbeat wall=1560s log_bytes=139752 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:47:17Z heartbeat wall=1620s log_bytes=139752 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:48:17Z heartbeat wall=1680s log_bytes=145563 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:49:17Z heartbeat wall=1740s log_bytes=153479 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:50:17Z heartbeat wall=1800s log_bytes=155398 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:51:17Z heartbeat wall=1860s log_bytes=164028 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:52:17Z heartbeat wall=1920s log_bytes=164910 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:53:17Z heartbeat wall=1980s log_bytes=164910 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:54:17Z heartbeat wall=2040s log_bytes=164910 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:55:17Z heartbeat wall=2100s log_bytes=164910 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:56:17Z heartbeat wall=2160s log_bytes=164910 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:57:17Z heartbeat wall=2220s log_bytes=165192 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:58:17Z heartbeat wall=2280s log_bytes=182342 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:59:17Z heartbeat wall=2340s log_bytes=205184 supervisor_pid=5257 child_pid=5258 baseline_exists=True
+2026-08-30T21:59:53Z done exit=1 stop=None wall=2375.8s log_bytes=205393 peak_nproc=1 child_pid=5258 supervisor_pid=5257 baseline_exists=True

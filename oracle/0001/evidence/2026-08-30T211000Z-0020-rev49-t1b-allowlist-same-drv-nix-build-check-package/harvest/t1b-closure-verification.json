@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "kind": "t1b-same-drv-check-closure-verification",
+  "not_an_oracle": true,
+  "baseline": "/nix/store/w83jjgvypphqld50ansn57lb6jmv5xx4-ghc-jvm-native-oracle-9.14",
+  "check": "/nix/store/rrg5ni7qihhjb7n1mhc1k7bmvsrk2jj3-ghc-jvm-native-oracle-9.14",
+  "declared_hash": "w83jjgvypphqld50ansn57lb6jmv5xx4",
+  "scratch_hash": "rrg5ni7qihhjb7n1mhc1k7bmvsrk2jj3",
+  "t1b_modules_hi_all_equal": {
+    "Paths_haddock_api.hi": {
+      "all_equal": true,
+      "n": 3,
+      "diff_in_census": 0
+    },
+    "Paths_hpc_bin.hi": {
+      "all_equal": true,
+      "n": 2,
+      "diff_in_census": 0
+    },
+    "Paths_alex.hi": {
+      "all_equal": true,
+      "n": 4,
+      "diff_in_census": 0
+    },
+    "Paths_happy.hi": {
+      "all_equal": true,
+      "n": 4,
+      "diff_in_census": 0
+    },
+    "Paths_hsc2hs.hi": {
+      "all_equal": true,
+      "n": 4,
+      "diff_in_census": 0
+    },
+    "Paths_happy_lib.hi": {
+      "all_equal": true,
+      "n": 6,
+      "diff_in_census": 0
+    }
+  },
+  "t1b_sticky_closed": true,
+  "l1_stage1_noregs_byte_equal": true,
+  "hi_md5_differ_count": 5682,
+  "paths_star_hi_still_differing": [],
+  "n_paths_star_hi_differ": 0
+}

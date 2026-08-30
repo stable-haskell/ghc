@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "attempt-consumed",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package",
+  "exit_code": 1,
+  "wall_seconds": 2375.8,
+  "consumed_at": "2026-08-30T22:01:33Z",
+  "nix_reported": "output differs",
+  "baseline_out": "/nix/store/w83jjgvypphqld50ansn57lb6jmv5xx4-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/rrg5ni7qihhjb7n1mhc1k7bmvsrk2jj3-ghc-jvm-native-oracle-9.14",
+  "check_nix_valid": false,
+  "ac6": false
+}
