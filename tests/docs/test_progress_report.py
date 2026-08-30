@@ -200,6 +200,13 @@ class ProgressReportTests(unittest.TestCase):
         self.assertIn("2c780da1", self.source)
         self.assertIn("9bf3ccec", self.source)
         self.assertIn("594d9b63", self.source)
+        self.assertIn("230500Z", self.source)
+        self.assertIn("stage1_ncg_local_unique_label_spelling_nondet", self.source)
+        self.assertIn("stage1_data_reloc_stable_target_pair_swap", self.source)
+        self.assertIn("single_causal_lever_proven", self.source)
+        self.assertIn("Message.o", self.source)
+        self.assertIn("231000Z", self.source)
+        self.assertIn("stage1_macho_symtab_reloc_metadata_nondet", self.source)
 
     def test_local_links_resolve(self) -> None:
         for href in self.parser.hrefs:

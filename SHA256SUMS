@@ -4850,6 +4850,9 @@ f55e7e7d7652ee675bb3d12f715c4064f1f6721a08e26af287a052abe4f4c30c  oracle/0001/ev
 5d4e9326e9187ce143f9ac74e8cbd4ded427c714f6763977f021fefd16eee786  oracle/0001/evidence/2026-08-30T230500Z-0020-rev49-t1b-check-stage1-macho-mechanism-study/next-evidence-gap.md
 fc229b7206e988a0a405645ab1d3edbe6766cdd12cda841f99b8ad58eaec3208  oracle/0001/evidence/2026-08-30T230500Z-0020-rev49-t1b-check-stage1-macho-mechanism-study/samples.json
 3a8cf9c07821427ad13734e5385f544a5eda87f92330369e9693b5e4bebaf01c  oracle/0001/evidence/2026-08-30T230500Z-0020-rev49-t1b-check-stage1-macho-mechanism-study/summary.json
+4373d31489b9716e50bc211d7a51bbf9b567a0e5e4692539adbe63e5d2b1112a  oracle/0001/evidence/2026-08-30T231000Z-0020-rev49-t1b-check-stage1-macho-mechanism-review/README.md
+0e85da9a180d1bc79c4fc1a35e4c649fe33fab311c7ae86989073c2c3754d746  oracle/0001/evidence/2026-08-30T231000Z-0020-rev49-t1b-check-stage1-macho-mechanism-review/conclusion.json
+d8d2c6876ff2da42c2adb0993063733ca45e437f81ad5e5b67786449e7b2b121  oracle/0001/evidence/2026-08-30T231000Z-0020-rev49-t1b-check-stage1-macho-mechanism-review/review.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs

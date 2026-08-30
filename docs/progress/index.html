@@ -345,8 +345,8 @@
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: Rev49 — stage1 payload/codegen residual; fix blocked</h3>
-          <p>224000Z ACCEPT-WITH-ERRATA: not UUID-only; not path-embed; <code>implementation_permitted</code> false. Mechanism study next. AC6 false.</p>
+          <h3>Current gate: Rev49 — mechanism reviewed; single lever unproven; fix blocked</h3>
+          <p>231000Z ACCEPT-WITH-ERRATA: symtab/reloc metadata (not instruction bytes); two residual classes; <code>implementation_permitted</code> false. AC6 false.</p>
         </div>
         <span class="badge">AC6 FALSE · REV49 · IMPL BLOCKED · NO PUSH</span>
       </div>
@@ -603,7 +603,9 @@
         <li class="done"><span class="state">done</span><h3>T1b same-drv --check package + launch review</h3><p>211000Z package; 211500Z ACCEPT-WITH-ERRATA; AUTHORIZED then one --check.</p></li>
         <li class="done"><span class="state">done</span><h3>T1b same-drv --check FAIL (211000Z)</h3><p>exit 1; Paths closed; stage1 .hi equal; residual stage1 .o/Mach-O → stage2 ABI.</p></li>
         <li class="done"><span class="state">done</span><h3>223500Z/224000Z stage1 Mach-O residual review</h3><p>ACCEPT-WITH-ERRATA: payload/codegen beyond UUID; impl false; no Option A/T1b.</p></li>
-        <li class="current"><span class="state">now</span><h3>Mechanism study: stage1 NCG/label nondet</h3><p>Read-only causal lever on preserved outs; no fix/heavy build until proven+reviewed.</p></li>
+        <li class="done"><span class="state">done</span><h3>230500Z mechanism study (read-only)</h3><p>20 .o: section payloads identical; 15 uniq-label-only; 4 stable DATA reloc swaps; lever unproven.</p></li>
+        <li class="done"><span class="state">done</span><h3>231000Z mechanism review</h3><p>ACCEPT-WITH-ERRATA: root <code>stage1_macho_symtab_reloc_metadata_nondet</code>; impl/heavy false.</p></li>
+        <li class="current"><span class="state">now</span><h3>Next gap: reloc-swap vs uniq-label root</h3><p>Falsify whether Message.o DATA reloc swap shares UniqSupply root; no fix until reviewed.</p></li>
         <li class="done"><span class="state">done</span><h3>045000Z Rule-14 Option A first build</h3><p>Consumed: Cabal-syntax fail; superseded by pre-shadow fix (not <code>cqdyhxrj --check</code>).</p></li>
         <li class="done"><span class="state">done</span><h3>Immutable denied-clearance record (003500Z)</h3><p>Operator denial at <code>27d4a3b</code> (3 P0 / 9 P1 / 2 P2); corrections review permits integrating corrected immutable denial record after independent review; historical <code>commit_permitted</code>/<code>staged_evidence_integration_as_is</code> false for proposal/pre-correction package only; binding tests remediated to isolated temp roots; this directory will not receive live artifacts or <code>execution-review.json</code>.</p></li>
         <li class="pending"><span class="state">pending</span><h3>P0 remediation + new evidence directory before live probe</h3><p>Requires P0-03 daemon disappearance + remaining supervision/teardown evidence, revised contract with new <code>required_execution_evidence_id</code>, fresh adversarial clearance, then operator execution review in a <strong>new</strong> evidence directory; not Rev47 build.</p></li>
@@ -620,6 +622,8 @@
         <article class="note"><span class="tag">Characterization</span><h3>D11: fingerprint drift, equal printed Core</h3><p>170000Z reps (<code>hi_fingerprint_hash_drift_with_equal_printed_core</code>): stage1 <code>ComponentsGraph</code> differs only in flag hash; lib <code>ComponentsGraph</code> cascades via imported usage fingerprints (src/flags equal); <code>Paths_Cabal</code> ABI+src with equal Core. Check-out <code>mbc1anad</code> is not the embedded store-path difference.</p></article>
         <article class="note"><span class="tag">Characterization</span><h3>D12/D13: cpp field named; member gap</h3><p>055000Z field <code>fingerprintDynFlags_cpp_path_strings</code>. 061000Z: LBI <code>-I</code>/<code>-optP</code>/<code>setStubDir</code> raw-equal across 160000Z/170000Z proxies; live stage1 argv absent (<code>evidence_gap_live_stage1_componentsgraph_argv</code>). No recipe fix.</p></article>
         <article class="note"><span class="tag">Characterization</span><h3>D14: wrapper recon cannot close gap</h3><p>062000Z <code>wrapper_cannot_reconstruct_live_stage1_mutation</code>: e1 rewrite identity on ghc LBI; optp under rrrv vs mbc1 is counterfactual for pre-Rev48 untouched bootstrap. Logger deferred.</p></article>
+        <article class="note"><span class="tag">Review</span><h3>Rev49: 231000Z mechanism ACCEPT-WITH-ERRATA</h3><p>Root refined to <code>stage1_macho_symtab_reloc_metadata_nondet</code> (errata on 224000Z codegen_payload phrasing). Two classes remain; <code>single_causal_lever_proven</code> false; impl/heavy false. Not AC6. <strong>063500Z</strong>/<strong>065500Z</strong> preserved.</p></article>
+        <article class="note"><span class="tag">Mechanism</span><h3>Rev49: 230500Z stage1 Mach-O mechanism study</h3><p>20 objects: <code>section_payload_identical_count=20</code>; instruction bytes do not differ in sample. Dominant <code>stage1_ncg_local_unique_label_spelling_nondet</code> (15); secondary <code>stage1_data_reloc_stable_target_pair_swap</code> (4; Message.o 2-byte exemplar). <code>single_causal_lever_proven</code> false; impl/heavy false. Not AC6. <strong>063500Z</strong>/<strong>065500Z</strong> preserved.</p></article>
         <article class="note"><span class="tag">Review</span><h3>Rev49: 224000Z stage1 Mach-O residual ACCEPT-WITH-ERRATA</h3><p>Root <code>stage1_object_payload_or_codegen_nondet_beyond_uuid</code>. Sampled .o: 0 UUID-only, 0 scratch embeds; .a survive ar-date zero. <code>implementation_permitted</code> false; heavy build false. Not AC6. <strong>063500Z</strong>/<strong>065500Z</strong> preserved.</p></article>
         <article class="note"><span class="tag">Evidence</span><h3>Rev49: 223500Z stage1 Mach-O characterization</h3><p>1995 stage1 .o / 18 .a differ. Sample 35 .o → payload/codegen; bins unequal after UUID+codesig mask. Hypothesis only. <strong>063500Z</strong>/<strong>065500Z</strong> preserved.</p></article>
         <article class="note"><span class="tag">Evidence</span><h3>Rev49: 211000Z T1b same-drv --check FAIL</h3><p>exit 1 wall 2376s; baseline <code>w83jjgvy…</code> vs check <code>rrg5ni7q…</code> (scratch MATCH). Census 8613 md5 / 5682 .hi. All Paths_*.hi + stage1 .hi equal (T1b closed). Residual: stage1 .o/.a (~2013) + Mach-O UUID; stage2 ABI/iface propagation. AC6 false. <strong>063500Z</strong>/<strong>065500Z</strong> preserved.</p></article>
@@ -803,7 +807,7 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next required action</span>
-        <p class="step">163500Z discovery-wire ACCEPT. Next: serial make check/ready, then Rule-14 first build of <code>37vifr7r…</code> (one shot). No Option A broaden. AC6 false until match. No push. <span class="sr-only">Freeze lifted</span></p>
+        <p class="step">231000Z ACCEPT-WITH-ERRATA. Next: read-only proof whether Message.o DATA reloc swap shares the unique-label root; no fix/heavy build until <code>implementation_permitted</code>. AC6 false. No push. <span class="sr-only">Freeze lifted</span></p>
         <div class="guardrails" aria-label="Next-step guardrails">
           <span class="badge">AUTH present</span><span class="badge">gates green</span><span class="badge">launch review</span><span class="badge">AC6</span><span class="badge">no push</span>
         </div>

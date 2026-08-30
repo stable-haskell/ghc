@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5140,
+  "file_count": 5143,
   "files": [
     {
       "path": ".envrc",
@@ -24263,6 +24263,21 @@
       "path": "oracle/0001/evidence/2026-08-30T230500Z-0020-rev49-t1b-check-stage1-macho-mechanism-study/summary.json",
       "bytes": 2264,
       "sha256": "3a8cf9c07821427ad13734e5385f544a5eda87f92330369e9693b5e4bebaf01c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T231000Z-0020-rev49-t1b-check-stage1-macho-mechanism-review/README.md",
+      "bytes": 315,
+      "sha256": "4373d31489b9716e50bc211d7a51bbf9b567a0e5e4692539adbe63e5d2b1112a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T231000Z-0020-rev49-t1b-check-stage1-macho-mechanism-review/conclusion.json",
+      "bytes": 1008,
+      "sha256": "0e85da9a180d1bc79c4fc1a35e4c649fe33fab311c7ae86989073c2c3754d746"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T231000Z-0020-rev49-t1b-check-stage1-macho-mechanism-review/review.json",
+      "bytes": 3232,
+      "sha256": "d8d2c6876ff2da42c2adb0993063733ca45e437f81ad5e5b67786449e7b2b121"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

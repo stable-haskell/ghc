@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "mechanism-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T231000Z-0020-rev49-t1b-check-stage1-macho-mechanism-review",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "implementation_permitted": false,
+  "minimal_permitted_fix": null,
+  "heavy_build_permitted": false,
+  "smallest_root_class": "stage1_macho_symtab_reloc_metadata_nondet",
+  "uuid_codesig_only": false,
+  "path_embed_root": false,
+  "codegen_payload_root": false,
+  "instruction_bytes_differ_in_sample": false,
+  "single_causal_lever_proven": false,
+  "dominant_observable_class": "stage1_ncg_local_unique_label_spelling_nondet",
+  "secondary_observable_class": "stage1_data_reloc_stable_target_pair_swap",
+  "ac6": false,
+  "push": false,
+  "did_not_implement": true,
+  "did_not_launch": true,
+  "next_evidence_gap": "Whether stage1_data_reloc_stable_target_pair_swap shares one causal root with stage1_ncg_local_unique_label_spelling_nondet, or is an independent emitter-order residual"
+}

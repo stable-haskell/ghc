@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_mechanism_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-08-30T231000Z-0020-rev49-t1b-check-stage1-macho-mechanism-review",
+  "reviewer": "independent-subagent",
+  "subject_mechanism_study": "2026-08-30T230500Z-0020-rev49-t1b-check-stage1-macho-mechanism-study",
+  "subject_characterization": "2026-08-30T223500Z-0020-rev49-t1b-check-stage1-macho-residual-characterization",
+  "bound_head": "fff0e1c2195dd7f6bddd3e296e6379c17f665e0f",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "implementation_permitted": false,
+  "minimal_permitted_fix": null,
+  "heavy_build_permitted": false,
+  "smallest_root_class": "stage1_macho_symtab_reloc_metadata_nondet",
+  "uuid_codesig_only": false,
+  "path_embed_root": false,
+  "codegen_payload_root": false,
+  "instruction_bytes_differ_in_sample": false,
+  "single_causal_lever_proven": false,
+  "dominant_observable_class": "stage1_ncg_local_unique_label_spelling_nondet",
+  "secondary_observable_class": "stage1_data_reloc_stable_target_pair_swap",
+  "ac6": false,
+  "push": false,
+  "protected_surfaces": [
+    "Option A Cabal eeee placeholder",
+    "T1/T1b TOOL_PATHS_BASENAMES allowlist",
+    "L1 UsageFile / NoRegs shadow",
+    "AC6 / oracle expectations / thresholds / normalizers",
+    "accepted ADRs"
+  ],
+  "p0": [
+    "Two disjoint residual classes remain (unique-label spelling vs stable DATA reloc target pair-swap); no single falsifiable causal lever proven \u2014 implementation_permitted must stay false",
+    "AC6 remains false; do not broaden Option A / T1b / oracle thresholds or treat UUID/bin equality as AC6-sufficient"
+  ],
+  "p1": [
+    "All 20 sampled stage1 .o have identical Mach-O section payloads; instruction/data code bytes do not differ in-sample \u2014 prior payload_or_codegen root is superseded for this sample",
+    "Dominant: 15/20 equal after uniq-local-label normalize; Secondary: 4/20 retain stable __DATA,__data reloc (addr\u2192symbol) pair-swaps (Message.o: exactly 2 reloc symbolnum bytes)",
+    "HSCabal aggregate mixes both classes; reloc-swap class is residual-after-normalize, not mutually exclusive purity"
+  ],
+  "p2": [
+    "UniqSupply vs unordered static-ref emission loci remain labeled hypotheses only",
+    "Mechanism sample is 20 objects, not a full re-census of 1995 differing stage1 .o"
+  ],
+  "errata": [
+    "224000Z smallest_root_class stage1_object_payload_or_codegen_nondet_beyond_uuid / codegen_payload_root=true overstates this sample: residuals are symtab/reloc metadata, not differing section instruction/data payloads",
+    "stable_data_reloc_target_swap count=4 means fails-to-equalize-after-uniq-normalize with reloc pair-swaps; only Message.o is reloc-symbolnum-pure among exemplars"
+  ],
+  "next_action": "Cleared-context read-only gap close only: name Message.o DATA reloc emitter and NoRegs unique-label API; prove shared vs independent roots \u2014 no fix, no Option A/T1b edit, no Rule-14/heavy build until implementation_permitted",
+  "next_evidence_gap": "Whether stage1_data_reloc_stable_target_pair_swap shares one causal root with stage1_ncg_local_unique_label_spelling_nondet, or is an independent emitter-order residual"
+}
