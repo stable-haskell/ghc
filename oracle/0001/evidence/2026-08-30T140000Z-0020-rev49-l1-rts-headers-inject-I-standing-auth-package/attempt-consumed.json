@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "kind": "attempt-consumed",
+  "consumed_at_utc": "2026-08-30T14:43:44Z",
+  "package_id": "2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package",
+  "note": "one-shot AUTHORIZED consumed after supervise start; no second attempt without new review"
+}

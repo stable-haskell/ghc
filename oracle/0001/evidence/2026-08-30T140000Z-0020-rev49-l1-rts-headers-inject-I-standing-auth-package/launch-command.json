@@ -32,8 +32,9 @@
     "no_rebuild": true,
     "no_check": true
   },
-  "durable_supervision": "cursor_background_shell_pending",
+  "durable_supervision": "cursor_background_shell_812267_reattach",
   "rule14": true,
   "ac6": false,
-  "push": false
+  "push": false,
+  "infra_note": "original supervise 30333 orphaned after launch shell exit; reattached caps to nix child 30335"
 }

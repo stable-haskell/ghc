@@ -1,0 +1,4 @@
+2026-08-30T14:43:42Z rev49-l1-rts-headers-inject-I-first supervisor_pid=30333 wall=14400s no_output=3600s drv=crac99dk locus=L1 head=a0cd406 review=pending network=offline_substitute_false argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --option substitute false --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev49-l1-rts-headers-inject-I
+2026-08-30T14:43:42Z child_started pid=30335 pgid=30335
+2026-08-30T14:44:54Z reattach supervisor_pid=37667 child_pid=30335 already_elapsed~=72s wall_remaining~=14328s started_utc=2026-08-30T14:43:42Z reason=infra_supervisor_orphan
+2026-08-30T14:44:54Z heartbeat wall=72s log_bytes=42434 supervisor_pid=37667 child_pid=30335 mode=reattach
