@@ -5,8 +5,8 @@
   "package_id": "2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package",
   "goal_id": "0020",
   "revision": 49,
-  "bound_head": "00a047e841348d663792dc9ef3cf6e48935a784a",
-  "bound_head_short": "00a047e",
+  "bound_head": "5d46b42c10ffc14f95d9361dd0e8438db8af4df1",
+  "bound_head_short": "5d46b42",
   "locus": "T1b_allowlist_haddock_api_hpc_bin",
   "prior_implement": "00a047e",
   "prior_implement_review": "2026-08-30T192500Z-0020-rev49-t1b-allowlist-implement-review",
@@ -59,9 +59,10 @@
     "ac6": false,
     "wire20_permitted": false,
     "heavy_build_started": false,
-    "authorized_file_present": false,
-    "launch_permitted": false,
-    "attempt_consumed": false
+    "authorized_file_present": true,
+    "launch_permitted": true,
+    "attempt_consumed": false,
+    "launch_permitted_by": "2026-08-30T200500Z-0020-rev49-t1b-allowlist-launch-review"
   },
   "authorized_file": "AUTHORIZED",
   "validation_checks_after": [

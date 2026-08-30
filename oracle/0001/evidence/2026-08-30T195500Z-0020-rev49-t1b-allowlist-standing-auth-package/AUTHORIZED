@@ -1,0 +1,11 @@
+AUTHORIZED
+schema_version: 1
+package_id: 2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package
+launch_review: 2026-08-30T200500Z-0020-rev49-t1b-allowlist-launch-review
+bound_head: 5d46b42c10ffc14f95d9361dd0e8438db8af4df1
+drv: /nix/store/amgpg9ijrzhq09glqb9wbrih4r93vi51-ghc-jvm-native-oracle-9.14.drv
+expected_out: /nix/store/w83jjgvypphqld50ansn57lb6jmv5xx4-ghc-jvm-native-oracle-9.14
+rule14: true
+ac6: false
+push: false
+one_shot: true

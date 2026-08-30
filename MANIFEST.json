@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5050,
+  "file_count": 5051,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 139386,
-      "sha256": "540024da984fd2a9033245fa3f6aa2244327fd71dbe31eb4c65969d21193f013"
+      "bytes": 139025,
+      "sha256": "7c7efb9a7d711bbf50ebf13c8c80b1a8167960dc3743c863ad8a5539a8351efa"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -23770,6 +23770,11 @@
       "sha256": "a26ccf05b503518e12e917d37c6cac018eeadab3f1a1e0dcfc4b76c1472255d0"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/AUTHORIZED",
+      "bytes": 449,
+      "sha256": "57ddc03f50bdc5e0eca8a0b991162f2f18cd7473a90db98dbc8a230c2612d4e7"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/README.md",
       "bytes": 442,
       "sha256": "4f372e39e5424657d86ece008ad7b1e8f37627b427e3e52b1b55a143ae87b825"
@@ -23786,8 +23791,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/retry-package.json",
-      "bytes": 3063,
-      "sha256": "9d9ffd0255e10d36a8efa82621d7dfbcb535e01117df5031e986c61922609d11"
+      "bytes": 3149,
+      "sha256": "021e791d724fbee00dc9ca75443291fb94006c0a70ce3f4a8b4f3ebe52925395"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/serial-gates/package-make-check-20260830T195500Z.log",
