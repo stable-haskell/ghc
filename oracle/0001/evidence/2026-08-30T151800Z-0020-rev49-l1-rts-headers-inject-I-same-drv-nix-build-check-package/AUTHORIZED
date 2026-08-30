@@ -1,0 +1,11 @@
+AUTHORIZED
+schema=1
+kind=standing-auth-rule14-one-shot-same-drv-check
+package=2026-08-30T151800Z-0020-rev49-l1-rts-headers-inject-I-same-drv-nix-build-check-package
+launch_review=2026-08-30T152000Z-0020-rev49-l1-rts-headers-inject-I-same-drv-check-launch-review
+bound_head=a09238b
+drv=crac99dks70nj5yjj8w21mcmwndbpgxn-ghc-jvm-native-oracle-9.14.drv
+baseline_out=0rrzas9hvjkyh0qm7aqimc4ks6sxk03x-ghc-jvm-native-oracle-9.14
+mode=same_drv_nix_build_check
+ac6=false
+push=false

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4889,
+  "file_count": 4891,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 131843,
-      "sha256": "4149338c0485162f6b3a0bee6fd4a3e4f0203c0a68f67b7308c5d95c0dbd01e8"
+      "bytes": 132241,
+      "sha256": "150409a260dd4569172810ab978097073732bc1badea13b39ca4595dd19b46f7"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -22940,9 +22940,19 @@
       "sha256": "3db5ef2ca3677bf60956b7a5adbb2d1279076cee822c31e6971a26183da75e6e"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/conclusion.json",
+      "bytes": 808,
+      "sha256": "6cd511f04ab9e916f37907644473cab114d05dd43eeed3c959b30899da71a6d1"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/harvest_l1_usagefile.py",
       "bytes": 6390,
       "sha256": "1451d29d031c586c53f0a01cfc6a006a83424f073ee04350ed47186c0b2e1bd5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/l1-usagefile-harvest.json",
+      "bytes": 11937,
+      "sha256": "663d691c54ae0081112f2942c373ac3255865513321b5380f799e551710e3213"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T140000Z-0020-rev49-l1-rts-headers-inject-I-standing-auth-package/launch-command.json",
