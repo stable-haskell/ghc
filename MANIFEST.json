@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4654,
+  "file_count": 4672,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 124356,
-      "sha256": "20452bef55e0a1624f4ac5774eb8f887f05e84a8e79fa3196bfa464be88ca176"
+      "bytes": 125134,
+      "sha256": "a5b59c9d0f941489890d08a908b15a4cef7b4351b72c5f68e67e03a335f4b7b7"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -511,8 +511,8 @@
     },
     {
       "path": "nix/paths_out_placeholder.py",
-      "bytes": 5478,
-      "sha256": "9f866718ef287e2e6c7dc0a6bf98ba89922290799c48cb161338c1938452fe72"
+      "bytes": 6446,
+      "sha256": "862e32c4d1dac05b0e2a2cfca875d3ed4688a552139620c64b92cb0e8784bfac"
     },
     {
       "path": "nix/paths_srchash_capture.py",
@@ -21890,6 +21890,96 @@
       "sha256": "41ec384b71d794ef6834f3cdc404d41fb973fd7c6d103d356306712c0c92397a"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/AUTHORIZED.consumed",
+      "bytes": 266,
+      "sha256": "70aaaf82deade34fd21bf3d6dcb72559519326b0299d2aa57b84e48ce898657d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/README.md",
+      "bytes": 353,
+      "sha256": "9f9622026a6f75ad5fa361b77c983ba3f97baf0f26e0d3f4240d32e33a643db4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/attempt-consumed.json",
+      "bytes": 307,
+      "sha256": "d0c34c3c87ec938ea1c0fabbd0aca19c8cb0d9efb51a31b06f9bd0d529c6bcec"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/conclusion.json",
+      "bytes": 1738,
+      "sha256": "02953cf88692a022e6df35b8ceb59a7f2b449d06bce1dcc05f8e2628c5df3339"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/failure-excerpt.txt",
+      "bytes": 3690,
+      "sha256": "08cb03fd4ed2212ca505923f2f3b91d8226e0732a15779acc31330b00b93ec83"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/harvest_paths_placeholder.py",
+      "bytes": 5658,
+      "sha256": "33f72e02af7e04132ec3480e4d25138845e474d69c25df669f7967f764b5c986"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/launch-command.json",
+      "bytes": 1080,
+      "sha256": "0c2383b6e6a10989be1b8a51aaaf943993b9fd35c4f2bd239b8ae2d8e90adc67"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/launch-review.json",
+      "bytes": 836,
+      "sha256": "e6a9c4bd4552030a6c5c86c8db2aee2a97ef5defb29c78c32e5bb33a85053978"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/nix-build.stderr.log",
+      "bytes": 87516,
+      "sha256": "6bb56d7a01ee48fa99ba15feb939834fa2701bdefb0fa3779b3088d895bbb118"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/preflight.md",
+      "bytes": 610,
+      "sha256": "739c637f24182db0a2ec53c6db34e972469cfd411b1ba3af615af73a79062d33"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/retry-package.json",
+      "bytes": 2926,
+      "sha256": "b104f53139ebd4951737fd5247944c555cfdac496dc055af00abf71b55f48f12"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/serial-gates/package-make-check-20260830T084054Z.log",
+      "bytes": 99791,
+      "sha256": "03864dccedda5ee44dbfce02279720a7765976c21f6368c3483b5a5472ce0d3e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/serial-gates/package-make-check-20260830T084054Z.marker",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/serial-gates/package-make-ready-20260830T084642Z.log",
+      "bytes": 100219,
+      "sha256": "bada80e404ee3fede02b1db838c4fc87f5b35f9689ddeecdccb24b3f3302f6e6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/serial-gates/package-make-ready-20260830T084642Z.marker",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/supervise.stdout",
+      "bytes": 1074,
+      "sha256": "ea44dd9cf6dce50c8b28c5f49cec097174ee4f1be26d7e1e37fa2f4ee75ac7b6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/supervise_nix_build.py",
+      "bytes": 5976,
+      "sha256": "cc371c51ad620200d018ca22fecd5399f7da33fc6e75db33622dc66cfee118dd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package/wrapper.log",
+      "bytes": 1074,
+      "sha256": "ea44dd9cf6dce50c8b28c5f49cec097174ee4f1be26d7e1e37fa2f4ee75ac7b6"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -23226,8 +23316,8 @@
     },
     {
       "path": "tests/provenance/test_paths_out_placeholder_043000Z.py",
-      "bytes": 9372,
-      "sha256": "5685c0def6d8971ae5a1125d54cc1e7fb360980cd6d44f2ce3313fc6b88940cd"
+      "bytes": 11421,
+      "sha256": "07e07625c255b9494162531ad942fc4c2f4b2b9af789d55740113c3991d1d652"
     },
     {
       "path": "tests/provenance/test_paths_placeholder_farm_install_051000Z.py",

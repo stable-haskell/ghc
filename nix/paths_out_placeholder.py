@@ -14,6 +14,10 @@ breaks optp's byte-identity check on the next ghc invocation.
 053000Z: Cabal --make often passes bare Paths_* module names with -i autogen
 dirs rather than Paths_*.hs file tokens; discovery must cover -i dirs and
 bare module tokens as well as explicit .hs paths.
+
+090000Z: rewriting *all* Paths_*.hs broke alex/happy datadir lookup (placeholder
+store path does not exist). Residual iface class is Paths_Cabal*; only those
+modules are placeholderized. Build-tool Paths stay realization-real.
 """
 from __future__ import annotations
 
@@ -28,11 +32,23 @@ PLACEHOLDER_STORE = f"/nix/store/{PLACEHOLDER_HASH}-{ORACLE_OUT_NAME}"
 ORACLE_STORE_RE = re.compile(
     rf"/nix/store/[0-9a-z]{{32}}-{re.escape(ORACLE_OUT_NAME)}"
 )
+# Residual class stage1_paths_cabal_out_store_hash_self_reference.
+PLACEHOLDER_PATHS_BASENAMES = frozenset(
+    {
+        "Paths_Cabal.hs",
+        "Paths_Cabal_syntax.hs",
+    }
+)
 
 
 def is_paths_hs_name(name: str) -> bool:
     base = os.path.basename(name)
     return base.startswith("Paths_") and base.endswith(".hs")
+
+
+def is_placeholder_target_paths_hs(name: str) -> bool:
+    """True only for Cabal Paths modules in the residual iface class."""
+    return os.path.basename(name) in PLACEHOLDER_PATHS_BASENAMES
 
 
 def placeholderize_paths_hs_text(text: str) -> tuple[str, int]:
@@ -49,14 +65,21 @@ def placeholderize_paths_hs_text(text: str) -> tuple[str, int]:
 
 def should_rewrite_paths_hs(path: str | Path) -> bool:
     p = Path(path)
-    return p.is_file() and is_paths_hs_name(p.name)
+    return p.is_file() and is_placeholder_target_paths_hs(p.name)
 
 
 def rewrite_paths_hs_file(path: str | Path) -> dict:
-    """Rewrite one Paths_*.hs in place. No-op if no oracle store roots."""
+    """Rewrite one allowlisted Paths_*.hs in place. No-op if no oracle store roots."""
     p = Path(path)
-    if not should_rewrite_paths_hs(p):
+    if not p.is_file() or not is_paths_hs_name(p.name):
         return {"path": str(p), "rewritten": False, "replacements": 0, "reason": "not_paths_hs"}
+    if not is_placeholder_target_paths_hs(p.name):
+        return {
+            "path": str(p),
+            "rewritten": False,
+            "replacements": 0,
+            "reason": "not_placeholder_target",
+        }
     raw = p.read_text(encoding="utf-8", errors="surrogateescape")
     new, n = placeholderize_paths_hs_text(raw)
     if n == 0:
@@ -109,7 +132,7 @@ def is_paths_module_token(tok: str) -> bool:
 
 
 def collect_paths_hs_from_argv(argv: list[str], cwd: str) -> list[str]:
-    """Paths_*.hs compile inputs: explicit .hs tokens, -i dirs, bare Paths_* modules."""
+    """Allowlisted Paths_*.hs compile inputs: explicit .hs, -i dirs, bare modules."""
     found: list[str] = []
     seen: set[str] = set()
 
@@ -120,7 +143,7 @@ def collect_paths_hs_from_argv(argv: list[str], cwd: str) -> list[str]:
             return
         if real in seen or not os.path.isfile(real):
             return
-        if not is_paths_hs_name(real):
+        if not is_placeholder_target_paths_hs(real):
             return
         seen.add(real)
         found.append(real)
@@ -136,13 +159,15 @@ def collect_paths_hs_from_argv(argv: list[str], cwd: str) -> list[str]:
     for d in idirs:
         try:
             for name in os.listdir(d):
-                if is_paths_hs_name(name):
+                if is_placeholder_target_paths_hs(name):
                     _add(os.path.join(d, name))
         except OSError:
             continue
 
     for a in argv:
         if not is_paths_module_token(a):
+            continue
+        if not is_placeholder_target_paths_hs(a + ".hs"):
             continue
         for d in idirs:
             _add(os.path.join(d, a + ".hs"))

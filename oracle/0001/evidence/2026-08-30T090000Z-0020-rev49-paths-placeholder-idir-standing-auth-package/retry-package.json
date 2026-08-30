@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-option-a-idir-discovery-validation-package",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package",
+  "goal_id": "0020",
+  "revision": 49,
+  "bound_head": "f796144c0796e7e1d7ab554cfe05f437d361ecbd",
+  "bound_head_short": "f796144",
+  "option": "A_placeholder_out",
+  "remediation": "idir_and_bare_module_paths_discovery",
+  "prior_attempt": "2026-08-30T053000Z-0020-rev49-paths-placeholder-sibling-standing-auth-package",
+  "authorizing_impl": "f796144",
+  "standing_operator_authorization": "AGENTS.md rule 14 after tested bounded fix",
+  "helper_sha256": "c441b4b3eaf7539c7576a8bdcd31d8cc734015c190878ff1ccf78c2dfe507ced",
+  "paths_placeholder_sha256": "9f866718ef287e2e6c7dc0a6bf98ba89922290799c48cb161338c1938452fe72",
+  "cabal_e1_sha256": "485a6c7fd3091b2466914ac67a79d5c8c84c3de3f9799f9c5197729a3de086ae",
+  "drv": "/nix/store/q1hwm13hl0d96wksvx4y8l4ws80ixlsk-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/x9f9pxfdvqznb6kkgng2va1r33z7cfn3-ghc-jvm-native-oracle-9.14",
+  "flake_toggle_required": false,
+  "temporary_wiring": "none",
+  "permitted_action_after_authorized": "exactly one supervised offline nix build of .#native-ghc (drv q1hwm13h); --max-jobs 1 --cores 4; substitute false; no --rebuild; wall 14400; no-output 3600; harvest Paths_*.hs/.hi/.o for eeee-only and no x9f9pxfd",
+  "immutable_argv_template": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev49-paths-placeholder-idir"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "no_check": true
+  },
+  "gates": {
+    "ac6": false,
+    "wire20_permitted": false,
+    "heavy_build_started": true,
+    "authorized_file_present": true,
+    "launch_permitted": true,
+    "attempt_consumed": true,
+    "launch_permitted_by": "2026-08-30T090500Z-0020-rev49-paths-placeholder-idir-launch-review"
+  },
+  "serial_gates": {
+    "make_check": {
+      "stamp": "20260830T084054Z",
+      "check_exit": 0
+    },
+    "make_ready": {
+      "stamp": "20260830T084642Z",
+      "ready_exit": 0
+    }
+  },
+  "authorized_file": "AUTHORIZED",
+  "validation_checks_after": [
+    "Paths_*.hs embed PLACEHOLDER eeee only (not realization out hash x9f9pxfd)",
+    "Paths_*.hi/.o contain eeee and do not contain realization out hash",
+    "do not claim AC6 from one out alone"
+  ],
+  "ops_note_accidental_shell_backtick_build": {
+    "happened": true,
+    "cause": "unquoted heredoc backticks expanded nix build during package creation",
+    "action": "killed builders; nix-store --delete incomplete x9f9pxfd path; out absent again before supervised launch"
+  }
+}

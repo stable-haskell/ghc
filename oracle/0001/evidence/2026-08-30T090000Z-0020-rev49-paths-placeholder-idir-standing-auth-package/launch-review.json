@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-launch-review",
+  "review_id": "2026-08-30T090500Z-0020-rev49-paths-placeholder-idir-launch-review",
+  "verdict": "ACCEPT",
+  "launch_permitted": true,
+  "bound_head": "f796144",
+  "drv": "/nix/store/q1hwm13hl0d96wksvx4y8l4ws80ixlsk-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/x9f9pxfdvqznb6kkgng2va1r33z7cfn3-ghc-jvm-native-oracle-9.14",
+  "out_absent_before_launch": true,
+  "protocol": "offline max-jobs1 cores4 no-rebuild wall14400 no-output3600 durable_cursor_background",
+  "ac6": false,
+  "push": false,
+  "reasons": [
+    "idir/bare-module discovery addresses 053000Z harvest miss",
+    "pre-shadow optp ordering preserved",
+    "new drv q1hwm13h; out x9f9pxfd absent after incomplete-path cleanup",
+    "Rule 14 standing auth after tested bounded fix"
+  ]
+}

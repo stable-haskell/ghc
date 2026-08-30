@@ -1,0 +1,21 @@
+ghc-jvm-native-oracle> Failed to build build:Cabal-syntax-3.17.0.0.
+ghc-jvm-native-oracle> alex: /nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/share/AlexTemplate.hs: openFile: does not exist (No such file or directory)
+ghc-jvm-native-oracle> Failed to build exe:genprimopcode from build:genprimopcode-0.1-genprimopcode.
+ghc-jvm-native-oracle> alex: /nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/share/AlexTemplate.hs: openFile: does not exist (No such file or directory)
+ghc-jvm-native-oracle> Failed to build host:Cabal-syntax-3.17.0.0.
+ghc-jvm-native-oracle> alex: /nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/share/AlexTemplate.hs: openFile: does not exist (No such file or directory)
+ghc-jvm-native-oracle> Failed to build exe:genprimopcode from host:genprimopcode-0.1-genprimopcode.
+ghc-jvm-native-oracle> alex: /nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/share/AlexTemplate.hs: openFile: does not exist (No such file or directory)
+ghc-jvm-native-oracle> Failed to build build:Cabal-syntax-3.17.0.0. See the build log above for details.
+ghc-jvm-native-oracle> Failed to build exe:genprimopcode from build:genprimopcode-0.1-genprimopcode. See the build log above for details.
+ghc-jvm-native-oracle> Failed to build host:Cabal-syntax-3.17.0.0 (which is required by exe:ghc-pkg from host:ghc-pkg-9.14-ghc-pkg and exe:ghc from host:ghc-bin-9.14-ghc). See the build log above for details.
+ghc-jvm-native-oracle> Failed to build exe:genprimopcode from host:genprimopcode-0.1-genprimopcode. See the build log above for details.
+       > alex: /nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/share/AlexTemplate.hs: openFile: does not exist (No such file or directory)
+       > Failed to build host:Cabal-syntax-3.17.0.0.
+       > alex: /nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/share/AlexTemplate.hs: openFile: does not exist (No such file or directory)
+       > Failed to build exe:genprimopcode from host:genprimopcode-0.1-genprimopcode.
+       > alex: /nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/share/AlexTemplate.hs: openFile: does not exist (No such file or directory)
+       > Failed to build build:Cabal-syntax-3.17.0.0. See the build log above for details.
+       > Failed to build exe:genprimopcode from build:genprimopcode-0.1-genprimopcode. See the build log above for details.
+       > Failed to build host:Cabal-syntax-3.17.0.0 (which is required by exe:ghc-pkg from host:ghc-pkg-9.14-ghc-pkg and exe:ghc from host:ghc-bin-9.14-ghc). See the build log above for details.
+       > Failed to build exe:genprimopcode from host:genprimopcode-0.1-genprimopcode. See the build log above for details.

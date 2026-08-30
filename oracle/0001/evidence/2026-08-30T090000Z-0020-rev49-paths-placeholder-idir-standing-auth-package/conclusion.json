@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "kind": "supervised-attempt-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package",
+  "bound_head": "f796144",
+  "drv": "/nix/store/q1hwm13hl0d96wksvx4y8l4ws80ixlsk-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/x9f9pxfdvqznb6kkgng2va1r33z7cfn3-ghc-jvm-native-oracle-9.14",
+  "outcome": "build_fail_placeholder_broke_alex_datadir",
+  "nix_build_completed": true,
+  "done_footer": "2026-08-30T09:03:41Z done exit=1 stop=None wall=300.5s",
+  "ac6": false,
+  "wire20": false,
+  "push": false,
+  "failure_class": "paths_placeholder_rewrote_build_tool_datadir",
+  "facts": [
+    "Supervised nix build exit=1 at stage1 (~300s)",
+    "alex openFile failed on /nix/store/eeee\u2026/\u2026/AlexTemplate.hs (path does not exist)",
+    "Incomplete out Paths_alex.hs embeds PLACEHOLDER eeee (datadir/libdir rewritten)",
+    "Paths_Cabal_syntax.hs in incomplete out still embeds realization hash x9f9pxfd (Cabal-syntax failed at alex preprocess)",
+    "053000Z succeeded only because rewrite never ran; -i discovery made rewrite effective and exposed over-broad scope"
+  ],
+  "inference": "Option A must not rewrite Paths_*.hs for build tools that resolve datadir/bindir during the same build (alex, happy). Residual class is Paths_Cabal self-reference; scope rewrite to Cabal Paths modules.",
+  "required_fix": "Allowlist Paths_Cabal / Paths_Cabal_syntax (residual class) for placeholder rewrite; leave Paths_alex/Paths_happy and other build-tool Paths untouched; failing-first 090000Z regression; one Rule-14 re-attempt",
+  "same_drv_check_prepared": false,
+  "rule14_attempt_consumed": true,
+  "incomplete_out_preserved": true
+}

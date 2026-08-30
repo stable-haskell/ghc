@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "kind": "rule14-attempt-consumed",
+  "package_id": "2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package",
+  "consumed_at_utc": "2026-08-30T08:58:39Z",
+  "bound_head": "f796144",
+  "drv": "q1hwm13hl0d96wksvx4y8l4ws80ixlsk",
+  "action": "first_realization"
+}

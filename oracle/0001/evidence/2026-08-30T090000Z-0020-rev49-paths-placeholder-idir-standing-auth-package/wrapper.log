@@ -1,0 +1,8 @@
+2026-08-30T08:58:42Z rev49-paths-placeholder-idir-first supervisor_pid=99306 wall=14400s no_output=3600s drv=cwd3zgsb option=A_placeholder_out remediation=sibling_install head=d1712d4 review=053500Z network=offline_substitute_false argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --option substitute false --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev49-paths-placeholder-idir
+2026-08-30T08:58:42Z child_started pid=99331 pgid=99331
+2026-08-30T08:59:42Z heartbeat wall=60s log_bytes=18828 supervisor_pid=99306 child_pid=99331
+2026-08-30T09:00:42Z heartbeat wall=120s log_bytes=44357 supervisor_pid=99306 child_pid=99331
+2026-08-30T09:01:42Z heartbeat wall=180s log_bytes=54871 supervisor_pid=99306 child_pid=99331
+2026-08-30T09:02:41Z heartbeat wall=240s log_bytes=59316 supervisor_pid=99306 child_pid=99331
+2026-08-30T09:03:41Z heartbeat wall=300s log_bytes=84712 supervisor_pid=99306 child_pid=99331
+2026-08-30T09:03:41Z done exit=1 stop=None wall=300.5s log_bytes=87516 peak_nproc=1 child_pid=99331 supervisor_pid=99306 out=

@@ -136,6 +136,47 @@ class PathsOutPlaceholderTests(unittest.TestCase):
             argv = ["--make", f"-i{autogen}", "Utils"]
             self.assertEqual(self.m.collect_paths_hs_from_argv(argv, td), [])
 
+    def test_regression_090000Z_alex_paths_not_rewritten(self) -> None:
+        """Build-tool Paths must keep real $out; placeholder breaks alex datadir."""
+        with tempfile.TemporaryDirectory() as td:
+            autogen = Path(td) / "autogen"
+            autogen.mkdir()
+            alex = autogen / "Paths_alex.hs"
+            body = (
+                'datadir = "/nix/store/x9f9pxfdvqznb6kkgng2va1r33z7cfn3-'
+                'ghc-jvm-native-oracle-9.14/stage1/store/build/lib/alex/share"\n'
+            )
+            alex.write_text(body)
+            cabal = autogen / "Paths_Cabal.hs"
+            cabal.write_text(
+                'bindir = "/nix/store/x9f9pxfdvqznb6kkgng2va1r33z7cfn3-'
+                'ghc-jvm-native-oracle-9.14/stage1/store/host/bin"\n'
+            )
+            argv = ["--make", f"-i{autogen}", "Paths_alex", "Paths_Cabal"]
+            found = self.m.collect_paths_hs_from_argv(argv, td)
+            self.assertEqual(found, [str(cabal.resolve())])
+            results = self.m.apply_paths_out_placeholder(argv, td)
+            self.assertTrue(results[0]["rewritten"])
+            self.assertEqual(alex.read_text(), body)
+            self.assertNotIn(self.m.PLACEHOLDER_HASH, alex.read_text())
+            self.assertIn(self.m.PLACEHOLDER_HASH, cabal.read_text())
+            r_alex = self.m.rewrite_paths_hs_file(alex)
+            self.assertFalse(r_alex["rewritten"])
+            self.assertEqual(r_alex["reason"], "not_placeholder_target")
+
+    def test_regression_090000Z_happy_paths_not_rewritten(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "Paths_happy.hs"
+            body = (
+                'datadir = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-'
+                'ghc-jvm-native-oracle-9.14/share"\n'
+            )
+            p.write_text(body)
+            r = self.m.rewrite_paths_hs_file(p)
+            self.assertFalse(r["rewritten"])
+            self.assertEqual(r["reason"], "not_placeholder_target")
+            self.assertEqual(p.read_text(), body)
+
     def test_regression_045000Z_rewrite_original_keeps_shadow_identity(self) -> None:
         """Pre-shadow rewrite: second stabilize sees identical bytes."""
         import shutil

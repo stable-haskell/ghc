@@ -1,0 +1,6 @@
+AUTHORIZED standing Rule 14
+package=2026-08-30T090000Z-0020-rev49-paths-placeholder-idir-standing-auth-package
+head=f796144
+drv=q1hwm13hl0d96wksvx4y8l4ws80ixlsk
+review=090500Z ACCEPT
+action=exactly one supervised first realization; no --check; no --rebuild; no push
