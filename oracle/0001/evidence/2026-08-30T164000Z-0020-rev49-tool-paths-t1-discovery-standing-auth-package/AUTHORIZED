@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Rule-14 AUTHORIZED — T1 tool-Paths discovery first realization
+# Launch review: 2026-08-30T164500Z-0020-rev49-tool-paths-t1-discovery-launch-review
+# HEAD: 912337f
+# drv: 37vifr7rz826fz2j6v2w1fj2ym00rzk1
+# out: g9glfjsysmzzlf81xsrqiipkskx06pna (absent)
+# Exactly one supervised offline nix build .#native-ghc. No --rebuild/--check. AC6 false. No push.

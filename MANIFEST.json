@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4947,
+  "file_count": 4952,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 135298,
-      "sha256": "fbbfde9191861d3c21f2a15e29c652a543946a695263370f108c84cb0d2a0853"
+      "bytes": 135429,
+      "sha256": "8b3be1b048ea124c391ca0ae743861b72f87aa23b93953e2d3edfe377ba9eff7"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -23313,6 +23313,31 @@
       "path": "oracle/0001/evidence/2026-08-30T162500Z-0020-rev49-tool-paths-t1-normalize-adversarial-review/review.json",
       "bytes": 6633,
       "sha256": "c6d2a0f62f4b8248a8f9c8bfbf425b3391e3b60fad4f6342f718853ff2a4d00a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T163000Z-0020-rev49-tool-paths-t1-implement-discovery-wire/README.md",
+      "bytes": 1246,
+      "sha256": "cae8649ae0760e90a67b2492d0e719f7e51fecec3908a3a44ccf1224b397f411"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T163000Z-0020-rev49-tool-paths-t1-implement-discovery-wire/implement.json",
+      "bytes": 2118,
+      "sha256": "9faf382a0ac659ee15e16048587af20b835b4b3c7f631e04f07e6dca7396288d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T163500Z-0020-rev49-tool-paths-t1-discovery-wire-adversarial-review/README.md",
+      "bytes": 1945,
+      "sha256": "6c1e7247e5daeae0d1776e148f40bf8fcdbc1aaa8b44f3908298fe9b77a2aa73"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T163500Z-0020-rev49-tool-paths-t1-discovery-wire-adversarial-review/conclusion.json",
+      "bytes": 1183,
+      "sha256": "b46033e73d04e4541a05c8010f41b8e8deb63eed415f9f229cd6540bdc860259"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T163500Z-0020-rev49-tool-paths-t1-discovery-wire-adversarial-review/review.json",
+      "bytes": 6021,
+      "sha256": "65d61d75ce71e2af0678674ca7db290b0367a482bfa9cc1594cf377f4d637fc7"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
