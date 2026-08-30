@@ -1,0 +1,43 @@
+2026-08-30T20:11:56Z rev49-t1b-allowlist-first supervisor_pid=8243 wall=14400s no_output=3600s drv=amgpg9ij locus=T1b head=00a047e review=pending-launch network=offline_substitute_false argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --option substitute false --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev49-t1b-allowlist
+2026-08-30T20:11:56Z child_started pid=8244 pgid=8244
+2026-08-30T20:12:56Z heartbeat wall=60s log_bytes=19524 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:13:56Z heartbeat wall=120s log_bytes=44837 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:14:56Z heartbeat wall=180s log_bytes=55940 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:15:56Z heartbeat wall=240s log_bytes=59232 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:16:56Z heartbeat wall=300s log_bytes=81618 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:17:56Z heartbeat wall=360s log_bytes=83014 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:18:56Z heartbeat wall=420s log_bytes=84262 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:19:56Z heartbeat wall=480s log_bytes=84262 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:20:56Z heartbeat wall=540s log_bytes=84262 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:21:56Z heartbeat wall=600s log_bytes=84262 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:22:56Z heartbeat wall=660s log_bytes=84262 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:23:56Z heartbeat wall=720s log_bytes=84262 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:24:56Z heartbeat wall=780s log_bytes=99132 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:25:56Z heartbeat wall=840s log_bytes=99385 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:26:56Z heartbeat wall=900s log_bytes=125179 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:27:56Z heartbeat wall=960s log_bytes=132772 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:28:56Z heartbeat wall=1020s log_bytes=132772 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:29:56Z heartbeat wall=1080s log_bytes=132772 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:30:56Z heartbeat wall=1140s log_bytes=134673 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:31:56Z heartbeat wall=1200s log_bytes=158519 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:32:56Z heartbeat wall=1260s log_bytes=167808 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:33:56Z heartbeat wall=1320s log_bytes=173781 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:34:56Z heartbeat wall=1380s log_bytes=177436 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:35:56Z heartbeat wall=1440s log_bytes=186953 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:36:56Z heartbeat wall=1500s log_bytes=191543 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:37:56Z heartbeat wall=1560s log_bytes=195064 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:38:56Z heartbeat wall=1620s log_bytes=196143 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:39:56Z heartbeat wall=1680s log_bytes=203280 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:40:56Z heartbeat wall=1740s log_bytes=212230 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:41:56Z heartbeat wall=1800s log_bytes=219262 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:42:56Z heartbeat wall=1860s log_bytes=230430 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:43:56Z heartbeat wall=1920s log_bytes=232017 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:44:56Z heartbeat wall=1980s log_bytes=232107 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:45:56Z heartbeat wall=2040s log_bytes=232107 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:46:56Z heartbeat wall=2100s log_bytes=232107 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:47:56Z heartbeat wall=2160s log_bytes=232107 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:48:56Z heartbeat wall=2220s log_bytes=232107 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:49:56Z heartbeat wall=2280s log_bytes=232197 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:50:56Z heartbeat wall=2340s log_bytes=234762 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:51:56Z heartbeat wall=2400s log_bytes=277270 supervisor_pid=8243 child_pid=8244
+2026-08-30T20:52:37Z done exit=0 stop=None wall=2441.4s log_bytes=278615 peak_nproc=1 child_pid=8244 supervisor_pid=8243 out=/nix/store/w83jjgvypphqld50ansn57lb6jmv5xx4-ghc-jvm-native-oracle-9.14

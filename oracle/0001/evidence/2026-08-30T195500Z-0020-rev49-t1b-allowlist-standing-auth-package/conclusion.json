@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "t1b-first-realization-conclusion",
+  "not_an_oracle": true,
+  "exit_code": 0,
+  "wall_seconds": 2441.4,
+  "out": "/nix/store/w83jjgvypphqld50ansn57lb6jmv5xx4-ghc-jvm-native-oracle-9.14",
+  "drv": "/nix/store/amgpg9ijrzhq09glqb9wbrih4r93vi51-ghc-jvm-native-oracle-9.14.drv",
+  "validation_ok": true,
+  "t1b_haddock_hpc_src_hash_ok": true,
+  "ac6": false,
+  "push": false,
+  "next": "Independently reviewed Rule-14 same-drv --check of drv amgpg9ij vs baseline w83jjgvy"
+}
