@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "kind": "characterization",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T114500Z-0020-rev49-cabal-placeholder-same-drv-residual-characterization",
+  "recorded_at_utc": "2026-08-30T11:50:47Z",
+  "bound_head": "d2dad90",
+  "drv": "/nix/store/ayvy7g61bpv4xjx8zldphzcnr7hyf0ln-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14",
+  "check_out_store": "/nix/store/0jjr0d6jky965iiivsh20fz94v7j20aj-ghc-jvm-native-oracle-9.14",
+  "check_out_preserved_copy": ".cache/forensics/rev49-104500Z/0jjr0d6jky965iiivsh20fz94v7j20aj-ghc-jvm-native-oracle-9.14",
+  "check_store_valid": false,
+  "baseline_store_valid": true,
+  "nix_same_drv_check": {
+    "package": "2026-08-30T104500Z-0020-rev49-paths-placeholder-cabal-only-same-drv-nix-build-check-package",
+    "exit": 1,
+    "wall_seconds": 3007.2,
+    "message": "derivation may not be deterministic: output jnl0d7i6\u2026 differs"
+  },
+  "cabal_placeholder_invariant_holds_both_outputs": true,
+  "tools_paths_keep_realization_hash": {
+    "baseline": true,
+    "check": true
+  },
+  "hi_byte_summary": {
+    "common": 13585,
+    "only_baseline": 0,
+    "only_check": 0,
+    "raw_equal": 7817,
+    "raw_changed": 5768,
+    "norm_equal_among_changed": 0,
+    "residual_after_store_norm": 5768
+  },
+  "stage1_show_iface": {
+    "changed": 55,
+    "primary": {
+      "abi_or_src_changed": 15,
+      "interface_hash_only": 40
+    },
+    "paths_cabal_changed": 0,
+    "paths_non_cabal_primary": {
+      "abi_or_src_changed": 9
+    }
+  },
+  "cabal_utils_hi_equal": [
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/Distribution/Simple/Utils.hi",
+      "equal": true
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Simple/Utils.hi",
+      "equal": true
+    }
+  ],
+  "smallest_verified_residual_class": {
+    "id": "stage1_interface_hash_only",
+    "counts": {
+      "abi_or_src_changed": 15,
+      "interface_hash_only": 40
+    },
+    "non_paths_counts": {
+      "abi_or_src_changed": 6,
+      "interface_hash_only": 40
+    },
+    "paths_cabal_in_changed": 0,
+    "note": "Paths_Cabal.hi not in changed set (byte-identical). Remaining Paths_* drift is alex/happy/haddock-shaped.",
+    "rationale": "Paths_Cabal residual closed (0 changed). Remaining stage1 Paths_* are non-Cabal tool Paths (alex/happy) with abi/src. Dominant non-Paths class is interface_hash_only \u2014 same class id as 033000Z, now without Cabal Paths root."
+  },
+  "facts": [
+    "Check candidate 0jjr0d6j preserved under .cache/forensics (store path not valid)",
+    "Cabal placeholder invariant holds on baseline and check (Paths_Cabal* eeee-only; no realization hash)",
+    "Paths_alex/Paths_happy retain realization hash / exclude eeee (by design)",
+    "0 Paths_Cabal.hi in stage1 changed set (byte-identical across outs)",
+    "Stage1 changed .hi: 40 interface_hash_only + 15 abi_or_src_changed (9 of which are non-Cabal Paths_*)",
+    "Overall out still differs (5768 raw-unequal .hi; stage2-dominated cascade); AC6 false"
+  ],
+  "inference": "Option A Cabal-scoped placeholder closed the Paths_Cabal self-reference residual for sampled host Paths_Cabal.hi / Cabal Utils.hi equality. Remaining smallest stage1 class is still stage1_interface_hash_only (40), seeded in part by intentional non-Cabal tool Paths_* abi/src (alex/happy/hsc2hs). Do not re-placeholder build-tool Paths. Next diagnosis must find the non-Paths root of interface_hash_only without broadening Option A.",
+  "non_goals": [
+    "Do not rewrite Paths_alex/Paths_happy",
+    "Do not launch another heavy build until a bounded fix is tested and reviewed",
+    "Do not weaken tests or claim AC6"
+  ],
+  "ac6": false,
+  "push": false
+}

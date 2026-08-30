@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "kind": "characterization-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T114500Z-0020-rev49-cabal-placeholder-same-drv-residual-characterization",
+  "cabal_placeholder_invariant": true,
+  "paths_cabal_residual_closed": true,
+  "smallest_verified_residual_class": "stage1_interface_hash_only",
+  "ac6": false,
+  "next": "Diagnose non-Paths root of stage1_interface_hash_only; do not re-placeholder build tools; no heavy build until tested fix"
+}
