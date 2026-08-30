@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial-review-verdict",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T171000Z-0020-rev49-t1-check-residual-adversarial-review",
+  "subject": "2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "candidate_fix": "T1b_allowlist_extend_haddock_api_and_hpc_bin_only",
+  "implement_now": false,
+  "reason_implement_deferred": "review-496 gate: commits_since_review>=50; evidence/validation only",
+  "ac6": false,
+  "push": false,
+  "t1_altered": false,
+  "l1_altered": false,
+  "option_a_broadened": false,
+  "claims": {
+    "t1_tool_paths_closed": "CONFIRMED",
+    "l1_stage1_hi_closed": "CONFIRMED_WITH_ERRATA",
+    "sticky_roots_haddock_hpc": "CONFIRMED_FOR_PATHS_HI_CLASS",
+    "s2_propagation_sampled": "CONFIRMED_AS_STATED",
+    "t1b_candidate_shape": "CONFIRMED"
+  }
+}

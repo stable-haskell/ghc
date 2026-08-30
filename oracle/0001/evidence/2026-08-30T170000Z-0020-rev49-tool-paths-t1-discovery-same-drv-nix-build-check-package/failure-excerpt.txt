@@ -1,0 +1,30 @@
+Warning: haddock-html: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/os-string-2.0.8/share/doc/html doesn't exist or isn't a directory
+Warning: haddock-interfaces: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/share/doc/html/Cabal.haddock doesn't exist or isn't a file
+Warning: haddock-html: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/Cabal-3.17.0.1/share/doc/html doesn't exist or isn't a directory
+Warning: haddock-interfaces: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/ghc-boot-th-9.14/share/doc/html/ghc-boot-th.haddock doesn't exist or isn't a file
+Warning: haddock-html: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/ghc-boot-th-9.14/share/doc/html doesn't exist or isn't a directory
+Warning: haddock-interfaces: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/ghc-heap-9.14/share/doc/html/ghc-heap.haddock doesn't exist or isn't a file
+Warning: haddock-html: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/ghc-heap-9.14/share/doc/html doesn't exist or isn't a directory
+Warning: haddock-interfaces: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/terminfo-0.4.1.7/share/doc/html/terminfo.haddock doesn't exist or isn't a file
+Warning: haddock-html: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/terminfo-0.4.1.7/share/doc/html doesn't exist or isn't a directory
+Warning: haddock-interfaces: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/template-haskell-quasiquoter-0.1.0.0/share/doc/html/template-haskell-quasiquoter.haddock doesn't exist or isn't a file
+Warning: haddock-html: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/template-haskell-quasiquoter-0.1.0.0/share/doc/html doesn't exist or isn't a directory
+buildPhase completed in 40 minutes 46 seconds
+Running phase: installPhase
+Running phase: fixupPhase
+checking for references to /nix/var/nix/builds/nix-71293-3573896928/ in /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14...
+patching script interpreter paths in /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14
+/nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc: interpreter directive changed from "#!/bin/sh" to "/nix/store/szpwxfkbnw35ayiav64w8vxipsf6viwl-bash-5.3p15/bin/sh"
+/nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/e4-bootstrap-ghc/bin/ghc: interpreter directive changed from "#!/bin/sh" to "/nix/store/szpwxfkbnw35ayiav64w8vxipsf6viwl-bash-5.3p15/bin/sh"
+stripping (with command strip and flags -S) in /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/lib /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/bin
+making symlink relative: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/genapply
+making symlink relative: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc-toolchain-bin
+making symlink relative: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc-pkg
+making symlink relative: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/genprimopcode
+making symlink relative: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/deriveConstants
+making symlink relative: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/hsc2hs
+making symlink relative: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/unlit
+making symlink relative: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/stage1/store
+making symlink relative: /nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14/stage2/store
+fixupPhase completed in 38 seconds
+error: derivation '/nix/store/37vifr7rz826fz2j6v2w1fj2ym00rzk1-ghc-jvm-native-oracle-9.14.drv' may not be deterministic: output "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna-ghc-jvm-native-oracle-9.14" differs

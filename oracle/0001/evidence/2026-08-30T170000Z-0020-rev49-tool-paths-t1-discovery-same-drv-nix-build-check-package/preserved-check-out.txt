@@ -1,0 +1,1 @@
+/nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14

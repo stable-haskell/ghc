@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "kind": "t1-check-residual-characterization",
+  "not_an_oracle": true,
+  "facts": [
+    "wrapper done exit=1 wall=2536.0s baseline_exists=True",
+    "nix: derivation 37vifr7r may not be deterministic; output g9glfjsy differs",
+    "check out 016a94m0 == make_fallback_scratch(drv, declared)",
+    "compare_outs: 26514 common files; 8629 md5 differ; 5690 .hi differ",
+    "T1 Paths_alex/happy/hsc2hs/happy_lib .hi md5 equal across outs",
+    "T1 Paths_*.hs embed declared only; no scratch; no eeee",
+    "stage1 .hi equal count 2569; differ 0 (L1 closed)",
+    "Paths_haddock_api: src_b=0ff665f0…=md5(hs); src_c=7b75c04f…=md5(hs[decl→scratch])",
+    "Paths_hpc_bin: src_b=35d3f021…=md5(hs); src_c=8f7db1d4…=md5(hs[decl→scratch])",
+    "s2 ghc .hi first100: all abi_iface_propagation_src_equal",
+    "s2 NoRegs: src equal; ABI/iface differ (propagation)"
+  ],
+  "inferences": [
+    "T1 allowlist closed the named tool-Paths sticky class",
+    "Remaining sticky root is the same mechanism on haddock-api and hpc-bin Paths modules",
+    "Stage2 ghc .hi ABI drift is propagation from upstream iface/usage fps, not new src_hash roots in sampled set"
+  ],
+  "hypotheses": [
+    "Smallest safe fix (for later review): extend T1 allowlist to Paths_haddock_api.hs and Paths_hpc_bin.hs only — still real datadir, still not Option A eeee"
+  ],
+  "non_goals": [
+    "broaden_cabal_option_a_eeee",
+    "alter_L1",
+    "alter_T1_before_independent_review",
+    "heavy_build_before_failing_first_and_review_ACCEPT"
+  ],
+  "candidate_fix_for_review": "T1b_allowlist_extend_haddock_api_and_hpc_bin_only",
+  "ac6": false,
+  "baseline_out": "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/016a94m0jv0h4v4sz1vl7i6vqnxslrv8-ghc-jvm-native-oracle-9.14",
+  "artifacts": [
+    "compare_outs.json",
+    "t1-l1-closure-verification.json",
+    "residual-prefix-census.json",
+    "residual-root-vs-propagation.json",
+    "fingerprint-probes.json",
+    "show-iface/"
+  ]
+}

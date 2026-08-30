@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "kind": "supervised-launch-record",
+  "not_an_oracle": true,
+  "launched_at_utc": "2026-08-30T18:00:20Z",
+  "package_id": "2026-08-30T170000Z-0020-rev49-tool-paths-t1-discovery-same-drv-nix-build-check-package",
+  "launch_review": "2026-08-30T170500Z-0020-rev49-tool-paths-t1-discovery-same-drv-check-launch-review",
+  "bound_head": "ba06d55c4933606f7c766a36c1c1a29619a867e7",
+  "impl_head": "912337fea755b58827f2df47c9df91c13a821822",
+  "drv": "/nix/store/37vifr7rz826fz2j6v2w1fj2ym00rzk1-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna-ghc-jvm-native-oracle-9.14",
+  "argv": [
+    "nix-build",
+    "/nix/store/37vifr7rz826fz2j6v2w1fj2ym00rzk1-ghc-jvm-native-oracle-9.14.drv",
+    "--check",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "-o",
+    ".cache/native-ghc-standing-auth-rev49-t1-tool-paths-discovery-nix-build-check"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "require_check": true
+  },
+  "durable_supervision": "cursor_background_shell",
+  "rule14": true,
+  "ac6": false,
+  "push": false
+}

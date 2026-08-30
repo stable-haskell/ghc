@@ -1,0 +1,99 @@
+{
+  "paths_hi_diff": [
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/haddock-api-2.33.0/Paths_haddock_api.hi",
+    "lib/aarch64-apple-darwin/haddock-api-2.33.0/Paths_haddock_api.hi",
+    "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/Paths_haddock_api.hi",
+    "stage2/build/host/aarch64-apple-darwin/hpc-bin-0.69-hpc/build/hpc/hpc-tmp/Paths_hpc_bin.hi",
+    "stage2/build/host/aarch64-apple-darwin/hpc-bin-0.69-hpc/build/hpc/hpc-tmp/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/hpc-bin-0.69-hpc/build/hpc/hpc-tmp/Paths_hpc_bin.hi"
+  ],
+  "stage1_diff_ext": {
+    ".json": 1,
+    "(none)": 71,
+    ".0-dbe5cdcb5c83462dbf9decf8433bab4c76b123cc5320e75fce077c82638e7a26": 2,
+    ".o": 2001,
+    ".a": 9,
+    ".log": 7,
+    ".cache": 2,
+    ".conf": 2
+  },
+  "fingerprints": {
+    "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Paths_Cabal.o": {
+      "size_b": 18136,
+      "size_c": 18136,
+      "md5_b": "c69b7a6153aa1a02015c7708cac35fd2",
+      "md5_c": "b9abdcb215863f4e278fad6c7bf325b6",
+      "finds_b": [
+        "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "finds_c": [
+        "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "decl_b": false,
+      "decl_c": false,
+      "scr_b": false,
+      "scr_c": false
+    },
+    "stage1/build/host/aarch64-apple-darwin/ghci-9.14/build/GHCi/Utils.o": {
+      "size_b": 7664,
+      "size_c": 7664,
+      "md5_b": "6c2a47b130107820ce82a3644cd6760c",
+      "md5_c": "d4d2a354454aeb4247ca95c6c5c4b53c",
+      "finds_b": [],
+      "finds_c": [],
+      "decl_b": false,
+      "decl_c": false,
+      "scr_b": false,
+      "scr_c": false
+    },
+    "bin/ghc": {
+      "size_b": 160999632,
+      "size_c": 160999632,
+      "md5_b": "71ccef689bdf2f09f6fd9176eba749dd",
+      "md5_c": "197c9501bdcba940b4fb466a01c4ba4e",
+      "finds_b": [
+        "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna",
+        "/nix/store/x66vl94b37qshkwsbcwsa6izzl36467a"
+      ],
+      "finds_c": [
+        "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna",
+        "/nix/store/x66vl94b37qshkwsbcwsa6izzl36467a"
+      ],
+      "decl_b": true,
+      "decl_c": true,
+      "scr_b": false,
+      "scr_c": false
+    },
+    "cabal-store/stage2/host/aarch64-apple-darwin/lib/haddock-api-2.33.0/Paths_haddock_api.hi": {
+      "size_b": 10283,
+      "size_c": 10286,
+      "md5_b": "13b67561f3397621f52cfdb2d4789401",
+      "md5_c": "fa964ccc09374db6731a6ac476272b35",
+      "finds_b": [
+        "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna"
+      ],
+      "finds_c": [
+        "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna"
+      ],
+      "decl_b": true,
+      "decl_c": true,
+      "scr_b": false,
+      "scr_c": false
+    },
+    "stage2/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Simple/GHC/EnvironmentParser.hi": {
+      "size_b": 24973,
+      "size_c": 24975,
+      "md5_b": "c9a781bbb420ba55f53ff0600449407a",
+      "md5_c": "84264a35ac9cf08ed5d29ed4a9118555",
+      "finds_b": [
+        "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55"
+      ],
+      "finds_c": [
+        "/nix/store/capwlpxvcr7gn2c19sdwbs56hmjyxw55"
+      ],
+      "decl_b": false,
+      "decl_c": false,
+      "scr_b": false,
+      "scr_c": false
+    }
+  }
+}

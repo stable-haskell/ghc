@@ -1,0 +1,12 @@
+test_evidence_forbids_option_a_and_premature_t1_edit (tests.provenance.test_t1_check_haddock_hpc_sticky_170000Z.T1CheckStickyCharacterizationTests) ... ok
+test_fact_haddock_sticky_subst_explains_check_src_hash (tests.provenance.test_t1_check_haddock_hpc_sticky_170000Z.T1CheckStickyCharacterizationTests) ... ok
+test_fact_hpc_bin_sticky_subst_explains_check_src_hash (tests.provenance.test_t1_check_haddock_hpc_sticky_170000Z.T1CheckStickyCharacterizationTests) ... ok
+test_fact_l1_stage1_noregs_still_closed (tests.provenance.test_t1_check_haddock_hpc_sticky_170000Z.T1CheckStickyCharacterizationTests) ... ok
+test_fact_t1_tool_paths_hi_still_closed (tests.provenance.test_t1_check_haddock_hpc_sticky_170000Z.T1CheckStickyCharacterizationTests) ... ok
+test_normalize_rewrites_haddock_api_scratch_to_declared (tests.provenance.test_t1_check_haddock_hpc_sticky_170000Z.T1bAllowlistFailingFirstTests) ... expected failure
+test_normalize_rewrites_hpc_bin_scratch_to_declared (tests.provenance.test_t1_check_haddock_hpc_sticky_170000Z.T1bAllowlistFailingFirstTests) ... expected failure
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.003s
+
+OK (expected failures=2)

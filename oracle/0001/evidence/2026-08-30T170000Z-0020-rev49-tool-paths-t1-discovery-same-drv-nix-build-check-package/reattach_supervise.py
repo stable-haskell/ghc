@@ -25,7 +25,7 @@ OUT_LINK = Path(__file__).resolve().parents[4] / (
 )
 WALL = 14400
 NO_OUTPUT = 3600
-STARTED_UTC = "PENDING_LAUNCH"
+STARTED_UTC = "2026-08-30T18:00:20Z"
 
 
 def _alive(pid: int) -> bool:
