@@ -26,7 +26,7 @@ b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f  docs/architect
 fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530  docs/operations/RESOURCE-BUDGETS.md
 d463cbf4dec23ef38abbff053a4c4c32cd0e1dae4a59a303a7ac76a2d92608ab  docs/operations/REVIEW-CHECKLIST.md
 7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe  docs/operations/SECURITY-AND-SUPPLY-CHAIN.md
-626a2938f6d6b6468e692e9a4bad980e99be9a9de08a409fc13fe3d42e414cd4  docs/progress/index.html
+540024da984fd2a9033245fa3f6aa2244327fd71dbe31eb4c65969d21193f013  docs/progress/index.html
 c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/SOURCE-REGISTER.md
 5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3  docs/roadmap/FILE-OWNERSHIP.md
 52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09  docs/roadmap/INTERFACE-MAP.md
@@ -4751,6 +4751,17 @@ ed97774f62dff1d50b9cd76208cfed3199d5ea78f9e07b29b249014c742f765d  oracle/0001/ev
 f791cc0afa22c9deeeb06f636c21f294526fe6ee3da771fdd8f6957e9cd94501  oracle/0001/evidence/2026-08-30T192500Z-0020-rev49-t1b-allowlist-implement-review/REVIEW.md
 4613b9e9d1677ac5d5f1cdd22014edd5126aec4ac3dca39cc2967fdd40f9a258  oracle/0001/evidence/2026-08-30T192500Z-0020-rev49-t1b-allowlist-implement-review/unittest.stdout
 a26ccf05b503518e12e917d37c6cac018eeadab3f1a1e0dcfc4b76c1472255d0  oracle/0001/evidence/2026-08-30T192500Z-0020-rev49-t1b-allowlist-implement-review/verdict.json
+4f372e39e5424657d86ece008ad7b1e8f37627b427e3e52b1b55a143ae87b825  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/README.md
+609b9c69d38bfeef40b5c2eb46925335465a33ac188d8a0130c69cfafde20c97  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/preflight.md
+f89e1d39d5295959d5db419f1cd0d84cc02a315c7d96e3cae2021a4f3da716be  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/reattach_supervise.py
+9d9ffd0255e10d36a8efa82621d7dfbcb535e01117df5031e986c61922609d11  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/retry-package.json
+80c75865011efada825b0d7b0a5181345335ba07c95f60602619641a773183c0  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/serial-gates/package-make-check-20260830T195500Z.log
+dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/serial-gates/package-make-check-20260830T195500Z.marker
+ba2fd424880a30a7c4c1564fa0d7b52b29a7f7e7b027b36855c4d9a68afbea7d  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/serial-gates/package-make-ready-20260830T195500Z.log
+dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/serial-gates/package-make-ready-20260830T195500Z.marker
+973114ce6ee194305a07fc4d10e3df5cae6ad811e9dc418522b84f360589cf7c  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/supervise_nix_build.py
+acbfb19339b6d4055172bd4e6b4b32748ca9fc1376073d932c88672296e6837f  oracle/0001/evidence/2026-08-30T200500Z-0020-rev49-t1b-allowlist-launch-review/README.md
+1c7d6178e13e000a47b72a64e049ace3ee403dec5c8d65cfdfdf1599f292c6e2  oracle/0001/evidence/2026-08-30T200500Z-0020-rev49-t1b-allowlist-launch-review/review.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs

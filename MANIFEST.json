@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5039,
+  "file_count": 5050,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 139024,
-      "sha256": "626a2938f6d6b6468e692e9a4bad980e99be9a9de08a409fc13fe3d42e414cd4"
+      "bytes": 139386,
+      "sha256": "540024da984fd2a9033245fa3f6aa2244327fd71dbe31eb4c65969d21193f013"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -23768,6 +23768,61 @@
       "path": "oracle/0001/evidence/2026-08-30T192500Z-0020-rev49-t1b-allowlist-implement-review/verdict.json",
       "bytes": 634,
       "sha256": "a26ccf05b503518e12e917d37c6cac018eeadab3f1a1e0dcfc4b76c1472255d0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/README.md",
+      "bytes": 442,
+      "sha256": "4f372e39e5424657d86ece008ad7b1e8f37627b427e3e52b1b55a143ae87b825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/preflight.md",
+      "bytes": 845,
+      "sha256": "609b9c69d38bfeef40b5c2eb46925335465a33ac188d8a0130c69cfafde20c97"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/reattach_supervise.py",
+      "bytes": 5827,
+      "sha256": "f89e1d39d5295959d5db419f1cd0d84cc02a315c7d96e3cae2021a4f3da716be"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/retry-package.json",
+      "bytes": 3063,
+      "sha256": "9d9ffd0255e10d36a8efa82621d7dfbcb535e01117df5031e986c61922609d11"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/serial-gates/package-make-check-20260830T195500Z.log",
+      "bytes": 99791,
+      "sha256": "80c75865011efada825b0d7b0a5181345335ba07c95f60602619641a773183c0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/serial-gates/package-make-check-20260830T195500Z.marker",
+      "bytes": 3,
+      "sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/serial-gates/package-make-ready-20260830T195500Z.log",
+      "bytes": 100219,
+      "sha256": "ba2fd424880a30a7c4c1564fa0d7b52b29a7f7e7b027b36855c4d9a68afbea7d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/serial-gates/package-make-ready-20260830T195500Z.marker",
+      "bytes": 3,
+      "sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/supervise_nix_build.py",
+      "bytes": 5909,
+      "sha256": "973114ce6ee194305a07fc4d10e3df5cae6ad811e9dc418522b84f360589cf7c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T200500Z-0020-rev49-t1b-allowlist-launch-review/README.md",
+      "bytes": 392,
+      "sha256": "acbfb19339b6d4055172bd4e6b4b32748ca9fc1376073d932c88672296e6837f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T200500Z-0020-rev49-t1b-allowlist-launch-review/review.json",
+      "bytes": 1962,
+      "sha256": "1c7d6178e13e000a47b72a64e049ace3ee403dec5c8d65cfdfdf1599f292c6e2"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
