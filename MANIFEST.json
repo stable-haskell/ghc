@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4905,
+  "file_count": 4912,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 8952,
-      "sha256": "a7527c94a8c5ffbd4fe4ca5cf8612afa6752c1ac896a3ac9079089de8c7088f3"
+      "bytes": 9009,
+      "sha256": "9dcc9796eb5fd269280d398831e80c084db3a4391c8c6a0418b5376b6b43ecee"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 132241,
-      "sha256": "150409a260dd4569172810ab978097073732bc1badea13b39ca4595dd19b46f7"
+      "bytes": 133036,
+      "sha256": "f99989b54930d972a35b94bbc864e56c6f8b22be9e43c12bbc8f2be4e56daf63"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -23045,9 +23045,19 @@
       "sha256": "ab3d314da8c23f297c0e5da00734ea25324a3b15fc6371271a38ea4043600fc7"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T151800Z-0020-rev49-l1-rts-headers-inject-I-same-drv-nix-build-check-package/AUTHORIZED.consumed",
+      "bytes": 473,
+      "sha256": "2327d39177025ceac58ddbcd52f75b40abf4363824f07a9f25f92146a295c57b"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-30T151800Z-0020-rev49-l1-rts-headers-inject-I-same-drv-nix-build-check-package/README.md",
-      "bytes": 337,
-      "sha256": "7da7c35a789c6e577976447b4b44609d2d1dd0e9824a58b72a09fe614faccf88"
+      "bytes": 702,
+      "sha256": "5d4eccc980e6aae7a3de08eb270dd54127f6a241074ec88a9f7ee570b8b0cb57"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T151800Z-0020-rev49-l1-rts-headers-inject-I-same-drv-nix-build-check-package/attempt-consumed.json",
+      "bytes": 387,
+      "sha256": "2856bd07e9ff84d86b95df50389b563315d4b08e8f0c5a400cf9d2cd2ac55b31"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T151800Z-0020-rev49-l1-rts-headers-inject-I-same-drv-nix-build-check-package/baseline-harvest.json",
@@ -23075,6 +23085,16 @@
       "sha256": "30721fbee3e0426f7d3193acc54ada828b00d3863b8158fb8bdc7f0b515e705b"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T151800Z-0020-rev49-l1-rts-headers-inject-I-same-drv-nix-build-check-package/nix-build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T151800Z-0020-rev49-l1-rts-headers-inject-I-same-drv-nix-build-check-package/nix-build.stderr.log",
+      "bytes": 205469,
+      "sha256": "a96dcaa111a21b4dc1c625bfa87e2d217b413c6b385ef057bebbf8d4c2df96a4"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-30T151800Z-0020-rev49-l1-rts-headers-inject-I-same-drv-nix-build-check-package/preflight.md",
       "bytes": 631,
       "sha256": "fb78bc99638564d4b0f14e320bf17b098ae5bd25a99934147e9c22d1cf28d6a9"
@@ -23095,9 +23115,24 @@
       "sha256": "1e794e771cd8165c4a1f6e1f43a55c35274b0a1304fd973ad3cd868e54c318e7"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T151800Z-0020-rev49-l1-rts-headers-inject-I-same-drv-nix-build-check-package/supervise.pid",
+      "bytes": 5,
+      "sha256": "51da083f4e6a227330d892661067f65b1b18309557c8f6f62e203c713e8cc5f2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T151800Z-0020-rev49-l1-rts-headers-inject-I-same-drv-nix-build-check-package/supervise.stdout",
+      "bytes": 4732,
+      "sha256": "c279a0ccfbdd988f3fc308b1774730ef114fb9f67af6deb56e88f0b4bb2b1fe4"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-30T151800Z-0020-rev49-l1-rts-headers-inject-I-same-drv-nix-build-check-package/supervise_nix_build.py",
       "bytes": 6115,
       "sha256": "04a2a6d7bf7f5d30da03aa21b297cd2f960d298dd36bf7334e7ff6ae19896a80"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T151800Z-0020-rev49-l1-rts-headers-inject-I-same-drv-nix-build-check-package/wrapper.log",
+      "bytes": 4732,
+      "sha256": "c279a0ccfbdd988f3fc308b1774730ef114fb9f67af6deb56e88f0b4bb2b1fe4"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T152000Z-0020-rev49-l1-rts-headers-inject-I-same-drv-check-launch-review/README.md",

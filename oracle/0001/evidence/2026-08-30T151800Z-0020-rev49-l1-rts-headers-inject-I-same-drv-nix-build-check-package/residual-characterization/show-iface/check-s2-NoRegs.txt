@@ -1,0 +1,7 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9084,
+         got    9140
+
+---stderr---
+mismatched interface file versions (wanted "9084", got "9140")

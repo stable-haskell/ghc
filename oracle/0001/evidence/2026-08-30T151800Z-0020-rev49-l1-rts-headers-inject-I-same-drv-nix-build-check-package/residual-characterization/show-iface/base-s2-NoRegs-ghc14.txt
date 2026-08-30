@@ -1,0 +1,177 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface GHC.Platform.NoRegs [self-recomp] 9140
+  ABI hash: b4e7430fc2ee3c926450ecdece962617
+  interface hash: de1b90fdd7131d30ee0deb349e673977
+  export avails hash: 7074b012b49eba7291554d85391fef98
+  orphan-like hash: da7d80bb13c4c15ac143acab3aa9e9ac
+Self-Recomp
+  src hash: d01691fe4aee8467d65320eb666cf0b2
+  flags: fingerprint: 8559aae16d9d58b770c7d2cf1d76a8ff
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import  -/  ghc-9.14:GHC.Cmm.Expr fed956f16bcd4b4ceb2de9eee851dcdf
+             exports: {orphan_like: da7d80bb13c4c15ac143acab3aa9e9ac , imported avails: {implicit: 77de0d1f49aedd050e4c980c98d5e669}},
+           import  -/  ghc-9.14:GHC.Cmm.Reg 5fc4fc9085e1c7f3db6edb012afa4063
+             GlobalReg c5746cc813b1ce8d23e20a15ee8cdca8,
+           import  -/  ghc-9.14:GHC.Platform.Reg 364dd24af8d5af48415d31c0f3ee79fa
+             exports: {orphan_like: 59902c6037a1b803efbbf5b362b21a22 , imported avails: {implicit: 88779afe8422630340ab50a6e4962494}}
+             RealReg dcc30d5ba2a850d1282dbc1e77bdbaaa
+             RegNo 5790ad871a68ca48b1fff3fbd5726a05,
+           import  -/  ghc-9.14:GHC.Prelude 43e2cf33b9fed6a5d17608a612af243c
+             exports: {orphan_like: f25b2597168db8af0e8f56de06bed4c9 , imported avails: {implicit: 2f9376327c1daa095d2c72c98b4e934f}},
+           import  -/  ghc-9.14:GHC.Utils.Panic.Plain 81a43bd27c5a889e9f5ccf24e03b8e3b
+             exports: {orphan_like: dff812695adc9f4a65b922fbf9cafa8d , imported avails: {implicit: 2cc88e7188e759abf6977988448444b2}}
+             panic 7f5ff86ce763ff59b13f0c8d90c694c7,
+           addDependentFile "CodeGen.Platform.h" 8afdfca8d8caae77a18406631070ebb1,
+           addDependentFile ".p-det-optp-out-stable/stage2/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h" ecb00f49c98cedf7f345ce0e65c60f4a,
+           addDependentFile ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h" aea0f0a4fcc359bebf96afa08bf45219]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  activeStgRegs
+  callerSaves
+  freeReg
+  globalRegMaybe
+  haveRegBase
+defaults:
+direct module dependencies: normal ghc-9.14:GHC.Cmm.Expr
+                            normal ghc-9.14:GHC.Platform.Reg normal ghc-9.14:GHC.Prelude
+                            normal ghc-9.14:GHC.Utils.Panic.Plain
+boot module dependencies: (ghc-9.14, GHC.Builtin.PrimOps)
+                          (ghc-9.14, GHC.Builtin.Types) (ghc-9.14, GHC.Cmm.BlockId)
+                          (ghc-9.14, GHC.Cmm.CLabel) (ghc-9.14, GHC.Core)
+                          (ghc-9.14, GHC.Core.Coercion) (ghc-9.14, GHC.Core.DataCon)
+                          (ghc-9.14, GHC.Core.Ppr) (ghc-9.14, GHC.Core.TyCo.FVs)
+                          (ghc-9.14, GHC.Core.TyCo.Ppr) (ghc-9.14, GHC.Core.TyCo.Rep)
+                          (ghc-9.14, GHC.Core.TyCon) (ghc-9.14, GHC.Core.Type)
+                          (ghc-9.14, GHC.CoreToIface {-# SOURCE #-})
+                          (ghc-9.14, GHC.Hs.Doc {-# SOURCE #-}) (ghc-9.14, GHC.Iface.Type)
+                          (ghc-9.14, GHC.Tc.Types.Origin {-# SOURCE #-})
+                          (ghc-9.14, GHC.Tc.Utils.TcType {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Id) (ghc-9.14, GHC.Types.Id.Info)
+                          (ghc-9.14, GHC.Types.Id.Make {-# SOURCE #-})
+                          (ghc-9.14, GHC.Types.Name) (ghc-9.14, GHC.Types.Name.Occurrence)
+                          (ghc-9.14, GHC.Types.TyThing) (ghc-9.14, GHC.Types.Var)
+                          (ghc-9.14, GHC.Unit.Types)
+                          (ghc-9.14, Language.Haskell.Syntax.Expr {-# SOURCE #-})
+                          (ghc-9.14, Language.Haskell.Syntax.Type {-# SOURCE #-})
+direct package dependencies:
+plugin package dependencies:
+orphans: Data.Binary.Generic Data.ByteString.Builder
+         GHC.Core.Coercion.Axiom GHC.Core.DataCon GHC.Core.Ppr
+         GHC.Data.BooleanFormula GHC.Hs.Basic GHC.Hs.Extension
+         GHC.Hs.Specificity GHC.Types.Basic GHC.Types.FieldLabel
+         GHC.Types.Name GHC.ForeignSrcLang GHC.LanguageExtensions
+         GHC.Internal.Base GHC.Internal.Data.NonEmpty GHC.Internal.Float
+         GHC.Internal.Prim.Ext Control.Monad.STM
+         Data.Time.Calendar.Gregorian Data.Time.Format.Format.Instances
+         Data.Time.Format.ISO8601 Data.Time.Format.Parse
+         Data.Time.Format.Parse.Instances
+         Data.Time.LocalTime.Internal.LocalTime
+         Data.Time.LocalTime.Internal.ZonedTime
+family instance modules: Control.Applicative Data.Array.Byte
+                         Data.Complex Data.Functor.Compose Data.Functor.Product
+                         Data.Functor.Sum Data.Semigroup Data.ByteString.Builder.Internal
+                         Data.ByteString.Internal.Type Data.ByteString.Lazy.Internal
+                         Data.ByteString.Short.Internal Data.Graph Data.IntMap.Internal
+                         Data.IntSet.Internal Data.Map.Internal Data.Sequence.Internal
+                         Data.Set.Internal Data.Tree Control.DeepSeq GHC.Cmm.Dataflow.Label
+                         GHC.Core.Map.Type GHC.Data.Bag GHC.Data.BooleanFormula
+                         GHC.Data.TrieMap GHC.Data.Word64Map.Internal
+                         GHC.Data.Word64Set.Internal GHC.Hs.Extension GHC.Types.Tickish
+                         GHC.Utils.Outputable GHC.Internal.ByteOrder
+                         GHC.Internal.Control.Arrow GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Data.Version GHC.Internal.ForeignSrcLang
+                         GHC.Internal.Functor.ZipList GHC.Internal.Generics
+                         GHC.Internal.IO.Exception GHC.Internal.IsList
+                         GHC.Internal.LanguageExtensions GHC.Internal.TH.Syntax
+                         System.OsString.Internal.Types Text.PrettyPrint.Annotated.HughesPJ
+                         Text.PrettyPrint.HughesPJ Data.Time.Calendar.CalendarDiffDays
+                         Data.Time.Calendar.Days Data.Time.Calendar.Month
+                         Data.Time.Calendar.Quarter Data.Time.Calendar.Week
+                         Data.Time.Clock.Internal.SystemTime
+                         Data.Time.Clock.Internal.UTCTime
+                         Data.Time.Clock.Internal.UniversalTime
+                         Data.Time.LocalTime.Internal.CalendarDiffTime
+                         Data.Time.LocalTime.Internal.LocalTime
+                         Data.Time.LocalTime.Internal.TimeOfDay
+                         Data.Time.LocalTime.Internal.TimeZone
+                         Data.Time.LocalTime.Internal.ZonedTime Control.Monad.Trans.Cont
+                         Control.Monad.Trans.Except Control.Monad.Trans.Identity
+                         Control.Monad.Trans.Maybe Control.Monad.Trans.RWS.Lazy
+                         Control.Monad.Trans.RWS.Strict Control.Monad.Trans.Reader
+                         Control.Monad.Trans.State.Lazy Control.Monad.Trans.State.Strict
+                         Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict
+700a19eb28f51720884ade75bfe0b1b9
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+3df8405a6f0a7793e6e874d996e6ed84
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+85513aa988d584f23bb2eeb782ddcc9f
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "GHC.Platform.NoRegs"#]
+78ca7da17f7ee95b0b1d625b309895d8
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+1bce5bed8dee1972e212a1adacda8567
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ghc-9.14"#]
+8b0e3bdc7c5e1e9d4c1ba3abb4989c29
+  activeStgRegs :: [GHC.Cmm.Reg.GlobalReg]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[[]],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.[] @GHC.Cmm.Reg.GlobalReg]
+eef3a645a4a742fc3370b7a07d85c32f
+  callerSaves :: GHC.Cmm.Reg.GlobalReg -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <A>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: GHC.Cmm.Reg.GlobalReg) ->
+              GHC.Internal.Types.False]
+d07dbaa494280fa2650fe2015b1a36ca
+  freeReg :: GHC.Platform.Reg.RegNo -> GHC.Internal.Types.Bool
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+3f7211e24b7e78cb4f9fc62741d996a9
+  globalRegMaybe ::
+    GHC.Cmm.Reg.GlobalReg
+    -> GHC.Internal.Maybe.Maybe GHC.Platform.Reg.RealReg
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <A>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: GHC.Cmm.Reg.GlobalReg) ->
+              GHC.Internal.Maybe.Nothing @GHC.Platform.Reg.RealReg]
+e35cb6c730a9b64ceef8c65bf837d8f0
+  haveRegBase :: GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.False],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.False]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "stage1-host-hi-residual-after-l1",
+  "n_stage1_host_hi_differ": 0,
+  "by_class": {},
+  "platform_differ": [],
+  "paths_tool_differ": [],
+  "iface_hash_only_heuristic_count": 0,
+  "deeper_or_multi_count": 0,
+  "iface_only_by_class": {},
+  "deeper_by_class": {},
+  "deeper_sample": [],
+  "iface_only_sample": [],
+  "noregs_equal": true,
+  "paths_cabal_host_equal": true
+}
