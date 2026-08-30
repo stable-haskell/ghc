@@ -1,0 +1,225 @@
+{
+  "schema_version": 1,
+  "kind": "t1_first_realization_harvest",
+  "package_id": "2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package",
+  "bound_head_at_launch": "9bd293de794abdc0905fcb4cffdde57cbd9d18c4",
+  "impl_head": "912337fea755b58827f2df47c9df91c13a821822",
+  "drv": "/nix/store/37vifr7rz826fz2j6v2w1fj2ym00rzk1-ghc-jvm-native-oracle-9.14.drv",
+  "out": "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna-ghc-jvm-native-oracle-9.14",
+  "out_hash": "g9glfjsysmzzlf81xsrqiipkskx06pna",
+  "wrapper_done": "2026-08-30T17:39:47Z done exit=0 stop=completed mode=reattach",
+  "wall_approx_s": 2256,
+  "tool_paths_hs_stage1_nonshadow": [
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/build/alex/autogen/Paths_alex.hs",
+      "name": "Paths_alex.hs",
+      "md5": "82d6c4c98dd8298c699fe43bbfaeaff5",
+      "store_hashes": [
+        "g9glfjsysmzzlf81xsrqiipkskx06pna"
+      ],
+      "only_declared": true,
+      "has_eeee": false,
+      "datadir": "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/share",
+      "datadir_exists": true,
+      "alex_template_exists": true
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/build/happy/autogen/Paths_happy.hs",
+      "name": "Paths_happy.hs",
+      "md5": "58e853464601ab25a8d163be69ff5100",
+      "store_hashes": [
+        "g9glfjsysmzzlf81xsrqiipkskx06pna"
+      ],
+      "only_declared": true,
+      "has_eeee": false,
+      "datadir": "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/share",
+      "datadir_exists": true
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-c0881ee9340552eb62d11deda2a5489f2bcf6503c43201a9c02919927a007c6c/build/autogen/Paths_happy_lib.hs",
+      "name": "Paths_happy_lib.hs",
+      "md5": "3c6831c237225d09c022d74e0e4e39c0",
+      "store_hashes": [
+        "g9glfjsysmzzlf81xsrqiipkskx06pna"
+      ],
+      "only_declared": true,
+      "has_eeee": false,
+      "datadir": "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/happy-lib-2.1.7-c0881ee9340552eb62d11deda2a5489f2bcf6503c43201a9c02919927a007c6c/share",
+      "datadir_exists": true
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1/build/backend-glr/autogen/Paths_happy_lib.hs",
+      "name": "Paths_happy_lib.hs",
+      "md5": "6e2c62ec44ccc07b2aa37d1351e10867",
+      "store_hashes": [
+        "g9glfjsysmzzlf81xsrqiipkskx06pna"
+      ],
+      "only_declared": true,
+      "has_eeee": false,
+      "datadir": "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1/share",
+      "datadir_exists": true
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803/build/backend-lalr/autogen/Paths_happy_lib.hs",
+      "name": "Paths_happy_lib.hs",
+      "md5": "1ee34142b879cabae5156bfcc0b62363",
+      "store_hashes": [
+        "g9glfjsysmzzlf81xsrqiipkskx06pna"
+      ],
+      "only_declared": true,
+      "has_eeee": false,
+      "datadir": "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803/share",
+      "datadir_exists": true
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-frontend-d1071389860fd5c122949fa11d16b3fbb8a5641ccfa821a24decc583f64999a0/build/frontend/autogen/Paths_happy_lib.hs",
+      "name": "Paths_happy_lib.hs",
+      "md5": "f327e85f680de37447aded79b0536beb",
+      "store_hashes": [
+        "g9glfjsysmzzlf81xsrqiipkskx06pna"
+      ],
+      "only_declared": true,
+      "has_eeee": false,
+      "datadir": "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/happy-lib-2.1.7-l-frontend-d1071389860fd5c122949fa11d16b3fbb8a5641ccfa821a24decc583f64999a0/share",
+      "datadir_exists": true
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-grammar-02298301e15785ccbf1ad6c622cb7bc35feb55e5525560cd2d34e5d6c8c4c75e/build/grammar/autogen/Paths_happy_lib.hs",
+      "name": "Paths_happy_lib.hs",
+      "md5": "26f8167c8da0f46539de2f5a9dfbeb07",
+      "store_hashes": [
+        "g9glfjsysmzzlf81xsrqiipkskx06pna"
+      ],
+      "only_declared": true,
+      "has_eeee": false,
+      "datadir": "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/happy-lib-2.1.7-l-grammar-02298301e15785ccbf1ad6c622cb7bc35feb55e5525560cd2d34e5d6c8c4c75e/share",
+      "datadir_exists": true
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/happy-lib-2.1.7-l-tabular-f6c6d9a86b8355bdf59d404cbe4d5e009aa6276ebc2be4bb59fce274c0e56478/build/tabular/autogen/Paths_happy_lib.hs",
+      "name": "Paths_happy_lib.hs",
+      "md5": "1d7a2777d72d619974754de27926d580",
+      "store_hashes": [
+        "g9glfjsysmzzlf81xsrqiipkskx06pna"
+      ],
+      "only_declared": true,
+      "has_eeee": false,
+      "datadir": "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/happy-lib-2.1.7-l-tabular-f6c6d9a86b8355bdf59d404cbe4d5e009aa6276ebc2be4bb59fce274c0e56478/share",
+      "datadir_exists": true
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/hsc2hs-0.68.10-hsc2hs/build/hsc2hs/autogen/Paths_hsc2hs.hs",
+      "name": "Paths_hsc2hs.hs",
+      "md5": "a0a6f1350a3fe6a4ba4e0055b91f51d2",
+      "store_hashes": [
+        "g9glfjsysmzzlf81xsrqiipkskx06pna"
+      ],
+      "only_declared": true,
+      "has_eeee": false,
+      "datadir": "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/hsc2hs-0.68.10-hsc2hs/share",
+      "datadir_exists": true
+    }
+  ],
+  "cabal_paths_hs_stage1_nonshadow": [
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+      "name": "Paths_Cabal.hs",
+      "md5": "68ba6ae148d46812a258769a83336eb4",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "eeee_only": true,
+      "has_declared": false
+    },
+    {
+      "rel": "stage1/build/build/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/build/autogen/Paths_Cabal_syntax.hs",
+      "name": "Paths_Cabal_syntax.hs",
+      "md5": "f384c2867159f513ee7d8329543d8012",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "eeee_only": true,
+      "has_declared": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+      "name": "Paths_Cabal.hs",
+      "md5": "7bcbf21f656ceb10318af6e8771cf58d",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "eeee_only": true,
+      "has_declared": false
+    },
+    {
+      "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-syntax-3.17.0.0/build/autogen/Paths_Cabal_syntax.hs",
+      "name": "Paths_Cabal_syntax.hs",
+      "md5": "95fa84433274cbc5826f4086ab217792",
+      "store_hashes": [
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      ],
+      "eeee_only": true,
+      "has_declared": false
+    }
+  ],
+  "show_iface_src_hash": [
+    {
+      "module": "Paths_alex",
+      "hs_rel": "stage1/build/build/aarch64-apple-darwin/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/build/alex/autogen/Paths_alex.hs",
+      "hi_rel": "stage1/build/build/aarch64-apple-darwin/alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25/build/alex/alex-tmp/Paths_alex.hi",
+      "hs_md5": "82d6c4c98dd8298c699fe43bbfaeaff5",
+      "src_hash": "82d6c4c98dd8298c699fe43bbfaeaff5",
+      "src_hash_matches_hs_md5": true,
+      "show_iface_exit": 0
+    },
+    {
+      "module": "Paths_happy",
+      "hs_rel": "stage1/build/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/build/happy/autogen/Paths_happy.hs",
+      "hi_rel": "stage1/build/build/aarch64-apple-darwin/happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab/build/happy/happy-tmp/Paths_happy.hi",
+      "hs_md5": "58e853464601ab25a8d163be69ff5100",
+      "src_hash": "58e853464601ab25a8d163be69ff5100",
+      "src_hash_matches_hs_md5": true,
+      "show_iface_exit": 0
+    },
+    {
+      "module": "Paths_hsc2hs",
+      "hs_rel": "stage1/build/host/aarch64-apple-darwin/hsc2hs-0.68.10-hsc2hs/build/hsc2hs/autogen/Paths_hsc2hs.hs",
+      "hi_rel": "stage1/build/host/aarch64-apple-darwin/hsc2hs-0.68.10-hsc2hs/build/hsc2hs/hsc2hs-tmp/Paths_hsc2hs.hi",
+      "hs_md5": "a0a6f1350a3fe6a4ba4e0055b91f51d2",
+      "src_hash": "a0a6f1350a3fe6a4ba4e0055b91f51d2",
+      "src_hash_matches_hs_md5": true,
+      "show_iface_exit": 0
+    }
+  ],
+  "alex_smoke": {
+    "alex_bin": "/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna-ghc-jvm-native-oracle-9.14/cabal-store/stage1/build/aarch64-apple-darwin/bin/alex",
+    "exists": true,
+    "exit": 0,
+    "produced_hs": true,
+    "stderr_tail": ""
+  },
+  "l1_noregs": {
+    "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/NoRegs.hi",
+    "md5": "506b8a933f3507cd32d6a8efb29ba8c1",
+    "machregs_context_count": 1,
+    "shadow_machregs_without_out_hash": true,
+    "residual_out_hash_near_machregs": false,
+    "has_shadow_marker": true,
+    "has_rts_headers": true
+  },
+  "l1_machregs_contexts_sample": [
+    "t.GHC.Cmm.Reg.GlobalReg.RealReg.RegNo.panic.CodeGen.Platform.h...p-det-optp-out-stable/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h...p-det"
+  ],
+  "validation": {
+    "tool_paths_hs_only_declared": true,
+    "cabal_paths_eeee_only": true,
+    "alex_datadir_and_template": true,
+    "alex_smoke_ok": true,
+    "src_hash_matches_hs_md5": true,
+    "l1_usagefile_shadow_ok": true,
+    "validation_ok": true,
+    "ac6": false,
+    "option_a_broadened": false,
+    "l1_altered": false
+  }
+}

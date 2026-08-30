@@ -26,7 +26,7 @@ b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f  docs/architect
 fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530  docs/operations/RESOURCE-BUDGETS.md
 d463cbf4dec23ef38abbff053a4c4c32cd0e1dae4a59a303a7ac76a2d92608ab  docs/operations/REVIEW-CHECKLIST.md
 7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe  docs/operations/SECURITY-AND-SUPPLY-CHAIN.md
-8b3be1b048ea124c391ca0ae743861b72f87aa23b93953e2d3edfe377ba9eff7  docs/progress/index.html
+e4b9edab40d6bf7a6229cd65197b7435caeedb3ee3ec0b40dfe0a2ce193abd88  docs/progress/index.html
 c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/SOURCE-REGISTER.md
 5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3  docs/roadmap/FILE-OWNERSHIP.md
 52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09  docs/roadmap/INTERFACE-MAP.md
@@ -4665,6 +4665,17 @@ cae8649ae0760e90a67b2492d0e719f7e51fecec3908a3a44ccf1224b397f411  oracle/0001/ev
 6c1e7247e5daeae0d1776e148f40bf8fcdbc1aaa8b44f3908298fe9b77a2aa73  oracle/0001/evidence/2026-08-30T163500Z-0020-rev49-tool-paths-t1-discovery-wire-adversarial-review/README.md
 b46033e73d04e4541a05c8010f41b8e8deb63eed415f9f229cd6540bdc860259  oracle/0001/evidence/2026-08-30T163500Z-0020-rev49-tool-paths-t1-discovery-wire-adversarial-review/conclusion.json
 65d61d75ce71e2af0678674ca7db290b0367a482bfa9cc1594cf377f4d637fc7  oracle/0001/evidence/2026-08-30T163500Z-0020-rev49-tool-paths-t1-discovery-wire-adversarial-review/review.json
+d58624e25ee5ef1e094a873ae23ec90c0266910535dbf23f70f64a9e27839443  oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/README.md
+3b99dcee2664b829ebb19e52cc3293a070a431b00c59bc517e72f38fa7465c07  oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/preflight.md
+cdfad5c225372e08285a2dce3e7ee02ee1586dc5918e6217922cd0f546d53aba  oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/retry-package.json
+9a8b71964213a8d12ecd30375f86c19f1464c7945178602ae0456caf67a5e0b5  oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/serial-gates/package-make-check-20260830T164000Z.log
+2855ce7f1ca9577cce9d12a961a1704381a67a28ad8ac4647d16bbc487774bfb  oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/serial-gates/package-make-check-20260830T164000Z.marker
+31918ee3b9facf17099367e8920633aa3b52fbb3f865f6e78ca0a7c0810a382a  oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/serial-gates/package-make-ready-20260830T164000Z.log
+2855ce7f1ca9577cce9d12a961a1704381a67a28ad8ac4647d16bbc487774bfb  oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/serial-gates/package-make-ready-20260830T164000Z.marker
+9eaeec1c769f5d481b63a0b844e11c567733c59764781ce136890122d1b44549  oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/supervise_nix_build.py
+004f4b27b1f4412468cc7adcdb6d85685705ba52121a6c6071cd9fa35f06a266  oracle/0001/evidence/2026-08-30T164500Z-0020-rev49-tool-paths-t1-discovery-launch-review/README.md
+c2403724cdc4681e823eeeb9fb927d68bf9fb3573dbec4efccff8c11133828ea  oracle/0001/evidence/2026-08-30T164500Z-0020-rev49-tool-paths-t1-discovery-launch-review/conclusion.json
+228b59384876ded3383768ba0db4f5866766157adda8d72bcdef6e462142699d  oracle/0001/evidence/2026-08-30T164500Z-0020-rev49-tool-paths-t1-discovery-launch-review/review.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs

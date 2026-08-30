@@ -1,0 +1,33 @@
+2026-08-30T17:02:11Z rev49-l1-rts-headers-inject-I-first supervisor_pid=40107 wall=14400s no_output=3600s drv=crac99dk locus=L1 head=a0cd406 review=pending network=offline_substitute_false argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --option substitute false --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev49-t1-tool-paths-discovery
+2026-08-30T17:02:11Z child_started pid=40113 pgid=40113
+2026-08-30T17:02:48Z NOTE banner labels were stale L1 copy; live argv builds .#native-ghc at HEAD (drv 37vifr7r T1). Constants DRV/OUT_LINK were already T1.
+2026-08-30T17:03:22Z reattach supervisor_pid=48530 child_pid=40113 already_elapsed~=71s wall_remaining~=14329s started_utc=2026-08-30T17:02:11Z reason=infra_supervisor_orphan
+2026-08-30T17:03:22Z heartbeat wall=71s log_bytes=14389 supervisor_pid=48530 child_pid=40113 mode=reattach
+2026-08-30T17:14:10Z reattach supervisor_pid=95059 child_pid=40113 already_elapsed~=719s wall_remaining~=13681s started_utc=2026-08-30T17:02:11Z reason=infra_supervisor_orphan
+2026-08-30T17:14:10Z heartbeat wall=719s log_bytes=84275 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:15:10Z heartbeat wall=779s log_bytes=113173 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:16:10Z heartbeat wall=839s log_bytes=126029 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:17:10Z heartbeat wall=899s log_bytes=132814 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:18:10Z heartbeat wall=959s log_bytes=132814 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:19:10Z heartbeat wall=1019s log_bytes=132814 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:20:10Z heartbeat wall=1079s log_bytes=151653 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:21:10Z heartbeat wall=1139s log_bytes=166170 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:22:10Z heartbeat wall=1199s log_bytes=173169 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:23:10Z heartbeat wall=1259s log_bytes=177354 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:24:10Z heartbeat wall=1319s log_bytes=190296 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:25:10Z heartbeat wall=1379s log_bytes=194061 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:26:11Z heartbeat wall=1439s log_bytes=196201 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:27:11Z heartbeat wall=1499s log_bytes=197857 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:28:11Z heartbeat wall=1560s log_bytes=210301 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:29:11Z heartbeat wall=1620s log_bytes=217282 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:30:11Z heartbeat wall=1680s log_bytes=222960 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:31:11Z heartbeat wall=1740s log_bytes=231247 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:32:11Z heartbeat wall=1800s log_bytes=232165 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:33:11Z heartbeat wall=1860s log_bytes=232165 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:34:11Z heartbeat wall=1920s log_bytes=232165 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:35:11Z heartbeat wall=1980s log_bytes=232165 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:36:11Z heartbeat wall=2040s log_bytes=232165 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:37:11Z heartbeat wall=2100s log_bytes=232165 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:38:11Z heartbeat wall=2160s log_bytes=234834 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:39:12Z heartbeat wall=2220s log_bytes=277344 supervisor_pid=95059 child_pid=40113 mode=reattach
+2026-08-30T17:39:47Z done exit=0 stop=completed mode=reattach child_pid=40113 supervisor_pid=95059 out=/nix/store/g9glfjsysmzzlf81xsrqiipkskx06pna-ghc-jvm-native-oracle-9.14

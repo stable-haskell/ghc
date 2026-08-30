@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4952,
+  "file_count": 4963,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 135429,
-      "sha256": "8b3be1b048ea124c391ca0ae743861b72f87aa23b93953e2d3edfe377ba9eff7"
+      "bytes": 136086,
+      "sha256": "e4b9edab40d6bf7a6229cd65197b7435caeedb3ee3ec0b40dfe0a2ce193abd88"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -23338,6 +23338,61 @@
       "path": "oracle/0001/evidence/2026-08-30T163500Z-0020-rev49-tool-paths-t1-discovery-wire-adversarial-review/review.json",
       "bytes": 6021,
       "sha256": "65d61d75ce71e2af0678674ca7db290b0367a482bfa9cc1594cf377f4d637fc7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/README.md",
+      "bytes": 325,
+      "sha256": "d58624e25ee5ef1e094a873ae23ec90c0266910535dbf23f70f64a9e27839443"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/preflight.md",
+      "bytes": 651,
+      "sha256": "3b99dcee2664b829ebb19e52cc3293a070a431b00c59bc517e72f38fa7465c07"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/retry-package.json",
+      "bytes": 3047,
+      "sha256": "cdfad5c225372e08285a2dce3e7ee02ee1586dc5918e6217922cd0f546d53aba"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/serial-gates/package-make-check-20260830T164000Z.log",
+      "bytes": 99790,
+      "sha256": "9a8b71964213a8d12ecd30375f86c19f1464c7945178602ae0456caf67a5e0b5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/serial-gates/package-make-check-20260830T164000Z.marker",
+      "bytes": 17,
+      "sha256": "2855ce7f1ca9577cce9d12a961a1704381a67a28ad8ac4647d16bbc487774bfb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/serial-gates/package-make-ready-20260830T164000Z.log",
+      "bytes": 100254,
+      "sha256": "31918ee3b9facf17099367e8920633aa3b52fbb3f865f6e78ca0a7c0810a382a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/serial-gates/package-make-ready-20260830T164000Z.marker",
+      "bytes": 17,
+      "sha256": "2855ce7f1ca9577cce9d12a961a1704381a67a28ad8ac4647d16bbc487774bfb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T164000Z-0020-rev49-tool-paths-t1-discovery-standing-auth-package/supervise_nix_build.py",
+      "bytes": 5919,
+      "sha256": "9eaeec1c769f5d481b63a0b844e11c567733c59764781ce136890122d1b44549"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T164500Z-0020-rev49-tool-paths-t1-discovery-launch-review/README.md",
+      "bytes": 679,
+      "sha256": "004f4b27b1f4412468cc7adcdb6d85685705ba52121a6c6071cd9fa35f06a266"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T164500Z-0020-rev49-tool-paths-t1-discovery-launch-review/conclusion.json",
+      "bytes": 995,
+      "sha256": "c2403724cdc4681e823eeeb9fb927d68bf9fb3573dbec4efccff8c11133828ea"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T164500Z-0020-rev49-tool-paths-t1-discovery-launch-review/review.json",
+      "bytes": 5625,
+      "sha256": "228b59384876ded3383768ba0db4f5866766157adda8d72bcdef6e462142699d"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

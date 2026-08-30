@@ -103,13 +103,13 @@ def _heartbeat_loop(wrap, tee, log_path, err_path, started, stop):
 def main() -> int:
     global _child_pid
     if not GATE.is_file():
-        print("REV49-L1: supervise refused (no AUTHORIZED)", file=sys.stderr)
+        print("REV49-T1: supervise refused (no AUTHORIZED)", file=sys.stderr)
         return 2
     if "--rebuild" in ARGV or "--check" in ARGV:
-        print("REV49-L1: refuse --rebuild/--check", file=sys.stderr)
+        print("REV49-T1: refuse --rebuild/--check", file=sys.stderr)
         return 2
     if not Path(DRV).is_file():
-        print(f"REV49-L1: drv missing {DRV}", file=sys.stderr)
+        print(f"REV49-T1: drv missing {DRV}", file=sys.stderr)
         return 2
     EV.mkdir(parents=True, exist_ok=True)
     PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
@@ -118,9 +118,9 @@ def main() -> int:
     started = time.monotonic()
     header = (
         f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} "
-        f"rev49-l1-rts-headers-inject-I-first "
+        f"rev49-t1-tool-paths-discovery-first "
         f"supervisor_pid={os.getpid()} wall={WALL}s no_output={NO_OUTPUT}s "
-        f"drv=crac99dk locus=L1 head=a0cd406 review=pending "
+        f"drv=37vifr7r locus=T1 head=912337f review=164500Z "
         f"network=offline_substitute_false "
         f"argv={' '.join(ARGV)}\n"
     )
