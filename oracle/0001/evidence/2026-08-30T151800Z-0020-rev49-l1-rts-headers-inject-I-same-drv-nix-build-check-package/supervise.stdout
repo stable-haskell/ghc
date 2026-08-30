@@ -1,0 +1,3 @@
+2026-08-30T15:23:30Z rev49-l1-rts-headers-inject-I-same-drv-nix-build-check supervisor_pid=20415 wall=14400s no_output=3600s drv=crac99dk baseline=0rrzas9h head=a09238b network=offline_substitute_false argv=nix-build /nix/store/crac99dks70nj5yjj8w21mcmwndbpgxn-ghc-jvm-native-oracle-9.14.drv --check --max-jobs 1 --cores 4 --option substitute false -o /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev49-l1-rts-headers-inject-I-nix-build-check
+2026-08-30T15:23:30Z child_started pid=20422 pgid=20422
+2026-08-30T15:24:30Z heartbeat wall=60s log_bytes=20199 supervisor_pid=20415 child_pid=20422 baseline_exists=True

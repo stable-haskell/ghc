@@ -32,8 +32,10 @@
     "require_check": true,
     "client": "nix-build"
   },
-  "durable_supervision": "cursor_background_shell_pending",
+  "durable_supervision": "cursor_background_shell_812268",
   "rule14": true,
   "ac6": false,
-  "push": false
+  "push": false,
+  "supervisor_pid": 20415,
+  "child_pid": 20422
 }

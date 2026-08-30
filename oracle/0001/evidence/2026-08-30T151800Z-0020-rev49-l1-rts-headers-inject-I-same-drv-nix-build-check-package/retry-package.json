@@ -43,10 +43,10 @@
   "gates": {
     "ac6": false,
     "wire20_permitted": false,
-    "heavy_build_started": false,
-    "authorized_file_present": true,
+    "heavy_build_started": true,
+    "authorized_file_present": false,
     "launch_permitted": true,
-    "attempt_consumed": false,
+    "attempt_consumed": true,
     "launch_permitted_by": "2026-08-30T152000Z-0020-rev49-l1-rts-headers-inject-I-same-drv-check-launch-review",
     "first_realization_harvest_ok": true
   },

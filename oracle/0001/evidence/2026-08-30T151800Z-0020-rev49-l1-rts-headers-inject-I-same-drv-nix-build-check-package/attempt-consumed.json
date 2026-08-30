@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "kind": "attempt-consumed",
+  "consumed_at_utc": "2026-08-30T15:24:58Z",
+  "package_id": "2026-08-30T151800Z-0020-rev49-l1-rts-headers-inject-I-same-drv-nix-build-check-package",
+  "durable_supervision": "cursor_background_shell_812268",
+  "supervisor_pid": 20415,
+  "child_pid": 20422,
+  "note": "one-shot AUTHORIZED consumed after durable supervise start"
+}
