@@ -3032,6 +3032,11 @@ def _is_materialize_include_suffix(suffix: str) -> bool:
     )
 
 
+_INCLUDE_TREE_SKIP_SUFFIXES = frozenset(
+    {".hi", ".o", ".dyn_hi", ".dyn_o", ".p_hi", ".p_o", ".a"}
+)
+
+
 def materialize_include_tree(
     abs_dir: str,
     out: str,
@@ -3039,7 +3044,13 @@ def materialize_include_tree(
     roots: list[str],
     created: list[str],
 ) -> str:
-    """Copy regular non-object files from an $out include dir into SHADOW."""
+    """Copy regular non-object files from an $out include dir into SHADOW.
+
+    134500Z L1: recurse with os.walk so nested headers (``stg/``,
+    ``rts/storage/``) are materialized; flat ``iterdir`` left those empty.
+    Symlinks and ``.hi``/``.o``/``.a`` are skipped at every depth. Flat
+    autogen trees remain equivalent under recursive walk.
+    """
     suffix = out_relative_suffix(abs_dir, out)
     if suffix is None:
         raise OptPOutStableError("include path escapes $out")
@@ -3050,14 +3061,138 @@ def materialize_include_tree(
     created.append(str(dest))
     src_root = Path(abs_dir)
     if src_root.is_dir():
-        for src in sorted(src_root.iterdir()):
-            if not src.is_file() or src.is_symlink():
-                continue
-            if src.suffix in {".hi", ".o", ".dyn_hi", ".dyn_o", ".p_hi", ".p_o", ".a"}:
-                continue
-            atomic_copy(src, dest / src.name)
-            created.append(str(dest / src.name))
+        for dirpath, _dirnames, filenames in os.walk(src_root, followlinks=False):
+            rel_dir = os.path.relpath(dirpath, src_root)
+            dest_dir = dest if rel_dir == "." else dest / rel_dir
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            if rel_dir != ".":
+                created.append(str(dest_dir))
+            for name in sorted(filenames):
+                src = Path(dirpath) / name
+                if src.is_symlink() or not src.is_file():
+                    continue
+                if src.suffix in _INCLUDE_TREE_SKIP_SUFFIXES:
+                    continue
+                atomic_copy(src, dest_dir / name)
+                created.append(str(dest_dir / name))
     return hashed_rel(suffix)
+
+
+def parse_package_conf_include_dirs(conf_path: str) -> list[str]:
+    """Read ``include-dirs:`` paths from a GHC package.conf text file.
+
+    Bounded parser for the InstalledPackageInfo text format used by stage1
+    ``rts-headers-*.conf`` (134500Z). Returns [] on missing field or I/O
+    errors (fail closed / no-op). Does not write package.conf files.
+    """
+    try:
+        text = Path(conf_path).read_text(encoding="utf-8")
+    except OSError:
+        return []
+    lines = text.splitlines()
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith("include-dirs:"):
+            rest = line[len("include-dirs:") :].strip()
+            if rest:
+                out.append(rest)
+            i += 1
+            while i < len(lines):
+                cont = lines[i]
+                if cont[:1] in (" ", "\t") and cont.strip():
+                    out.append(cont.strip())
+                    i += 1
+                    continue
+                break
+            return out
+        i += 1
+    return []
+
+
+def find_rts_headers_out_include_dirs(argv: list[str], out: str) -> list[str]:
+    """Return $out-rooted include-dirs for ``-package-id rts-headers-*``.
+
+    Discovers ``-package-db`` and matching package-id on argv, reads the
+    corresponding ``.conf``, and keeps only include-dirs under ``out``.
+    """
+    pkg_dbs: list[str] = []
+    rts_ids: list[str] = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "-package-db" and i + 1 < len(argv):
+            pkg_dbs.append(argv[i + 1])
+            i += 2
+            continue
+        if a.startswith("-package-db=") and len(a) > len("-package-db="):
+            pkg_dbs.append(a[len("-package-db=") :])
+            i += 1
+            continue
+        if a == "-package-id" and i + 1 < len(argv):
+            pid = argv[i + 1]
+            if pid.startswith("rts-headers-"):
+                rts_ids.append(pid)
+            i += 2
+            continue
+        if a.startswith("-package-id=") and len(a) > len("-package-id="):
+            pid = a[len("-package-id=") :]
+            if pid.startswith("rts-headers-"):
+                rts_ids.append(pid)
+            i += 1
+            continue
+        i += 1
+    if not rts_ids or not pkg_dbs:
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+    for pid in rts_ids:
+        for db in pkg_dbs:
+            conf = Path(db) / f"{pid}.conf"
+            for inc in parse_package_conf_include_dirs(str(conf)):
+                if out_relative_suffix(inc, out) is None:
+                    continue
+                key = posix(os.path.normpath(inc))
+                if key in seen:
+                    continue
+                seen.add(key)
+                found.append(inc)
+    return found
+
+
+def inject_rts_headers_shadow_include(
+    argv: list[str],
+    out: str,
+    rel_base: str,
+    roots: list[str],
+    created: list[str],
+) -> list[str]:
+    """Inject ``-I<SHADOW/…/rts-headers-*/include>`` when package-id is present.
+
+    134500Z L1: cmdline ``-I`` beats package include-dirs on GHC 9.8.4, so a
+    materialized relative shadow path becomes the UsageFile metadata without
+    changing header bytes. No-op when no rts-headers package-id or no
+    $out-rooted include-dirs.
+    """
+    incs = find_rts_headers_out_include_dirs(argv, out)
+    if not incs:
+        return list(argv)
+    inject_flags: list[str] = []
+    for abs_inc in incs:
+        rel = materialize_include_tree(abs_inc, out, rel_base, roots, created)
+        flag = "-I" + rel
+        if flag not in argv and flag not in inject_flags:
+            inject_flags.append(flag)
+    if not inject_flags:
+        return list(argv)
+    new = list(argv)
+    insert_at = len(new)
+    for idx, tok in enumerate(new):
+        if tok == "-package-db" or tok.startswith("-package-db="):
+            insert_at = idx
+            break
+    return new[:insert_at] + inject_flags + new[insert_at:]
 
 
 def _package_dist_build_top_level_materialize_name(name: str) -> bool:
@@ -3187,6 +3322,41 @@ def stabilize_out_rooted_includes_and_outdirs(
             break
         i += 1
     if not has_target:
+        # 134500Z L1: still inject rts-headers shadow -I when package-id is
+        # present even if no $out -I/outdir rewrite targets exist.
+        if find_rts_headers_out_include_dirs(argv, out):
+            cwd_real = os.path.realpath(cwd)
+            rel_base = cwd_real
+            if not (
+                os.path.isdir(cwd_real)
+                and is_under_any(cwd_real, roots)
+                and os.access(cwd_real, os.W_OK)
+            ):
+                rel_base_opt: str | None = None
+                for sd in source_dirs:
+                    sd_real = os.path.realpath(sd)
+                    if (
+                        os.path.isdir(sd_real)
+                        and is_under_any(sd_real, roots)
+                        and os.access(sd_real, os.W_OK)
+                    ):
+                        rel_base_opt = sd_real
+                        break
+                if rel_base_opt is None:
+                    for root in roots:
+                        if os.path.isdir(root) and os.access(root, os.W_OK):
+                            rel_base_opt = os.path.realpath(root)
+                            break
+                if rel_base_opt is None:
+                    return list(argv), [], None
+                rel_base = rel_base_opt
+            injected = inject_rts_headers_shadow_include(
+                list(argv), out, rel_base, roots, created
+            )
+            exec_cwd: str | None = None
+            if os.path.realpath(rel_base) != cwd_real:
+                exec_cwd = rel_base
+            return injected, [], exec_cwd
         return list(argv), [], None
 
     rel_base = cwd_real
@@ -3293,6 +3463,12 @@ def stabilize_out_rooted_includes_and_outdirs(
             continue
         new.append(a)
         i += 1
+
+    if any(a == "-I." or a.startswith("-iquote") for a in new if a not in argv):
+        raise OptPOutStableError("refusing to add include search path")
+
+    # 134500Z L1: inject materialized rts-headers -I (UsageFile metadata only).
+    new = inject_rts_headers_shadow_include(new, out, rel_base, roots, created)
 
     if any(a == "-I." or a.startswith("-iquote") for a in new if a not in argv):
         raise OptPOutStableError("refusing to add include search path")
