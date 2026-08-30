@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5157,
+  "file_count": 5160,
   "files": [
     {
       "path": ".envrc",
@@ -24343,6 +24343,21 @@
       "path": "oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/summary.json",
       "bytes": 2844,
       "sha256": "187f84839d7d625c909d6b94e78d76f16b7c0e0bf56c3bc0a96b8419cfdb307f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T004000Z-0020-rev49-t1b-check-stage1-macho-locus-review/README.md",
+      "bytes": 346,
+      "sha256": "f2bb0d75c90c151d86f00d417c967746762d7d717d32aeafde93c01bee8d37a4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T004000Z-0020-rev49-t1b-check-stage1-macho-locus-review/conclusion.json",
+      "bytes": 800,
+      "sha256": "5ac21fe4ca99232cef8b15fdf5ddbcf7e3d25af535dff13fe9d9bfd9359bbfaa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T004000Z-0020-rev49-t1b-check-stage1-macho-locus-review/review.json",
+      "bytes": 2460,
+      "sha256": "3a8f54dede4a430045b7868016fdded8717897eaf80fc3ff147d703dba38671d"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

@@ -4866,6 +4866,9 @@ dd9db08fbe8e40be491d5bd4d5200cc1467bdbece5e193c312decfcd5228a6e4  oracle/0001/ev
 8d9b823c6a039d395a53fa6a7667be26d889bc925af2c7a1a87d1b9440abf48e  oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/message-srt-window.json
 1d9ee29a3c4020cb1bbea990e4619295cc9b796caa21e139cd4c666401481da0  oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/next-evidence-gap.md
 187f84839d7d625c909d6b94e78d76f16b7c0e0bf56c3bc0a96b8419cfdb307f  oracle/0001/evidence/2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace/summary.json
+f2bb0d75c90c151d86f00d417c967746762d7d717d32aeafde93c01bee8d37a4  oracle/0001/evidence/2026-08-31T004000Z-0020-rev49-t1b-check-stage1-macho-locus-review/README.md
+5ac21fe4ca99232cef8b15fdf5ddbcf7e3d25af535dff13fe9d9bfd9359bbfaa  oracle/0001/evidence/2026-08-31T004000Z-0020-rev49-t1b-check-stage1-macho-locus-review/conclusion.json
+3a8f54dede4a430045b7868016fdded8717897eaf80fc3ff147d703dba38671d  oracle/0001/evidence/2026-08-31T004000Z-0020-rev49-t1b-check-stage1-macho-locus-review/review.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs

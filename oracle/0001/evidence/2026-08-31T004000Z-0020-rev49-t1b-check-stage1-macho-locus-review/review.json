@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_locus_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-08-31T004000Z-0020-rev49-t1b-check-stage1-macho-locus-review",
+  "reviewer": "independent-subagent",
+  "subject_locus_trace": "2026-08-31T003000Z-0020-rev49-t1b-check-stage1-macho-locus-trace",
+  "bound_head": "167de81e11d45a66f30380778d13b8a1396dd4a0",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "implementation_permitted": false,
+  "minimal_permitted_fix": null,
+  "heavy_build_permitted": false,
+  "classes_share_one_lever": true,
+  "single_causal_lever_proven": true,
+  "shared_causal_lever": "bootstrap_ghc_9_8_4_unique_nondeterminism_in_stage1_codegen",
+  "message_locus_accepted": true,
+  "noregs_locus_accepted": true,
+  "ac6": false,
+  "push": false,
+  "protected_surfaces": [
+    "Option A Cabal eeee placeholder",
+    "T1/T1b TOOL_PATHS_BASENAMES allowlist",
+    "L1 UsageFile / NoRegs shadow",
+    "AC6 / oracle expectations / thresholds / normalizers",
+    "accepted ADRs"
+  ],
+  "p0": [
+    "implementation_permitted stays false: Unique-nondet root class proven, but no single minimal falsifiable fix surface named",
+    "Do not treat Ord-only or UniqSM/showUnique-only as sufficient for both residuals"
+  ],
+  "p1": [
+    "Message reloc pair-swap is Unique-mediated oneSRT/Set.toList under Ord Name\u2192nonDetCmpUnique",
+    "Shared lever umbrella over two Unique sites: external Name Ord (Message) vs local UniqSM\u2192showUnique (NoRegs)",
+    "Emitting compiler: bootstrap ghc-9.8.4 with --no-object-determinism; 9.8.4 rejects -fobject-determinism"
+  ],
+  "p2": [
+    "Interface-load Unique assignment proximate flip remains inference",
+    "Other stable_data_reloc_target_swap samples not re-traced at this depth"
+  ],
+  "errata": [
+    "single_causal_lever_proven names Unique-nondet root class, not one code site",
+    "Do not claim stage2/host -fobject-determinism closes stage1 residuals"
+  ],
+  "next_action": "Design-only: name one minimal falsifiable fix surface for bootstrap-emitted stage1 Unique nondeterminism under 9.8.4 no-fobject-determinism constraint (or authorize sequenced levers); fresh review before nix/compiler edit or heavy build",
+  "next_evidence_gap": "Name the single minimal reviewed fix surface (or explicitly authorized sequenced levers) that closes both Message Ord/Set.toList and NoRegs UniqSM/showUnique residuals without broadening Option A/T1b/L1/AC6/ADRs"
+}

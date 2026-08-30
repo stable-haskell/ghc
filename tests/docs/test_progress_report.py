@@ -207,6 +207,11 @@ class ProgressReportTests(unittest.TestCase):
         self.assertIn("Message.o", self.source)
         self.assertIn("231000Z", self.source)
         self.assertIn("stage1_macho_symtab_reloc_metadata_nondet", self.source)
+        self.assertIn("003000Z", self.source)
+        self.assertIn("004000Z", self.source)
+        self.assertIn("bootstrap_ghc_9_8_4_unique_nondeterminism_in_stage1_codegen", self.source)
+        self.assertIn("nonDetCmpUnique", self.source)
+        self.assertIn("showUnique", self.source)
 
     def test_local_links_resolve(self) -> None:
         for href in self.parser.hrefs:

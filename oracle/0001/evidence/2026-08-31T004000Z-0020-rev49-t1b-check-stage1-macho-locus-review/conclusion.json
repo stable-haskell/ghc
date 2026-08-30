@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "locus-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-31T004000Z-0020-rev49-t1b-check-stage1-macho-locus-review",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "implementation_permitted": false,
+  "minimal_permitted_fix": null,
+  "heavy_build_permitted": false,
+  "classes_share_one_lever": true,
+  "single_causal_lever_proven": true,
+  "shared_causal_lever": "bootstrap_ghc_9_8_4_unique_nondeterminism_in_stage1_codegen",
+  "ac6": false,
+  "push": false,
+  "did_not_implement": true,
+  "did_not_launch": true,
+  "next_evidence_gap": "Name the single minimal reviewed fix surface (or explicitly authorized sequenced levers) that closes both Message Ord/Set.toList and NoRegs UniqSM/showUnique residuals without broadening Option A/T1b/L1/AC6/ADRs"
+}
