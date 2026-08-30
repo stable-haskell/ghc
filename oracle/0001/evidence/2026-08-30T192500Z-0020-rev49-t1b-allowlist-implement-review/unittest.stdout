@@ -1,0 +1,24 @@
+test_evidence_forbids_option_a_and_premature_t1_edit (tests.provenance.test_t1_check_haddock_hpc_sticky_170000Z.T1CheckStickyCharacterizationTests) ... ok
+test_fact_haddock_sticky_subst_explains_check_src_hash (tests.provenance.test_t1_check_haddock_hpc_sticky_170000Z.T1CheckStickyCharacterizationTests) ... ok
+test_fact_hpc_bin_sticky_subst_explains_check_src_hash (tests.provenance.test_t1_check_haddock_hpc_sticky_170000Z.T1CheckStickyCharacterizationTests) ... ok
+test_fact_l1_stage1_noregs_still_closed (tests.provenance.test_t1_check_haddock_hpc_sticky_170000Z.T1CheckStickyCharacterizationTests) ... ok
+test_fact_t1_tool_paths_hi_still_closed (tests.provenance.test_t1_check_haddock_hpc_sticky_170000Z.T1CheckStickyCharacterizationTests) ... ok
+test_normalize_rewrites_haddock_api_scratch_to_declared (tests.provenance.test_t1_check_haddock_hpc_sticky_170000Z.T1bAllowlistFailingFirstTests) ... ok
+test_normalize_rewrites_hpc_bin_scratch_to_declared (tests.provenance.test_t1_check_haddock_hpc_sticky_170000Z.T1bAllowlistFailingFirstTests) ... ok
+test_make_fallback_scratch_matches_l1_check (tests.provenance.test_tool_paths_sticky_hi_162000Z.ToolPathsNormalizeFailingFirstTests) ... ok
+test_negative_noop_when_already_declared (tests.provenance.test_tool_paths_sticky_hi_162000Z.ToolPathsNormalizeFailingFirstTests) ... ok
+test_negative_paths_cabal_never_collected (tests.provenance.test_tool_paths_sticky_hi_162000Z.ToolPathsNormalizeFailingFirstTests) ... ok
+test_negative_resolve_refuses_bare_unmatched_out (tests.provenance.test_tool_paths_sticky_hi_162000Z.ToolPathsNormalizeFailingFirstTests) ... ok
+test_normalize_scratch_paths_to_declared_before_compile (tests.provenance.test_tool_paths_sticky_hi_162000Z.ToolPathsNormalizeFailingFirstTests) ... ok
+test_resolve_declared_out_from_real_drv (tests.provenance.test_tool_paths_sticky_hi_162000Z.ToolPathsNormalizeFailingFirstTests) ... ok
+test_resolve_from_live_out_first_build_and_check (tests.provenance.test_tool_paths_sticky_hi_162000Z.ToolPathsNormalizeFailingFirstTests) ... ok
+test_evidence_forbids_option_a_broaden (tests.provenance.test_tool_paths_sticky_hi_162000Z.ToolPathsStickyProofTests) ... ok
+test_fact_subst_md5_explains_check_src_hash (tests.provenance.test_tool_paths_sticky_hi_162000Z.ToolPathsStickyProofTests) ... ok
+test_document_is_self_contained_and_accessible (tests.docs.test_progress_report.ProgressReportTests) ... ok
+test_local_links_resolve (tests.docs.test_progress_report.ProgressReportTests) ... ok
+test_required_sections_and_current_gate_are_present (tests.docs.test_progress_report.ProgressReportTests) ... ok
+
+----------------------------------------------------------------------
+Ran 19 tests in 1.399s
+
+OK

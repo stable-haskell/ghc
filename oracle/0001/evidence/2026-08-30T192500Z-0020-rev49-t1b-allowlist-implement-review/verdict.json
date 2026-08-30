@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial-review-verdict",
+  "not_an_oracle": true,
+  "package_id": "2026-08-30T192500Z-0020-rev49-t1b-allowlist-implement-review",
+  "subject": "T1b allowlist extend Paths_haddock_api.hs + Paths_hpc_bin.hs only",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "implement_now": true,
+  "heavy_build": false,
+  "ac6": false,
+  "push": false,
+  "option_a_broadened": false,
+  "l1_altered": false,
+  "discovery_wire_altered": false,
+  "errata": [
+    "unit gates only; no heavy nix-build --check in implement commit",
+    "AC6 remains false",
+    "stage1 .o nondet and sampled s2 propagation unchanged"
+  ]
+}

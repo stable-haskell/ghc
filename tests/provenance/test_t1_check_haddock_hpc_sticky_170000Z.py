@@ -126,13 +126,8 @@ class T1CheckStickyCharacterizationTests(unittest.TestCase):
 
 
 class T1bAllowlistFailingFirstTests(unittest.TestCase):
-    """Red until Paths_haddock_api / Paths_hpc_bin are allowlisted (post-review).
+    """T1b allowlist: Paths_haddock_api / Paths_hpc_bin normalize like T1 tools."""
 
-    expectedFailure keeps make check green while the allowlist gap remains;
-    remove the decorator when T1b is ACCEPT-implemented.
-    """
-
-    @unittest.expectedFailure
     def test_normalize_rewrites_haddock_api_scratch_to_declared(self) -> None:
         mod = load_normalize_mod()
         self.assertIsNotNone(mod)
@@ -164,7 +159,6 @@ class T1bAllowlistFailingFirstTests(unittest.TestCase):
             self.assertNotIn(CH, new)
             self.assertEqual(cabal.read_text(), cabal_body)
 
-    @unittest.expectedFailure
     def test_normalize_rewrites_hpc_bin_scratch_to_declared(self) -> None:
         mod = load_normalize_mod()
         self.assertIsNotNone(mod)

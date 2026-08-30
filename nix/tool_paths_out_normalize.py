@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""T1 (162500Z ACCEPT): pre-compile normalize tool Paths_$out to drv-declared out.
+"""T1/T1b: pre-compile normalize tool Paths_$out to drv-declared out.
 
 Nix Darwin/--check hash-rewrites scratch $out after compile, leaving tool
 Paths_*.hi src_hash stamped from scratch-hash source while final .hs embeds
 the declared out. Normalize Cabal-generated tool Paths_*.hs to the
 drv-declared output path *before* ghc so src_hash matches post-rewrite.
 
-Allowlist only: Paths_alex / Paths_happy / Paths_hsc2hs / Paths_happy_lib.
+T1 (162500Z ACCEPT): Paths_alex / Paths_happy / Paths_hsc2hs / Paths_happy_lib.
+T1b (192500Z ACCEPT-WITH-ERRATA): also Paths_haddock_api / Paths_hpc_bin.
 Does NOT broaden Cabal Option A (eeee). Does NOT alter L1.
 
 Declared out MUST come from .drv parse (or explicit test kwarg). Never treat
@@ -39,6 +40,9 @@ TOOL_PATHS_BASENAMES = frozenset(
         "Paths_happy.hs",
         "Paths_hsc2hs.hs",
         "Paths_happy_lib.hs",
+        # T1b: same sticky class as T1 tools (170000Z / 171000Z / 192500Z).
+        "Paths_haddock_api.hs",
+        "Paths_hpc_bin.hs",
     }
 )
 _NIX32 = "0123456789abcdfghijklmnpqrsvwxyz"

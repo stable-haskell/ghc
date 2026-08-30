@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5036,
+  "file_count": 5039,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 138468,
-      "sha256": "6872ba7440e61cf0cb1ff64fec875f186ee5ed2759f5b26fc3ceda2c44e942df"
+      "bytes": 139024,
+      "sha256": "626a2938f6d6b6468e692e9a4bad980e99be9a9de08a409fc13fe3d42e414cd4"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -521,8 +521,8 @@
     },
     {
       "path": "nix/tool_paths_out_normalize.py",
-      "bytes": 10516,
-      "sha256": "b563b62da022ce7dcb4c4df88f68c2916f42330705dd429f7d330d5cf023ff5a"
+      "bytes": 10718,
+      "sha256": "61dd1e072296d81af877465325fbebbe9a560fb3333134c7444b3f676ef2bc58"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -23755,6 +23755,21 @@
       "sha256": "4ac6b062fc6bcd964527c6bd0a17969b9768091a580392e39e901ff258cfc035"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T192500Z-0020-rev49-t1b-allowlist-implement-review/REVIEW.md",
+      "bytes": 340,
+      "sha256": "f791cc0afa22c9deeeb06f636c21f294526fe6ee3da771fdd8f6957e9cd94501"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T192500Z-0020-rev49-t1b-allowlist-implement-review/unittest.stdout",
+      "bytes": 2709,
+      "sha256": "4613b9e9d1677ac5d5f1cdd22014edd5126aec4ac3dca39cc2967fdd40f9a258"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T192500Z-0020-rev49-t1b-allowlist-implement-review/verdict.json",
+      "bytes": 634,
+      "sha256": "a26ccf05b503518e12e917d37c6cac018eeadab3f1a1e0dcfc4b76c1472255d0"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -25176,8 +25191,8 @@
     },
     {
       "path": "tests/provenance/test_t1_check_haddock_hpc_sticky_170000Z.py",
-      "bytes": 8022,
-      "sha256": "2668a423d37249b940e5b3fe76603ed68b57900f392f64e23bc8ffdc1c51a97d"
+      "bytes": 7822,
+      "sha256": "74c9be6b36866e9b8cfea0d08c6e0bd5be16fc049dbcfe1cec42cff74a5500ab"
     },
     {
       "path": "tests/provenance/test_tool_paths_sticky_hi_162000Z.py",
