@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-30T134500Z-0020-rev49-l1-rts-headers-inject-I-adversarial-review",
+  "reviewer": "independent-subagent",
+  "agent_id": "48ceba38-d092-4ff2-83bb-82de48e48ddc",
+  "bound_head": "16ea923",
+  "bound_evidence": "2026-08-30T133500Z-0020-rev49-platform-noregs-argv-cpp-i-order",
+  "subject": "L1_optp_inject_materialized_rts_headers_I",
+  "verdict": "ACCEPT",
+  "implement_permitted": true,
+  "implement_permitted_scoped": "L1_only",
+  "rule14_validation_recommended": true,
+  "rule14_permitted_after_gates": true,
+  "option_a_broadened": false,
+  "ac6": false,
+  "push": false,
+  "file_function_allowlist": [
+    {
+      "path": "nix/optp_out_stable.py",
+      "regions": [
+        "materialize_include_tree",
+        "NEW parse_package_conf_include_dirs",
+        "NEW find_rts_headers_out_include_dirs",
+        "NEW inject_rts_headers_shadow_include",
+        "stabilize_out_rooted_includes_and_outdirs"
+      ]
+    }
+  ],
+  "protected_surfaces": [
+    "nix/paths_out_placeholder.py Cabal-only",
+    "Paths_alex/happy/hsc2hs",
+    "GHC sources",
+    "oracle/expected",
+    "package.conf files (read-only)",
+    "existing materialize predicates extend-only"
+  ],
+  "mandatory_extension": "materialize_include_tree must recurse (os.walk); flat iterdir misses stg/ and rts/storage/",
+  "p0": [],
+  "p1": [
+    "Package .conf include-dirs text format coupling (pin captured conf in unit test; no-op on parse failure)"
+  ],
+  "p2": [
+    "Recursive materialize I/O cost bounded by atomic_copy dedup; measure on Rule-14"
+  ],
+  "p0_count": 0,
+  "p1_count": 1,
+  "p2_count": 1,
+  "text": "ACCEPT L1: inject materialized rts-headers -I after stabilize rewrite. Recursive materialize required. Rule-14 after unit/dry-run gates. No Option A broaden."
+}

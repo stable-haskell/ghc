@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T134500Z-0020-rev49-l1-rts-headers-inject-I-adversarial-review",
+  "verdict": "ACCEPT",
+  "implement_permitted": true,
+  "locus": "L1_optp_inject_materialized_rts_headers_I",
+  "rule14_after_gates": true,
+  "ac6": false
+}
