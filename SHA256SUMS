@@ -4751,11 +4751,11 @@ ed97774f62dff1d50b9cd76208cfed3199d5ea78f9e07b29b249014c742f765d  oracle/0001/ev
 f791cc0afa22c9deeeb06f636c21f294526fe6ee3da771fdd8f6957e9cd94501  oracle/0001/evidence/2026-08-30T192500Z-0020-rev49-t1b-allowlist-implement-review/REVIEW.md
 4613b9e9d1677ac5d5f1cdd22014edd5126aec4ac3dca39cc2967fdd40f9a258  oracle/0001/evidence/2026-08-30T192500Z-0020-rev49-t1b-allowlist-implement-review/unittest.stdout
 a26ccf05b503518e12e917d37c6cac018eeadab3f1a1e0dcfc4b76c1472255d0  oracle/0001/evidence/2026-08-30T192500Z-0020-rev49-t1b-allowlist-implement-review/verdict.json
-57ddc03f50bdc5e0eca8a0b991162f2f18cd7473a90db98dbc8a230c2612d4e7  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/AUTHORIZED
+ea097ace2cb265b4ac4c2fa7e0835269a0a38eca337374b0b76bd8f5bfdb8b60  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/AUTHORIZED
 4f372e39e5424657d86ece008ad7b1e8f37627b427e3e52b1b55a143ae87b825  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/README.md
 609b9c69d38bfeef40b5c2eb46925335465a33ac188d8a0130c69cfafde20c97  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/preflight.md
 f89e1d39d5295959d5db419f1cd0d84cc02a315c7d96e3cae2021a4f3da716be  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/reattach_supervise.py
-021e791d724fbee00dc9ca75443291fb94006c0a70ce3f4a8b4f3ebe52925395  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/retry-package.json
+494b7509104439e86ce67334042452c98f661130afbe047e93be42753270c008  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/retry-package.json
 80c75865011efada825b0d7b0a5181345335ba07c95f60602619641a773183c0  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/serial-gates/package-make-check-20260830T195500Z.log
 dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/serial-gates/package-make-check-20260830T195500Z.marker
 ba2fd424880a30a7c4c1564fa0d7b52b29a7f7e7b027b36855c4d9a68afbea7d  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/serial-gates/package-make-ready-20260830T195500Z.log

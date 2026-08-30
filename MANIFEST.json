@@ -23772,7 +23772,7 @@
     {
       "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/AUTHORIZED",
       "bytes": 449,
-      "sha256": "57ddc03f50bdc5e0eca8a0b991162f2f18cd7473a90db98dbc8a230c2612d4e7"
+      "sha256": "ea097ace2cb265b4ac4c2fa7e0835269a0a38eca337374b0b76bd8f5bfdb8b60"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/README.md",
@@ -23792,7 +23792,7 @@
     {
       "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/retry-package.json",
       "bytes": 3149,
-      "sha256": "021e791d724fbee00dc9ca75443291fb94006c0a70ce3f4a8b4f3ebe52925395"
+      "sha256": "494b7509104439e86ce67334042452c98f661130afbe047e93be42753270c008"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/serial-gates/package-make-check-20260830T195500Z.log",
