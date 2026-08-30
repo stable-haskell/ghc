@@ -1,0 +1,6 @@
+package=ghc-9.14
+compiler=ghc-9.8.4
+compilerFlavor=GHC
+hostPlatform=Platform AArch64 OSX
+buildDir=/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build
+setupConfig=/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/ghc-9.14/setup-config

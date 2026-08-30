@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "kind": "platform-noregs-argv-cpp-i-order-characterization",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T133500Z-0020-rev49-platform-noregs-argv-cpp-i-order",
+  "bound_head_parent": "912958f",
+  "parent_review": "2026-08-30T132000Z-0020-rev49-opaque-usagefile-out-stabilization-adversarial-review",
+  "parent_proof": "2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence",
+  "method": "zero_heavy_lbi_render_plus_optp_dry_run_plus_bootstrap_cpp_probe",
+  "heavy_build": false,
+  "baseline_out": "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14",
+  "facts": [
+    {
+      "id": "F1_lbi_no_rts_headers_I",
+      "statement": "Cabal-3.17.0.1 LBI render of preserved ghc-9.14 setup-config yields 84 argv tokens with -package-id rts-headers-1.0.3 and zero -I paths containing rts-headers."
+    },
+    {
+      "id": "F2_rts_headers_abs_in_package_conf",
+      "statement": "rts-headers-1.0.3.conf include-dirs is the absolute baseline $out/.../rts-headers-1.0.3/include path; that is the first absolute rts-headers appearance in the Platform compile inputs."
+    },
+    {
+      "id": "F3_optp_shadows_autogen_not_rts",
+      "statement": "optp stabilize/full transform on the LBI argv shadows autogen/global-autogen/build -I into .p-det-optp-out-stable and shadows -optP -include cabal_macros.h; -package-id rts-headers-1.0.3 is unchanged; no rts-headers -I is introduced or rewritten."
+    },
+    {
+      "id": "F4_cmdline_I_order",
+      "statement": "On bootstrap GHC 9.8.4, earlier cmdline -I wins for #include \"stg/MachRegs.h\" and determines addDependentFile/UsageFile path."
+    },
+    {
+      "id": "F5_cmdline_I_beats_package_include_dirs",
+      "statement": "On GHC 9.8.4, cmdline -I is searched before package-db include-dirs; with -Iuser plus -package-id whose include-dirs=pkg, UsageFile records user/stg/MachRegs.h; package-only records pkg/stg/MachRegs.h."
+    },
+    {
+      "id": "F6_relative_shadow_already_used_for_macros",
+      "statement": "NoRegs UsageFile already records cabal_macros.h under relative .p-det-optp-out-stable/... (store-hash-free), proving relative include paths are acceptable UsageFile metadata for this writer."
+    }
+  ],
+  "inferences": [
+    {
+      "id": "I1_extend_materialize_predicate_insufficient",
+      "statement": "132000Z provisional allowlist extending _is_materialize_include_suffix alone cannot fire: no rts-headers -I exists on the Cabal/optp argv to rewrite."
+    },
+    {
+      "id": "I2_inject_shadow_I_can_replace_usagefile_path_only",
+      "statement": "Materializing rts-headers include tree into SHADOW and injecting -I<shadow> (cmdline, before package includes) would make UsageFile record the shadow path while CPP still reads identical header bytes — metadata-only change."
+    }
+  ],
+  "hypotheses": [
+    {
+      "id": "H1_nix_check_self_ref_timing",
+      "statement": "Unchanged from 114900Z: exact nix --check self-reference rewrite timing vs GHC hash/write remains unpinned."
+    }
+  ],
+  "single_minimal_locus_for_review": {
+    "id": "L1_optp_inject_materialized_rts_headers_I",
+    "statement": "In nix/optp_out_stable.py, when argv contains -package-id rts-headers-* and package-db include-dirs under $out, materialize that include tree into SHADOW and inject -I<relative-shadow> so UsageFile paths become store-hash-free without changing header bytes.",
+    "not": [
+      "broaden paths_out_placeholder / Option A",
+      "patch GHC",
+      "recompute iface hash post-write",
+      "rewrite package.conf as the primary locus (alternate, larger coupling)"
+    ]
+  },
+  "fix_proposed": false,
+  "option_a_broadened": false,
+  "ac6": false
+}

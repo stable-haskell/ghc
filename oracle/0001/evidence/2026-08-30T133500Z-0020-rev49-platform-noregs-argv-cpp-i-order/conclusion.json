@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "kind": "platform-noregs-argv-cpp-i-order-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T133500Z-0020-rev49-platform-noregs-argv-cpp-i-order",
+  "heavy_build": false,
+  "rts_headers_on_cmdline_I": false,
+  "rts_headers_via_package_id": true,
+  "cpp_cmdline_I_beats_package_include_dirs": true,
+  "single_locus_ready_for_review": "L1_optp_inject_materialized_rts_headers_I",
+  "fix_implemented": false,
+  "option_a_broadened": false,
+  "ac6": false,
+  "next": "Fresh independent adversarial review of L1 only; implement only if ACCEPT."
+}

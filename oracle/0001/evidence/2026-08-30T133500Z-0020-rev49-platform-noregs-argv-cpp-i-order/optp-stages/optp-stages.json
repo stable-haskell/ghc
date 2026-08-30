@@ -1,0 +1,55 @@
+{
+  "method": "stabilize_out_rooted_includes_and_outdirs",
+  "pre_I": [
+    "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen",
+    "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/global-autogen",
+    "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build",
+    ".",
+    "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/."
+  ],
+  "post_I": [
+    ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen",
+    ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/global-autogen",
+    ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build",
+    ".",
+    ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build"
+  ],
+  "pre_has_rts_headers_I": false,
+  "post_has_rts_headers_I": false,
+  "pre_package_id_rts_headers": true,
+  "post_package_id_rts_headers": true,
+  "package_id_unchanged": true,
+  "autogen_pre_shadowed": false,
+  "autogen_post_shadowed": true,
+  "created_shadow_dirs_sample": [
+    "/private/tmp/platform-argv-lbi/workdir/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build",
+    "/private/tmp/platform-argv-lbi/workdir/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/extra-compilation-artifacts/hie",
+    "/private/tmp/platform-argv-lbi/workdir/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen",
+    "/private/tmp/platform-argv-lbi/workdir/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen",
+    "/private/tmp/platform-argv-lbi/workdir/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/PackageInfo_ghc.hs",
+    "/private/tmp/platform-argv-lbi/workdir/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/Paths_ghc.hs",
+    "/private/tmp/platform-argv-lbi/workdir/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h",
+    "/private/tmp/platform-argv-lbi/workdir/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/global-autogen",
+    "/private/tmp/platform-argv-lbi/workdir/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/global-autogen",
+    "/private/tmp/platform-argv-lbi/workdir/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build"
+  ],
+  "exec_override": null,
+  "copyback_len": 2,
+  "full_transform": "ok",
+  "full_post_I": [
+    ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen",
+    ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/global-autogen",
+    ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build",
+    "/private/tmp/platform-argv-lbi/workdir",
+    ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build"
+  ],
+  "full_post_has_rts_I": false,
+  "full_package_id_rts": true,
+  "full_optP_macros_shadow": true,
+  "full_optP_sample": [
+    "-DBOOTSTRAPPING",
+    "-DCAN_LOAD_DLL",
+    "-include",
+    ".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h"
+  ]
+}
