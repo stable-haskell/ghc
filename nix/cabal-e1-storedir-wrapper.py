@@ -359,6 +359,26 @@ def paths_placeholder_src() -> str:
     raise ValueError("paths placeholder path missing")
 
 
+def tool_paths_normalize_src() -> str:
+    """162500Z T1: tool Paths normalize module beside optp in e4-*-ghc/bin."""
+    env = os.environ.get("GHC_JVM_TOOL_PATHS_NORMALIZE", "")
+    if env:
+        if not os.path.isfile(env):
+            raise ValueError("GHC_JVM_TOOL_PATHS_NORMALIZE is not a file")
+        if contains_sandbox_nonce(env):
+            raise ValueError("GHC_JVM_TOOL_PATHS_NORMALIZE has sandbox nonce")
+        return os.path.realpath(env)
+    sibling = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "tool_paths_out_normalize.py"
+    )
+    if os.path.isfile(sibling):
+        real = os.path.realpath(sibling)
+        if contains_sandbox_nonce(real):
+            raise ValueError("tool paths normalize sibling has sandbox nonce")
+        return real
+    raise ValueError("tool paths normalize path missing")
+
+
 def _copy_byte_identical(src: str, dest: str, label: str) -> None:
     shutil.copyfile(src, dest)
     with open(src, "rb") as fh:
@@ -421,6 +441,9 @@ def materialize_host_farm(given_ghc: str, wrap_bin: str, out: str) -> dict:
     ph_src = paths_placeholder_src()
     dest_ph = os.path.join(wrap_bin, "paths_out_placeholder.py")
     _copy_byte_identical(ph_src, dest_ph, "materialize_host_farm paths placeholder")
+    tn_src = tool_paths_normalize_src()
+    dest_tn = os.path.join(wrap_bin, "tool_paths_out_normalize.py")
+    _copy_byte_identical(tn_src, dest_tn, "materialize_host_farm tool paths normalize")
     python = os.path.realpath(sys.executable)
     ghc = os.path.join(wrap_bin, "ghc")
     with open(ghc, "w", encoding="utf-8") as fh:
@@ -465,6 +488,11 @@ def materialize_bootstrap_farm(given_ghc: str, wrap_bin: str, out: str) -> dict:
     ph_src = paths_placeholder_src()
     dest_ph = os.path.join(wrap_bin, "paths_out_placeholder.py")
     _copy_byte_identical(ph_src, dest_ph, "materialize_bootstrap_farm paths placeholder")
+    tn_src = tool_paths_normalize_src()
+    dest_tn = os.path.join(wrap_bin, "tool_paths_out_normalize.py")
+    _copy_byte_identical(
+        tn_src, dest_tn, "materialize_bootstrap_farm tool paths normalize"
+    )
     python = os.path.realpath(sys.executable)
     ghc = os.path.join(wrap_bin, "ghc")
     with open(ghc, "w", encoding="utf-8") as fh:

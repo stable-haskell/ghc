@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "review_id": "2026-08-30T163500Z-0020-rev49-tool-paths-t1-discovery-wire-adversarial-review",
+  "reviewer": "independent-subagent",
+  "bound_head": "639fab34fa74f303ecf2637e4198727032b632bf",
+  "bound_implement": "2026-08-30T163000Z-0020-rev49-tool-paths-t1-implement-discovery-wire",
+  "bound_prior_accept": "2026-08-30T162500Z-0020-rev49-tool-paths-t1-normalize-adversarial-review",
+  "bound_proof": "2026-08-30T162000Z-0020-rev49-tool-paths-sticky-hi-proof",
+  "subject": "T1_discovery_wire_vs_162500Z_mandatory_declared_out",
+  "verdict": "ACCEPT",
+  "implement_wire_permitted": true,
+  "implement_wire_scoped": "T1_darwin_hash_rewrite_check_only",
+  "option_a_broadened": false,
+  "l1_altered": false,
+  "eeee_for_tools": false,
+  "ac6": false,
+  "push": false,
+  "rule14_permitted_after_gates": true,
+  "progress_html": {
+    "edited": false,
+    "note": "063500Z/065500Z markers must remain in docs/progress/index.html; this review does not edit progress"
+  },
+  "verify": {
+    "file_sha256_matches_163000Z_implement": true,
+    "native_ghc_nix_exports_TOOL_PATHS_NORMALIZE_only": true,
+    "native_ghc_nix_no_ORACLE_DRV_bake": true,
+    "resolve_never_returns_unmatched_live_out": true,
+    "make_fallback_scratch_crac99dk_0rrzas9h_equals_hnaca7la": true,
+    "scratch_hnaca7la_unique_across_store_oracle_drvs": true,
+    "option_a_PLACEHOLDER_PATHS_BASENAMES_cabal_only": true,
+    "tool_allowlist_paths_alex_happy_hsc2hs_happy_lib_only": true,
+    "optp_t1_hook_separate_from_option_a_and_l1": true,
+    "e4_sibling_copy_present": true,
+    "datadir_like_090000Z_p0": false,
+    "linux_chroot_claimed": false
+  },
+  "facts": [
+    "FACT: 162500Z ACCEPT required declared-out via .drv parse; forbidden using rewritten $out / placeholder \"out\" / literal declared-out hash in builder env / eeee as the rewrite target",
+    "FACT: bound 163000Z implement records bake of finalAttrs.finalPackage.drvPath into builder env → infinite recursion (drv hash fixed-point); overrideAttrs embedding base.drvPath binds Derive(out) of a different drv than the live build out",
+    "FACT: HEAD 639fab3 ships nix/tool_paths_out_normalize.py with resolve_declared_out_from_live_out: match live $out to Derive(out) OR makeFallbackPath(drv,declared) scratch, then return parsed declared; optional GHC_JVM_ORACLE_DRV for tests; unmatched live out raises",
+    "FACT: native-ghc.nix exports GHC_JVM_TOOL_PATHS_NORMALIZE only; no GHC_JVM_ORACLE_DRV bake (sha256 4943e97c… matches 163000Z)",
+    "FACT: make_fallback_scratch(crac99dk…drv, 0rrzas9h…out) == hnaca7la…out; among 77 local *-ghc-jvm-native-oracle-9.14.drv files, scratch hnaca7la maps uniquely to declared 0rrzas9h",
+    "FACT: PLACEHOLDER_PATHS_BASENAMES remains {Paths_Cabal.hs, Paths_Cabal_syntax.hs}; TOOL_PATHS_BASENAMES is tool-only; optp T1 hook is separate from apply_paths_out_placeholder and inject_rts_headers_shadow_include",
+    "FACT: cabal-e1-storedir-wrapper materialize_host_farm / materialize_bootstrap_farm sibling-copy tool_paths_out_normalize.py",
+    "FACT: tests/provenance/test_tool_paths_sticky_hi_162000Z.py covers normalize, Cabal-negative, drv-parse, bare-out refusal, make_fallback_scratch, live-out first-build and --check; 163000Z claims 9/9 OK",
+    "FACT: this review did not launch builds, edit production nix/tests/goals/oracles/L1/Option A, push, or claim AC6; docs/progress/index.html was not edited"
+  ],
+  "inferences": [
+    "INFERENCE: Discovery is not a silent fallback to os.environ['out'] as declared; $out is only a lookup key into .drv Derive(out), satisfying 162500Z runtime_api intent when self drvPath cannot be baked",
+    "INFERENCE: Under Darwin --check, builder $out is already the scratch path (inputRewrites); matching makeFallbackPath then rewriting tool Paths to declared out keeps datadir a real existing baseline store path (unlike 090000Z eeee)",
+    "INFERENCE: Forced bake-wire deviation is an equivalent of 162500Z mandatory resolution for the Darwin hash-rewrite --check locus, not a weakening of declared-out or allowlist invariants",
+    "INFERENCE: Linux chroot / non-readable .drv store remains unproven; T1 wire stays Darwin-scoped (carry 162500Z P1)"
+  ],
+  "mandatory_declared_out_resolution_delta": {
+    "162500Z_wire": "GHC_JVM_ORACLE_DRV=unsafeDiscardStringContext finalAttrs.finalPackage.drvPath",
+    "bake_status": "impossible_per_bound_implement_facts",
+    "accepted_equivalent": "live $out match Derive(out) OR makeFallbackPath scratch → .drv parse; optional GHC_JVM_ORACLE_DRV for tests",
+    "rewrite_target": "drv-declared out only",
+    "forbidden_still": [
+      "using unmatched $out as declared",
+      "builtins.placeholder \"out\" as declared",
+      "GHC_JVM_DECLARED_OUT embedding declared out hash in rewritten builder surfaces",
+      "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee for tool Paths"
+    ]
+  },
+  "p0": [],
+  "p1": [
+    "Darwin hash-rewrite --check only: discovery needs readable oracle .drv files in /nix/store; Linux chroot sandbox may not — do not claim Linux without a separate resolution proof (carry 162500Z)",
+    "Production no longer bakes ORACLE_DRV; correctness depends on unique Derive(out)/makeFallbackPath match for the live $out — fail-closed on zero/ambiguous hits, but residual sticky-hi Rule-14 still required to prove end-to-end"
+  ],
+  "p2": [
+    "iter_oracle_drv_declared_pairs globs all matching .drv names (tens today); acceptable at normalize time, not a semantic risk while uniqueness holds",
+    "Allowlist still includes Paths_happy_lib.hs; absent modules remain collect no-ops"
+  ],
+  "p0_count": 0,
+  "p1_count": 2,
+  "p2_count": 2,
+  "text": "ACCEPT discovery wire as 162500Z declared-out equivalent for Darwin --check: bake impossible; $out is match key only; .drv-parse still supplies rewrite target; Option A/L1/eeee untouched. Rule-14 after gates. No AC6/push. Keep 063500Z/065500Z in progress HTML."
+}

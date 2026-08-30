@@ -143,6 +143,7 @@ stdenv.mkDerivation {
     export GHC_JVM_CABAL=${cabalInstall317}/bin/cabal
     export GHC_JVM_OPTP_HELPER=${./optp_out_stable.py}
     export GHC_JVM_PATHS_OUT_PLACEHOLDER=${./paths_out_placeholder.py}
+    export GHC_JVM_TOOL_PATHS_NORMALIZE=${./tool_paths_out_normalize.py}
     exec python3 ${./cabal-e1-storedir-wrapper.py} --offline "\$@"
     EOF
     chmod +x _build/cabal/bin/cabal
@@ -192,3 +193,7 @@ stdenv.mkDerivation {
     license = lib.licenses.bsd3;
   };
 }
+# T1 declared-out: self drvPath cannot be baked (finalAttrs infinite recursion;
+# overrideAttrs binds a *different* drv's out). Runtime resolves via .drv parse
+# after matching $out to Derive(out) or Nix makeFallbackPath scratch (Darwin
+# --check). See nix/tool_paths_out_normalize.py.

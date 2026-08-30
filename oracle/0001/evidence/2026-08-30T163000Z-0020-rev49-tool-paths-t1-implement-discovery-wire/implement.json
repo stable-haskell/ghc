@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "kind": "t1_implement_evidence",
+  "goal_id": "0020",
+  "evidence_id": "2026-08-30T163000Z-0020-rev49-tool-paths-t1-implement-discovery-wire",
+  "bound_review": "2026-08-30T162500Z-0020-rev49-tool-paths-t1-normalize-adversarial-review",
+  "bound_proof": "2026-08-30T162000Z-0020-rev49-tool-paths-sticky-hi-proof",
+  "head_at_package": "639fab34fa74f303ecf2637e4198727032b632bf",
+  "option_a_broadened": false,
+  "l1_altered": false,
+  "eeee_for_tools": false,
+  "ac6": false,
+  "push": false,
+  "heavy_build": false,
+  "declared_out_resolution": {
+    "review_wire": "GHC_JVM_ORACLE_DRV=unsafeDiscardStringContext finalAttrs.finalPackage.drvPath",
+    "bake_status": "impossible",
+    "bake_facts": [
+      "FACT: finalAttrs.finalPackage.drvPath in builder env infinite-recurses (drv hash fixed-point)",
+      "FACT: overrideAttrs embedding base.drvPath evals but resolves Derive(out) of a *different* drv than the build out",
+      "FACT: Nix makeFallbackPath(drv, declared) scratch uniquely matched L1 check alternate hnaca7la from crac99dk+0rrzas9h"
+    ],
+    "implemented_equivalent": "discover matching oracle .drv by equating live $out to Derive(out) or makeFallbackPath scratch, then parse Derive(out); optional GHC_JVM_ORACLE_DRV override for tests",
+    "darwin_scoped": true,
+    "linux_chroot_unclaimed": true
+  },
+  "new_drv": "/nix/store/37vifr7rz826fz2j6v2w1fj2ym00rzk1-ghc-jvm-native-oracle-9.14.drv",
+  "file_sha256": {
+    "nix/tool_paths_out_normalize.py": "b563b62da022ce7dcb4c4df88f68c2916f42330705dd429f7d330d5cf023ff5a",
+    "nix/optp_out_stable.py": "5931f8c6cc4810eb9fe3258957a3e546a2ea4d2caf63b8d6ddd0174ae1422d86",
+    "nix/cabal-e1-storedir-wrapper.py": "487fbf0d0bef58b3f68a378776bd42bc2949cfabd4975239bb633e7790a8617e",
+    "nix/native-ghc.nix": "4943e97c8075e280db3fe05597e0615648eae536b1ded103487838813a13ee9b",
+    "tests/provenance/test_tool_paths_sticky_hi_162000Z.py": "62d824957dc9391ce9c62e43cef7edef9787703a35106e8d7ba9d735b2bbfaea"
+  },
+  "unit_tests": "tests.provenance.test_tool_paths_sticky_hi_162000Z \u2014 9/9 OK",
+  "allowlist_honored": true
+}

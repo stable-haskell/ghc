@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T163500Z-0020-rev49-tool-paths-t1-discovery-wire-adversarial-review",
+  "verdict": "ACCEPT",
+  "implement_wire_permitted": true,
+  "implement_wire_scoped": "T1_darwin_hash_rewrite_check_only",
+  "locus": "T1_discovery_wire_vs_162500Z_mandatory_declared_out",
+  "option_a_broadened": false,
+  "l1_altered": false,
+  "eeee_for_tools": false,
+  "mandatory_declared_out": "drv_parse_via_live_out_discovery_or_optional_ORACLE_DRV",
+  "162500Z_bake_wire": "impossible_equivalent_accepted",
+  "forbidden_declared_out": [
+    "unmatched $out as declared",
+    "placeholder out",
+    "literal out hash in builder env",
+    "eeee for tools"
+  ],
+  "file_allowlist_honored": [
+    "nix/tool_paths_out_normalize.py",
+    "nix/optp_out_stable.py",
+    "nix/native-ghc.nix",
+    "nix/cabal-e1-storedir-wrapper.py",
+    "tests/provenance/test_tool_paths_sticky_hi_162000Z.py"
+  ],
+  "p0_count": 0,
+  "p1_count": 2,
+  "p2_count": 2,
+  "rule14_permitted_after_gates": true,
+  "ac6": false,
+  "push": false,
+  "progress_063500Z_065500Z": "must_remain_in_progress_html_unedited"
+}

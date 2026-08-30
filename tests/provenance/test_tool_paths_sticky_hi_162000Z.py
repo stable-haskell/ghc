@@ -144,6 +144,64 @@ class ToolPathsNormalizeFailingFirstTests(unittest.TestCase):
             )
             self.assertEqual(found, [])
 
+    def test_resolve_declared_out_from_real_drv(self) -> None:
+        mod = load_normalize_mod()
+        self.assertIsNotNone(mod)
+        assert mod is not None
+        drv = "/nix/store/crac99dks70nj5yjj8w21mcmwndbpgxn-ghc-jvm-native-oracle-9.14.drv"
+        if not Path(drv).is_file():
+            self.skipTest("oracle drv absent")
+        out = mod.resolve_declared_out_from_drv(drv)
+        self.assertEqual(
+            out,
+            "/nix/store/0rrzas9hvjkyh0qm7aqimc4ks6sxk03x-ghc-jvm-native-oracle-9.14",
+        )
+
+    def test_negative_resolve_refuses_bare_unmatched_out(self) -> None:
+        mod = load_normalize_mod()
+        self.assertIsNotNone(mod)
+        assert mod is not None
+        import os
+
+        old_drv = os.environ.pop("GHC_JVM_ORACLE_DRV", None)
+        old_out = os.environ.get("out")
+        try:
+            os.environ["out"] = f"/nix/store/{'z' * 32}-{ORACLE}"
+            with self.assertRaises(ValueError):
+                mod.resolve_declared_out(None)
+            os.environ.pop("out", None)
+            with self.assertRaises(ValueError):
+                mod.resolve_declared_out(None)
+        finally:
+            if old_drv is not None:
+                os.environ["GHC_JVM_ORACLE_DRV"] = old_drv
+            if old_out is None:
+                os.environ.pop("out", None)
+            else:
+                os.environ["out"] = old_out
+
+    def test_make_fallback_scratch_matches_l1_check(self) -> None:
+        mod = load_normalize_mod()
+        self.assertIsNotNone(mod)
+        assert mod is not None
+        drv = "/nix/store/crac99dks70nj5yjj8w21mcmwndbpgxn-ghc-jvm-native-oracle-9.14.drv"
+        declared = f"/nix/store/{BH}-{ORACLE}"
+        scratch = f"/nix/store/{CH}-{ORACLE}"
+        if not Path(drv).is_file():
+            self.skipTest("oracle drv absent")
+        self.assertEqual(mod.make_fallback_scratch(drv, declared), scratch)
+
+    def test_resolve_from_live_out_first_build_and_check(self) -> None:
+        mod = load_normalize_mod()
+        self.assertIsNotNone(mod)
+        assert mod is not None
+        declared = f"/nix/store/{BH}-{ORACLE}"
+        scratch = f"/nix/store/{CH}-{ORACLE}"
+        drv = "/nix/store/crac99dks70nj5yjj8w21mcmwndbpgxn-ghc-jvm-native-oracle-9.14.drv"
+        if not Path(drv).is_file():
+            self.skipTest("oracle drv absent")
+        self.assertEqual(mod.resolve_declared_out_from_live_out(declared), declared)
+        self.assertEqual(mod.resolve_declared_out_from_live_out(scratch), declared)
 
 if __name__ == "__main__":
     unittest.main()

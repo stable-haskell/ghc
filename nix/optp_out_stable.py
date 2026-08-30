@@ -4757,6 +4757,45 @@ def main(argv: list[str] | None = None) -> int:
                     apply_paths_out_placeholder = _mod.apply_paths_out_placeholder
         if apply_paths_out_placeholder is not None:
             apply_paths_out_placeholder(list(expanded_for_diag), cwd)
+        # T1 (162500Z ACCEPT): tool Paths pre-compile normalize to drv-declared
+        # out BEFORE shadowing. Separate from Option A; never eeee; never L1.
+        apply_tool_paths_normalize = None
+        _tn_env = os.environ.get("GHC_JVM_TOOL_PATHS_NORMALIZE")
+        if _tn_env and os.path.isfile(_tn_env):
+            import importlib.util
+
+            _tspec = importlib.util.spec_from_file_location(
+                "tool_paths_out_normalize", _tn_env
+            )
+            _tmod = importlib.util.module_from_spec(_tspec)
+            assert _tspec.loader is not None
+            _tspec.loader.exec_module(_tmod)
+            apply_tool_paths_normalize = _tmod.normalize_tool_paths_hs_to_declared_out
+        else:
+            try:
+                from tool_paths_out_normalize import (  # type: ignore
+                    normalize_tool_paths_hs_to_declared_out as apply_tool_paths_normalize,
+                )
+            except ImportError:
+                import importlib.util
+                from pathlib import Path as _Path
+
+                _tp = _Path(__file__).resolve().parent / "tool_paths_out_normalize.py"
+                if _tp.is_file():
+                    _tspec = importlib.util.spec_from_file_location(
+                        "tool_paths_out_normalize", _tp
+                    )
+                    _tmod = importlib.util.module_from_spec(_tspec)
+                    assert _tspec.loader is not None
+                    _tspec.loader.exec_module(_tmod)
+                    apply_tool_paths_normalize = (
+                        _tmod.normalize_tool_paths_hs_to_declared_out
+                    )
+        if apply_tool_paths_normalize is not None and (
+            os.environ.get("GHC_JVM_ORACLE_DRV") or os.environ.get("out")
+        ):
+            # Resolve via optional ORACLE_DRV or live $out → .drv / scratch match.
+            apply_tool_paths_normalize(list(expanded_for_diag), cwd)
         ghc_args, source_dirs, exec_cwd = ghc_argv_after_transform(
             user,
             out,

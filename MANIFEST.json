@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4937,
+  "file_count": 4947,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 134035,
-      "sha256": "f72249490e088e5ab643e23d8a0c78cb2c48b824f7eb673fed292748c0b69847"
+      "bytes": 135298,
+      "sha256": "fbbfde9191861d3c21f2a15e29c652a543946a695263370f108c84cb0d2a0853"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -476,8 +476,8 @@
     },
     {
       "path": "nix/cabal-e1-storedir-wrapper.py",
-      "bytes": 21748,
-      "sha256": "485a6c7fd3091b2466914ac67a79d5c8c84c3de3f9799f9c5197729a3de086ae"
+      "bytes": 23006,
+      "sha256": "487fbf0d0bef58b3f68a378776bd42bc2949cfabd4975239bb633e7790a8617e"
     },
     {
       "path": "nix/cabal-install-317.nix",
@@ -496,13 +496,13 @@
     },
     {
       "path": "nix/native-ghc.nix",
-      "bytes": 6908,
-      "sha256": "f98f18b5521c491fc26f64906031700f56b1287bad769c516fe5070489023ada"
+      "bytes": 7267,
+      "sha256": "4943e97c8075e280db3fe05597e0615648eae536b1ded103487838813a13ee9b"
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 170675,
-      "sha256": "f8367d632ee3b31a762306cd31ca60569f9394f694e9777fbeab4aa7c5bc6585"
+      "bytes": 172599,
+      "sha256": "5931f8c6cc4810eb9fe3258957a3e546a2ea4d2caf63b8d6ddd0174ae1422d86"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -518,6 +518,11 @@
       "path": "nix/paths_srchash_capture.py",
       "bytes": 12458,
       "sha256": "0b2ffc2afe08c4c2fd63a7289ac2abf6842f454eac843c1832ac41de116c53dd"
+    },
+    {
+      "path": "nix/tool_paths_out_normalize.py",
+      "bytes": 10516,
+      "sha256": "b563b62da022ce7dcb4c4df88f68c2916f42330705dd429f7d330d5cf023ff5a"
     },
     {
       "path": "oracle/0001/contract.json",
@@ -23270,6 +23275,46 @@
       "sha256": "30721fbee3e0426f7d3193acc54ada828b00d3863b8158fb8bdc7f0b515e705b"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T162000Z-0020-rev49-tool-paths-sticky-hi-proof/README.md",
+      "bytes": 1462,
+      "sha256": "10e4c976836bbd2d40222861eba0a96f8e0ba4948923c06114259affab7c3ad1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T162000Z-0020-rev49-tool-paths-sticky-hi-proof/characterization.json",
+      "bytes": 2027,
+      "sha256": "95a9e8fcd48d4d20ec23ab883e89c3b3912d569af8d8f3486bc4c3a5d93641cd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T162000Z-0020-rev49-tool-paths-sticky-hi-proof/failing-first-red.log",
+      "bytes": 28,
+      "sha256": "bc1f43fb390c43cfa90f48764bd5c9ad0c43e1530f5d65e4e78e9fe644b16de4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T162000Z-0020-rev49-tool-paths-sticky-hi-proof/failing-first-with-expectedFailure.log",
+      "bytes": 2498,
+      "sha256": "7ecf8701a37ee2d6827782beb5fdf2b60293f6eba873c29f39fcb0ba1b4e79cc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T162000Z-0020-rev49-tool-paths-sticky-hi-proof/subst-md5.json",
+      "bytes": 311,
+      "sha256": "2a1c907e8052b2c4a7a289ee77b6edbc9176b6a282d75f9526b3fc6ff24511f1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T162500Z-0020-rev49-tool-paths-t1-normalize-adversarial-review/README.md",
+      "bytes": 1920,
+      "sha256": "9c981bc9a336e49d808cdf47acc700bdbed4894d8b8d90c55d1aa463dee54eaa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T162500Z-0020-rev49-tool-paths-t1-normalize-adversarial-review/conclusion.json",
+      "bytes": 883,
+      "sha256": "830ab39b596c3e65736a638da3fd9f34e6587b919fd7bc753aab82c119d809d4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T162500Z-0020-rev49-tool-paths-t1-normalize-adversarial-review/review.json",
+      "bytes": 6633,
+      "sha256": "c6d2a0f62f4b8248a8f9c8bfbf425b3391e3b60fad4f6342f718853ff2a4d00a"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -24688,6 +24733,11 @@
       "path": "tests/provenance/test_supervisor_launch_verification.py",
       "bytes": 3711,
       "sha256": "c28773f9a2473d81bce6509a2242a2bbfb85860fca3127ed8762f83121219b29"
+    },
+    {
+      "path": "tests/provenance/test_tool_paths_sticky_hi_162000Z.py",
+      "bytes": 8437,
+      "sha256": "62d824957dc9391ce9c62e43cef7edef9787703a35106e8d7ba9d735b2bbfaea"
     }
   ]
 }
