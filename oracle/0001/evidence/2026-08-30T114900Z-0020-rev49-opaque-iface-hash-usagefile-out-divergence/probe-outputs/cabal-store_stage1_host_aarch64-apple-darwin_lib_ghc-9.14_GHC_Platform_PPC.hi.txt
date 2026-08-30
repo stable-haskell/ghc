@@ -1,0 +1,8 @@
+stored check hash: 902c84b06a20181ce129ab49bc949e92
+recompute check as-is: b00731a51601158129898e2dde3fef39
+recompute baseline: b00731a51601158129898e2dde3fef39
+recompute baseline usages with check out subst: 902c84b06a20181ce129ab49bc949e92
+subst matches check stored: True
+files baseline: ["CodeGen.Platform.h","/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h","/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/ppc.h",".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h"]
+files check: ["CodeGen.Platform.h","/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h","/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/ppc.h",".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h"]
+files subst: ["CodeGen.Platform.h","/nix/store/0jjr0d6jky965iiivsh20fz94v7j20aj-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h","/nix/store/0jjr0d6jky965iiivsh20fz94v7j20aj-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/ppc.h",".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h"]

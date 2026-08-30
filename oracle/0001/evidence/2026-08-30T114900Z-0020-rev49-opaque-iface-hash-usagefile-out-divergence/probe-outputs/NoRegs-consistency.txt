@@ -1,0 +1,23 @@
+iface_hash equal: False
+iface_hash1: b749cdc08721eead2eccde47f68e5d63
+iface_hash2: b6f6c481caf7ef184dcd22c69d28c6b8
+mod_hash equal: True
+src_hash equal: True
+usages equal: True
+deps equal: True
+hpc equal: True
+usages lens: (8,8)
+anns lens: (0,0)
+moduleAnns lens: (0,0)
+recomputed1: b749cdc08721eead2eccde47f68e5d63
+recomputed2: b749cdc08721eead2eccde47f68e5d63
+recomputed equal: True
+recomputed1 matches stored1: True
+recomputed2 matches stored2: False
+usages fp equal: True
+deps fp equal: True
+moduleAnns fp equal: True
+usages fp1: c77ba56ac812f7ee58a0fb2e8ce8bbbf
+usages fp2: c77ba56ac812f7ee58a0fb2e8ce8bbbf
+deps fp1: d1369d9b1723a6148f4b51f010f1cab1
+deps fp2: d1369d9b1723a6148f4b51f010f1cab1

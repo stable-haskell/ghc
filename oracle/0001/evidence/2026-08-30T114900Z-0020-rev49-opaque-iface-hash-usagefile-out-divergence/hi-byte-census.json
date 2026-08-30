@@ -1,0 +1,196 @@
+{
+  "schema_version": 1,
+  "kind": "opaque-root-hi-byte-census",
+  "evidence_id": "2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence",
+  "note": "Equal-length roots differ only in early fingerprint header bytes; patching that span equalizes. Unequal-length roots differ by 1-2 bytes with early dictionary/offset shifts consistent with Binary encoding of a different Fingerprint (not an extra deserialized Usage field).",
+  "rows": [
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/AArch64.hi",
+      "len_orig": 13017,
+      "len_check": 13019,
+      "equal_len": false,
+      "baseline_out_count_orig": 2,
+      "baseline_out_count_check": 2,
+      "check_out_count_orig": 0,
+      "check_out_count_check": 0
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/ARM.hi",
+      "len_orig": 10310,
+      "len_check": 10309,
+      "equal_len": false,
+      "baseline_out_count_orig": 2,
+      "baseline_out_count_check": 2,
+      "check_out_count_orig": 0,
+      "check_out_count_check": 0
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/LA64.hi",
+      "len_orig": 11843,
+      "len_check": 11844,
+      "equal_len": false,
+      "baseline_out_count_orig": 2,
+      "baseline_out_count_check": 2,
+      "check_out_count_orig": 0,
+      "check_out_count_check": 0
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/NoRegs.hi",
+      "len_orig": 4875,
+      "len_check": 4875,
+      "equal_len": true,
+      "baseline_out_count_orig": 1,
+      "baseline_out_count_check": 1,
+      "check_out_count_orig": 0,
+      "check_out_count_check": 0,
+      "diff_spans": [
+        {
+          "start": 47,
+          "end": 56,
+          "len": 9
+        },
+        {
+          "start": 57,
+          "end": 64,
+          "len": 7
+        },
+        {
+          "start": 65,
+          "end": 66,
+          "len": 1
+        }
+      ],
+      "check_with_baseline_hash_bytes_equals_baseline": true,
+      "only_early_header_hash_region": true
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/PPC.hi",
+      "len_orig": 14841,
+      "len_check": 14842,
+      "equal_len": false,
+      "baseline_out_count_orig": 2,
+      "baseline_out_count_check": 2,
+      "check_out_count_orig": 0,
+      "check_out_count_check": 0
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/RISCV64.hi",
+      "len_orig": 14151,
+      "len_check": 14152,
+      "equal_len": false,
+      "baseline_out_count_orig": 2,
+      "baseline_out_count_check": 2,
+      "check_out_count_orig": 0,
+      "check_out_count_check": 0
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/S390X.hi",
+      "len_orig": 14431,
+      "len_check": 14431,
+      "equal_len": true,
+      "baseline_out_count_orig": 2,
+      "baseline_out_count_check": 2,
+      "check_out_count_orig": 0,
+      "check_out_count_check": 0,
+      "diff_spans": [
+        {
+          "start": 47,
+          "end": 66,
+          "len": 19
+        }
+      ],
+      "check_with_baseline_hash_bytes_equals_baseline": true,
+      "only_early_header_hash_region": true
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/Wasm32.hi",
+      "len_orig": 15030,
+      "len_check": 15029,
+      "equal_len": false,
+      "baseline_out_count_orig": 2,
+      "baseline_out_count_check": 2,
+      "check_out_count_orig": 0,
+      "check_out_count_check": 0
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/X86.hi",
+      "len_orig": 10064,
+      "len_check": 10064,
+      "equal_len": true,
+      "baseline_out_count_orig": 2,
+      "baseline_out_count_check": 2,
+      "check_out_count_orig": 0,
+      "check_out_count_check": 0,
+      "diff_spans": [
+        {
+          "start": 46,
+          "end": 65,
+          "len": 19
+        }
+      ],
+      "check_with_baseline_hash_bytes_equals_baseline": true,
+      "only_early_header_hash_region": true
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/X86_64.hi",
+      "len_orig": 16393,
+      "len_check": 16393,
+      "equal_len": true,
+      "baseline_out_count_orig": 2,
+      "baseline_out_count_check": 2,
+      "check_out_count_orig": 0,
+      "check_out_count_check": 0,
+      "diff_spans": [
+        {
+          "start": 46,
+          "end": 50,
+          "len": 4
+        },
+        {
+          "start": 51,
+          "end": 65,
+          "len": 14
+        }
+      ],
+      "check_with_baseline_hash_bytes_equals_baseline": true,
+      "only_early_header_hash_region": true
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Runtime/Heap/Layout.hi",
+      "len_orig": 57268,
+      "len_check": 57269,
+      "equal_len": false,
+      "baseline_out_count_orig": 2,
+      "baseline_out_count_check": 2,
+      "check_out_count_orig": 0,
+      "check_out_count_check": 0
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/StgToCmm/TagCheck.hi",
+      "len_orig": 22756,
+      "len_check": 22756,
+      "equal_len": true,
+      "baseline_out_count_orig": 1,
+      "baseline_out_count_check": 1,
+      "check_out_count_orig": 0,
+      "check_out_count_check": 0,
+      "diff_spans": [
+        {
+          "start": 46,
+          "end": 55,
+          "len": 9
+        },
+        {
+          "start": 56,
+          "end": 65,
+          "len": 9
+        }
+      ],
+      "check_with_baseline_hash_bytes_equals_baseline": true,
+      "only_early_header_hash_region": true
+    }
+  ],
+  "equal_len_count": 5,
+  "all_check_embed_baseline_out_not_check_out": true,
+  "all_equal_len_hash_patch_equalizes": true
+}

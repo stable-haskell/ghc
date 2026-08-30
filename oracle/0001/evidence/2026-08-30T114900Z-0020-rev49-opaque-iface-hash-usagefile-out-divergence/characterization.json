@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "kind": "opaque-iface-hash-usagefile-out-divergence",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence",
+  "parent_evidence_id": "2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge",
+  "writer_compiler": {
+    "label": "FACT",
+    "statement": "Stage1 ghc-library .hi files in these outs were written by bootstrap GHC 9.8.4 (hiVersion 9084), not the pinned stable-ghc-9.14 running compiler.",
+    "bootstrap_libdir": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/lib/ghc-9.8.4/lib",
+    "iface_hash_formula_9_8_4": "fingerprint(mod_hash, mi_src_hash, module_anns, mi_usages, mi_deps, mi_hpc)",
+    "note_9_14_formula_differs": "Pinned stable-ghc-9.14 Recomp.addFingerprints uses (mi_abi_mod_hash, mi_self_recomp_info, mi_deps); that formula does not apply to these stage1 artifacts."
+  },
+  "smallest_root": {
+    "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/NoRegs.hi",
+    "size_bytes": 4875
+  },
+  "baseline_out": "/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14",
+  "check_out_preserved_copy": "/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/forensics/rev49-104500Z/0jjr0d6jky965iiivsh20fz94v7j20aj-ghc-jvm-native-oracle-9.14",
+  "baseline_out_hash": "jnl0d7i6rdmvzg24b8gadwyvic9zj3q5",
+  "check_out_hash": "0jjr0d6jky965iiivsh20fz94v7j20aj",
+  "facts": [
+    {
+      "id": "F1_noregs_hash_only_bytes",
+      "statement": "NoRegs.hi is equal length across outs; the only differing byte spans are the early mi_iface_hash encoding region; replacing check's hash bytes with baseline's yields a byte-identical file."
+    },
+    {
+      "id": "F2_deserialized_payload_equal",
+      "statement": "For NoRegs (and the other probed opaque roots), deserialized mod_hash, src_hash, usages, deps, hpc, and module annotations are equal across outs."
+    },
+    {
+      "id": "F3_baseline_consistent_check_inconsistent",
+      "statement": "Recomputing iface_hash from on-disk fields via the 9.8.4 formula matches the stored baseline hash and matches the recomputation from the check payload, but does not match the check's stored mi_iface_hash."
+    },
+    {
+      "id": "F4_usagefile_out_subst_explains_check_hash",
+      "statement": "Recomputing iface_hash from baseline fields after substituting baseline_out_hash→check_out_hash inside UsageFile paths yields exactly the check's stored mi_iface_hash. Proven for all 12 cabal-store opaque true roots (Platform/*, Heap.Layout, TagCheck)."
+    },
+    {
+      "id": "F5_written_usages_embed_baseline_out",
+      "statement": "Both outs' UsageFile absolute paths for rts-headers embed baseline_out_hash (jnl0d7i6…); neither embeds check_out_hash (0jjr0d6j…) in the preserved check .hi payloads."
+    },
+    {
+      "id": "F6_unequal_len_roots_still_subst",
+      "statement": "Seven of twelve cabal-store opaque roots differ in file length by 1–2 bytes with early Binary dictionary/offset shifts; deserialized fields remain equal and the UsageFile out-hash subst proof still holds."
+    }
+  ],
+  "inferences": [
+    {
+      "id": "I1_hash_time_vs_write_time_usage_path",
+      "statement": "Check opaque roots stamped mi_iface_hash as if UsageFile paths referenced the check realization $out, then serialized usages that reference the baseline realization $out (or equivalent post-hash path divergence on the absolute UsageFile $out string)."
+    },
+    {
+      "id": "I2_not_printed_decl_or_abi_drift",
+      "statement": "The opaque residual is not explained by printed decls, ABI/mod/src/flag hashes, or unequal import usage hashes among ghc-library deps; the changing fingerprint input is the absolute UsageFile path's store-hash component."
+    }
+  ],
+  "hypotheses": [
+    {
+      "id": "H1_nix_check_self_ref_or_include_resolution",
+      "statement": "Same-drv nix-build --check / store finalization or include-path resolution caused hash-time UsageFile paths under the check $out while the written .hi retained baseline $out strings (same 32-char length), without recomputing mi_iface_hash. Exact GHC or nix function locus not pinned."
+    }
+  ],
+  "proven_causal_edge": {
+    "label": "FACT",
+    "id": "opaque_iface_hash_vs_usagefile_out_path_divergence",
+    "field": "UsageFile absolute path store-hash component (feeds mi_iface_hash via mi_usages)",
+    "smallest_example": "GHC.Platform.NoRegs → UsageFile …/rts-headers…/stg/MachRegs.h"
+  },
+  "fix_proposed": false,
+  "option_a_broadened": false,
+  "heavy_build": false,
+  "ac6": false,
+  "next": "Independent read-only review of any minimal fix that stabilizes UsageFile $out strings before iface hash (or recomputes hash after path finalization); only then Rule-14. Do not re-placeholder tool Paths."
+}

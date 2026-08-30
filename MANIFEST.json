@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 4730,
+  "file_count": 4818,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 8696,
-      "sha256": "23721a90c50f132151914d495ebc35a71b1b0677ea650c7f258748eeec663d49"
+      "bytes": 8758,
+      "sha256": "ba397264cb08125566b8967736691c86e477715fe0dcdd7cbb4ad28b358aed6d"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 127711,
-      "sha256": "54c1e661f099ed5fdbed5452c4f95e1f10d5768109a15e15008f3587f2440f2a"
+      "bytes": 128607,
+      "sha256": "508b6c58db2b9d6705aa6c60cd3d2692e9519b0a033f5fc886f9c73ce64f9a78"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -22265,6 +22265,441 @@
       "sha256": "b8fee85b27cb5590b576f2fce24bf568f23f424bd3b8be1426469d325b85e9be"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/README.md",
+      "bytes": 1302,
+      "sha256": "6a12e0ea4c4dbf7ef122633eeac9a33b9a98a12a9a8b084b2a39b6a8b09faa77"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/causal-edge.json",
+      "bytes": 54958,
+      "sha256": "ad724d7782a9c7003ec86f4c524bfc985334d9ad23141a27428f510cf10c0b48"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/conclusion.json",
+      "bytes": 551,
+      "sha256": "0647cdd2de265ceef8c8d3c311c475b0615826e23632444c8916ca39f5b396c1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/dependency-map.json",
+      "bytes": 7660,
+      "sha256": "057c4a4242305a545847fa6875eab385713d4cbcc5bc8ee68d031ab1bafa6cb1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/propagated-modules.txt",
+      "bytes": 2521,
+      "sha256": "b8dfc3ca385beb61313ed2356a45e759cb99a97619270e4e5f451b9475c733ee"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/root-header-audit.json",
+      "bytes": 25107,
+      "sha256": "4d8ead588d075408b13add52a442e27ad602ebc024d6750e5c013f0306e24de3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/root-modules.txt",
+      "bytes": 1888,
+      "sha256": "7e1947bf7d390bf3ad81356d75d19ebb364d167f6d3c346cf3271b2cc252de5d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1_Happy_Backend_GLR_ProduceCode.hi.check.txt",
+      "bytes": 17508,
+      "sha256": "21c88df437e2f32dbdac5f8bad516b93f96742419d9579e5889bacde454dfcb7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1_Happy_Backend_GLR_ProduceCode.hi.orig.txt",
+      "bytes": 17508,
+      "sha256": "d38f3c17b9daccfe09e8d06b4fceac61720f39b3b800d8394346d8a97eb74084"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803_Happy_Backend_LALR_ProduceCode.hi.check.txt",
+      "bytes": 8872,
+      "sha256": "ca14499b15bdd69e0d35f12e25b0653c2bc8e1810353acbf1ccb850c73d7a027"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_build_aarch64-apple-darwin_lib_happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803_Happy_Backend_LALR_ProduceCode.hi.orig.txt",
+      "bytes": 8872,
+      "sha256": "0cd7ed5c786d11c23bfeeab38a256a17de5ad79d1ad07419972878801fb7b897"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_ByteCode_Asm.hi.check.txt",
+      "bytes": 288106,
+      "sha256": "8aa16456a9b3fe6e3da929da7e219cee1a8288f1698f70be0618665e7d1a37b1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_ByteCode_Asm.hi.orig.txt",
+      "bytes": 288106,
+      "sha256": "877383797748d066a39c3fdf5896656112870e89badd06111dd80da28055c622"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_AArch64.hi.check.txt",
+      "bytes": 31246,
+      "sha256": "c139b3444616a25c697408fa68359a787d0d7f6425ddaf7b16a069b17d91c7fd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_AArch64.hi.orig.txt",
+      "bytes": 31246,
+      "sha256": "3bcf68ab3cc75f5b248f47fe9146a06e36b4bf305537cd8d99f68511f65b2270"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_ARM.hi.check.txt",
+      "bytes": 23401,
+      "sha256": "5c85b5632fbd29ef17fb0919aea0a5bc7e0ee1e93758ac85d4f5789a5c16a52e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_ARM.hi.orig.txt",
+      "bytes": 23401,
+      "sha256": "17981fcb6b3ec74b9d70aeb016e4fa6a411b5b5602f7f0900ed14101cc78ba6d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_LA64.hi.check.txt",
+      "bytes": 27893,
+      "sha256": "e6a3683de53e5958149358c8eeee9cf44140b02e4ba7143da785cce4cf85de70"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_LA64.hi.orig.txt",
+      "bytes": 27893,
+      "sha256": "d0e378f0c096b99ad2b56735068870fa05a63fa6e1a0b32ee1117d75045cf7ca"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_NoRegs.hi.check.txt",
+      "bytes": 8354,
+      "sha256": "24b6f953f7fd4447bb6ad7b027ecdc8e3367601a203e40e2ec5a5ede338965a9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_NoRegs.hi.orig.txt",
+      "bytes": 8354,
+      "sha256": "07d264762a5fcea36cf8133c316c1ea896fdf2bf4fd1f988754fae53fa0178f5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_PPC.hi.check.txt",
+      "bytes": 36614,
+      "sha256": "f1aa0fdae00aa68d7b59667876221801bf1943a708b31667366bed5876bcc434"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_PPC.hi.orig.txt",
+      "bytes": 36614,
+      "sha256": "88d2b5c5a499fd01a458926c24389e699706416bee75bf4758aee85d2257791b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_RISCV64.hi.check.txt",
+      "bytes": 34533,
+      "sha256": "cf32080cfcda38804cc6df34720108899c31b2f152ba814e475a24ea76db53af"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_RISCV64.hi.orig.txt",
+      "bytes": 34533,
+      "sha256": "23de94eeb9d688e981c70cb9239a280f0d396675773dbb3b9d5e46e9c1047f51"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_S390X.hi.check.txt",
+      "bytes": 35476,
+      "sha256": "01b1fd8fd9eec3da257247411136d12b4ea7de368e83cc20be77edc45cef58e8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_S390X.hi.orig.txt",
+      "bytes": 35476,
+      "sha256": "a850b4f59f91dd585f57b778a37ac811004c1e69d783a702098a2157637653a7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_Wasm32.hi.check.txt",
+      "bytes": 36876,
+      "sha256": "41dd15c89479425570a32fb23c632db1ce4d2ad375c07f811f8fe2ebe3b73a92"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_Wasm32.hi.orig.txt",
+      "bytes": 36876,
+      "sha256": "382d27c9cb0bc57ebeca99c71bf4d4d4ea5730099c5409870eed80ec79cc06e2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_X86.hi.check.txt",
+      "bytes": 22800,
+      "sha256": "28d8c332db1a7e8b03569dc1300138a35199a2fe3a35eb8122c51add72a90dbe"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_X86.hi.orig.txt",
+      "bytes": 22800,
+      "sha256": "4dd05a09192f9b6705dfe7c338d194590a63735d90867fc8d89b1f76c3b903d1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_X86_64.hi.check.txt",
+      "bytes": 40985,
+      "sha256": "a9668bc49bda67d203d2eb497eca0ad228201cd13f947b4a41b3b846349fb5b2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Platform_X86_64.hi.orig.txt",
+      "bytes": 40985,
+      "sha256": "cf1795ed45d2e31b14cb524b04d1b74bf84354cff277269b19a4f077b993eb4d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Runtime_Heap_Layout.hi.check.txt",
+      "bytes": 162292,
+      "sha256": "ba362c3227f83196462b23fc6883252788c95748dc9b535ca83966af8d234236"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_Runtime_Heap_Layout.hi.orig.txt",
+      "bytes": 162292,
+      "sha256": "d063bf536150f42be3ed05e469dc032d7db30ace9601d4a553460549cb0d66fd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_StgToCmm_Layout.hi.check.txt",
+      "bytes": 83122,
+      "sha256": "047c38d2236bedb86f0943806916a6573d6c98f8282b57ad35aba2c2f04f0cf4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_StgToCmm_Layout.hi.orig.txt",
+      "bytes": 83122,
+      "sha256": "846a9d867418226955fb097797fc7416e67bd39e9b39a1ef207da907ca4ab1f2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_StgToCmm_TagCheck.hi.check.txt",
+      "bytes": 53960,
+      "sha256": "0d68aa535f4ae38fdb5b9ad70a2be9e26f145a8f7e1118b53df516dbc8821534"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/cabal-store_stage1_host_aarch64-apple-darwin_lib_ghc-9.14_GHC_StgToCmm_TagCheck.hi.orig.txt",
+      "bytes": 53960,
+      "sha256": "239a15f1733cc258dc6608f5c92badd56379f08bb1b3d3173fa6a7029ce0f9a5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_build_aarch64-apple-darwin_alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25_build_alex_alex-tmp_Main.hi.check.txt",
+      "bytes": 30427,
+      "sha256": "298db9c5feb777503fac683598cb4f2729bf3deda48287fc2ea329114af5f24e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_build_aarch64-apple-darwin_alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25_build_alex_alex-tmp_Main.hi.orig.txt",
+      "bytes": 30427,
+      "sha256": "934357c6698133bb76a114150df8bc038cf9a71de050a28bd0c447d3ae8306ae"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_build_aarch64-apple-darwin_happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab_build_happy_happy-tmp_Main.hi.check.txt",
+      "bytes": 30827,
+      "sha256": "e56fb15cb4537d648d3f33f00158df8309f68e66d86b290811b5eb9666f47a2c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_build_aarch64-apple-darwin_happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab_build_happy_happy-tmp_Main.hi.orig.txt",
+      "bytes": 30827,
+      "sha256": "1acf98f74efba447e85b7e92a0d25193558413f606487ef09e3ad2deff7b513a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_build_aarch64-apple-darwin_happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1_build_backend-glr_Happy_Backend_GLR_ProduceCode.hi.check.txt",
+      "bytes": 17508,
+      "sha256": "21c88df437e2f32dbdac5f8bad516b93f96742419d9579e5889bacde454dfcb7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_build_aarch64-apple-darwin_happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1_build_backend-glr_Happy_Backend_GLR_ProduceCode.hi.orig.txt",
+      "bytes": 17508,
+      "sha256": "d38f3c17b9daccfe09e8d06b4fceac61720f39b3b800d8394346d8a97eb74084"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_build_aarch64-apple-darwin_happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803_build_backend-lalr_Happy_Backend_LALR_ProduceCode.hi.check.txt",
+      "bytes": 8872,
+      "sha256": "ca14499b15bdd69e0d35f12e25b0653c2bc8e1810353acbf1ccb850c73d7a027"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_build_aarch64-apple-darwin_happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803_build_backend-lalr_Happy_Backend_LALR_ProduceCode.hi.orig.txt",
+      "bytes": 8872,
+      "sha256": "0cd7ed5c786d11c23bfeeab38a256a17de5ad79d1ad07419972878801fb7b897"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_ByteCode_Asm.hi.check.txt",
+      "bytes": 288106,
+      "sha256": "8aa16456a9b3fe6e3da929da7e219cee1a8288f1698f70be0618665e7d1a37b1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_ByteCode_Asm.hi.orig.txt",
+      "bytes": 288106,
+      "sha256": "877383797748d066a39c3fdf5896656112870e89badd06111dd80da28055c622"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_AArch64.hi.check.txt",
+      "bytes": 31246,
+      "sha256": "c139b3444616a25c697408fa68359a787d0d7f6425ddaf7b16a069b17d91c7fd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_AArch64.hi.orig.txt",
+      "bytes": 31246,
+      "sha256": "3bcf68ab3cc75f5b248f47fe9146a06e36b4bf305537cd8d99f68511f65b2270"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_ARM.hi.check.txt",
+      "bytes": 23401,
+      "sha256": "5c85b5632fbd29ef17fb0919aea0a5bc7e0ee1e93758ac85d4f5789a5c16a52e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_ARM.hi.orig.txt",
+      "bytes": 23401,
+      "sha256": "17981fcb6b3ec74b9d70aeb016e4fa6a411b5b5602f7f0900ed14101cc78ba6d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_LA64.hi.check.txt",
+      "bytes": 27893,
+      "sha256": "e6a3683de53e5958149358c8eeee9cf44140b02e4ba7143da785cce4cf85de70"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_LA64.hi.orig.txt",
+      "bytes": 27893,
+      "sha256": "d0e378f0c096b99ad2b56735068870fa05a63fa6e1a0b32ee1117d75045cf7ca"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_NoRegs.hi.check.txt",
+      "bytes": 8354,
+      "sha256": "24b6f953f7fd4447bb6ad7b027ecdc8e3367601a203e40e2ec5a5ede338965a9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_NoRegs.hi.orig.txt",
+      "bytes": 8354,
+      "sha256": "07d264762a5fcea36cf8133c316c1ea896fdf2bf4fd1f988754fae53fa0178f5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_PPC.hi.check.txt",
+      "bytes": 36614,
+      "sha256": "f1aa0fdae00aa68d7b59667876221801bf1943a708b31667366bed5876bcc434"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_PPC.hi.orig.txt",
+      "bytes": 36614,
+      "sha256": "88d2b5c5a499fd01a458926c24389e699706416bee75bf4758aee85d2257791b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_RISCV64.hi.check.txt",
+      "bytes": 34533,
+      "sha256": "cf32080cfcda38804cc6df34720108899c31b2f152ba814e475a24ea76db53af"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_RISCV64.hi.orig.txt",
+      "bytes": 34533,
+      "sha256": "23de94eeb9d688e981c70cb9239a280f0d396675773dbb3b9d5e46e9c1047f51"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_S390X.hi.check.txt",
+      "bytes": 35476,
+      "sha256": "01b1fd8fd9eec3da257247411136d12b4ea7de368e83cc20be77edc45cef58e8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_S390X.hi.orig.txt",
+      "bytes": 35476,
+      "sha256": "a850b4f59f91dd585f57b778a37ac811004c1e69d783a702098a2157637653a7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_Wasm32.hi.check.txt",
+      "bytes": 36876,
+      "sha256": "41dd15c89479425570a32fb23c632db1ce4d2ad375c07f811f8fe2ebe3b73a92"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_Wasm32.hi.orig.txt",
+      "bytes": 36876,
+      "sha256": "382d27c9cb0bc57ebeca99c71bf4d4d4ea5730099c5409870eed80ec79cc06e2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_X86.hi.check.txt",
+      "bytes": 22800,
+      "sha256": "28d8c332db1a7e8b03569dc1300138a35199a2fe3a35eb8122c51add72a90dbe"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_X86.hi.orig.txt",
+      "bytes": 22800,
+      "sha256": "4dd05a09192f9b6705dfe7c338d194590a63735d90867fc8d89b1f76c3b903d1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_X86_64.hi.check.txt",
+      "bytes": 40985,
+      "sha256": "a9668bc49bda67d203d2eb497eca0ad228201cd13f947b4a41b3b846349fb5b2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Platform_X86_64.hi.orig.txt",
+      "bytes": 40985,
+      "sha256": "cf1795ed45d2e31b14cb524b04d1b74bf84354cff277269b19a4f077b993eb4d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Runtime_Heap_Layout.hi.check.txt",
+      "bytes": 162292,
+      "sha256": "ba362c3227f83196462b23fc6883252788c95748dc9b535ca83966af8d234236"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_Runtime_Heap_Layout.hi.orig.txt",
+      "bytes": 162292,
+      "sha256": "d063bf536150f42be3ed05e469dc032d7db30ace9601d4a553460549cb0d66fd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_StgToCmm_Layout.hi.check.txt",
+      "bytes": 83122,
+      "sha256": "047c38d2236bedb86f0943806916a6573d6c98f8282b57ad35aba2c2f04f0cf4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_StgToCmm_Layout.hi.orig.txt",
+      "bytes": 83122,
+      "sha256": "846a9d867418226955fb097797fc7416e67bd39e9b39a1ef207da907ca4ab1f2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_StgToCmm_TagCheck.hi.check.txt",
+      "bytes": 53960,
+      "sha256": "0d68aa535f4ae38fdb5b9ad70a2be9e26f145a8f7e1118b53df516dbc8821534"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_ghc-9.14_build_GHC_StgToCmm_TagCheck.hi.orig.txt",
+      "bytes": 53960,
+      "sha256": "239a15f1733cc258dc6608f5c92badd56379f08bb1b3d3173fa6a7029ce0f9a5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_hsc2hs-0.68.10-hsc2hs_build_hsc2hs_hsc2hs-tmp_.p-det-optp-out-stable_stage1_build_host_aarch64-apple-darwin_hsc2hs-0.68.10-hsc2hs_build_hsc2hs_hsc2hs-tmp_Main.hi.check.txt",
+      "bytes": 9691,
+      "sha256": "84e2265e6b82810f575688fc349e1e9532e3feafaff56e6452e351d7c2149283"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_hsc2hs-0.68.10-hsc2hs_build_hsc2hs_hsc2hs-tmp_.p-det-optp-out-stable_stage1_build_host_aarch64-apple-darwin_hsc2hs-0.68.10-hsc2hs_build_hsc2hs_hsc2hs-tmp_Main.hi.orig.txt",
+      "bytes": 9691,
+      "sha256": "bcbf23d435ee5a789ad04e4af4bfaf36ea02c1e42209c9ec96037d7f8d86cc9a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_hsc2hs-0.68.10-hsc2hs_build_hsc2hs_hsc2hs-tmp_Main.hi.check.txt",
+      "bytes": 9691,
+      "sha256": "84e2265e6b82810f575688fc349e1e9532e3feafaff56e6452e351d7c2149283"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_build_host_aarch64-apple-darwin_hsc2hs-0.68.10-hsc2hs_build_hsc2hs_hsc2hs-tmp_Main.hi.orig.txt",
+      "bytes": 9691,
+      "sha256": "bcbf23d435ee5a789ad04e4af4bfaf36ea02c1e42209c9ec96037d7f8d86cc9a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_src_alex-3.5.4.0_.p-det-optp-out-stable_stage1_build_build_aarch64-apple-darwin_alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25_build_alex_alex-tmp_Main.hi.check.txt",
+      "bytes": 30427,
+      "sha256": "298db9c5feb777503fac683598cb4f2729bf3deda48287fc2ea329114af5f24e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_src_alex-3.5.4.0_.p-det-optp-out-stable_stage1_build_build_aarch64-apple-darwin_alex-3.5.4.0-e-alex-1d22a193a7589ac3c3b878e54f51e28277fe0a44bef28b03d379209537d80d25_build_alex_alex-tmp_Main.hi.orig.txt",
+      "bytes": 30427,
+      "sha256": "934357c6698133bb76a114150df8bc038cf9a71de050a28bd0c447d3ae8306ae"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_src_happy-2.1.7_.p-det-optp-out-stable_stage1_build_build_aarch64-apple-darwin_happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab_build_happy_happy-tmp_Main.hi.check.txt",
+      "bytes": 30827,
+      "sha256": "e56fb15cb4537d648d3f33f00158df8309f68e66d86b290811b5eb9666f47a2c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_src_happy-2.1.7_.p-det-optp-out-stable_stage1_build_build_aarch64-apple-darwin_happy-2.1.7-e-happy-a161a90ed88196b85b56dc9460d7f172b760655d75b8b415cb1abcf577bac4ab_build_happy_happy-tmp_Main.hi.orig.txt",
+      "bytes": 30827,
+      "sha256": "1acf98f74efba447e85b7e92a0d25193558413f606487ef09e3ad2deff7b513a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_src_happy-lib-2.1.7_.p-det-optp-out-stable_stage1_build_build_aarch64-apple-darwin_happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1_build_backend-glr_Happy_Backend_GLR_ProduceCode.hi.check.txt",
+      "bytes": 17508,
+      "sha256": "21c88df437e2f32dbdac5f8bad516b93f96742419d9579e5889bacde454dfcb7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_src_happy-lib-2.1.7_.p-det-optp-out-stable_stage1_build_build_aarch64-apple-darwin_happy-lib-2.1.7-l-backend-glr-9a7fc182b9423f873361cf365b9dacf15494c5403c1370f58d6b8bd595ff9ba1_build_backend-glr_Happy_Backend_GLR_ProduceCode.hi.orig.txt",
+      "bytes": 17508,
+      "sha256": "d38f3c17b9daccfe09e8d06b4fceac61720f39b3b800d8394346d8a97eb74084"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_src_happy-lib-2.1.7_.p-det-optp-out-stable_stage1_build_build_aarch64-apple-darwin_happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803_build_backend-lalr_Happy_Backend_LALR_ProduceCode.hi.check.txt",
+      "bytes": 8872,
+      "sha256": "ca14499b15bdd69e0d35f12e25b0653c2bc8e1810353acbf1ccb850c73d7a027"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T114800Z-0020-rev49-stage1-iface-hash-only-causal-edge/show-iface/stage1_src_happy-lib-2.1.7_.p-det-optp-out-stable_stage1_build_build_aarch64-apple-darwin_happy-lib-2.1.7-l-backend-lalr-d9773310377f27e89d779bcb209ea0fc51300c8eaafc56de6257aedc19d34803_build_backend-lalr_Happy_Backend_LALR_ProduceCode.hi.orig.txt",
+      "bytes": 8872,
+      "sha256": "0cd7ed5c786d11c23bfeeab38a256a17de5ad79d1ad07419972878801fb7b897"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -22973,6 +23408,11 @@
       "path": "tests/provenance/test_iface_determinism.py",
       "bytes": 12711,
       "sha256": "0193ee83c8303b5abcf631a15e4da39dcfb05eb49ba897b322d1c9b53eb20a89"
+    },
+    {
+      "path": "tests/provenance/test_iface_hash_only_causal_edge_114800Z.py",
+      "bytes": 3869,
+      "sha256": "f5efcc8459b04c3bc6a799875312b6a4170c54cf087e36f62e23af8a1e6010af"
     },
     {
       "path": "tests/provenance/test_index_not_used.py",

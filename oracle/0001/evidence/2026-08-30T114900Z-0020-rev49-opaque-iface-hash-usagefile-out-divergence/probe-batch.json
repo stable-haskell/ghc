@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "kind": "opaque-root-subst-batch",
+  "baseline_out_hash": "jnl0d7i6rdmvzg24b8gadwyvic9zj3q5",
+  "check_out_hash": "0jjr0d6jky965iiivsh20fz94v7j20aj",
+  "rows": [
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/AArch64.hi",
+      "stored_check": "e0cacbb56a415bc4e3236d6cfe37c0f8",
+      "recompute_check_as_is": "7ce73191dd352ace67d43a5bb0cc9f6a",
+      "recompute_baseline": "7ce73191dd352ace67d43a5bb0cc9f6a",
+      "recompute_subst": "e0cacbb56a415bc4e3236d6cfe37c0f8",
+      "subst_matches_check_stored": true,
+      "files_baseline": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/arm64.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]",
+      "files_check": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/arm64.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]"
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/ARM.hi",
+      "stored_check": "545cbba678621e584810acd29f59e4a6",
+      "recompute_check_as_is": "2d3585db4074419fb4081bb93837db48",
+      "recompute_baseline": "2d3585db4074419fb4081bb93837db48",
+      "recompute_subst": "545cbba678621e584810acd29f59e4a6",
+      "subst_matches_check_stored": true,
+      "files_baseline": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/arm32.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]",
+      "files_check": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/arm32.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]"
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/LA64.hi",
+      "stored_check": "c7549047607f55d28e64886cf726ced1",
+      "recompute_check_as_is": "63e5f050ea09d97db539d963ad0ee1a3",
+      "recompute_baseline": "63e5f050ea09d97db539d963ad0ee1a3",
+      "recompute_subst": "c7549047607f55d28e64886cf726ced1",
+      "subst_matches_check_stored": true,
+      "files_baseline": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/loongarch64.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]",
+      "files_check": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/loongarch64.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]"
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/NoRegs.hi",
+      "stored_check": "b6f6c481caf7ef184dcd22c69d28c6b8",
+      "recompute_check_as_is": "b749cdc08721eead2eccde47f68e5d63",
+      "recompute_baseline": "b749cdc08721eead2eccde47f68e5d63",
+      "recompute_subst": "b6f6c481caf7ef184dcd22c69d28c6b8",
+      "subst_matches_check_stored": true,
+      "files_baseline": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]",
+      "files_check": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]"
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/PPC.hi",
+      "stored_check": "902c84b06a20181ce129ab49bc949e92",
+      "recompute_check_as_is": "b00731a51601158129898e2dde3fef39",
+      "recompute_baseline": "b00731a51601158129898e2dde3fef39",
+      "recompute_subst": "902c84b06a20181ce129ab49bc949e92",
+      "subst_matches_check_stored": true,
+      "files_baseline": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/ppc.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]",
+      "files_check": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/ppc.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]"
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/RISCV64.hi",
+      "stored_check": "f96c530d2b9d77dba5de1753d2bbee2c",
+      "recompute_check_as_is": "427f2dc071b215a1fdb874066ef45869",
+      "recompute_baseline": "427f2dc071b215a1fdb874066ef45869",
+      "recompute_subst": "f96c530d2b9d77dba5de1753d2bbee2c",
+      "subst_matches_check_stored": true,
+      "files_baseline": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/riscv64.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]",
+      "files_check": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/riscv64.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]"
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/S390X.hi",
+      "stored_check": "62a79b49279b51f183aa050450a0e840",
+      "recompute_check_as_is": "b411857aef01fa2306d2dd9d2f20f801",
+      "recompute_baseline": "b411857aef01fa2306d2dd9d2f20f801",
+      "recompute_subst": "62a79b49279b51f183aa050450a0e840",
+      "subst_matches_check_stored": true,
+      "files_baseline": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/s390x.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]",
+      "files_check": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/s390x.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]"
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/Wasm32.hi",
+      "stored_check": "00d2f753f7fbe8c59a75c4c368370e7b",
+      "recompute_check_as_is": "394369baddec1a1386d819852257c77b",
+      "recompute_baseline": "394369baddec1a1386d819852257c77b",
+      "recompute_subst": "00d2f753f7fbe8c59a75c4c368370e7b",
+      "subst_matches_check_stored": true,
+      "files_baseline": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/wasm32.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]",
+      "files_check": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/wasm32.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]"
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/X86.hi",
+      "stored_check": "80465bf3e7919e7c1239d3f55418a5f6",
+      "recompute_check_as_is": "0c539fd836397ed8d983eafe20d499f4",
+      "recompute_baseline": "0c539fd836397ed8d983eafe20d499f4",
+      "recompute_subst": "80465bf3e7919e7c1239d3f55418a5f6",
+      "subst_matches_check_stored": true,
+      "files_baseline": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/x86.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]",
+      "files_check": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/x86.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]"
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/X86_64.hi",
+      "stored_check": "909df0e97589d335469b771478fd0d96",
+      "recompute_check_as_is": "79e7f5d97854ba4f8b875e96da827e22",
+      "recompute_baseline": "79e7f5d97854ba4f8b875e96da827e22",
+      "recompute_subst": "909df0e97589d335469b771478fd0d96",
+      "subst_matches_check_stored": true,
+      "files_baseline": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/x86.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]",
+      "files_check": "[\"CodeGen.Platform.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/stg/MachRegs/x86.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]"
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Runtime/Heap/Layout.hi",
+      "stored_check": "9e7f0783d1a4dddf4b4987ed96917eaa",
+      "recompute_check_as_is": "7ac4fc50e3a7d48c2474b3dcc211c8ca",
+      "recompute_baseline": "7ac4fc50e3a7d48c2474b3dcc211c8ca",
+      "recompute_subst": "9e7f0783d1a4dddf4b4987ed96917eaa",
+      "subst_matches_check_stored": true,
+      "files_baseline": "[\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/rts/storage/FunTypes.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/rts/storage/ClosureTypes.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]",
+      "files_check": "[\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/rts/storage/FunTypes.h\",\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/rts/storage/ClosureTypes.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]"
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/StgToCmm/TagCheck.hi",
+      "stored_check": "a93ce9be2e79f6005bad65c3a25a37c0",
+      "recompute_check_as_is": "d6eaa1c641917f497d7be115ef715795",
+      "recompute_baseline": "d6eaa1c641917f497d7be115ef715795",
+      "recompute_subst": "a93ce9be2e79f6005bad65c3a25a37c0",
+      "subst_matches_check_stored": true,
+      "files_baseline": "[\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/rts/storage/ClosureTypes.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]",
+      "files_check": "[\"/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/rts/storage/ClosureTypes.h\",\".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h\"]"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "opaque-iface-hash-usagefile-out-divergence-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence",
+  "proven_causal_edge": "opaque_iface_hash_vs_usagefile_out_path_divergence",
+  "opaque_cabal_store_roots_proven": 12,
+  "opaque_true_roots_including_build_mirrors": 24,
+  "fix_proposed": false,
+  "fix_implemented": false,
+  "option_a_broadened": false,
+  "heavy_build": false,
+  "ac6": false,
+  "independent_review_required_before_fix": true,
+  "next": "Propose minimal fix only after independent read-only review; then one Rule-14 attempt. No push."
+}

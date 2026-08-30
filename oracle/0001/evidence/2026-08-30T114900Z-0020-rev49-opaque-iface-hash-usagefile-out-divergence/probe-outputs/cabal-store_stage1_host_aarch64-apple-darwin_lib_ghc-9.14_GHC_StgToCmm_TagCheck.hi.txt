@@ -1,0 +1,8 @@
+stored check hash: a93ce9be2e79f6005bad65c3a25a37c0
+recompute check as-is: d6eaa1c641917f497d7be115ef715795
+recompute baseline: d6eaa1c641917f497d7be115ef715795
+recompute baseline usages with check out subst: a93ce9be2e79f6005bad65c3a25a37c0
+subst matches check stored: True
+files baseline: ["/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/rts/storage/ClosureTypes.h",".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h"]
+files check: ["/nix/store/jnl0d7i6rdmvzg24b8gadwyvic9zj3q5-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/rts/storage/ClosureTypes.h",".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h"]
+files subst: ["/nix/store/0jjr0d6jky965iiivsh20fz94v7j20aj-ghc-jvm-native-oracle-9.14/stage1/store/host/aarch64-apple-darwin/lib/rts-headers-1.0.3/include/rts/storage/ClosureTypes.h",".p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/ghc-9.14/build/autogen/cabal_macros.h"]
