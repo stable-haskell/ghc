@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5051,
+  "file_count": 5052,
   "files": [
     {
       "path": ".envrc",
@@ -23778,6 +23778,11 @@
       "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/README.md",
       "bytes": 442,
       "sha256": "4f372e39e5424657d86ece008ad7b1e8f37627b427e3e52b1b55a143ae87b825"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/launch-command.json",
+      "bytes": 1086,
+      "sha256": "41dc7a10b0f451dd8e9112ece0557240ed3ffc6ca710ce4474de073c3d8dce18"
     },
     {
       "path": "oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/preflight.md",

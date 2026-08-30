@@ -4753,6 +4753,7 @@ f791cc0afa22c9deeeb06f636c21f294526fe6ee3da771fdd8f6957e9cd94501  oracle/0001/ev
 a26ccf05b503518e12e917d37c6cac018eeadab3f1a1e0dcfc4b76c1472255d0  oracle/0001/evidence/2026-08-30T192500Z-0020-rev49-t1b-allowlist-implement-review/verdict.json
 ea097ace2cb265b4ac4c2fa7e0835269a0a38eca337374b0b76bd8f5bfdb8b60  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/AUTHORIZED
 4f372e39e5424657d86ece008ad7b1e8f37627b427e3e52b1b55a143ae87b825  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/README.md
+41dc7a10b0f451dd8e9112ece0557240ed3ffc6ca710ce4474de073c3d8dce18  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/launch-command.json
 609b9c69d38bfeef40b5c2eb46925335465a33ac188d8a0130c69cfafde20c97  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/preflight.md
 f89e1d39d5295959d5db419f1cd0d84cc02a315c7d96e3cae2021a4f3da716be  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/reattach_supervise.py
 494b7509104439e86ce67334042452c98f661130afbe047e93be42753270c008  oracle/0001/evidence/2026-08-30T195500Z-0020-rev49-t1b-allowlist-standing-auth-package/retry-package.json
