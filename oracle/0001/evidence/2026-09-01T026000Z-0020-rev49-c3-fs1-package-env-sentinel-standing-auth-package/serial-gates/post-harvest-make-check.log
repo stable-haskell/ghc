@@ -92,7 +92,7 @@ AssertionError: 1 != 0 : handoff validation FAILED
 
 
 ----------------------------------------------------------------------
-Ran 75 tests in 87.405s
+Ran 75 tests in 83.852s
 
 FAILED (failures=1)
 make: *** [foundation-tests] Error 1
