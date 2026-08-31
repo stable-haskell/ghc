@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "first-realization-outcome",
+  "not_an_oracle": true,
+  "completed_at_utc": "2026-08-31T20:51:31Z",
+  "wall_seconds": 2374.267811125,
+  "child_pid": 45082,
+  "supervisor_pid": 45076,
+  "success": false,
+  "nix_exit": 0,
+  "stop_reason": null,
+  "nix_ok": true,
+  "out_link_exists": true,
+  "out_link_target": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+  "out_link_ok": true,
+  "expected_out_exists": true,
+  "path_info_ok": false,
+  "path_info_stderr": "error:\n       \u2026 This command may have been run as non-root in a single-user Nix installation,\n       or the Nix daemon may have crashed.\n\n       error: opening lock file \"/nix/var/nix/db/big-lock\": Permission denied\n",
+  "bin_ghc_ok": true,
+  "incomplete_residue": true,
+  "expected_out_existence_alone_insufficient": true,
+  "valid_realization": false
+}

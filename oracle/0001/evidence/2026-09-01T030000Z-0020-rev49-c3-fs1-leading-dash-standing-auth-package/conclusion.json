@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-first-realization-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package",
+  "verdict_pending_harvest_review": true,
+  "build_result": "success",
+  "valid_realization": true,
+  "ac6": false,
+  "push": false,
+  "clearance_consumed": "2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance",
+  "attempt_count_used": 1,
+  "drv": "/nix/store/lpz9ppivz7af4k0gc0rvmw6awmsmjisn-ghc-jvm-native-oracle-9.14.drv",
+  "realized_out": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+  "second_nix_attempt": false,
+  "package_env_sentinel_cleared": true,
+  "leading_dash_cleared": true
+}

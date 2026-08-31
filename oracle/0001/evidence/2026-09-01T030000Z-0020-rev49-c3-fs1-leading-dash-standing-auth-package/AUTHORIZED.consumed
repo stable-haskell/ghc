@@ -1,0 +1,13 @@
+AUTHORIZED
+package: 2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package
+clearance: 2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance
+bound_impl: f940e27a0cbea46574c0e1b01389cb7d8c17b1f4
+drv: /nix/store/lpz9ppivz7af4k0gc0rvmw6awmsmjisn-ghc-jvm-native-oracle-9.14.drv
+expected_out: /nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14
+attempt_count_authorized: 1
+ac6: false
+push: false
+no_rebuild: true
+no_check: true
+durable_supervisor: true
+created_utc: 2026-08-31T20:10:00Z

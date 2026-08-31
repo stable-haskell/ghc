@@ -1,0 +1,10 @@
+drv=/nix/store/lpz9ppivz7af4k0gc0rvmw6awmsmjisn-ghc-jvm-native-oracle-9.14.drv exists=true
+out=/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14 exists=true
+bin_ghc=/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14/bin/ghc exists=true
+out_link=/Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev49-c3-fs1-leading-dash-first-realization
+out_link_target=/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14
+ghc_version=The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)
+harvest_nix_store_hash=sha256:0wn8qq118f49cxyhivijk7riq549gvh0jzr8yrzz1p86i430svfs
+harvest_nix_path_info=/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14
+did_not_launch_nix=true
+did_not_run_check_or_rebuild=true

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6111,
+  "file_count": 6161,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 161029,
-      "sha256": "7a97b88bc3c21cafb58498b4aa352d1193bdd03fd8fffb890f5d82c6dfa234b3"
+      "bytes": 161377,
+      "sha256": "a5482728ebfa321157a1329bbc1134f9f1f3ffaa4e19bc537279f548cc573e48"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -29078,6 +29078,256 @@
       "path": "oracle/0001/evidence/2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance/review.json",
       "bytes": 11422,
       "sha256": "25cd6d18c63db974fddfaf7e2da5914669e62bc88e72ab3ba05ff045a53db5df"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/AUTHORIZED.consumed",
+      "bytes": 536,
+      "sha256": "a7d790b4870d87a3ca371a0b2be350d1e65887b3eb724be5f8f4307de82d5f51"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/README.md",
+      "bytes": 458,
+      "sha256": "7db68dda438267c0cc56abfc42d423e35556cc3d445f92907064aa0c858aa9e4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/SHA256SUMS",
+      "bytes": 3788,
+      "sha256": "a789850b97c2a1c47741f7c295123de3558b0ac4ab0714ccf38c7538bba9880b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/attempt-consumed.json",
+      "bytes": 842,
+      "sha256": "c4a3571cfc153dd4609f94b5a385e3226b6434d29da148c3b3bbac01597bd34a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/child-pgid.json",
+      "bytes": 469,
+      "sha256": "ab0b6a04e8a7253166f97beabda82f6dd311aa2fdfd73c56690b1be9cb3c2910"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/conclusion.json",
+      "bytes": 740,
+      "sha256": "0e7628819e38f1dfbdda493bde9b4409575d81a327b9fea5e1e11a05461bf0ab"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/harvest/bin-listing.txt",
+      "bytes": 166,
+      "sha256": "55b42194d15094a347cbae6e7b828916c323fdcf4d0b58f3628a5a4fdfec261f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/harvest/first-realization-harvest.json",
+      "bytes": 3201,
+      "sha256": "bff5910e9d9ba96c313c5054ed1724ee23ccf09b5d1f8f98d022ffa09a0829fc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/harvest/ghc-version.txt",
+      "bytes": 87,
+      "sha256": "f5bb07b3f03a5151c490621d455202fd6895b118a07e4587e87b97cf2b191a27"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/harvest/nix-path-info.txt",
+      "bytes": 71,
+      "sha256": "c9f451aa96948f1ef036320592ffb41dd55d8e2d8ebae474e74f4ac9164422f0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/harvest/nix-store-hash.txt",
+      "bytes": 60,
+      "sha256": "64a14bfca8b1f4d337c844da020dd9d3c3a895101efccea03c3984b0cb5ceb3f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/harvest/nix-store-refs.head.txt",
+      "bytes": 288,
+      "sha256": "99f7f022169b31038e9c50643de9938231dd6ec84fb1e14ae69e75bbfd5d4ac9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/harvest/supervisor-outcome-raw.json",
+      "bytes": 887,
+      "sha256": "5a2cf5857047f3c52a904d69d712c6b628884e7d8a311c62d2384559905b2bd3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/harvest/wrapper.log",
+      "bytes": 4463,
+      "sha256": "466aeba37b654be55cfa1aa9421db7a39b7e241ee84223d873f4464f11c71dbc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/host-facts/df.txt",
+      "bytes": 1606,
+      "sha256": "2e0d74df2bac653a80bfa5c335d655e16f86ecc8e9d2ba022d5cf60f3e33e69e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/host-facts/make-doctor.txt",
+      "bytes": 304,
+      "sha256": "103dd0f5fdbba97ab690b7014696c7b2c049a71df784e72a452f63d898f1e906"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/host-facts/make-resources.txt",
+      "bytes": 319,
+      "sha256": "b9cb3c5fdf5fc6b13fb048eb1787ac949284edfae729c9d537c66bf87f00e797"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/host-facts/make-review-status.txt",
+      "bytes": 77,
+      "sha256": "cca49e1edb9d920a63e8bc9d61252c50c38ead30ef8ba7e464abf4904ed5630e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/host-facts/native-ghc.drvPath.txt",
+      "bytes": 75,
+      "sha256": "4aa7ba47068e5926ce38d6bd7d7c00a8bc9bfb19f34aa4b736a0d4c5a8f1ba46"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/host-facts/native-ghc.outPath.txt",
+      "bytes": 71,
+      "sha256": "c9f451aa96948f1ef036320592ffb41dd55d8e2d8ebae474e74f4ac9164422f0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/host-facts/process-inventory.txt",
+      "bytes": 156425,
+      "sha256": "ae772c36b05f03b18101e45a33a80f0e5c89988255ac9a4fef546a51a9d410f2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/host-facts/store-presence.json",
+      "bytes": 642,
+      "sha256": "c9dc3276f8a393011cf8c306cef1181c6e93cf1a462dc503f695c26f78572a51"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/launch-command.json",
+      "bytes": 1833,
+      "sha256": "54f16af29df6353e4a64f5ca7cd2ae035d561f5e3a4ad8e8627c2a2781d19666"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/monitor-poll.log",
+      "bytes": 2625,
+      "sha256": "f6f042557db2fede76925689e390fbafc9d63e6fe56b436adb84790b3e89c125"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/monitor-poll.pid",
+      "bytes": 5,
+      "sha256": "4438ad9ea586842934113637e4db3e25612b023e1fdd2e3b166e47e78c2f2d77"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/monitor-poll.status",
+      "bytes": 65,
+      "sha256": "455678202ce361e6c88445406325f1f5e5d6f2a14c09928852f1c98d0a3493a1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/nix-build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/nix-build.stderr.log",
+      "bytes": 278690,
+      "sha256": "e8f2b6350a320abdf79e16f476240824c4d24dca62bb336b82e3b832d7b0b57c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/nix-log.tail.txt",
+      "bytes": 200000,
+      "sha256": "ad8afa29c3b78dbb6987424fc20b5c95f62346d15f092da749bde59fdc0287dd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/outcome.corrected.json",
+      "bytes": 819,
+      "sha256": "eac2edeed59b6962a39cf03d22b8bfcd0381627598c1c03760f39398ec3638cf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/outcome.json",
+      "bytes": 887,
+      "sha256": "5a2cf5857047f3c52a904d69d712c6b628884e7d8a311c62d2384559905b2bd3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/preflight.md",
+      "bytes": 1055,
+      "sha256": "76186390936dd1c7f2b319672b0a99a69870f8ceb9b92126d18af15b2686d39e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/reattach_supervise.py",
+      "bytes": 8644,
+      "sha256": "09e068cf55952af3cfcfb4748068ec243b21cbfa2c6d530bc683a5095e6f9fee"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/retry-package.json",
+      "bytes": 2772,
+      "sha256": "0d19d7b1aac127786105013075680f156e54cc0c214e1d7b51d0c5d9cf32de96"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/serial-gates/post-harvest-df.txt",
+      "bytes": 1606,
+      "sha256": "2e0d74df2bac653a80bfa5c335d655e16f86ecc8e9d2ba022d5cf60f3e33e69e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/serial-gates/post-harvest-make-check.log",
+      "bytes": 100033,
+      "sha256": "a274654446f6fb02db68f32f10a3aa00c5892b41aa5272f02abf694857dacf17"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/serial-gates/post-harvest-make-ready.log",
+      "bytes": 100462,
+      "sha256": "0ca615bdf0a241faf7d528d448c01d786d760297941f956edc7d8109c6d6ed35"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/serial-gates/post-harvest-make-resources.log",
+      "bytes": 319,
+      "sha256": "b9cb3c5fdf5fc6b13fb048eb1787ac949284edfae729c9d537c66bf87f00e797"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/supervise-daemon.out",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/supervise.pid",
+      "bytes": 5,
+      "sha256": "07181e7b2e575ad8c1b2e4dd3f748728d4ac8ad956da724df8a9756ac5f53f4d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/supervise.stdout",
+      "bytes": 4463,
+      "sha256": "466aeba37b654be55cfa1aa9421db7a39b7e241ee84223d873f4464f11c71dbc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/supervise_nix_build.py",
+      "bytes": 11109,
+      "sha256": "068fa293db10d0795a32adb3582827b595c5a2e297e62df990e1b35e1ef61336"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package/wrapper.log",
+      "bytes": 4463,
+      "sha256": "466aeba37b654be55cfa1aa9421db7a39b7e241ee84223d873f4464f11c71dbc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T031000Z-0020-rev49-c3-fs1-leading-dash-first-realization-harvest-review/README.md",
+      "bytes": 899,
+      "sha256": "619fb143b25eb34933e1999f8f482f786e638db07b6aa601708dc045b6d3b50d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T031000Z-0020-rev49-c3-fs1-leading-dash-first-realization-harvest-review/REVIEW.md",
+      "bytes": 6272,
+      "sha256": "00a6db8e998bddb8974426b90881b6b5450e6d855fbeee4b1bfc7b9ab509c09a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T031000Z-0020-rev49-c3-fs1-leading-dash-first-realization-harvest-review/SHA256SUMS",
+      "bytes": 504,
+      "sha256": "e4cfeeeaac318d001bc12adffc2104ddb75f77aa008ffe479191988c9f77dcad"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T031000Z-0020-rev49-c3-fs1-leading-dash-first-realization-harvest-review/conclusion.json",
+      "bytes": 3412,
+      "sha256": "c514400c6e7627dd5e937440587f848372fa1228fd526918d17780914e9418d4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T031000Z-0020-rev49-c3-fs1-leading-dash-first-realization-harvest-review/coordinator-verification.json",
+      "bytes": 1049,
+      "sha256": "857d687ef6471512bb00e14ecdd31e46aea06979ed6aba29f938885aa785b793"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T031000Z-0020-rev49-c3-fs1-leading-dash-first-realization-harvest-review/host-facts/store-presence.txt",
+      "bytes": 821,
+      "sha256": "b89bcf313486e04447871ccc24763cb76ba4e02fce3173239c55768f1601445a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T031000Z-0020-rev49-c3-fs1-leading-dash-first-realization-harvest-review/review.json",
+      "bytes": 5014,
+      "sha256": "19216ffb603ebcaa1c322a11b219f01c1848676730b22adc681ba1f94706ae7f"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

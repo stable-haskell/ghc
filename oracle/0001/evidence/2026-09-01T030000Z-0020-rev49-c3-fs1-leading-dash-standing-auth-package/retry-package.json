@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-c3-fs1-leading-dash-first-realization-package",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package",
+  "goal_id": "0020",
+  "revision": 49,
+  "bound_head": "f940e27a0cbea46574c0e1b01389cb7d8c17b1f4",
+  "bound_head_short": "f940e27",
+  "tip_at_package_create": "0b81ba67bc68b76b7b122f1262fa9fe6655b489f",
+  "authorizing_impl": "f940e27",
+  "locus": "C3_fs1_leading_dash_rebase",
+  "prior_implement": "2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix",
+  "prior_fix_accept": "2026-09-01T028500Z-0020-rev49-c3-fs1-leading-dash-rebase-fix-review",
+  "launch_clearance": "2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance",
+  "standing_operator_authorization": "AGENTS.md rule 14 + fresh 029000Z clearance (build/rule14 true; attempt_count=1); operator task consumes once",
+  "file_sha256": {
+    "optp_out_stable.py": "245a6cf981992ab8fcfd543199d28e49157bc0ad19d46a79d66b81fcf78d9bc4"
+  },
+  "drv": "/nix/store/lpz9ppivz7af4k0gc0rvmw6awmsmjisn-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+  "prior_outs_not_this_attempt": [
+    "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+    "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+    "/nix/store/mvc4kpfz739hfk4n5jzyklgbzrc1p3q6-ghc-jvm-native-oracle-9.14",
+    "/nix/store/4qhwl8n8h6w5lnykply10nqvgas1sin5-ghc-jvm-native-oracle-9.14"
+  ],
+  "immutable_argv_template": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev49-c3-fs1-leading-dash-first-realization"
+  ],
+  "success_criteria": {
+    "nix_exit_zero": true,
+    "out_link_resolves_to_expected": true,
+    "nix_path_info_valid": true,
+    "bin_ghc_exists": true,
+    "expected_out_existence_alone_insufficient": true
+  },
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "no_check": true,
+    "process_group_cleanup": true,
+    "preserve_incomplete_evidence": true,
+    "restore_temp_wiring": true,
+    "post_run_gates": true,
+    "durable_supervisor": true
+  },
+  "gates": {
+    "ac6": false,
+    "push": false,
+    "authorized_file_present": true,
+    "launch_permitted": true,
+    "attempt_consumed": true,
+    "build_permitted": true,
+    "retry_permitted": true,
+    "rule14_permitted": true,
+    "attempt_count_authorized": 1
+  },
+  "authorized_file": "AUTHORIZED",
+  "ac6": false,
+  "push": false
+}

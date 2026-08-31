@@ -1,0 +1,5 @@
+/nix/store/0750whl21k31gh510knl9912fxcwspa1-patch-2.8
+/nix/store/7v5d1sfp8prwsab3imid8jbycwb3n0xz-file-5.48
+/nix/store/0vjp9m519z3bnr6yk6fdjrwjmqi9fqnz-file-5.48-dev
+/nix/store/xm36788bm9i0s7fd2x24ny6r215mf59p-gmp-with-cxx-6.3.0
+/nix/store/0y55d4qc8fmdhmn3c890m0zbaksprycj-coreutils-9.11

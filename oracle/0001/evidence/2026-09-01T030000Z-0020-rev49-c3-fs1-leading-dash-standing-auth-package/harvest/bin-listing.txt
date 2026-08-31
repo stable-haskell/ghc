@@ -1,0 +1,4 @@
+total 157228
+dr-xr-xr-x  3 root wheel        96 Jan  1  1970 .
+dr-xr-xr-x 10 root wheel       320 Jan  1  1970 ..
+-r-xr-xr-x  1 root wheel 160999664 Jan  1  1970 ghc
