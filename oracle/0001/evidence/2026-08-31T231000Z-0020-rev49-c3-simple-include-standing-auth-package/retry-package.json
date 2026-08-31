@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-c3-simple-include-first-realization-package",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package",
+  "goal_id": "0020",
+  "revision": 49,
+  "bound_head": "ccb655165d6bf59bdeb97162966cded3839b242d",
+  "bound_head_short": "ccb6551",
+  "authorizing_impl": "ccb6551",
+  "locus": "C3_simple_include_materialize",
+  "prior_implement_review": "2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize",
+  "launch_clearance": "2026-08-31T230000Z-0020-rev49-c3-simple-include-rule14-first-realization-clearance",
+  "standing_operator_authorization": "AGENTS.md rule 14 + fresh 230000Z clearance (build/retry/rule14 all true)",
+  "file_sha256": {
+    "optp_out_stable.py": "fce016347af7b97e287c21b352f67c3b1c383095e56aab2f7d325c385c64b8c2"
+  },
+  "drv": "/nix/store/rjvmwlzf7cmcp0vkvjpvmmf03v25k644-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "old_baseline_drv_not_this_attempt": "/nix/store/r85x55a0w4f1gi8w5rhrz05yj0ggsrj5-ghc-jvm-native-oracle-9.14.drv",
+  "immutable_argv_template": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev49-c3-simple-include-first-realization"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "no_check": true
+  },
+  "gates": {
+    "ac6": false,
+    "push": false,
+    "authorized_file_present": true,
+    "launch_permitted": true,
+    "attempt_consumed": false,
+    "build_permitted": true,
+    "retry_permitted": true,
+    "rule14_permitted": true
+  },
+  "authorized_file": "AUTHORIZED",
+  "ac6": false,
+  "push": false
+}

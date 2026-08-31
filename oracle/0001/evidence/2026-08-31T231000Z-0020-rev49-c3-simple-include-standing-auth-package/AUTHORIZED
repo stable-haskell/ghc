@@ -1,0 +1,9 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+standing-auth 2026-08-31T231000Z
+bound_head=ccb655165d6bf59bdeb97162966cded3839b242d
+clearance=2026-08-31T230000Z-0020-rev49-c3-simple-include-rule14-first-realization-clearance
+drv=/nix/store/rjvmwlzf7cmcp0vkvjpvmmf03v25k644-ghc-jvm-native-oracle-9.14.drv
+expected_out=/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14
+attempt=exactly_one_first_realization
+ac6=false
+push=false

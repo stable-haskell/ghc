@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_launch_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-08-31T230000Z-0020-rev49-c3-simple-include-rule14-first-realization-clearance",
+  "reviewer": "independent-subagent-adversarial",
+  "subject": "post-ccb6551-simple-include-materialize-new-drv-first-realization",
+  "subject_kind": "rule14-first-realization-clearance-after-minimal-fix",
+  "prior_implement_review": "2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize",
+  "prior_lever": "2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture",
+  "bound_head": "ccb655165d6bf59bdeb97162966cded3839b242d",
+  "bound_head_short": "ccb6551",
+  "authorizing_impl": "ccb6551",
+  "live_head": "ccb655165d6bf59bdeb97162966cded3839b242d",
+  "head_matches_bound": true,
+  "attribution_ok": true,
+  "forbidden_trailers_absent": true,
+  "drv": "/nix/store/rjvmwlzf7cmcp0vkvjpvmmf03v25k644-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "drv_exists": true,
+  "expected_out_absent": true,
+  "old_baseline_drv": "/nix/store/r85x55a0w4f1gi8w5rhrz05yj0ggsrj5-ghc-jvm-native-oracle-9.14.drv",
+  "old_baseline_out": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14",
+  "old_baseline_out_present": true,
+  "old_drv_check_does_not_evaluate_fix": true,
+  "file_sha256_verified": {
+    "optp_out_stable.py": "fce016347af7b97e287c21b352f67c3b1c383095e56aab2f7d325c385c64b8c2"
+  },
+  "prior_recorded_optp_sha256_110000Z": "7057f63e8c0aafdb0d449680e204f57c48e9fc555eef5a33e35db9b477122f72",
+  "optp_sha_changed_from_prior_baseline": true,
+  "new_drv_embeds_live_optp_store": "/nix/store/5zwwnkz9xknmn4yk622j6vc493v06dg1-optp_out_stable.py",
+  "old_drv_embeds_optp_store": "/nix/store/dls9binqgi700l2xjx5zgab787qm5va1-optp_out_stable.py",
+  "post_commit_gates": {
+    "make_check_log": "/tmp/ghc-jvm-post-ccb6551-gates/make-check-20260831T110125Z.log",
+    "make_ready_log": "/tmp/ghc-jvm-post-ccb6551-gates/make-ready-20260831T110528Z.log",
+    "make_check_green": true,
+    "make_ready_green": true,
+    "logs_outside_tracked_tree": true
+  },
+  "review_tag": "review-546",
+  "commits_since_review": 36,
+  "review_gate_due": false,
+  "concurrent_native_ghc_builds": false,
+  "standing_rule14_auth_exists": true,
+  "standing_rule14_does_not_override_fresh_clearance": true,
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "build_permitted": true,
+  "retry_permitted": true,
+  "rule14_permitted": true,
+  "launch_permitted": true,
+  "ac6": false,
+  "push": false,
+  "did_not_launch": true,
+  "attempt_count_authorized": 1,
+  "permitted_attempt_shape": {
+    "kind": "first_realization_new_drv",
+    "client": "nix build",
+    "flake_attr": ".#native-ghc",
+    "bound_drv": "/nix/store/rjvmwlzf7cmcp0vkvjpvmmf03v25k644-ghc-jvm-native-oracle-9.14.drv",
+    "expected_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+    "immutable_argv_template": [
+      "nix",
+      "build",
+      ".#native-ghc",
+      "-L",
+      "--max-jobs",
+      "1",
+      "--cores",
+      "4",
+      "--option",
+      "substitute",
+      "false",
+      "--out-link",
+      ".cache/native-ghc-standing-auth-rev49-c3-simple-include-first-realization"
+    ],
+    "caps": {
+      "wall_seconds": 14400,
+      "no_output_seconds": 3600,
+      "max_jobs": 1,
+      "cores": 4,
+      "offline_substitute_false": true,
+      "no_rebuild": true,
+      "no_check": true,
+      "process_group_cleanup": true,
+      "preserve_incomplete_evidence": true,
+      "restore_temp_wiring": true,
+      "post_run_gates": true
+    },
+    "supervision": "exactly one supervised offline attempt; diagnose before any further attempt; Rule-14 envelope only"
+  },
+  "forbidden": [
+    "push",
+    "force-push",
+    "AC6 claim",
+    "--check of old r85x55a0 as \"using the fix\"",
+    "broadened fix",
+    "--rebuild",
+    "E6/E7",
+    "weakened tests",
+    "changed goal criteria / AC edits",
+    "bypassed resource hard caps",
+    "claiming package-db residual closed",
+    "same-drv --check of NEW drv without a separate clearance package",
+    "more than one attempt under this clearance"
+  ],
+  "errata": [
+    {
+      "id": "E1",
+      "severity": "220000Z F2 package-db / non-$out absolute -I UsageFile residual remains open; exact $out/include materialize does not close that class. First realization must not claim it cured."
+    },
+    {
+      "id": "E2",
+      "severity": "Working tree may show dirty docs/progress/index.html (clearance-status prose) and untracked historical evidence dirs; neither is a native-ghc.nix input. Dirty path-info warnings are not nix-input drift of rjvmwlzf7c and are not AC6."
+    },
+    {
+      "id": "E3",
+      "severity": "First-realization out alone is not reproducibility. Same-drv --check of NEW drv 6i4sqadh (after out exists) needs a separate standing-auth package + launch review. OLD r85x55a0 --check remains forbidden as evaluation of this fix."
+    }
+  ],
+  "rationale": "HEAD ccb6551 lands the 220000Z-authorized minimal exact-$out/include materialize. Live optp SHA fce01634… differs from the 110000Z baseline helper, so flake eval yields NEW drv rjvmwlzf7c… / NEW out 6i4sqadh… (absent). OLD r85x55a0 embeds a different optp store path and cannot evaluate the fix; therefore the only permitted production attempt is one Rule-14 first realization of .#native-ghc bound to rjvmwlzf7c… (offline, max-jobs 1, cores 4, no --rebuild, no --check, wall 14400, no-output 3600, process-group cleanup, preserve incomplete evidence, restore temp wiring, post-run gates). Post-commit make check/ready green under /tmp. Review gate not due (36 since review-546). No concurrent native-oracle builds. Package-db residual stays open as errata. ac6=false and push=false always. Standing Rule-14 auth does not replace this clearance; this review opens build_permitted/retry_permitted/rule14_permitted for exactly that one attempt.",
+  "p0": [],
+  "p1": [
+    "Do not conflate first-realization success with AC6 or package-db residual closure",
+    "Same-drv --check of NEW drv requires a separate package after this attempt completes"
+  ],
+  "p2": [
+    "nix path-info may warn dirty tree due to untracked evidence / progress prose; nix production inputs for NEW drv still evaluate to rjvmwlzf7c…",
+    "Prior 100000Z/110000Z packages remain bound to OLD r85x55a0 and must not be reused as fix evaluation"
+  ],
+  "checks": {
+    "bound_head_matches_git_head": true,
+    "attribution_ok": true,
+    "new_drv_eval_matches_rjvmwlzf7c": true,
+    "new_out_absent": true,
+    "optp_sha_is_live_fce01634": true,
+    "old_check_does_not_use_fix": true,
+    "post_commit_gates_green": true,
+    "review_gate_not_due": true,
+    "no_concurrent_native_ghc_builds": true,
+    "ac6_false": true,
+    "push_false": true,
+    "attempt_shape_is_first_realization_not_old_check": true
+  }
+}

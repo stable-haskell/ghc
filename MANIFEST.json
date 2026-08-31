@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5635,
+  "file_count": 5646,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 152926,
-      "sha256": "3dd2f24d1cf3d3d18db239f9e6c3dd72664e95cb5f6ccbbf8792f9084221d462"
+      "bytes": 153508,
+      "sha256": "c5409a5e31b29900322dfe799715982f071235075f77015e4552fe9720672601"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -26718,6 +26718,61 @@
       "path": "oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/test-outputs/narrow-unittest.log",
       "bytes": 1570,
       "sha256": "bb0ef3743d2d23d4275d5408f8b269a770e8baf962ab2b2b1b4ecfdf98891835"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T230000Z-0020-rev49-c3-simple-include-rule14-first-realization-clearance/REVIEW.md",
+      "bytes": 3046,
+      "sha256": "235c1cb4d50a8b8abd7b03264993fdff21105bc57e301f91094a3fd945d7266d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T230000Z-0020-rev49-c3-simple-include-rule14-first-realization-clearance/SHA256SUMS",
+      "bytes": 242,
+      "sha256": "cd74809311150eb7d042738f813f6ea14855fc2ec965b2feba87c7d3dc5daa4e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T230000Z-0020-rev49-c3-simple-include-rule14-first-realization-clearance/conclusion.json",
+      "bytes": 2235,
+      "sha256": "76f578afd16f2fedb7d9b0497d40991354ce2000d6ae8b66dc6580a5c3e3fb3d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T230000Z-0020-rev49-c3-simple-include-rule14-first-realization-clearance/review.json",
+      "bytes": 6945,
+      "sha256": "a446c5922bd09402657a4bf9269d568e98c759b1ed5f3e871df4d8d57b3eac28"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/AUTHORIZED",
+      "bytes": 445,
+      "sha256": "bdf9252f581119683d553a898facfbea7dc0d7faca970e5c91942c4b1778ce86"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/README.md",
+      "bytes": 320,
+      "sha256": "6357d86c97c2d59b079bfe960427144352475bc5e14cbe431dfa38ee5f016a03"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/SHA256SUMS",
+      "bytes": 506,
+      "sha256": "b9728697f86abe0ca067af161c4686f9a58acc161634f2b41d7160666af7d3b8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/attempt-consumed.json",
+      "bytes": 167,
+      "sha256": "151194d51c15e0524476b1841b063422c5488db534ab63d9283c1e00fdbe12cd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/preflight.md",
+      "bytes": 867,
+      "sha256": "4260605eb950850da9c92e0bf60eb0464ec97eab12ead325ec8b2d245020c89c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/retry-package.json",
+      "bytes": 1937,
+      "sha256": "b8af1202200b590b1728f648b45bd15db4ea51697ba083a076a4dbf64e7458da"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/supervise_nix_build.py",
+      "bytes": 5950,
+      "sha256": "0a64ba5ef9beceed12102b059e1c6c6a75add4c2e203ae5e8e11f399f18e8f11"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

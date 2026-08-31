@@ -26,7 +26,7 @@ b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f  docs/architect
 fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530  docs/operations/RESOURCE-BUDGETS.md
 d463cbf4dec23ef38abbff053a4c4c32cd0e1dae4a59a303a7ac76a2d92608ab  docs/operations/REVIEW-CHECKLIST.md
 7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe  docs/operations/SECURITY-AND-SUPPLY-CHAIN.md
-3dd2f24d1cf3d3d18db239f9e6c3dd72664e95cb5f6ccbbf8792f9084221d462  docs/progress/index.html
+c5409a5e31b29900322dfe799715982f071235075f77015e4552fe9720672601  docs/progress/index.html
 c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/SOURCE-REGISTER.md
 5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3  docs/roadmap/FILE-OWNERSHIP.md
 52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09  docs/roadmap/INTERFACE-MAP.md
@@ -5341,6 +5341,17 @@ eaa33c97463b857551b5753475b6f6cd91e17972e705deaed00d4ad037bc7767  oracle/0001/ev
 46405784740d44226694f48f4fcf05a3a3fe37abf657240ab86ce8ed1e73fa41  oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/serial-gates/post-review-make-ready-FINAL.log
 a4324c98bc2d5eb6fac3e6b94f81ce99cb57da1fbd5304536a9be77cab057356  oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/test-outputs/fixture-210000Z-bounded.log
 bb0ef3743d2d23d4275d5408f8b269a770e8baf962ab2b2b1b4ecfdf98891835  oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/test-outputs/narrow-unittest.log
+235c1cb4d50a8b8abd7b03264993fdff21105bc57e301f91094a3fd945d7266d  oracle/0001/evidence/2026-08-31T230000Z-0020-rev49-c3-simple-include-rule14-first-realization-clearance/REVIEW.md
+cd74809311150eb7d042738f813f6ea14855fc2ec965b2feba87c7d3dc5daa4e  oracle/0001/evidence/2026-08-31T230000Z-0020-rev49-c3-simple-include-rule14-first-realization-clearance/SHA256SUMS
+76f578afd16f2fedb7d9b0497d40991354ce2000d6ae8b66dc6580a5c3e3fb3d  oracle/0001/evidence/2026-08-31T230000Z-0020-rev49-c3-simple-include-rule14-first-realization-clearance/conclusion.json
+a446c5922bd09402657a4bf9269d568e98c759b1ed5f3e871df4d8d57b3eac28  oracle/0001/evidence/2026-08-31T230000Z-0020-rev49-c3-simple-include-rule14-first-realization-clearance/review.json
+bdf9252f581119683d553a898facfbea7dc0d7faca970e5c91942c4b1778ce86  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/AUTHORIZED
+6357d86c97c2d59b079bfe960427144352475bc5e14cbe431dfa38ee5f016a03  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/README.md
+b9728697f86abe0ca067af161c4686f9a58acc161634f2b41d7160666af7d3b8  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/SHA256SUMS
+151194d51c15e0524476b1841b063422c5488db534ab63d9283c1e00fdbe12cd  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/attempt-consumed.json
+4260605eb950850da9c92e0bf60eb0464ec97eab12ead325ec8b2d245020c89c  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/preflight.md
+b8af1202200b590b1728f648b45bd15db4ea51697ba083a076a4dbf64e7458da  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/retry-package.json
+0a64ba5ef9beceed12102b059e1c6c6a75add4c2e203ae5e8e11f399f18e8f11  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/supervise_nix_build.py
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs
