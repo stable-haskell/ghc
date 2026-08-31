@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "kind": "prehash-lever-cpp-fixture",
+  "not_an_oracle": true,
+  "tok_a": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "tok_b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "cases": {
+    "raw_absolute_I": {
+      "stored_A": "06cf94cde40a8a02848839faa1247e0e",
+      "stored_B": "f89dce97147948d7288b4564b8cf5baa",
+      "recompute_A": "06cf94cde40a8a02848839faa1247e0e",
+      "recompute_B": "f89dce97147948d7288b4564b8cf5baa",
+      "A_self_consistent": true,
+      "B_self_consistent": true,
+      "hashes_differ": true,
+      "n_tok_a_in_A": 1,
+      "n_tok_b_in_B": 1,
+      "sha256_A": "d062585af958620d69996a34ab0ac89d23f9ab4d820def24c786b502983adb14",
+      "sha256_B": "abc74b9530e715ec323574b474a59df2f81bf470b3b4c45de86cae598745d11c"
+    },
+    "simulated_nix_scratch_to_canonical": {
+      "method": "equal-length TOK_B\u2192TOK_A byte subst on raw B.hi (simulates Nix RewritingSink scratch\u2192canonical); reverse TOK_A\u2192TOK_B restores",
+      "stored_stale": "f89dce97147948d7288b4564b8cf5baa",
+      "recompute_stale_as_is": "680499cb74e0c006298ca2862f03d1ac",
+      "stale_self_consistent": false,
+      "stale_stored_equals_B_stored": true,
+      "stale_usage_has_tok_a_not_b": true,
+      "reverse_restore_self_consistent": true,
+      "reverse_restore_bytes_equal_B": true,
+      "n_tok_a_stale": 1,
+      "n_tok_b_stale": 0,
+      "sha256_stale": "e988f1e777f5c6ec4942626350a4ecc63fb1b9c2fbff60a41be6c30fea61070b",
+      "note": "stale_recompute need not equal independent A build hash; production analog is reverse-restore of same artifact (200000Z)"
+    },
+    "optp_stabilize_relative_I": {
+      "meta_a": {
+        "includes": [
+          ".p-det-optp-out-stable/include"
+        ],
+        "hidir": "/tmp/prehash-lever-9_1ho9vi/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-out/.p-det-optp-out-stable/build/optp",
+        "copyback_n": 1,
+        "exec_cwd": null,
+        "has_shadow": true,
+        "has_tok_in_I": false
+      },
+      "meta_b": {
+        "includes": [
+          ".p-det-optp-out-stable/include"
+        ],
+        "hidir": "/tmp/prehash-lever-9_1ho9vi/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-out/.p-det-optp-out-stable/build/optp",
+        "copyback_n": 1,
+        "exec_cwd": null,
+        "has_shadow": true,
+        "has_tok_in_I": false
+      },
+      "stored_A": "08b1fc6726c66a3cd43a40b7ba592ea6",
+      "stored_B": "08b1fc6726c66a3cd43a40b7ba592ea6",
+      "hashes_equal": true,
+      "A_self_consistent": true,
+      "B_self_consistent": true,
+      "byte_identical_A_B": true,
+      "n_tok_a_in_A": 0,
+      "n_tok_b_in_B": 0,
+      "nix_rewrite_noop": true,
+      "sha256_A": "64b3866698cbc6a3bd158d8b406500bc972cdc98c4f57b48001aba0cf1181444",
+      "sha256_B": "64b3866698cbc6a3bd158d8b406500bc972cdc98c4f57b48001aba0cf1181444"
+    },
+    "manual_relative_I": {
+      "stored_A": "08b1fc6726c66a3cd43a40b7ba592ea6",
+      "stored_B": "08b1fc6726c66a3cd43a40b7ba592ea6",
+      "hashes_equal": true,
+      "A_self_consistent": true,
+      "B_self_consistent": true,
+      "byte_identical_A_B": true,
+      "n_tok_a_in_A": 0,
+      "n_tok_b_in_B": 0,
+      "nix_rewrite_noop": true,
+      "sha256_A": "64b3866698cbc6a3bd158d8b406500bc972cdc98c4f57b48001aba0cf1181444",
+      "sha256_B": "64b3866698cbc6a3bd158d8b406500bc972cdc98c4f57b48001aba0cf1181444"
+    },
+    "optc_optP_ffile_prefix_map": {
+      "stored_A": "4c7ea6b60b2046156e7182382ac351c0",
+      "stored_B": "240d34875fef430263e2f1e644728116",
+      "hashes_equal": false,
+      "A_self_consistent": true,
+      "B_self_consistent": true,
+      "n_tok_a_in_A": 1,
+      "n_tok_b_in_B": 1,
+      "sha256_A": "04578ab17a12f0ac44646d112d8be4d5b2af0a5627026e052e9149fef7892337",
+      "sha256_B": "db7cce10bf3e967bf9bf31aa5a01ac4d3e7f6185c3e2cee9cc8937c71bc7f0aa",
+      "note": "GHC 9.14 has no -ffile-prefix-map; tested -optc/-optP clang maps only"
+    },
+    "no_cpp_control": {
+      "stored_A": "5c28df2535f968801d1419b76fff5bdb",
+      "stored_B": "5c28df2535f968801d1419b76fff5bdb",
+      "hashes_equal": true,
+      "byte_identical": true,
+      "A_self_consistent": true,
+      "B_self_consistent": true,
+      "n_tok_a_in_A": 0,
+      "n_tok_b_in_B": 0
+    }
+  },
+  "controls": {
+    "negative_deadbeef": {
+      "self_consistent": false,
+      "recompute": "20969ee100b7a7826848c23bbfb2460e",
+      "stored": "f89dce97147948d7288b4564b8cf5baa",
+      "expected_inconsistent": true
+    },
+    "identity_unmodified_B": {
+      "self_consistent": true,
+      "stored": "f89dce97147948d7288b4564b8cf5baa"
+    },
+    "identity_stale_noop_subst": {
+      "unchanged": true
+    }
+  },
+  "lever_summary": {
+    "raw_root_dependent_reproduced": true,
+    "nix_stale_reproduced": true,
+    "optp_stabilize_lever_works": true,
+    "manual_relative_I_lever_works": true,
+    "ffile_prefix_map_lever_works": false,
+    "no_cpp_path_independent": true
+  },
+  "smallest_successful_lever": {
+    "id": "relative_I_pre_ghc",
+    "mechanism": "Pass relative -I (as produced by optp stabilize_out_rooted_includes_and_outdirs / manual .p-det-optp-out-stable/include) before GHC so UsageFile records store-hash-free path; Nix scratch\u2192canonical rewrite becomes a no-op on those strings; mi_iface_hash equal across synthetic roots and self-consistent.",
+    "semantic_tradeoff": "UsageFile paths are cwd-relative shadow paths rather than absolute $out includes; recompilation checking depends on those relative strings remaining stable for the build's cwd/shadow layout. Does not change header contents. Absolute package-db includes not covered by this minimal -I rewrite remain vulnerable.",
+    "exact_hashes": {
+      "stored_A": "08b1fc6726c66a3cd43a40b7ba592ea6",
+      "stored_B": "08b1fc6726c66a3cd43a40b7ba592ea6",
+      "sha256_A": "64b3866698cbc6a3bd158d8b406500bc972cdc98c4f57b48001aba0cf1181444",
+      "sha256_B": "64b3866698cbc6a3bd158d8b406500bc972cdc98c4f57b48001aba0cf1181444"
+    },
+    "also_shown_by_optp_stabilize": true
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial-review",
+  "not_an_oracle": true,
+  "review_id": "2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture-adversarial-review",
+  "package_id": "2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "causal_lever_proven": true,
+  "fix_permitted": true,
+  "implementation_permitted": true,
+  "retry_permitted": false,
+  "build_permitted": false,
+  "rule14_permitted": false,
+  "ac6": false,
+  "push": false,
+  "errata": [
+    {
+      "id": "F1",
+      "severity": "Lever proven for out-rooted absolute -I → relative -I (UsageFile free of synthetic/$out-class root tokens for that include). Package-db / non-out-rooted absolute includes remain uncovered; show-iface still records absolute ghcversion.h under the compiler store path after both successful levers."
+    },
+    {
+      "id": "F2",
+      "severity": "Fixture optp_stabilize success required post-stabilize manual hdr.h materialize into the shadow include. Current stabilize_out_rooted_includes_and_outdirs rewrites simple include/ without copying. Minimal fix must extend coverage/materialize for the UsageFile-embedding include class — do not claim unmodified production stabilize alone already cures that class."
+    },
+    {
+      "id": "F3",
+      "severity": "Synthetic /tmp equal-length roots + equal-length byte-subst Nix sim. Does not replace production nix-build --check acceptance (INV-TEST-*). fix_permitted / implementation_permitted open only for a minimal relative-I/stabilize coverage extension; build_permitted, retry_permitted, rule14_permitted, push, and ac6 stay false."
+    },
+    {
+      "id": "F4",
+      "severity": "Fixture script writes into the evidence tree; raw/nix_stale hashes are temp-root-dependent. Coordinator resynced JSON+probes+artifacts+SHA256SUMS after review corroboration. Lever mi_iface_hash/sha256 are stable across re-runs (relative UsageFile paths)."
+    }
+  ],
+  "facts_accepted": [
+    "Raw absolute -I under equal-length /tmp synthetic roots: A/B mi_iface_hash differ, both self-consistent; UsageFile embeds root token (n_tok=1); show-iface lists absolute …/{tok}-out/include/hdr.h (exact raw hashes are temp-root-dependent; see fixture-results.json)",
+    "Simulated Nix TOK_B→TOK_A on raw B.hi: stored stays B; as-is recompute diverges; reverse restores bytes+consistency; deadbeef negative inconsistent; identity B consistent",
+    "Manual relative -I.p-det-optp-out-stable/include and optp stabilize (+ fixture materialize): A/B mi_iface_hash=08b1fc6726c66a3cd43a40b7ba592ea6; sha256=64b3866698cbc6a3bd158d8b406500bc972cdc98c4f57b48001aba0cf1181444; byte-identical; zero root tokens; TOK_B→TOK_A rewrite no-op",
+    "optc/optP -ffile-prefix-map fails (still root-dependent); no-CPP control path-independent",
+    "Corroboration + coordinator resync: lever hashes and lever_summary booleans stable across re-runs; package artifacts/JSON/probes SHA256SUMS refreshed together"
+  ],
+  "inferences_accepted_or_qualified": [
+    "QUALIFIED: relative_I_pre_ghc (also via optp stabilize for out-rooted -I, with materialize where needed) is an acceptance-tested writable pre-hash fix surface for the UsageFile-$out residual subclass caused by absolute out-rooted -I — closing 200000Z F1 for that subclass",
+    "ACCEPTED: among tested existing mechanisms, relative -I is the smallest successful lever; file-prefix-map is not",
+    "ACCEPTED: semantic trade-off is cwd/shadow-relative UsageFile strings; package-db absolute includes out of minimal lever scope"
+  ],
+  "rejected_or_overclaimed": [
+    "Do not overclaim complete cure of every 180000Z/200000Z UsageFile-$out instance (rts/package-db/stage2 absolute paths under self-host $out) from this one-module fixture alone",
+    "Do not treat fix_permitted as Rule-14, rebuild, oracle-edit, or AC6 authorization"
+  ],
+  "permissions_rationale": "200000Z required an acceptance-tested writable fix surface; this package supplies it for out-rooted -I UsageFile embedding (spot-checked probes + artifact sha256 + re-run). Open causal_lever_proven, fix_permitted, and implementation_permitted strictly for a minimal production change that extends relative-I / stabilize (+ materialize) coverage to includes that embed $out in UsageFile. Keep build/retry/rule14/push/ac6 false: no supervised capture, no gate weakening, no AC6 claim until a later evidence package after the minimal change.",
+  "next": "Land minimal relative-I/stabilize(+materialize) coverage extension only. No Rule-14 retry, no full rebuild gate, no push, no AC6. Follow with a bounded evidence package showing the targeted include class no longer embeds $out in UsageFile; keep package-db residual as a separate open item if still present."
+}

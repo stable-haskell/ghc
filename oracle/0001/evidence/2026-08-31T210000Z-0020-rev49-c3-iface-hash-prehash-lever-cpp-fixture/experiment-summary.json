@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "prehash-lever-cpp-fixture-summary",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture",
+  "lever_summary": {
+    "raw_root_dependent_reproduced": true,
+    "nix_stale_reproduced": true,
+    "optp_stabilize_lever_works": true,
+    "manual_relative_I_lever_works": true,
+    "ffile_prefix_map_lever_works": false,
+    "no_cpp_path_independent": true
+  },
+  "raw_example": {
+    "stored_A": "06cf94cde40a8a02848839faa1247e0e",
+    "stored_B": "f89dce97147948d7288b4564b8cf5baa",
+    "stale_stored": "f89dce97147948d7288b4564b8cf5baa",
+    "stale_recompute": "680499cb74e0c006298ca2862f03d1ac",
+    "reverse_restore_self_consistent": true
+  },
+  "smallest_successful_lever": {
+    "id": "relative_I_pre_ghc",
+    "stored_iface_hash": "08b1fc6726c66a3cd43a40b7ba592ea6",
+    "sha256": "64b3866698cbc6a3bd158d8b406500bc972cdc98c4f57b48001aba0cf1181444",
+    "semantic_tradeoff": "cwd/shadow-relative UsageFile strings; package-db absolute includes not covered"
+  },
+  "permissions_closed_until_review": true,
+  "review": {
+    "verdict": "ACCEPT-WITH-ERRATA",
+    "causal_lever_proven": true,
+    "fix_permitted": true
+  }
+}

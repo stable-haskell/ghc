@@ -1,0 +1,31 @@
+{
+  "stored_baseline": "4c7ea6b60b2046156e7182382ac351c0",
+  "stored_check": "240d34875fef430263e2f1e644728116",
+  "recompute_baseline_as_is": "4c7ea6b60b2046156e7182382ac351c0",
+  "recompute_check_as_is": "240d34875fef430263e2f1e644728116",
+  "recompute_check_restore_check_out": "240d34875fef430263e2f1e644728116",
+  "recompute_check_neg_hash_subst": "240d34875fef430263e2f1e644728116",
+  "recompute_baseline_with_check_out_subst": "f5d0dc624aea68e52755f4cfa45ee9c8",
+  "recompute_check_identity_subst": "240d34875fef430263e2f1e644728116",
+  "baseline_consistent": "True",
+  "check_as_is_matches_stored_check": "True",
+  "check_as_is_matches_stored_baseline": "False",
+  "restore_matches_stored_check": "True",
+  "restore_matches_stored_baseline": "False",
+  "neg_subst_matches_stored_check": "True",
+  "baseline_to_check_subst_matches_stored_check": "False",
+  "identity_subst_equals_as_is": "True",
+  "check_usage_baseline_hash_n": "0",
+  "check_usage_check_hash_n": "1",
+  "restore_usage_baseline_hash_n": "0",
+  "restore_usage_check_hash_n": "1",
+  "_exit": 0
+}
+--- A ---
+  interface hash: 4c7ea6b60b2046156e7182382ac351c0
+           addDependentFile "/tmp/prehash-lever-9_1ho9vi/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-out/include/hdr.h" 8ec9537246ae4b4e5de840dfa1123f39,
+           addDependentFile "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h" 69c088434a0ee4b15444d637aa4e4fa9]
+--- B ---
+  interface hash: 240d34875fef430263e2f1e644728116
+           addDependentFile "/tmp/prehash-lever-9_1ho9vi/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-out/include/hdr.h" 8ec9537246ae4b4e5de840dfa1123f39,
+           addDependentFile "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h" 69c088434a0ee4b15444d637aa4e4fa9]

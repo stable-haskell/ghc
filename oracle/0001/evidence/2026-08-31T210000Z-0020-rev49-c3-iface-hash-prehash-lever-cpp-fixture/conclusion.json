@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "kind": "prehash-lever-cpp-fixture-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture",
+  "cites": [
+    "2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap",
+    "2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin",
+    "2026-08-31T180000Z-0020-rev49-c3-iface-hash-write-site-usagefile-out-restore",
+    "nix/optp_out_stable.py::stabilize_out_rooted_includes_and_outdirs"
+  ],
+  "baseline_ghc": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14",
+  "facts": [
+    "Raw absolute -I under /tmp equal-length synthetic roots: A/B mi_iface_hash differ; both self-consistent; UsageFile embeds root token once each (n_tok=1); show-iface lists absolute …/{tok}-out/include/hdr.h",
+    "Simulated Nix scratch→canonical (TOK_B→TOK_A on raw B.hi): stored hash remains B; as-is recompute diverges; UsageFile token becomes A; reverse TOK_A→TOK_B restores exact B bytes and self-consistency; deadbeef subst stays inconsistent; unmodified B stays consistent",
+    "Manual relative -I.p-det-optp-out-stable/include: A/B stored mi_iface_hash equal 08b1fc6726c66a3cd43a40b7ba592ea6; byte-identical sha256 64b3866698cbc6a3bd158d8b406500bc972cdc98c4f57b48001aba0cf1181444; zero root tokens; TOK_B→TOK_A rewrite is a no-op",
+    "optp.stabilize_out_rooted_includes_and_outdirs yields the same relative -I and the same lever hashes when hdr.h is materialized into the shadow include (stabilize rewrites -I without copying simple include/)",
+    "GHC 9.14 has no driver -ffile-prefix-map; -optc/-optP -ffile-prefix-map leaves root-dependent UsageFile hashes",
+    "no-CPP control: equal self-consistent hashes across roots (path-independent)"
+  ],
+  "inferences": [
+    "Smallest successful pre-hash lever among tested existing mechanisms is relative -I before GHC (manual or via current optp stabilize), so UsageFile paths carry no store-hash token and Nix RewritingSink cannot stale mi_iface_hash on those strings",
+    "This is a writable fix surface candidate for the UsageFile-$out residual class identified in 180000Z/200000Z; it does not by itself prove production coverage for every absolute include (package-db / non-out-rooted -I remain out of this minimal lever)",
+    "Semantic trade-off: recompilation checking keys on cwd/shadow-relative UsageFile strings; absolute $out includes are abandoned for the stabilized class"
+  ],
+  "smallest_successful_lever": {
+    "id": "relative_I_pre_ghc",
+    "exact_hashes": {
+      "stored_A": "08b1fc6726c66a3cd43a40b7ba592ea6",
+      "stored_B": "08b1fc6726c66a3cd43a40b7ba592ea6",
+      "sha256_A": "64b3866698cbc6a3bd158d8b406500bc972cdc98c4f57b48001aba0cf1181444",
+      "sha256_B": "64b3866698cbc6a3bd158d8b406500bc972cdc98c4f57b48001aba0cf1181444"
+    },
+    "also_shown_by_optp_stabilize": true,
+    "failed_levers": ["optc_optP_ffile_prefix_map"]
+  },
+  "causal_lever_proven": true,
+  "causal_lever_note": "ACCEPT-WITH-ERRATA: relative_I_pre_ghc / optp stabilize(+materialize) proven as writable pre-hash fix surface for out-rooted -I UsageFile-$out subclass (review F1–F3). Not a complete cure of every package-db/self-host absolute UsageFile path.",
+  "implementation_permitted": true,
+  "retry_permitted": false,
+  "fix_permitted": true,
+  "build_permitted": false,
+  "rule14_permitted": false,
+  "ac6": false,
+  "push": false,
+  "review": {
+    "verdict": "ACCEPT-WITH-ERRATA",
+    "review_id": "2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture-adversarial-review",
+    "ask": "causal_lever_proven + minimal-fix permission for relative_I_pre_ghc / optp stabilize coverage only",
+    "causal_lever_proven": true,
+    "fix_permitted": true,
+    "implementation_permitted": true,
+    "errata": ["F1", "F2", "F3", "F4"]
+  },
+  "next": "Minimal relative-I/stabilize(+materialize) coverage extension only. No Rule-14, rebuild gate, push, or AC6. Follow with bounded evidence for the targeted include class."
+}
