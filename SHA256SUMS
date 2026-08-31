@@ -5347,7 +5347,7 @@ cd74809311150eb7d042738f813f6ea14855fc2ec965b2feba87c7d3dc5daa4e  oracle/0001/ev
 a446c5922bd09402657a4bf9269d568e98c759b1ed5f3e871df4d8d57b3eac28  oracle/0001/evidence/2026-08-31T230000Z-0020-rev49-c3-simple-include-rule14-first-realization-clearance/review.json
 bdf9252f581119683d553a898facfbea7dc0d7faca970e5c91942c4b1778ce86  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/AUTHORIZED.consumed
 6357d86c97c2d59b079bfe960427144352475bc5e14cbe431dfa38ee5f016a03  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/README.md
-907b4cfc5d8a24a045beec3ba34b61dcd4f673da4d1c409ee645d20965c5a028  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/SHA256SUMS
+bcda73f6c4578b9e54dca3c0f7b6f610234cdd14b67c9cd15442b37466abdc76  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/SHA256SUMS
 a5c30d8bf986c1e9453633ab4467874b4ed30a36c3390f18ea5b9f092e2ec99b  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/attempt-consumed.json
 e03d036569fb32efaa513c1bf0fb6f5f6f7c7da848bc55297e08e0aac144d615  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/conclusion.json
 0c90847c91973dc412fdc8906ca6edc99d361204ad232202b698f4d4bfaeea97  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/harvest/first-realization-harvest.json
@@ -5363,6 +5363,8 @@ b8af1202200b590b1728f648b45bd15db4ea51697ba083a076a4dbf64e7458da  oracle/0001/ev
 9634eceb4245a651b826a178e887c5fec5772459a98363fa369c1371c618837d  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/serial-gates/post-harvest-make-check-FINAL.log
 9634eceb4245a651b826a178e887c5fec5772459a98363fa369c1371c618837d  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/serial-gates/post-harvest-make-ready-20260831T120031Z.log
 9634eceb4245a651b826a178e887c5fec5772459a98363fa369c1371c618837d  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/serial-gates/post-harvest-make-ready-FINAL.log
+9143dddba698bb2c4ae0f426d3bcce0129ad4a0d0e285bdba11d62ec0a9954f3  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/serial-gates/post-hash-make-check-20260831T120344Z.log
+9143dddba698bb2c4ae0f426d3bcce0129ad4a0d0e285bdba11d62ec0a9954f3  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/serial-gates/post-hash-make-ready-20260831T120344Z.log
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/supervise-nohup.out
 1c50192868c8e964f814b70d71aa8a37e48d11e23a747bbfce22185cd375bad9  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/supervise-nohup.pid
 e07aa27bdc1026c9e5b655bcc3f5a7fd5204aef393e743dbbf8e25159bd0c894  oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/supervise.pid
