@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap-adversarial-review",
+  "reviewer": "independent-subagent",
+  "subject": "2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap",
+  "prior_review": "2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "causal_lever_proven": false,
+  "ac6": false,
+  "push": false,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "fix_permitted": false,
+  "build_permitted": false,
+  "rule14_authorized": false,
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "P1",
+      "summary": "Mechanism ≠ lever: Nix remap sufficient for stale-hash/UsageFile residual; no acceptance-tested writable fix surface — causal_lever_proven and fix_permitted stay false."
+    },
+    {
+      "id": "F2",
+      "severity": "P2",
+      "summary": "Do not claim Nix remap alone yields full check≡baseline body identity (Base.hi len 267400 vs 267399; 6044 differing paths)."
+    },
+    {
+      "id": "F3",
+      "severity": "P3",
+      "summary": "Bind $out=1zcz FACT to full 110000Z nix-build.log, not thin local nix-cites alone."
+    },
+    {
+      "id": "F4",
+      "severity": "P3",
+      "summary": "Vacuous neg_subst on reverse-rewritten file; separate deadbeef fixture remains the real negative control."
+    }
+  ],
+  "p0_count": 0,
+  "p1_count": 1,
+  "p2_count": 1,
+  "p3_count": 2,
+  "next_action": "Keep all permission bits false. Optional read-only: pin concrete pre-hash UsageFile stabilization write site — still no Rule-14/fix/build/push.",
+  "text": "ACCEPT-WITH-ERRATA. Reverse rewrite self-consistency FACT (50/50+controls). Nix scratch→canonical sufficient mechanism for UsageFile-token/mi_iface_hash split; not exclusive body identity; lever/fix closed."
+}

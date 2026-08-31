@@ -1,0 +1,34 @@
+[
+  {
+    "approx_line": 202,
+    "text": "\n /**\n * Hash rewriting.\n */\n StringMap inputRewrites, outputRewrites;\n typedef std::map<StorePath, StorePath> RedirectedOutputs;\n RedirectedOutputs redirectedOutputs;\n\n /**\n * The output paths used during the build."
+  },
+  {
+    "approx_line": 261,
+    "text": "\n /**\n * Whether we need to perform hash rewriting if there are valid output paths.\n */\n virtual bool needsHashRewrite()\n {\n return true;\n }\n\npublic:"
+  },
+  {
+    "approx_line": 783,
+    "text": " /* Set scratch path we'll actually use during the build.\n\n If we're not doing a chroot build, but we have some valid\n output paths. Since we can't just overwrite or delete\n them, we have to do hash rewriting: i.e. in the\n environment/arguments passed to the build, we replace the\n hashes of the valid outputs with unique dummy strings;\n after the build, we discard the redirected outputs\n corresponding to the valid outputs, and rewrite the\n contents of the new outputs to replace the dummy strings"
+  },
+  {
+    "approx_line": 785,
+    "text": " If we're not doing a chroot build, but we have some valid\n output paths. Since we can't just overwrite or delete\n them, we have to do hash rewriting: i.e. in the\n environment/arguments passed to the build, we replace the\n hashes of the valid outputs with unique dummy strings;\n after the build, we discard the redirected outputs\n corresponding to the valid outputs, and rewrite the\n contents of the new outputs to replace the dummy strings\n with the actual hashes. */\n auto scratchPath = !status.known ? makeFallbackPath(outputName)"
+  },
+  {
+    "approx_line": 1612,
+    "text": " before this for loop. */\n if (*scratchPath != finalStorePath)\n outputRewrites[std::string{scratchPath->hashPart()}] = std::string{finalStorePath.hashPart()};\n };\n\n auto orifu = get(outputReferencesIfUnregistered, outputName);\n assert(orifu);\n\n std::optional referencesOpt = std::visit(\n overloaded{"
+  },
+  {
+    "approx_line": 1633,
+    "text": "\n auto rewriteOutput = [&](const StringMap & rewrites) {\n /* Apply hash rewriting if necessary. */\n if (!rewrites.empty()) {\n debug(\"rewriting hashes in %1%; cross fingers\", PathFmt(actualPath));\n\n /* FIXME: Is this actually streaming? */\n auto source = sinkToSource([&](Sink & nextSink) {\n RewritingSink rsink(rewrites, nextSink);\n dumpPath(actualPath, rsink);"
+  },
+  {
+    "approx_line": 1639,
+    "text": " /* FIXME: Is this actually streaming? */\n auto source = sinkToSource([&](Sink & nextSink) {\n RewritingSink rsink(rewrites, nextSink);\n dumpPath(actualPath, rsink);\n rsink.flush();\n });\n std::filesystem::path tmpPath = actualPath.native() + \".tmp\";\n restorePath(tmpPath, *source);\n deletePath(actualPath);\n movePath(tmpPath, actualPath);"
+  },
+  {
+    "approx_line": 1996,
+    "text": "{\n if (force) {\n /* Delete unused redirected outputs (when doing hash rewriting). */\n for (auto & i : redirectedOutputs)\n deletePath(store.toRealPath(i.second));\n }\n\n if (topTmpDir != \"\") {\n /* As an extra precaution, even in the event of `deletePath` failing to\n * clean up, the `tmpDir` will be chowned as if we were to move"
+  }
+]

@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "kind": "nix-check-selfref-remap-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap",
+  "cites": [
+    "2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin",
+    "2026-08-31T180000Z-0020-rev49-c3-iface-hash-write-site-usagefile-out-restore",
+    "2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package",
+    "Nix 2.35 derivation-builder.cc RewritingSink / outputRewrites"
+  ],
+  "baseline_out_hash": "hm27f8b1gcd3ssbbxmrxyr649ypbh4qx",
+  "check_out_hash": "1zczfqngn460k3s9kbssj6308znhnlhd",
+  "facts": [
+    "Preserved nix-build --check log shows builder paths under check out 1zczfqng… throughout configure/build/fixup; final error compares against canonical hm27f8b1…",
+    "Nix derivation-builder (2.35 lineage): when valid outputs exist, build uses scratch output path; after build applies outputRewrites via RewritingSink replacing scratch hashPart with final (canonical) hashPart in output file bytes",
+    "Preserved check Data.Array.Base.hi: 3× baseline hash token, 0× check hash token; stored mi_iface_hash=ee2152a6c0bf4fdd5cdcdc49b8759738 inconsistent with as-is recompute 42645008f76cc2ec7dcfea4a9b15565e",
+    "Reverse equal-length byte subst baseline→check hash on check Base.hi restores self-consistency: recompute==stored==ee2152a6c0bf4fdd5cdcdc49b8759738; UsageFile tokens become 3× check / 0× baseline",
+    "Deep sample 50/50: reverse Nix rewrite yields pre_final_self_consistent=true",
+    "Controls on Base.hi: identity subst still inconsistent; deadbeef subst inconsistent (recompute 82a40719b603f02bf91b22db2c7c7a8c); baseline as-is consistent (42645008…); forward subst on baseline body makes recompute==check stored hash while baseline stored hash field unchanged"
+  ],
+  "inferences": [
+    "GHC wrote a self-consistent iface under check/scratch $out (1zcz…); Nix post-build self-ref rewrite remapped path tokens to canonical hm27… without updating mi_iface_hash — producing the preserved UsageFile-token / mi_iface_hash residual class (sufficient mechanism; not a claim that remap alone explains all --check byte divergence — Base.hi lengths differ 267400 vs 267399; review F2)",
+    "This is outside optp post-write mutation (190000Z) and matches 180000Z UsageFile restore FACT as the inverse of Nix's equal-length hashPart rewrite when tokens sit in those paths",
+    "Intra-GHC post-hash UsageFile mutation is not required to explain the token/hash residual given documented Nix rewrite + log $out=1zcz + reverse-rewrite consistency; absence of pre-finalization captures means intra-GHC is not independently falsified, only unnecessary for this residual class"
+  ],
+  "log_binding": "FACT $out=1zcz during check build is bound to oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/nix-build.log (local nix-cites are excerpts only; review F3)",
+  "hypotheses": [
+    {
+      "id": "H_nix_scratch_to_canonical_rewrite",
+      "verdict": "SUPPORTED_AS_SUFFICIENT_MECHANISM",
+      "label": "FACT+INFERENCE"
+    },
+    {
+      "id": "H_intra_ghc_mutation",
+      "verdict": "NOT_REQUIRED_UNFALSIFIED_WITHOUT_PREFINAL_CAPTURE",
+      "label": "INFERENCE"
+    }
+  ],
+  "pre_finalization_bytes_available": false,
+  "reconstruction_method": "equal-length store-hash token byte substitution (inverse of Nix RewritingSink)",
+  "distinguish_from_intra_ghc": "Nix rewrite is whole-tree blind hashPart substitution after builder exit; build log proves $out=check/scratch during GHC; reverse subst restores consistency without needing GHC API mutation. Intra-GHC would never need to write check tokens to disk; no pre-final capture exists to observe that.",
+  "causal_lever_proven": false,
+  "causal_lever_note": "Sufficient mechanism identified; no acceptance-tested writable fix surface (review F1). Keep fix_permitted false.",
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "fix_permitted": false,
+  "build_permitted": false,
+  "rule14_permitted": false,
+  "ac6": false,
+  "push": false,
+  "review": {
+    "verdict": "ACCEPT-WITH-ERRATA",
+    "review_id": "2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap-adversarial-review",
+    "causal_lever_proven": false,
+    "fix_permitted": false
+  },
+  "next": "Keep permissions false. Optional read-only pin of pre-hash UsageFile stabilization write site. No Rule-14, fix, build, or push."
+}

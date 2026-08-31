@@ -1,0 +1,20 @@
+Warning: haddock-html: /nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/template-haskell-quasiquoter-0.1.0.0/share/doc/html doesn't exist or isn't a directory
+buildPhase completed in 59 minutes 55 seconds
+Running phase: installPhase
+Running phase: fixupPhase
+checking for references to /nix/var/nix/builds/nix-34435-2614801932/ in /nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14...
+patching script interpreter paths in /nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14
+/nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc: interpreter directive changed from "#!/bin/sh" to "/nix/store/szpwxfkbnw35ayiav64w8vxipsf6viwl-bash-5.3p15/bin/sh"
+/nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14/e4-bootstrap-ghc/bin/ghc: interpreter directive changed from "#!/bin/sh" to "/nix/store/szpwxfkbnw35ayiav64w8vxipsf6viwl-bash-5.3p15/bin/sh"
+stripping (with command strip and flags -S) in /nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14/lib /nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14/bin
+making symlink relative: /nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/genapply
+making symlink relative: /nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc-toolchain-bin
+making symlink relative: /nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/ghc-pkg
+making symlink relative: /nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/genprimopcode
+making symlink relative: /nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/deriveConstants
+making symlink relative: /nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/hsc2hs
+making symlink relative: /nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14/e4-host-ghc/bin/unlit
+making symlink relative: /nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14/stage1/store
+making symlink relative: /nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14/stage2/store
+fixupPhase completed in 1 minutes 12 seconds
+error: derivation '/nix/store/r85x55a0w4f1gi8w5rhrz05yj0ggsrj5-ghc-jvm-native-oracle-9.14.drv' may not be deterministic: output "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14" differs

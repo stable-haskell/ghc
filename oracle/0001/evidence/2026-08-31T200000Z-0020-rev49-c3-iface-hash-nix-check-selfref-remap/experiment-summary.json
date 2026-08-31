@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "nix-check-selfref-remap-summary",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap",
+  "example_Data_Array_Base": {
+    "stored_check": "ee2152a6c0bf4fdd5cdcdc49b8759738",
+    "recompute_as_is_check": "42645008f76cc2ec7dcfea4a9b15565e",
+    "recompute_after_reverse_nix_rewrite": "ee2152a6c0bf4fdd5cdcdc49b8759738",
+    "neg_recompute": "82a40719b603f02bf91b22db2c7c7a8c",
+    "baseline_stored": "42645008f76cc2ec7dcfea4a9b15565e"
+  },
+  "deep_sample_pre_final_self_consistent": "50/50",
+  "controls": {
+    "reverse_rewrite_self_consistent": true,
+    "as_is_check_inconsistent": true,
+    "identity_still_inconsistent": true,
+    "negative_deadbeef_inconsistent": true,
+    "baseline_as_is_consistent": true
+  }
+}
