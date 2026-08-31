@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5845,
+  "file_count": 5871,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 156448,
-      "sha256": "04cf9c556fbe4fde011bef691e8b8b8922911559712647538f549dc51f932cbb"
+      "bytes": 157001,
+      "sha256": "da62897803b167acf38def7ffd895beba8f5157f417874fa4916629c0c830f3b"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -27768,6 +27768,136 @@
       "path": "oracle/0001/evidence/2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review/review.json",
       "bytes": 4143,
       "sha256": "f9f1806e3acffce7dbf54972d5f03c928788379c247b70f477b0fecb4883415c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/README.md",
+      "bytes": 1966,
+      "sha256": "713a35c095c97d6ae6cbf6957d048176551c1d5d69f2a7b5483cb01045cb165a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/SHA256SUMS",
+      "bytes": 2112,
+      "sha256": "ece5e2e0525b2a5840e7e168470058931919ba48aab0889c6831b4f69d8c3d31"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/conclusion.json",
+      "bytes": 6039,
+      "sha256": "e77bf653ccedf99b8f3c4266d78b39cb760dbc8b61786614a476548b0deb3dbb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/controls/arm-results.json",
+      "bytes": 11173,
+      "sha256": "f5fd3061a380117e5c4d9771ecbb3ede0985aeeef56dd8baba2146e0474cc256"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/controls/cpp-abs-A.showiface.txt",
+      "bytes": 2054,
+      "sha256": "02274ea1c338c37f63fc36daca15bfef8ee44b7bada9f955fbafb4aba76875e5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/controls/cpp-abs-B.showiface.txt",
+      "bytes": 2054,
+      "sha256": "095a18bfb0884edad4f2c6e1dcd20bd5ddb944fdc81a47d5b1f40578d9e35a0c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/controls/cpp-rel-A.showiface.txt",
+      "bytes": 1978,
+      "sha256": "46a761f0242aa9e79e110b4a8bf690faeef8f3de9cf5b1789326e3a1a7a31fa2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/controls/cpp-rel-B.showiface.txt",
+      "bytes": 1978,
+      "sha256": "46a761f0242aa9e79e110b4a8bf690faeef8f3de9cf5b1789326e3a1a7a31fa2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/controls/negative-prefix.showiface.txt",
+      "bytes": 13506,
+      "sha256": "ad308cebdc4ff10b2aa96d35101c276582d995c6bf6be527953466b26248b5a5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/controls/positive-A.showiface.txt",
+      "bytes": 13503,
+      "sha256": "8d1dd0977369106ac753a4158e36c6bd6477640faaa7f0bf0c52ce81fd77ebb2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/controls/positive-B.showiface.txt",
+      "bytes": 13503,
+      "sha256": "86116b6d20f1d1f410c073613a6db15b0f33521534e415187047f116d965a4ac"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/controls/treatment-rel-A.showiface.txt",
+      "bytes": 13406,
+      "sha256": "1da9d5c7a5d7c834d9f6d921ba13364e2788e22490ecf83cb8cb28d5bee3fd74"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/controls/treatment-rel-B.showiface.txt",
+      "bytes": 13406,
+      "sha256": "1da9d5c7a5d7c834d9f6d921ba13364e2788e22490ecf83cb8cb28d5bee3fd74"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/experiment-summary.json",
+      "bytes": 1766,
+      "sha256": "21ae04d53686aa260e6a0331277afbf31b11f2421b5ca7b3c7ba331da8ea29c9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/fixtures/CppSens.hs",
+      "bytes": 151,
+      "sha256": "1d1af77d3d8c91963e302e86ac0c678c242784f7385a655fc8c3a4468d5f2285"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/fixtures/PathSens.hs",
+      "bytes": 807,
+      "sha256": "5a448b4b06ce24c9370de80f13d30bd47b54e51d1a5f53c2e79aa4c2319a1fc5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/fixtures/payload.h",
+      "bytes": 67,
+      "sha256": "6060833608d55a8330b7f52db617e36e5a828bc143eaa18cdb467f3526618b2c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/production-locus-pin.json",
+      "bytes": 3321,
+      "sha256": "8040c7eef4b435ebdd2676b7f9d0384982c339911eb0803cddb61288c05c09cd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/serial-gates/make-check-CLEAN-20260901T0038Z.log",
+      "bytes": 100046,
+      "sha256": "ef9f658edf5aa74e7b6c98575ae8102a615f9afd2c0c3249927f6387da0a88f9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/serial-gates/make-check-FIRST-FAIL-20260901T0034Z.log",
+      "bytes": 86211,
+      "sha256": "81d65ca5a66e122104298f5c0ef300e0b5616809827a34dc09e142b62028f92f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/serial-gates/make-check-FIRST-FAIL-summary.txt",
+      "bytes": 253,
+      "sha256": "fd36dee04070da44bc695e1597c07e0f8c60a054060e3bdddc2730f31fcc51c4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/serial-gates/make-ready-after-flake-20260901T0034Z.log",
+      "bytes": 100510,
+      "sha256": "7a8ac8c25efba56ca6e117e72713f892099e42d7c8dcf4a8beea00f1ced2b132"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T013000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal-review/REVIEW.md",
+      "bytes": 2351,
+      "sha256": "215392fa26b50751879eed2b3c1720a07f025e50d9143a4cfe8138485f2ffa65"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T013000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal-review/SHA256SUMS",
+      "bytes": 236,
+      "sha256": "40a636b742337ad1d55515c44014cb938535c05c30d66fdac4a7ab9a77804369"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T013000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal-review/conclusion.json",
+      "bytes": 6062,
+      "sha256": "d43ff7513d9bd69036a520e0c08b017c2051494c8ea8c9631d0e2903ca87981d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T013000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal-review/review.json",
+      "bytes": 9049,
+      "sha256": "7cca7457b7e5097ce23fa5f82cefbc84a74988b3e960d78e707214cd86c598d4"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

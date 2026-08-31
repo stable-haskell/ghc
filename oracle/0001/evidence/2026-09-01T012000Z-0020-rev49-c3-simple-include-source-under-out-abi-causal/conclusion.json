@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "kind": "source-under-out-abi-causal-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal",
+  "authorized_by": "2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review",
+  "verdict": "SOURCE_UNDER_OUT_ABI_CAUSAL_PROVEN_OFFLINE_9140_O_TWO_LOCI_REMAIN",
+  "source_under_out_to_abi_causal": true,
+  "source_under_out_to_abi_label": "FACT",
+  "usagefile_same_mechanism": false,
+  "two_loci_remain": true,
+  "fix_surface_named": false,
+  "tdd_design_step_permitted": false,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "fix_permitted": false,
+  "ac6": false,
+  "push": false,
+  "did_not_edit_production": true,
+  "did_not_run_nix_or_oracle_build": true,
+  "baseline_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+  "ghc914": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "ghc984": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc",
+  "fixture": {
+    "path_sens": "fixtures/PathSens.hs",
+    "derived_from": "time-1.15 Data.Format parseReader/formatShow (CallStack/SrcLoc / fail/error class observed on Format/MonthDay minorities)",
+    "cpp_sens": "fixtures/CppSens.hs + fixtures/payload.h",
+    "optimization": "-O required for ABI divergence; -O0 absolute roots → equal ABI+iface and byte-identical .hi"
+  },
+  "facts": [
+    {
+      "id": "F1",
+      "label": "FACT",
+      "text": "Equal-length temporary absolute roots (len 70) with identical PathSens.hs under -O: ABI hash and interface hash differ; .o equal after token canonicalization; UsageFiles empty; show-iface embeds distinct absolute SrcLoc strings."
+    },
+    {
+      "id": "F2",
+      "label": "FACT",
+      "text": "Treatment relative module path (cwd=lib, argv=PathSens.hs): ABI, iface, .hi md5, and .o equal across roots; recorded hs_paths are PathSens.hs (self-consistent)."
+    },
+    {
+      "id": "F3",
+      "label": "FACT",
+      "text": "Treatment shared equal-length virtual absolute prefix: ABI/iface/.hi equal."
+    },
+    {
+      "id": "F4",
+      "label": "FACT",
+      "text": "Negative control different equal-length virtual prefix changes ABI and iface fingerprints relative to the stable prefix."
+    },
+    {
+      "id": "F5",
+      "label": "FACT",
+      "text": "GHC 9.14 driver has no -ffile-prefix-map; smallest equivalent pre-hash path control for this class is relative source argv (or shared stable abs prefix)."
+    },
+    {
+      "id": "F6",
+      "label": "FACT",
+      "text": "CPP absolute -I: iface differs, ABI equal, UsageFiles carry distinct abs include paths. Relative -I: iface/ABI/.hi equal; UsageFile ../include/payload.h — same mechanism canonicalizes UsageFile for includes."
+    },
+    {
+      "id": "F7",
+      "label": "FACT",
+      "text": "Relative module path + absolute -I still diverges iface/UsageFile — relative source argv alone does not canonicalize UsageFile includes. Shared stable prefix + absolute -I equalizes. Two argv loci remain."
+    },
+    {
+      "id": "F8",
+      "label": "FACT",
+      "text": "At -O0, absolute distinct roots yield equal ABI+iface and byte-identical .hi; -O is required to reproduce the SrcLoc/CallStack unfolding ABI class."
+    },
+    {
+      "id": "F9",
+      "label": "FACT",
+      "text": "GHC 9.8.4 (build/build reader class): this fixture does not reproduce positive ABI/iface divergence under absolute distinct roots; relative treatment remains equal/self-consistent."
+    },
+    {
+      "id": "F10",
+      "label": "FACT",
+      "text": "Production locus pin (no edit): source_under_out mapping would be supplied at nix/optp_out_stable.py absolutize_non_optp_path_args / resolve_relative_source_filename → ghc_argv_after_transform / transform source-file argv position (currently absolutizes). UsageFile include mapping already lives at stabilize_out_rooted_includes_and_outdirs (-I relative SHADOW)."
+    },
+    {
+      "id": "F11",
+      "label": "FACT",
+      "text": "First make check after 7dd76a7 failed on isolated D9c flake test_identity_verification_failure_enriches_exact_proc; failure log preserved under serial-gates/make-check-FIRST-FAIL-*; subsequent clean make check CHECK_EXIT:0 preserved — failure not hidden or rewritten."
+    }
+  ],
+  "inferences": [
+    {
+      "id": "I1",
+      "label": "INFERENCE",
+      "text": "Offline restore/neg discipline proves source_under_out absolute path is a causal ABI/mi_mod_hash input for the Format-like CallStack/SrcLoc class under GHC 9.14 -O; this upgrades 011000Z H1 for that class from hypothesis to FACT in the offline fixture sense (production minorities still require wrapper-path application, not claimed closed)."
+    },
+    {
+      "id": "I2",
+      "label": "INFERENCE",
+      "text": "Unified absolute-$out as one conceptual pre-hash problem remains INFERENCE for production closure; mechanically, two distinct argv loci (source-file vs -I) are required — same_single_mechanism_covers_both=false."
+    }
+  ],
+  "hypotheses": [
+    {
+      "id": "H1",
+      "label": "HYPOTHESIS",
+      "text": "Applying L1 relative/stable source argv mapping in production optp (without breaking Cabal find-module) plus existing L2 -I stabilize would equalize Format/MonthDay-class minorities; not proven on live oracle outs."
+    }
+  ],
+  "ask_review": {
+    "questions": [
+      "Can one or two minimal fix surfaces now be named (L1 source argv and/or L2 -I already partially present)?",
+      "Is a TDD implementation design step permitted?"
+    ],
+    "subject_keeps_permissions_false_until_review": true
+  },
+  "next": "Fresh independent adversarial review of this package decides naming (0/1/2 surfaces) and whether tdd_design_step_permitted may open. No implementation, Rule-14, build, retry, AC6, goal change, or push."
+}

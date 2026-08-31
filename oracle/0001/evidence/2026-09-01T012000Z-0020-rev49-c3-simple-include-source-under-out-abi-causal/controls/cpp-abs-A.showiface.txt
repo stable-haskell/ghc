@@ -1,0 +1,52 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface CppSens [self-recomp] 9140
+  ABI hash: 6d51b3f8699bb9f94be00eb841fa70a7
+  interface hash: 843607072f782ef8dbc150f3ce523389
+  export avails hash: 9414ad29f488a68f2dfda689f1b53537
+  orphan-like hash: c64b00b2b7b003f88277f608310d1d42
+Self-Recomp
+  src hash: 8a7142f8c90741e22b2adada8448879c
+  flags: fingerprint: 9ece52180e166f8daaaf7802c41a666e
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 3b47163d50aa7c7ab50dabe1ce1cd755
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import  -/  Prelude a6a4bc16907072e3734a0dac8c24457c,
+           addDependentFile "/private/tmp/012000Z-srcout-abi-s5ksn97m/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-root/include/payload.h" 26340f042c9e85513b56275b49e8d4fc,
+           addDependentFile "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h" 69c088434a0ee4b15444d637aa4e4fa9]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  payload
+defaults:
+direct module dependencies:
+boot module dependencies:
+direct package dependencies: (normal, base-4.22.0.0)
+plugin package dependencies:
+orphans: GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext
+family instance modules: GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Generics GHC.Internal.IO.Exception
+d5341b0a1c0663fa9d4d90a8256aeb70
+  $trModule :: GHC.Internal.Types.Module
+  []
+5ab6bcb6417b636e1689f5ec05ae1582
+  payload :: GHC.Internal.Types.Int
+  []
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

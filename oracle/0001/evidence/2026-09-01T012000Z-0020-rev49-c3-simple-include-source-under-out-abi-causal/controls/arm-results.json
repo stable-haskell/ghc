@@ -1,0 +1,260 @@
+{
+  "exp_root": "/tmp/012000Z-srcout-abi-s5ksn97m",
+  "ghc914": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "ghc984": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc",
+  "arms": {},
+  "arms_9140": {
+    "positive_absolute": {
+      "abi_equal": false,
+      "iface_equal": false,
+      "hi_md5_equal": false,
+      "o_raw_equal": false,
+      "o_canon_equal": true,
+      "hashes_A": {
+        "ABI hash": "8aeaa8f51fc9a7478a2f23424d0fd9ef",
+        "interface hash": "667cc926a500fe1dd7809720f6913ea2",
+        "src hash": "14eb1ecfe14b7e77221f4302a17daa4b",
+        "hs_paths": [
+          "/private/tmp/012000Z-srcout-abi-s5ksn97m/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-root/lib/PathSens.hs"
+        ],
+        "usage_files": []
+      },
+      "hashes_B": {
+        "ABI hash": "67c8b94f11b083196c83a71403cdd93c",
+        "interface hash": "20e797e7cd2bd10fada2cdb989cb02f9",
+        "src hash": "14eb1ecfe14b7e77221f4302a17daa4b",
+        "hs_paths": [
+          "/private/tmp/012000Z-srcout-abi-s5ksn97m/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-root/lib/PathSens.hs"
+        ],
+        "usage_files": []
+      },
+      "hs_path_A": [
+        "/private/tmp/012000Z-srcout-abi-s5ksn97m/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-root/lib/PathSens.hs"
+      ],
+      "hs_path_B": [
+        "/private/tmp/012000Z-srcout-abi-s5ksn97m/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-root/lib/PathSens.hs"
+      ],
+      "expect": "abi_and_iface_differ; o_canon_equal",
+      "ok": true
+    },
+    "treatment_relative_path": {
+      "mechanism": "compile with relative PathSens.hs from module directory (GHC 9.14 has no driver -ffile-prefix-map)",
+      "abi_equal": true,
+      "iface_equal": true,
+      "hi_md5_equal": true,
+      "o_equal": true,
+      "hashes_A": {
+        "ABI hash": "d50424a2c0d567a18628445eb97a2331",
+        "interface hash": "5b5a122bd602c1b41a954b180968351f",
+        "src hash": "14eb1ecfe14b7e77221f4302a17daa4b",
+        "hs_paths": [
+          "PathSens.hs"
+        ],
+        "usage_files": []
+      },
+      "hashes_B": {
+        "ABI hash": "d50424a2c0d567a18628445eb97a2331",
+        "interface hash": "5b5a122bd602c1b41a954b180968351f",
+        "src hash": "14eb1ecfe14b7e77221f4302a17daa4b",
+        "hs_paths": [
+          "PathSens.hs"
+        ],
+        "usage_files": []
+      },
+      "hs_path_A": [
+        "PathSens.hs"
+      ],
+      "hs_path_B": [
+        "PathSens.hs"
+      ],
+      "self_consistent_note": "same relative source path recorded in both ifaces",
+      "ok": true
+    },
+    "treatment_shared_stable_abs_prefix": {
+      "mechanism": "both roots copied to identical equal-length virtual prefix abs path before compile",
+      "path": "/private/tmp/012000Z-srcout-abi-s5ksn97m/vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv-vprefix/lib/PathSens.hs",
+      "same_path": true,
+      "abi_equal": true,
+      "iface_equal": true,
+      "hi_md5_equal": true,
+      "ok": true,
+      "hashes": {
+        "ABI hash": "2e3da5b0f20bad6435b9697caa5402d4",
+        "interface hash": "a3882dd7b1fbe47479efce6e5c02c57c",
+        "src hash": "14eb1ecfe14b7e77221f4302a17daa4b",
+        "hs_paths": [
+          "/private/tmp/012000Z-srcout-abi-s5ksn97m/vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv-vprefix/lib/PathSens.hs"
+        ],
+        "usage_files": []
+      }
+    },
+    "negative_different_prefix": {
+      "mechanism": "same fixture via different equal-length virtual prefix",
+      "path_stable": "/private/tmp/012000Z-srcout-abi-s5ksn97m/vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv-vprefix/lib/PathSens.hs",
+      "path_neg": "/private/tmp/012000Z-srcout-abi-s5ksn97m/wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww-vprefix/lib/PathSens.hs",
+      "paths_equal_length": true,
+      "abi_equal_to_stable": false,
+      "iface_equal_to_stable": false,
+      "hi_md5_equal_to_stable": false,
+      "ok": true,
+      "hashes_neg": {
+        "ABI hash": "1885a721f5f275cf3724ae11186f86f0",
+        "interface hash": "19de289403d1fe1f13ff677a379f5ed6",
+        "src hash": "14eb1ecfe14b7e77221f4302a17daa4b",
+        "hs_paths": [
+          "/private/tmp/012000Z-srcout-abi-s5ksn97m/wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww-vprefix/lib/PathSens.hs"
+        ],
+        "usage_files": []
+      },
+      "hashes_stable": {
+        "ABI hash": "2e3da5b0f20bad6435b9697caa5402d4",
+        "interface hash": "a3882dd7b1fbe47479efce6e5c02c57c",
+        "src hash": "14eb1ecfe14b7e77221f4302a17daa4b",
+        "hs_paths": [
+          "/private/tmp/012000Z-srcout-abi-s5ksn97m/vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv-vprefix/lib/PathSens.hs"
+        ],
+        "usage_files": []
+      }
+    },
+    "cpp_absolute_I": {
+      "iface_equal": false,
+      "abi_equal": true,
+      "hi_md5_equal": false,
+      "usage_A": [
+        "/private/tmp/012000Z-srcout-abi-s5ksn97m/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-root/include/payload.h",
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+      ],
+      "usage_B": [
+        "/private/tmp/012000Z-srcout-abi-s5ksn97m/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-root/include/payload.h",
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+      ],
+      "hashes_A": {
+        "ABI hash": "6d51b3f8699bb9f94be00eb841fa70a7",
+        "interface hash": "843607072f782ef8dbc150f3ce523389",
+        "src hash": "8a7142f8c90741e22b2adada8448879c",
+        "hs_paths": [],
+        "usage_files": [
+          "/private/tmp/012000Z-srcout-abi-s5ksn97m/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-root/include/payload.h",
+          "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ]
+      },
+      "hashes_B": {
+        "ABI hash": "6d51b3f8699bb9f94be00eb841fa70a7",
+        "interface hash": "9338e3c2ceaa273fafc5d8a5d4f8c1c9",
+        "src hash": "8a7142f8c90741e22b2adada8448879c",
+        "hs_paths": [],
+        "usage_files": [
+          "/private/tmp/012000Z-srcout-abi-s5ksn97m/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-root/include/payload.h",
+          "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ]
+      },
+      "ok_differs": true
+    },
+    "cpp_relative_I": {
+      "iface_equal": true,
+      "abi_equal": true,
+      "hi_md5_equal": true,
+      "o_equal": true,
+      "usage_A": [
+        "../include/payload.h",
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+      ],
+      "usage_B": [
+        "../include/payload.h",
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+      ],
+      "hashes_A": {
+        "ABI hash": "6d51b3f8699bb9f94be00eb841fa70a7",
+        "interface hash": "f00a8d967eb2432a4743f061aab0ddc9",
+        "src hash": "8a7142f8c90741e22b2adada8448879c",
+        "hs_paths": [],
+        "usage_files": [
+          "../include/payload.h",
+          "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ]
+      },
+      "hashes_B": {
+        "ABI hash": "6d51b3f8699bb9f94be00eb841fa70a7",
+        "interface hash": "f00a8d967eb2432a4743f061aab0ddc9",
+        "src hash": "8a7142f8c90741e22b2adada8448879c",
+        "hs_paths": [],
+        "usage_files": [
+          "../include/payload.h",
+          "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+        ]
+      },
+      "same_mechanism_canonicalizes_usagefile": true
+    },
+    "cpp_absolute_I_via_shared_stable_prefix": {
+      "hi_md5_equal": true,
+      "note": "absolute -I under identical virtual prefix abs paths"
+    },
+    "cpp_relative_module_absolute_I": {
+      "hi_md5_equal": false,
+      "iface_equal": false,
+      "usage_B": [
+        "/private/tmp/012000Z-srcout-abi-s5ksn97m/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-root/include/payload.h",
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h"
+      ],
+      "note": "relative module path does NOT by itself canonicalize absolute -I UsageFile"
+    },
+    "negative_O0_absolute": {
+      "mechanism": "identical fixture, absolute distinct equal-length roots, -O0 (not -O)",
+      "abi_equal": true,
+      "iface_equal": true,
+      "hi_md5_equal": true,
+      "hashes": {
+        "ABI hash": "2ec6a6940f003e0e981d20fa4e48549c",
+        "interface hash": "934c811e7900688bb94d7650816d5f07"
+      },
+      "note": "At -O0 absolute-path roots yield equal ABI+iface and byte-identical .hi; SrcLoc/CallStack literals that embed abs path appear under -O unfoldings. -O required to reproduce ABI class.",
+      "ok": true
+    }
+  },
+  "arms_9084": {
+    "positive_absolute": {
+      "abi_equal": true,
+      "iface_equal": true,
+      "o_canon_equal": true,
+      "hashes_A": {
+        "ABI hash": "e9696a0468dba2e05f8e41a3fe9145d6",
+        "interface hash": "6d81733f2d054bd5f3209a0e85110d07"
+      },
+      "hashes_B": {
+        "ABI hash": "e9696a0468dba2e05f8e41a3fe9145d6",
+        "interface hash": "6d81733f2d054bd5f3209a0e85110d07"
+      },
+      "ok": false,
+      "note": "GHC 9.8.4 does not reproduce ABI/iface divergence for this CallStack/SrcLoc fixture under absolute distinct roots (hashes equal). Treatment relative path remains self-consistent/equal. Cover as supported build/build reader class without claiming positive ABI divergence.",
+      "expect": "abi_and_iface_differ_on_9140_class; on_9084_may_not_diverge"
+    },
+    "treatment_relative_path": {
+      "abi_equal": true,
+      "iface_equal": true,
+      "hi_md5_equal": true,
+      "ok": true,
+      "hashes_A": {
+        "ABI hash": "e9696a0468dba2e05f8e41a3fe9145d6",
+        "interface hash": "6d81733f2d054bd5f3209a0e85110d07"
+      },
+      "hashes_B": {
+        "ABI hash": "e9696a0468dba2e05f8e41a3fe9145d6",
+        "interface hash": "6d81733f2d054bd5f3209a0e85110d07"
+      }
+    },
+    "supported": true
+  },
+  "root_paths": {
+    "A": "/tmp/012000Z-srcout-abi-s5ksn97m/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-root",
+    "B": "/tmp/012000Z-srcout-abi-s5ksn97m/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-root",
+    "len_A": 70,
+    "len_B": 70
+  },
+  "loci": {
+    "source_under_out_abi_locus": "relative module path (or shared stable abs prefix) at ghc argv source file position; -O required to reproduce ABI class",
+    "usagefile_include_locus": "relative -I (confirmed 210000Z; reproduced here)",
+    "same_single_mechanism_covers_both": false,
+    "reason": "Relative module path alone does not canonicalize absolute -I UsageFile paths; relative -I alone does not address source_under_out SrcLoc in abs module argv. Two argv loci.",
+    "ghc_file_prefix_map": "GHC 9.14 driver has no -ffile-prefix-map (confirmed; 210000Z)"
+  }
+}

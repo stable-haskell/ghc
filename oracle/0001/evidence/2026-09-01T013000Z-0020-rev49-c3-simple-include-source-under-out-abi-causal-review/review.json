@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_source_under_out_abi_causal_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-09-01T013000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal-review",
+  "reviewer": "independent-subagent-adversarial",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "subject": "2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal",
+  "subject_kind": "source-under-out-abi-causal",
+  "authorized_prior_review": "2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review",
+  "prior_packages": [
+    "2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review",
+    "2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control",
+    "2026-08-31T256000Z-0020-rev49-c3-simple-include-minority-root-review",
+    "2026-08-31T254000Z-0020-rev49-c3-simple-include-stage2-seed-census-review",
+    "2026-08-31T252000Z-0020-rev49-c3-simple-include-root-frontier-review"
+  ],
+  "baseline_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "characterization_accepted": true,
+  "fix_surface_named": true,
+  "fix_surfaces": [
+    {
+      "id": "FS1_L1_source_under_out_abi",
+      "status": "open_mapping",
+      "file": "nix/optp_out_stable.py",
+      "functions": {
+        "resolve_relative_source_filename": "2434-2476",
+        "absolutize_non_optp_path_args": "2479-2625"
+      },
+      "call_sites_in_bound": [
+        "transform shadow_exec/cabal_make ≈3598-3604 (absolutize then stabilize)",
+        "transform no_out_optp ≈3610",
+        "ghc_argv_after_transform shadow_exec re-absolutize ≈3891-3892",
+        "main → ghc_argv_after_transform ≈4856"
+      ],
+      "bound": "Ensure the GHC source-file argv token consumed after ghc_argv_after_transform/transform for $out-rooted Haskell sources is either (a) a relative module path with cwd=module directory, or (b) a shared equal-length stable absolute prefix — not distinct realization-$out absolute .hs paths that embed into SrcLoc/CallStack unfoldings at -O. Any relative treatment must survive both absolutize call sites (including the post-transform re-absolutize). Does not rewrite -I/UsageFile (FS2). Must not silently break Cabal find-module / import-path resolution; bare filenames without path separators already remain relative (early return at 2451-2452).",
+      "does_not_authorize": "production edit, Rule-14, AC6, live-minority closure, package-db/cabal/setup claims"
+    },
+    {
+      "id": "FS2_L2_usagefile_include",
+      "status": "already_present_preserve",
+      "file": "nix/optp_out_stable.py",
+      "functions": {
+        "stabilize_out_rooted_includes_and_outdirs": "3325+"
+      },
+      "call_sites_in_bound": [
+        "transform ≈3602-3604 after absolutize"
+      ],
+      "bound": "Already rewrites realization-$out -I / outdir-family to relative SHADOW tokens. Named only to record the second required argv locus: relative source argv alone does not canonicalize absolute -I UsageFiles. Preserve; do not assume FS1 covers UsageFile/iface. No new production edit authorized for FS2 alone by this naming.",
+      "does_not_authorize": "new -I rewrite work as if unimplemented; AC6; unified-single-mechanism claims"
+    }
+  ],
+  "tdd_design_step_permitted": true,
+  "two_loci_remain": true,
+  "source_under_out_to_abi_causal_disposition": "ACCEPT",
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "fix_permitted": false,
+  "root_frontier_closed": false,
+  "ac6": false,
+  "push": false,
+  "did_not_launch": true,
+  "did_not_write_authorized": true,
+  "did_not_edit_nix_or_optp": true,
+  "did_not_push": true,
+  "did_not_open_rule14": true,
+  "did_not_run_nix_or_oracle_build": true,
+  "bound_claim_disposition": {
+    "source_under_out_to_abi_causal_offline_9140_O": "ACCEPT",
+    "source_under_out_to_abi_causal_as_live_oracle_minority_closure": "REJECT_REMAINS_HYPOTHESIS",
+    "same_single_mechanism_covers_both_false": "ACCEPT",
+    "two_loci_remain": "ACCEPT",
+    "production_locus_pin_accuracy": "ACCEPT_WITH_ERRATA",
+    "unified_absolute_out_as_fact": "REJECT_REMAINS_INFERENCE",
+    "fix_surface_named": "ACCEPT_TWO_SURFACES",
+    "tdd_design_step_permitted": "ACCEPT_BOUNDED_DESIGN_ONLY",
+    "implementation_permitted": "REJECT_REMAINS_FALSE",
+    "fix_permitted": "REJECT_REMAINS_FALSE",
+    "retry_rule14_build_ac6_push": "REJECT_REMAINS_FALSE",
+    "root_frontier_closed": "REJECT_REMAINS_FALSE",
+    "ghc9084_positive_abi_divergence_for_this_fixture": "REJECT_NOT_REPRODUCED"
+  },
+  "errata": [
+    "source_under_out→ABI is FACT only for the offline equal-length-root 9.14 -O PathSens/CallStack fixture; live Format/MonthDay minority application remains H1",
+    "Unified absolute-$out as one conceptual pre-hash problem remains INFERENCE for production closure; mechanically two argv loci (FS1 source-file, FS2 -I)",
+    "resolve_relative_source_filename leaves bare tokens without '/' unchanged (2451-2452); pin's 'absolutizes relative Haskell sources' applies to relatives with separators; absolute .hs left absolute — pin still accurate enough",
+    "FS2 is already-present stabilize_out_rooted_includes_and_outdirs; naming ≠ authorizing a new -I rewrite",
+    "FS1 relative treatment must survive ghc_argv_after_transform's second absolutize (≈3891-3892)",
+    "Cabal find-module / package-db / setup interactions for FS1 are not characterized; package-db/cabal/setup remain open (252/254/256)",
+    "Do not broaden host-ghc UUID/codesign strip-equality (252/254/256)",
+    "Root frontier not closed by this offline fixture alone",
+    "GHC 9.8.4 does not reproduce positive ABI/iface divergence for this fixture; do not claim 9084 CallStack/SrcLoc ABI class from it",
+    "TDD design step is design of failing tests / design package only — not production edit, not Rule-14, not AC6",
+    "First make-check flake after 7dd76a7 correctly preserved; clean CHECK_EXIT:0 also preserved — not an AC6 claim",
+    "Naming two surfaces does not close minorities or authorize implementation"
+  ],
+  "p0": [
+    "Do not treat offline PathSens causal FACT as live Format/MonthDay / AC6 / root-frontier closure",
+    "Do not implement FS1 without surviving dual absolutize call sites and without Cabal find-module characterization"
+  ],
+  "p1": [
+    "Offline restore/neg (positive diverge / relative+shared treatments equalize / negative prefix diverges / -O0 equal) proves source path as ABI input for 9.14 -O fixture",
+    "cpp_relative_module_absolute_I proves two loci; same_single_mechanism_covers_both=false ACCEPT",
+    "Production locus pin line ranges verified read-only against nix/optp_out_stable.py",
+    "Two fix surfaces named: FS1 open source-argv mapping; FS2 already-present -I stabilize (preserve)",
+    "TDD design permitted for FS1 failing-test / design package only; implementation/fix/retry/Rule-14/build/AC6/push remain false"
+  ],
+  "p2": [
+    "Bare-filename early-return nuance on resolve_relative_source_filename",
+    "9084 non-reproduction for this fixture",
+    "Isolated D9c make-check flake preserved then cleaned"
+  ],
+  "permitted_action": "bounded TDD design package for named FS1 (failing regression tests / design record encoding offline relative-or-stable-prefix source-argv treatment and dual-absolutize survival) plus FS2 preserve assertions; fix_surface_named=true (FS1 open, FS2 already-present); tdd_design_step_permitted=true; implementation_permitted=false; fix_permitted=false; rule14_permitted=false; build_permitted=false; ac6=false; push=false; root_frontier_closed=false",
+  "forbidden": [
+    "implementation / production nix/optp edit / fix",
+    "Rule-14 / AUTHORIZED / retry / build / AC6 / push",
+    "claiming live minority or root-frontier closure from offline fixture",
+    "promoting unified absolute-$out from INFERENCE to FACT",
+    "assuming FS1 alone covers UsageFile -I / treating FS2 as unimplemented rewrite",
+    "broadening host-ghc UUID/codesign; assuming package-db/cabal/setup closed",
+    "claiming GHC 9.8.4 positive ABI divergence for this PathSens fixture",
+    "goal criteria change"
+  ],
+  "rationale": "Authorized causal control succeeds: equal-length absolute roots diverge ABI+iface at 9.14 -O with empty UsageFiles and embedded abs SrcLoc; relative source argv and shared stable abs prefix equalize; different equal-length prefix negates; -O0 absolutes equal. CPP arms show relative -I canonicalizes UsageFile/iface while relative module+abs -I still diverges — two loci remain. Production pin verified. 011 gate (locus+ABI-causal) met for naming: FS1 open source-argv mapping; FS2 already-present -I stabilize. Open bounded TDD design only; keep implementation/fix/retry/Rule-14/build/AC6/push false; preserve 252/254/256/011 errata."
+}

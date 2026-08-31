@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "kind": "source-under-out-abi-causal-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-09-01T013000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal-review",
+  "subject_package": "2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "fix_surface_named": true,
+  "fix_surfaces": [
+    {
+      "id": "FS1_L1_source_under_out_abi",
+      "status": "open_mapping"
+    },
+    {
+      "id": "FS2_L2_usagefile_include",
+      "status": "already_present_preserve"
+    }
+  ],
+  "tdd_design_step_permitted": true,
+  "source_under_out_to_abi_causal_disposition": "ACCEPT",
+  "two_loci_remain": true,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "fix_permitted": false,
+  "root_frontier_closed": false,
+  "ac6": false,
+  "push": false,
+  "baseline_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+  "decisions": {
+    "source_under_out_to_abi_causal_offline_9140_O": "ACCEPT_FACT",
+    "live_oracle_minority_closure": false,
+    "same_single_mechanism_covers_both": false,
+    "two_loci_remain": true,
+    "production_locus_pin_ok": true,
+    "n_fix_surfaces_named": 2,
+    "tdd_design_authorized": true,
+    "implementation_authorized": false
+  },
+  "errata": [
+    "source_under_out→ABI is FACT only for the offline equal-length-root 9.14 -O PathSens/CallStack fixture; live Format/MonthDay minority application remains H1",
+    "Unified absolute-$out as one conceptual pre-hash problem remains INFERENCE for production closure; mechanically two argv loci (FS1 source-file, FS2 -I)",
+    "resolve_relative_source_filename leaves bare tokens without '/' unchanged (2451-2452); pin's 'absolutizes relative Haskell sources' applies to relatives with separators; absolute .hs left absolute — pin still accurate enough",
+    "FS2 is already-present stabilize_out_rooted_includes_and_outdirs; naming ≠ authorizing a new -I rewrite",
+    "FS1 relative treatment must survive ghc_argv_after_transform's second absolutize (≈3891-3892)",
+    "Cabal find-module / package-db / setup interactions for FS1 are not characterized; package-db/cabal/setup remain open (252/254/256)",
+    "Do not broaden host-ghc UUID/codesign strip-equality (252/254/256)",
+    "Root frontier not closed by this offline fixture alone",
+    "GHC 9.8.4 does not reproduce positive ABI/iface divergence for this fixture; do not claim 9084 CallStack/SrcLoc ABI class from it",
+    "TDD design step is design of failing tests / design package only — not production edit, not Rule-14, not AC6",
+    "First make-check flake after 7dd76a7 correctly preserved; clean CHECK_EXIT:0 also preserved — not an AC6 claim",
+    "Naming two surfaces does not close minorities or authorize implementation"
+  ],
+  "p0": [
+    "Do not treat offline PathSens causal FACT as live Format/MonthDay / AC6 / root-frontier closure",
+    "Do not implement FS1 without surviving dual absolutize call sites and without Cabal find-module characterization"
+  ],
+  "p1": [
+    "Offline restore/neg (positive diverge / relative+shared treatments equalize / negative prefix diverges / -O0 equal) proves source path as ABI input for 9.14 -O fixture",
+    "cpp_relative_module_absolute_I proves two loci; same_single_mechanism_covers_both=false ACCEPT",
+    "Production locus pin line ranges verified read-only against nix/optp_out_stable.py",
+    "Two fix surfaces named: FS1 open source-argv mapping; FS2 already-present -I stabilize (preserve)",
+    "TDD design permitted for FS1 failing-test / design package only; implementation/fix/retry/Rule-14/build/AC6/push remain false"
+  ],
+  "p2": [
+    "Bare-filename early-return nuance on resolve_relative_source_filename",
+    "9084 non-reproduction for this fixture",
+    "Isolated D9c make-check flake preserved then cleaned"
+  ],
+  "did_not_launch": true,
+  "did_not_write_authorized": true,
+  "did_not_edit_implementation": true,
+  "did_not_push": true,
+  "did_not_open_rule14": true,
+  "permitted_action": "bounded TDD design package for named FS1 (failing regression tests / design record encoding offline relative-or-stable-prefix source-argv treatment and dual-absolutize survival) plus FS2 preserve assertions; fix_surface_named=true (FS1 open, FS2 already-present); tdd_design_step_permitted=true; implementation_permitted=false; fix_permitted=false; rule14_permitted=false; build_permitted=false; ac6=false; push=false; root_frontier_closed=false",
+  "forbidden": [
+    "implementation / production nix/optp edit / fix",
+    "Rule-14 / AUTHORIZED / retry / build / AC6 / push",
+    "claiming live minority or root-frontier closure from offline fixture",
+    "promoting unified absolute-$out from INFERENCE to FACT",
+    "assuming FS1 alone covers UsageFile -I / treating FS2 as unimplemented rewrite",
+    "broadening host-ghc UUID/codesign; assuming package-db/cabal/setup closed",
+    "claiming GHC 9.8.4 positive ABI divergence for this PathSens fixture",
+    "goal criteria change"
+  ],
+  "rationale": "Authorized causal control succeeds: equal-length absolute roots diverge ABI+iface at 9.14 -O with empty UsageFiles and embedded abs SrcLoc; relative source argv and shared stable abs prefix equalize; different equal-length prefix negates; -O0 absolutes equal. CPP arms show relative -I canonicalizes UsageFile/iface while relative module+abs -I still diverges — two loci remain. Production pin verified. 011 gate (locus+ABI-causal) met for naming: FS1 open source-argv mapping; FS2 already-present -I stabilize. Open bounded TDD design only; keep implementation/fix/retry/Rule-14/build/AC6/push false; preserve 252/254/256/011 errata.",
+  "next": "Bounded TDD design package for FS1 (failing tests/design record) with FS2 preserve assertions; no production edit, Rule-14, build, AC6, or push"
+}

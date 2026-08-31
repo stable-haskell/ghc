@@ -1,0 +1,317 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface PathSens [self-recomp] 9140
+  ABI hash: 1885a721f5f275cf3724ae11186f86f0
+  interface hash: 19de289403d1fe1f13ff677a379f5ed6
+  export avails hash: 3a46146ca52db1cf32963f370f6ec4eb
+  orphan-like hash: c64b00b2b7b003f88277f608310d1d42
+Self-Recomp
+  src hash: 14eb1ecfe14b7e77221f4302a17daa4b
+  flags: fingerprint: f0ed8cc67db25b50aed8254131098a36
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import  -/  Control.Monad.Fail eb095adc2cf179d45b0add9fc90bf987,
+           import  -/  Prelude a6a4bc16907072e3734a0dac8c24457c,
+           import  -/  Text.ParserCombinators.ReadP 73075f86fbffe2d05a58a6a420c53f21,
+           import  -/  GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,
+           import  -/  GHC.Internal.Control.Monad.Fail 4125df43232f897f7e2c4fbb531f01aa,
+           import  -/  GHC.Internal.Err 4ee2f121d3110d3e532b10b0c938ae9a,
+           import  -/  GHC.Internal.Show 51b982e0695b71fba4fc32de1325e79e,
+           import  -/  GHC.Internal.Text.ParserCombinators.ReadP a91d4bc15a2e816d674e862a0933f6bb]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  formatShow
+  parseReader
+  Format{MkFormat formatReadP formatShowM}
+defaults:
+direct module dependencies:
+boot module dependencies:
+direct package dependencies: (normal, base-4.22.0.0)
+plugin package dependencies:
+orphans: GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext
+family instance modules: GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Generics GHC.Internal.IO.Exception
+de16215c3f99c72c71b95f76db2514f2
+  $tc'MkFormat :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                1645406806935466243#Word64
+                4991940078109898831#Word64
+                $trModule
+                $tc'MkFormat2
+                1#
+                $tc'MkFormat1]
+82a108696c75e6bd90e0e475b99c40da
+  $tc'MkFormat1 :: GHC.Internal.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.KindRepFun], Inline: [~]]
+2196694d65317c7113c7de5c213b92ee
+  $tc'MkFormat2 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'MkFormat3]
+ebb29cbc7dfb6f0fca68df93241b88b7
+  $tc'MkFormat3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'MkFormat"#]
+584513bc48debc927b02c9a35484b983
+  $tcFormat :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                11489154890932162946#Word64
+                254400426799818511#Word64
+                $trModule
+                $tcFormat1
+                0#
+                GHC.Internal.Types.krep$*Arr*]
+9cdc6981ae32c01d2b3a028b1d3c2d9b
+  $tcFormat1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $tcFormat2]
+92bbca9fcf855d263d7b5a2f022e07bd
+  $tcFormat2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Format"#]
+d59d00c733d8f8dbdfb527a60cd5746e
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+24ba63222e12c670e71225ef8f38d8fd
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+168782d333c48f78f8d465db12bd6bdd
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "PathSens"#]
+ce25a4fca342175c668e092baa2898eb
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+8f65f20747643496c1a5f96e4ddb18d0
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "main"#]
+de6e1ec997bdd941b3cb7f6debf66e90
+  type Format :: * -> *
+  data Format t
+    = MkFormat {formatShowM :: t
+                               -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String,
+                formatReadP :: GHC.Internal.Text.ParserCombinators.ReadP.ReadP t}
+26b00fa1698eb1fb0b025544900f4674
+  formatReadP ::
+    Format t -> GHC.Internal.Text.ParserCombinators.ReadP.ReadP t
+  RecSel Left Format
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(A,1L)>,
+   Unfolding: Core: <vanilla>
+              \ @t (ds['GHC.Internal.Types.Many] :: Format t) ->
+              case ds of wild { MkFormat ds1 ds2 -> ds2 }]
+ae31de04ad382be5feb1fbb9b683b721
+  formatShow :: Format t -> t -> GHC.Internal.Base.String
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(1C(1,L),A)><L>,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ @t
+                (fmt['GHC.Internal.Types.Many] :: Format t)
+                (t1['GHC.Internal.Types.Many] :: t) ->
+              case fmt of wild { MkFormat ds ds1 ->
+              case ds t1 of wild1 {
+                GHC.Internal.Maybe.Nothing -> formatShow1
+                GHC.Internal.Maybe.Just str -> str } }]
+d031df14f9ce556bffd94686c5c94dec
+  formatShow1 :: GHC.Internal.Base.String
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+5f7b13e8ad802a38c2937a330f6c9e90
+  formatShowM ::
+    Format t -> t -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String
+  RecSel Left Format
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1L,A)>,
+   Unfolding: Core: <vanilla>
+              \ @t (ds['GHC.Internal.Types.Many] :: Format t) ->
+              case ds of wild { MkFormat ds1 ds2 -> ds1 }]
+d39c85e19df5c11b56b77748bfd5eb19
+  parseReader ::
+    GHC.Internal.Control.Monad.Fail.MonadFail m =>
+    GHC.Internal.Text.ParserCombinators.ReadP.ReadP t
+    -> GHC.Internal.Base.String -> m t
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <1P(MP(A,A,A,1C(1,L)),MC(1,C(1,L)))><1C(1,L)><L>,
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                @t
+                ($dMonadFail['GHC.Internal.Types.Many] :: GHC.Internal.Control.Monad.Fail.MonadFail
+                                                            m)
+                (eta['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadP.ReadP
+                                                    t)
+                (eta1['GHC.Internal.Types.Many] :: GHC.Internal.Base.String) ->
+              case parseReader13
+                     @t
+                     (GHC.Internal.Text.ParserCombinators.ReadP.run
+                        @t
+                        (eta
+                           `cast`
+                         (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <t>_R)
+                           @t
+                           (GHC.Internal.Text.ParserCombinators.ReadP.$fApplicativeP_$cpure
+                              @t))
+                        eta1) of wild {
+                []
+                -> GHC.Internal.Control.Monad.Fail.fail
+                     @m
+                     $dMonadFail
+                     @t
+                     (GHC.Internal.Classes.C:IP
+                        @"callStack"
+                        @GHC.Internal.Stack.Types.CallStack
+                        parseReader11)
+                     (GHC.Internal.CString.unpackAppendCString#
+                        parseReader10
+                        (GHC.Internal.Types.:
+                           @GHC.Internal.Types.Char
+                           GHC.Internal.Show.$fShowCallStack12
+                           (GHC.Internal.Show.showLitString
+                              eta1
+                              GHC.Internal.Show.$fShowList1)))
+                : t1 ds
+                -> case ds of wild1 {
+                     []
+                     -> GHC.Internal.Base.return
+                          @m
+                          (GHC.Internal.Control.Monad.Fail.$p1MonadFail @m $dMonadFail)
+                          @t
+                          t1
+                     : ipv ipv1
+                     -> GHC.Internal.Control.Monad.Fail.fail
+                          @m
+                          $dMonadFail
+                          @t
+                          (GHC.Internal.Classes.C:IP
+                             @"callStack"
+                             @GHC.Internal.Stack.Types.CallStack
+                             parseReader2)
+                          (GHC.Internal.CString.unpackAppendCString#
+                             parseReader1
+                             (GHC.Internal.Types.:
+                                @GHC.Internal.Types.Char
+                                GHC.Internal.Show.$fShowCallStack12
+                                (GHC.Internal.Show.showLitString
+                                   eta1
+                                   GHC.Internal.Show.$fShowList1))) } }]
+88252a059e7d56195de4db472f0489f7
+  parseReader1 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "multiple parses of "#]
+9ea914b6028dfdcd075db57812db2fd8
+  parseReader10 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "no parse of "#]
+6e806c12a4a41d7686ada36bd03078b1
+  parseReader11 :: GHC.Internal.Stack.Types.CallStack
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Stack.Types.PushCallStack],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Stack.Types.PushCallStack
+                parseReader8
+                parseReader12
+                GHC.Internal.Stack.Types.EmptyCallStack]
+7b4d1d8129158c9d1de5cc13839c4d37
+  parseReader12 :: GHC.Internal.Stack.Types.SrcLoc
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Stack.Types.SrcLoc],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Stack.Types.SrcLoc
+                parseReader7
+                parseReader6
+                parseReader4
+                17#
+                15#
+                17#
+                19#]
+3a2f122fcf7d09c8124fedcd98ced4a9
+  parseReader13 :: [(t, GHC.Internal.Base.String)] -> [t]
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>]
+75b1f2a82b764b792ab7b227e3bc9c35
+  parseReader2 :: GHC.Internal.Stack.Types.CallStack
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Stack.Types.PushCallStack],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Stack.Types.PushCallStack
+                parseReader8
+                parseReader3
+                GHC.Internal.Stack.Types.EmptyCallStack]
+614dd7cbd83b2013bad224833d18aaa1
+  parseReader3 :: GHC.Internal.Stack.Types.SrcLoc
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Stack.Types.SrcLoc],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Stack.Types.SrcLoc
+                parseReader7
+                parseReader6
+                parseReader4
+                18#
+                14#
+                18#
+                18#]
+8117ea68eb298b0f96d17acc2bde7f00
+  parseReader4 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# parseReader5]
+6212c7d4574836788bcb6499f66221df
+  parseReader5 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "/private/tmp/012000Z-srcout-abi-s5ksn97m/wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww-vprefix/lib/PathSens.hs"#]
+ce8e1775b8d176e88d50387eb62d87bc
+  parseReader6 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $trModule2]
+d0b26b484c4ce19f3864b50f53a111e4
+  parseReader7 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $trModule4]
+36043db7780471927afa4a3e43c8d339
+  parseReader8 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# parseReader9]
+e8fb5ecb2a33f2291973ddf5ae4f6079
+  parseReader9 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "fail"#]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

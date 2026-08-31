@@ -1,0 +1,5 @@
+564:FAIL
+660:FAIL: test_identity_verification_failure_enriches_exact_proc (tests.provenance.test_d9c_p0_slice2_stable_supervisor.NinthAdversarialRemediationTests)
+665:AssertionError: False is not true
+670:FAILED (failures=1, skipped=1)
+672:CHECK_EXIT:2

@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "kind": "source-under-out-abi-causal-experiment-summary",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal",
+  "exp_root_ephemeral": "/tmp/012000Z-srcout-abi-s5ksn97m",
+  "equal_length_roots": {
+    "A": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-root",
+    "B": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-root",
+    "len": 70
+  },
+  "controls_file": "controls/arm-results.json",
+  "arms_9140_ok": {
+    "positive_absolute": true,
+    "treatment_relative_path": true,
+    "treatment_shared_stable_abs_prefix": true,
+    "negative_different_prefix": true,
+    "cpp_absolute_I_differs": true,
+    "cpp_relative_I_equal": true,
+    "cpp_relative_module_absolute_I_still_differs": true,
+    "negative_O0_absolute_equal": true
+  },
+  "arms_9084": {
+    "supported": true,
+    "positive_absolute_diverges": false,
+    "treatment_relative_equal": true
+  },
+  "loci": {
+    "same_single_mechanism_covers_both": false,
+    "source_under_out_abi": "relative module path or shared stable abs prefix at ghc source argv",
+    "usagefile_include": "relative -I"
+  },
+  "production_locus_pin": "production-locus-pin.json",
+  "serial_gates": {
+    "first_fail_preserved": "serial-gates/make-check-FIRST-FAIL-20260901T0034Z.log",
+    "first_fail_summary": "serial-gates/make-check-FIRST-FAIL-summary.txt",
+    "clean_check": "serial-gates/make-check-CLEAN-20260901T0038Z.log",
+    "ready_after_flake": "serial-gates/make-ready-after-flake-20260901T0034Z.log"
+  },
+  "permissions_remain_false": [
+    "fix_surface_named",
+    "tdd_design_step_permitted",
+    "implementation_permitted",
+    "fix_permitted",
+    "retry_permitted",
+    "rule14_permitted",
+    "build_permitted",
+    "ac6",
+    "push"
+  ]
+}

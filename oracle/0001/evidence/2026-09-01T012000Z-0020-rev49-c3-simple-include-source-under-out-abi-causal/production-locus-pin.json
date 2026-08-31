@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "kind": "production-argv-wrapper-locus-pin",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal",
+  "did_not_edit_production": true,
+  "ghc_driver_file_prefix_map": {
+    "GHC_9_14": "unsupported — driver has no -ffile-prefix-map (confirmed here and 210000Z)",
+    "smallest_equivalent_prehash_path_control_for_source_under_out": "relative module path at ghc argv source-file position (cwd = module directory), or compile via shared equal-length stable absolute prefix"
+  },
+  "loci": [
+    {
+      "id": "L1_source_under_out_abi",
+      "covers": "SrcLoc/CallStack absolute source path → mi_mod_hash / ABI (+ iface via mi_mod_hash) at -O",
+      "production_file": "nix/optp_out_stable.py",
+      "call_chain": [
+        "main (≈4856) → ghc_argv_after_transform (3861)",
+        "transform (≈3598–3604): on shadow_exec/cabal_make calls absolutize_non_optp_path_args then stabilize_out_rooted_includes_and_outdirs",
+        "no_out_optp branch (≈3610): absolutize_non_optp_path_args only",
+        "ghc_argv_after_transform shadow_exec (≈3891–3892): absolutize_non_optp_path_args again"
+      ],
+      "exact_functions": {
+        "absolutize_non_optp_path_args": "2479–2625",
+        "resolve_relative_source_filename": "2434–2476 (called for leftover argv tokens that look like Haskell sources)"
+      },
+      "current_behavior_FACT": "Production wrapper absolutizes relative Haskell source filename tokens against cwd/component root before real GHC. Absolute .hs tokens are left absolute. There is no rewrite of source-file argv to relative paths and no -ffile-prefix-map.",
+      "mapping_that_would_supply_treatment_PIN_ONLY": "The argv source-file position consumed by real GHC after ghc_argv_after_transform / transform absolutize — supply relative PathSens.hs-style tokens (or shared stable abs prefix) instead of distinct absolute $out/.../*.hs paths. That is the locus that would implement the offline treatment; it is not present today (current code does the opposite for relative inputs).",
+      "not_a_named_fix_surface": true
+    },
+    {
+      "id": "L2_usagefile_include",
+      "covers": "UsageFile include paths → mi_iface_hash (ABI unchanged in this fixture)",
+      "production_file": "nix/optp_out_stable.py",
+      "exact_function": {
+        "stabilize_out_rooted_includes_and_outdirs": "3325+ (called from transform ≈3602–3604 after absolutize)"
+      },
+      "current_behavior_FACT": "Already rewrites realization-$out -I / outdir-family to relative SHADOW tokens (Rev42+; Rev49 simple include). Offline relative -I reproduces equal UsageFile + iface; absolute -I diverges iface only.",
+      "mapping_that_would_supply_treatment_PIN_ONLY": "Relative -I at the include-dir argv locus (existing stabilize path). Relative module path alone does NOT canonicalize absolute -I UsageFiles (cpp_relative_module_absolute_I).",
+      "not_a_named_fix_surface": true
+    }
+  ],
+  "same_single_mechanism_covers_both": false,
+  "two_loci_remain": true,
+  "reason": "Relative source-file argv canonicalizes source_under_out/SrcLoc ABI class but leaves absolute -I UsageFiles divergent; relative -I canonicalizes UsageFile/iface but does not address absolute module SrcLoc at -O."
+}
