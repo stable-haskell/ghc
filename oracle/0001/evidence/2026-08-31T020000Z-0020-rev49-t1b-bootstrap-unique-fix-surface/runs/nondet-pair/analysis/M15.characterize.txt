@@ -1,0 +1,83 @@
+######## M15.o ########
+sizes: 2176 2184
+sha_a=5bfdabfaf2c3fb3c43df36ff79dd40d2f5cc189b641aa0314124f1d1437710be
+sha_b=babcf292c00a5cf89a4d4a61e35c8e0a7f1001191f40b0b0100459b33e9b409c
+TEXT_SECTION: DIFFER
+--- /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M15.o.a.text.txt	2026-08-31 09:13:04
++++ /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M15.o.b.text.txt	2026-08-31 09:13:04
+@@ -1,4 +1,4 @@
+-/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M15.o:
++/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M15.o:
+ (__TEXT,__text) section
+ 0000000000000000 00000000 00000000 00000015 00000000 
+ 0000000000000010 aa1603f1 d100a28f eb1c01ff 54000403 
+DATA_SECTION: DIFFER
+--- /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M15.o.a.data.txt	2026-08-31 09:13:04
++++ /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M15.o.b.data.txt	2026-08-31 09:13:04
+@@ -1,4 +1,4 @@
+-/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M15.o:
++/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M15.o:
+ Contents of (__DATA,__data) section
+ 0000000000000160	00000000 00000000 00000000 00000000 
+ 0000000000000170	00000000 00000000 00000000 00000000 
+--- nm -ap diff (head) ---
+--- /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M15.o.a.nm.txt	2026-08-31 09:13:04
++++ /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M15.o.b.nm.txt	2026-08-31 09:13:04
+@@ -1,14 +1,14 @@
+ 0000000000000000 t ltmp0
+ 0000000000000150 s ltmp1
+-0000000000000150 s _LrEi_bytes
+-0000000000000158 s _LrE8_bytes
++0000000000000150 s _Lr14j_bytes
++0000000000000158 s _Lr14h_bytes
+ 0000000000000160 d ltmp2
+-0000000000000160 d _LrEc_closure
+-0000000000000170 d _LrEl_closure
+-00000000000001a0 d _LuKI_srt
+-0000000000000010 t _LsIv_info
+-00000000000001b8 d _LsIv_closure
+-00000000000001d8 d _LuMF_srt
++0000000000000160 d _Lr14i_closure
++0000000000000170 d _Lr14k_closure
++00000000000001a0 d _Lu14D_srt
++0000000000000010 t _Ls14n_info
++00000000000001b8 d _Ls14n_closure
++00000000000001d8 d _Lu14Y_srt
+ 00000000000001f8 D _M15_v15_closure
+ 00000000000000b8 T _M15_v15_info
+ 0000000000000180 D _M15_zdtrModule_closure
+--- local _L* symbols a ---
+0000000000000150 s _LrEi_bytes
+0000000000000158 s _LrE8_bytes
+0000000000000160 d _LrEc_closure
+0000000000000170 d _LrEl_closure
+00000000000001a0 d _LuKI_srt
+0000000000000010 t _LsIv_info
+00000000000001b8 d _LsIv_closure
+00000000000001d8 d _LuMF_srt
+--- local _L* symbols b ---
+0000000000000150 s _Lr14j_bytes
+0000000000000158 s _Lr14h_bytes
+0000000000000160 d _Lr14i_closure
+0000000000000170 d _Lr14k_closure
+00000000000001a0 d _Lu14D_srt
+0000000000000010 t _Ls14n_info
+00000000000001b8 d _Ls14n_closure
+00000000000001d8 d _Lu14Y_srt
+--- _L* set diff ---
+	_Lr14h_bytes
+	_Lr14i_closure
+	_Lr14j_bytes
+	_Lr14k_closure
+_LrE8_bytes
+_LrEc_closure
+_LrEi_bytes
+_LrEl_closure
+	_Ls14n_closure
+	_Ls14n_info
+_LsIv_closure
+_LsIv_info
+	_Lu14D_srt
+	_Lu14Y_srt
+_LuKI_srt
+_LuMF_srt

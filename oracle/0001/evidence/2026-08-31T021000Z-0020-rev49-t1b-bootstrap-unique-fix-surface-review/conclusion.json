@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "kind": "unique-fix-surface-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-31T021000Z-0020-rev49-t1b-bootstrap-unique-fix-surface-review",
+  "subject_evidence": "2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface",
+  "prior_locus_review": "2026-08-31T004000Z-0020-rev49-t1b-check-stage1-macho-locus-review",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "implementation_permitted": true,
+  "minimal_permitted_fix": "nix/optp_out_stable.py::ghc_argv_after_transform coerce -j1 when inject_object_determinism=False",
+  "heavy_build_permitted": false,
+  "ac6": false,
+  "push": false,
+  "unique_flag_wrapper_closes_both": false,
+  "named_minimal_change_id": "C3_bootstrap_force_j1",
+  "stage1_transfer": "INFERENCE_ACCEPTED_FOR_BOUNDED_SLICE",
+  "p0": [],
+  "p1": [
+    "Stage1 Message.o / NoRegs.o closure under C3 remains inference; do not claim residuals closed or AC6",
+    "C3 must unit-test passthrough, argv_out, and @rsp shapes for bare -j and -jN on inject_object_determinism=False only",
+    "Hub B is morphological class B only; Message oneSRT/Ord Name path not re-proven on Hub"
+  ],
+  "p2": [
+    "Bootstrap --make wall-time regression expected",
+    "Cabal package-level parallelism unchanged by C3",
+    "Dual-parallel EQUAL runs are non-load-bearing vs five-repeat DIFFER"
+  ],
+  "errata": [
+    "closes_class_A/B true on Hub only; stage1 transfer stays inference until measured",
+    "Naming C3 closes 004000Z surface-naming gap; does not authorize heavy build/push/AC6/protected edits",
+    "No Unique-flag injection; no 9.8.4 -fobject-determinism; no host OBJDET; no GHC patch/backport under this permit"
+  ],
+  "next_action": "Implement only C3 coerce -j1 on bootstrap ghc_argv_after_transform path with regression unit tests; no heavy build / AC6 / push; launch-package review before supervised capture",
+  "did_not_implement": true,
+  "did_not_launch": true
+}

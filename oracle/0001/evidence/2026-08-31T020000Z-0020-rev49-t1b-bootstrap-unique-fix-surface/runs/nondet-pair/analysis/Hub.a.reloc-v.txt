@@ -1,0 +1,322 @@
+/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/Hub.o:
+Relocation information (__TEXT,__text) 249 entries
+address  pcrel length extern type    scattered symbolnum/value
+00000ab4 True  long   True   BR26    False     _base_GHCziNum_zp_info
+00000aa8 False long   True   PAGOF12 False     _M20_v20_closure
+00000aa4 True  long   True   PAGE21  False     _M20_v20_closure
+00000a9c False long   True   PAGOF12 False     _Ls173_closure
+00000a98 True  long   True   PAGE21  False     _Ls173_closure
+00000a90 False long   True   PAGOF12 False     _stg_ap_pp_info
+00000a8c True  long   True   PAGE21  False     _stg_ap_pp_info
+00000a88 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+00000a84 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+00000a78 False long   True   PAGOF12 False     _stg_bh_upd_frame_info
+00000a74 True  long   True   PAGE21  False     _stg_bh_upd_frame_info
+00000a64 True  long   True   BR26    False     _newCAF
+00000a3c False long   True   SUB     False     _Hub_hubSum_info
+00000a3c False long   True   UNSIGND False     _Lu1do_srt
+00000a0c True  long   True   BR26    False     _base_GHCziNum_zp_info
+00000a00 False long   True   PAGOF12 False     _M19_v19_closure
+000009fc True  long   True   PAGE21  False     _M19_v19_closure
+000009f0 False long   True   PAGOF12 False     _stg_ap_pp_info
+000009ec True  long   True   PAGE21  False     _stg_ap_pp_info
+000009e8 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+000009e4 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+000009d8 False long   True   PAGOF12 False     _Ls172_info
+000009d4 True  long   True   PAGE21  False     _Ls172_info
+000009c8 False long   True   PAGOF12 False     _stg_bh_upd_frame_info
+000009c4 True  long   True   PAGE21  False     _stg_bh_upd_frame_info
+000009b4 True  long   True   BR26    False     _newCAF
+0000097c False long   True   SUB     False     _Ls173_info
+0000097c False long   True   UNSIGND False     _Lu1a2_srt
+00000958 True  long   True   BR26    False     _base_GHCziNum_zp_info
+0000094c False long   True   PAGOF12 False     _M18_v18_closure
+00000948 True  long   True   PAGE21  False     _M18_v18_closure
+0000093c False long   True   PAGOF12 False     _stg_ap_pp_info
+00000938 True  long   True   PAGE21  False     _stg_ap_pp_info
+00000934 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+00000930 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+00000924 False long   True   PAGOF12 False     _Ls171_info
+00000920 True  long   True   PAGE21  False     _Ls171_info
+00000914 False long   True   PAGOF12 False     _stg_upd_frame_info
+00000910 True  long   True   PAGE21  False     _stg_upd_frame_info
+000008ec False long   True   SUB     False     _Ls172_info
+000008ec False long   True   UNSIGND False     _Lu1a1_srt
+000008c8 True  long   True   BR26    False     _base_GHCziNum_zp_info
+000008bc False long   True   PAGOF12 False     _M17_v17_closure
+000008b8 True  long   True   PAGE21  False     _M17_v17_closure
+000008ac False long   True   PAGOF12 False     _stg_ap_pp_info
+000008a8 True  long   True   PAGE21  False     _stg_ap_pp_info
+000008a4 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+000008a0 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+00000894 False long   True   PAGOF12 False     _Ls170_info
+00000890 True  long   True   PAGE21  False     _Ls170_info
+00000884 False long   True   PAGOF12 False     _stg_upd_frame_info
+00000880 True  long   True   PAGE21  False     _stg_upd_frame_info
+0000085c False long   True   SUB     False     _Ls171_info
+0000085c False long   True   UNSIGND False     _Lu1a0_srt
+00000838 True  long   True   BR26    False     _base_GHCziNum_zp_info
+0000082c False long   True   PAGOF12 False     _M16_v16_closure
+00000828 True  long   True   PAGE21  False     _M16_v16_closure
+0000081c False long   True   PAGOF12 False     _stg_ap_pp_info
+00000818 True  long   True   PAGE21  False     _stg_ap_pp_info
+00000814 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+00000810 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+00000804 False long   True   PAGOF12 False     _Ls16Z_info
+00000800 True  long   True   PAGE21  False     _Ls16Z_info
+000007f4 False long   True   PAGOF12 False     _stg_upd_frame_info
+000007f0 True  long   True   PAGE21  False     _stg_upd_frame_info
+000007cc False long   True   SUB     False     _Ls170_info
+000007cc False long   True   UNSIGND False     _Lu19Z_srt
+000007a8 True  long   True   BR26    False     _base_GHCziNum_zp_info
+0000079c False long   True   PAGOF12 False     _M15_v15_closure
+00000798 True  long   True   PAGE21  False     _M15_v15_closure
+0000078c False long   True   PAGOF12 False     _stg_ap_pp_info
+00000788 True  long   True   PAGE21  False     _stg_ap_pp_info
+00000784 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+00000780 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+00000774 False long   True   PAGOF12 False     _Ls16Y_info
+00000770 True  long   True   PAGE21  False     _Ls16Y_info
+00000764 False long   True   PAGOF12 False     _stg_upd_frame_info
+00000760 True  long   True   PAGE21  False     _stg_upd_frame_info
+0000073c False long   True   SUB     False     _Ls16Z_info
+0000073c False long   True   UNSIGND False     _Lu19Y_srt
+00000718 True  long   True   BR26    False     _base_GHCziNum_zp_info
+0000070c False long   True   PAGOF12 False     _M14_v14_closure
+00000708 True  long   True   PAGE21  False     _M14_v14_closure
+000006fc False long   True   PAGOF12 False     _stg_ap_pp_info
+000006f8 True  long   True   PAGE21  False     _stg_ap_pp_info
+000006f4 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+000006f0 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+000006e4 False long   True   PAGOF12 False     _Ls16X_info
+000006e0 True  long   True   PAGE21  False     _Ls16X_info
+000006d4 False long   True   PAGOF12 False     _stg_upd_frame_info
+000006d0 True  long   True   PAGE21  False     _stg_upd_frame_info
+000006ac False long   True   SUB     False     _Ls16Y_info
+000006ac False long   True   UNSIGND False     _Lu19X_srt
+00000688 True  long   True   BR26    False     _base_GHCziNum_zp_info
+0000067c False long   True   PAGOF12 False     _M13_v13_closure
+00000678 True  long   True   PAGE21  False     _M13_v13_closure
+0000066c False long   True   PAGOF12 False     _stg_ap_pp_info
+00000668 True  long   True   PAGE21  False     _stg_ap_pp_info
+00000664 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+00000660 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+00000654 False long   True   PAGOF12 False     _Ls16W_info
+00000650 True  long   True   PAGE21  False     _Ls16W_info
+00000644 False long   True   PAGOF12 False     _stg_upd_frame_info
+00000640 True  long   True   PAGE21  False     _stg_upd_frame_info
+0000061c False long   True   SUB     False     _Ls16X_info
+0000061c False long   True   UNSIGND False     _Lu19W_srt
+000005f8 True  long   True   BR26    False     _base_GHCziNum_zp_info
+000005ec False long   True   PAGOF12 False     _M12_v12_closure
+000005e8 True  long   True   PAGE21  False     _M12_v12_closure
+000005dc False long   True   PAGOF12 False     _stg_ap_pp_info
+000005d8 True  long   True   PAGE21  False     _stg_ap_pp_info
+000005d4 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+000005d0 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+000005c4 False long   True   PAGOF12 False     _Ls16V_info
+000005c0 True  long   True   PAGE21  False     _Ls16V_info
+000005b4 False long   True   PAGOF12 False     _stg_upd_frame_info
+000005b0 True  long   True   PAGE21  False     _stg_upd_frame_info
+0000058c False long   True   SUB     False     _Ls16W_info
+0000058c False long   True   UNSIGND False     _Lu19V_srt
+00000568 True  long   True   BR26    False     _base_GHCziNum_zp_info
+0000055c False long   True   PAGOF12 False     _M11_v11_closure
+00000558 True  long   True   PAGE21  False     _M11_v11_closure
+0000054c False long   True   PAGOF12 False     _stg_ap_pp_info
+00000548 True  long   True   PAGE21  False     _stg_ap_pp_info
+00000544 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+00000540 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+00000534 False long   True   PAGOF12 False     _Ls16U_info
+00000530 True  long   True   PAGE21  False     _Ls16U_info
+00000524 False long   True   PAGOF12 False     _stg_upd_frame_info
+00000520 True  long   True   PAGE21  False     _stg_upd_frame_info
+000004fc False long   True   SUB     False     _Ls16V_info
+000004fc False long   True   UNSIGND False     _Lu19U_srt
+000004d8 True  long   True   BR26    False     _base_GHCziNum_zp_info
+000004cc False long   True   PAGOF12 False     _M10_v10_closure
+000004c8 True  long   True   PAGE21  False     _M10_v10_closure
+000004bc False long   True   PAGOF12 False     _stg_ap_pp_info
+000004b8 True  long   True   PAGE21  False     _stg_ap_pp_info
+000004b4 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+000004b0 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+000004a4 False long   True   PAGOF12 False     _Ls16T_info
+000004a0 True  long   True   PAGE21  False     _Ls16T_info
+00000494 False long   True   PAGOF12 False     _stg_upd_frame_info
+00000490 True  long   True   PAGE21  False     _stg_upd_frame_info
+0000046c False long   True   SUB     False     _Ls16U_info
+0000046c False long   True   UNSIGND False     _Lu19T_srt
+00000448 True  long   True   BR26    False     _base_GHCziNum_zp_info
+0000043c False long   True   PAGOF12 False     _M9_v9_closure
+00000438 True  long   True   PAGE21  False     _M9_v9_closure
+0000042c False long   True   PAGOF12 False     _stg_ap_pp_info
+00000428 True  long   True   PAGE21  False     _stg_ap_pp_info
+00000424 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+00000420 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+00000414 False long   True   PAGOF12 False     _Ls16S_info
+00000410 True  long   True   PAGE21  False     _Ls16S_info
+00000404 False long   True   PAGOF12 False     _stg_upd_frame_info
+00000400 True  long   True   PAGE21  False     _stg_upd_frame_info
+000003dc False long   True   SUB     False     _Ls16T_info
+000003dc False long   True   UNSIGND False     _Lu19S_srt
+000003b8 True  long   True   BR26    False     _base_GHCziNum_zp_info
+000003ac False long   True   PAGOF12 False     _M8_v8_closure
+000003a8 True  long   True   PAGE21  False     _M8_v8_closure
+0000039c False long   True   PAGOF12 False     _stg_ap_pp_info
+00000398 True  long   True   PAGE21  False     _stg_ap_pp_info
+00000394 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+00000390 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+00000384 False long   True   PAGOF12 False     _Ls16R_info
+00000380 True  long   True   PAGE21  False     _Ls16R_info
+00000374 False long   True   PAGOF12 False     _stg_upd_frame_info
+00000370 True  long   True   PAGE21  False     _stg_upd_frame_info
+0000034c False long   True   SUB     False     _Ls16S_info
+0000034c False long   True   UNSIGND False     _Lu19R_srt
+00000328 True  long   True   BR26    False     _base_GHCziNum_zp_info
+0000031c False long   True   PAGOF12 False     _M7_v7_closure
+00000318 True  long   True   PAGE21  False     _M7_v7_closure
+0000030c False long   True   PAGOF12 False     _stg_ap_pp_info
+00000308 True  long   True   PAGE21  False     _stg_ap_pp_info
+00000304 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+00000300 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+000002f4 False long   True   PAGOF12 False     _Ls16Q_info
+000002f0 True  long   True   PAGE21  False     _Ls16Q_info
+000002e4 False long   True   PAGOF12 False     _stg_upd_frame_info
+000002e0 True  long   True   PAGE21  False     _stg_upd_frame_info
+000002bc False long   True   SUB     False     _Ls16R_info
+000002bc False long   True   UNSIGND False     _Lu19Q_srt
+00000298 True  long   True   BR26    False     _base_GHCziNum_zp_info
+0000028c False long   True   PAGOF12 False     _M6_v6_closure
+00000288 True  long   True   PAGE21  False     _M6_v6_closure
+0000027c False long   True   PAGOF12 False     _stg_ap_pp_info
+00000278 True  long   True   PAGE21  False     _stg_ap_pp_info
+00000274 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+00000270 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+00000264 False long   True   PAGOF12 False     _Ls16P_info
+00000260 True  long   True   PAGE21  False     _Ls16P_info
+00000254 False long   True   PAGOF12 False     _stg_upd_frame_info
+00000250 True  long   True   PAGE21  False     _stg_upd_frame_info
+0000022c False long   True   SUB     False     _Ls16Q_info
+0000022c False long   True   UNSIGND False     _Lu19P_srt
+00000208 True  long   True   BR26    False     _base_GHCziNum_zp_info
+000001fc False long   True   PAGOF12 False     _M5_v5_closure
+000001f8 True  long   True   PAGE21  False     _M5_v5_closure
+000001ec False long   True   PAGOF12 False     _stg_ap_pp_info
+000001e8 True  long   True   PAGE21  False     _stg_ap_pp_info
+000001e4 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+000001e0 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+000001d4 False long   True   PAGOF12 False     _Ls16O_info
+000001d0 True  long   True   PAGE21  False     _Ls16O_info
+000001c4 False long   True   PAGOF12 False     _stg_upd_frame_info
+000001c0 True  long   True   PAGE21  False     _stg_upd_frame_info
+0000019c False long   True   SUB     False     _Ls16P_info
+0000019c False long   True   UNSIGND False     _Lu19O_srt
+00000178 True  long   True   BR26    False     _base_GHCziNum_zp_info
+0000016c False long   True   PAGOF12 False     _M4_v4_closure
+00000168 True  long   True   PAGE21  False     _M4_v4_closure
+0000015c False long   True   PAGOF12 False     _stg_ap_pp_info
+00000158 True  long   True   PAGE21  False     _stg_ap_pp_info
+00000154 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+00000150 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+00000144 False long   True   PAGOF12 False     _Ls16N_info
+00000140 True  long   True   PAGE21  False     _Ls16N_info
+00000134 False long   True   PAGOF12 False     _stg_upd_frame_info
+00000130 True  long   True   PAGE21  False     _stg_upd_frame_info
+0000010c False long   True   SUB     False     _Ls16O_info
+0000010c False long   True   UNSIGND False     _Lu19N_srt
+000000e8 True  long   True   BR26    False     _base_GHCziNum_zp_info
+000000dc False long   True   PAGOF12 False     _M3_v3_closure
+000000d8 True  long   True   PAGE21  False     _M3_v3_closure
+000000cc False long   True   PAGOF12 False     _stg_ap_pp_info
+000000c8 True  long   True   PAGE21  False     _stg_ap_pp_info
+000000c4 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+000000c0 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+000000b4 False long   True   PAGOF12 False     _Ls16M_info
+000000b0 True  long   True   PAGE21  False     _Ls16M_info
+000000a4 False long   True   PAGOF12 False     _stg_upd_frame_info
+000000a0 True  long   True   PAGE21  False     _stg_upd_frame_info
+0000007c False long   True   SUB     False     _Ls16N_info
+0000007c False long   True   UNSIGND False     _Lu19M_srt
+00000060 True  long   True   BR26    False     _base_GHCziNum_zp_info
+00000054 False long   True   PAGOF12 False     _M2_v2_closure
+00000050 True  long   True   PAGE21  False     _M2_v2_closure
+00000048 False long   True   PAGOF12 False     _M1_v1_closure
+00000044 True  long   True   PAGE21  False     _M1_v1_closure
+0000003c False long   True   PAGOF12 False     _stg_ap_pp_info
+00000038 True  long   True   PAGE21  False     _stg_ap_pp_info
+00000034 False long   True   PAGOF12 False     _base_GHCziNum_zdfNumInt_closure
+00000030 True  long   True   PAGE21  False     _base_GHCziNum_zdfNumInt_closure
+00000024 False long   True   PAGOF12 False     _stg_upd_frame_info
+00000020 True  long   True   PAGE21  False     _stg_upd_frame_info
+0000000c False long   True   SUB     False     _Ls16M_info
+0000000c False long   True   UNSIGND False     _Lu19L_srt
+Relocation information (__DATA,__data) 68 entries
+address  pcrel length extern type    scattered symbolnum/value
+000002d0 False ?( 3)  True   UNSIGND False     _Hub_hubSum_info
+000002c0 False ?( 3)  True   UNSIGND False     _Ls173_closure
+000002b8 False ?( 3)  True   UNSIGND False     _base_GHCziNum_zdfNumInt_closure
+000002b0 False ?( 3)  True   UNSIGND False     _M20_v20_closure
+000002a8 False ?( 3)  True   UNSIGND False     _stg_SRT_3_info
+00000288 False ?( 3)  True   UNSIGND False     _Ls173_info
+00000278 False ?( 3)  True   UNSIGND False     _Lu1a1_srt
+00000270 False ?( 3)  True   UNSIGND False     _M19_v19_closure
+00000268 False ?( 3)  True   UNSIGND False     _stg_SRT_2_info
+00000258 False ?( 3)  True   UNSIGND False     _Lu1a0_srt
+00000250 False ?( 3)  True   UNSIGND False     _M18_v18_closure
+00000248 False ?( 3)  True   UNSIGND False     _stg_SRT_2_info
+00000238 False ?( 3)  True   UNSIGND False     _Lu19Z_srt
+00000230 False ?( 3)  True   UNSIGND False     _M17_v17_closure
+00000228 False ?( 3)  True   UNSIGND False     _stg_SRT_2_info
+00000218 False ?( 3)  True   UNSIGND False     _Lu19Y_srt
+00000210 False ?( 3)  True   UNSIGND False     _M16_v16_closure
+00000208 False ?( 3)  True   UNSIGND False     _stg_SRT_2_info
+000001f8 False ?( 3)  True   UNSIGND False     _Lu19X_srt
+000001f0 False ?( 3)  True   UNSIGND False     _M15_v15_closure
+000001e8 False ?( 3)  True   UNSIGND False     _stg_SRT_2_info
+000001d8 False ?( 3)  True   UNSIGND False     _Lu19W_srt
+000001d0 False ?( 3)  True   UNSIGND False     _M14_v14_closure
+000001c8 False ?( 3)  True   UNSIGND False     _stg_SRT_2_info
+000001b8 False ?( 3)  True   UNSIGND False     _Lu19V_srt
+000001b0 False ?( 3)  True   UNSIGND False     _M13_v13_closure
+000001a8 False ?( 3)  True   UNSIGND False     _stg_SRT_2_info
+00000198 False ?( 3)  True   UNSIGND False     _Lu19U_srt
+00000190 False ?( 3)  True   UNSIGND False     _M12_v12_closure
+00000188 False ?( 3)  True   UNSIGND False     _stg_SRT_2_info
+00000178 False ?( 3)  True   UNSIGND False     _Lu19T_srt
+00000170 False ?( 3)  True   UNSIGND False     _M11_v11_closure
+00000168 False ?( 3)  True   UNSIGND False     _stg_SRT_2_info
+00000158 False ?( 3)  True   UNSIGND False     _Lu19S_srt
+00000150 False ?( 3)  True   UNSIGND False     _M10_v10_closure
+00000148 False ?( 3)  True   UNSIGND False     _stg_SRT_2_info
+00000138 False ?( 3)  True   UNSIGND False     _Lu19R_srt
+00000130 False ?( 3)  True   UNSIGND False     _M9_v9_closure
+00000128 False ?( 3)  True   UNSIGND False     _stg_SRT_2_info
+00000118 False ?( 3)  True   UNSIGND False     _Lu19Q_srt
+00000110 False ?( 3)  True   UNSIGND False     _M8_v8_closure
+00000108 False ?( 3)  True   UNSIGND False     _stg_SRT_2_info
+000000f8 False ?( 3)  True   UNSIGND False     _Lu19P_srt
+000000f0 False ?( 3)  True   UNSIGND False     _M7_v7_closure
+000000e8 False ?( 3)  True   UNSIGND False     _stg_SRT_2_info
+000000d8 False ?( 3)  True   UNSIGND False     _Lu19O_srt
+000000d0 False ?( 3)  True   UNSIGND False     _M6_v6_closure
+000000c8 False ?( 3)  True   UNSIGND False     _stg_SRT_2_info
+000000b8 False ?( 3)  True   UNSIGND False     _Lu19N_srt
+000000b0 False ?( 3)  True   UNSIGND False     _M5_v5_closure
+000000a8 False ?( 3)  True   UNSIGND False     _stg_SRT_2_info
+00000098 False ?( 3)  True   UNSIGND False     _Lu19M_srt
+00000090 False ?( 3)  True   UNSIGND False     _M4_v4_closure
+00000088 False ?( 3)  True   UNSIGND False     _stg_SRT_2_info
+00000078 False ?( 3)  True   UNSIGND False     _Lu19L_srt
+00000070 False ?( 3)  True   UNSIGND False     _M3_v3_closure
+00000068 False ?( 3)  True   UNSIGND False     _stg_SRT_2_info
+00000058 False ?( 3)  True   UNSIGND False     _M2_v2_closure
+00000050 False ?( 3)  True   UNSIGND False     _base_GHCziNum_zdfNumInt_closure
+00000048 False ?( 3)  True   UNSIGND False     _M1_v1_closure
+00000040 False ?( 3)  True   UNSIGND False     _stg_SRT_3_info
+00000030 False ?( 3)  True   UNSIGND False     _Lr16L_closure
+00000028 False ?( 3)  True   UNSIGND False     _Lr16J_closure
+00000020 False ?( 3)  True   UNSIGND False     _ghczmprim_GHCziTypes_Module_con_info
+00000018 False ?( 3)  True   UNSIGND False     _Lr16K_bytes
+00000010 False ?( 3)  True   UNSIGND False     _ghczmprim_GHCziTypes_TrNameS_con_info
+00000008 False ?( 3)  True   UNSIGND False     _Lr16I_bytes
+00000000 False ?( 3)  True   UNSIGND False     _ghczmprim_GHCziTypes_TrNameS_con_info

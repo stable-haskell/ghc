@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "design-only-unique-fix-surface-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface",
+  "bound_parent": "15cf1a4",
+  "verdict": "DESIGN-COMPLETE",
+  "unique_flag_wrapper_closes_both": false,
+  "object_determinism_available_on_984": false,
+  "concurrency_affects_both_classes": true,
+  "both_classes_under_fixed_unique_flags": true,
+  "unique_flag_wrapper_surface_exists": false,
+  "wrapper_only_surface_exists": true,
+  "named_minimal_change_location": "nix/optp_out_stable.py::ghc_argv_after_transform",
+  "named_minimal_change_id": "C3_bootstrap_force_j1",
+  "named_minimal_change_summary": "On bootstrap path (inject_object_determinism=False): coerce GHC -jN to -j1. Not Unique flags.",
+  "implementation_permitted": false,
+  "heavy_build_permitted": false,
+  "ac6": false,
+  "push": false,
+  "did_not_edit_production_behavior": true,
+  "facts": [
+    "9.8.4 supports -dinitial-unique and -dunique-increment",
+    "9.8.4 rejects -fobject-determinism",
+    "Fixed Unique flags still yield class A and class B under --make -j8",
+    "Same flags with -j1 twice yield EQUAL Hub.o",
+    "Changing -dinitial-unique 0 vs 999999 changes Hub.o bytes"
+  ],
+  "inferences": [
+    "Cabal stage1 --make -j through wrapped bootstrap ghc is the production analogue of the Hub -j8 surface",
+    "C3 transfer to Message.o / NoRegs.o is not yet production-falsified"
+  ]
+}

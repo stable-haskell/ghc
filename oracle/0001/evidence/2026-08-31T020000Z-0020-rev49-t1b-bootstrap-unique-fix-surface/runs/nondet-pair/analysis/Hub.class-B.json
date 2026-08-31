@@ -1,0 +1,20 @@
+{
+  "module": "Hub.o",
+  "class": "B",
+  "label": "stable DATA reloc/payload swap of external symbols",
+  "raw_ndiff_bytes": 2,
+  "raw_diff_offsets": [
+    6460,
+    6468
+  ],
+  "text_section_equal": true,
+  "data_section_payload_equal": true,
+  "local_L_names_equal": true,
+  "reloc_v_changed_lines": [
+    "-00000058 False ?( 3)  True   UNSIGND False     _M2_v2_closure",
+    "-00000050 False ?( 3)  True   UNSIGND False     _base_GHCziNum_zdfNumInt_closure",
+    "+00000058 False ?( 3)  True   UNSIGND False     _base_GHCziNum_zdfNumInt_closure",
+    "+00000050 False ?( 3)  True   UNSIGND False     _M2_v2_closure"
+  ],
+  "interpretation": "Exactly two file bytes differ; DATA relocs at 0x50/0x58 swap external symbols _M2_v2_closure <-> _base_GHCziNum_zdfNumInt_closure. Matches Message/NoRegs-style class B."
+}

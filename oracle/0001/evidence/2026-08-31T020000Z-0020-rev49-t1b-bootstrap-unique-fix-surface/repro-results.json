@@ -1,0 +1,84 @@
+{
+  "design": "DESIGN-ONLY Hub+M1..M20 dual parallel --make -j8 Hub.o byte equality",
+  "ghc": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-9.8.4",
+  "workdir": "/tmp/ghc-unique-repro.uH1zVa",
+  "flags_supported": {
+    "dinitial-unique": true,
+    "dunique-increment": true,
+    "object-determinism_in_show_options": false
+  },
+  "object_determinism_rejected": true,
+  "object_determinism_stderr_head": "ghc-9.8.4: unrecognised flag: -fobject-determinism\n\nUsage: For basic information, try the `--help' option.",
+  "a_dual_parallel_default": {
+    "result": "EQUAL",
+    "sha256_a1": "eca801edea8bfb7be7b31d8d4fd10a3432cde43efd77aaa4556416d73f0420a9",
+    "sha256_a2": "eca801edea8bfb7be7b31d8d4fd10a3432cde43efd77aaa4556416d73f0420a9"
+  },
+  "b_dual_parallel_unique_fixed": {
+    "flags": [
+      "-dinitial-unique=0",
+      "-dunique-increment=1"
+    ],
+    "result": "EQUAL",
+    "sha256_b1": "eca801edea8bfb7be7b31d8d4fd10a3432cde43efd77aaa4556416d73f0420a9",
+    "sha256_b2": "eca801edea8bfb7be7b31d8d4fd10a3432cde43efd77aaa4556416d73f0420a9"
+  },
+  "c_five_repeats_unique_fixed": {
+    "flags": [
+      "-dinitial-unique=0",
+      "-dunique-increment=1"
+    ],
+    "any_differ": true,
+    "ref_sha256": "eca801edea8bfb7be7b31d8d4fd10a3432cde43efd77aaa4556416d73f0420a9",
+    "runs": [
+      {
+        "run": 0,
+        "cmp_to_ref": "REF",
+        "sha256": "eca801edea8bfb7be7b31d8d4fd10a3432cde43efd77aaa4556416d73f0420a9"
+      },
+      {
+        "run": 1,
+        "cmp_to_ref": "EQUAL",
+        "sha256": "eca801edea8bfb7be7b31d8d4fd10a3432cde43efd77aaa4556416d73f0420a9"
+      },
+      {
+        "run": 2,
+        "cmp_to_ref": "EQUAL",
+        "sha256": "eca801edea8bfb7be7b31d8d4fd10a3432cde43efd77aaa4556416d73f0420a9"
+      },
+      {
+        "run": 3,
+        "cmp_to_ref": "DIFFER",
+        "sha256": "63535b16345bbe85d1d2fafda6a8c20fb39646386798afbf4f19aa0fcbd16fd8"
+      },
+      {
+        "run": 4,
+        "cmp_to_ref": "EQUAL",
+        "sha256": "eca801edea8bfb7be7b31d8d4fd10a3432cde43efd77aaa4556416d73f0420a9"
+      },
+      {
+        "run": 5,
+        "cmp_to_ref": "EQUAL",
+        "sha256": "eca801edea8bfb7be7b31d8d4fd10a3432cde43efd77aaa4556416d73f0420a9"
+      }
+    ]
+  },
+  "sequential_diverge_unique_0_vs_999999": {
+    "expect": "DIFFER",
+    "result": "DIFFER",
+    "sha256_unique0": "34f4d4d6096eca9c4870bdb48eedce9b58c5d36024a6d481dfc28695ede49f77",
+    "sha256_unique999999": "a663a37816d3b1ec1332b5d747173e321a02e50d1ee1b96c8b2f18a20e1ad17a",
+    "flags_affect_objects": true
+  },
+  "sequential_j1_default_twice": {
+    "expect": "EQUAL",
+    "result": "EQUAL",
+    "sha256_s1": "34f4d4d6096eca9c4870bdb48eedce9b58c5d36024a6d481dfc28695ede49f77",
+    "sha256_s2": "34f4d4d6096eca9c4870bdb48eedce9b58c5d36024a6d481dfc28695ede49f77"
+  },
+  "summary": {
+    "nondet_observed_with_fixed_unique_flags": true,
+    "diverge_result": "DIFFER",
+    "workdir": "/tmp/ghc-unique-repro.uH1zVa"
+  }
+}

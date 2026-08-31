@@ -1,0 +1,84 @@
+/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/Hub.o:
+Load command 0
+      cmd LC_SEGMENT_64
+  cmdsize 312
+  segname 
+   vmaddr 0x0000000000000000
+   vmsize 0x0000000000000dd0
+  fileoff 472
+ filesize 3536
+  maxprot 0x00000007
+ initprot 0x00000007
+   nsects 3
+    flags 0x0
+Section
+  sectname __text
+   segname __TEXT
+      addr 0x0000000000000000
+      size 0x0000000000000ad0
+    offset 472
+     align 2^3 (8)
+    reloff 4008
+    nreloc 249
+     flags 0x80000400
+ reserved1 0
+ reserved2 0
+Section
+  sectname __cstring
+   segname __TEXT
+      addr 0x0000000000000ad0
+      size 0x000000000000000d
+    offset 3240
+     align 2^3 (8)
+    reloff 0
+    nreloc 0
+     flags 0x00000002
+ reserved1 0
+ reserved2 0
+Section
+  sectname __data
+   segname __DATA
+      addr 0x0000000000000ae0
+      size 0x00000000000002f0
+    offset 3256
+     align 2^3 (8)
+    reloff 6000
+    nreloc 68
+     flags 0x00000000
+ reserved1 0
+ reserved2 0
+Load command 1
+      cmd LC_BUILD_VERSION
+  cmdsize 24
+ platform 1
+    minos 14.0
+      sdk n/a
+   ntools 0
+Load command 2
+     cmd LC_SYMTAB
+ cmdsize 24
+  symoff 6544
+   nsyms 78
+  stroff 7792
+ strsize 1136
+Load command 3
+            cmd LC_DYSYMTAB
+        cmdsize 80
+      ilocalsym 0
+      nlocalsym 45
+     iextdefsym 45
+     nextdefsym 3
+      iundefsym 48
+      nundefsym 30
+         tocoff 0
+           ntoc 0
+      modtaboff 0
+        nmodtab 0
+   extrefsymoff 0
+    nextrefsyms 0
+ indirectsymoff 0
+  nindirectsyms 0
+      extreloff 0
+        nextrel 0
+      locreloff 0
+        nlocrel 0

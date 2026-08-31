@@ -1,0 +1,106 @@
+######## Hub.o ########
+sizes: 8928 8928
+sha_a=eca801edea8bfb7be7b31d8d4fd10a3432cde43efd77aaa4556416d73f0420a9
+sha_b=63535b16345bbe85d1d2fafda6a8c20fb39646386798afbf4f19aa0fcbd16fd8
+TEXT_SECTION: DIFFER
+--- /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.o.a.text.txt	2026-08-31 09:13:04
++++ /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.o.b.text.txt	2026-08-31 09:13:04
+@@ -1,4 +1,4 @@
+-/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/Hub.o:
++/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/Hub.o:
+ (__TEXT,__text) section
+ 0000000000000000 00000000 00000000 0000000f 00000000 
+ 0000000000000010 aa1603f1 d100a28f eb1c01ff 54000243 
+DATA_SECTION: DIFFER
+--- /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.o.a.data.txt	2026-08-31 09:13:04
++++ /Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.o.b.data.txt	2026-08-31 09:13:04
+@@ -1,4 +1,4 @@
+-/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/Hub.o:
++/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/Hub.o:
+ Contents of (__DATA,__data) section
+ 0000000000000ae0	00000000 00000000 00000000 00000000 
+ 0000000000000af0	00000000 00000000 00000000 00000000 
+--- nm -ap diff (head) ---
+--- local _L* symbols a ---
+0000000000000ad0 s _Lr16K_bytes
+0000000000000ad8 s _Lr16I_bytes
+0000000000000ae0 d _Lr16J_closure
+0000000000000af0 d _Lr16L_closure
+0000000000000b20 d _Lu19L_srt
+0000000000000b48 d _Lu19M_srt
+0000000000000b68 d _Lu19N_srt
+0000000000000b88 d _Lu19O_srt
+0000000000000ba8 d _Lu19P_srt
+0000000000000bc8 d _Lu19Q_srt
+0000000000000be8 d _Lu19R_srt
+0000000000000c08 d _Lu19S_srt
+0000000000000c28 d _Lu19T_srt
+0000000000000c48 d _Lu19U_srt
+0000000000000c68 d _Lu19V_srt
+0000000000000c88 d _Lu19W_srt
+0000000000000ca8 d _Lu19X_srt
+0000000000000cc8 d _Lu19Y_srt
+0000000000000ce8 d _Lu19Z_srt
+0000000000000d08 d _Lu1a0_srt
+0000000000000d28 d _Lu1a1_srt
+0000000000000d48 d _Lu1a2_srt
+0000000000000010 t _Ls16M_info
+0000000000000080 t _Ls16N_info
+0000000000000110 t _Ls16O_info
+00000000000001a0 t _Ls16P_info
+0000000000000230 t _Ls16Q_info
+00000000000002c0 t _Ls16R_info
+0000000000000350 t _Ls16S_info
+00000000000003e0 t _Ls16T_info
+0000000000000470 t _Ls16U_info
+0000000000000500 t _Ls16V_info
+0000000000000590 t _Ls16W_info
+0000000000000620 t _Ls16X_info
+00000000000006b0 t _Ls16Y_info
+0000000000000740 t _Ls16Z_info
+00000000000007d0 t _Ls170_info
+0000000000000860 t _Ls171_info
+00000000000008f0 t _Ls172_info
+0000000000000980 t _Ls173_info
+--- local _L* symbols b ---
+0000000000000ad0 s _Lr16K_bytes
+0000000000000ad8 s _Lr16I_bytes
+0000000000000ae0 d _Lr16J_closure
+0000000000000af0 d _Lr16L_closure
+0000000000000b20 d _Lu19L_srt
+0000000000000b48 d _Lu19M_srt
+0000000000000b68 d _Lu19N_srt
+0000000000000b88 d _Lu19O_srt
+0000000000000ba8 d _Lu19P_srt
+0000000000000bc8 d _Lu19Q_srt
+0000000000000be8 d _Lu19R_srt
+0000000000000c08 d _Lu19S_srt
+0000000000000c28 d _Lu19T_srt
+0000000000000c48 d _Lu19U_srt
+0000000000000c68 d _Lu19V_srt
+0000000000000c88 d _Lu19W_srt
+0000000000000ca8 d _Lu19X_srt
+0000000000000cc8 d _Lu19Y_srt
+0000000000000ce8 d _Lu19Z_srt
+0000000000000d08 d _Lu1a0_srt
+0000000000000d28 d _Lu1a1_srt
+0000000000000d48 d _Lu1a2_srt
+0000000000000010 t _Ls16M_info
+0000000000000080 t _Ls16N_info
+0000000000000110 t _Ls16O_info
+00000000000001a0 t _Ls16P_info
+0000000000000230 t _Ls16Q_info
+00000000000002c0 t _Ls16R_info
+0000000000000350 t _Ls16S_info
+00000000000003e0 t _Ls16T_info
+0000000000000470 t _Ls16U_info
+0000000000000500 t _Ls16V_info
+0000000000000590 t _Ls16W_info
+0000000000000620 t _Ls16X_info
+00000000000006b0 t _Ls16Y_info
+0000000000000740 t _Ls16Z_info
+00000000000007d0 t _Ls170_info
+0000000000000860 t _Ls171_info
+00000000000008f0 t _Ls172_info
+0000000000000980 t _Ls173_info
+--- _L* set diff ---

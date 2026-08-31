@@ -1,0 +1,124 @@
+{
+  "evidence_id": "2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface",
+  "updated": "2026-08-31T001500Z-approx",
+  "ghc": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc-9.8.4",
+  "flags": [
+    "-O0",
+    "--make",
+    "-j8",
+    "-dinitial-unique=0",
+    "-dunique-increment=1"
+  ],
+  "workdir": "/tmp/ghc-unique-repro.uH1zVa",
+  "nondet_pair_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair",
+  "capture": {
+    "prior_run3_objects_present": false,
+    "recapture_attempts_to_differ": 3,
+    "hub_sha_a": "eca801edea8bfb7be7b31d8d4fd10a3432cde43efd77aaa4556416d73f0420a9",
+    "hub_sha_b": "63535b16345bbe85d1d2fafda6a8c20fb39646386798afbf4f19aa0fcbd16fd8",
+    "all_o_saved": true
+  },
+  "concurrency": {
+    "j1_twice_fixed_unique": "EQUAL",
+    "j1_hub_sha": "34f4d4d6096eca9c4870bdb48eedce9b58c5d36024a6d481dfc28695ede49f77",
+    "j8_fixed_unique_attempts_until_differ": 2,
+    "j8_cap": 15,
+    "concurrency_effect": "Nondeterminism appears under -j8 only; -j1 twice is EQUAL under the same Unique flags."
+  },
+  "classification": {
+    "classes_observed_under_one_fixed_unique_config": [
+      "A",
+      "B"
+    ],
+    "both_classes_present": true,
+    "A": {
+      "label": "local label spelling / strtab-only",
+      "modules": [
+        "M1.o",
+        "M10.o",
+        "M11.o",
+        "M12.o",
+        "M13.o",
+        "M14.o",
+        "M15.o",
+        "M16.o",
+        "M17.o",
+        "M18.o",
+        "M19.o",
+        "M2.o",
+        "M20.o",
+        "M3.o",
+        "M4.o",
+        "M5.o",
+        "M6.o",
+        "M7.o",
+        "M8.o",
+        "M9.o"
+      ],
+      "n_modules": 20,
+      "evidence": "For each leaf Mi.o: __TEXT,__text and __DATA,__data payloads byte-identical; nm -ap shows disjoint _L* local name sets (Unique spelling). Occasional size delta (e.g. M15 2176 vs 2184) from longer Unique string encodings in symtab/strtab.",
+      "size_changing_examples": [
+        "M15.o",
+        "M4.o",
+        "M6.o",
+        "M7.o"
+      ]
+    },
+    "B": {
+      "label": "stable DATA reloc swap of external symbols",
+      "modules": [
+        "Hub.o"
+      ],
+      "evidence": {
+        "module": "Hub.o",
+        "class": "B",
+        "label": "stable DATA reloc/payload swap of external symbols",
+        "raw_ndiff_bytes": 2,
+        "raw_diff_offsets": [
+          6460,
+          6468
+        ],
+        "text_section_equal": true,
+        "data_section_payload_equal": true,
+        "local_L_names_equal": true,
+        "reloc_v_changed_lines": [
+          "-00000058 False ?( 3)  True   UNSIGND False     _M2_v2_closure",
+          "-00000050 False ?( 3)  True   UNSIGND False     _base_GHCziNum_zdfNumInt_closure",
+          "+00000058 False ?( 3)  True   UNSIGND False     _base_GHCziNum_zdfNumInt_closure",
+          "+00000050 False ?( 3)  True   UNSIGND False     _M2_v2_closure"
+        ],
+        "interpretation": "Exactly two file bytes differ; DATA relocs at 0x50/0x58 swap external symbols _M2_v2_closure <-> _base_GHCziNum_zdfNumInt_closure. Matches Message/NoRegs-style class B."
+      },
+      "note": "Hub local _L* names identical; section payloads identical; only 2 raw bytes differ \u2014 reloc symbol indices swap _M2_v2_closure <-> _base_GHCziNum_zdfNumInt_closure at DATA offsets 0x50/0x58."
+    },
+    "C": {
+      "observed": false,
+      "label": "other/code",
+      "note": "No __TEXT,__text payload differences after stripping otool path headers; prior otool TEXT/DATA DIFFER was a false positive from the filename line."
+    }
+  },
+  "unique_flags_semantics": {
+    "users_guide_debugging_rst": {
+      "path": "ghc-9.8.4/docs/users_guide/debugging.rst",
+      "quote": "-dinitial-unique=<s>: Start UniqSupply allocation from <s>. -dunique-increment=<i>: Set the increment for the generated Unique's to <i>. Useful in combination with -dinitial-unique to test if the generated files depend on the order of Unique's. Example: -dinitial-unique=0 -dunique-increment=1 - current sequential UniqSupply."
+    },
+    "Note_How_the_unique_supply_works": {
+      "path": "ghc-9.8.4/compiler/GHC/Types/Unique/Supply.hs",
+      "quote": "When you poke on one of the thunks, it does a foreign call to get a fresh Word64 from a thread-safe counter..."
+    },
+    "Note_Unique_Determinism": {
+      "path": "ghc-9.8.4/compiler/GHC/Types/Unique.hs",
+      "quote": "The order of allocated Uniques is not stable across rebuilds. ... When you add parallelism this makes Uniques hopelessly random. As such, to get deterministic builds, the order of the allocated Uniques should not affect the final result."
+    },
+    "Note_Unique_Determinism_and_code_generation": {
+      "path": "ghc-9.8.4/compiler/GHC/Types/Unique.hs",
+      "quote": "The goal of the deterministic builds is to get ABI compatible binaries ... weaker than bit-for-bit identical binaries ... we don't care about nondeterminism that happens after the interface files are created, in particular we don't care about register allocation and code generation."
+    },
+    "Session_hs_wiring": "dinitial-unique -> DynFlags.initialUnique; dunique-increment -> DynFlags.uniqueIncrement"
+  },
+  "verdict": {
+    "exact_classification": "BOTH A (leaf local _L* / strtab) AND B (Hub external DATA reloc swap) appear in one fixed-Unique -j8 pair; C not observed on this surface.",
+    "wrapper_unique_flags_close_both_residual_classes": false,
+    "rationale": "With -dinitial-unique=0 -dunique-increment=1 held fixed, -j8 still yields A on all 20 leaves (per-module UniqSupply / parallel genSym order) and B on Hub (external reloc operand order). Flags only pin the per-process supply start/step; they do not serialize parallel Unique consumption or Cmm/asm emission order that drives class B. -j1 removes the nondet on this program."
+  }
+}

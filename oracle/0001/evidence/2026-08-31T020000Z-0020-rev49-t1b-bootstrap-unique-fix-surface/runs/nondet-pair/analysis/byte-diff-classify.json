@@ -1,0 +1,988 @@
+{
+  "Hub.o": {
+    "equal": false,
+    "size_a": 8928,
+    "size_b": 8928,
+    "sha_a": "eca801edea8bfb7be7b31d8d4fd10a3432cde43efd77aaa4556416d73f0420a9",
+    "sha_b": "63535b16345bbe85d1d2fafda6a8c20fb39646386798afbf4f19aa0fcbd16fd8",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 752
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 2768
+      }
+    },
+    "local_L_same_set": true,
+    "local_L_only_a": [],
+    "local_L_only_b": [],
+    "n_local_L": 42,
+    "classification_tags": [],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M1.o": {
+    "equal": false,
+    "size_a": 2168,
+    "size_b": 2168,
+    "sha_a": "cb0d98bfcc46b959b6c0c6472aa3c3fcecbf8fe0f232c90ee5fc615849ffd585",
+    "sha_b": "978f2794ab9dc4bd3df23c748c3b6e35764d214c8873bdacf3e28b2460ac03bf",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_LrEA_closure",
+      "_LrEu_bytes",
+      "_LrEx_closure",
+      "_LrEz_bytes",
+      "_LsHq_closure",
+      "_LsHq_info",
+      "_LuIg_srt",
+      "_LuJE_srt"
+    ],
+    "local_L_only_b": [
+      "_LrEd_bytes",
+      "_LrEh_closure",
+      "_LrEl_bytes",
+      "_LrEq_closure",
+      "_LsHE_closure",
+      "_LsHE_info",
+      "_LuJz_srt",
+      "_LuLL_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M10.o": {
+    "equal": false,
+    "size_a": 2176,
+    "size_b": 2176,
+    "sha_a": "6fe555f497312583e81d754245ac4b861f7e85f37aa51b97fb60291405eb46c6",
+    "sha_b": "a5babcdc4a6eb0ea9440b307f2f4296f4dab94cde27f7c1e817b5963178355fc",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_LrEt_bytes",
+      "_LrEv_closure",
+      "_LrEw_bytes",
+      "_LrEy_closure",
+      "_LsHr_closure",
+      "_LsHr_info",
+      "_LuIk_srt",
+      "_LuKS_srt"
+    ],
+    "local_L_only_b": [
+      "_LrEe_bytes",
+      "_LrEi_closure",
+      "_LrEm_bytes",
+      "_LrEp_closure",
+      "_LsHM_closure",
+      "_LsHM_info",
+      "_LuJD_srt",
+      "_LuLM_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M11.o": {
+    "equal": false,
+    "size_a": 2176,
+    "size_b": 2176,
+    "sha_a": "1d36a37f1f984e6031605cc18bde854610e9cd09168e4f6e2d97e9422c561dee",
+    "sha_b": "129a9999f7dda34c62082e8149c195784dd783632b43c02289e8a9fd1048cbd8",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_LrE7_bytes",
+      "_LrEb_closure",
+      "_LrEe_bytes",
+      "_LrEh_closure",
+      "_LsHQ_closure",
+      "_LsHQ_info",
+      "_LuLC_srt",
+      "_LuNp_srt"
+    ],
+    "local_L_only_b": [
+      "_LrEA_closure",
+      "_LrEx_bytes",
+      "_LrEy_closure",
+      "_LrEz_bytes",
+      "_LsHA_closure",
+      "_LsHA_info",
+      "_LuJB_srt",
+      "_LuNi_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M12.o": {
+    "equal": false,
+    "size_a": 2176,
+    "size_b": 2176,
+    "sha_a": "6ba550ace8d965201f979b1c2d439785873bf4bd5c8552d46d7051d8093ac136",
+    "sha_b": "228974506950c7c6e561e042dffe48b0f7c12a83c5160d9afdb6e67c45dc2f31",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_LrE5_bytes",
+      "_LrE9_closure",
+      "_LrEd_bytes",
+      "_LsHw_closure",
+      "_LsHw_info",
+      "_LuL6_srt",
+      "_LuNj_srt"
+    ],
+    "local_L_only_b": [
+      "_LrEf_bytes",
+      "_LrEn_bytes",
+      "_LrEr_closure",
+      "_LsHu_closure",
+      "_LsHu_info",
+      "_LuJA_srt",
+      "_LuNf_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M13.o": {
+    "equal": false,
+    "size_a": 2176,
+    "size_b": 2176,
+    "sha_a": "12078c2b1f0190cbfc6ec980162ebace5e95458af11bb1c6287f090d664e8757",
+    "sha_b": "12a087ceaca3a2ebb2b4152f4bc97b9d8e1b8e6bd59e7ed6a84132673d7398cf",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_LrE6_bytes",
+      "_LrEa_closure",
+      "_LrEf_bytes",
+      "_LrEk_closure",
+      "_LsHH_closure",
+      "_LsHH_info",
+      "_LuLK_srt",
+      "_LuNH_srt"
+    ],
+    "local_L_only_b": [
+      "_LrEB_bytes",
+      "_LrEC_closure",
+      "_LrED_bytes",
+      "_LrEE_closure",
+      "_LsHI_closure",
+      "_LsHI_info",
+      "_LuK0_srt",
+      "_LuMY_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M14.o": {
+    "equal": false,
+    "size_a": 2176,
+    "size_b": 2176,
+    "sha_a": "6e47732cca7f8b27d003f31aa515ab906c578153196fadaab1fbff217455042a",
+    "sha_b": "130cc710bf1ec46e220a08fdecb22598be43b9dacf1963f8fd514be4fa5f8bf2",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_LrPe_bytes",
+      "_LrPf_closure",
+      "_LrPg_bytes",
+      "_LrPh_closure",
+      "_LsPu_closure",
+      "_LsPu_info",
+      "_LuQM_srt",
+      "_LuRQ_srt"
+    ],
+    "local_L_only_b": [
+      "_LrEt_bytes",
+      "_LrEu_closure",
+      "_LrEv_bytes",
+      "_LrEw_closure",
+      "_LsHv_closure",
+      "_LsHv_info",
+      "_LuJC_srt",
+      "_LuMw_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M15.o": {
+    "equal": false,
+    "size_a": 2176,
+    "size_b": 2184,
+    "sha_a": "5bfdabfaf2c3fb3c43df36ff79dd40d2f5cc189b641aa0314124f1d1437710be",
+    "sha_b": "babcf292c00a5cf89a4d4a61e35c8e0a7f1001191f40b0b0100459b33e9b409c",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_LrE8_bytes",
+      "_LrEc_closure",
+      "_LrEi_bytes",
+      "_LrEl_closure",
+      "_LsIv_closure",
+      "_LsIv_info",
+      "_LuKI_srt",
+      "_LuMF_srt"
+    ],
+    "local_L_only_b": [
+      "_Lr14h_bytes",
+      "_Lr14i_closure",
+      "_Lr14j_bytes",
+      "_Lr14k_closure",
+      "_Ls14n_closure",
+      "_Ls14n_info",
+      "_Lu14D_srt",
+      "_Lu14Y_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M16.o": {
+    "equal": false,
+    "size_a": 2176,
+    "size_b": 2176,
+    "sha_a": "849c5f27b0727980f9acf124f2c21651eaa39ebca8b185483a779ece60277f04",
+    "sha_b": "d45a063cbf69ea32fc6090bf3f7be530cbb0ca30f7c8ea2cc0a1b171fcf7e02c",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_LrUe_bytes",
+      "_LrUf_closure",
+      "_LrUg_bytes",
+      "_LrUh_closure",
+      "_LsUk_closure",
+      "_LsUk_info",
+      "_LuUA_srt",
+      "_LuUV_srt"
+    ],
+    "local_L_only_b": [
+      "_LrPV_bytes",
+      "_LrPW_closure",
+      "_LrPX_bytes",
+      "_LrPY_closure",
+      "_LsQ1_closure",
+      "_LsQ1_info",
+      "_LuQi_srt",
+      "_LuRe_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M17.o": {
+    "equal": false,
+    "size_a": 2176,
+    "size_b": 2176,
+    "sha_a": "c9cabf020240ddfc0c5cd0d1989b1d1839f86c089f5ff87dbbba604a5ca79986",
+    "sha_b": "bcb8f8af916929a337d1032c92ac0f1dfa1e583332d16ceb3ed8b50da3ce7ccd",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_LrOU_bytes",
+      "_LrOV_closure",
+      "_LrOW_bytes",
+      "_LrOX_closure",
+      "_LsP4_closure",
+      "_LsP4_info",
+      "_LuPS_srt",
+      "_LuPv_srt"
+    ],
+    "local_L_only_b": [
+      "_LrRa_bytes",
+      "_LrRb_closure",
+      "_LrRc_bytes",
+      "_LrRd_closure",
+      "_LsRq_closure",
+      "_LsRq_info",
+      "_LuRI_srt",
+      "_LuS3_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M18.o": {
+    "equal": false,
+    "size_a": 2176,
+    "size_b": 2176,
+    "sha_a": "afe1e4c50c95012afe3cceb2bc61841576f281c5bd9af48fe03019cf7fed5196",
+    "sha_b": "f932ec78ea0fb2f8c8f86b750023d633f5d86fcff91eb0aeabdd51461a5358fe",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_LrX6_bytes",
+      "_LrX7_closure",
+      "_LrX8_bytes",
+      "_LrX9_closure",
+      "_LsXc_closure",
+      "_LsXc_info",
+      "_LuXN_srt",
+      "_LuXs_srt"
+    ],
+    "local_L_only_b": [
+      "_LrSN_bytes",
+      "_LrSO_closure",
+      "_LrSP_bytes",
+      "_LrSQ_closure",
+      "_LsST_closure",
+      "_LsST_info",
+      "_LuT9_srt",
+      "_LuTu_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M19.o": {
+    "equal": false,
+    "size_a": 2176,
+    "size_b": 2176,
+    "sha_a": "fccfcf25f19e97cd1dc9803a20561f8f487b285b1a619bcb6284a7028e24841a",
+    "sha_b": "c70555aff81fe4b7eb09b983f7b89cb5a89d413458b3bb08853d1ede9322da24",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_LrRg_bytes",
+      "_LrRh_closure",
+      "_LrRi_bytes",
+      "_LrRj_closure",
+      "_LsRy_closure",
+      "_LsRy_info",
+      "_LuSF_srt",
+      "_LuSa_srt"
+    ],
+    "local_L_only_b": [
+      "_LrOu_bytes",
+      "_LrOv_closure",
+      "_LrOw_bytes",
+      "_LrOx_closure",
+      "_LsOA_closure",
+      "_LsOA_info",
+      "_LuPF_srt",
+      "_LuPf_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M2.o": {
+    "equal": false,
+    "size_a": 2168,
+    "size_b": 2168,
+    "sha_a": "a6df9ca99650fac3de9b76e28387857b9f6b1aa738ab1bde5dc4218e4dfb181e",
+    "sha_b": "d6d887d394c5a9a146463d49b4072b952ca9fb5deed41992e2d64cdc3dfca8e8",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_LrSq_bytes",
+      "_LrSr_closure",
+      "_LrSs_bytes",
+      "_LrSt_closure",
+      "_LsSR_closure",
+      "_LsSR_info",
+      "_LuT9_srt",
+      "_LuTu_srt"
+    ],
+    "local_L_only_b": [
+      "_LrEg_bytes",
+      "_LrEk_closure",
+      "_LrEo_bytes",
+      "_LrEs_closure",
+      "_LsHQ_closure",
+      "_LsHQ_info",
+      "_LuJx_srt",
+      "_LuLN_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M20.o": {
+    "equal": false,
+    "size_a": 2176,
+    "size_b": 2176,
+    "sha_a": "2a1c9a1e8f7d8195c8121b3d5581679de625201eb3e5818ca95b0ca981b94a0d",
+    "sha_b": "b0bbba3092e3f7e129bd46eda38834b6d66cb2c795b53dfbdefbb4b5c9e4e8d4",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_LrEB_bytes",
+      "_LrEC_closure",
+      "_LrED_bytes",
+      "_LrEE_closure",
+      "_LsHB_closure",
+      "_LsHB_info",
+      "_LuJ0_srt",
+      "_LuLt_srt"
+    ],
+    "local_L_only_b": [
+      "_LrEF_bytes",
+      "_LrEG_closure",
+      "_LrEH_bytes",
+      "_LrEI_closure",
+      "_LsHy_closure",
+      "_LsHy_info",
+      "_LuJy_srt",
+      "_LuNh_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M3.o": {
+    "equal": false,
+    "size_a": 2168,
+    "size_b": 2168,
+    "sha_a": "afa36765b4b483bcd5baf998ff05d5d0664c4ab7316877b9f7c711b7fce97006",
+    "sha_b": "64c51f82c03fe63ef5ca8ad1f71c0e86aa3b655f701a267ec71167e035812674",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_LrEF_bytes",
+      "_LrEG_closure",
+      "_LrEH_bytes",
+      "_LrEI_closure",
+      "_LsHL_closure",
+      "_LsHL_info",
+      "_LuJK_srt",
+      "_LuMg_srt"
+    ],
+    "local_L_only_b": [
+      "_LrUe_bytes",
+      "_LrUf_closure",
+      "_LrUg_bytes",
+      "_LrUh_closure",
+      "_LsUk_closure",
+      "_LsUk_info",
+      "_LuV2_srt",
+      "_LuVt_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M4.o": {
+    "equal": false,
+    "size_a": 2168,
+    "size_b": 2176,
+    "sha_a": "7c3ffb63ad2cea14b3b169f8997412a0132a640c08ca219256e8d1650ee891b4",
+    "sha_b": "1040bff5bb90b5ba9651dd2333fd44d53748e23e81fcb0780109826bbcb46c5f",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_LrVF_bytes",
+      "_LrVG_closure",
+      "_LrVH_bytes",
+      "_LrVI_closure",
+      "_LsVL_closure",
+      "_LsVL_info",
+      "_LuW1_srt",
+      "_LuWm_srt"
+    ],
+    "local_L_only_b": [
+      "_Lr12Q_bytes",
+      "_Lr12R_closure",
+      "_Lr12S_bytes",
+      "_Lr12T_closure",
+      "_Ls12W_closure",
+      "_Ls12W_info",
+      "_Lu13Z_srt",
+      "_Lu13d_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M5.o": {
+    "equal": false,
+    "size_a": 2168,
+    "size_b": 2168,
+    "sha_a": "7124b879d5359d93b332c41aa31acf340fea433c90e2b471b8f967d9d4c0d39d",
+    "sha_b": "4d2e81b80b01dd8a544dd4a7178dba2528c80d2ad5471a84cab721a78c77c202",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_LrYA_closure",
+      "_LrYx_bytes",
+      "_LrYy_closure",
+      "_LrYz_bytes",
+      "_LsYD_closure",
+      "_LsYD_info",
+      "_LuYT_srt",
+      "_LuZe_srt"
+    ],
+    "local_L_only_b": [
+      "_LrVE_bytes",
+      "_LrVF_closure",
+      "_LrVG_bytes",
+      "_LrVH_closure",
+      "_LsVL_closure",
+      "_LsVL_info",
+      "_LuW1_srt",
+      "_LuWm_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M6.o": {
+    "equal": false,
+    "size_a": 2176,
+    "size_b": 2168,
+    "sha_a": "ac2a0179be15906482125eefb88a7003ebf3e82b3b90fe477e6ba82eefed09ca",
+    "sha_b": "b72527eeac03e5451e2bfcff72346644f96b9b6a56e6209614e93654f6c8d39c",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_Lr14h_bytes",
+      "_Lr14i_closure",
+      "_Lr14j_bytes",
+      "_Lr14k_closure",
+      "_Ls14n_closure",
+      "_Ls14n_info",
+      "_Lu14D_srt",
+      "_Lu14Y_srt"
+    ],
+    "local_L_only_b": [
+      "_LrXA_bytes",
+      "_LrXB_closure",
+      "_LrXC_bytes",
+      "_LrXD_closure",
+      "_LsXQ_closure",
+      "_LsXQ_info",
+      "_LuYS_srt",
+      "_LuYm_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M7.o": {
+    "equal": false,
+    "size_a": 2176,
+    "size_b": 2168,
+    "sha_a": "8a5e368db61ec073ada9f191ad813feba0c3cdd71805888f784bb2e41d4492a4",
+    "sha_b": "e5a9e9d4453df8ef83bc29f62d161ebe1ae0b49888d6ad18e7dca2442c7b1e3b",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_Lr100_bytes",
+      "_Lr101_closure",
+      "_LrZY_bytes",
+      "_LrZZ_closure",
+      "_Ls104_closure",
+      "_Ls104_info",
+      "_Lu10F_srt",
+      "_Lu10k_srt"
+    ],
+    "local_L_only_b": [
+      "_LrXI_bytes",
+      "_LrXJ_closure",
+      "_LrXK_bytes",
+      "_LrXL_closure",
+      "_LsXR_closure",
+      "_LsXR_info",
+      "_LuYp_srt",
+      "_LuZd_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M8.o": {
+    "equal": false,
+    "size_a": 2176,
+    "size_b": 2176,
+    "sha_a": "b9eb547d4c06096b5514edbdbcab74b6e7a1c7fe83772a3ffe558b88e07e3f83",
+    "sha_b": "caf2ca454e0e6870fc2dacbde1ea0f171a5b04799e2c2780b21af58fb5d1b27d",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_Lr11T_bytes",
+      "_Lr11U_closure",
+      "_Lr11V_bytes",
+      "_Lr11W_closure",
+      "_Ls123_closure",
+      "_Ls123_info",
+      "_Lu12G_srt",
+      "_Lu13n_srt"
+    ],
+    "local_L_only_b": [
+      "_Lr100_bytes",
+      "_Lr101_closure",
+      "_LrZY_bytes",
+      "_LrZZ_closure",
+      "_Ls104_closure",
+      "_Ls104_info",
+      "_Lu10F_srt",
+      "_Lu10k_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  },
+  "M9.o": {
+    "equal": false,
+    "size_a": 2176,
+    "size_b": 2176,
+    "sha_a": "552f00133df5a1ea253589d41217b389db04eab6f4adde75c27b29f91cff8636",
+    "sha_b": "9959f91e9dda0b42f41284e707ffe4392a52a2ab319fa44f0c715061ea0bf59e",
+    "sections": {
+      "__DATA,__data": {
+        "equal": true,
+        "size": 184
+      },
+      "__TEXT,__cstring": {
+        "equal": true,
+        "size": 13
+      },
+      "__TEXT,__text": {
+        "equal": true,
+        "size": 332
+      }
+    },
+    "local_L_same_set": false,
+    "local_L_only_a": [
+      "_Lr125_bytes",
+      "_Lr126_closure",
+      "_Lr127_bytes",
+      "_Lr128_closure",
+      "_Ls12b_closure",
+      "_Ls12b_info",
+      "_Lu12F_srt",
+      "_Lu13l_srt"
+    ],
+    "local_L_only_b": [
+      "_Lr11p_bytes",
+      "_Lr11q_closure",
+      "_Lr11r_bytes",
+      "_Lr11s_closure",
+      "_Ls11v_closure",
+      "_Ls11v_info",
+      "_Lu11L_srt",
+      "_Lu126_srt"
+    ],
+    "n_local_L": 8,
+    "classification_tags": [
+      "A_strtab_only"
+    ],
+    "text_equal": true,
+    "data_equal": true
+  }
+}

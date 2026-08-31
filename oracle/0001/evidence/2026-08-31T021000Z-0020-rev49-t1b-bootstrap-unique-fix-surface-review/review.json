@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_unique-fix-surface-review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-08-31T021000Z-0020-rev49-t1b-bootstrap-unique-fix-surface-review",
+  "reviewer": "independent-subagent",
+  "subject_evidence": "2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface",
+  "prior_locus_review": "2026-08-31T004000Z-0020-rev49-t1b-check-stage1-macho-locus-review",
+  "bound_parent_subject": "15cf1a4",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "implementation_permitted": true,
+  "minimal_permitted_fix": "nix/optp_out_stable.py::ghc_argv_after_transform coerce -j1 when inject_object_determinism=False",
+  "heavy_build_permitted": false,
+  "ac6": false,
+  "push": false,
+  "did_not_edit_production_behavior": true,
+  "did_not_launch": true,
+  "unique_flag_wrapper_closes_both": false,
+  "unique_flag_wrapper_surface_exists": false,
+  "named_minimal_surface_acceptable": true,
+  "named_minimal_change_id": "C3_bootstrap_force_j1",
+  "stage1_transfer": "INFERENCE_ACCEPTED_FOR_BOUNDED_SLICE",
+  "protected_surfaces": [
+    "Option A Cabal eeee placeholder",
+    "T1/T1b TOOL_PATHS_BASENAMES allowlist",
+    "L1 UsageFile / NoRegs shadow",
+    "AC6 / oracle expectations / thresholds / normalizers",
+    "accepted ADRs"
+  ],
+  "answers": {
+    "q1_unique_flags_cannot_close_both": {
+      "verdict": true,
+      "basis": "FACT on Hub+M1..M20: fixed -dinitial-unique=0 -dunique-increment=1 under --make -j8 still yields class A (all 20 leaves local _L* spelling) and class B (Hub.o external DATA reloc swap); flags affect objects (0 vs 999999 DIFFER) but do not serialize parallel Unique consumption. -fobject-determinism rejected on 9.8.4. Unique-flag wrapper surface does not exist."
+    },
+    "q2_c3_single_minimal_surface": {
+      "verdict": true,
+      "basis": "C3 names one repository locus (ghc_argv_after_transform), one predicate (inject_object_determinism=False / bootstrap --no-object-determinism), one behavior (coerce GHC -j/-jN to -j1), and correctly rejects C1/C2/C4/C5 as insufficient or non-wrapper. Does not touch protected surfaces. Hub concurrency: -j1 twice EQUAL; -j8 DIFFER with A+B."
+    },
+    "q3_hub_to_stage1_transfer": {
+      "verdict": "strong_enough_for_bounded_unit_tested_slice_only",
+      "implementation_permitted_rationale": "Morphological match Message≈B / NoRegs≈A accepted by 004000Z; shared lever bootstrap 9.8.4 Unique nondet; repo evidence that cabal.project.common passes ghc-options -j; bootstrap wrap is --no-object-determinism through the named function. Stage1 Message/NoRegs closure remains INFERENCE and must not be claimed. Without permitting a unit-tested coerce-j1 slice, progress deadlocks: Message/NoRegs cannot be production-falsified without a heavy build, and heavy_build stays false. Bounded implement+unit-test is the next falsifiable step; AC6/Rule-14 still blocked."
+    }
+  },
+  "p0": [],
+  "p1": [
+    "Stage1 Message.o / NoRegs.o closure under C3 remains inference: Hub-proven A+B close under -j1 is not a production same-drv measurement; do not claim residuals closed or AC6",
+    "C3 implementation must coerce all argv shapes that reach ghc_argv_after_transform on the bootstrap path: passthrough user_argv, non-rsp argv_out, and expanded contents written into @rsp (handle bare -j and -jN); unit tests required before any launch package",
+    "Message proximate Ord Name / nonDetCmpUnique path was not re-traced on Hub to oneSRT; Hub B exemplar is M2↔base Num, morphological class B only"
+  ],
+  "p2": [
+    "Bootstrap wall-clock regression from serial --make is expected and out of scope for this permit",
+    "Cabal package-level parallelism is unchanged; C3 only serializes GHC -j inside wrapped bootstrap invocations",
+    "Subject a_dual_parallel_default EQUAL is intermittent luck; five-repeat DIFFER + residual pair remain the load-bearing nondet proof"
+  ],
+  "errata": [
+    "candidate-surfaces.json closes_class_A/B=true is Hub-surface proven only; stage1 transfer must stay labeled inference until measured",
+    "004000Z gap (name a single minimal surface) is closed by C3; that naming alone does not authorize heavy build, push, AC6, or protected-surface edits",
+    "Do not inject Unique flags; do not enable -fobject-determinism on 9.8.4; do not edit host OBJDET path; do not patch/backport GHC under this permit"
+  ],
+  "next_action": "Implement only C3: in nix/optp_out_stable.py::ghc_argv_after_transform when inject_object_determinism=False, coerce GHC job parallelism to -j1 on returned/expanded argv; add regression unit tests for -j/-jN and rsp/passthrough shapes; no Rule-14 heavy build, no AC6 claim, no push; fresh launch-package review before any supervised capture",
+  "next_evidence_gap": "After C3 lands with unit tests: separate launch-package review for a supervised same-drv check that measures whether stage1 Message.o (class B) and NoRegs.o (class A) residuals close — still ac6=false until that evidence"
+}

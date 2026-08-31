@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "kind": "design-only-fix-surface-comparison",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface",
+  "bound_parent": "15cf1a4",
+  "goal_id": "0020",
+  "revision": 49,
+  "emitting_compiler": {
+    "identity": "ghc-9.8.4",
+    "path": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4",
+    "object_determinism_supported": false,
+    "object_determinism_rejected": true,
+    "unique_flags_supported": ["-dinitial-unique", "-dunique-increment"],
+    "wrapper_today": "--no-object-determinism"
+  },
+  "question": "Does one wrapper-level deterministic-Unique configuration close both local label spelling (class A / NoRegs-like) and stable external SRT/reloc ordering (class B / Message-like)?",
+  "answer_unique_flags": false,
+  "candidates": [
+    {
+      "id": "C1_bootstrap_unique_flags",
+      "kind": "wrapper_config",
+      "location": "nix/optp_out_stable.py ghc_argv_after_transform (inject_object_determinism=False) and/or nix/cabal-e1-storedir-wrapper.py materialize_bootstrap_farm argv prefix",
+      "change": "Inject -dinitial-unique=0 -dunique-increment=1 (or other fixed pair) on bootstrap ghc argv",
+      "closes_class_A": false,
+      "closes_class_B": false,
+      "status": "REJECTED",
+      "proof": "repro-results.json c_five_repeats + residual-classification.json: under fixed Unique flags, -j8 still yields A on all 20 leaves and B on Hub.o; diverge 0 vs 999999 proves flags affect objects but do not serialize Unique consumption"
+    },
+    {
+      "id": "C2_bootstrap_object_determinism",
+      "kind": "wrapper_config",
+      "location": "nix/optp_out_stable.py OBJDET prefix (already host-only)",
+      "change": "Also inject -fobject-determinism for bootstrap 9.8.4",
+      "closes_class_A": null,
+      "closes_class_B": null,
+      "status": "IMPOSSIBLE",
+      "proof": "ghc-9.8.4: unrecognised flag: -fobject-determinism (repro-results.json object_determinism_rejected)"
+    },
+    {
+      "id": "C3_bootstrap_force_j1",
+      "kind": "wrapper_config",
+      "location": "nix/optp_out_stable.py::ghc_argv_after_transform when inject_object_determinism is False",
+      "change": "Coerce GHC parallelism to -j1 (strip/rewrite -jN) on the bootstrap --no-object-determinism path only",
+      "closes_class_A": true,
+      "closes_class_B": true,
+      "status": "NAMED_MINIMAL_CANDIDATE",
+      "proof": "residual-classification.json concurrency: -j1 twice EQUAL under same Unique flags; -j8 DIFFER with both A and B. Not a Unique-flag surface; concurrency/order is the observed closer on the Hub reproducer.",
+      "transfer_to_stage1": "INFERENCE: stage1 packages compiled by bootstrap use Cabal --make -j; forcing -j1 on wrapped bootstrap ghc is the wrapper lever that matches the Hub closure. Not yet production-falsified on Message.o/NoRegs.o.",
+      "non_goals": [
+        "Do not broaden Option A / T1b / L1",
+        "Do not edit host wrap OBJDET path",
+        "Do not patch or backport GHC",
+        "Do not claim AC6 without same-drv match"
+      ]
+    },
+    {
+      "id": "C4_patch_984_ord_stableNameCmp",
+      "kind": "ghc_patch",
+      "location": "bootstrap GHC 9.8.4 compiler sources (not this repo tree)",
+      "change": "Make Ord IdLabel / Name use stableNameCmp like 9.14",
+      "closes_class_A": false,
+      "closes_class_B": true,
+      "status": "REJECTED_AS_MINIMAL_WRAPPER",
+      "proof": "004000Z errata: Ord-only will not close NoRegs showUnique/UniqSM spelling; prefers wrapper over patching"
+    },
+    {
+      "id": "C5_backport_object_determinism",
+      "kind": "ghc_backport",
+      "location": "bootstrap GHC 9.8.4",
+      "change": "Backport -fobject-determinism",
+      "closes_class_A": null,
+      "closes_class_B": null,
+      "status": "REJECTED_AS_MINIMAL_WRAPPER",
+      "proof": "User preference: wrapper/configuration over patching or backporting"
+    }
+  ],
+  "concurrency_effect": {
+    "observed": true,
+    "summary": "Under fixed Unique flags, residuals appear under -j8 only; -j1 twice is EQUAL on Hub+M1..M20."
+  },
+  "unique_flag_wrapper_surface_exists": false,
+  "wrapper_only_surface_exists": true,
+  "named_minimal_change": {
+    "id": "C3_bootstrap_force_j1",
+    "exact_repository_location": "nix/optp_out_stable.py::ghc_argv_after_transform",
+    "predicate": "inject_object_determinism == False (bootstrap --no-object-determinism)",
+    "behavior": "coerce GHC job parallelism to -j1 on returned argv",
+    "not": "Unique-flag injection"
+  },
+  "implementation_permitted": false,
+  "heavy_build_permitted": false,
+  "ac6": false,
+  "push": false,
+  "next_evidence_gap": "Independent review of this named C3 surface; if implementation_permitted, implement only coerce-j1 on bootstrap path with regression tests; no Rule-14 heavy build until separate launch package/review"
+}

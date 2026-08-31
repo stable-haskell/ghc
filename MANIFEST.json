@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5160,
+  "file_count": 5266,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 9356,
-      "sha256": "6977265ea4890b26e42b1948965a39c14f57a1ae30c468da518ecafc4b5bf179"
+      "bytes": 9437,
+      "sha256": "db6cb3000a13cfd087f356ab3d84d46cd590c11f5ee574c5fdcc93d7fddd73a7"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 144510,
-      "sha256": "ff6a64462c75a934e06a1c80f0ca310cb7e3f8ebc997ec9806bd23db02268904"
+      "bytes": 145908,
+      "sha256": "275e59ac361102edd2c4af45857d02b11ccca1849a69c89f73d1a93048cf0901"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -496,13 +496,13 @@
     },
     {
       "path": "nix/native-ghc.nix",
-      "bytes": 7267,
-      "sha256": "4943e97c8075e280db3fe05597e0615648eae536b1ded103487838813a13ee9b"
+      "bytes": 7353,
+      "sha256": "99a203c64d900038c8790792f566bc9434bccebbc02853bcf9cadca391ffdd35"
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 172599,
-      "sha256": "5931f8c6cc4810eb9fe3258957a3e546a2ea4d2caf63b8d6ddd0174ae1422d86"
+      "bytes": 173672,
+      "sha256": "7057f63e8c0aafdb0d449680e204f57c48e9fc555eef5a33e35db9b477122f72"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -24360,6 +24360,531 @@
       "sha256": "3a8f54dede4a430045b7868016fdded8717897eaf80fc3ff147d703dba38671d"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/README.md",
+      "bytes": 1743,
+      "sha256": "91262bfaa4ec656326f5b8384308c872ed07b865b58010241c370a311373ae11"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/SHA256SUMS",
+      "bytes": 21824,
+      "sha256": "cab9d5e2a72ece561c17189ee84b92a33f62a389dedfafe437cc05924702497c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/SUMMARY.md",
+      "bytes": 4113,
+      "sha256": "30c5f21bd73968a9fe5e1202f87bacfc4cd814c3651bd79883ec36e306822de1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/candidate-surfaces.json",
+      "bytes": 4853,
+      "sha256": "d28bb1582c2ccafa0608654b453d47674d53a48157ddd13c6653466deb751939"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/conclusion.json",
+      "bytes": 1460,
+      "sha256": "2ac572678e922f5387e73c1c58afaf52e960873521f43a5280c97a6edf0c7e97"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro-results.json",
+      "bytes": 2950,
+      "sha256": "08a5f4cfc9cbd59ceb0322fcdea5f2976f89ceb5fcf1b4b13edb77a29e6cd6a9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/A.hs",
+      "bytes": 71,
+      "sha256": "c6d4da79127c27f8bab1f8ee21a6636ab52acb5407ba65f4f284644867f29996"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/B.hs",
+      "bytes": 71,
+      "sha256": "d9c1b8f4cbc266f849d6bd6f3d9d230d6948b2006a6f4f529773219a6b2660de"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/C.hs",
+      "bytes": 174,
+      "sha256": "6f0ade247ae409f654c08649e7a307b116638925373b258084724bb1864fe793"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/Hub.hs",
+      "bytes": 360,
+      "sha256": "f5afebb22f1c27ca649f6471dd146eb1141f334677863e6c0ec5f2f81d144ea0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/M1.hs",
+      "bytes": 41,
+      "sha256": "2ca282184d7aa4bd22986b0980cac98ca3194be9f856c941d77663fba8065e17"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/j1/A.hs",
+      "bytes": 71,
+      "sha256": "c6d4da79127c27f8bab1f8ee21a6636ab52acb5407ba65f4f284644867f29996"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/j1/B.hs",
+      "bytes": 71,
+      "sha256": "d9c1b8f4cbc266f849d6bd6f3d9d230d6948b2006a6f4f529773219a6b2660de"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/j1/C.hs",
+      "bytes": 174,
+      "sha256": "6f0ade247ae409f654c08649e7a307b116638925373b258084724bb1864fe793"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/j2/A.hs",
+      "bytes": 71,
+      "sha256": "c6d4da79127c27f8bab1f8ee21a6636ab52acb5407ba65f4f284644867f29996"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/j2/B.hs",
+      "bytes": 71,
+      "sha256": "d9c1b8f4cbc266f849d6bd6f3d9d230d6948b2006a6f4f529773219a6b2660de"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/j2/C.hs",
+      "bytes": 174,
+      "sha256": "6f0ade247ae409f654c08649e7a307b116638925373b258084724bb1864fe793"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/jf1/A.hs",
+      "bytes": 71,
+      "sha256": "c6d4da79127c27f8bab1f8ee21a6636ab52acb5407ba65f4f284644867f29996"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/jf1/B.hs",
+      "bytes": 71,
+      "sha256": "d9c1b8f4cbc266f849d6bd6f3d9d230d6948b2006a6f4f529773219a6b2660de"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/jf1/C.hs",
+      "bytes": 174,
+      "sha256": "6f0ade247ae409f654c08649e7a307b116638925373b258084724bb1864fe793"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/jf2/A.hs",
+      "bytes": 71,
+      "sha256": "c6d4da79127c27f8bab1f8ee21a6636ab52acb5407ba65f4f284644867f29996"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/jf2/B.hs",
+      "bytes": 71,
+      "sha256": "d9c1b8f4cbc266f849d6bd6f3d9d230d6948b2006a6f4f529773219a6b2660de"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/jf2/C.hs",
+      "bytes": 174,
+      "sha256": "6f0ade247ae409f654c08649e7a307b116638925373b258084724bb1864fe793"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/pre/A.hs",
+      "bytes": 71,
+      "sha256": "c6d4da79127c27f8bab1f8ee21a6636ab52acb5407ba65f4f284644867f29996"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/repro/pre/B.hs",
+      "bytes": 71,
+      "sha256": "d9c1b8f4cbc266f849d6bd6f3d9d230d6948b2006a6f4f529773219a6b2660de"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/residual-classification.json",
+      "bytes": 5876,
+      "sha256": "f011c9dbce6f1227693cc4a2283aecac651d57950dc717d574893e12ace553ff"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/Hub.hs",
+      "bytes": 360,
+      "sha256": "f5afebb22f1c27ca649f6471dd146eb1141f334677863e6c0ec5f2f81d144ea0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M1.hs",
+      "bytes": 41,
+      "sha256": "2ca282184d7aa4bd22986b0980cac98ca3194be9f856c941d77663fba8065e17"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M10.hs",
+      "bytes": 47,
+      "sha256": "e28daf561c8a00deb06670bf01050661b8ca2ff2646819c0a5412d5610986736"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M11.hs",
+      "bytes": 47,
+      "sha256": "d17ac7ae327ed7d0a1b91d31477ca6397e29861c79f8c2d6e01d441eabee18fa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M12.hs",
+      "bytes": 47,
+      "sha256": "3e22798952e55f97cf2756f16e27169adee533f9d3ece5c98f70cb8264a21723"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M13.hs",
+      "bytes": 47,
+      "sha256": "26b7528231938adf692a1795ec8551fcb5651f742a568c4d7d04447fd1a51981"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M14.hs",
+      "bytes": 47,
+      "sha256": "e82f7b114bf044cd24cb64ae4133f1e4d455eeff01a275b94b618a8af69e4d5e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M15.hs",
+      "bytes": 47,
+      "sha256": "d40f8f738682955026dd86e0a42dbaf6f9ec98be3ce7fe563fc5a87dce100d2e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M16.hs",
+      "bytes": 47,
+      "sha256": "f9a791a98d1000bcc421616f7b8e1472087a7a98f7aef53755fea50629231c69"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M17.hs",
+      "bytes": 47,
+      "sha256": "43211bca87fe0d29411fff3a5d1365c30e34556f784803cdad03ffcd975203e7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M18.hs",
+      "bytes": 47,
+      "sha256": "2290a0106c6aa75ca090fb9e5214ebae34eade78115121335522adf4dafdfa44"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M19.hs",
+      "bytes": 47,
+      "sha256": "0d9032ba3f31ec38afb864653a4170119688a51159c2fafd51b4256fe0554ac2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M2.hs",
+      "bytes": 41,
+      "sha256": "ae4d502fd3c21f702ff03381e9ed24e259f581a1377077d67f892e4913dfc954"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M20.hs",
+      "bytes": 47,
+      "sha256": "f4ba5b6d5ef0472c6b96533285a410ffc68db9939e8dd8b6e405a861e10833de"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M3.hs",
+      "bytes": 41,
+      "sha256": "6f275b3de62f57ba1dedcc5981eeee899655211caa955d93ed655acb5c080e8a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M4.hs",
+      "bytes": 41,
+      "sha256": "91e9e763dd31534d151ce382d5c7a575cb8efc1962f443deabfaed24c4f428e9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M5.hs",
+      "bytes": 41,
+      "sha256": "07466fb4c53047eb7d2b3d3b3597af640790341e832d64f1b748bae781c02cc6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M6.hs",
+      "bytes": 41,
+      "sha256": "2dce39453b4eb8aa586be30860580affba3e1b89d236e99ff081fabfd6d3671b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M7.hs",
+      "bytes": 41,
+      "sha256": "71019c639a73cb6f78b55914de377d6d4db928ee7cf3dc7f3649fa99a9ff77de"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M8.hs",
+      "bytes": 41,
+      "sha256": "15874be024bae2ac34c8f1ee94078468492fdb446d01fbc55b441c5542430074"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/a/M9.hs",
+      "bytes": 41,
+      "sha256": "161b0d50999d7c12b2feddd107c1023ff99c4b18eb12a14a58ff18b79a0074e6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.a.reloc-v.txt",
+      "bytes": 20981,
+      "sha256": "0bd257ec35e83c255fb26a49b6bfb94d839a668f35ea0814ba159fb5fc9edc52"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.a.reloc.txt",
+      "bytes": 16216,
+      "sha256": "0542768c9f5933b58c60a71671ffd20c19281c335c4d7c5fe6b20d06dfa8bca6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.b.reloc-v.txt",
+      "bytes": 20981,
+      "sha256": "5eed92190f75214b305becffb815184360f7a4dd13a25c07e538b6417ca6a1d8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.b.reloc.txt",
+      "bytes": 16216,
+      "sha256": "2b3dbb13588b85121b8e1101c6602ccaf29320b9b3b507f16a03e8fda6c6f85e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.characterize.txt",
+      "bytes": 4463,
+      "sha256": "afea810cea5b0f893419b2851f2fc5571417f4bbbfedd44e0f023949a283f34f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.class-B.json",
+      "bytes": 816,
+      "sha256": "0fada8876c2bd01faf3729927408915331ad606b5da0c0d3199a8a6be5ada500"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.o.a.data.txt",
+      "bytes": 2723,
+      "sha256": "10305511a024633626bb3e4a87166821ae9b43ce3cbca51819ecaabd827a5aa0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.o.a.nm.txt",
+      "bytes": 2611,
+      "sha256": "6bf929486c06dbc905a1238e2eaddc316775020e5dc8f8fbb158c9356846f1cb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.o.a.otool-l.txt",
+      "bytes": 1616,
+      "sha256": "1c088e6b5d271d09cb934e73895d183c88493d1755ad7ea964c34c7e043b2515"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.o.a.text.txt",
+      "bytes": 9515,
+      "sha256": "5ed380ab46b6793b52f210259311d872f96269ec59901441337682689ac085d8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.o.b.data.txt",
+      "bytes": 2723,
+      "sha256": "e2f52f5463c38e0530b87865b253dbb3d4d2baf62fa54a9324c4766575addf41"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.o.b.nm.txt",
+      "bytes": 2611,
+      "sha256": "6bf929486c06dbc905a1238e2eaddc316775020e5dc8f8fbb158c9356846f1cb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.o.b.otool-l.txt",
+      "bytes": 1616,
+      "sha256": "b5d8c6c0c5717a12c36f0cefbde92cbc725946842db7a3b75796f5cd62300646"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/Hub.o.b.text.txt",
+      "bytes": 9515,
+      "sha256": "05dbda3a69302df79ac964d19dd6a8ca69a1075e5e9cd64a956d065f512ffd34"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M1.characterize.txt",
+      "bytes": 3788,
+      "sha256": "7c863f1ee741e99db6232fb5d9e45b7b0c3592a8da5822ef6149b0cc077f75f8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M1.o.a.data.txt",
+      "bytes": 814,
+      "sha256": "1478ff07730a8102508d291e4c181074cc971d5a3cd8b88789dad72d7f45fc53"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M1.o.a.nm.txt",
+      "bytes": 896,
+      "sha256": "0256ddcab292acb1c8cad608e71430610638505201bbd39134eaa1fa91639f09"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M1.o.a.otool-l.txt",
+      "bytes": 1610,
+      "sha256": "09390fec4c4293103ba38b8d74bb2199c595d91f2ecea049b4d25b86dde870b7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M1.o.a.text.txt",
+      "bytes": 1297,
+      "sha256": "38eed00be38e8c045401114b19d1d28125559b52a3ceb92adbc6c796fcf60193"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M1.o.b.data.txt",
+      "bytes": 814,
+      "sha256": "cc529b0231895169f1ba4cad7d891ce111e033017cd022751097eee862b7a0ee"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M1.o.b.nm.txt",
+      "bytes": 896,
+      "sha256": "c1b640dff1db5edd2cf28983428deefd8a21137fccbfe0d5732b022f0eb2a52a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M1.o.b.otool-l.txt",
+      "bytes": 1610,
+      "sha256": "daaf3cf3926aef998ff53526717ba5fec4c2623a618bb71f1711f7afddf023e9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M1.o.b.text.txt",
+      "bytes": 1297,
+      "sha256": "cad43bf901467723a7a8633035561250e020b44c3692c0daab646a34481ef9c8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M15.characterize.txt",
+      "bytes": 3828,
+      "sha256": "a115dd3527427c643b5ea47098de7632bad31d5c5f49e4bdc3d23f118f9d638d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M15.o.a.data.txt",
+      "bytes": 815,
+      "sha256": "2f90aefceb28bb16fc8a22cc85aa982650580406f6858268ed07772f4401efca"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M15.o.a.nm.txt",
+      "bytes": 901,
+      "sha256": "ef3a3c606bed740f77ef9be341dfa3ab496e6f65f9f1ee64816c3ec097a00729"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M15.o.a.otool-l.txt",
+      "bytes": 1611,
+      "sha256": "0aa37e91b63d3b87beebafc70a990da3a4f4b428bba70802fa9007fe88c15c85"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M15.o.a.text.txt",
+      "bytes": 1298,
+      "sha256": "acaa9513a70a45af78a74c0b0426e0d74749c915810e6aecfd83d22a5746e636"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M15.o.b.data.txt",
+      "bytes": 815,
+      "sha256": "949a10af04e6bb6c281484a989d1ea79c1b4f452ca7f4191489105bc559ee334"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M15.o.b.nm.txt",
+      "bytes": 909,
+      "sha256": "bff45dc5cc76af2248acbdbcadc0bbf9bcff69aaf5cd7411262e8f5172213ba8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M15.o.b.otool-l.txt",
+      "bytes": 1611,
+      "sha256": "95e7341b2378fefd03fbfe3af14af93e8179b345b1ea4f6972a6a519bcc32824"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/M15.o.b.text.txt",
+      "bytes": 1298,
+      "sha256": "cb5a16ff00ab7a329fffff7fec00555204496ce4e9d2ce2410761c884fc4c3a6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/analysis/byte-diff-classify.json",
+      "bytes": 21707,
+      "sha256": "b70c67447ea0b9339b323f34f966dd601a08e104d8820ffd9c8e287a2ed4fac8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/Hub.hs",
+      "bytes": 360,
+      "sha256": "f5afebb22f1c27ca649f6471dd146eb1141f334677863e6c0ec5f2f81d144ea0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M1.hs",
+      "bytes": 41,
+      "sha256": "2ca282184d7aa4bd22986b0980cac98ca3194be9f856c941d77663fba8065e17"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M10.hs",
+      "bytes": 47,
+      "sha256": "e28daf561c8a00deb06670bf01050661b8ca2ff2646819c0a5412d5610986736"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M11.hs",
+      "bytes": 47,
+      "sha256": "d17ac7ae327ed7d0a1b91d31477ca6397e29861c79f8c2d6e01d441eabee18fa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M12.hs",
+      "bytes": 47,
+      "sha256": "3e22798952e55f97cf2756f16e27169adee533f9d3ece5c98f70cb8264a21723"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M13.hs",
+      "bytes": 47,
+      "sha256": "26b7528231938adf692a1795ec8551fcb5651f742a568c4d7d04447fd1a51981"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M14.hs",
+      "bytes": 47,
+      "sha256": "e82f7b114bf044cd24cb64ae4133f1e4d455eeff01a275b94b618a8af69e4d5e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M15.hs",
+      "bytes": 47,
+      "sha256": "d40f8f738682955026dd86e0a42dbaf6f9ec98be3ce7fe563fc5a87dce100d2e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M16.hs",
+      "bytes": 47,
+      "sha256": "f9a791a98d1000bcc421616f7b8e1472087a7a98f7aef53755fea50629231c69"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M17.hs",
+      "bytes": 47,
+      "sha256": "43211bca87fe0d29411fff3a5d1365c30e34556f784803cdad03ffcd975203e7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M18.hs",
+      "bytes": 47,
+      "sha256": "2290a0106c6aa75ca090fb9e5214ebae34eade78115121335522adf4dafdfa44"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M19.hs",
+      "bytes": 47,
+      "sha256": "0d9032ba3f31ec38afb864653a4170119688a51159c2fafd51b4256fe0554ac2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M2.hs",
+      "bytes": 41,
+      "sha256": "ae4d502fd3c21f702ff03381e9ed24e259f581a1377077d67f892e4913dfc954"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M20.hs",
+      "bytes": 47,
+      "sha256": "f4ba5b6d5ef0472c6b96533285a410ffc68db9939e8dd8b6e405a861e10833de"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M3.hs",
+      "bytes": 41,
+      "sha256": "6f275b3de62f57ba1dedcc5981eeee899655211caa955d93ed655acb5c080e8a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M4.hs",
+      "bytes": 41,
+      "sha256": "91e9e763dd31534d151ce382d5c7a575cb8efc1962f443deabfaed24c4f428e9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M5.hs",
+      "bytes": 41,
+      "sha256": "07466fb4c53047eb7d2b3d3b3597af640790341e832d64f1b748bae781c02cc6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M6.hs",
+      "bytes": 41,
+      "sha256": "2dce39453b4eb8aa586be30860580affba3e1b89d236e99ff081fabfd6d3671b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M7.hs",
+      "bytes": 41,
+      "sha256": "71019c639a73cb6f78b55914de377d6d4db928ee7cf3dc7f3649fa99a9ff77de"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M8.hs",
+      "bytes": 41,
+      "sha256": "15874be024bae2ac34c8f1ee94078468492fdb446d01fbc55b441c5542430074"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M9.hs",
+      "bytes": 41,
+      "sha256": "161b0d50999d7c12b2feddd107c1023ff99c4b18eb12a14a58ff18b79a0074e6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T021000Z-0020-rev49-t1b-bootstrap-unique-fix-surface-review/README.md",
+      "bytes": 993,
+      "sha256": "61217fe15375cd9f16adda1abef605ddcd0ddcaa0323864c0210db6e39a9363c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T021000Z-0020-rev49-t1b-bootstrap-unique-fix-surface-review/SHA256SUMS",
+      "bytes": 242,
+      "sha256": "9f43e0faba059869db0ec30cc9a418407176a92d1fa023e459917fca5d1c5c6a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T021000Z-0020-rev49-t1b-bootstrap-unique-fix-surface-review/conclusion.json",
+      "bytes": 1933,
+      "sha256": "c7186b056a102c97fcc049ce570d1e6b2c819e6b99f212b73b01e0dc529a8d4d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T021000Z-0020-rev49-t1b-bootstrap-unique-fix-surface-review/review.json",
+      "bytes": 5001,
+      "sha256": "bd3865948c2fa83a0430a5a44bee5f01f59cb29b6f425cb1802f1e8f5abe7e1b"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -25031,8 +25556,8 @@
     },
     {
       "path": "tests/provenance/test_e5_threads.py",
-      "bytes": 10351,
-      "sha256": "1aee49dcf1806e5d5682be174e7012992ab4325bda328e3c68653a3afff9e27e"
+      "bytes": 10455,
+      "sha256": "977b4d545600e0da7b405876e8ebd49bea1817d36792d0f2e449ba10b67c0a95"
     },
     {
       "path": "tests/provenance/test_e5_threads_forensics.py",
@@ -25653,6 +26178,11 @@
       "path": "tests/provenance/test_optp_stage2_rev49_stage1_package_dist_build_configure_073000Z.py",
       "bytes": 6648,
       "sha256": "e966c5d227fc13d8de3ebf913d2f7e98a92d886a1e07d47095c5269e000d93a9"
+    },
+    {
+      "path": "tests/provenance/test_optp_stage2_rev49_t1b_bootstrap_unique_fix_surface_020000Z.py",
+      "bytes": 5260,
+      "sha256": "fb58b2760f5278ca1e1c99da5b62bb786b66925e1a94dc4f15202b0d705d8baa"
     },
     {
       "path": "tests/provenance/test_optp_stage2_rev49_t1b_check_stage1_macho_locus_003000Z.py",
