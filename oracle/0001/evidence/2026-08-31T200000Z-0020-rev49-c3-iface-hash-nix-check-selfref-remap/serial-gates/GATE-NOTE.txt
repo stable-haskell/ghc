@@ -1,0 +1,1 @@
+First serial gate attempt at commit time failed validate (progress manifest race: hash before final progress settle). Failed logs retained as post-package-make-*-*.log. Green post-fix logs are authoritative FINAL.

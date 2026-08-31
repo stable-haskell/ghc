@@ -15,7 +15,12 @@ ac53b20857dea243141d87716d66fdcb6fcfb5f2ffb893299c7f6f9d7831d87b  ./probe-output
 7e85d5a3d9b53becaee33a3d097e3a0ac08abd28898d525151641bff881adb73  ./README.md
 eb23df1975cf35cf753302a2e9698048d303180c4cff08bf030d729151c867c2  ./review.json
 ff1a1409e633133c77859bac43482e98f7c87f6707b878b63d5d20ef4d990b87  ./REVIEW.md
-10dd2628a475ad9c0298f09402fff0179551c66aaa6ef5d026812afbec0890c3  ./serial-gates/post-experiment-make-check-FINAL.log
-10dd2628a475ad9c0298f09402fff0179551c66aaa6ef5d026812afbec0890c3  ./serial-gates/post-experiment-make-ready-FINAL.log
+557ebde00b7eb672e360b4061180b0bd0429d98c35c21d55af213c94bf66e961  ./serial-gates/GATE-NOTE.txt
+6a4760ebf3f33bbfe82847838b9c5909655a6eb622a36397619b4fad78499574  ./serial-gates/post-experiment-make-check-FINAL.log
+e3cbef45be49b3fe2419e5240a253f163774f4083c549efdab30657de6f8de1b  ./serial-gates/post-experiment-make-ready-FINAL.log
+a4af39ba37e5c41dd6f853e5bd99639f4dad06d842bb0248f6ac52298eb46548  ./serial-gates/post-fix-make-check-20260831T100000Z.log
+5259c243006f0850a52a24ca7233be229cea93ed05c9789f3411fcccbceb271e  ./serial-gates/post-fix-make-ready-20260831T100000Z.log
+6a4760ebf3f33bbfe82847838b9c5909655a6eb622a36397619b4fad78499574  ./serial-gates/post-hash-make-check-FINAL.log
+e3cbef45be49b3fe2419e5240a253f163774f4083c549efdab30657de6f8de1b  ./serial-gates/post-hash-make-ready-FINAL.log
 10dd2628a475ad9c0298f09402fff0179551c66aaa6ef5d026812afbec0890c3  ./serial-gates/post-package-make-check-20260831T095109Z.log
 10dd2628a475ad9c0298f09402fff0179551c66aaa6ef5d026812afbec0890c3  ./serial-gates/post-package-make-ready-20260831T095109Z.log

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5596,
+  "file_count": 5601,
   "files": [
     {
       "path": ".envrc",
@@ -26431,8 +26431,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/SHA256SUMS",
-      "bytes": 2128,
-      "sha256": "45cdea817e6f6610bd44b0ad33a682846df3c844cd39fc7f3664a98753321411"
+      "bytes": 2691,
+      "sha256": "3d6c4511fcb8ccc9648574cb050b8e5f9441ec73ddabf65082415fbe806a368f"
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/conclusion.json",
@@ -26510,14 +26510,39 @@
       "sha256": "eb23df1975cf35cf753302a2e9698048d303180c4cff08bf030d729151c867c2"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/GATE-NOTE.txt",
+      "bytes": 214,
+      "sha256": "557ebde00b7eb672e360b4061180b0bd0429d98c35c21d55af213c94bf66e961"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/post-experiment-make-check-FINAL.log",
-      "bytes": 155,
-      "sha256": "10dd2628a475ad9c0298f09402fff0179551c66aaa6ef5d026812afbec0890c3"
+      "bytes": 100033,
+      "sha256": "6a4760ebf3f33bbfe82847838b9c5909655a6eb622a36397619b4fad78499574"
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/post-experiment-make-ready-FINAL.log",
-      "bytes": 155,
-      "sha256": "10dd2628a475ad9c0298f09402fff0179551c66aaa6ef5d026812afbec0890c3"
+      "bytes": 100462,
+      "sha256": "e3cbef45be49b3fe2419e5240a253f163774f4083c549efdab30657de6f8de1b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/post-fix-make-check-20260831T100000Z.log",
+      "bytes": 100033,
+      "sha256": "a4af39ba37e5c41dd6f853e5bd99639f4dad06d842bb0248f6ac52298eb46548"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/post-fix-make-ready-20260831T100000Z.log",
+      "bytes": 100462,
+      "sha256": "5259c243006f0850a52a24ca7233be229cea93ed05c9789f3411fcccbceb271e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/post-hash-make-check-FINAL.log",
+      "bytes": 100033,
+      "sha256": "6a4760ebf3f33bbfe82847838b9c5909655a6eb622a36397619b4fad78499574"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/post-hash-make-ready-FINAL.log",
+      "bytes": 100462,
+      "sha256": "e3cbef45be49b3fe2419e5240a253f163774f4083c549efdab30657de6f8de1b"
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/post-package-make-check-20260831T095109Z.log",

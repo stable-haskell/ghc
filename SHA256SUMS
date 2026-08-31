@@ -5283,7 +5283,7 @@ cb4497ffc68f4e7e57895ce79dfd57d1bb3851dc2178a5c76de910ea2516cd33  oracle/0001/ev
 4605a1b908f5a77436c89648e88a382735053f8840a47da99fe0cf5622c834f0  oracle/0001/evidence/2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin/source-cites/optp_line_cites.json
 7e85d5a3d9b53becaee33a3d097e3a0ac08abd28898d525151641bff881adb73  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/README.md
 ff1a1409e633133c77859bac43482e98f7c87f6707b878b63d5d20ef4d990b87  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/REVIEW.md
-45cdea817e6f6610bd44b0ad33a682846df3c844cd39fc7f3664a98753321411  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/SHA256SUMS
+3d6c4511fcb8ccc9648574cb050b8e5f9441ec73ddabf65082415fbe806a368f  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/SHA256SUMS
 28cba424a701e67c81b63169a701c360a14516c990ef1e9f093c214b71641480  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/conclusion.json
 637fc2d7b160e31db1152bf146c9c438aac46f24f86407ce6a9b430358d90ebb  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/experiment-summary.json
 b991cfc07565f93a5fd80366ca85f3e2dcc4505f6e6e1b47a8193d14c6348ce7  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/fixtures/README.md
@@ -5299,8 +5299,13 @@ b53683ab2e56f414e782ebf5e78bc9caca08ba5be2887cc7187aafa94511342e  oracle/0001/ev
 7ac65c2282926c97e71004207c37a71548aff6331525935b43fc67bce778749b  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/probe-outputs/negative_deadbeef.txt
 ac53b20857dea243141d87716d66fdcb6fcfb5f2ffb893299c7f6f9d7831d87b  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/probe-outputs/reverse_nix_rewrite_pre_final.txt
 eb23df1975cf35cf753302a2e9698048d303180c4cff08bf030d729151c867c2  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/review.json
-10dd2628a475ad9c0298f09402fff0179551c66aaa6ef5d026812afbec0890c3  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/post-experiment-make-check-FINAL.log
-10dd2628a475ad9c0298f09402fff0179551c66aaa6ef5d026812afbec0890c3  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/post-experiment-make-ready-FINAL.log
+557ebde00b7eb672e360b4061180b0bd0429d98c35c21d55af213c94bf66e961  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/GATE-NOTE.txt
+6a4760ebf3f33bbfe82847838b9c5909655a6eb622a36397619b4fad78499574  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/post-experiment-make-check-FINAL.log
+e3cbef45be49b3fe2419e5240a253f163774f4083c549efdab30657de6f8de1b  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/post-experiment-make-ready-FINAL.log
+a4af39ba37e5c41dd6f853e5bd99639f4dad06d842bb0248f6ac52298eb46548  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/post-fix-make-check-20260831T100000Z.log
+5259c243006f0850a52a24ca7233be229cea93ed05c9789f3411fcccbceb271e  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/post-fix-make-ready-20260831T100000Z.log
+6a4760ebf3f33bbfe82847838b9c5909655a6eb622a36397619b4fad78499574  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/post-hash-make-check-FINAL.log
+e3cbef45be49b3fe2419e5240a253f163774f4083c549efdab30657de6f8de1b  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/post-hash-make-ready-FINAL.log
 10dd2628a475ad9c0298f09402fff0179551c66aaa6ef5d026812afbec0890c3  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/post-package-make-check-20260831T095109Z.log
 10dd2628a475ad9c0298f09402fff0179551c66aaa6ef5d026812afbec0890c3  oracle/0001/evidence/2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap/serial-gates/post-package-make-ready-20260831T095109Z.log
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
