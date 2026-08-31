@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6003,
+  "file_count": 6018,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 159683,
-      "sha256": "12a0bc63aab9809a5c08afb5789f143518cb53f9622b3303cfcbbdfe6eef40b1"
+      "bytes": 160055,
+      "sha256": "ce04754453a1fbf11b595fe909d97453f8cc8537491cdfef0f634c37cea13f82"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -28543,6 +28543,81 @@
       "path": "oracle/0001/evidence/2026-09-01T024500Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix-review/review.json",
       "bytes": 5066,
       "sha256": "6aef32fc73554f699ef2b281eba51fa94294780ad51b0cdcddc3deebd1b89333"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance/README.md",
+      "bytes": 1040,
+      "sha256": "6aeeb7f33c60f1526af7ef133a916eb85e17fda0d0a12512434c33a0cd43f9a3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance/REVIEW.md",
+      "bytes": 7626,
+      "sha256": "f224c3550298f8cca3adcfc06617dc50bf21a4a2faa984447e9b5ff9e344b283"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance/SHA256SUMS",
+      "bytes": 1256,
+      "sha256": "810bab68cea425db4cc596c11f11a971c7eeddc55644e876664c0b7cfcf54cb0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance/conclusion.json",
+      "bytes": 3813,
+      "sha256": "02aa9394a9d2c0effd5217ba3bdf8a98d0e91ccdeab732d0d1087cf0854ecf56"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance/coordinator-verification.json",
+      "bytes": 2366,
+      "sha256": "142e657700a9921d6f7189c73fd325b4bc4a1b7dc94a55bbbeebb39bc3c6a374"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance/dossier.json",
+      "bytes": 2209,
+      "sha256": "67a68983951e70e0827c3b91a2b47bca80adb468a2f7d970c74b9ba46b73d954"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance/host-facts/df.txt",
+      "bytes": 89,
+      "sha256": "0ba6f88e1f59037fe055dfe05d5321674385dc0a6e039fe19883c41f587e3b23"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance/host-facts/make-doctor.txt",
+      "bytes": 304,
+      "sha256": "103dd0f5fdbba97ab690b7014696c7b2c049a71df784e72a452f63d898f1e906"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance/host-facts/make-resources.txt",
+      "bytes": 319,
+      "sha256": "b9cb3c5fdf5fc6b13fb048eb1787ac949284edfae729c9d537c66bf87f00e797"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance/host-facts/make-review-status.txt",
+      "bytes": 76,
+      "sha256": "a1a4b5ed2a736222d3d629757e0a5b07e2745c986d77ebf518798b6d4d580672"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance/host-facts/native-ghc.drvPath.txt",
+      "bytes": 74,
+      "sha256": "527d2e3b36dd70b1a3f9bd0fb1cdea35ae05c3d37de3c95d2f679faa4a51be5e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance/host-facts/native-ghc.outPath.txt",
+      "bytes": 70,
+      "sha256": "d7e5e592bce81f965793f6f7051469d9a0371cf2724755a02420f797c3a488bb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance/host-facts/process-inventory.txt",
+      "bytes": 32,
+      "sha256": "ec1239507a1fd0f7a65727f4df93a245a3b87810ed1a77f15dc45a99637d038b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance/host-facts/store-presence.json",
+      "bytes": 334,
+      "sha256": "bebd7d91fa471d020dd6d9c5192d0aeb1356142c314055e659e3fe229be4b6dd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance/review.json",
+      "bytes": 10674,
+      "sha256": "b68c31b29796bb2836001881636b41fc8897c67d9d5792cc3dd2b368bff68551"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
