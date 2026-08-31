@@ -1,0 +1,47 @@
+{
+  "kind": "subject-artifact-sha256",
+  "not_an_oracle": true,
+  "subject": "2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package",
+  "files": {
+    "wrapper.log": {
+      "sha256": "bd91bb8ae87f4c16eae55ee5d68155c07330505fcbb53fda20a4ad586f49d78a",
+      "bytes": 1412
+    },
+    "nix-build.stderr.log": {
+      "sha256": "8210b5b95ffb3cc3f225954bc6a577e2e3f859ffbfab06038b17d1e0b99ed89f",
+      "bytes": 63411
+    },
+    "AUTHORIZED.consumed": {
+      "sha256": "f270de9197295617015317a27b339eed93cd951d421a611f26374f5fdd025ae2",
+      "bytes": 513
+    },
+    "attempt-consumed.json": {
+      "sha256": "f5aa460bdef3246f1d032cc16fbdf70937569df4bba0e83fd762d4bb144d8ac1",
+      "bytes": 858
+    },
+    "child-pgid.json": {
+      "sha256": "88ab8d29bda2b5e0540bb025df0234aa3fd417f3bcb6e390d3050dcfd16dce30",
+      "bytes": 377
+    },
+    "reattach-note.json": {
+      "sha256": "75910a734bb2a0955925011ec1cf76ef4a59f87023ee6f26f1d98c17d20ba92a",
+      "bytes": 437
+    },
+    "harvest/first-realization-harvest.json": {
+      "sha256": "d1c4db1405d8e970f4dadfe9599fccfad71d92feda55f59f3ae4eb105151667c",
+      "bytes": 2245
+    },
+    "conclusion.json": {
+      "sha256": "7eadb4a0d37623b0c2809113aac3df1fcb09ddef886f6bc1748b46bda6b31fb0",
+      "bytes": 806
+    },
+    "launch-command.json": {
+      "sha256": "c9bdb494fa0c61bf4223a10469fa9474d9c053e540c74f63c529bc4a344fcd29",
+      "bytes": 1675
+    },
+    "reattach_supervise.py": {
+      "sha256": "3ad7e59543b3f17390aacac232ad3610caee52981bf2e0f0082042f496be9ab4",
+      "bytes": 5196
+    }
+  }
+}

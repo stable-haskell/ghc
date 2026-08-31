@@ -1,0 +1,18 @@
+{
+  "kind": "offline-rebase-leading-dash-include-probe",
+  "not_an_oracle": true,
+  "old_cwd": "/Users/angerman/Projects/zw3rk/jvm-ghc",
+  "new_cwd": "/Users/angerman/Projects/zw3rk/jvm-ghc/nix",
+  "rebase_rel_path_dash_include": "../-include",
+  "rebase_argv": [
+    "--make",
+    "Main.lhs",
+    "-optP../-include",
+    "-optP../autogen/cabal_macros.h",
+    "-package-env=-"
+  ],
+  "expected_bug_token": "../-include",
+  "observed_optP_token": "-optP../-include",
+  "package_env_sentinel_preserved": true,
+  "inference": "attached -optP-include rem=-include is rebased by _rebase_rel_path (leading-dash not preserved); absolutize abs_val already preserves startswith('-')"
+}

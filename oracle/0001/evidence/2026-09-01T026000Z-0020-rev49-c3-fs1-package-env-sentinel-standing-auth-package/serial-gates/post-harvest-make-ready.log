@@ -1,0 +1,13 @@
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/validate_handoff.py", line 50, in <module>
+    for path in iter_repo_files():
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/scripts/validate_handoff.py", line 27, in iter_repo_files
+    for path in ROOT.rglob("*"):
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/pathlib.py", line 1180, in rglob
+    for p in selector.select_from(self):
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/pathlib.py", line 601, in _select_from
+    for p in successor_select(starting_point, is_dir, exists, scandir):
+  File "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/pathlib.py", line 548, in _select_from
+    with scandir(parent_path) as scandir_it:
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/angerman/Projects/zw3rk/jvm-ghc/.worktrees/t-e963292f09'
+make: *** [validate] Error 1

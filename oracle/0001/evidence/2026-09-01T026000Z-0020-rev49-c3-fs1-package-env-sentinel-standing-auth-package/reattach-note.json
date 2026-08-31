@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "not_an_oracle": true,
+  "kind": "supervisor-reattach-infra-recovery",
+  "reason": "original supervisor process exited while nix child remained alive (PPID 1); not a second attempt",
+  "original_supervisor_pid": 80395,
+  "child_pgid": 80397,
+  "reattach_at_utc": "2026-08-31T18:58:19Z",
+  "policy": "reattach_supervise.py only; never launch second nix under 025000Z",
+  "clearance_still_consumed_once": true
+}

@@ -1,0 +1,9 @@
+2026-08-31T18:57:41Z rev49-c3-fs1-package-env-sentinel-first supervisor_pid=80395 wall=14400s no_output=3600s drv=zklf16vq locus=C3_fs1_package_env_rebase_sentinel head=1deac54 network=offline_substitute_false argv=nix build .#native-ghc -L --max-jobs 1 --cores 4 --option substitute false --out-link /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev49-c3-fs1-package-env-sentinel-first-realization
+2026-08-31T18:57:41Z child_started pid=80397 pgid=80397
+2026-08-31T18:58:19Z reattach supervisor_pid=82834 child_pid=80397 wall=14400s no_output=3600s started=2026-08-31T18:57:41Z (infra recovery; not a new attempt)
+2026-08-31T18:58:56Z reattach supervisor_pid=86920 child_pid=80397 wall=14400s no_output=3600s started=2026-08-31T18:57:41Z (infra recovery; not a new attempt)
+2026-08-31T18:59:26Z reattach-heartbeat wall=105s log_bytes=44323 supervisor_pid=86920 child_pid=80397
+2026-08-31T18:59:56Z reattach-heartbeat wall=135s log_bytes=51923 supervisor_pid=86920 child_pid=80397
+2026-08-31T19:00:26Z reattach-heartbeat wall=165s log_bytes=56051 supervisor_pid=86920 child_pid=80397
+2026-08-31T19:00:56Z reattach-heartbeat wall=195s log_bytes=59126 supervisor_pid=86920 child_pid=80397
+2026-08-31T19:01:21Z done exit=0 stop=completed wall=220s log_bytes=63411 child_pid=80397 supervisor_pid=86920 out=/nix/store/4qhwl8n8h6w5lnykply10nqvgas1sin5-ghc-jvm-native-oracle-9.14 reattach=true

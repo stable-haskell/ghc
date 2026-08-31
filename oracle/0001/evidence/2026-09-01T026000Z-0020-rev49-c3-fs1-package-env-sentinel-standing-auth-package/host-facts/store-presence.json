@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "not_an_oracle": true,
+  "drv": "/nix/store/zklf16vq11rgmbfc8xvbyrymzji0p8v9-ghc-jvm-native-oracle-9.14.drv",
+  "drv_exists": true,
+  "expected_out": "/nix/store/4qhwl8n8h6w5lnykply10nqvgas1sin5-ghc-jvm-native-oracle-9.14",
+  "expected_out_exists": false,
+  "prior_outs": {
+    "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14": true,
+    "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14": true,
+    "/nix/store/mvc4kpfz739hfk4n5jzyklgbzrc1p3q6-ghc-jvm-native-oracle-9.14": true
+  }
+}

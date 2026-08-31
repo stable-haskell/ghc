@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "kind": "attempt-consumed",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package",
+  "clearance": "2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance",
+  "attempt_index": 1,
+  "attempt_count_authorized": 1,
+  "consumed_at_utc": "2026-08-31T18:57:41Z",
+  "bound_impl_head": "1deac54e61665212094a204a8cb135f6f0adcc0e",
+  "tip_at_launch": "f54b48feb6cfb73671a18f291c57cf528fe8e843",
+  "drv": "/nix/store/zklf16vq11rgmbfc8xvbyrymzji0p8v9-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/4qhwl8n8h6w5lnykply10nqvgas1sin5-ghc-jvm-native-oracle-9.14",
+  "note": "025000Z clearance attempt_count=1 consumed by this launch; do not start another attempt under 025000Z. If monitor exits, reattach to original child PGID only."
+}

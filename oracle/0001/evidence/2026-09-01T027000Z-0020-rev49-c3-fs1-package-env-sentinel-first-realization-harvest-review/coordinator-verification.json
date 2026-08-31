@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "kind": "coordinator-independent-verification",
+  "not_an_oracle": true,
+  "subject_review": "2026-09-01T027000Z-0020-rev49-c3-fs1-package-env-sentinel-first-realization-harvest-review",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "coordinator_accepts_verdict": true,
+  "checks": [
+    {
+      "id": "verdict",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "harvest",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "failure_class",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "sentinel_cleared",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "fix",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_retry",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_rule14",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_build",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_check",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "ac6",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "push",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "consumed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "drv",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "residue",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_ghc_bin",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "authorized_consumed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "one_child_started",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "note": "Harvest review verified; fix_permitted for leading-dash rebase; no retry/rule14/build/AC6/push."
+}

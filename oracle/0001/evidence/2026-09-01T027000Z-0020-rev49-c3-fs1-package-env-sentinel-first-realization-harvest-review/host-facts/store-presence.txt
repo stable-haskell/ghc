@@ -1,0 +1,8 @@
+reviewed_at_utc=2026-08-31T19:07:30Z
+drv=/nix/store/zklf16vq11rgmbfc8xvbyrymzji0p8v9-ghc-jvm-native-oracle-9.14.drv
+drv_exists=true
+expected_out=/nix/store/4qhwl8n8h6w5lnykply10nqvgas1sin5-ghc-jvm-native-oracle-9.14
+expected_out_exists=true
+ghc_bin_exists=false
+out_link_exists=false
+residue_dirs=cabal-store e4-bootstrap-ghc stage1 stage2 

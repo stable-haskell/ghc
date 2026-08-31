@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6018,
+  "file_count": 6067,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 159989,
-      "sha256": "7a76adf79b4124be456fe2778dcb34a0b7a9a9b4ecbc7ae15025db29ba51c214"
+      "bytes": 160581,
+      "sha256": "d20280bbe08f43af954f17fdfe04eac8f9e4aff8357104e60202e2ecd93b7fc2"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -28618,6 +28618,251 @@
       "path": "oracle/0001/evidence/2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance/review.json",
       "bytes": 10674,
       "sha256": "b68c31b29796bb2836001881636b41fc8897c67d9d5792cc3dd2b368bff68551"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/AUTHORIZED.consumed",
+      "bytes": 513,
+      "sha256": "f270de9197295617015317a27b339eed93cd951d421a611f26374f5fdd025ae2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/README.md",
+      "bytes": 379,
+      "sha256": "9a1f43ddf2153e81d3e389ca3eb55554a5266e76480c82181d90d40df97b50cb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/SHA256SUMS",
+      "bytes": 3486,
+      "sha256": "30368095bb07ebd8648b004664c4a1161831c24778a888488dfadce61051b828"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/attempt-consumed.json",
+      "bytes": 858,
+      "sha256": "f5aa460bdef3246f1d032cc16fbdf70937569df4bba0e83fd762d4bb144d8ac1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/child-pgid.json",
+      "bytes": 377,
+      "sha256": "88ab8d29bda2b5e0540bb025df0234aa3fd417f3bcb6e390d3050dcfd16dce30"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/conclusion.json",
+      "bytes": 806,
+      "sha256": "7eadb4a0d37623b0c2809113aac3df1fcb09ddef886f6bc1748b46bda6b31fb0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/harvest/first-realization-harvest.json",
+      "bytes": 2245,
+      "sha256": "d1c4db1405d8e970f4dadfe9599fccfad71d92feda55f59f3ae4eb105151667c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/harvest/supervise.stdout",
+      "bytes": 1412,
+      "sha256": "bd91bb8ae87f4c16eae55ee5d68155c07330505fcbb53fda20a4ad586f49d78a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/harvest/wrapper.log",
+      "bytes": 1412,
+      "sha256": "bd91bb8ae87f4c16eae55ee5d68155c07330505fcbb53fda20a4ad586f49d78a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/host-facts/df.txt",
+      "bytes": 1606,
+      "sha256": "2e0d74df2bac653a80bfa5c335d655e16f86ecc8e9d2ba022d5cf60f3e33e69e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/host-facts/make-doctor.txt",
+      "bytes": 304,
+      "sha256": "103dd0f5fdbba97ab690b7014696c7b2c049a71df784e72a452f63d898f1e906"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/host-facts/make-resources.txt",
+      "bytes": 319,
+      "sha256": "b9cb3c5fdf5fc6b13fb048eb1787ac949284edfae729c9d537c66bf87f00e797"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/host-facts/make-review-status.txt",
+      "bytes": 76,
+      "sha256": "6b779d25f0122b2643178672adbab761a31e47a0b54000b30506cc27586129b8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/host-facts/native-ghc.drvPath.txt",
+      "bytes": 75,
+      "sha256": "5a697fd199b9cb42cd7fc417c78f124458146d30a1628b9a6268d0994385924f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/host-facts/native-ghc.outPath.txt",
+      "bytes": 71,
+      "sha256": "7bc58cc2f65bce4e73bcbe4fb87deb17cdf0899a187e1511fe821be7f7fa506c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/host-facts/process-inventory.txt",
+      "bytes": 160482,
+      "sha256": "93b292a47b2d7a9f579d93890a70e115da3b66e23aba799daf967ce35858cf17"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/host-facts/store-presence.json",
+      "bytes": 558,
+      "sha256": "80b8240292b1df922ddf1d41b8654599477ec0cd77d36e3041eba04efe2b15ff"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/launch-command.json",
+      "bytes": 1675,
+      "sha256": "c9bdb494fa0c61bf4223a10469fa9474d9c053e540c74f63c529bc4a344fcd29"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/monitor-poll.log",
+      "bytes": 196,
+      "sha256": "c7fbcf2a89660595ce3aded5027a9383342a9ca2bef0f1ae562c401f5888a85d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/monitor-poll.pid",
+      "bytes": 5,
+      "sha256": "5f02fe4943ed4e5d49888bb17db6a9cff5eaa22bae314b7458a109c376208a25"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/monitor-poll.status",
+      "bytes": 55,
+      "sha256": "262a91d51d2d61afc2bef18ace98ac786c4bf79dfb891916e805fe32689fafc3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/nix-build.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/nix-build.stderr.log",
+      "bytes": 63411,
+      "sha256": "8210b5b95ffb3cc3f225954bc6a577e2e3f859ffbfab06038b17d1e0b99ed89f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/nix-log.tail.txt",
+      "bytes": 63411,
+      "sha256": "8210b5b95ffb3cc3f225954bc6a577e2e3f859ffbfab06038b17d1e0b99ed89f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/preflight.md",
+      "bytes": 1046,
+      "sha256": "c6174e1e04f84e2110d3052a1054badde6598e3af4c090c038c43f76551e3b02"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/reattach-nohup.out",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/reattach-nohup.pid",
+      "bytes": 5,
+      "sha256": "531ad64f86c39eb70fad582a8b198f22df2e5d9f87189ed4db28f57d32933af6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/reattach-note.json",
+      "bytes": 437,
+      "sha256": "75910a734bb2a0955925011ec1cf76ef4a59f87023ee6f26f1d98c17d20ba92a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/reattach_supervise.py",
+      "bytes": 5196,
+      "sha256": "3ad7e59543b3f17390aacac232ad3610caee52981bf2e0f0082042f496be9ab4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/retry-package.json",
+      "bytes": 2504,
+      "sha256": "76b903e795e9c18e13a71bfd5253cc47a40a868c59f5ab772742ba44fc1dc583"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/serial-gates/post-harvest-df.txt",
+      "bytes": 1606,
+      "sha256": "2e0d74df2bac653a80bfa5c335d655e16f86ecc8e9d2ba022d5cf60f3e33e69e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/serial-gates/post-harvest-make-check.log",
+      "bytes": 7820,
+      "sha256": "85d8aca25ea9abb832e9657c6bceada1329c712bb709f4f83fe601b15b91dacd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/serial-gates/post-harvest-make-ready.log",
+      "bytes": 1070,
+      "sha256": "4fb136075f8b3530d9f60ecceb3eb6a48222faa2cd9222084a478869662754d7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/serial-gates/post-harvest-make-resources.log",
+      "bytes": 319,
+      "sha256": "b9cb3c5fdf5fc6b13fb048eb1787ac949284edfae729c9d537c66bf87f00e797"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/supervise-nohup.out",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/supervise-nohup.pid",
+      "bytes": 6,
+      "sha256": "feed89fa116d760c0467c88fab2a58b3bb5a5521eecdffb7fa43328bb68b9cf0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/supervise.pid",
+      "bytes": 5,
+      "sha256": "531ad64f86c39eb70fad582a8b198f22df2e5d9f87189ed4db28f57d32933af6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/supervise.stdout",
+      "bytes": 1412,
+      "sha256": "bd91bb8ae87f4c16eae55ee5d68155c07330505fcbb53fda20a4ad586f49d78a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/supervise_nix_build.py",
+      "bytes": 6264,
+      "sha256": "78ec3df3786e1c6844b7b8ac2e97331c73c2c9ad164787a2367b72922b4dbcd0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/wrapper.log",
+      "bytes": 1412,
+      "sha256": "bd91bb8ae87f4c16eae55ee5d68155c07330505fcbb53fda20a4ad586f49d78a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T027000Z-0020-rev49-c3-fs1-package-env-sentinel-first-realization-harvest-review/README.md",
+      "bytes": 745,
+      "sha256": "25eea29d68ef80c9f5f85bac204ba87a3f06a996ad77b4ba3044fb41b54b8dff"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T027000Z-0020-rev49-c3-fs1-package-env-sentinel-first-realization-harvest-review/REVIEW.md",
+      "bytes": 7862,
+      "sha256": "110157eb1718f2599db021d243370c5926c719080d3df56747586b1eaff16e63"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T027000Z-0020-rev49-c3-fs1-package-env-sentinel-first-realization-harvest-review/SHA256SUMS",
+      "bytes": 713,
+      "sha256": "b14aa6b5719d758e7da8d0118daeeb5c4c8ec31f63553b5cff25a5f416ac600e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T027000Z-0020-rev49-c3-fs1-package-env-sentinel-first-realization-harvest-review/conclusion.json",
+      "bytes": 3374,
+      "sha256": "56e7302ec772b49ebcbeac45af65cc5565183f531fc6efd2202a906711076d39"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T027000Z-0020-rev49-c3-fs1-package-env-sentinel-first-realization-harvest-review/coordinator-verification.json",
+      "bytes": 1704,
+      "sha256": "a026b9eb398f3f27a1ffab9e52f595d77db465de08fcbf2e1634ce3e7e051de8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T027000Z-0020-rev49-c3-fs1-package-env-sentinel-first-realization-harvest-review/host-facts/offline-rebase-probe.json",
+      "bytes": 677,
+      "sha256": "2157c042b86b264ecee1d14e518cc5ed01f7ec3a0c4553c6ed547f459d590a5a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T027000Z-0020-rev49-c3-fs1-package-env-sentinel-first-realization-harvest-review/host-facts/store-presence.txt",
+      "bytes": 341,
+      "sha256": "52df772e86df16992cb02588ca7858406f77c18e60bcee90804910b8cdd15dcc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T027000Z-0020-rev49-c3-fs1-package-env-sentinel-first-realization-harvest-review/host-facts/subject-artifact-sha256.json",
+      "bytes": 1581,
+      "sha256": "3f0291a4c02794e33b08873cd9b8b4c7b8f79ef92d339dac89ccac1227a24365"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T027000Z-0020-rev49-c3-fs1-package-env-sentinel-first-realization-harvest-review/review.json",
+      "bytes": 4844,
+      "sha256": "32fba2f88cafa5b6b669af1c7639695e3147ed8c8c93e5c26d82089656d84423"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

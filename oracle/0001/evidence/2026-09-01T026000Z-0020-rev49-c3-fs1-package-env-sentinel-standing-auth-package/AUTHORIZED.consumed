@@ -1,0 +1,11 @@
+AUTHORIZED
+package: 2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package
+clearance: 2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance
+bound_impl: 1deac54e61665212094a204a8cb135f6f0adcc0e
+drv: /nix/store/zklf16vq11rgmbfc8xvbyrymzji0p8v9-ghc-jvm-native-oracle-9.14.drv
+expected_out: /nix/store/4qhwl8n8h6w5lnykply10nqvgas1sin5-ghc-jvm-native-oracle-9.14
+attempt_count_authorized: 1
+status: launching
+ac6: false
+push: false
+created_utc: 2026-08-31T18:57:41Z

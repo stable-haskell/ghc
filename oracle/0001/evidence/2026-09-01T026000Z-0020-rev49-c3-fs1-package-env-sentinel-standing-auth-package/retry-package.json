@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-c3-fs1-package-env-sentinel-first-realization-package",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package",
+  "goal_id": "0020",
+  "revision": 49,
+  "bound_head": "1deac54e61665212094a204a8cb135f6f0adcc0e",
+  "bound_head_short": "1deac54",
+  "tip_at_package_create": "f54b48feb6cfb73671a18f291c57cf528fe8e843",
+  "authorizing_impl": "1deac54",
+  "locus": "C3_fs1_package_env_rebase_sentinel",
+  "prior_implement": "2026-09-01T024000Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix",
+  "prior_fix_accept": "2026-09-01T024500Z-0020-rev49-c3-fs1-package-env-rebase-sentinel-fix-review",
+  "launch_clearance": "2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance",
+  "standing_operator_authorization": "AGENTS.md rule 14 + fresh 025000Z clearance (build/rule14 true; attempt_count=1); operator task consumes once",
+  "file_sha256": {
+    "optp_out_stable.py": "695b915cdb79384b7e704579c003b688744cfed20f3f4a85e2be615bbecca4a1"
+  },
+  "drv": "/nix/store/zklf16vq11rgmbfc8xvbyrymzji0p8v9-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/4qhwl8n8h6w5lnykply10nqvgas1sin5-ghc-jvm-native-oracle-9.14",
+  "prior_outs_not_this_attempt": [
+    "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+    "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+    "/nix/store/mvc4kpfz739hfk4n5jzyklgbzrc1p3q6-ghc-jvm-native-oracle-9.14"
+  ],
+  "immutable_argv_template": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev49-c3-fs1-package-env-sentinel-first-realization"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "no_check": true,
+    "process_group_cleanup": true,
+    "preserve_incomplete_evidence": true,
+    "restore_temp_wiring": true,
+    "post_run_gates": true
+  },
+  "gates": {
+    "ac6": false,
+    "push": false,
+    "authorized_file_present": true,
+    "launch_permitted": true,
+    "attempt_consumed": true,
+    "build_permitted": true,
+    "retry_permitted": true,
+    "rule14_permitted": true,
+    "attempt_count_authorized": 1
+  },
+  "authorized_file": "AUTHORIZED",
+  "ac6": false,
+  "push": false
+}

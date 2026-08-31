@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-first-realization-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package",
+  "verdict_pending_harvest_review": true,
+  "build_result": "failure",
+  "valid_realization": false,
+  "ac6": false,
+  "push": false,
+  "clearance_consumed": "2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance",
+  "attempt_count_used": 1,
+  "drv": "/nix/store/zklf16vq11rgmbfc8xvbyrymzji0p8v9-ghc-jvm-native-oracle-9.14.drv",
+  "incomplete_residue_out": "/nix/store/4qhwl8n8h6w5lnykply10nqvgas1sin5-ghc-jvm-native-oracle-9.14",
+  "failure_class": "stage1_happy_cc_preprocessor_dotdot_dash_include",
+  "package_env_sentinel_cleared": true,
+  "second_nix_attempt": false
+}
