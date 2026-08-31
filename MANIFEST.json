@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5404,
+  "file_count": 5415,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 149752,
-      "sha256": "27a4a93c2f7f1393893f5dbbc32569b0df493ac37d07399f7cb69b449df4df04"
+      "bytes": 150402,
+      "sha256": "bfcbd8561571b2c37c68391fb73e6b4dc75c18f954baeb723d69d0ef92935192"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -25568,6 +25568,61 @@
       "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/serial-gates/post-isolation-make-ready-FINAL.log",
       "bytes": 100261,
       "sha256": "427aea88945f74d7f894140451e40139356f3b5756ccd8294913f432be0e63a3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T150000Z-0020-rev49-c3-causal-attribution-byte-diff-nonhi/README.md",
+      "bytes": 808,
+      "sha256": "85977d48f86001f50bcdbe68ba66f41140ae47ee8ba3cde36e592888203415d0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T150000Z-0020-rev49-c3-causal-attribution-byte-diff-nonhi/REVIEW.md",
+      "bytes": 6584,
+      "sha256": "74c9d2ca3c01b5a0d3dcec40d9140399e6cfdc0ccc91063cbd9ebf0b8bbb16da"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T150000Z-0020-rev49-c3-causal-attribution-byte-diff-nonhi/SHA256SUMS",
+      "bytes": 912,
+      "sha256": "b4ab8444bec65b253a30968096d62ae20ec62d3d18fece9db8f026174cf4d1ed"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T150000Z-0020-rev49-c3-causal-attribution-byte-diff-nonhi/conclusion.json",
+      "bytes": 2529,
+      "sha256": "cf8aa3c150a18f12faabafd74803c17d10f9da52b11e1bf8e911fc9927d539ed"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T150000Z-0020-rev49-c3-causal-attribution-byte-diff-nonhi/hi-byte-diff-attribution.json",
+      "bytes": 70698,
+      "sha256": "874d9eec5968c69e187aedbe35d512be57e1ad22586f3692f83dcea251185682"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T150000Z-0020-rev49-c3-causal-attribution-byte-diff-nonhi/non-hi-other-attribution.json",
+      "bytes": 239162,
+      "sha256": "ff74fc2949421f5c07b6f73b54adba5cab19e1dd2f003b8cccb54685df08e626"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T150000Z-0020-rev49-c3-causal-attribution-byte-diff-nonhi/review.json",
+      "bytes": 3830,
+      "sha256": "25be098edb4b6fc84fe2a39046cf4b80bf523efdee372b71e4a928c42405ada6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T150000Z-0020-rev49-c3-causal-attribution-byte-diff-nonhi/run_attribution.py",
+      "bytes": 21213,
+      "sha256": "318a9b3579a63c55dd00ea83441ca6d5cee411288f4fc3096caf807b61ec457d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T150000Z-0020-rev49-c3-causal-attribution-byte-diff-nonhi/run_attribution.stdout",
+      "bytes": 1408,
+      "sha256": "79c8651b4cc074218ae675a0d7f8b742e9297d12e7a09422c575b7d8c6924ff5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T150000Z-0020-rev49-c3-causal-attribution-byte-diff-nonhi/serial-gates/post-attribution-make-check-FINAL.log",
+      "bytes": 99832,
+      "sha256": "2342f3e65c0c0c6646c2c98ab999fd0ff19229b3c69713a86315373a96a4be69"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T150000Z-0020-rev49-c3-causal-attribution-byte-diff-nonhi/serial-gates/post-attribution-make-ready-FINAL.log",
+      "bytes": 100260,
+      "sha256": "2096732dc53d0ad59915c240f2c368c054b04e4fe8ab16e0222a8b8d4e359682"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

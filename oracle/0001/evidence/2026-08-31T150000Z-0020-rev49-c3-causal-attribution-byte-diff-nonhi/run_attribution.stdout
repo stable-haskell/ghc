@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "kind": "causal-attribution-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T150000Z-0020-rev49-c3-causal-attribution-byte-diff-nonhi",
+  "cites": [
+    "2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation",
+    "2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/REVIEW.md"
+  ],
+  "hi_prior_semantic_like_n": 200,
+  "hi_corrected_classes": {
+    "abi_iface_propagation_src_equal": 71,
+    "iface_hash_differs_abi_src_opt_equal": 200
+  },
+  "hi_dominant_first_diff_offset": {
+    "13": 138,
+    "31": 62
+  },
+  "hi_inferences": [
+    "FACT correction: entire 140000Z 'semantic_hashes_equal_byte_diff' set (200) is iface_hash_differs_abi_src_opt_equal under a parser that reads 9140 'interface hash'"
+  ],
+  "non_hi_other_n": 118,
+  "non_hi_refined_tags": {
+    "contains_store_path_bytes": 117,
+    "ghc_pkg_package_cache": 7,
+    "cabal_cache_build_file": 73,
+    "early_binary_header_diff": 17,
+    "executable_binary_macho_or_script": 19,
+    "cabal_plan_or_cache_artifact": 14,
+    "unclassified_other": 5
+  },
+  "causal_lever_proven": false,
+  "causal_lever_candidates": [],
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "fix_permitted": false,
+  "ac6": false,
+  "push": false,
+  "note": "Attribution characterizes residual bytes/text and corrects the 140000Z interface-hash parser gap; does not authorize Rule-14"
+}

@@ -1,0 +1,1537 @@
+{
+  "schema_version": 1,
+  "kind": "hi-byte-diff-attribution",
+  "not_an_oracle": true,
+  "eligible_det_src_hi_diff": 271,
+  "corrected_classes_full_det_src": {
+    "abi_iface_propagation_src_equal": 71,
+    "iface_hash_differs_abi_src_opt_equal": 200
+  },
+  "prior_140000Z_semantic_like_n": 200,
+  "prior_label_correction": "140000Z 'semantic_hashes_equal_byte_diff' used HASH_RE without 'interface hash' (9140 wording); iface_eq was vacuously true. Corrected class for that set is iface_hash_differs_abi_src_opt_equal.",
+  "first_diff_offset_histogram": {
+    "13": 138,
+    "31": 62
+  },
+  "size_delta_histogram": {
+    "-2": 17,
+    "-1": 49,
+    "0": 62,
+    "1": 57,
+    "2": 13,
+    "3": 2
+  },
+  "be32_delta_patterns_top": [
+    [
+      "off12:\u039465536",
+      57
+    ],
+    [
+      "off12:\u0394-65536",
+      49
+    ],
+    [
+      "off12:\u0394-131072",
+      17
+    ],
+    [
+      "off12:\u0394131072",
+      13
+    ],
+    [
+      "off28:\u0394-52",
+      3
+    ],
+    [
+      "off28:\u0394-2",
+      3
+    ],
+    [
+      "off28:\u039415",
+      2
+    ],
+    [
+      "off28:\u039482",
+      2
+    ],
+    [
+      "off12:\u0394196608",
+      2
+    ],
+    [
+      "off28:\u0394-57",
+      2
+    ],
+    [
+      "off28:\u039424",
+      1
+    ],
+    [
+      "off28:\u0394-8",
+      1
+    ],
+    [
+      "off28:\u0394-12",
+      1
+    ],
+    [
+      "off28:\u039457",
+      1
+    ],
+    [
+      "off28:\u039434",
+      1
+    ],
+    [
+      "off28:\u039448",
+      1
+    ],
+    [
+      "off28:\u0394-26",
+      1
+    ],
+    [
+      "off28:\u039462",
+      1
+    ],
+    [
+      "off28:\u0394-41",
+      1
+    ],
+    [
+      "off28:\u039430",
+      1
+    ]
+  ],
+  "store_path_in_binary_n": 199,
+  "equal_after_store_norm_n": 0,
+  "deep_sample_n": 50,
+  "deep_sample_text_kinds": {
+    "norm_text_differs": 50
+  },
+  "deep_sample_import_hash_diff_n": 0,
+  "deep_sample_full_text_equal_n": 0,
+  "deep_sample_norm_text_equal_n": 0,
+  "header_layout_fact": {
+    "sample_rel": "stage2/src/array-0.5.8.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/Data/Array/Base.hi",
+    "first_8_hex": "01face6404393134",
+    "ascii_window": "...d.9140....|..........",
+    "note": "expect magic 01face64 then version encoding; first diffs cluster near offset 13"
+  },
+  "probes": [
+    {
+      "rel": "stage2/src/array-0.5.8.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/Data/Array/Base.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "42645008f76cc2ec7dcfea4a9b15565e",
+      "check_interface_hash": "ee2152a6c0bf4fdd5cdcdc49b8759738",
+      "baseline_ABI_hash": "3349399266daad5f4a2865499e73457e",
+      "check_ABI_hash": "3349399266daad5f4a2865499e73457e",
+      "sizes": [
+        267399,
+        267400
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "39313430000004147c0003d3b50003c4a20003b1f50000010000ec85b3bb8f81",
+        "check": "39313430000004147d0003d3b60003c4a30003b1f60000010000dd9ffd85ecd4",
+        "be32_baseline": 343670787,
+        "be32_check": 343736323
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 3349399266daad5f4a2865499e73457e\n-  interface hash: 42645008f76cc2ec7dcfea4a9b15565e\n+  interface hash: ee2152a6c0bf4fdd5cdcdc49b8759738\n   export avails hash: 1ee3158fc583f0f9d820221e191f57f4"
+    },
+    {
+      "rel": "stage2/src/binary-0.8.9.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/binary-0.8.9.3/build/Data/Binary.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "bf2ea1cc6d07dcc88881cf2ba37a9a20",
+      "check_interface_hash": "76f57e12fda4747dcd82dd2e9f3bf68a",
+      "baseline_ABI_hash": "d5a402557456c3dd4dddad9147711494",
+      "check_ABI_hash": "d5a402557456c3dd4dddad9147711494",
+      "sizes": [
+        7125,
+        7124
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "393134300000001bca0000122c000010c900000f1d0000010000c8b99fe8c6b9",
+        "check": "393134300000001bc90000122b000010c800000f1c0000010000fde891edafc2",
+        "be32_baseline": 466223104,
+        "be32_check": 466157568
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: d5a402557456c3dd4dddad9147711494\n-  interface hash: bf2ea1cc6d07dcc88881cf2ba37a9a20\n+  interface hash: 76f57e12fda4747dcd82dd2e9f3bf68a\n   export avails hash: 931fad6fcd6825c3f272917979f409b5"
+    },
+    {
+      "rel": "stage2/src/binary-0.8.9.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/binary-0.8.9.3/build/Data/Binary/Class.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "3e2496d191d6918c8179cb2c5cd69fbc",
+      "check_interface_hash": "30a2686b31f09c84f65140f77a8e0273",
+      "baseline_ABI_hash": "db754db31cb8dbb1b53f15d69f97f6aa",
+      "check_ABI_hash": "db754db31cb8dbb1b53f15d69f97f6aa",
+      "sizes": [
+        205232,
+        205232
+      ],
+      "first_diff_offset": 31,
+      "region": {
+        "offset": 31,
+        "baseline": "02c47a00000100008ca3da8e99daa5923ebcbfdae6c5e5f2bc81010000009402",
+        "check": "02c47a000001000084b9c28fb38d9ad130f384b8d4f79ed0a8f6010000009402",
+        "be32_baseline": 16777356,
+        "be32_check": 16777348
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: db754db31cb8dbb1b53f15d69f97f6aa\n-  interface hash: 3e2496d191d6918c8179cb2c5cd69fbc\n+  interface hash: 30a2686b31f09c84f65140f77a8e0273\n   export avails hash: dc223d7138d104d64618a10c08dd7db7"
+    },
+    {
+      "rel": "stage2/src/binary-0.8.9.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/binary-0.8.9.3/build/Data/Binary/Internal.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "0e5b2411ae618f3cd2f83bbb28601229",
+      "check_interface_hash": "65e977708bfa4b8712d8466d2c462dfd",
+      "baseline_ABI_hash": "3acb9322f66fd1331102fedf456e827a",
+      "check_ABI_hash": "3acb9322f66fd1331102fedf456e827a",
+      "sizes": [
+        2042,
+        2041
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "3931343000000007ef0000037000000343000003130000010000bc9e86f39a82",
+        "check": "3931343000000007ee0000036f000003420000031200000100008797e9df88ee",
+        "be32_baseline": 133103616,
+        "be32_check": 133038080
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 3acb9322f66fd1331102fedf456e827a\n-  interface hash: 0e5b2411ae618f3cd2f83bbb28601229\n+  interface hash: 65e977708bfa4b8712d8466d2c462dfd\n   export avails hash: 1bcaeabc014799aa2097c67d6a32869e"
+    },
+    {
+      "rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Builder/Prim/Internal.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "7e47a02d3413ce2b390baf5bd5cc4d5b",
+      "check_interface_hash": "48d984d21a344d641e998ca1cc142dbd",
+      "baseline_ABI_hash": "f35679c03cd31efee8edf1a11e4a834a",
+      "check_ABI_hash": "f35679c03cd31efee8edf1a11e4a834a",
+      "sizes": [
+        13058,
+        13058
+      ],
+      "first_diff_offset": 31,
+      "region": {
+        "offset": 31,
+        "baseline": "0020e10000010000ab9ccfa0d385e8a37edb9ab1aebdebeb85390000002f0001",
+        "check": "0020e10000010000e49ad1d1a19ae1ec48bddbd0e09c94e3cc1e0000002f0001",
+        "be32_baseline": 16777387,
+        "be32_check": 16777444
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: f35679c03cd31efee8edf1a11e4a834a\n-  interface hash: 7e47a02d3413ce2b390baf5bd5cc4d5b\n+  interface hash: 48d984d21a344d641e998ca1cc142dbd\n   export avails hash: 7b5cbb5e6a372a253bada5c074938462"
+    },
+    {
+      "rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Builder/RealFloat/D2S.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "2b0db5173f32c7ac2100fa02016976a8",
+      "check_interface_hash": "c5d9a2b997a9e02001ba015d5274d68b",
+      "baseline_ABI_hash": "686e250e4d898d84e602696f080c5356",
+      "check_ABI_hash": "686e250e4d898d84e602696f080c5356",
+      "sizes": [
+        10614,
+        10615
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "39313430000000296b00001c8400001a74000018f60000010000ac8fcbf9f3a2",
+        "check": "39313430000000296c00001c8500001a75000018f70000010000a0c0a7bd99d7",
+        "be32_baseline": 694878208,
+        "be32_check": 694943744
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 686e250e4d898d84e602696f080c5356\n-  interface hash: 2b0db5173f32c7ac2100fa02016976a8\n+  interface hash: c5d9a2b997a9e02001ba015d5274d68b\n   export avails hash: a90cc8e97df9455536c404782791bfac"
+    },
+    {
+      "rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Lazy/ReadInt.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "92c9efcbf90e206ba45ed9086602551e",
+      "check_interface_hash": "745737bc0e4a82db70e8e0a469ec3c16",
+      "baseline_ABI_hash": "73ebfa5e4dac462172829db101eb62cc",
+      "check_ABI_hash": "73ebfa5e4dac462172829db101eb62cc",
+      "sizes": [
+        24259,
+        24257
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "393134300000005eb8000054f60000530f000050c90000010000ebc0b8c8bff9",
+        "check": "393134300000005eb6000054f40000530d000050c70000010000db85aaf2c0f7",
+        "be32_baseline": 1589116928,
+        "be32_check": 1588985856
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 73ebfa5e4dac462172829db101eb62cc\n-  interface hash: 92c9efcbf90e206ba45ed9086602551e\n+  interface hash: 745737bc0e4a82db70e8e0a469ec3c16\n   export avails hash: 2b9941d7ddb78d5604b3e71efe5c433c"
+    },
+    {
+      "rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Utils/ByteOrder.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "75ad0755d9e5d66d1e1dbe114bda4f50",
+      "check_interface_hash": "f2ba7f244db65f137686a3df4f55b97d",
+      "baseline_ABI_hash": "89d7952532e60914eb74419aa6167748",
+      "check_ABI_hash": "89d7952532e60914eb74419aa6167748",
+      "sizes": [
+        2404,
+        2405
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "393134300000000959000004e100000496000004430000010000edac97cfddea",
+        "check": "39313430000000095a000004e20000049700000444000001000093bed9edc4e4",
+        "be32_baseline": 156827648,
+        "be32_check": 156893184
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 89d7952532e60914eb74419aa6167748\n-  interface hash: 75ad0755d9e5d66d1e1dbe114bda4f50\n+  interface hash: f2ba7f244db65f137686a3df4f55b97d\n   export avails hash: 31573538f7da5aa4904828dc85a2310b"
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/Containers/ListUtils.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "87b69b276faad2a39dd6fdd90da1e42a",
+      "check_interface_hash": "94df2bce2a8ba8a5271b4a60ece9cace",
+      "baseline_ABI_hash": "30131c70807ab3191016cd2c446244f0",
+      "check_ABI_hash": "30131c70807ab3191016cd2c446244f0",
+      "sizes": [
+        6859,
+        6858
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "393134300000001ac00000144c000013b1000012be0000010000a3a5abfdf6e4",
+        "check": "393134300000001abf0000144b000013b0000012bd0000010000a5d1aed4e2f9",
+        "be32_baseline": 448790528,
+        "be32_check": 448724992
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 30131c70807ab3191016cd2c446244f0\n-  interface hash: 87b69b276faad2a39dd6fdd90da1e42a\n+  interface hash: 94df2bce2a8ba8a5271b4a60ece9cace\n   export avails hash: 9f87f31d28ec924357f96d9cb6299596"
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/IntMap/Internal.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "e18a5d93ad947402fcb1cc94d712b652",
+      "check_interface_hash": "f1335ffdd67549625389f8fc11fc0189",
+      "baseline_ABI_hash": "8898b27b8ee202ba71f5c8388e26b944",
+      "check_ABI_hash": "8898b27b8ee202ba71f5c8388e26b944",
+      "sizes": [
+        149815,
+        149814
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "39313430000002492c00021689000205ae0001f814000001000082e8d1ecbab2",
+        "check": "39313430000002492b00021688000205ad0001f8130000010000e292d5b3ddff",
+        "be32_baseline": 1227620354,
+        "be32_check": 1227554818
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 8898b27b8ee202ba71f5c8388e26b944\n-  interface hash: e18a5d93ad947402fcb1cc94d712b652\n+  interface hash: f1335ffdd67549625389f8fc11fc0189\n   export avails hash: ceed0520309a22aa222903d9d85dd2e1"
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/IntMap/Strict/Internal.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "7e548e2636b32720a77335849223acd6",
+      "check_interface_hash": "ce0d7c2e4a35be2cdfb65932fd4d6d68",
+      "baseline_ABI_hash": "7dcc744ce23664614c571ef6e1ada67b",
+      "check_ABI_hash": "7dcc744ce23664614c571ef6e1ada67b",
+      "sizes": [
+        32917,
+        32918
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "39313430000000808a00006de7000068bc000066b80000010000a0ceccb5e3c4",
+        "check": "39313430000000808b00006de8000068bd000066b90000010000acfcd6d1e485",
+        "be32_baseline": 2156527616,
+        "be32_check": 2156593152
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 7dcc744ce23664614c571ef6e1ada67b\n-  interface hash: 7e548e2636b32720a77335849223acd6\n+  interface hash: ce0d7c2e4a35be2cdfb65932fd4d6d68\n   export avails hash: dc253b15ebbf99413c780f669a42880c"
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/Map/Internal.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "4998eb31257509e0ce4e88cfcfc11912",
+      "check_interface_hash": "afc796d36778f191a1543bb9c20a5372",
+      "baseline_ABI_hash": "fbc6d485ec9c9652e996ee2bc11816cf",
+      "check_ABI_hash": "fbc6d485ec9c9652e996ee2bc11816cf",
+      "sizes": [
+        175780,
+        175781
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "39313430000002ae9900027c0500026a540002585b0000010000e093d4ab92e6",
+        "check": "39313430000002ae9a00027c0600026a550002585c000001000091e3e3bbb6da",
+        "be32_baseline": 2929262594,
+        "be32_check": 2929328130
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: fbc6d485ec9c9652e996ee2bc11816cf\n-  interface hash: 4998eb31257509e0ce4e88cfcfc11912\n+  interface hash: afc796d36778f191a1543bb9c20a5372\n   export avails hash: 6a11adfc6aec1198e84281af31e422c7"
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/Map/Strict.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "1cbd8bc34002ea03a1bd729a7828d4e5",
+      "check_interface_hash": "1c9094bee83541511399543ddee88a9b",
+      "baseline_ABI_hash": "589162c57373bf6b7eff5726b94a2695",
+      "check_ABI_hash": "589162c57373bf6b7eff5726b94a2695",
+      "sizes": [
+        7715,
+        7714
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "393134300000001e180000128200000fa300000f73000001000083d48b80b4f8",
+        "check": "393134300000001e170000128100000fa200000f720000010000d182d5c1ee97",
+        "be32_baseline": 504889344,
+        "be32_check": 504823808
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 589162c57373bf6b7eff5726b94a2695\n-  interface hash: 1cbd8bc34002ea03a1bd729a7828d4e5\n+  interface hash: 1c9094bee83541511399543ddee88a9b\n   export avails hash: 7be83b8e11f1c1e18c4936d7393b9cf3"
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/Set/Internal.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "f83a03c99547885a9ef03f57630b8da4",
+      "check_interface_hash": "d18b2f2184aa3ff06a8afaebc448a3ba",
+      "baseline_ABI_hash": "a8788278413e66fe38efb0e211134ac6",
+      "check_ABI_hash": "a8788278413e66fe38efb0e211134ac6",
+      "sizes": [
+        77181,
+        77180
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "393134300000012d720001094b0000fcb00000f4ec0000010000da909eaa99f9",
+        "check": "393134300000012d710001094a0000fcaf0000f4eb0000010000f0ffa8a598e4",
+        "be32_baseline": 762445825,
+        "be32_check": 762380289
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: a8788278413e66fe38efb0e211134ac6\n-  interface hash: f83a03c99547885a9ef03f57630b8da4\n+  interface hash: d18b2f2184aa3ff06a8afaebc448a3ba\n   export avails hash: 63fb5c425a9bf7977eb1e8d2235cd044"
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Utils/Containers/Internal/Prelude.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "a147996d07e809ac9ca1779d3f52fa44",
+      "check_interface_hash": "ec38b2ad4dc11bcae691d6b8e6906899",
+      "baseline_ABI_hash": "4c9c77c5745e3ebee902d38148403dff",
+      "check_ABI_hash": "4c9c77c5745e3ebee902d38148403dff",
+      "sizes": [
+        6079,
+        6079
+      ],
+      "first_diff_offset": 31,
+      "region": {
+        "offset": 31,
+        "baseline": "0009980000010000ac93a0bfd0ade6a3a101c4f4cbfad3f3ddd09c010000003c",
+        "check": "0009980000010000cab784eed4d5ac9cec0199d1c1b48ed7f5c8e6010000003c",
+        "be32_baseline": 16777388,
+        "be32_check": 16777418
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 4c9c77c5745e3ebee902d38148403dff\n-  interface hash: a147996d07e809ac9ca1779d3f52fa44\n+  interface hash: ec38b2ad4dc11bcae691d6b8e6906899\n   export avails hash: 9d177f845db623a7251678da1a110d93"
+    },
+    {
+      "rel": "stage2/src/deepseq-1.5.1.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/deepseq-1.5.1.0/build/Control/DeepSeq.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "35902ef13fa744d7bd457c1fb05e963b",
+      "check_interface_hash": "a62fc528925e589ad530e10f5b01189d",
+      "baseline_ABI_hash": "b2d4d733f190098a0d32ae9dc72bbc7b",
+      "check_ABI_hash": "b2d4d733f190098a0d32ae9dc72bbc7b",
+      "sizes": [
+        73815,
+        73816
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "39313430000001204c0000fad00000ed690000d3fa0000010000d7899dfd93de",
+        "check": "39313430000001204d0000fad10000ed6a0000d3fb00000100009ab1f99289a5",
+        "be32_baseline": 541851648,
+        "be32_check": 541917184
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: b2d4d733f190098a0d32ae9dc72bbc7b\n-  interface hash: 35902ef13fa744d7bd457c1fb05e963b\n+  interface hash: a62fc528925e589ad530e10f5b01189d\n   export avails hash: 3cb2f403a9fa64d58e042972f9ff4f75"
+    },
+    {
+      "rel": "stage2/src/directory-1.3.10.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/directory-1.3.10.0/build/System/Directory/Internal/Config.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "35cf7c4277f93d731fc43e7a459d647b",
+      "check_interface_hash": "7679a09e77643a69e97888a6dc702344",
+      "baseline_ABI_hash": "c0579a19e20127976ab287f920719ebd",
+      "check_ABI_hash": "c0579a19e20127976ab287f920719ebd",
+      "sizes": [
+        3185,
+        3186
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "393134300000000c66000004a9000004630000041d0000010000f3fae4bfa788",
+        "check": "393134300000000c67000004aa000004640000041e0000010000e9f490bbe793",
+        "be32_baseline": 208011264,
+        "be32_check": 208076800
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: c0579a19e20127976ab287f920719ebd\n-  interface hash: 35cf7c4277f93d731fc43e7a459d647b\n+  interface hash: 7679a09e77643a69e97888a6dc702344\n   export avails hash: 0c2b2a5442d612e97b72dbb12dc39132"
+    },
+    {
+      "rel": "stage2/src/exceptions-0.10.11/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/exceptions-0.10.11/build/Control/Monad/Catch.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "75b14ec7c4a4c9f15ba0b85bbe9d3040",
+      "check_interface_hash": "6fb28ee7c57cc07e1f8f1ac0387f1941",
+      "baseline_ABI_hash": "0803f0964bc259c34979155f567bbb0c",
+      "check_ABI_hash": "0803f0964bc259c34979155f567bbb0c",
+      "sizes": [
+        97856,
+        97856
+      ],
+      "first_diff_offset": 31,
+      "region": {
+        "offset": 31,
+        "baseline": "013dc30000010000f19393a5fcd8d3d875c0e0f4f4bb8baed05b000000800004",
+        "check": "013dc30000010000fe80f3abfcdca3d96fc1b2fcc383d8c6c71f000000800004",
+        "be32_baseline": 16777457,
+        "be32_check": 16777470
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 0803f0964bc259c34979155f567bbb0c\n-  interface hash: 75b14ec7c4a4c9f15ba0b85bbe9d3040\n+  interface hash: 6fb28ee7c57cc07e1f8f1ac0387f1941\n   export avails hash: 7c1b7669f5da85f503a35f0797820de4"
+    },
+    {
+      "rel": "stage2/src/file-io-0.1.5/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/file-io-0.1.5/build/System/File/OsPath/Internal.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "75e1dd4d94accedfc5ed1eecb22bdd62",
+      "check_interface_hash": "ce1abdb0386954a9bf4b6d579352ee21",
+      "baseline_ABI_hash": "b077ee092f59822aa7feb6c998e37ed8",
+      "check_ABI_hash": "b077ee092f59822aa7feb6c998e37ed8",
+      "sizes": [
+        25153,
+        25154
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "39313430000000623600004adf00004545000042100000010000df9db3a5d9a9",
+        "check": "39313430000000623700004ae000004546000042110000010000a9a9a5c383b6",
+        "be32_baseline": 1647706112,
+        "be32_check": 1647771648
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: b077ee092f59822aa7feb6c998e37ed8\n-  interface hash: 75e1dd4d94accedfc5ed1eecb22bdd62\n+  interface hash: ce1abdb0386954a9bf4b6d579352ee21\n   export avails hash: 837a2fc7fb405fd01007ba982de561d0"
+    },
+    {
+      "rel": "stage2/src/filepath-1.5.4.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/filepath-1.5.4.0/build/System/FilePath.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "0070686119e3577b7fa13701cfdc07b9",
+      "check_interface_hash": "ccebf5c00cc5481bd4203e162eebad15",
+      "baseline_ABI_hash": "8306d920eb556442fd7ddaf36795de71",
+      "check_ABI_hash": "8306d920eb556442fd7ddaf36795de71",
+      "sizes": [
+        3938,
+        3941
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "393134300000000f570000092c000007fb000007cb0000010000fbae8dcf918c",
+        "check": "393134300000000f5a0000092f000007fe000007ce00000100009b9095e680b8",
+        "be32_baseline": 257359872,
+        "be32_check": 257556480
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 8306d920eb556442fd7ddaf36795de71\n-  interface hash: 0070686119e3577b7fa13701cfdc07b9\n+  interface hash: ccebf5c00cc5481bd4203e162eebad15\n   export avails hash: 1e87fbb3dc47feb74b1cdfefbe451b8f"
+    },
+    {
+      "rel": "stage2/src/filepath-1.5.4.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/filepath-1.5.4.0/build/System/OsPath.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "c23519342adbefffa133d948dcef10a9",
+      "check_interface_hash": "8e49a24ec80fb9eb5d673ae4514d1bf8",
+      "baseline_ABI_hash": "ddc4a129bdedf4afb2adda1a6251e007",
+      "check_ABI_hash": "ddc4a129bdedf4afb2adda1a6251e007",
+      "sizes": [
+        12539,
+        12538
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "3931343000000030f0000024e4000021d9000020920000010000ffdfefd6c2a6",
+        "check": "3931343000000030ef000024e3000021d8000020910000010000ebf3bec0ecc9",
+        "be32_baseline": 821035008,
+        "be32_check": 820969472
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: ddc4a129bdedf4afb2adda1a6251e007\n-  interface hash: c23519342adbefffa133d948dcef10a9\n+  interface hash: 8e49a24ec80fb9eb5d673ae4514d1bf8\n   export avails hash: 2445867139861f77417362f508cd7f99"
+    },
+    {
+      "rel": "stage2/src/filepath-1.5.4.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/filepath-1.5.4.0/build/System/OsPath/Windows.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "ce6b9431015344c789d125ca2cee8734",
+      "check_interface_hash": "b75c84a3f3803453b75c416341d8c824",
+      "baseline_ABI_hash": "ffe1c98d4da17b2344f506b9ae1207af",
+      "check_ABI_hash": "ffe1c98d4da17b2344f506b9ae1207af",
+      "sizes": [
+        18297,
+        18297
+      ],
+      "first_diff_offset": 31,
+      "region": {
+        "offset": 31,
+        "baseline": "002db70000010000c789cd8a9086e5b5ce01b48ebae7a2b9c9e8890100000095",
+        "check": "002db70000010000d3e8809cbf94a1aeb701a490e38eb4ac90aeb70100000095",
+        "be32_baseline": 16777415,
+        "be32_check": 16777427
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: ffe1c98d4da17b2344f506b9ae1207af\n-  interface hash: ce6b9431015344c789d125ca2cee8734\n+  interface hash: b75c84a3f3803453b75c416341d8c824\n   export avails hash: 98e0786282011ba3e8fad0f36feb0043"
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Backend/WCWidth.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "b58d46809379810cac53812af371ffc9",
+      "check_interface_hash": "1704c958a7641af1ea9c8f9959a5848e",
+      "baseline_ABI_hash": "c8b09e87b8812b3a937e59e77b79ba31",
+      "check_ABI_hash": "c8b09e87b8812b3a937e59e77b79ba31",
+      "sizes": [
+        3921,
+        3920
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "393134300000000f4600000a7f00000a0c0000093e00000100008c82e69b89d0",
+        "check": "393134300000000f4500000a7e00000a0b0000093d0000010000f1b590bb8aab",
+        "be32_baseline": 256245760,
+        "be32_check": 256180224
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: c8b09e87b8812b3a937e59e77b79ba31\n-  interface hash: b58d46809379810cac53812af371ffc9\n+  interface hash: 1704c958a7641af1ea9c8f9959a5848e\n   export avails hash: bfedc8cad063dcb77f6dc3828762034c"
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Command/Undo.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "73be6d8f99780a9263e3d63c48aa16eb",
+      "check_interface_hash": "5c8f48027bbefc720e6cdfd3de5da694",
+      "baseline_ABI_hash": "60fa944519b018846b7d2efff90a41a2",
+      "check_ABI_hash": "60fa944519b018846b7d2efff90a41a2",
+      "sizes": [
+        7591,
+        7591
+      ],
+      "first_diff_offset": 31,
+      "region": {
+        "offset": 31,
+        "baseline": "00129000000100009295e0cbf9b19bdf73ebada8c5c4c7f5f163000000860300",
+        "check": "0012900000010000f2f8fbdda780d2c75c94cdf6f2bdfab7b60e000000860300",
+        "be32_baseline": 16777362,
+        "be32_check": 16777458
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 60fa944519b018846b7d2efff90a41a2\n-  interface hash: 73be6d8f99780a9263e3d63c48aa16eb\n+  interface hash: 5c8f48027bbefc720e6cdfd3de5da694\n   export avails hash: ee8695aeee6d81949bd7e6c96ccc7d63"
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Recover.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "87e46e0bb37cfbf3dac8bcfeab55207d",
+      "check_interface_hash": "2d63b3336c4086ff1fcb8357fd1beb1c",
+      "baseline_ABI_hash": "d2bcbf147e40a84692d56e6db2148359",
+      "check_ABI_hash": "d2bcbf147e40a84692d56e6db2148359",
+      "sizes": [
+        3647,
+        3645
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "393134300000000e340000096d000008e6000007ab0000010000f3f7f39bbbc1",
+        "check": "393134300000000e320000096b000008e4000007a90000010000ff8d82e2b6e6",
+        "be32_baseline": 238288896,
+        "be32_check": 238157824
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: d2bcbf147e40a84692d56e6db2148359\n-  interface hash: 87e46e0bb37cfbf3dac8bcfeab55207d\n+  interface hash: 2d63b3336c4086ff1fcb8357fd1beb1c\n   export avails hash: 8b1025fa2e4b0bd9922ea76d4cbd4d32"
+    },
+    {
+      "rel": "stage2/src/os-string-2.0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/os-string-2.0.8/build/System/OsString/Data/ByteString/Short/Internal.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "094bc64bf67c996fe620f71938ca4f39",
+      "check_interface_hash": "ffa588be783d70777a94da71bd334051",
+      "baseline_ABI_hash": "a89ce7b414d1dfa5d1b023b686c79722",
+      "check_ABI_hash": "a89ce7b414d1dfa5d1b023b686c79722",
+      "sizes": [
+        24322,
+        24322
+      ],
+      "first_diff_offset": 31,
+      "region": {
+        "offset": 31,
+        "baseline": "0049340000010000efb2f2b3bfc9f1a509b99ea9c693e3bd90e6010000006400",
+        "check": "0049340000010000f7e0f5c1e797e2d2ff01d180cde99bceb6ca7a0000006400",
+        "be32_baseline": 16777455,
+        "be32_check": 16777463
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: a89ce7b414d1dfa5d1b023b686c79722\n-  interface hash: 094bc64bf67c996fe620f71938ca4f39\n+  interface hash: ffa588be783d70777a94da71bd334051\n   export avails hash: 1d04080f318a8ef6ccbcc2cd144664c7"
+    },
+    {
+      "rel": "stage2/src/os-string-2.0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/os-string-2.0.8/build/System/OsString/Posix.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "b2bda03fa8c8c1918ea56fd4acdf40d0",
+      "check_interface_hash": "5904de7aa81cf2c8ca0f54baf6666f2a",
+      "baseline_ABI_hash": "8be675a4422752e8b7060eadab0fe65e",
+      "check_ABI_hash": "8be675a4422752e8b7060eadab0fe65e",
+      "sizes": [
+        30158,
+        30157
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "3931343000000075c300005ee5000056a70000526a00000100009183a3c6fa87",
+        "check": "3931343000000075c200005ee4000056a6000052690000010000c8e5f3c0aacf",
+        "be32_baseline": 1975713792,
+        "be32_check": 1975648256
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 8be675a4422752e8b7060eadab0fe65e\n-  interface hash: b2bda03fa8c8c1918ea56fd4acdf40d0\n+  interface hash: 5904de7aa81cf2c8ca0f54baf6666f2a\n   export avails hash: 9b73e5e4b036e67b19930075ee8da3d4"
+    },
+    {
+      "rel": "stage2/src/parsec-3.1.18.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/parsec-3.1.18.0/build/Text/Parsec/Prim.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "061d2aeaa4a086fda315c1422079645e",
+      "check_interface_hash": "2c100a346ade8bd3170bd53b08ecd321",
+      "baseline_ABI_hash": "c002818f97c9359f46f22abad1431531",
+      "check_ABI_hash": "c002818f97c9359f46f22abad1431531",
+      "sizes": [
+        76454,
+        76453
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "393134300000012a9b00010dfc000106450000ff150000010000fd8d82a5aadd",
+        "check": "393134300000012a9a00010dfb000106440000ff140000010000d397fad6c6c6",
+        "be32_baseline": 714801153,
+        "be32_check": 714735617
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: c002818f97c9359f46f22abad1431531\n-  interface hash: 061d2aeaa4a086fda315c1422079645e\n+  interface hash: 2c100a346ade8bd3170bd53b08ecd321\n   export avails hash: 04b2bf4aec8ad1ac997eca4985035d88"
+    },
+    {
+      "rel": "stage2/src/pretty-1.1.3.6/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/pretty-1.1.3.6/build/Text/PrettyPrint.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "32e73e4df07abdaea9590a2428081866",
+      "check_interface_hash": "87874332cd4c9878d6097d47e534d37b",
+      "baseline_ABI_hash": "4a390d03e997464c0d5fda69a0db9c1d",
+      "check_ABI_hash": "4a390d03e997464c0d5fda69a0db9c1d",
+      "sizes": [
+        4168,
+        4169
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "39313430000000103d00000a47000008ea000008ba0000010000aefbea83dfc9",
+        "check": "39313430000000103e00000a48000008eb000008bb0000010000f8b0b2eaace6",
+        "be32_baseline": 272433152,
+        "be32_check": 272498688
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 4a390d03e997464c0d5fda69a0db9c1d\n-  interface hash: 32e73e4df07abdaea9590a2428081866\n+  interface hash: 87874332cd4c9878d6097d47e534d37b\n   export avails hash: 1a68beefb210cd302b62ec940fe4e403"
+    },
+    {
+      "rel": "stage2/src/pretty-1.1.3.6/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/pretty-1.1.3.6/build/Text/PrettyPrint/Annotated/HughesPJ.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "60b3a3938f59b6de4fcbd7afb6253b87",
+      "check_interface_hash": "1ea3200f7eab0632e5d531f578e0321a",
+      "baseline_ABI_hash": "852d03305feb56a9d3fc5bd0e4d0ba6d",
+      "check_ABI_hash": "852d03305feb56a9d3fc5bd0e4d0ba6d",
+      "sizes": [
+        57839,
+        57840
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "39313430000000e1e40000c6180000ba5c0000a7820000010000deede6fab8f2",
+        "check": "39313430000000e1e50000c6190000ba5d0000a7830000010000b28cacf5f781",
+        "be32_baseline": 3789815808,
+        "be32_check": 3789881344
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 852d03305feb56a9d3fc5bd0e4d0ba6d\n-  interface hash: 60b3a3938f59b6de4fcbd7afb6253b87\n+  interface hash: 1ea3200f7eab0632e5d531f578e0321a\n   export avails hash: ccfdc53879e02c4a9c8577d6638241e9"
+    },
+    {
+      "rel": "stage2/src/process-1.6.29.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/process-1.6.29.0/build/System/Cmd.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "8965823fc227d93d5466f52cc1498d73",
+      "check_interface_hash": "1f546c47fa52dfc2ee37f7feb1ddbb55",
+      "baseline_ABI_hash": "d24cd72c51a0512980df76f47905a815",
+      "check_ABI_hash": "d24cd72c51a0512980df76f47905a815",
+      "sizes": [
+        2110,
+        2110
+      ],
+      "first_diff_offset": 31,
+      "region": {
+        "offset": 31,
+        "baseline": "0003530000010000bdb29f91fcc7e0b28901f39aa68acca5bdb3540000006301",
+        "check": "0003530000010000c2bfcbd2ff889baa1fd5f6f68eebfffd9bee010000006301",
+        "be32_baseline": 16777405,
+        "be32_check": 16777410
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: d24cd72c51a0512980df76f47905a815\n-  interface hash: 8965823fc227d93d5466f52cc1498d73\n+  interface hash: 1f546c47fa52dfc2ee37f7feb1ddbb55\n   export avails hash: ef0868c5576215729e5b28f2b8cbe5a3"
+    },
+    {
+      "rel": "stage2/src/process-1.6.29.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/process-1.6.29.0/build/System/Process.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "d2b406fe57df49ccb023c99f21d98290",
+      "check_interface_hash": "7efe742962f07dfa0b24e6a46ad9a665",
+      "baseline_ABI_hash": "db314e4be0da181063361e0e8f65e1ec",
+      "check_ABI_hash": "db314e4be0da181063361e0e8f65e1ec",
+      "sizes": [
+        30812,
+        30810
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "39313430000000785100005f98000058db000055510000010000cc93fdbee5df",
+        "check": "39313430000000784f00005f96000058d90000554f0000010000fafbc1979685",
+        "be32_baseline": 2018574336,
+        "be32_check": 2018443264
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: db314e4be0da181063361e0e8f65e1ec\n-  interface hash: d2b406fe57df49ccb023c99f21d98290\n+  interface hash: 7efe742962f07dfa0b24e6a46ad9a665\n   export avails hash: b9dee031e1424611ffe7c0cfda132d81"
+    },
+    {
+      "rel": "stage2/src/process-1.6.29.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/process-1.6.29.0/build/System/Process/Internals.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "dd1dccba260201609b25719d3bb03370",
+      "check_interface_hash": "ae9f72fbdbab1d7d7bd72cd04c03cb3f",
+      "baseline_ABI_hash": "6ef04400656adfbfe9f74a4fecbea339",
+      "check_ABI_hash": "6ef04400656adfbfe9f74a4fecbea339",
+      "sizes": [
+        13745,
+        13744
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "3931343000000035a6000025360000214c00001f0e0000010000e08288b0a297",
+        "check": "3931343000000035a5000025350000214b00001f0d0000010000fdbaacddbddf",
+        "be32_baseline": 900071424,
+        "be32_check": 900005888
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 6ef04400656adfbfe9f74a4fecbea339\n-  interface hash: dd1dccba260201609b25719d3bb03370\n+  interface hash: ae9f72fbdbab1d7d7bd72cd04c03cb3f\n   export avails hash: 5d1209c5fc756b4ef33524f70dd85fd7"
+    },
+    {
+      "rel": "stage2/src/semaphore-compat-1.0.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/semaphore-compat-1.0.0/build/System/Semaphore.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "47f392c79a75014a2b1e195c4b4adbb2",
+      "check_interface_hash": "84091d96b40520d63d682998dd1729f9",
+      "baseline_ABI_hash": "81034605ac8de9e95d988d406affc9fb",
+      "check_ABI_hash": "81034605ac8de9e95d988d406affc9fb",
+      "sizes": [
+        17405,
+        17406
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "3931343000000043f2000031a300002d7b00002a8c0000010000ca82d4d3f9d8",
+        "check": "3931343000000043f3000031a400002d7c00002a8d0000010000d6c194a0ebb2",
+        "be32_baseline": 1139933184,
+        "be32_check": 1139998720
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 81034605ac8de9e95d988d406affc9fb\n-  interface hash: 47f392c79a75014a2b1e195c4b4adbb2\n+  interface hash: 84091d96b40520d63d682998dd1729f9\n   export avails hash: a2871192c8d73056a87aea0da224734e"
+    },
+    {
+      "rel": "stage2/src/stm-2.5.3.1/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/stm-2.5.3.1/build/Control/Concurrent/STM.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "fb9e67e742f1a1d34bb64b999aa472bf",
+      "check_interface_hash": "a095fe446c2da58968df548380989d53",
+      "baseline_ABI_hash": "22e909a5d67a650dc3b627dffff8d356",
+      "check_ABI_hash": "22e909a5d67a650dc3b627dffff8d356",
+      "sizes": [
+        5023,
+        5023
+      ],
+      "first_diff_offset": 31,
+      "region": {
+        "offset": 31,
+        "baseline": "000a950000010000d3c3c697f4fc99cffb01bfe591d599f392db4b0000005807",
+        "check": "000a95000001000089cbb6e1c6c8ffcaa001d3bae284b890d5ef680000005807",
+        "be32_baseline": 16777427,
+        "be32_check": 16777353
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 22e909a5d67a650dc3b627dffff8d356\n-  interface hash: fb9e67e742f1a1d34bb64b999aa472bf\n+  interface hash: a095fe446c2da58968df548380989d53\n   export avails hash: c58f935d8aadb35ddce11bd32febc730"
+    },
+    {
+      "rel": "stage2/src/stm-2.5.3.1/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/stm-2.5.3.1/build/Control/Concurrent/STM/TBQueue.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "1755ed00d07e958a837588d680e79bc3",
+      "check_interface_hash": "053fe74e1321df8f0cf6c910eea2269b",
+      "baseline_ABI_hash": "0657c47a1e308cea6c6c5d071d85b39e",
+      "check_ABI_hash": "0657c47a1e308cea6c6c5d071d85b39e",
+      "sizes": [
+        12747,
+        12746
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "3931343000000031c000002a1a00002895000026d300000100008aabfa838da0",
+        "check": "3931343000000031bf00002a1900002894000026d200000100008fbf8799e1e9",
+        "be32_baseline": 834666496,
+        "be32_check": 834600960
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 0657c47a1e308cea6c6c5d071d85b39e\n-  interface hash: 1755ed00d07e958a837588d680e79bc3\n+  interface hash: 053fe74e1321df8f0cf6c910eea2269b\n   export avails hash: 0ee6cf1e9586dc4a662455eddeb7963a"
+    },
+    {
+      "rel": "stage2/src/stm-2.5.3.1/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/stm-2.5.3.1/build/Control/Monad/STM.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "27f8159f8f94221c53d5594687b89c56",
+      "check_interface_hash": "cbc33188c62eda371c66627409ecbe51",
+      "baseline_ABI_hash": "ff81bd18c1c9024553745a4f789a1f72",
+      "check_ABI_hash": "ff81bd18c1c9024553745a4f789a1f72",
+      "sizes": [
+        3500,
+        3501
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "393134300000000da100000936000008910000079000000100009cc4d0fcf8b3",
+        "check": "393134300000000da20000093700000892000007910000010000b7b4bbb18cb1",
+        "be32_baseline": 228655104,
+        "be32_check": 228720640
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: ff81bd18c1c9024553745a4f789a1f72\n-  interface hash: 27f8159f8f94221c53d5594687b89c56\n+  interface hash: cbc33188c62eda371c66627409ecbe51\n   export avails hash: ec8871b27b46e9d4b4799c3dee8551b1"
+    },
+    {
+      "rel": "stage2/src/template-haskell-lift-0.1.0.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/template-haskell-lift-0.1.0.0/build/Language/Haskell/TH/Lift.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "b42603bf19f5e509e016d28db87f67aa",
+      "check_interface_hash": "6aadf4d5fbfdbc129c18fd14c7dd3b08",
+      "baseline_ABI_hash": "6588642cf3a7ceeacf863545c8eec08c",
+      "check_ABI_hash": "6588642cf3a7ceeacf863545c8eec08c",
+      "sizes": [
+        4126,
+        4125
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "39313430000000101300000ab1000009df000008bd000001000089cad7cff1f7",
+        "check": "39313430000000101200000ab0000009de000008bc000001000092f8f6dfdf9a",
+        "be32_baseline": 269680640,
+        "be32_check": 269615104
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 6588642cf3a7ceeacf863545c8eec08c\n-  interface hash: b42603bf19f5e509e016d28db87f67aa\n+  interface hash: 6aadf4d5fbfdbc129c18fd14c7dd3b08\n   export avails hash: c2ec798bdd420858b336263bf6ed42a3"
+    },
+    {
+      "rel": "stage2/src/template-haskell-quasiquoter-0.1.0.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/template-haskell-quasiquoter-0.1.0.0/build/Language/Haskell/TH/QuasiQuoter.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "ce0700af488ffa70443e059307acbc33",
+      "check_interface_hash": "087dfad6bc9339214f2e4eedb09aafbc",
+      "baseline_ABI_hash": "522df82435a18c777d82c62ef5668455",
+      "check_ABI_hash": "522df82435a18c777d82c62ef5668455",
+      "sizes": [
+        5984,
+        5983
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "393134300000001755000010d500000fef00000ebb0000010000f0f4bfc4f495",
+        "check": "393134300000001754000010d400000fee00000eba0000010000a1f2cce4ebda",
+        "be32_baseline": 391446528,
+        "be32_check": 391380992
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 522df82435a18c777d82c62ef5668455\n-  interface hash: ce0700af488ffa70443e059307acbc33\n+  interface hash: 087dfad6bc9339214f2e4eedb09aafbc\n   export avails hash: 2d7a70ac6a6091f136ddf9567e72a8cf"
+    },
+    {
+      "rel": "stage2/src/terminfo-0.4.1.7/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/terminfo-0.4.1.7/build/System/Console/Terminfo.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "338d8f8c76d3ea8cfc963e9d470a14a9",
+      "check_interface_hash": "aa3e99240272c66616418924313c576b",
+      "baseline_ABI_hash": "17648dda615bcf769a56dd3d1c7972bd",
+      "check_ABI_hash": "17648dda615bcf769a56dd3d1c7972bd",
+      "sizes": [
+        6795,
+        6795
+      ],
+      "first_diff_offset": 31,
+      "region": {
+        "offset": 31,
+        "baseline": "000f0500000100008cd5cfb6c7f1e3c633a9a9a8b8d4d38fcbfc010000005806",
+        "check": "000f050000010000e68ccb93c0a4a69faa01ebaef189c3a4e2a0160000005806",
+        "be32_baseline": 16777356,
+        "be32_check": 16777446
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 17648dda615bcf769a56dd3d1c7972bd\n-  interface hash: 338d8f8c76d3ea8cfc963e9d470a14a9\n+  interface hash: aa3e99240272c66616418924313c576b\n   export avails hash: 031a63e5a153f5822a7a0a3584d8a49b"
+    },
+    {
+      "rel": "stage2/src/terminfo-0.4.1.7/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/terminfo-0.4.1.7/build/System/Console/Terminfo/Color.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "b8fde0ebc3efb297621e6b34d5fa72a5",
+      "check_interface_hash": "6cf49cf411393f782797ce8e213e53a7",
+      "baseline_ABI_hash": "0ac403809c2696c1b970859387138928",
+      "check_ABI_hash": "0ac403809c2696c1b970859387138928",
+      "sizes": [
+        16680,
+        16679
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "39313430000000411d0000354a0000320100002f81000001000097e5be9fbc9d",
+        "check": "39313430000000411c000035490000320000002f800000010000f8fee489c19e",
+        "be32_baseline": 1092419584,
+        "be32_check": 1092354048
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 0ac403809c2696c1b970859387138928\n-  interface hash: b8fde0ebc3efb297621e6b34d5fa72a5\n+  interface hash: 6cf49cf411393f782797ce8e213e53a7\n   export avails hash: 32c06ced519cc1c2ad9e44145f8c4a19"
+    },
+    {
+      "rel": "stage2/src/text-2.1.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/text-2.1.3/build/Data/Text.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "f4e711998196062f34ab32a0b769ca5e",
+      "check_interface_hash": "432ef13863090216afb22faec70e12c2",
+      "baseline_ABI_hash": "4f0bbae2c953c9c3d96a71e9010be482",
+      "check_ABI_hash": "4f0bbae2c953c9c3d96a71e9010be482",
+      "sizes": [
+        161193,
+        161193
+      ],
+      "first_diff_offset": 31,
+      "region": {
+        "offset": 31,
+        "baseline": "02346e0000010000af8cd88c98b3c4f3f401de94a7bb8bd4ccd534000000d611",
+        "check": "02346e00000100009684a49886a7bc9743c2a5b8b8ecf58bd9af01000000d611",
+        "be32_baseline": 16777391,
+        "be32_check": 16777366
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 4f0bbae2c953c9c3d96a71e9010be482\n-  interface hash: f4e711998196062f34ab32a0b769ca5e\n+  interface hash: 432ef13863090216afb22faec70e12c2\n   export avails hash: 54cff7b96954254880295b6f58302f76"
+    },
+    {
+      "rel": "stage2/src/text-2.1.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/text-2.1.3/build/Data/Text/IO.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "c6aa9df0ddc054279b0242424d0cb379",
+      "check_interface_hash": "7b06d2b887cfe382192b98c56a1abe02",
+      "baseline_ABI_hash": "b62c5ded9072969a5dce46f643e6b7b0",
+      "check_ABI_hash": "b62c5ded9072969a5dce46f643e6b7b0",
+      "sizes": [
+        11110,
+        11108
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "393134300000002b5b00001c3400001810000016790000010000a7a881ee8dbe",
+        "check": "393134300000002b5900001c320000180e00001677000001000082c7bfbe88d7",
+        "be32_baseline": 727384064,
+        "be32_check": 727252992
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: b62c5ded9072969a5dce46f643e6b7b0\n-  interface hash: c6aa9df0ddc054279b0242424d0cb379\n+  interface hash: 7b06d2b887cfe382192b98c56a1abe02\n   export avails hash: b16c809a68a434f4b70d8e16ddcae4ae"
+    },
+    {
+      "rel": "stage2/src/text-2.1.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/text-2.1.3/build/Data/Text/Internal/ByteStringCompat.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "2919c815b879cbea1cb1cf4cbe955a2c",
+      "check_interface_hash": "948df652c97a7c52fd8ccac0818802ed",
+      "baseline_ABI_hash": "c0dfc2dcfc3bb7bec79313b3b268161d",
+      "check_ABI_hash": "c0dfc2dcfc3bb7bec79313b3b268161d",
+      "sizes": [
+        2749,
+        2751
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "393134300000000ab2000005a900000559000004e00000010000ea97e7c3db82",
+        "check": "393134300000000ab4000005ab0000055b000004e20000010000d2f8e9cbacca",
+        "be32_baseline": 179437568,
+        "be32_check": 179568640
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: c0dfc2dcfc3bb7bec79313b3b268161d\n-  interface hash: 2919c815b879cbea1cb1cf4cbe955a2c\n+  interface hash: 948df652c97a7c52fd8ccac0818802ed\n   export avails hash: 8f4afd081c41b357735bd6bdc80586e4"
+    },
+    {
+      "rel": "stage2/src/text-2.1.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/text-2.1.3/build/Data/Text/Internal/Fusion.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "1f48c9638d316b6f54981a011e8b87e8",
+      "check_interface_hash": "f85aa06b6c990abc4b455afe68610a0a",
+      "baseline_ABI_hash": "143228592216f64f9d45420ccfa8e0d6",
+      "check_ABI_hash": "143228592216f64f9d45420ccfa8e0d6",
+      "sizes": [
+        22601,
+        22602
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "39313430000000583e00004d1c00004ab10000487c0000010000efd6c5e9b8ac",
+        "check": "39313430000000583f00004d1d00004ab20000487d0000010000bc95e4e4b68d",
+        "be32_baseline": 1480458240,
+        "be32_check": 1480523776
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 143228592216f64f9d45420ccfa8e0d6\n-  interface hash: 1f48c9638d316b6f54981a011e8b87e8\n+  interface hash: f85aa06b6c990abc4b455afe68610a0a\n   export avails hash: 9a37bdc5fd9adf058579807c3b6ae0d4"
+    },
+    {
+      "rel": "stage2/src/text-2.1.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/text-2.1.3/build/Data/Text/Internal/Measure.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "c7788fdd9736bbbb09d65a0ce23ec847",
+      "check_interface_hash": "861e0997eb046e5bcf950912a6df87ea",
+      "baseline_ABI_hash": "97cc7375efa5d6f90994b88f42d584f3",
+      "check_ABI_hash": "97cc7375efa5d6f90994b88f42d584f3",
+      "sizes": [
+        2488,
+        2489
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "3931343000000009ad0000059600000541000004870000010000bbf7dab9d9fb",
+        "check": "3931343000000009ae0000059700000542000004880000010000dbdc91d8feb2",
+        "be32_baseline": 162332672,
+        "be32_check": 162398208
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 97cc7375efa5d6f90994b88f42d584f3\n-  interface hash: c7788fdd9736bbbb09d65a0ce23ec847\n+  interface hash: 861e0997eb046e5bcf950912a6df87ea\n   export avails hash: e8dbd66cff4f0cd0674d019cf2c88f4e"
+    },
+    {
+      "rel": "stage2/src/text-2.1.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/text-2.1.3/build/Data/Text/Internal/Transformation.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "e12850798708bd86daafd314958b4c14",
+      "check_interface_hash": "8fde9bf07b2cbd70f06029339986cb53",
+      "baseline_ABI_hash": "52a2bdcf6e4043969ce03a67c6e2d719",
+      "check_ABI_hash": "52a2bdcf6e4043969ce03a67c6e2d719",
+      "sizes": [
+        20586,
+        20586
+      ],
+      "first_diff_offset": 31,
+      "region": {
+        "offset": 31,
+        "baseline": "004448000001000086fba2b8988f9494e1019498adacc9e2f4d7da0100000065",
+        "check": "0044480000010000f0fab2d987fea6ef8f01d3969bccb9a68ab0f00100000065",
+        "be32_baseline": 16777350,
+        "be32_check": 16777456
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: 52a2bdcf6e4043969ce03a67c6e2d719\n-  interface hash: e12850798708bd86daafd314958b4c14\n+  interface hash: 8fde9bf07b2cbd70f06029339986cb53\n   export avails hash: ecc5b49b163cdea6026cb093b1189b93"
+    },
+    {
+      "rel": "stage2/src/text-2.1.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/text-2.1.3/build/Data/Text/Lazy/Builder.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "ab6533fd5bcf6ee5517ec51b158eee96",
+      "check_interface_hash": "0bba50f210545096ecf3054d3e60d2d6",
+      "baseline_ABI_hash": "bcf1e700ac9abeb3ef7cdc3daea60273",
+      "check_ABI_hash": "bcf1e700ac9abeb3ef7cdc3daea60273",
+      "sizes": [
+        2851,
+        2851
+      ],
+      "first_diff_offset": 31,
+      "region": {
+        "offset": 31,
+        "baseline": "00042e0000010000e5ddbdded5ffccb2ab0196ddbbacb1a3b1bf510000009c01",
+        "check": "00042e000001000096a1d182a19e94dd0bd6a583f3d3a9c1f9ec010000009c01",
+        "be32_baseline": 16777445,
+        "be32_check": 16777366
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: bcf1e700ac9abeb3ef7cdc3daea60273\n-  interface hash: ab6533fd5bcf6ee5517ec51b158eee96\n+  interface hash: 0bba50f210545096ecf3054d3e60d2d6\n   export avails hash: 806366132e8d2a2a5f92e6dc5bc7e9b0"
+    },
+    {
+      "rel": "stage2/src/text-2.1.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/text-2.1.3/build/Data/Text/Lazy/Read.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "653ca668e966fba2d9cb30fff8a20ed5",
+      "check_interface_hash": "272505531af62f7671181121c223aa4d",
+      "baseline_ABI_hash": "cf020cafb52ac1368f9dbb43c8fb7f17",
+      "check_ABI_hash": "cf020cafb52ac1368f9dbb43c8fb7f17",
+      "sizes": [
+        25554,
+        25553
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "3931343000000063c7000050f200004d5d0000485b0000010000a2f79bcb8ecd",
+        "check": "3931343000000063c6000050f100004d5c0000485a0000010000f6ded8d7b1aa",
+        "be32_baseline": 1673986048,
+        "be32_check": 1673920512
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: cf020cafb52ac1368f9dbb43c8fb7f17\n-  interface hash: 653ca668e966fba2d9cb30fff8a20ed5\n+  interface hash: 272505531af62f7671181121c223aa4d\n   export avails hash: dea8d77c6ab1e703f14fd7501a7bc64a"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Clock/Internal/CTimeval.hi",
+      "corrected_class": "iface_hash_differs_abi_src_opt_equal",
+      "baseline_interface_hash": "2a9a3572db6751b3384e51e55a35801a",
+      "check_interface_hash": "ba5cce72aad1a7a7889f015106dc43de",
+      "baseline_ABI_hash": "d59f9d5f135524e6e026bc2f5c3c53e4",
+      "check_ABI_hash": "d59f9d5f135524e6e026bc2f5c3c53e4",
+      "sizes": [
+        7227,
+        7229
+      ],
+      "first_diff_offset": 13,
+      "region": {
+        "offset": 13,
+        "baseline": "393134300000001c300000154400001440000012af0000010000b3a39ddbadae",
+        "check": "393134300000001c320000154600001442000012b10000010000a7cfc6d6aace",
+        "be32_baseline": 472907776,
+        "be32_check": 473038848
+      },
+      "full_show_iface_equal": false,
+      "norm_show_iface_equal": false,
+      "import_hash_set_equal": true,
+      "import_hash_symmetric_diff_n": 0,
+      "line_diff_kinds": {
+        "hash_line": 2
+      },
+      "norm_diff_excerpt": "--- \n+++ \n@@ -8,3 +8,3 @@\n   ABI hash: d59f9d5f135524e6e026bc2f5c3c53e4\n-  interface hash: 2a9a3572db6751b3384e51e55a35801a\n+  interface hash: ba5cce72aad1a7a7889f015106dc43de\n   export avails hash: 7e60bf8f3311a37db7f228b4f3665860"
+    }
+  ],
+  "inferences": [
+    "FACT correction: entire 140000Z 'semantic_hashes_equal_byte_diff' set (200) is iface_hash_differs_abi_src_opt_equal under a parser that reads 9140 'interface hash'",
+    "Deep sample 50/50: normalized show-iface differs ONLY on the 'interface hash' line; ABI/src/opt/flags/orphan/hpc/plugin equal; import-usage fingerprint sets equal",
+    "Byte first-diff offsets cluster at 13 (138) and 31 (62); nearby BE32 deltas often \u00b165536/\u00b1131072 \u2014 consistent with a high-halfword field near the version header, not store-path embeds alone",
+    "Store paths appear in 199/200 binaries but store-path normalization closes 0/199 \u2014 residual is not solely embedded $out hash spelling"
+  ],
+  "facts": [
+    "prior_semantic_like_n=200",
+    "corrected_classes={'abi_iface_propagation_src_equal': 71, 'iface_hash_differs_abi_src_opt_equal': 200}",
+    "dominant_first_diff_offset=[(13, 138)]",
+    "store_embed_closes_byte_diff=0/199",
+    "deep_sample_line_diff_kinds_sum={hash_line:100} only",
+    "deep_sample_import_hash_set_equal=50/50"
+  ]
+}

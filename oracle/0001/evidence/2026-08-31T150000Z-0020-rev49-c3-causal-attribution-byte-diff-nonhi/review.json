@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-08-31T150000Z-0020-rev49-c3-causal-attribution-byte-diff-nonhi-adversarial-review",
+  "reviewer": "independent-subagent",
+  "subject": "2026-08-31T150000Z-0020-rev49-c3-causal-attribution-byte-diff-nonhi",
+  "prior_review": "2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "causal_lever_proven": false,
+  "ac6": false,
+  "push": false,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "fix_permitted": false,
+  "design_proposal_permitted": true,
+  "verified_facts": [
+    "140000Z HASH_RE missed 9140 'interface hash'; iface_eq vacuously true for 200 semantic_hashes_equal_byte_diff",
+    "corrected class iface_hash_differs_abi_src_opt_equal for all 200; det-src census 71+200",
+    "deep sample 50/50 only interface hash printed-field diff; import fingerprint sets equal; ABI/src/opt equal (probes + 5 live show-iface)",
+    "first_diff_offset histogram 13:138 and 31:62 on full 200; BE32 off12 deltas often multiples of 65536",
+    "store_path_in_binary 199/200; equal_after_store_norm 0/199",
+    "non_hi other_binary_or_text 118 reproduced; cabal_cache_build_file 73; store norm closes 0/117",
+    "140000Z other 111 + text_or_binary_with_store_embed 7 = 118 under 150000Z coarse classifier",
+    "conclusion causal_lever_proven false; implementation/retry/fix false; ac6 false"
+  ],
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "P2",
+      "label": "fact",
+      "summary": "run_attribution.stdout/script under-emit vs enriched conclusion.json and hi-byte-diff-attribution.json inferences"
+    },
+    {
+      "id": "F2",
+      "severity": "P2",
+      "label": "fact",
+      "summary": "111 to 118 is dropped text_or_binary_with_store_embed label merge not basename edge cases"
+    },
+    {
+      "id": "F3",
+      "severity": "P2",
+      "label": "fact",
+      "summary": "deep-sample probes omit src/opt/orphan/hpc/plugin fields; equality via class/excerpts only"
+    },
+    {
+      "id": "F4",
+      "severity": "P3",
+      "label": "inference",
+      "summary": "conclusion.json omits design_proposal_permitted field"
+    },
+    {
+      "id": "F5",
+      "severity": "P3",
+      "label": "hypothesis",
+      "summary": "offset-13 high-halfword BE32 story remains inference not lever"
+    }
+  ],
+  "p0": [],
+  "p1": [],
+  "p2": [
+    "stdout/script vs enriched JSON provenance drift (F1)",
+    "111 to 118 classifier-merge framing (F2)",
+    "deep-sample probes omit src/opt fields (F3)"
+  ],
+  "p3": [
+    "design_proposal_permitted omitted from conclusion (F4)",
+    "BE32 high-halfword inference only (F5)"
+  ],
+  "p0_count": 0,
+  "p1_count": 0,
+  "p2_count": 3,
+  "p3_count": 2,
+  "key_findings_count": 5,
+  "errata": [
+    "Align run_attribution.py emitter and stdout with enriched conclusion/hi JSON or regenerate from single source",
+    "Document 111+7 store-embed merge as the 118 other count source",
+    "Record src/opt (and sibling hashes) explicitly on deep-sample probe rows"
+  ],
+  "140000Z_errata_closure": {
+    "F2_byte_diff_mechanism_sample_only": "superseded_full_offset_census_and_deep_sample_class_correction",
+    "F3_norm_text_vs_hash_equal": "explained_missed_interface_hash_parser",
+    "F5_non_hi_coarse_111": "refined_118_with_tag_breakdown_framing_errata"
+  },
+  "next_action": "Bounded read-only design for interface-hash input/determinism characterization on the 200 host-shadow .hi; no implementation retry fix or AC6 until reviewed",
+  "text": "ACCEPT-WITH-ERRATA. Parser correction and attribution claims verify on preserved outs; causal lever not proven. design_proposal_permitted true for further read-only iface-hash causality design only."
+}
