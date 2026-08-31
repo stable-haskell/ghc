@@ -15,6 +15,8 @@ b8af1202200b590b1728f648b45bd15db4ea51697ba083a076a4dbf64e7458da  ./retry-packag
 9634eceb4245a651b826a178e887c5fec5772459a98363fa369c1371c618837d  ./serial-gates/post-harvest-make-check-FINAL.log
 9634eceb4245a651b826a178e887c5fec5772459a98363fa369c1371c618837d  ./serial-gates/post-harvest-make-ready-20260831T120031Z.log
 9634eceb4245a651b826a178e887c5fec5772459a98363fa369c1371c618837d  ./serial-gates/post-harvest-make-ready-FINAL.log
+9143dddba698bb2c4ae0f426d3bcce0129ad4a0d0e285bdba11d62ec0a9954f3  ./serial-gates/post-hash-make-check-20260831T120344Z.log
+9143dddba698bb2c4ae0f426d3bcce0129ad4a0d0e285bdba11d62ec0a9954f3  ./serial-gates/post-hash-make-ready-20260831T120344Z.log
 0a64ba5ef9beceed12102b059e1c6c6a75add4c2e203ae5e8e11f399f18e8f11  ./supervise_nix_build.py
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./supervise-nohup.out
 1c50192868c8e964f814b70d71aa8a37e48d11e23a747bbfce22185cd375bad9  ./supervise-nohup.pid

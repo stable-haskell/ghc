@@ -1,0 +1,21 @@
+handoff validation FAILED
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/AUTHORIZED.consumed
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/conclusion.json
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/harvest/first-realization-harvest.json
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/launch-command.json
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/nix-build.log
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/nix-build.stderr.log
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/reattach-nohup.out
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/reattach-note.json
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/reattach_supervise.py
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/serial-gates/post-harvest-make-check-20260831T120031Z.log
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/serial-gates/post-harvest-make-check-FINAL.log
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/serial-gates/post-harvest-make-ready-20260831T120031Z.log
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/serial-gates/post-harvest-make-ready-FINAL.log
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/supervise-nohup.out
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/supervise-nohup.pid
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/supervise.pid
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/supervise.stdout
+- manifest missing file oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/wrapper.log
+- manifest file_count mismatch
+make: *** [validate] Error 1
