@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5429,
+  "file_count": 5434,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 150667,
-      "sha256": "2c117d7871003623042b5f7669935f48ad77c6ace162c7ce19d2d7457d25ffb0"
+      "bytes": 150616,
+      "sha256": "963d152f0704c4e3e3f69d78c19cedab500d234c2db3aabf0791821a9fe8334f"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -25656,8 +25656,8 @@
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/DESIGN.md",
-      "bytes": 5330,
-      "sha256": "3c6120f88ecbc61e540afabf3affa3ecd62a9f995c16d520a6dc6b7d700c08bf"
+      "bytes": 4648,
+      "sha256": "0f848af21d217a054ec629ae030b150bd84a13f1d570189c6bd4041940a6b178"
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/README.md",
@@ -25665,24 +25665,39 @@
       "sha256": "9fb8b71889a5ec04fe21d2096f5f18572fe57cdf6ed05754d1704eceec11c5d3"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/REVIEW.md",
+      "bytes": 5897,
+      "sha256": "2132dd46c59d576afd487f5387a4884c6b4bb2eb28dc0e00bc68c0f8b21d557e"
+    },
+    {
       "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/SHA256SUMS",
-      "bytes": 627,
-      "sha256": "f8a6dfd05978476b20fbbf8efc045e5e56f85ecce315dcd1f91925bad4573908"
+      "bytes": 1098,
+      "sha256": "8c84534e7f8dae6158137beb3bcd2a47823c653d25eee1184b785f4f853af146"
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/conclusion.json",
-      "bytes": 1305,
-      "sha256": "5e9a53c8396cf1f34177fb061e578fe1209635d8dbbe08ac5ca27710222f8978"
+      "bytes": 2008,
+      "sha256": "ad84a566e1464fdf2c7a8f365a8485be12f57452f26fb748d7599c1a9cdaf072"
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/design.json",
-      "bytes": 2728,
-      "sha256": "27179a02c29b5f9d724a690cdc19eac36f8502180219bdcde139c5cecc145cbe"
+      "bytes": 1938,
+      "sha256": "f5640cd25bdaf429ee43fed643286f0f28ee71115db9e5ca30cdff1e7dc7915b"
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/printed-deps-census.json",
-      "bytes": 9961,
-      "sha256": "fe5aa589514b10d2ad9021f447dfdfe6b5b5b1db6b8497f705b14780d776b164"
+      "bytes": 41376,
+      "sha256": "d861ee8988cfad9109f7d33d62c3c330fc00c697ed408e3a041c18130b2bcb99"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/review.json",
+      "bytes": 3387,
+      "sha256": "bf7d60abd2bfcc17c44174d0682ff39b02042eec3d3d0380490a0a96ddf1909e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/run_printed_deps_census.py",
+      "bytes": 6525,
+      "sha256": "98b4cfa1da304d01d9847fec0975dfc8e0f79ca09b3cc9def480fb84f87665eb"
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/serial-gates/post-design-make-check-FINAL.log",
@@ -25693,6 +25708,16 @@
       "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/serial-gates/post-design-make-ready-FINAL.log",
       "bytes": 100260,
       "sha256": "b1d5477440fb9c9c4081cd3c4de0a0549fd89113faa4a362b7a04850eda3ea3d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/serial-gates/post-errata-make-check-FINAL.log",
+      "bytes": 99833,
+      "sha256": "13e88597695cdb15746104ce94946bd02aef420b9e3a2ac2f2f3621a28907e07"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/serial-gates/post-errata-make-ready-FINAL.log",
+      "bytes": 100261,
+      "sha256": "13aed4cd3032e83cb6eff057182214260b1a63526c06a69c6810c8c272dd8632"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "kind": "iface-hash-input-design-conclusion",
   "not_an_oracle": true,
   "package_id": "2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design",
@@ -8,8 +8,10 @@
     "2026-08-21T085000Z-0020-hi-semantic-diff/sources-ghc/GHC.Iface.Recomp.iface_hash.hs",
     "2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence"
   ],
-  "observation": "For the 50 deep-sample host-shadow modules, normalized show-iface text matches except the interface hash line; printed deps/import fingerprints match; check show-iface cites baseline $out only. Interface-hash delta is therefore outside currently printed fingerprint inputs.",
-  "design_claim": "Next work is falsifying read-only decode/recompute of mi_abi_mod_hash / mi_self_recomp_info / mi_deps (E1–E5 in DESIGN.md). No lever named.",
+  "observation": "For the 50 deep-sample host-shadow modules, normalized show-iface text matches except the interface hash line; printed import fingerprints and UsageFile/addDependentFile projections match; check show-iface cites baseline $out only. This does not prove mi_self_recomp_info or mi_deps equality. The interface-hash delta is unexplained by printed projections and may still sit in unprinted self-recomp/deps structure or fingerprint serialization — not outside the fingerprint inputs.",
+  "design_claim": "Next work is falsifying read-only decode/recompute preferring E4 then E2. No lever named.",
+  "formula_verified": true,
+  "printed_census_cannot_prove_mi_self_recomp_or_mi_deps_equality": true,
   "causal_lever_proven": false,
   "causal_lever_candidates": [],
   "implementation_permitted": false,
@@ -19,5 +21,13 @@
   "design_proposal_permitted": true,
   "ac6": false,
   "push": false,
-  "next": "Independent review of this design; then at most one bounded read-only E1/E2/E4 probe package. No Rule-14 until a lever is proven and reviewed."
+  "errata_f1_f6_resolved": {
+    "F1": "conclusion rewritten: unexplained by printed projections; may still be unprinted tuple structure",
+    "F2": "census embeds all 50 rows via run_printed_deps_census.py",
+    "F3": "UsageFile/usages attributed to mi_self_recomp_info; mi_deps separate",
+    "F4": "usg_file_label and dep_sig_mods_ named in census/DESIGN gaps",
+    "F5": "ABI accessor candidate demoted to sanity check",
+    "F6": "preferred order E4 then E2"
+  },
+  "next": "After this errata commit: one bounded read-only E4/E2 probe package. No Rule-14 until a lever is proven and reviewed."
 }

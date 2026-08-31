@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design-adversarial-review",
+  "reviewer": "independent-subagent",
+  "subject": "2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design",
+  "prior_review": "2026-08-31T150000Z-0020-rev49-c3-causal-attribution-byte-diff-nonhi",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "causal_lever_proven": false,
+  "ac6": false,
+  "push": false,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "fix_permitted": false,
+  "build_permitted": false,
+  "rule14_authorized": false,
+  "formula_verified": true,
+  "formula_evidence": [
+    "pin GHC.Iface.Recomp.iface_hash.hs matches live .cache/ghc-native/.../Recomp.hs L1213-1224",
+    "components: mi_abi_mod_hash, mi_self_recomp_info, mi_deps",
+    "write-site: completePartialModIface -> mi_iface_hash_; show-iface prints interface hash"
+  ],
+  "printed_census_cannot_prove_mi_self_recomp_or_mi_deps_equality": true,
+  "printed_census_equality_scope": "show-iface projections only (import fp sets, addDependentFile path/hash lines, printed sibling hashes)",
+  "structural_gaps_cited": [
+    "UsageFile/addDependentFile in mi_sr_usages under mi_self_recomp_info not mi_deps",
+    "pprUsage UsageFile omits usg_file_label (Binary-serialized)",
+    "pprDeps omits dep_sig_mods_",
+    "self-recomp flag detail fingerprint-only without -fwrite-if-self-recomp-flags"
+  ],
+  "findings": [
+    {"id": "F1", "severity": "P1", "label": "fact", "summary": "conclusion.json overclaims delta outside printed fingerprint inputs"},
+    {"id": "F2", "severity": "P1", "label": "fact", "summary": "printed-deps-census claims 50/50 but embeds only 12 samples; no producer script"},
+    {"id": "F3", "severity": "P1", "label": "fact", "summary": "UsageFile/addDependentFile mis-attributed to mi_deps in candidates and dep_* census names"},
+    {"id": "F4", "severity": "P2", "label": "fact", "summary": "unprinted Binary fields usg_file_label and dep_sig_mods_ not cited as census limits"},
+    {"id": "F5", "severity": "P2", "label": "inference", "summary": "candidate mi_abi_mod_hash vs printed ABI largely moot given accessor identity and equal printed ABI"},
+    {"id": "F6", "severity": "P3", "label": "inference", "summary": "smallest input-class falsifier is E4/E2 not E1 binary strip"}
+  ],
+  "p0_count": 0,
+  "p1_count": 3,
+  "p2_count": 2,
+  "p3_count": 1,
+  "errata": [
+    "Rewrite conclusion observation to match DESIGN.md section 2 wording",
+    "Embed all 50 census samples; add producer script; explicit non-claim for mi_self_recomp_info/mi_deps equality",
+    "Split UsageFile/usages under self-recomp from mi_deps; rename fields; demote candidate 3; prefer E4/E2"
+  ],
+  "errata_f1_f6_resolved": true,
+  "next_action": "After errata commit: one bounded read-only E4 and/or E2 probe package; no Rule-14, implementation, fix, build, AC6, or push",
+  "smallest_next_experiment_permitted_after_acceptance": true,
+  "smallest_next_experiment": "read-only E4 structural decode of mi_self_recomp_info vs mi_deps and/or E2 ModIface fingerprint recompute on small N",
+  "text": "ACCEPT-WITH-ERRATA (F1–F6 to be closed by errata commit). Formula verified; permissions closed; printed census cannot prove mi_self_recomp_info/mi_deps equality."
+}

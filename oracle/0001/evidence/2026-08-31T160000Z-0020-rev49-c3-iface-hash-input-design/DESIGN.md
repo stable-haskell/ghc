@@ -4,7 +4,9 @@
 ## 1. Fingerprint formula (FACT — pinned GHC excerpt)
 
 From `stable-ghc-9.14` `GHC.Iface.Recomp` (evidence
-`2026-08-21T085000Z-…/GHC.Iface.Recomp.iface_hash.hs`):
+`2026-08-21T085000Z-…/GHC.Iface.Recomp.iface_hash.hs`; verified against
+live `.cache/ghc-native/src/compiler/GHC/Iface/Recomp.hs` L1213–1224 at
+`2c2ebfa8…`):
 
 ```text
 iface_hash = computeFingerprint putNameLiterally
@@ -13,12 +15,12 @@ iface_hash = computeFingerprint putNameLiterally
                , mi_deps iface0 )
 ```
 
-Comment in-tree: depends on ABI hash, self-recomp-affecting info
-(including module-level annotations), and deps (home/external packages,
-dependent files).
+Write-site: `completePartialModIface` stores `mi_iface_hash_`; show-iface
+prints `interface hash:`.
 
-Write-site: `completePartialModIface` stores `mi_iface_hash` into the
-`.hi` header that show-iface prints as `interface hash`.
+Accessor note: `mi_mod_hash = mi_abi_mod_hash` (ModIface); printed `ABI hash`
+equality already implies the fingerprinted ABI component matches between outs
+for these modules (candidate demoted below).
 
 ## 2. Observed residual (FACT — 150000Z + 160000Z census)
 
@@ -30,69 +32,63 @@ On preserved outs `hm27f8b1…` vs `1zczfqng…`, for the 200 prior
 |---|---|
 | Printed ABI/src/opt/flags/orphan/hpc/plugin equal (deep sample 50/50) | FACT |
 | Import-usage fingerprint **sets** equal | FACT |
-| Normalized show-iface text equal **except** the `interface hash` line (50/50) | FACT (160000Z census) |
-| `addDependentFile` path sequence equal under store-norm; content hashes equal (50/50) | FACT |
-| Check show-iface mentions **baseline** `$out` hash in 50/50; check `$out` in 0/50 | FACT |
+| Normalized show-iface text equal **except** the `interface hash` line (50/50) | FACT |
+| Printed `addDependentFile` path/hash equal under store-norm (50/50) | FACT — **projection of `mi_sr_usages`**, not `mi_deps` |
+| Check show-iface mentions **baseline** `$out` in 50/50; check `$out` in 0/50 | FACT |
 | Store-path byte-norm of `.hi` closes 0/199 | FACT (150000Z) |
 | Offset-13 / BE32±65536 | **INFERENCE only** (not a lever) |
 
-Implication: the differing `interface hash` is **not explained** by any
-field show-iface currently prints for these modules. Either
-`mi_self_recomp_info` / `mi_deps` contain unprinted structure that
-enters `computeFingerprint`, or `mi_abi_mod_hash` is not identical to
-the printed `ABI hash` line, or fingerprint serialization differs for
-equal-looking printed values.
+**Non-claim (mandatory):** printed equality does **not** prove equality of
+fingerprint-tuple components `mi_self_recomp_info` or `mi_deps`. Gaps:
+
+- `UsageFile`/`addDependentFile` ∈ `mi_sr_usages` ⊆ **`mi_self_recomp_info`**
+- `pprUsage UsageFile` omits Binary field `usg_file_label`
+- `pprDeps` omits `dep_sig_mods_`
+- Flag detail under self-recomp is fingerprint-only without
+  `-fwrite-if-self-recomp-flags`
+
+Implication: the differing `interface hash` is **unexplained by currently
+printed show-iface projections**. The delta may still sit inside unprinted
+structure of `mi_self_recomp_info` and/or `mi_deps` (or fingerprint
+serialization). It is **not** “outside the fingerprint inputs.”
 
 ## 3. Relation to 114900Z UsageFile/$out edge (INFERENCE)
 
-114900Z proved, for a **different** residual class (opaque stage1
-Platform/Layout roots), that check `mi_iface_hash` matches a recompute
-only after substituting baseline→check `$out` inside UsageFile paths,
-while written paths still embedded baseline `$out`.
+114900Z proved, for a **different** residual class, that check
+`mi_iface_hash` matches a recompute only after substituting baseline→check
+`$out` inside UsageFile paths.
 
-For this C3 host-shadow set, printed UsageFile/`addDependentFile` lines
-already show baseline `$out` on **both** outs and still match pairwise.
-So a naïve “check `$out` spelling in printed UsageFile” story does **not**
-reproduce the 200-file residual. Treat 114900Z as related prior art, not
-as a proven lever here.
+For this C3 host-shadow set, printed UsageFile lines already show baseline
+`$out` on **both** outs and match pairwise. So a naïve printed
+UsageFile/`$out` spelling story does **not** reproduce this residual.
 
 ## 4. Candidate input classes (HYPOTHESIS — ranked for falsification)
 
-These are **not** proven levers. Order is for cheapest falsifying
-read-only probes:
+Not proven levers:
 
-1. **Unprinted `mi_deps` / UsageFile structure** — home-mod / external-pkg
-   tables, ordering, or fields show-iface collapses; binary compare of
-   dep sections between baseline/check `.hi`.
-2. **Unprinted `mi_self_recomp_info`** — annotations, flag detail beyond
-   the printed fingerprint line, plugin/hpc payloads not shown without
-   `-fwrite-if-self-recomp-flags`.
-3. **`mi_abi_mod_hash` vs printed ABI hash** — confirm whether the
-   fingerprinted ABI component equals the printed `ABI hash` field for
-   these modules.
-4. **Fingerprint put-name / serialization nondeterminism** — same logical
-   deps, different `putNameLiterally` streams (name cache order). Requires
-   instrumented or API-level recompute.
-5. **Header offset-13 field** — correlated byte symptom of the stored
-   iface hash / length; keep as inference, not an input class.
+1. **Unprinted `mi_self_recomp_info`** — including `usg_file_label`, flag
+   payloads, ordering/annotations beyond printed usages.
+2. **Unprinted `mi_deps`** — including `dep_sig_mods_` and other fields
+   `pprDeps` omits; home/external package tables.
+3. **Fingerprint `putNameLiterally` serialization nondeterminism** — same
+   logical structures, different put streams (needs API recompute).
+4. **`mi_abi_mod_hash` accessor sanity** — largely moot here (printed ABI
+   equal and `mi_mod_hash = mi_abi_mod_hash`); keep only as decode check.
+5. **Header offset-13 field** — inference/symptom only, not an input class.
 
-## 5. Proposed falsifying read-only experiments (design only)
+## 5. Proposed falsifying read-only experiments
 
-No build. No wiring. Each experiment must leave AC6 false and produce
-FACT/INFERENCE/HYPOTHESIS labels.
-
-| ID | Experiment | Would prove / falsify |
+| ID | Experiment | Role |
 |---|---|---|
-| E1 | Binary section diff of `.hi` after stripping known printed-hash slots; map which bytes change beyond the printed iface-hash field | Whether residual is only the stored hash vs additional payload |
-| E2 | One-off GHC API / existing 114900Z-style probe: recompute fingerprint from decoded `ModIface` for 5 sample modules; compare to printed iface hash on each out | Consistency of stored hash with decoded inputs |
-| E3 | Same recompute after store-norm / path rewrite of UsageFile on both outs | Whether unprinted path bytes (not shown, or shown-normalized) drive the delta |
-| E4 | Decode and structurally diff `mi_deps` and `mi_self_recomp_info` for the 50 deep-sample modules | Narrow to deps vs self-recomp vs abi_mod_hash |
-| E5 | Cross-check whether any of the 200 modules import a `.hi` whose **printed** interface hash already differs (propagation) vs true roots with equal import fp sets | Root vs propagation within the 200 |
+| **E4** | Decode and structurally diff `mi_self_recomp_info` vs `mi_deps` (deep sample) | **Preferred first input-class falsifier** |
+| **E2** | Recompute `computeFingerprint` from decoded `ModIface` (small N); compare to stored `mi_iface_hash` | Consistency / which tuple arm moves |
+| E1 | Binary scoping: diffs beyond printed-hash header slots | Optional scope probe (not an input class) |
+| E3 | Recompute after UsageFile path rewrite | Only if E2/E4 implicate usages |
+| E5 | Propagation vs true roots via printed iface hashes of imports | Cheap triage; does not name tuple component |
 
-**Stop condition for a lever:** one experiment yields a single named input
-class that (a) differs on preserved outs, (b) is necessary for the
-fingerprint delta under recompute, and (c) survives independent review.
-Until then: `causal_lever_proven=false`; impl/retry/fix forbidden.
+**Stop condition for a lever:** exact differing fingerprint-tuple component
+or production input proven necessary under recompute, then independent review.
+Until then: `causal_lever_proven=false`; impl/retry/fix/build forbidden.
 
 ## 6. Explicit non-authorization
 
@@ -102,6 +98,3 @@ Until then: `causal_lever_proven=false`; impl/retry/fix forbidden.
 - `build_permitted`: false
 - `push`: false
 - `ac6`: false
-
-This package is a design map and a printed-deps census. It does not
-authorize Rule-14 or any compiler/nix change.
