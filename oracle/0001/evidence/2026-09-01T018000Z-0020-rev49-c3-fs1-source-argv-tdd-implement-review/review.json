@@ -1,0 +1,213 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_fs1_source_argv_tdd_implement_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-09-01T018000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review",
+  "reviewer": "independent-subagent-adversarial-cleared-context",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "subject": "2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure",
+  "subject_kind": "fs1-source-argv-tdd-blocker-closure",
+  "subject_tests": "tests/provenance/test_optp_fs1_source_argv_tdd_017000Z.py",
+  "authorized_prior_reviews": [
+    "2026-09-01T013000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal-review",
+    "2026-09-01T016000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review"
+  ],
+  "design_cite": "2026-09-01T015000Z-0020-rev49-c3-fs1-source-argv-tdd-design",
+  "offline_causal_cite": "2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal",
+  "parent_tip": "46397aa",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "tdd_blocker_closure_accepted": true,
+  "expected_failure_sole_regression_proof": false,
+  "expected_failure_tdd_adequate": true,
+  "implementation_permitted": true,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "push": false,
+  "fs2_rewrite_permitted": false,
+  "live_closure_claim_permitted": false,
+  "root_frontier_closed": false,
+  "did_not_edit_production": true,
+  "did_not_weaken_tests": true,
+  "did_not_open_rule14": true,
+  "did_not_run_nix_or_oracle_build": true,
+  "did_not_push": true,
+  "did_not_run_make_check": true,
+  "bound_claim_disposition": {
+    "017000Z_blocker_closure_recorded": "ACCEPT",
+    "cabal_find_module_characterized": "ACCEPT_WITH_ERRATA",
+    "cabal_find_module_invariants_encoded": "ACCEPT",
+    "dual_absolutize_parent_failing_first": "ACCEPT",
+    "dual_absolutize_site_isolation": "ACCEPT",
+    "boundaries_bare_non_out_fs2_package_db": "ACCEPT",
+    "option_a_chosen": "ACCEPT",
+    "makefile_column0_017_wired": "ACCEPT",
+    "failing_first_not_only_expectedFailure": "ACCEPT",
+    "013_cabal_clause_in_fs1_bound": "ACCEPT",
+    "implementation_permitted": "ACCEPT_WITH_ERRATA",
+    "fix_permitted": "REJECT_REMAINS_FALSE",
+    "offline_fact_as_live_closure": "REJECT_REMAINS_H1",
+    "retry_rule14_build_ac6_push": "REJECT_REMAINS_FALSE"
+  },
+  "fix_surfaces": [
+    {
+      "id": "FS1_L1_source_under_out_abi",
+      "status": "open_mapping_implementation_permitted",
+      "implementation_permitted": true,
+      "file": "nix/optp_out_stable.py",
+      "functions": [
+        "transform",
+        "ghc_argv_after_transform",
+        "absolutize_non_optp_path_args",
+        "resolve_relative_source_filename"
+      ]
+    },
+    {
+      "id": "FS2_L2_usagefile_include",
+      "status": "already_present_preserve",
+      "implementation_permitted": false
+    }
+  ],
+  "minimal_permitted_edit": {
+    "file": "nix/optp_out_stable.py",
+    "option": "a",
+    "option_id": "a_relative_basename_exec_cwd_module_dir",
+    "not_option_b": "shared equal-length stable absolute prefix without realization store hash (alternate only; not authorized)",
+    "functions": [
+      "transform",
+      "ghc_argv_after_transform"
+    ],
+    "may_touch_helpers": [
+      "absolutize_non_optp_path_args",
+      "resolve_relative_source_filename"
+    ],
+    "mechanism": "For $out-rooted absolute Haskell source argv tokens (.hs/.lhs/.hsig) only: rewrite token to relative basename (e.g. PathSens.hs) and set exec_cwd to the directory containing that source file (module dir). Prefer a small helper invoked after FS2 stabilize in transform and again after the shadow_exec re-absolutize in ghc_argv_after_transform so both sites cannot re-introduce realization-$out abs .hs paths.",
+    "dual_absolutize_survival": "REQUIRED. Bare basename without path separators already early-returns in resolve_relative_source_filename (≈2451-2452), so a post-first-site basename rewrite naturally survives ≈3891-3892 re-absolutize; still re-apply or assert after the second site so absolute-$out inputs cannot leak. Do not emit relative-with-separators (e.g. lib/PathSens.hs) as the sole FS1 shape — second absolutize re-joins those against package cwd.",
+    "call_sites": [
+      "transform after absolutize ≈3598-3599 and after stabilize_out_rooted_includes_and_outdirs ≈3602-3606 (compose exec_cwd with any exec_cwd2 from FS2)",
+      "ghc_argv_after_transform after shadow_exec re-absolutize ≈3891-3892 before finalize/return"
+    ],
+    "must_preserve": [
+      "bare filename early-return (PathSens.hs stays PathSens.hs when no path separators)",
+      "non-$out absolute .hs stays absolute without realization hash rewrite",
+      "-package-db / package.conf.d flag+value survive full ghc_argv_after_transform",
+      "FS2 stabilize_out_rooted_includes_and_outdirs relative SHADOW -I behavior",
+      "must not emit bare PathSens.hs with exec_cwd=package root without -ilib (Cabal/GHC find-module break characterized by 017 controls)"
+    ],
+    "do_not_apply_in_this_review": true,
+    "note": "implementation_permitted authorizes exactly this option-(a) edit. fix_permitted remains false (no broader fix clearance). Do not edit FS2 rewrite logic beyond preserving it."
+  },
+  "p0": [],
+  "p1": [],
+  "p2": [
+    {
+      "id": "empty-option-a-and-relative-control-logs",
+      "severity": "P2",
+      "summary": "017 controls cabal-find-module-option-a.log and cabal-find-module-relative-path.log are empty (SHA-256 of empty file) while cabal-find-module-summary.json marks both arms ok=true; live GHC unittest arms and summary rc fields still characterize the behavior",
+      "evidence": [
+        "controls/cabal-find-module-option-a.log size 0",
+        "controls/cabal-find-module-relative-path.log size 0",
+        "Fs1CabalFindModuleInvariantTests positive_option_a / boundary_relative green with oracle GHC present"
+      ]
+    },
+    {
+      "id": "gap-characterization-greens-must-flip-on-impl",
+      "severity": "P2",
+      "summary": "Several green 017 tests assert pre-FS1 red on HEAD (site isolation leaves out-hash; head_matches_parent_pre_fs1). Implement slice must convert those into post-fix dual-survival greens and remove/flip the aspirational expectedFailure — not weaken invariants",
+      "evidence": [
+        "Fs1DualAbsolutizeSiteIsolationTests",
+        "Fs1ParentFailingFirstDualAbsolutizeTests.test_head_matches_parent_pre_fs1",
+        "Fs1ContractAspirationalExpectedFailure"
+      ]
+    },
+    {
+      "id": "makefile-017-wiring-uncommitted-at-review",
+      "severity": "P2",
+      "summary": "Working-tree Makefile column-0 native-ghc-recipe includes test_optp_fs1_source_argv_tdd_017000Z (make -n confirmed); HEAD 46397aa still lists only 015. Commit the wiring with the TDD/impl slice; not a TDD-adequacy reject",
+      "evidence": [
+        "git show HEAD:Makefile lacks 017 module",
+        "working-tree Makefile + make -n native-ghc-recipe emit 017"
+      ]
+    }
+  ],
+  "tdd_adequacy": {
+    "green_binding_016_still_rejects": true,
+    "green_option_a_design_binding": true,
+    "green_parent_failing_first_all_dual_sites": true,
+    "green_dual_site_isolation": true,
+    "green_cabal_find_module_pos_neg_boundary_option_a": true,
+    "green_bare_non_out_package_db_fs2_preserve": true,
+    "expectedFailure_aspirational_secondary_only": true,
+    "makefile_native_ghc_recipe_executes_017": true,
+    "adequate_to_open_implementation": true
+  },
+  "blockers_from_016_disposition": [
+    {
+      "id": "cabal-find-module-characterization",
+      "status": "CLOSED",
+      "how": "GHC find-module pos (-ilib PathSens) / neg (bare PathSens.hs no -i) / boundary (lib/PathSens.hs) / option-a (cwd=lib basename) + summary + invariant tests"
+    },
+    {
+      "id": "dual-absolutize-survival-contract",
+      "status": "CLOSED",
+      "how": "Parent 46397aa green failing-first after transform, explicit second absolutize, and ghc_argv_after_transform; site isolation on HEAD; aspirational expectedFailure secondary only"
+    },
+    {
+      "id": "boundaries-bare-nonout-fs2-package-db",
+      "status": "CLOSED",
+      "how": "Fs1InvariantPreserveTests"
+    },
+    {
+      "id": "option-a-vs-b-chosen",
+      "status": "CLOSED",
+      "how": "design.json preferred_option=a_relative_basename_exec_cwd_module_dir; alternate_option_b recorded not chosen"
+    },
+    {
+      "id": "makefile-column0-wiring",
+      "status": "CLOSED",
+      "how": "native-ghc-recipe column-0; make -n emits 017 suite (working tree)"
+    },
+    {
+      "id": "failing-first-not-only-expectedFailure",
+      "status": "CLOSED",
+      "how": "Fs1ParentFailingFirstDualAbsolutizeTests green asserts parent FAILS fs1_contract at all sites"
+    }
+  ],
+  "errata": [
+    "Empty 017 option-a and relative-path control logs; characterization still accepted via unittest + summary + non-empty pos/neg logs",
+    "Implement must flip pre-FS1 gap greens and aspirational expectedFailure without weakening preserve invariants",
+    "Makefile 017 append is working-tree relative to HEAD 46397aa — include in commit with TDD/impl",
+    "Offline PathSens source_under_out→ABI FACT remains ≠ live Format/MonthDay / AC6 / root-frontier closure (H1)",
+    "package-db/cabal/setup residual channels remain open (252/254/256); 017 only characterizes find-module safety + -package-db flag survival for FS1",
+    "fix_permitted=false: implementation_permitted + minimal_permitted_edit is the sole production authorization; no Rule-14/build/retry/AC6/push",
+    "FS2 remains preserve-only; do not authorize new -I rewrite work"
+  ],
+  "what_must_remain_false": [
+    "rule14_permitted",
+    "build_permitted",
+    "retry_permitted",
+    "ac6",
+    "push",
+    "fix_permitted (broader than named FS1 option-a edit)",
+    "FS2 rewrite authorization (preserve only)",
+    "live Format/MonthDay closure claims from offline PathSens FACT",
+    "package-db/cabal/setup residual channel closure claims",
+    "host-ghc UUID/codesign broadening"
+  ],
+  "permitted_action": "Apply exactly minimal_permitted_edit option (a) in nix/optp_out_stable.py; update 017 gap-characterization tests so post-fix dual-absolutize survival is green and aspirational expectedFailure is removed/flipped; keep FS2/bare/non-$out/package-db invariants green; commit Makefile 017 wiring with the slice. No Rule-14, build, AC6, or push from this review.",
+  "forbidden": [
+    "option (b) production path without a fresh review",
+    "FS2 rewrite as if unimplemented",
+    "Rule-14 / AUTHORIZED / retry / build / --check / --rebuild",
+    "AC6 claim / push / force-push",
+    "claiming live minority or root-frontier closure from offline PathSens FACT",
+    "weakening preserve invariants or greenwashing by deleting failing-first parent probes without replacement dual-survival greens",
+    "goal criteria change",
+    "broader fix_permitted surfaces beyond named option-(a) edit"
+  ],
+  "rationale": "017000Z closes all six 016 implement-gate blockers: Cabal/GHC find-module characterization with pos/neg/boundary/option-a arms and preserve invariants; dual-absolutize failing-first on parent 46397aa at transform, second absolutize, and ghc_argv_after_transform (expectedFailure no longer sole proof); boundaries for bare/non-$out/FS2/package-db; option (a) chosen; Makefile column-0 native-ghc-recipe executes the 017 suite. Open implementation_permitted for the named option-(a) minimal edit only. Errata do not re-block. Keep fix/rule14/build/retry/ac6/push false; H1 live-closure remains."
+}

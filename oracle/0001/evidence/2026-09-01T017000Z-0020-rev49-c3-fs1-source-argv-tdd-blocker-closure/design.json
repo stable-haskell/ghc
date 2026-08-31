@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "kind": "fs1-source-argv-tdd-blocker-closure",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "closes_review": "2026-09-01T016000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review",
+  "parent_tip": "46397aa",
+  "preferred_option": "a_relative_basename_exec_cwd_module_dir",
+  "preferred_option_bound": "After both absolutize sites (transform ≈3598-3599 and ghc_argv_after_transform ≈3891-3892), $out-rooted Haskell source argv is relative basename (e.g. PathSens.hs) with exec_cwd set to the module directory containing that file. Must preserve bare-filename early-return, non-$out absolutes, -package-db, and FS2 -I relative SHADOW. Must not emit bare PathSens.hs with cwd=package root without -ilib (find-module break).",
+  "alternate_option_b": "shared equal-length stable absolute prefix without realization store hash",
+  "tests": "tests/provenance/test_optp_fs1_source_argv_tdd_017000Z.py",
+  "makefile_target": "native-ghc-recipe",
+  "failing_first_proof": "green tests assert parent 46397aa FAILS fs1_contract after transform, second absolutize, and ghc_argv_after_transform; expectedFailure retained only as aspirational secondary",
+  "blockers_addressed": [
+    "cabal find-module positive/negative/boundary + option-a GHC controls",
+    "dual-absolutize site isolation + parent fails at all sites",
+    "bare-filename / non-out abs / package-db / FS2 preserve invariants",
+    "preferred option (a) documented",
+    "Makefile column-0 native-ghc-recipe already repaired; 017 suite wired"
+  ],
+  "implementation_permitted": false,
+  "fix_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "push": false,
+  "ask_review_implementation_permission": true
+}

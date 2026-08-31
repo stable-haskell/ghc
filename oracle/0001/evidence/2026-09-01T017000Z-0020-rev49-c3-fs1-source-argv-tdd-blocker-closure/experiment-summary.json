@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "kind": "fs1-tdd-blocker-closure-experiment-summary",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure",
+  "exact_commands_and_outcomes": [
+    {
+      "cmd": "python3 -m unittest tests.provenance.test_optp_fs1_source_argv_tdd_017000Z -v",
+      "log": "serial-gates/unittest-017000Z.log",
+      "outcome": "OK (expected failures=1); EXIT:0"
+    },
+    {
+      "cmd": "make -n native-ghc-recipe",
+      "log": "serial-gates/makefile-native-ghc-recipe-n.log",
+      "outcome": "emits unittest line including test_optp_fs1_source_argv_tdd_017000Z"
+    },
+    {
+      "cmd": "python3 -m unittest tests.provenance.test_optp_fs1_source_argv_tdd_015000Z tests.provenance.test_optp_fs1_source_argv_tdd_017000Z -v",
+      "log": "serial-gates/makefile-fs1-modules-executed.log",
+      "outcome": "OK (expected failures=3); EXIT:0 — Makefile wiring path executes FS1 suites"
+    },
+    {
+      "cmd": "parent dual-absolutize probe (git show 46397aa:nix/optp_out_stable.py)",
+      "log": "controls/parent-dual-absolutize-probe.json",
+      "outcome": "parent_fails_fs1_at_all_sites=true"
+    },
+    {
+      "cmd": "ghc Cabal/find-module controls (pos/neg/boundary/option-a)",
+      "log": "controls/cabal-find-module-summary.json",
+      "outcome": "all four arms ok=true"
+    }
+  ],
+  "implementation_permitted": false
+}

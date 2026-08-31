@@ -1,0 +1,7 @@
+CMD: cd pkg && ghc -c lib/PathSens.hs
+artifacts:
+total 8
+drwxr-xr-x 4 angerman wheel  128 Sep  1 01:47 .
+drwx------ 5 angerman wheel  160 Sep  1 01:47 ..
+-rw-r--r-- 1 angerman wheel  854 Sep  1 01:47 PathSens.hi
+-rw-r--r-- 1 angerman wheel 1112 Sep  1 01:47 PathSens.o

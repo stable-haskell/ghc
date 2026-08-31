@@ -1,0 +1,18 @@
+{
+  "parent": "46397aa",
+  "command": "python probe: transform + second absolutize_non_optp_path_args + ghc_argv_after_transform",
+  "after_transform": {
+    "tok": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpu3mx6x3v/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/lib/PathSens.hs",
+    "fs1_ok": false
+  },
+  "after_second_absolutize": {
+    "tok": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpu3mx6x3v/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/lib/PathSens.hs",
+    "fs1_ok": false
+  },
+  "after_ghc_argv_after_transform": {
+    "tok": "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/tmpu3mx6x3v/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/lib/PathSens.hs",
+    "fs1_ok": false
+  },
+  "parent_fails_fs1_at_all_sites": true,
+  "package_db_in_full": true
+}

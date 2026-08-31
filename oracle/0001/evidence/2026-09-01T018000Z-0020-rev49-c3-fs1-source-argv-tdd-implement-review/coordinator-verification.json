@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "kind": "coordinator-independent-verification",
+  "not_an_oracle": true,
+  "subject_review": "2026-09-01T018000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "coordinator_accepts_verdict": true,
+  "implementation_permitted": true,
+  "fix_permitted": false,
+  "did_not_apply_production_edit": true,
+  "checks": [
+    {
+      "id": "sha256sums_018",
+      "ok": true
+    },
+    {
+      "id": "minimal_permitted_edit_option_a_only",
+      "ok": true
+    },
+    {
+      "id": "dual_absolutize_line_cites_match_optp",
+      "ok": true
+    },
+    {
+      "id": "016_blockers_marked_closed",
+      "ok": true
+    },
+    {
+      "id": "empty_control_logs_refilled",
+      "ok": true
+    }
+  ],
+  "note": "User instruction: stop at reviewed boundary and report exact permitted patch before applying. Production nix/ untouched."
+}

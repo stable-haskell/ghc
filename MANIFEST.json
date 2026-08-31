@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5890,
+  "file_count": 5911,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 9634,
-      "sha256": "c8afdbad390e6aad7f7ea4d277254549c54422d5822f3215de77249af45c1884"
+      "bytes": 9689,
+      "sha256": "c94327481bd5e91486dfdca3197078d3ebbe47e6c4558d9232bbcb05b1d4af6b"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 157752,
-      "sha256": "cbcb944393d9943dfdb3c6d4c4de183776234c98b7215f9fb39ac201368dbb9a"
+      "bytes": 158227,
+      "sha256": "783925cfb7d78469e406d08823e5b0c4f3f00e56f7a57e3a8060ccefa1666a4c"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -27990,6 +27990,106 @@
       "sha256": "acb61ed331e7391adef3f22d5c328c266492ca885db26b4c2d4721798e5870e5"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure/README.md",
+      "bytes": 681,
+      "sha256": "2ccc21a7fdc07985274f9b5f5f3e930a7262dd7c96adc48d4f2b01130f86b2bb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure/SHA256SUMS",
+      "bytes": 1321,
+      "sha256": "112c063242dfc2c4b941f8cfb0c8a31313a12b9086f84847b286958d59f83d97"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure/conclusion.json",
+      "bytes": 1327,
+      "sha256": "9e02ba766dd03f82b252bd650a42ee52f4e0c714afe530951e9f1d2bfa2ce3ce"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure/controls/cabal-find-module-negative.log",
+      "bytes": 44,
+      "sha256": "66f737bb5e61a5ff9f5a7832907a188908b81e689e2e5af3c2380850339cb443"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure/controls/cabal-find-module-option-a.log",
+      "bytes": 276,
+      "sha256": "44778175538c995cbe79fe4d10b0914af9d6f99283298a2db61c326b473f853d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure/controls/cabal-find-module-positive.log",
+      "bytes": 97,
+      "sha256": "33395d12605c45ff0d58fff2feff40daaea4bf907a2b7fe29919781ec3a6c0ed"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure/controls/cabal-find-module-relative-path.log",
+      "bytes": 269,
+      "sha256": "cacfbc2c6f29118bcf7a2099d28141023c23038fc01701724a651ef8bc156681"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure/controls/cabal-find-module-summary.json",
+      "bytes": 1025,
+      "sha256": "635a6c9f54b49c3da82245b8c8dbb9f9b16e796a3320da1b4a9ca709b4b2bab1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure/controls/parent-dual-absolutize-probe.json",
+      "bytes": 823,
+      "sha256": "ba685fd4c1ccfe9e1dcdd0453ec81bd6783ac95e04b1d03eb112813785ee678f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure/design.json",
+      "bytes": 1858,
+      "sha256": "6bec600f627698b1354c4d10616e46962cfb903da8b3319307fdc3e2ee642f06"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure/experiment-summary.json",
+      "bytes": 1404,
+      "sha256": "03a6c455395e334c530538c1043bfb247b77147df17e2d4605b900f677cdf440"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure/serial-gates/makefile-fs1-modules-executed.log",
+      "bytes": 4708,
+      "sha256": "1bcad8a1edca1b5dd3ac33102d4f37c73a92aac2ebc845d94404ac8988314dec"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure/serial-gates/makefile-native-ghc-recipe-n.log",
+      "bytes": 3493,
+      "sha256": "db9c1bf23a7f33c574140fdbccd9b03186264aad592e5eb239ee0227e062ff7b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure/serial-gates/unittest-017000Z.log",
+      "bytes": 2844,
+      "sha256": "0c843bf8b30bc78209bad3f98867dbc93de8efabe724b88d93b6bb95fc0dedd8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T018000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review/README.md",
+      "bytes": 380,
+      "sha256": "9e56e39c0462e717aa455c888d0a7c1fbe68a6115b1a04722711a56adbd14ecb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T018000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review/REVIEW.md",
+      "bytes": 3072,
+      "sha256": "91056011414c2554d08a82872fc27159ee072fdbf2a9568432ad14e408eb7769"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T018000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review/SHA256SUMS",
+      "bytes": 418,
+      "sha256": "52046896b70808ce998267d668be6482c518bfa2e607e0775bb7eda11779b5df"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T018000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review/conclusion.json",
+      "bytes": 2484,
+      "sha256": "aaf42622f360c3c02b9404d7836f37947bb5054edea9d2c2698249d2de027b91"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T018000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review/coordinator-verification.json",
+      "bytes": 909,
+      "sha256": "f61f5ea8ecdf89aa32b58bca02e6c079baf285a0e0c0e22cd8dbfbc285a5ffd7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T018000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review/review.json",
+      "bytes": 11619,
+      "sha256": "2e11d3a37f386e2b5f125379f65a9263c19cb13e41ab9da40dce4748ec153e06"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -28743,6 +28843,11 @@
       "path": "tests/provenance/test_optp_fs1_source_argv_tdd_015000Z.py",
       "bytes": 15209,
       "sha256": "6377d6bebc8aac513bfa12c02598bc042cad92a5cabda8759eaaf0a080d072a5"
+    },
+    {
+      "path": "tests/provenance/test_optp_fs1_source_argv_tdd_017000Z.py",
+      "bytes": 18911,
+      "sha256": "415ca7e56503ba0a913ea97875f28f4ae86caf2d9dee539388ec137d26f54009"
     },
     {
       "path": "tests/provenance/test_optp_out_stable.py",

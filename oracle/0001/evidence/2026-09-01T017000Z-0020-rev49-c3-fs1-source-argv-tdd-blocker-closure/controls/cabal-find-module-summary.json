@@ -1,0 +1,31 @@
+{
+  "ghc": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+  "layout": "pkg/lib/PathSens.hs only",
+  "commands": {
+    "negative_bare_PathSens_hs_no_i": "cd pkg && ghc -c PathSens.hs",
+    "positive_ilib_module_PathSens": "cd pkg && ghc --make -ilib PathSens",
+    "boundary_relative_lib_PathSens_hs": "cd pkg && ghc -c lib/PathSens.hs",
+    "positive_option_a_cwd_lib_basename": "cd pkg/lib && ghc -c PathSens.hs"
+  },
+  "negative_bare_PathSens_hs_no_i": {
+    "rc": 1,
+    "expect_fail": true,
+    "ok": true
+  },
+  "positive_ilib_module_PathSens": {
+    "rc": 0,
+    "expect_ok": true,
+    "ok": true
+  },
+  "boundary_relative_lib_PathSens_hs": {
+    "rc": 0,
+    "expect_ok": true,
+    "ok": true
+  },
+  "positive_option_a_cwd_lib_basename": {
+    "rc": 0,
+    "expect_ok": true,
+    "ok": true
+  },
+  "fs1_implication": "Preferred option (a): emit relative PathSens.hs with exec_cwd=module dir (lib). Emitting bare PathSens.hs with cwd=package root without -ilib breaks find-module."
+}

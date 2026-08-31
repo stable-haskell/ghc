@@ -1,0 +1,27 @@
+CMD: python3 -m unittest tests.provenance.test_optp_fs1_source_argv_tdd_017000Z -v
+test_015_design_chooses_option_a_minimal (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1017BindingTests) ... ok
+test_016_still_rejects_implementation (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1017BindingTests) ... ok
+test_boundary_relative_lib_path_compiles (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1CabalFindModuleInvariantTests) ... ok
+test_evidence_cabal_summary_matches_controls (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1CabalFindModuleInvariantTests) ... ok
+test_negative_bare_file_argv_without_i_fails (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1CabalFindModuleInvariantTests) ... ok
+test_positive_module_name_with_ilib_finds_lib (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1CabalFindModuleInvariantTests) ... ok
+test_positive_option_a_cwd_module_dir_relative_basename (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1CabalFindModuleInvariantTests)
+Preferred FS1 shape: cwd=lib, argv=PathSens.hs (option a). ... ok
+test_aspirational_full_transform_satisfies_fs1_contract (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1ContractAspirationalExpectedFailure) ... expected failure
+test_relative_with_separators_reabsoluted_by_both_sites (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1DualAbsolutizeSiteIsolationTests)
+Adjacent negative: relative lib/PathSens.hs under out layout is absolutized. ... ok
+test_site_ghc_argv_after_transform_second_absolutize_leaves_out_hash (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1DualAbsolutizeSiteIsolationTests) ... ok
+test_site_transform_absolutize_leaves_out_hash (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1DualAbsolutizeSiteIsolationTests) ... ok
+test_bare_filename_early_return_preserved (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1InvariantPreserveTests) ... ok
+test_fs2_include_still_relative_shadow (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1InvariantPreserveTests) ... ok
+test_non_out_absolute_preserved (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1InvariantPreserveTests) ... ok
+test_package_db_flag_survives_full_transform (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1InvariantPreserveTests) ... ok
+test_head_matches_parent_pre_fs1 (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1ParentFailingFirstDualAbsolutizeTests)
+HEAD helper is still pre-FS1 (same failing contract as PARENT tip). ... ok
+test_parent_fails_fs1_after_transform_and_second_absolutize (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1ParentFailingFirstDualAbsolutizeTests) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 0.774s
+
+OK (expected failures=1)
+EXIT:0

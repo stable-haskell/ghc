@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "kind": "fs1-tdd-blocker-closure-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "verdict": "016_BLOCKERS_ADDRESSED_IMPL_STILL_CLOSED",
+  "implementation_permitted": false,
+  "fix_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "push": false,
+  "did_not_edit_production": true,
+  "preferred_minimal_edit_if_review_accepts": {
+    "file": "nix/optp_out_stable.py",
+    "option": "a_relative_basename_exec_cwd_module_dir",
+    "sites": [
+      "After absolutize in transform (≈3598-3599) and/or before return from ghc_argv_after_transform (must survive ≈3891-3892 re-absolutize)",
+      "For $out-rooted .hs tokens only: rewrite to basename and set exec_cwd to dirname(source), OR rewrite after both absolutize sites so the second call cannot re-introduce realization-$out abs paths"
+    ],
+    "must_preserve": [
+      "bare filename early-return",
+      "non-$out absolute .hs",
+      "-package-db",
+      "FS2 stabilize_out_rooted_includes_and_outdirs"
+    ],
+    "note": "Do not apply until fresh review sets implementation_permitted=true"
+  },
+  "next": "Fresh adversarial review decides implementation_permitted"
+}

@@ -1,0 +1,13 @@
+9e02ba766dd03f82b252bd650a42ee52f4e0c714afe530951e9f1d2bfa2ce3ce  ./conclusion.json
+66f737bb5e61a5ff9f5a7832907a188908b81e689e2e5af3c2380850339cb443  ./controls/cabal-find-module-negative.log
+44778175538c995cbe79fe4d10b0914af9d6f99283298a2db61c326b473f853d  ./controls/cabal-find-module-option-a.log
+33395d12605c45ff0d58fff2feff40daaea4bf907a2b7fe29919781ec3a6c0ed  ./controls/cabal-find-module-positive.log
+cacfbc2c6f29118bcf7a2099d28141023c23038fc01701724a651ef8bc156681  ./controls/cabal-find-module-relative-path.log
+635a6c9f54b49c3da82245b8c8dbb9f9b16e796a3320da1b4a9ca709b4b2bab1  ./controls/cabal-find-module-summary.json
+ba685fd4c1ccfe9e1dcdd0453ec81bd6783ac95e04b1d03eb112813785ee678f  ./controls/parent-dual-absolutize-probe.json
+6bec600f627698b1354c4d10616e46962cfb903da8b3319307fdc3e2ee642f06  ./design.json
+03a6c455395e334c530538c1043bfb247b77147df17e2d4605b900f677cdf440  ./experiment-summary.json
+2ccc21a7fdc07985274f9b5f5f3e930a7262dd7c96adc48d4f2b01130f86b2bb  ./README.md
+1bcad8a1edca1b5dd3ac33102d4f37c73a92aac2ebc845d94404ac8988314dec  ./serial-gates/makefile-fs1-modules-executed.log
+db9c1bf23a7f33c574140fdbccd9b03186264aad592e5eb239ee0227e062ff7b  ./serial-gates/makefile-native-ghc-recipe-n.log
+0c843bf8b30bc78209bad3f98867dbc93de8efabe724b88d93b6bb95fc0dedd8  ./serial-gates/unittest-017000Z.log

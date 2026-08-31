@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "kind": "fs1-tdd-implement-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-09-01T018000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review",
+  "subject_package": "2026-09-01T017000Z-0020-rev49-c3-fs1-source-argv-tdd-blocker-closure",
+  "subject_tests": "tests/provenance/test_optp_fs1_source_argv_tdd_017000Z.py",
+  "prior_reject": "2026-09-01T016000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "tdd_blocker_closure_accepted": true,
+  "expected_failure_sole_regression_proof": false,
+  "implementation_permitted": true,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "push": false,
+  "fs2_rewrite_permitted": false,
+  "live_closure_claim_permitted": false,
+  "root_frontier_closed": false,
+  "did_not_edit_production": true,
+  "did_not_weaken_tests": true,
+  "decisions": {
+    "implementation_permitted_fs1": true,
+    "fix_permitted": false,
+    "expectedFailure_no_longer_sole_regression_proof": true,
+    "cabal_find_module_characterized": true,
+    "dual_absolutize_encoded": true,
+    "option_chosen": "a_relative_basename_exec_cwd_module_dir",
+    "fs2_preserve_ok": true,
+    "makefile_wiring_ok": true
+  },
+  "minimal_permitted_edit": {
+    "file": "nix/optp_out_stable.py",
+    "option": "a",
+    "functions": ["transform", "ghc_argv_after_transform"],
+    "may_touch_helpers": [
+      "absolutize_non_optp_path_args",
+      "resolve_relative_source_filename"
+    ],
+    "dual_absolutize_survival": true,
+    "must_preserve": [
+      "bare filename early-return",
+      "non-$out absolute .hs",
+      "-package-db",
+      "FS2 stabilize_out_rooted_includes_and_outdirs",
+      "no bare basename with cwd=package root without -ilib"
+    ]
+  },
+  "blockers_remaining": [],
+  "errata": [
+    "empty 017 option-a/relative control logs",
+    "flip gap greens + expectedFailure on impl",
+    "Makefile 017 wiring uncommitted vs HEAD",
+    "H1 live closure remains false",
+    "package-db/cabal/setup residual channels remain open"
+  ],
+  "permitted_action": "Implement named option-(a) FS1 edit only; update 017 tests for post-fix dual-survival greens; no Rule-14/build/AC6/push",
+  "next": "Apply minimal_permitted_edit option (a) in nix/optp_out_stable.py surviving both absolutize sites; keep preserve invariants green; do not claim live closure"
+}
