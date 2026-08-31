@@ -1,0 +1,178 @@
+{
+  "schema_version": 1,
+  "kind": "source-under-out-abi-control-summary",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control",
+  "prior_packages": [
+    "2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization",
+    "2026-08-31T256000Z-0020-rev49-c3-simple-include-minority-root-review"
+  ],
+  "overclaim_resolved": "Do not call Unique/iface nondeterminism for the 5 independents while source_under_out remains unexcluded.",
+  "unified_problem_statement": "UsageFile $out and source_under_out absolute paths are two manifestations of one pre-hash absolute-$out path problem.",
+  "review_question": "Can one path-stabilization surface cover both UsageFile and source_under_out/SrcLoc manifestations?",
+  "n_independents": 5,
+  "facts": [
+    {
+      "id": "F1",
+      "label": "FACT",
+      "text": "All 5 independent minority roots display an absolute source .hs path under the package $out in --show-iface; after Nix --check rewrite both outs embed the baseline store hash in that path (check_hash count 0)."
+    },
+    {
+      "id": "F2",
+      "label": "FACT",
+      "text": "ABI hash is mi_mod_hash, computed from decls/export/orphan_like/anns/warns \u2014 not from UsageFile paths (pinned 9.14 excerpt GHC.Iface.Recomp.mod_hash_ABI)."
+    },
+    {
+      "id": "F3",
+      "label": "FACT",
+      "text": "mi_iface_hash fingerprints (mi_mod_hash, mi_self_recomp_info, mi_deps); UsageFile paths live in mi_self_recomp_info (pinned iface_hash excerpt)."
+    },
+    {
+      "id": "F4",
+      "label": "FACT",
+      "text": "Format and host MonthDay: n_usagefiles=0 and usagefile_$out token counts 0; UsageFile restore/neg are no-ops; yet ABI and iface hashes still differ across outs."
+    },
+    {
+      "id": "F5",
+      "label": "FACT",
+      "text": "Encoder/Foreign: UsageFile contains baseline $out (rts include); as_is iface recompute \u2260 stored check; equal-length UsageFile baseline\u2192check restore recovers stored iface_hash; neg deadbeef does not \u2014 UsageFile $out is causal for iface_hash on these two."
+    },
+    {
+      "id": "F6",
+      "label": "FACT",
+      "text": "Encoder/Foreign ABI (mi_mod_hash) still differs across outs even though UsageFile restore explains iface_hash \u2014 ABI residual is outside UsageFile."
+    },
+    {
+      "id": "F7",
+      "label": "FACT",
+      "text": "Equal-length fingerprintString of the source_under_out .hs path with baseline vs check store hash differs (positive); identity equal; neg also differs."
+    },
+    {
+      "id": "F8",
+      "label": "FACT",
+      "text": "Temp binary equal-length baseline\u2192check substitution on check .hi flips displayed source/$out path tokens to check hash but leaves printed ABI/iface hash fields unchanged \u2014 hashes are not recomputed after path rewrite (write-order consistent)."
+    },
+    {
+      "id": "F9",
+      "label": "FACT",
+      "text": "Normalized show-iface diffs for independents include SrcLoc/CallStack fingerprint lines and unfolding fingerprint lines co-located with absolute source_under_out modules."
+    },
+    {
+      "id": "F10",
+      "label": "FACT",
+      "text": "source_under_out path has NOT been excluded as an input to declaration/ABI fingerprints; therefore Unique/iface nondeterminism is NOT established for these roots."
+    }
+  ],
+  "inferences": [
+    {
+      "id": "I1",
+      "label": "INFERENCE",
+      "text": "source_under_out and UsageFile absolute $out tokens are two manifestations of one pre-hash absolute-$out path problem: paths naming $out are present at fingerprint time; Nix --check equal-length-rewrites payloads to baseline without restamping hashes."
+    },
+    {
+      "id": "I2",
+      "label": "INFERENCE",
+      "text": "For zero-UsageFile independents (Format, host MonthDay, and by structure 9084 MonthDay), the ABI/iface divergence is not UsageFile-driven; the remaining candidate common input shared with Encoder/Foreign is absolute source_under_out (e.g. SrcLoc file paths) feeding decl fingerprints into mi_mod_hash."
+    },
+    {
+      "id": "I3",
+      "label": "INFERENCE",
+      "text": "A single path-stabilization surface that forces stable absolute $out strings before ABI/iface fingerprint stamping (or recomputes those hashes after any post-hash path finalization) is the natural candidate to cover both UsageFile and source_under_out manifestations \u2014 subject to review."
+    }
+  ],
+  "hypotheses": [
+    {
+      "id": "H1",
+      "label": "HYPOTHESIS",
+      "text": "SrcLoc/CallStack (and related) decl fingerprints embed the absolute source file path under $out, so equal-length scratch vs canonical $out at hash time yields divergent mi_mod_hash after Nix remaps path strings."
+    },
+    {
+      "id": "H2",
+      "label": "HYPOTHESIS",
+      "text": "Unique-only nondeterminism is unnecessary to explain the 5 independents once source_under_out is admitted as an unexcluded ABI input; it remains a residual hypothesis only if path stabilization fails."
+    }
+  ],
+  "srcloc_unit_control": "path_b=/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Format.hs\npath_c=/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Format.hs\npaths_equal_length=True\nfp_fs_b=d1d73b3fe3f304cac28c3a03ad4ecca3\nfp_fs_c=4e57afbca614cc15564433426ab2fe57\nfp_fs_neg=19e930cc203ed09fe941768156d04505\nfp_fs_b_vs_c_differ=True\nfp_fs_b_vs_neg_differ=True\nfp_fs_identity_equal=True\nonly_hash_token_differs=True\n",
+  "binary_flip_all_hashes_unchanged": true,
+  "permissions": {
+    "implementation_permitted": false,
+    "retry_permitted": false,
+    "rule14_permitted": false,
+    "build_permitted": false,
+    "fix_permitted": false,
+    "ac6": false,
+    "push": false
+  },
+  "rows_abbrev": [
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Calendar/MonthDay.hi",
+      "iface_version": "9084",
+      "abi_equal_across_outs": null,
+      "iface_equal_across_outs": null,
+      "check_n_usagefiles": null,
+      "check_usagefile_bh_n": null,
+      "check_iface_as_is_matches_stored": null,
+      "check_usagefile_restore_matches_stored": null,
+      "n_srcloc_callstack_fp_diffs": 1,
+      "n_unfolding_fp_diffs": 6,
+      "hs_paths_contain_baseline_hash": true,
+      "hs_paths_contain_check_hash": false
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Format.hi",
+      "iface_version": "9140",
+      "abi_equal_across_outs": false,
+      "iface_equal_across_outs": false,
+      "check_n_usagefiles": 0,
+      "check_usagefile_bh_n": 0,
+      "check_iface_as_is_matches_stored": true,
+      "check_usagefile_restore_matches_stored": true,
+      "n_srcloc_callstack_fp_diffs": 5,
+      "n_unfolding_fp_diffs": 3,
+      "hs_paths_contain_baseline_hash": true,
+      "hs_paths_contain_check_hash": false
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Calendar/MonthDay.hi",
+      "iface_version": "9140",
+      "abi_equal_across_outs": false,
+      "iface_equal_across_outs": false,
+      "check_n_usagefiles": 0,
+      "check_usagefile_bh_n": 0,
+      "check_iface_as_is_matches_stored": true,
+      "check_usagefile_restore_matches_stored": true,
+      "n_srcloc_callstack_fp_diffs": 2,
+      "n_unfolding_fp_diffs": 5,
+      "hs_paths_contain_baseline_hash": true,
+      "hs_paths_contain_check_hash": false
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Backend/Posix/Encoder.hi",
+      "iface_version": "9140",
+      "abi_equal_across_outs": false,
+      "iface_equal_across_outs": false,
+      "check_n_usagefiles": 2,
+      "check_usagefile_bh_n": 1,
+      "check_iface_as_is_matches_stored": false,
+      "check_usagefile_restore_matches_stored": true,
+      "n_srcloc_callstack_fp_diffs": 2,
+      "n_unfolding_fp_diffs": 3,
+      "hs_paths_contain_baseline_hash": true,
+      "hs_paths_contain_check_hash": false
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/LocalTime/Internal/Foreign.hi",
+      "iface_version": "9140",
+      "abi_equal_across_outs": false,
+      "iface_equal_across_outs": false,
+      "check_n_usagefiles": 2,
+      "check_usagefile_bh_n": 1,
+      "check_iface_as_is_matches_stored": false,
+      "check_usagefile_restore_matches_stored": true,
+      "n_srcloc_callstack_fp_diffs": 3,
+      "n_unfolding_fp_diffs": 6,
+      "hs_paths_contain_baseline_hash": true,
+      "hs_paths_contain_check_hash": false
+    }
+  ]
+}

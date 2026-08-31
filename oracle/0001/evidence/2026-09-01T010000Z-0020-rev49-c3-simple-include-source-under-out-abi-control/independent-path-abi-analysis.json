@@ -1,0 +1,315 @@
+{
+  "schema_version": 1,
+  "kind": "source-under-out-vs-abi",
+  "rows": [
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Calendar/MonthDay.hi",
+      "seed_class": "build_build_9084_abi_iface_divergence_no_out_token",
+      "iface_version": "9084",
+      "showiface_hs_paths_baseline": [
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Time/Calendar/MonthDay.hs"
+      ],
+      "showiface_hs_paths_check": [
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Time/Calendar/MonthDay.hs"
+      ],
+      "hs_paths_equal_after_present": true,
+      "hs_paths_contain_baseline_hash": true,
+      "hs_paths_contain_check_hash": false,
+      "hi_bytes_bh_ch": {
+        "b_bh": 1,
+        "b_ch": 0,
+        "c_bh": 1,
+        "c_ch": 0
+      },
+      "norm_diff_kinds": {
+        "iface_hash": 1,
+        "abi_hash": 1,
+        "fingerprint_other": 3,
+        "unfolding_fingerprint": 6,
+        "srcloc_or_callstack_fingerprint": 1
+      },
+      "n_srcloc_callstack_fp_diffs": 1,
+      "n_unfolding_fp_diffs": 6,
+      "probe9140": "skipped_9084"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Format.hi",
+      "seed_class": "self_consistent_no_out_usagefile_token",
+      "iface_version": "9140",
+      "showiface_hs_paths_baseline": [
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Format.hs"
+      ],
+      "showiface_hs_paths_check": [
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Format.hs"
+      ],
+      "hs_paths_equal_after_present": true,
+      "hs_paths_contain_baseline_hash": true,
+      "hs_paths_contain_check_hash": false,
+      "hi_bytes_bh_ch": {
+        "b_bh": 1,
+        "b_ch": 0,
+        "c_bh": 1,
+        "c_ch": 0
+      },
+      "norm_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "unfolding_fingerprint": 3,
+        "srcloc_or_callstack_fingerprint": 5
+      },
+      "n_srcloc_callstack_fp_diffs": 5,
+      "n_unfolding_fp_diffs": 3,
+      "probe_baseline": {
+        "stored_abi_mod_hash": "8cfa9dba3181793e9fe3aaa9500be411",
+        "stored_iface_hash": "4f01335fede2d6e7860212a6283628a9",
+        "recompute_iface_as_is": "4f01335fede2d6e7860212a6283628a9",
+        "recompute_iface_usagefile_restore_check_out": "4f01335fede2d6e7860212a6283628a9",
+        "recompute_iface_usagefile_neg": "4f01335fede2d6e7860212a6283628a9",
+        "iface_as_is_matches_stored": "True",
+        "usagefile_restore_matches_stored_iface": "True",
+        "usagefile_neg_matches_stored_iface": "True",
+        "usagefile_paths": "[]",
+        "usagefile_baseline_tok_n": "0",
+        "usagefile_check_tok_n": "0",
+        "n_usagefiles": "0"
+      },
+      "probe_check": {
+        "stored_abi_mod_hash": "d08c87c75ce7b86ab09930d77db3d2b9",
+        "stored_iface_hash": "6e98759c5568b586b56005cea024a1f7",
+        "recompute_iface_as_is": "6e98759c5568b586b56005cea024a1f7",
+        "recompute_iface_usagefile_restore_check_out": "6e98759c5568b586b56005cea024a1f7",
+        "recompute_iface_usagefile_neg": "6e98759c5568b586b56005cea024a1f7",
+        "iface_as_is_matches_stored": "True",
+        "usagefile_restore_matches_stored_iface": "True",
+        "usagefile_neg_matches_stored_iface": "True",
+        "usagefile_paths": "[]",
+        "usagefile_baseline_tok_n": "0",
+        "usagefile_check_tok_n": "0",
+        "n_usagefiles": "0"
+      },
+      "abi_equal_across_outs": false,
+      "iface_equal_across_outs": false,
+      "check_usagefile_bh_n": 0,
+      "check_usagefile_restore_keeps_iface": true,
+      "check_iface_as_is_ok": true,
+      "check_iface_as_is_matches_stored": true,
+      "check_usagefile_restore_matches_stored": true,
+      "check_usagefile_neg_matches_stored": true,
+      "check_n_usagefiles": 0,
+      "abi_baseline": "8cfa9dba3181793e9fe3aaa9500be411",
+      "abi_check": "d08c87c75ce7b86ab09930d77db3d2b9",
+      "iface_baseline": "4f01335fede2d6e7860212a6283628a9",
+      "iface_check": "6e98759c5568b586b56005cea024a1f7"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Calendar/MonthDay.hi",
+      "seed_class": "self_consistent_no_out_usagefile_token",
+      "iface_version": "9140",
+      "showiface_hs_paths_baseline": [
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Time/Calendar/MonthDay.hs"
+      ],
+      "showiface_hs_paths_check": [
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Time/Calendar/MonthDay.hs"
+      ],
+      "hs_paths_equal_after_present": true,
+      "hs_paths_contain_baseline_hash": true,
+      "hs_paths_contain_check_hash": false,
+      "hi_bytes_bh_ch": {
+        "b_bh": 1,
+        "b_ch": 0,
+        "c_bh": 1,
+        "c_ch": 0
+      },
+      "norm_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "fingerprint_other": 2,
+        "unfolding_fingerprint": 5,
+        "srcloc_or_callstack_fingerprint": 2
+      },
+      "n_srcloc_callstack_fp_diffs": 2,
+      "n_unfolding_fp_diffs": 5,
+      "probe_baseline": {
+        "stored_abi_mod_hash": "75b149cd421b11fbf3018bff8d9e26e0",
+        "stored_iface_hash": "8016eb57f26bb7bcf73fc73d234465d0",
+        "recompute_iface_as_is": "8016eb57f26bb7bcf73fc73d234465d0",
+        "recompute_iface_usagefile_restore_check_out": "8016eb57f26bb7bcf73fc73d234465d0",
+        "recompute_iface_usagefile_neg": "8016eb57f26bb7bcf73fc73d234465d0",
+        "iface_as_is_matches_stored": "True",
+        "usagefile_restore_matches_stored_iface": "True",
+        "usagefile_neg_matches_stored_iface": "True",
+        "usagefile_paths": "[]",
+        "usagefile_baseline_tok_n": "0",
+        "usagefile_check_tok_n": "0",
+        "n_usagefiles": "0"
+      },
+      "probe_check": {
+        "stored_abi_mod_hash": "13a4fbc791c3aa935355a96f377da01d",
+        "stored_iface_hash": "b7dd58b27d23cc8212e492f7d8d211eb",
+        "recompute_iface_as_is": "b7dd58b27d23cc8212e492f7d8d211eb",
+        "recompute_iface_usagefile_restore_check_out": "b7dd58b27d23cc8212e492f7d8d211eb",
+        "recompute_iface_usagefile_neg": "b7dd58b27d23cc8212e492f7d8d211eb",
+        "iface_as_is_matches_stored": "True",
+        "usagefile_restore_matches_stored_iface": "True",
+        "usagefile_neg_matches_stored_iface": "True",
+        "usagefile_paths": "[]",
+        "usagefile_baseline_tok_n": "0",
+        "usagefile_check_tok_n": "0",
+        "n_usagefiles": "0"
+      },
+      "abi_equal_across_outs": false,
+      "iface_equal_across_outs": false,
+      "check_usagefile_bh_n": 0,
+      "check_usagefile_restore_keeps_iface": true,
+      "check_iface_as_is_ok": true,
+      "check_iface_as_is_matches_stored": true,
+      "check_usagefile_restore_matches_stored": true,
+      "check_usagefile_neg_matches_stored": true,
+      "check_n_usagefiles": 0,
+      "abi_baseline": "75b149cd421b11fbf3018bff8d9e26e0",
+      "abi_check": "13a4fbc791c3aa935355a96f377da01d",
+      "iface_baseline": "8016eb57f26bb7bcf73fc73d234465d0",
+      "iface_check": "b7dd58b27d23cc8212e492f7d8d211eb"
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Backend/Posix/Encoder.hi",
+      "seed_class": "usagefile_out_token_present_but_not_sole_differing_input",
+      "iface_version": "9140",
+      "showiface_hs_paths_baseline": [
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/haskeline-0.8.3.0/System/Console/Haskeline/Backend/Posix/Encoder.hs"
+      ],
+      "showiface_hs_paths_check": [
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/haskeline-0.8.3.0/System/Console/Haskeline/Backend/Posix/Encoder.hs"
+      ],
+      "hs_paths_equal_after_present": true,
+      "hs_paths_contain_baseline_hash": true,
+      "hs_paths_contain_check_hash": false,
+      "hi_bytes_bh_ch": {
+        "b_bh": 2,
+        "b_ch": 0,
+        "c_bh": 2,
+        "c_ch": 0
+      },
+      "norm_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "fingerprint_other": 1,
+        "unfolding_fingerprint": 3,
+        "srcloc_or_callstack_fingerprint": 2
+      },
+      "n_srcloc_callstack_fp_diffs": 2,
+      "n_unfolding_fp_diffs": 3,
+      "probe_baseline": {
+        "stored_abi_mod_hash": "df942fc3f4601a0e7a89362ad030b021",
+        "stored_iface_hash": "f1bbe790bf591571097a628f62013da4",
+        "recompute_iface_as_is": "f1bbe790bf591571097a628f62013da4",
+        "recompute_iface_usagefile_restore_check_out": "9c643839fa8405734d38fe3fb6700d67",
+        "recompute_iface_usagefile_neg": "810f8ae7ef9a888e3700572e081d76a1",
+        "iface_as_is_matches_stored": "True",
+        "usagefile_restore_matches_stored_iface": "False",
+        "usagefile_neg_matches_stored_iface": "False",
+        "usagefile_paths": "[\"/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h\",\".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/autogen/cabal_macros.h\"]",
+        "usagefile_baseline_tok_n": "1",
+        "usagefile_check_tok_n": "0",
+        "n_usagefiles": "2"
+      },
+      "probe_check": {
+        "stored_abi_mod_hash": "3752626be9ead155672cf7a820e4837f",
+        "stored_iface_hash": "33d69a35dfcadd74e791bbff3b5c635b",
+        "recompute_iface_as_is": "198259ca64968c435a3f1574ab6a8f51",
+        "recompute_iface_usagefile_restore_check_out": "33d69a35dfcadd74e791bbff3b5c635b",
+        "recompute_iface_usagefile_neg": "8a90ecfddf45833bd67f2b0594a11ea6",
+        "iface_as_is_matches_stored": "False",
+        "usagefile_restore_matches_stored_iface": "True",
+        "usagefile_neg_matches_stored_iface": "False",
+        "usagefile_paths": "[\"/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h\",\".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/autogen/cabal_macros.h\"]",
+        "usagefile_baseline_tok_n": "1",
+        "usagefile_check_tok_n": "0",
+        "n_usagefiles": "2"
+      },
+      "abi_equal_across_outs": false,
+      "iface_equal_across_outs": false,
+      "check_usagefile_bh_n": 1,
+      "check_usagefile_restore_keeps_iface": true,
+      "check_iface_as_is_ok": false,
+      "check_iface_as_is_matches_stored": false,
+      "check_usagefile_restore_matches_stored": true,
+      "check_usagefile_neg_matches_stored": false,
+      "check_n_usagefiles": 2,
+      "abi_baseline": "df942fc3f4601a0e7a89362ad030b021",
+      "abi_check": "3752626be9ead155672cf7a820e4837f",
+      "iface_baseline": "f1bbe790bf591571097a628f62013da4",
+      "iface_check": "33d69a35dfcadd74e791bbff3b5c635b"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/LocalTime/Internal/Foreign.hi",
+      "seed_class": "usagefile_out_token_present_but_not_sole_differing_input",
+      "iface_version": "9140",
+      "showiface_hs_paths_baseline": [
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Time/LocalTime/Internal/Foreign.hs"
+      ],
+      "showiface_hs_paths_check": [
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Time/LocalTime/Internal/Foreign.hs"
+      ],
+      "hs_paths_equal_after_present": true,
+      "hs_paths_contain_baseline_hash": true,
+      "hs_paths_contain_check_hash": false,
+      "hi_bytes_bh_ch": {
+        "b_bh": 2,
+        "b_ch": 0,
+        "c_bh": 2,
+        "c_ch": 0
+      },
+      "norm_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "unfolding_fingerprint": 6,
+        "fingerprint_other": 2,
+        "srcloc_or_callstack_fingerprint": 3
+      },
+      "n_srcloc_callstack_fp_diffs": 3,
+      "n_unfolding_fp_diffs": 6,
+      "probe_baseline": {
+        "stored_abi_mod_hash": "8ef7690590fd87e1e5adc717f5762a3e",
+        "stored_iface_hash": "92a7c96ecc6311d317e84c75cf18c7ac",
+        "recompute_iface_as_is": "92a7c96ecc6311d317e84c75cf18c7ac",
+        "recompute_iface_usagefile_restore_check_out": "0e6da4adb0aa1fb865612d9ea3a45df5",
+        "recompute_iface_usagefile_neg": "9f6b431e53eb5210e52c78d5e6bcd688",
+        "iface_as_is_matches_stored": "True",
+        "usagefile_restore_matches_stored_iface": "False",
+        "usagefile_neg_matches_stored_iface": "False",
+        "usagefile_paths": "[\"/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h\",\".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/autogen/cabal_macros.h\"]",
+        "usagefile_baseline_tok_n": "1",
+        "usagefile_check_tok_n": "0",
+        "n_usagefiles": "2"
+      },
+      "probe_check": {
+        "stored_abi_mod_hash": "5bab3b5576c36c57569fe1f869a1d684",
+        "stored_iface_hash": "ce770d98a5f727c5142047ebfd8d05dd",
+        "recompute_iface_as_is": "6f7892d91b699ce2e9aefa63c712a903",
+        "recompute_iface_usagefile_restore_check_out": "ce770d98a5f727c5142047ebfd8d05dd",
+        "recompute_iface_usagefile_neg": "f7dd7547f0d811d26b71b3141f1f6383",
+        "iface_as_is_matches_stored": "False",
+        "usagefile_restore_matches_stored_iface": "True",
+        "usagefile_neg_matches_stored_iface": "False",
+        "usagefile_paths": "[\"/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h\",\".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/autogen/cabal_macros.h\"]",
+        "usagefile_baseline_tok_n": "1",
+        "usagefile_check_tok_n": "0",
+        "n_usagefiles": "2"
+      },
+      "abi_equal_across_outs": false,
+      "iface_equal_across_outs": false,
+      "check_usagefile_bh_n": 1,
+      "check_usagefile_restore_keeps_iface": true,
+      "check_iface_as_is_ok": false,
+      "check_iface_as_is_matches_stored": false,
+      "check_usagefile_restore_matches_stored": true,
+      "check_usagefile_neg_matches_stored": false,
+      "check_n_usagefiles": 2,
+      "abi_baseline": "8ef7690590fd87e1e5adc717f5762a3e",
+      "abi_check": "5bab3b5576c36c57569fe1f869a1d684",
+      "iface_baseline": "92a7c96ecc6311d317e84c75cf18c7ac",
+      "iface_check": "ce770d98a5f727c5142047ebfd8d05dd"
+    }
+  ]
+}

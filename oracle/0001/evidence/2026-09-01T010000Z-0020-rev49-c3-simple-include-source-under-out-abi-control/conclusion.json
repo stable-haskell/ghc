@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "kind": "source-under-out-abi-control-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control",
+  "verdict": "SOURCE_UNDER_OUT_UNEXCLUDED_UNIFIED_ABSOLUTE_OUT_PATH_CANDIDATE",
+  "unique_nondeterminism_established": false,
+  "source_under_out_excluded_as_abi_input": false,
+  "usagefile_causal_for_iface_on_encoder_foreign": true,
+  "usagefile_causal_for_abi": false,
+  "unified_absolute_out_path_problem": true,
+  "ask_review_one_path_stabilization_surface_covers_both": true,
+  "candidate_surface_for_review_only": "Stabilize absolute $out path strings that feed pre-hash fingerprint inputs (UsageFile and source_under_out/SrcLoc-bearing decl paths) before stamping mi_mod_hash/mi_iface_hash, OR recompute those hashes after any post-hash equal-length path finalization (including Nix --check rewrite). Locus unpinned.",
+  "fix_surface_named": false,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "fix_permitted": false,
+  "tdd_design_step_permitted": false,
+  "ac6": false,
+  "push": false,
+  "facts": [
+    {
+      "id": "F1",
+      "label": "FACT",
+      "text": "All 5 independent minority roots display an absolute source .hs path under the package $out in --show-iface; after Nix --check rewrite both outs embed the baseline store hash in that path (check_hash count 0)."
+    },
+    {
+      "id": "F2",
+      "label": "FACT",
+      "text": "ABI hash is mi_mod_hash, computed from decls/export/orphan_like/anns/warns \u2014 not from UsageFile paths (pinned 9.14 excerpt GHC.Iface.Recomp.mod_hash_ABI)."
+    },
+    {
+      "id": "F3",
+      "label": "FACT",
+      "text": "mi_iface_hash fingerprints (mi_mod_hash, mi_self_recomp_info, mi_deps); UsageFile paths live in mi_self_recomp_info (pinned iface_hash excerpt)."
+    },
+    {
+      "id": "F4",
+      "label": "FACT",
+      "text": "Format and host MonthDay: n_usagefiles=0 and usagefile_$out token counts 0; UsageFile restore/neg are no-ops; yet ABI and iface hashes still differ across outs."
+    },
+    {
+      "id": "F5",
+      "label": "FACT",
+      "text": "Encoder/Foreign: UsageFile contains baseline $out (rts include); as_is iface recompute \u2260 stored check; equal-length UsageFile baseline\u2192check restore recovers stored iface_hash; neg deadbeef does not \u2014 UsageFile $out is causal for iface_hash on these two."
+    },
+    {
+      "id": "F6",
+      "label": "FACT",
+      "text": "Encoder/Foreign ABI (mi_mod_hash) still differs across outs even though UsageFile restore explains iface_hash \u2014 ABI residual is outside UsageFile."
+    },
+    {
+      "id": "F7",
+      "label": "FACT",
+      "text": "Equal-length fingerprintString of the source_under_out .hs path with baseline vs check store hash differs (positive); identity equal; neg also differs."
+    },
+    {
+      "id": "F8",
+      "label": "FACT",
+      "text": "Temp binary equal-length baseline\u2192check substitution on check .hi flips displayed source/$out path tokens to check hash but leaves printed ABI/iface hash fields unchanged \u2014 hashes are not recomputed after path rewrite (write-order consistent)."
+    },
+    {
+      "id": "F9",
+      "label": "FACT",
+      "text": "Normalized show-iface diffs for independents include SrcLoc/CallStack fingerprint lines and unfolding fingerprint lines co-located with absolute source_under_out modules."
+    },
+    {
+      "id": "F10",
+      "label": "FACT",
+      "text": "source_under_out path has NOT been excluded as an input to declaration/ABI fingerprints; therefore Unique/iface nondeterminism is NOT established for these roots."
+    }
+  ],
+  "inferences": [
+    {
+      "id": "I1",
+      "label": "INFERENCE",
+      "text": "source_under_out and UsageFile absolute $out tokens are two manifestations of one pre-hash absolute-$out path problem: paths naming $out are present at fingerprint time; Nix --check equal-length-rewrites payloads to baseline without restamping hashes."
+    },
+    {
+      "id": "I2",
+      "label": "INFERENCE",
+      "text": "For zero-UsageFile independents (Format, host MonthDay, and by structure 9084 MonthDay), the ABI/iface divergence is not UsageFile-driven; the remaining candidate common input shared with Encoder/Foreign is absolute source_under_out (e.g. SrcLoc file paths) feeding decl fingerprints into mi_mod_hash."
+    },
+    {
+      "id": "I3",
+      "label": "INFERENCE",
+      "text": "A single path-stabilization surface that forces stable absolute $out strings before ABI/iface fingerprint stamping (or recomputes those hashes after any post-hash path finalization) is the natural candidate to cover both UsageFile and source_under_out manifestations \u2014 subject to review."
+    }
+  ],
+  "hypotheses": [
+    {
+      "id": "H1",
+      "label": "HYPOTHESIS",
+      "text": "SrcLoc/CallStack (and related) decl fingerprints embed the absolute source file path under $out, so equal-length scratch vs canonical $out at hash time yields divergent mi_mod_hash after Nix remaps path strings."
+    },
+    {
+      "id": "H2",
+      "label": "HYPOTHESIS",
+      "text": "Unique-only nondeterminism is unnecessary to explain the 5 independents once source_under_out is admitted as an unexcluded ABI input; it remains a residual hypothesis only if path stabilization fails."
+    }
+  ],
+  "errata_to_255000Z": "Retract Unique/iface nondeterminism wording for independents; replace with unexcluded source_under_out + UsageFile dual manifestation of absolute $out."
+}

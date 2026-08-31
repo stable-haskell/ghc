@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_source_under_out_abi_control_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review",
+  "reviewer": "independent-subagent-adversarial",
+  "subject": "2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control",
+  "subject_kind": "source-under-out-abi-control",
+  "prior_packages": [
+    "2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization",
+    "2026-08-31T256000Z-0020-rev49-c3-simple-include-minority-root-review"
+  ],
+  "baseline_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "characterization_accepted": true,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "fix_permitted": false,
+  "fix_surface_named": false,
+  "tdd_design_step_permitted": false,
+  "root_frontier_closed": false,
+  "ac6": false,
+  "push": false,
+  "did_not_launch": true,
+  "did_not_write_authorized": true,
+  "did_not_edit_nix_or_optp": true,
+  "did_not_push": true,
+  "did_not_open_rule14": true,
+  "bound_claim_disposition": {
+    "unique_not_established_source_under_out_unexcluded": "ACCEPT",
+    "format_monthday_zero_usagefile_forces_non_usagefile_abi": "ACCEPT",
+    "encoder_foreign_usagefile_causal_iface_not_abi": "ACCEPT",
+    "unified_absolute_out_as_inference": "ACCEPT",
+    "unified_absolute_out_as_fact": "REJECT",
+    "source_under_out_to_abi_causal": "REJECT_REMAINS_HYPOTHESIS",
+    "fix_surface_named": "REJECT_REMAINS_FALSE",
+    "tdd_design_step_permitted": "REJECT_REMAINS_FALSE"
+  },
+  "errata": [
+    "Retract 255000Z H1 Unique/iface nondeterminism for the 5 independents; source_under_out unexcluded",
+    "I1 unified absolute-$out is INFERENCE; H1 source_under_out\u2192ABI remains hypothesis",
+    "Do not set fix_surface_named=true while locus unpinned and ABI causal for source_under_out open",
+    "Do not open tdd_design_step_permitted / implementation / fix as closing AC6 or minorities",
+    "9084 MonthDay 9140 UsageFile probe skipped \u2014 do not overclaim probed zero-UsageFile for 9084",
+    "ask_review_one_path_stabilization_surface_covers_both is a question, not authorization",
+    "Preserve 252/254/256: package-db/cabal/setup open; host-ghc UUID/codesign not broadened",
+    "Root frontier remains open"
+  ],
+  "p0": [
+    "Elevating unified path-stabilization to fix_surface_named or opening TDD/impl would overclaim while source_under_out\u2192ABI unpinned"
+  ],
+  "p1": [
+    "Unique/iface nondeterminism correctly not established; source_under_out unexcluded",
+    "Format/host MonthDay zero-UsageFile + ABI diff forces non-UsageFile ABI explanation",
+    "Encoder/Foreign UsageFile restore/neg causal for iface_hash only; ABI residual outside UsageFile",
+    "Unified absolute-$out correctly labeled INFERENCE; permissions stay false"
+  ],
+  "p2": [
+    "9084 MonthDay probe9140 skipped",
+    "SrcLoc classification from normalized dumps"
+  ],
+  "permitted_action": "bounded read-only causal control proving/falsifying source_under_out as ABI/mi_mod_hash input (restore/neg discipline) and/or locus-pinning; fix_surface_named=false; tdd_design_step_permitted=false; ac6=false; push=false",
+  "forbidden": [
+    "implementation / fix",
+    "fix_surface_named=true while locus/ABI-causal open",
+    "opening tdd_design_step without source_under_out\u2192ABI causal pin",
+    "promoting I1 from INFERENCE to FACT",
+    "reasserting Unique/iface nondeterminism for these independents",
+    "retry / Rule-14 / AUTHORIZED / build / nix-optp edit / AC6 / push"
+  ],
+  "rationale": "Subject correctly resolves the Unique overclaim: source_under_out unexcluded. Format zero-UsageFile forces non-UsageFile ABI explanation; Encoder/Foreign UsageFile is iface-causal only. Unified absolute-$out is INFERENCE. Keep fix_surface_named=false and tdd_design_step_permitted=false."
+}

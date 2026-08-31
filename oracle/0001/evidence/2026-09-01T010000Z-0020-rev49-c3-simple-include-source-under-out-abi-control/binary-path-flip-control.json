@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "rows": [
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Format.hi",
+      "stored_hashes_unchanged_by_path_flip": true,
+      "hashes": {
+        "ABI hash": "d08c87c75ce7b86ab09930d77db3d2b9",
+        "interface hash": "6e98759c5568b586b56005cea024a1f7"
+      },
+      "flipped_shows_check_hash_in_path": true,
+      "n_tok_flipped": 1
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Calendar/MonthDay.hi",
+      "stored_hashes_unchanged_by_path_flip": true,
+      "hashes": {
+        "ABI hash": "13a4fbc791c3aa935355a96f377da01d",
+        "interface hash": "b7dd58b27d23cc8212e492f7d8d211eb"
+      },
+      "flipped_shows_check_hash_in_path": true,
+      "n_tok_flipped": 1
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Backend/Posix/Encoder.hi",
+      "stored_hashes_unchanged_by_path_flip": true,
+      "hashes": {
+        "ABI hash": "3752626be9ead155672cf7a820e4837f",
+        "interface hash": "33d69a35dfcadd74e791bbff3b5c635b"
+      },
+      "flipped_shows_check_hash_in_path": true,
+      "n_tok_flipped": 2
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/LocalTime/Internal/Foreign.hi",
+      "stored_hashes_unchanged_by_path_flip": true,
+      "hashes": {
+        "ABI hash": "5bab3b5576c36c57569fe1f869a1d684",
+        "interface hash": "ce770d98a5f727c5142047ebfd8d05dd"
+      },
+      "flipped_shows_check_hash_in_path": true,
+      "n_tok_flipped": 2
+    }
+  ]
+}

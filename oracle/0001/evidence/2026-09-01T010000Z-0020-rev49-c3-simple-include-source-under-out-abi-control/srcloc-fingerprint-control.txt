@@ -1,0 +1,10 @@
+path_b=/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Format.hs
+path_c=/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Format.hs
+paths_equal_length=True
+fp_fs_b=d1d73b3fe3f304cac28c3a03ad4ecca3
+fp_fs_c=4e57afbca614cc15564433426ab2fe57
+fp_fs_neg=19e930cc203ed09fe941768156d04505
+fp_fs_b_vs_c_differ=True
+fp_fs_b_vs_neg_differ=True
+fp_fs_identity_equal=True
+only_hash_token_differs=True

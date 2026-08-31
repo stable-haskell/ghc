@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5830,
+  "file_count": 5845,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 156063,
-      "sha256": "b3160218c5360b6f3b817b00b2f31a2b54606916beaade3090086fcd7a254946"
+      "bytes": 156448,
+      "sha256": "04cf9c556fbe4fde011bef691e8b8b8922911559712647538f549dc51f932cbb"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -27693,6 +27693,81 @@
       "path": "oracle/0001/evidence/2026-08-31T256000Z-0020-rev49-c3-simple-include-minority-root-review/review.json",
       "bytes": 5000,
       "sha256": "908094aee93dcd658fcd85e84c6fafec9368981a9c4557b7c7bb35eeaa1f0fc9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/README.md",
+      "bytes": 1025,
+      "sha256": "7ea453564c719b69aa3d889afc2f0fdb6fc2ec8e7408ec842ef6dec0ae629225"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/SHA256SUMS",
+      "bytes": 976,
+      "sha256": "f1b172307d0c5f304c860cdd3b23dc26525c3bfd6537be49a8321540efe5b9ff"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/binary-path-flip-control.json",
+      "bytes": 1782,
+      "sha256": "bd7bee38461658990e04b2d85b44217e7fb4c970895acf56488a4540cff5cb83"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/conclusion.json",
+      "bytes": 5590,
+      "sha256": "04905c3655ae0e2cbaf062448346c546b6ab84ca075585081c98e38862876d05"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/experiment-summary.json",
+      "bytes": 8950,
+      "sha256": "996da0ec25210f66611806a0c18d5e1fc47216aef1d5bd9be12f200d8d1289e5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/independent-path-abi-analysis.json",
+      "bytes": 15006,
+      "sha256": "1c8d82db230e5a9eeee6befe203b1d0752319eafaea9476a062b07bd9521a46d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/one-off-probe/ProbePathSitesAndHashes.hs",
+      "bytes": 4088,
+      "sha256": "67204119873a6c30fcdacc1a2baaf34336912e88518253a240c37bd39f471c4b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/one-off-probe/ProbeSrcLocPathFingerprint.hs",
+      "bytes": 1615,
+      "sha256": "71997e43daabef1cbbc6ed07aa656ea461beb03c324cb33600512ad82b59ef90"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/one-off-probe/compile-paths.log",
+      "bytes": 135,
+      "sha256": "a0245a220a3c85670a0ff6534078058835c63d7c386669cfbe16d56ff50b2889"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/one-off-probe/compile-srcloc.log",
+      "bytes": 144,
+      "sha256": "9f9834a6f57864917be076b7ae7f7590b7df2d7ca9291939ed72fddcdbf84fcc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T010000Z-0020-rev49-c3-simple-include-source-under-out-abi-control/srcloc-fingerprint-control.txt",
+      "bytes": 492,
+      "sha256": "4ea080d3a41de9291bcae6f8597c079960bc921c9209fc2c117a868234074f5f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review/REVIEW.md",
+      "bytes": 1427,
+      "sha256": "75496ec424dbf71cc7d0b0e8db934a756154ca9fbe57e6cdbdf51eeb22099c29"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review/SHA256SUMS",
+      "bytes": 236,
+      "sha256": "869656800581f1b790d00928a0d9dfd8a223d92fdc138ab7ba90b231791090cf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review/conclusion.json",
+      "bytes": 3928,
+      "sha256": "21a716426c19d6beb8096da94ba4f75a401a6e63e83b5f268ff8229d6f360e0a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T011000Z-0020-rev49-c3-simple-include-source-under-out-abi-control-review/review.json",
+      "bytes": 4143,
+      "sha256": "f9f1806e3acffce7dbf54972d5f03c928788379c247b70f477b0fecb4883415c"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
