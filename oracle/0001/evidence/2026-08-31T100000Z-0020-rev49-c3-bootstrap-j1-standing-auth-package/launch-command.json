@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "kind": "supervised-launch-record",
+  "not_an_oracle": true,
+  "launched_at_utc": null,
+  "package_id": "2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package",
+  "launch_review": "2026-08-31T101000Z-0020-rev49-c3-bootstrap-j1-launch-review",
+  "bound_head": "685255188bae15cb74eccc94ca7ff88a5c497bb0",
+  "impl_head": "685255188bae15cb74eccc94ca7ff88a5c497bb0",
+  "drv": "/nix/store/r85x55a0w4f1gi8w5rhrz05yj0ggsrj5-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14",
+  "argv": [
+    "nix",
+    "build",
+    ".#native-ghc",
+    "-L",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "--out-link",
+    ".cache/native-ghc-standing-auth-rev49-c3-bootstrap-j1"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "no_check": true
+  },
+  "rule14": true,
+  "ac6": false,
+  "push": false,
+  "status": "authorized_pending_launch"
+}

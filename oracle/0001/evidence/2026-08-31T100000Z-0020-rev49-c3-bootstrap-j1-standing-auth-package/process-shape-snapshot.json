@@ -1,0 +1,9 @@
+{
+  "captured_at_utc": "2026-08-31T01:02:21Z",
+  "concurrent_native_ghc": false,
+  "concurrent_supervise": false,
+  "pgrep_native_ghc": [],
+  "pgrep_supervise": [],
+  "loadavg": "{ 2.99 3.03 3.17 }",
+  "disk_free_bytes": 1277259522048
+}

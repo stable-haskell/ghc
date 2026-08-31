@@ -1,0 +1,44 @@
+=== git rev-parse HEAD ===
+685255188bae15cb74eccc94ca7ff88a5c497bb0
+=== git log -1 --oneline ===
+6852551 Coerce bootstrap GHC -j1 on the no-object-determinism wrap path.
+=== make review-status ===
+last review tag: review-546
+commits since review: 18
+review gate not yet due
+=== make resources ===
+physical memory: 32.0 GiB
+filesystem total: 3.6 TiB
+filesystem used:  2.5 TiB
+filesystem free:  1.2 TiB
+default agent cap: 2 writers + 1 read-only reviewer
+default heavy jobs: 1
+soft/hard memory incidents: 70% / 88% of physical memory
+See docs/operations/RESOURCE-BUDGETS.md; Goal 0000 must measure and may lower caps.
+=== make doctor ===
+git        /etc/profiles/per-user/angerman/bin/git
+make       /usr/bin/make
+python3    /usr/bin/python3
+nix        /run/current-system/sw/bin/nix
+grok       /etc/profiles/per-user/angerman/bin/grok
+python     3.9.6
+
+Bootstrap command discovery passed; Goal 0000 must still pin and verify exact versions.
+=== out ABSENT check ===
+out_absent=true (path does not exist)
+=== drv EXISTS check ===
+drv_exists=true
+=== nix path-info --derivation .#native-ghc ===
+/nix/store/r85x55a0w4f1gi8w5rhrz05yj0ggsrj5-ghc-jvm-native-oracle-9.14.drv
+=== shasum -a 256 ===
+7057f63e8c0aafdb0d449680e204f57c48e9fc555eef5a33e35db9b477122f72  nix/optp_out_stable.py
+99a203c64d900038c8790792f566bc9434bccebbc02853bcf9cadca391ffdd35  nix/native-ghc.nix
+487fbf0d0bef58b3f68a378776bd42bc2949cfabd4975239bb633e7790a8617e  nix/cabal-e1-storedir-wrapper.py
+61dd1e072296d81af877465325fbebbe9a560fb3333134c7444b3f676ef2bc58  nix/tool_paths_out_normalize.py
+862e32c4d1dac05b0e2a2cfca875d3ed4688a552139620c64b92cb0e8784bfac  nix/paths_out_placeholder.py
+=== coerce_bootstrap_serial_jobs in optp_out_stable.py ===
+348:def coerce_bootstrap_serial_jobs(argv: list[str]) -> list[str]:
+3854:        return coerce_bootstrap_serial_jobs(args)
+coerce_bootstrap_serial_jobs=PRESENT
+=== ps snapshot (native-ghc / supervise_nix_build) ===
+(no matching processes)

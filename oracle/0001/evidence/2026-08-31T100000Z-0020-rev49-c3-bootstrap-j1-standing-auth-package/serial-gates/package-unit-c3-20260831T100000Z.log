@@ -1,0 +1,17 @@
+test_bootstrap_passthrough_coerces_j (tests.provenance.test_optp_stage2_rev49_t1b_bootstrap_c3_serial_jobs_021500Z.C3BootstrapSerialJobsTests) ... ok
+test_bootstrap_rsp_contains_j1_not_j8 (tests.provenance.test_optp_stage2_rev49_t1b_bootstrap_c3_serial_jobs_021500Z.C3BootstrapSerialJobsTests) ... ok
+test_coerce_strips_and_appends_j1 (tests.provenance.test_optp_stage2_rev49_t1b_bootstrap_c3_serial_jobs_021500Z.C3BootstrapSerialJobsTests) ... ok
+test_host_objdet_path_preserves_j8 (tests.provenance.test_optp_stage2_rev49_t1b_bootstrap_c3_serial_jobs_021500Z.C3BootstrapSerialJobsTests) ... ok
+test_is_ghc_jobs_flag_shapes (tests.provenance.test_optp_stage2_rev49_t1b_bootstrap_c3_serial_jobs_021500Z.C3BootstrapSerialJobsTests) ... ok
+test_review_permits_c3_only (tests.provenance.test_optp_stage2_rev49_t1b_bootstrap_c3_serial_jobs_021500Z.C3BootstrapSerialJobsTests) ... ok
+test_both_residual_classes_under_one_fixed_unique_config (tests.provenance.test_optp_stage2_rev49_t1b_bootstrap_unique_fix_surface_020000Z.T1bBootstrapUniqueFixSurfaceTests) ... ok
+test_candidates_reject_unique_flags_name_c3_j1 (tests.provenance.test_optp_stage2_rev49_t1b_bootstrap_unique_fix_surface_020000Z.T1bBootstrapUniqueFixSurfaceTests) ... ok
+test_fixed_unique_flags_still_nondet_under_parallel (tests.provenance.test_optp_stage2_rev49_t1b_bootstrap_unique_fix_surface_020000Z.T1bBootstrapUniqueFixSurfaceTests) ... ok
+test_nondet_pair_hub_shas_match_classification (tests.provenance.test_optp_stage2_rev49_t1b_bootstrap_unique_fix_surface_020000Z.T1bBootstrapUniqueFixSurfaceTests) ... ok
+test_prior_locus_review_still_blocked_impl_before_surface (tests.provenance.test_optp_stage2_rev49_t1b_bootstrap_unique_fix_surface_020000Z.T1bBootstrapUniqueFixSurfaceTests) ... ok
+test_repro_rejects_object_determinism_and_supports_unique_flags (tests.provenance.test_optp_stage2_rev49_t1b_bootstrap_unique_fix_surface_020000Z.T1bBootstrapUniqueFixSurfaceTests) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 0.041s
+
+OK
