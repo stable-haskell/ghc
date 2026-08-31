@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin-adversarial-review",
+  "reviewer": "independent-subagent",
+  "subject": "2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin",
+  "prior_review": "2026-08-31T180000Z-0020-rev49-c3-iface-hash-write-site-usagefile-out-restore",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "causal_lever_proven": false,
+  "ac6": false,
+  "push": false,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "fix_permitted": false,
+  "build_permitted": false,
+  "rule14_authorized": false,
+  "residual_class_ok": true,
+  "wrongful_lever_claim": false,
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "P2",
+      "summary": "Do not infer sticky/foreign -I solely from absolute baseline UsageFiles; remap and non-optP resolution remain open; argv -I→SHADOW does not entail UsageFile shape without GHC emit pin."
+    },
+    {
+      "id": "F2",
+      "severity": "P2",
+      "summary": "Same-$out stabilize → store-hash-free UsageFile emit is assumption (fixtures never run GHC), not fixture FACT."
+    },
+    {
+      "id": "F3",
+      "severity": "P3",
+      "summary": "optp call-order FACT-grade on source cites."
+    },
+    {
+      "id": "F4",
+      "severity": "P3",
+      "summary": "Four hypothesis verdicts correctly scoped; lever false."
+    },
+    {
+      "id": "F5",
+      "severity": "P3",
+      "summary": "Permission hygiene OK."
+    }
+  ],
+  "p0_count": 0,
+  "p1_count": 0,
+  "p2_count": 2,
+  "p3_count": 3,
+  "next_action": "Read-only: pin intra-GHC fingerprint vs writeBinIface or non-optp remap. Keep lever/fix/Rule-14 false.",
+  "text": "ACCEPT-WITH-ERRATA. optp stabilize→GHC→copy_back FACT; recompute-after-rewrite and baseline clone falsified as optp; stabilize not 180000Z split locus; graft open outside optp. All permission bits false."
+}

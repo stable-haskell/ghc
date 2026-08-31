@@ -1,0 +1,38 @@
+{
+  "overwrite_copy": {
+    "line": 3256,
+    "text": "def overwrite_copy(src: Path, dest: Path) -> None:"
+  },
+  "copy_back_output_artifacts": {
+    "line": 3276,
+    "text": "def copy_back_output_artifacts(copyback: list[tuple[str, str]]) -> None:"
+  },
+  "stabilize_out_rooted_includes_and_outdirs": {
+    "line": 3302,
+    "text": "def stabilize_out_rooted_includes_and_outdirs("
+  },
+  "transform": {
+    "line": 3505,
+    "text": "def transform(argv: list[str], out: str, cwd: str) -> TransformResult:"
+  },
+  "main_subprocess_ghc": {
+    "line": 4844,
+    "text": "proc = subprocess.run([real_ghc, *ghc_args], cwd=run_cwd)"
+  },
+  "main_copy_back_call": {
+    "line": 4847,
+    "text": "copy_back_output_artifacts("
+  },
+  "inject_rts_headers": {
+    "line": 3187,
+    "text": "def inject_rts_headers_shadow_include("
+  },
+  "under_out_nested": {
+    "line": 3322,
+    "text": "def under_out(path: str) -> str | None:"
+  },
+  "under_out": {
+    "line": 3322,
+    "text": "def under_out(path: str) -> str | None:"
+  }
+}

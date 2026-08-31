@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "kind": "write-locus-hypothesis-matrix",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin",
+  "cites_180000Z": "check stored mi_iface_hash == fingerprint after UsageFile baseline→check $out restore (50/50); written UsageFiles cite baseline $out only",
+  "hypotheses": [
+    {
+      "id": "H_stabilize_before_hash",
+      "statement": "Stabilize rewrites $out -I/outdirs to shadow before GHC so hash and written UsageFile use store-hash-free relative paths (or consistent shadow strings).",
+      "tests": [
+        "FACT: stabilize runs only when out_optP files present; same-$out -I → SHADOW relative (fixture same_out_*_with_optP).",
+        "FACT: sticky baseline absolute -I with check --out is NOT rewritten (fixture sticky_baseline_I_with_check_out_optP).",
+        "FACT: preserved check Base.hi contains baseline $out token and zero check $out token.",
+        "INFERENCE (not fixture-proven emit): if GHC recorded argv -I strings after same-out stabilize, UsageFiles would lack store-hash tokens; fixtures did not run GHC (review F2).",
+        "INFERENCE: stabilize-before-hash alone cannot explain 180000Z split (hash≡check-$out paths, body≡baseline-$out paths): sticky baseline -I would fingerprint baseline paths → stored hash should match baseline recompute, contradicting 180000Z; remap after check-$out hash-time paths remains open (review F1)."
+      ],
+      "verdict": "NOT_THE_OPT_P_LOCUS_FOR_180000Z_SPLIT",
+      "label": "FACT+INFERENCE"
+    },
+    {
+      "id": "H_recompute_after_rewrite",
+      "statement": "After rewriting paths inside .hi, recompute mi_iface_hash.",
+      "tests": [
+        "FACT: optp has no writeBinIface, no mi_iface_hash symbol, no .hi content rewrite — only overwrite_copy(read_bytes).",
+        "FACT: 132000Z already REJECTED C2 recompute-after-path-normalization as an authorized fix path."
+      ],
+      "verdict": "FALSIFIED_AS_OPTP_PRODUCTION_STEP",
+      "label": "FACT"
+    },
+    {
+      "id": "H_stale_hash_graft",
+      "statement": "Stored mi_iface_hash is grafted/stale relative to the serialized UsageFile body (hash from check-$out path fingerprint; body keeps baseline-$out paths).",
+      "tests": [
+        "FACT: 180000Z reconstructive match shows stored check hash ≡ fingerprint(body with check $out restored) — consistent with stale/graft abstractly.",
+        "FACT: optp does not patch hash fields or UsageFile strings post-write.",
+        "FACT: Base.hi baseline vs check differ in length and many binary spans (dictionary cascade), so not a single-span equal-length hash-only graft of identical remaining bytes — still compatible with early hash field divergence under Binary encoding.",
+        "OPEN: intra-GHC window between computeFingerprint and writeBinIface, or non-optp post-processor, not pinned."
+      ],
+      "verdict": "OPEN_NOT_OPTP_COMPATIBLE_WITH_180000Z",
+      "label": "FACT+OPEN"
+    },
+    {
+      "id": "H_whole_file_copy",
+      "statement": "copy_back whole-file copies .hi shadow→$out; and/or check .hi is a whole-file copy of baseline.",
+      "tests": [
+        "FACT: overwrite_copy is byte-identical whole-file copy (fixture copy_back_byte_identical).",
+        "FACT: whole-file copy cannot by itself create hash/body inconsistency.",
+        "FACT: check Base.hi ≠ baseline Base.hi (sha256 differ; stored hashes differ) — falsifies whole-file copy of baseline into check as the residual mechanism."
+      ],
+      "verdict": "COPYBACK_TRUE_BASELINE_CLONE_FALSIFIED",
+      "label": "FACT"
+    }
+  ],
+  "remaining_gap": "Pin whether check-$out path strings exist in GHC's in-memory mi_self_recomp_info at computeFingerprint time while a later serialization/remap emits baseline-$out strings — locus outside optp post-write (GHC internals or non-optp remap). No fix surface authorized.",
+  "causal_lever_proven": false
+}

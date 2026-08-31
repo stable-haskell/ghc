@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "kind": "write-locus-pin-fixtures",
+  "not_an_oracle": true,
+  "stabilize_cases": [
+    {
+      "name": "same_out_check_with_optP",
+      "out_hash": "1zczfqngn460k3s9kbssj6308znhnlhd",
+      "include_hash_in_path": "1zczfqngn460k3s9kbssj6308znhnlhd",
+      "includes_after": [
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/autogen",
+        ".p-det-optp-out-stable/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include"
+      ],
+      "outdirs_after": [
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build",
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build",
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build"
+      ],
+      "same_out_I_rewritten_to_shadow": true,
+      "same_out_outdir_rewritten_to_shadow": true,
+      "sticky_baseline_abs_I_preserved": false,
+      "sticky_baseline_I_not_shadowed": false,
+      "copyback_n": 1,
+      "no_out_hash_in_shadow_incs": true
+    },
+    {
+      "name": "sticky_baseline_I_with_check_out_optP",
+      "out_hash": "1zczfqngn460k3s9kbssj6308znhnlhd",
+      "include_hash_in_path": "hm27f8b1gcd3ssbbxmrxyr649ypbh4qx",
+      "includes_after": [
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/autogen",
+        "/var/folders/pr/d_p9k5mj2ng95cw0z3b0ksy80000gn/T/locus-cl3r9dbr/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-other/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include"
+      ],
+      "outdirs_after": [
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build",
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build",
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build"
+      ],
+      "same_out_I_rewritten_to_shadow": false,
+      "same_out_outdir_rewritten_to_shadow": true,
+      "sticky_baseline_abs_I_preserved": true,
+      "sticky_baseline_I_not_shadowed": true,
+      "copyback_n": 1,
+      "no_out_hash_in_shadow_incs": true
+    },
+    {
+      "name": "same_out_baseline_with_optP",
+      "out_hash": "hm27f8b1gcd3ssbbxmrxyr649ypbh4qx",
+      "include_hash_in_path": "hm27f8b1gcd3ssbbxmrxyr649ypbh4qx",
+      "includes_after": [
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/autogen",
+        ".p-det-optp-out-stable/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include"
+      ],
+      "outdirs_after": [
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build",
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build",
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build"
+      ],
+      "same_out_I_rewritten_to_shadow": true,
+      "same_out_outdir_rewritten_to_shadow": true,
+      "sticky_baseline_abs_I_preserved": false,
+      "sticky_baseline_I_not_shadowed": false,
+      "copyback_n": 1,
+      "no_out_hash_in_shadow_incs": true
+    }
+  ],
+  "copy_back": {
+    "copy_back_byte_identical": true,
+    "payload_sha256": "0638c57af5c33028dc76365664694e6566a21e1d5ccfece84401a47138b1471c"
+  },
+  "static_scan": {
+    "optp_path": "/Users/angerman/Projects/zw3rk/jvm-ghc/nix/optp_out_stable.py",
+    "optp_contains_writeBinIface": false,
+    "optp_contains_mi_iface_hash": false,
+    "overwrite_copy_is_read_bytes_write_bytes": true,
+    "stabilize_gated_on_out_optp_files": true,
+    "UsageFile_mention_count": 2
+  },
+  "preserved_Base_hi": {
+    "rel": "stage2/src/array-0.5.8.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/Data/Array/Base.hi",
+    "len_baseline": 267399,
+    "len_check": 267400,
+    "byte_equal": false,
+    "baseline_token_in_baseline_hi": true,
+    "baseline_token_in_check_hi": true,
+    "check_token_in_baseline_hi": false,
+    "check_token_in_check_hi": false,
+    "sha256_baseline": "3167c004c65dc8fbcfc9b661ce0c4bcb0322566d6a99ae4e117fed77cdad2eab",
+    "sha256_check": "34d747307e5b8cc51b1413ba26c4bf94bdd9e4c09168d898bb376616cb3f2395"
+  }
+}

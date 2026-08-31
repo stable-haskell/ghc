@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "kind": "write-locus-call-order",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin",
+  "production_file": "nix/optp_out_stable.py",
+  "steps": [
+    {
+      "id": "S0_entry",
+      "when": "pre-GHC",
+      "fn": "main / ghc_argv_after_transform",
+      "lines": "4725-4842 (approx); transform 3505-3598",
+      "fact": "Optional Paths placeholder / tool Paths normalize on .hs sources only; then transform argv."
+    },
+    {
+      "id": "S1_stabilize_before_ghc",
+      "when": "pre-GHC",
+      "fn": "stabilize_out_rooted_includes_and_outdirs",
+      "lines": "3302-3502; called from transform 3576-3578",
+      "fact": "Only when collect_out_optp_files non-empty. Rewrites $out-rooted -I and outdir-family to relative .p-det-optp-out-stable/…; under_out (3322) ignores paths not under wrapper --out. Registers copyback pairs for outdirs. L1 inject_rts_headers_shadow_include 3187-3218 may add relative -I."
+    },
+    {
+      "id": "S2_ghc_writes_hi",
+      "when": "GHC child",
+      "fn": "subprocess.run([real_ghc, *ghc_args], cwd=run_cwd)",
+      "lines": "4843-4845",
+      "fact": "First .hi bytes written by real GHC under shadow -hidir/-outputdir (relative SHADOW when stabilize applied). optp does not call writeBinIface."
+    },
+    {
+      "id": "S3_copy_back_whole_file",
+      "when": "post-GHC",
+      "fn": "copy_back_output_artifacts → overwrite_copy",
+      "lines": "4847-4849; 3276-3299; 3256-3273",
+      "fact": "Whole-file byte copy shadow→real $out trees for .hi/.o/…. No content rewrite."
+    },
+    {
+      "id": "S4_cleanup",
+      "when": "post-GHC",
+      "fn": "cleanup_created",
+      "lines": "4971-4977",
+      "fact": "Removes temps; does not mutate .hi payloads."
+    }
+  ],
+  "post_write_hi_mutation_in_optp": false,
+  "ghc_iface_hash_write_order_pin": {
+    "file": "oracle/0001/evidence/2026-08-21T085000Z-0020-hi-semantic-diff/sources-ghc/GHC.Iface.Recomp.iface_hash.hs",
+    "fact": "iface_hash = computeFingerprint (mi_abi_mod_hash, mi_self_recomp_info, mi_deps); then completePartialModIface iface0 iface_hash — hash derived from same self_recomp structure that is serialized."
+  }
+}

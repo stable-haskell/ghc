@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "kind": "write-locus-pin-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin",
+  "cites": [
+    "2026-08-31T180000Z-0020-rev49-c3-iface-hash-write-site-usagefile-out-restore",
+    "nix/optp_out_stable.py",
+    "2026-08-21T085000Z-0020-hi-semantic-diff/sources-ghc/GHC.Iface.Recomp.iface_hash.hs",
+    "2026-08-30T132000Z-0020-rev49-opaque-usagefile-out-stabilization-adversarial-review"
+  ],
+  "facts": [
+    "optp production order: stabilize (pre-GHC, when out_optP present) → subprocess real GHC (.hi first write) → copy_back whole-file → cleanup; line cites in source-cites/optp_line_cites.json",
+    "optp does not rewrite bytes inside .hi after GHC writes them (no writeBinIface / mi_iface_hash; overwrite_copy is read_bytes/write_bytes)",
+    "Fixture: same-$out -I with -optP rewrites to .p-det-optp-out-stable relative paths; sticky baseline -I under check --out is preserved absolute",
+    "Fixture: copy_back is byte-identical",
+    "Preserved check Data.Array.Base.hi contains baseline out-hash token and zero check out-hash token (lens 267399 vs 267400)"
+  ],
+  "hypothesis_verdicts": {
+    "stabilize_before_hash": "NOT_THE_OPT_P_LOCUS_FOR_180000Z_SPLIT",
+    "recompute_after_rewrite": "FALSIFIED_AS_OPTP_PRODUCTION_STEP",
+    "stale_hash_graft": "OPEN_NOT_OPTP_COMPATIBLE_WITH_180000Z",
+    "whole_file_copy": "COPYBACK_TRUE_BASELINE_CLONE_FALSIFIED"
+  },
+  "inferences": [
+    "180000Z hash/body UsageFile $out split is not produced by optp post-write mutation or by copy_back",
+    "Successful same-out stabilize removes store hashes from argv -I strings before GHC (fixture); whether GHC would emit store-hash-free UsageFiles from those argv tokens is not fixture-proven (no GHC in fixtures). Absolute baseline $out UsageFiles on preserved check .hi are compatible with sticky/foreign -I, package include resolution, or post-hash remap — not uniquely diagnostic (review F1–F2)"
+  ],
+  "remaining_uncertainty": "Exact intra-GHC or non-optp site that yields check-$out fingerprint with baseline-$out serialized UsageFile paths",
+  "causal_lever_proven": false,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "fix_permitted": false,
+  "build_permitted": false,
+  "rule14_permitted": false,
+  "ac6": false,
+  "push": false,
+  "review": {
+    "verdict": "ACCEPT-WITH-ERRATA",
+    "review_id": "2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin-adversarial-review",
+    "causal_lever_proven": false,
+    "fix_permitted": false
+  },
+  "next": "Read-only: pin intra-GHC fingerprint vs writeBinIface or non-optp remap. No Rule-14, fix, build, or push."
+}

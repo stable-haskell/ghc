@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5560,
+  "file_count": 5574,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 151292,
-      "sha256": "75644af04954eeb63a9cb5ba72dea2b3bb1bfc42185683723c4703ee93a78dd1"
+      "bytes": 151683,
+      "sha256": "6fbbac8d24b771b0504ae7685a36047f0f7fb973ae6d033d4de6c3ca60c38a1a"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -26348,6 +26348,76 @@
       "path": "oracle/0001/evidence/2026-08-31T180000Z-0020-rev49-c3-iface-hash-write-site-usagefile-out-restore/sibling-census.json",
       "bytes": 16286,
       "sha256": "81ec6b9e6ea4f3f22520c900ae21bd5f058e76e8b79724e518bb550ebe61b6aa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin/README.md",
+      "bytes": 770,
+      "sha256": "ce762f5123b731b4c82b0dbfd368e18d9778b4aa7a27c1f6366c5280ec4b10aa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin/REVIEW.md",
+      "bytes": 979,
+      "sha256": "99770980a1881c3c3e54444642df5dc6ce5e7320b647910883055a2f937e450b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin/SHA256SUMS",
+      "bytes": 1283,
+      "sha256": "372ec40169dabe246c2913cc71301add77fd6311fefe729d53cb3e003ef9187d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin/conclusion.json",
+      "bytes": 2694,
+      "sha256": "deb586d4ee2a6a0eace91d54a052efed6fcdf59fa02f614dd21f10134afe7ba5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin/fixtures/fixture-results.json",
+      "bytes": 4191,
+      "sha256": "fa816a46715973c533e37ad2aba71a884158fb800268d4d248448eb63e75fba7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin/fixtures/run_locus_fixtures.py",
+      "bytes": 6404,
+      "sha256": "bbe5ceda6e62cb7194ec29cd2f989baf60ac5103be00e67c7bfc14a712768c4b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin/hypothesis-matrix.json",
+      "bytes": 3936,
+      "sha256": "3bb99c083a9e1b7099661f8974e136cb94c4d8435c8567042226b575e0bf8abf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin/locus-trace.json",
+      "bytes": 2218,
+      "sha256": "0e231366a28946f26bfb4de27a8d3304e1a6e04361d88883276d9cb7b6d68388"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin/review.json",
+      "bytes": 1983,
+      "sha256": "12479f068a39ac83e35550d200b6091c36f6e3add62e6de2af066f2cbf976f17"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin/serial-gates/post-experiment-make-check-FINAL.log",
+      "bytes": 100033,
+      "sha256": "f0a94e0344fd9137ac6e2b5a5396d11e82877c72c1f171e429ab316f3a6183c5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin/serial-gates/post-experiment-make-ready-FINAL.log",
+      "bytes": 100462,
+      "sha256": "cb4497ffc68f4e7e57895ce79dfd57d1bb3851dc2178a5c76de910ea2516cd33"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin/serial-gates/post-package-make-check-20260831T093722Z.log",
+      "bytes": 100033,
+      "sha256": "f0a94e0344fd9137ac6e2b5a5396d11e82877c72c1f171e429ab316f3a6183c5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin/serial-gates/post-package-make-ready-20260831T093722Z.log",
+      "bytes": 100462,
+      "sha256": "cb4497ffc68f4e7e57895ce79dfd57d1bb3851dc2178a5c76de910ea2516cd33"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T190000Z-0020-rev49-c3-iface-hash-write-locus-pin/source-cites/optp_line_cites.json",
+      "bytes": 1026,
+      "sha256": "4605a1b908f5a77436c89648e88a382735053f8840a47da99fe0cf5622c834f0"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
