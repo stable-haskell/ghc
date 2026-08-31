@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "kind": "stage1-tool-macho-uuid",
+  "not_an_oracle": true,
+  "subject": "cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+  "facts": [
+    "Both baseline and check stage1 ghc embed only baseline out-hash 6i4sqadh (219\u00d7); check hash s2cc547l count=0 in both \u2014 consistent with Nix --check scratch\u2192canonical rewrite on the check out.",
+    "codesign --remove-signature then zero LC_UUID makes baseline/check stage1 ghc byte-identical."
+  ],
+  "codesign_remove_then_uuid_zero_equal": true,
+  "implication": "Stage1 ghc byte-diff is Mach-O UUID+codesign metadata, not distinct embedded $out tokens between outs; cannot explain baseline-vs-check UsageFile token divergence by itself."
+}

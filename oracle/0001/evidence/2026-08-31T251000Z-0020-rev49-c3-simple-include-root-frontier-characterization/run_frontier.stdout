@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "kind": "root-frontier-characterization-summary",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization",
+  "prior_mismatch_review": "2026-08-31T250000Z-0020-rev49-c3-simple-include-same-drv-check-mismatch-review",
+  "baseline_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+  "stage1_claim_precision": "only .hi/.o/.a equal; 88 non-hi differ",
+  "stage1_nonhi_n": 88,
+  "stage1_nonhi_by_class": {
+    "cabal_cache_or_config": 63,
+    "build_log": 9,
+    "stage1_setup_exe": 2,
+    "package_db": 4,
+    "stage1_tool_exe": 10
+  },
+  "earliest_stage2_hi": null,
+  "probe_compiled": true,
+  "probe_result": null,
+  "reverse_rewrite": null,
+  "controls": {
+    "positive_stage1_hi_o_a_equal": true,
+    "positive_e4_host_ghc_wrapper_equal": true,
+    "negative_deadbeef_subst": null,
+    "positive_restore_check_out": null,
+    "negative_check_as_is_self_consistent": null
+  },
+  "facts": [
+    {
+      "id": "F1",
+      "text": "Exactly 88 stage1 non-hi files differ (not .hi/.o/.a)."
+    },
+    {
+      "id": "F2",
+      "text": "Stage1 non-hi class counts: {'cabal_cache_or_config': 63, 'build_log': 9, 'stage1_setup_exe': 2, 'package_db': 4, 'stage1_tool_exe': 10}"
+    },
+    {
+      "id": "F3",
+      "text": "Equal-length out-hash token subst equalizes 0/88 stage1 non-hi files; false=87; na(size_mismatch)=1."
+    },
+    {
+      "id": "F4",
+      "text": "e4-host-ghc/bin/ghc wrapper is byte-equal across baseline/check; cabal-store stage1 host ghc and ghc-bin build/ghc differ."
+    },
+    {
+      "id": "F5",
+      "text": "Stage1 host ghc differs and equal-length out-hash subst does NOT fully equalize bytes (residual non-token delta present)."
+    },
+    {
+      "id": "F6",
+      "text": "No stage2 det-src differing .hi with all resolvable deps byte-equal found in first 400 candidates; seed search inconclusive in bound."
+    }
+  ],
+  "inferences": [],
+  "hypotheses": [
+    {
+      "id": "H1",
+      "text": "Non-token stage1 ghc delta may seed stage2 beyond UsageFile path remap."
+    },
+    {
+      "id": "H2",
+      "text": "Package-db residual remains open and is NOT assumed causal for the 6019-file mismatch; UsageFile $out self-ref / Nix remap remains the leading stage2 seed hypothesis pending broader sample."
+    },
+    {
+      "id": "H3",
+      "text": "Stage1 tool exe token-only diffs are consistent with being the runtime carrier of $out absolute paths into stage2 UsageFiles, while stage1 .hi/.o/.a stay equal."
+    }
+  ],
+  "permissions": {
+    "implementation_permitted": false,
+    "retry_permitted": false,
+    "rule14_permitted": false,
+    "build_permitted": false,
+    "fix_permitted": false,
+    "ac6": false,
+    "push": false
+  },
+  "package_db_residual": "open_not_assumed_causal"
+}

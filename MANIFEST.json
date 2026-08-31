@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5704,
+  "file_count": 5723,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 154540,
-      "sha256": "9b96b24c208940b2ca71e3a4a7f50253f587287dc91a603a12f491e7be22be33"
+      "bytes": 155114,
+      "sha256": "de2e34cb820d9b2192def884bd61dd8f8668c5b7c57d03735197e6a5fff4fae0"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -27063,6 +27063,101 @@
       "path": "oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/wrapper.log",
       "bytes": 11468,
       "sha256": "59cb35b224c1869e69731e7930309e18743e68c7bfbcc6d3cb45fb150a05abb7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization/README.md",
+      "bytes": 593,
+      "sha256": "a9513021894d3348673b9bd5b14916fa1bfa677cb8743950807292410476b213"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization/SHA256SUMS",
+      "bytes": 1287,
+      "sha256": "fc7c9727b955af324b5901efe4bd538c32cb716f4a3e786b99cec5b8aa024ffe"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization/conclusion.json",
+      "bytes": 4200,
+      "sha256": "649a85c60fbe702e48033899716a3c6518b56b6701582c0d816d65e3e2ddfc43"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization/earliest-stage2-hi.json",
+      "bytes": 14810,
+      "sha256": "88188fa2d1109eb221baf55a8cc67178325237054952421ffdd9e8d661622b7d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization/experiment-summary.json",
+      "bytes": 4517,
+      "sha256": "4844a7b9ea2c440b1163277156f0a85d07fb8b65de054f612be47583c2a54e6b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization/one-off-probe/ProbeWriteSiteUsageOutRestore.hs",
+      "bytes": 5761,
+      "sha256": "96f1ecb8c67fbac424d6ff1766e164a468d5976c165cb9413ad4187b512b6ec4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization/one-off-probe/compile.log",
+      "bytes": 1084,
+      "sha256": "9b270d408812d7c179a0c6545defe93d86904d8ecd243a3182077bdc7490641a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization/probe-outputs/earliest_as_is.txt",
+      "bytes": 2387,
+      "sha256": "3ecd90e5265b0cc6d25e4f88c7f414e827c2b62234abf562fcd0a67f48f3ab9d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization/probe-outputs/earliest_reverse_rewrite.txt",
+      "bytes": 2386,
+      "sha256": "b9bb54af6cef549998b6ecc1c6ba31e726fb718a3157afd05542ce295384c212"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization/run_frontier.py",
+      "bytes": 27369,
+      "sha256": "3cccf35a1417aa209252180f61c1e3e7a5d435d219792282b715bff65ba5c470"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization/run_frontier.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization/run_frontier.stdout",
+      "bytes": 2937,
+      "sha256": "ad98a64886c05acb4341d1a1c0d0f2f2b86fe9cc2fb2e62f27781996f08539aa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization/stage1-nonhi-enumeration.json",
+      "bytes": 59551,
+      "sha256": "c098afe50b9d7a687796027d8ba27fc2902e8f6046a57ce4e7cd5c4098cf095a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization/stage1-tool-frontier.json",
+      "bytes": 10077,
+      "sha256": "39b4b45fca773d601555fdf74937757a782f666cb19fc632218e17998e60fbf6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization/stage1-tool-macho-uuid.json",
+      "bytes": 729,
+      "sha256": "1e246c2807d26809e1c7e9c5c36730ecce6df769f9587ac65236bdc2ca7d6499"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T252000Z-0020-rev49-c3-simple-include-root-frontier-review/REVIEW.md",
+      "bytes": 6172,
+      "sha256": "d1e60edffbe48032a119c1b8a0a9ca858d17fbb7b10775f55c65d5ff8a533e98"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T252000Z-0020-rev49-c3-simple-include-root-frontier-review/SHA256SUMS",
+      "bytes": 236,
+      "sha256": "bb58480cd5c57cc59454b6b3fd1e28c96b7332674d2fe7f4ef8c9477548054e7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T252000Z-0020-rev49-c3-simple-include-root-frontier-review/conclusion.json",
+      "bytes": 2709,
+      "sha256": "42cd3e1a0b007f380481eb6ac6959652ed8255daa0e5f3c58791a5948731cc06"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T252000Z-0020-rev49-c3-simple-include-root-frontier-review/review.json",
+      "bytes": 5645,
+      "sha256": "eba5a681afce10f6ebe2b578ea15a5c1fe0b86a8e58e9caa105ea975392347eb"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

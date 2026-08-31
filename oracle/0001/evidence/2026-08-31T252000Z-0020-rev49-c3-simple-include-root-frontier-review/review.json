@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_root_frontier_characterization_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-08-31T252000Z-0020-rev49-c3-simple-include-root-frontier-review",
+  "reviewer": "independent-subagent-adversarial",
+  "subject": "2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization",
+  "subject_kind": "root-frontier-characterization-after-simple-include-mismatch",
+  "prior_mismatch_review": "2026-08-31T250000Z-0020-rev49-c3-simple-include-same-drv-check-mismatch-review",
+  "prior_pattern_packages": [
+    "2026-08-31T180000Z-0020-rev49-c3-iface-hash-write-site-usagefile-out-restore",
+    "2026-08-31T200000Z-0020-rev49-c3-iface-hash-nix-check-selfref-remap"
+  ],
+  "live_head": "7aab5c709bc0d13577e69946db7a42aa8dd9a069",
+  "baseline_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+  "independent_checks": {
+    "stage1_nonhi_n": 88,
+    "stage1_nonhi_class_sum": 88,
+    "stage1_nonhi_by_class": {
+      "cabal_cache_or_config": 63,
+      "build_log": 9,
+      "stage1_setup_exe": 2,
+      "package_db": 4,
+      "stage1_tool_exe": 10
+    },
+    "token_only_true": 0,
+    "files_with_check_hash_embed_either_out": 0,
+    "stage1_host_ghc_baseline_hash_both_outs": 219,
+    "stage1_host_ghc_check_hash_both_outs": 0,
+    "codesign_remove_then_uuid_zero_equal_host_ghc": true,
+    "codesign_uuid_strip_proven_for_all_tool_exes": false,
+    "e4_wrapper_byte_equal": true,
+    "earliest_stage2_seed": "stage2/src/array-0.5.8.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/Data/Array/Base.hi",
+    "n_imports": 47,
+    "all_import_iface_hashes_equal": true,
+    "probe_matches_180000Z_200000Z_pattern": true,
+    "package_db_residual": "open_not_assumed_causal",
+    "subject_permissions_all_false": true
+  },
+  "bound_claim_disposition": {
+    "stage1_88_nonhi_only_hi_o_a_equal": "ACCEPT",
+    "stage1_ghc_baseline_hash_only_and_strip_equal": "ACCEPT",
+    "tool_exe_no_divergent_usagefile_out_tokens": "ACCEPT_WITH_ERRATA",
+    "tools_cannot_seed_stage2_broad": "REJECT_AS_OVERCLAIM",
+    "earliest_stage2_seed_array_base_pattern": "ACCEPT",
+    "package_db_open_not_causal": "ACCEPT",
+    "permissions_stay_false": "ACCEPT"
+  },
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "characterization_accepted": true,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "fix_permitted": false,
+  "fix_surface_named": false,
+  "root_frontier_closed": false,
+  "ac6": false,
+  "push": false,
+  "did_not_launch": true,
+  "did_not_write_authorized": true,
+  "did_not_edit_nix_or_optp": true,
+  "did_not_push": true,
+  "did_not_open_rule14": true,
+  "errata": [
+    "Do not read I1 as 'stage1 tools cannot seed stage2'; UUID/codesign strip shows metadata class for host ghc differing bytes only",
+    "Codesign+UUID-zero equality proven for host ghc only; not all 10 stage1_tool_exe or 2 stage1_setup_exe",
+    "Accepted narrow claim: tool exes do not embed divergent baseline-vs-check UsageFile $out tokens (both outs carry baseline hash only)",
+    "Package-db residual remains open and is not assumed causal",
+    "Seed census incomplete; H1 propagation hypothesis not a closed proof",
+    "Root frontier not closed; prefer another design/characterization package before naming any fix surface"
+  ],
+  "p0": [
+    "I1 overclaim risk: 'tools cannot seed stage2' must not be treated as closed from UUID/codesign strip alone"
+  ],
+  "p1": [
+    "Host-ghc Mach-O UUID/codesign + shared baseline-hash embed is well evidenced",
+    "Data.Array.Base earliest seed matches 180000Z/200000Z UsageFile/$out self-ref + Nix remap controls",
+    "Root frontier remains open across package-db, cabal cache/config, setup_exe, incomplete seed census"
+  ],
+  "p2": [
+    "token_only_true=0 across 88 is consistent with non-token stage1 residual; not stage2 causality proof"
+  ],
+  "permitted_action": "another bounded read-only design/characterization package to extend tool/setup class proof and/or complete seed census; no implementation; no retry; no Rule-14; no build; no fix; fix_surface_named=false; root_frontier_closed=false; ac6=false; push=false",
+  "forbidden": [
+    "implementation / fix / Option A / T1b / Unique broadening",
+    "treating 'tools cannot seed stage2' as proven closed",
+    "naming a fix surface from this review alone",
+    "retry / second --check under this review",
+    "Rule-14 / AUTHORIZED write",
+    "build / nix-build / --rebuild",
+    "nix/optp implementation edit",
+    "AC6",
+    "push / force-push",
+    "assuming package-db residual causal without further characterization"
+  ],
+  "rationale": "Subject characterization correctly enumerates 88 stage1 non-hi, limits stage1 equality to .hi/.o/.a, shows host ghc embeds only baseline hash and becomes equal after codesign-remove+UUID-zero, and reproduces the 180000Z/200000Z UsageFile/$out self-ref remap probe on earliest equal-import stage2 seed Data.Array.Base.hi. The narrow claim that stage1 tool exes do not seed divergent UsageFile $out tokens between outs is accepted. Broader readings that tools cannot seed stage2, or that the root frontier is closed, are overclaims: strip proof is host-ghc-scoped; package-db/cabal/setup channels remain open; seed census incomplete. Characterization accepted with errata. All implementation/retry/Rule-14/build/fix/ac6/push permissions remain false; fix_surface_named=false; root_frontier_closed=false."
+}

@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "kind": "mismatch-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-31T250000Z-0020-rev49-c3-simple-include-same-drv-check-mismatch-review",
+  "subject_package": "2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "mismatch_accepted": true,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "fix_permitted": false,
+  "root_frontier_characterization_permitted": true,
+  "ac6": false,
+  "push": false,
+  "bound_head": "7aab5c709bc0d13577e69946db7a42aa8dd9a069",
+  "authorizing_impl": "ccb6551",
+  "drv": "/nix/store/rjvmwlzf7cmcp0vkvjpvmmf03v25k644-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+  "nix_check_exit": 1,
+  "wall_seconds": 3223.0,
+  "authorized_consumed": true,
+  "n_md5_differ": 6019,
+  "n_md5_equal": 20495,
+  "hi_differ": 5682,
+  "hi_equal": 7903,
+  "stage1_hi_all_equal": true,
+  "stage1_object_archive_all_equal": true,
+  "stage1_nonhi_differ": 88,
+  "stage1_all_equal": false,
+  "hypothesis_as_packaged": "stage2_abi_iface_propagation_with_stage1_byte_equal",
+  "hypothesis_accepted_with_errata": "stage2_abi_iface_propagation_with_stage1_hi_o_a_byte_equal",
+  "hypothesis_overclaims_if_read_as_all_stage1_equal": true,
+  "package_db_residual_assumed_causal": false,
+  "errata": [
+    "Do not claim all stage1 equal; only .hi/.o/.a",
+    "88 stage1 non-hi remain",
+    "Package-db residual open; not assumed causal",
+    "simple-include did not close same-drv nondeterminism on rjvmwlzf7c"
+  ],
+  "p0": [
+    "Do not claim all stage1 equal while nonhi_differ_by_stage.stage1=88"
+  ],
+  "p1": [
+    "Dominant class: stage2 .hi propagation with stage1 .hi/.o/.a equal",
+    "Next: bounded read-only characterization of 88 stage1 non-hi + stage2 seed/propagation split"
+  ],
+  "p2": [
+    "Package-db residual open not assumed causal",
+    "Supervisor reattach does not invalidate mismatch",
+    "Symlink file-census delta not material"
+  ],
+  "did_not_launch": true,
+  "did_not_write_authorized": true,
+  "did_not_edit_implementation": true,
+  "did_not_push": true,
+  "did_not_open_rule14": true,
+  "next": "Bounded read-only root-frontier characterization of 88 stage1 non-hi and stage2 seed/propagation split on preserved outs; no impl/retry/Rule-14/build/fix/AC6/push"
+}

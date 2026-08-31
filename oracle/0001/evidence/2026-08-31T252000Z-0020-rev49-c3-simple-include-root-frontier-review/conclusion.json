@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "kind": "root-frontier-characterization-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-31T252000Z-0020-rev49-c3-simple-include-root-frontier-review",
+  "subject_package": "2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "characterization_accepted": true,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "fix_permitted": false,
+  "fix_surface_named": false,
+  "root_frontier_closed": false,
+  "ac6": false,
+  "push": false,
+  "live_head": "7aab5c709bc0d13577e69946db7a42aa8dd9a069",
+  "baseline_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+  "stage1_nonhi_n": 88,
+  "stage1_equality_scope": "hi_o_a_only",
+  "stage1_tool_exe_claim_accepted_narrow": "no_divergent_usagefile_out_tokens_between_outs",
+  "stage1_tool_exe_claim_rejected_broad": "tools_cannot_seed_stage2",
+  "host_ghc_codesign_uuid_strip_equal": true,
+  "codesign_uuid_strip_proven_for_all_tool_exes": false,
+  "earliest_stage2_seed": "stage2/src/array-0.5.8.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/Data/Array/Base.hi",
+  "seed_class": "usagefile_out_selfref_nix_scratch_to_canonical_remap",
+  "probe_pattern_match_180000Z_200000Z": true,
+  "package_db_residual": "open_not_assumed_causal",
+  "errata": [
+    "Do not claim tools cannot seed stage2 from UUID/codesign strip alone",
+    "Codesign+UUID equality proven for host ghc only",
+    "Narrow token non-divergence claim for tool exes accepted",
+    "Package-db residual open not assumed causal",
+    "Seed census incomplete; root frontier not closed",
+    "No fix surface named; require another design package"
+  ],
+  "p0": [
+    "I1 overclaim risk if read as closing all stage1 tool seeding of stage2"
+  ],
+  "p1": [
+    "Host-ghc metadata class + shared baseline-hash embed well evidenced",
+    "Data.Array.Base seed matches established 180000Z/200000Z probe pattern",
+    "Next: another bounded design/characterization package; no impl"
+  ],
+  "p2": [
+    "token_only_true=0 across 88 does not prove stage2 non-causality"
+  ],
+  "did_not_launch": true,
+  "did_not_write_authorized": true,
+  "did_not_edit_implementation": true,
+  "did_not_push": true,
+  "did_not_open_rule14": true,
+  "next": "Bounded read-only design/characterization package extending tool/setup class proof and/or completing seed census on preserved outs; no impl/retry/Rule-14/build/fix/AC6/push; fix_surface_named remains false until a later review"
+}

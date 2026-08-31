@@ -1,0 +1,356 @@
+{
+  "rel": "stage2/src/array-0.5.8.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/Data/Array/Base.hi",
+  "scanned_before_hit": 1,
+  "iface_hash_base": "0b12df25b8205fbb14803d4d84587393",
+  "iface_hash_check": "c4ea0fa3b8f4997aa1b4a2a63ea8b5d2",
+  "abi_base": "3349399266daad5f4a2865499e73457e",
+  "abi_check": "3349399266daad5f4a2865499e73457e",
+  "src_base": "945829955cc75e50cd53dd8ee4a933d5",
+  "src_check": "945829955cc75e50cd53dd8ee4a933d5",
+  "imports": [
+    {
+      "mod": "Data.Char",
+      "hash_base": "b8cc61c25a3911d48835116369995ad7",
+      "hash_check": "b8cc61c25a3911d48835116369995ad7",
+      "equal": true
+    },
+    {
+      "mod": "Data.Ix",
+      "hash_base": "133408573367bf9bd22b2c7d38d9f135",
+      "hash_check": "133408573367bf9bd22b2c7d38d9f135",
+      "equal": true
+    },
+    {
+      "mod": "Foreign.C.Types",
+      "hash_base": "fc09d6d1436d19c47561002bf741ba2a",
+      "hash_check": "fc09d6d1436d19c47561002bf741ba2a",
+      "equal": true
+    },
+    {
+      "mod": "Foreign.StablePtr",
+      "hash_base": "86d935b491bbbe67d0d830a526466bed",
+      "hash_check": "86d935b491bbbe67d0d830a526466bed",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Arr",
+      "hash_base": "73a5615bedf36fc0eaeadc959a31508c",
+      "hash_check": "73a5615bedf36fc0eaeadc959a31508c",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Base",
+      "hash_base": "d4144ee68c95512464294486a7b1cbdc",
+      "hash_check": "d4144ee68c95512464294486a7b1cbdc",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Exts",
+      "hash_base": "744ba3dfce9c47f106069ba46ed7cf8a",
+      "hash_check": "744ba3dfce9c47f106069ba46ed7cf8a",
+      "equal": true
+    },
+    {
+      "mod": "GHC.IO",
+      "hash_base": "31f9ea4797d3b614670567c0905cc809",
+      "hash_check": "31f9ea4797d3b614670567c0905cc809",
+      "equal": true
+    },
+    {
+      "mod": "GHC.IOArray",
+      "hash_base": "18a608b0e309ca3add42b71a09224881",
+      "hash_check": "18a608b0e309ca3add42b71a09224881",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Int",
+      "hash_base": "57b24f0f36e1e37e594547e5849acd72",
+      "hash_check": "57b24f0f36e1e37e594547e5849acd72",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Arr",
+      "hash_base": "fd41bfbf73a16b060ebfca8855fe7721",
+      "hash_check": "fd41bfbf73a16b060ebfca8855fe7721",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Base",
+      "hash_base": "cffdb3985cf81cecae3531df4d88bff4",
+      "hash_check": "cffdb3985cf81cecae3531df4d88bff4",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Char",
+      "hash_base": "0eef3b883d2692865afb6aa8e0fe1462",
+      "hash_check": "0eef3b883d2692865afb6aa8e0fe1462",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Classes",
+      "hash_base": "150206c2ed0823fa39c4deaafcf92efa",
+      "hash_check": "150206c2ed0823fa39c4deaafcf92efa",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Control.Monad.ST.Lazy.Imp",
+      "hash_base": "269240766f99a8b7f8eb5f0f39348da9",
+      "hash_check": "269240766f99a8b7f8eb5f0f39348da9",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Data.Foldable",
+      "hash_base": "069f7be8b2993eae597dc8e76eecbe7c",
+      "hash_check": "069f7be8b2993eae597dc8e76eecbe7c",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Data.Traversable",
+      "hash_base": "4419ab200650975fc6dd2472812ac848",
+      "hash_check": "4419ab200650975fc6dd2472812ac848",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Enum",
+      "hash_base": "6323ea901671eec282a600ae58258771",
+      "hash_check": "6323ea901671eec282a600ae58258771",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Err",
+      "hash_base": "4ee2f121d3110d3e532b10b0c938ae9a",
+      "hash_check": "4ee2f121d3110d3e532b10b0c938ae9a",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Foreign.C.Types",
+      "hash_base": "422202add28d4e05b9722c026c0c17d7",
+      "hash_check": "422202add28d4e05b9722c026c0c17d7",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.IO",
+      "hash_base": "190677b40dea2a5a6da34d2ccbf60f8c",
+      "hash_check": "190677b40dea2a5a6da34d2ccbf60f8c",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.IOArray",
+      "hash_base": "5600788472c410186aad36b84994b771",
+      "hash_check": "5600788472c410186aad36b84994b771",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Int",
+      "hash_base": "808a09c144ef153f8c664dc1954c27df",
+      "hash_check": "808a09c144ef153f8c664dc1954c27df",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Ix",
+      "hash_base": "12fc430b875fa6e34759a2972b4684f3",
+      "hash_check": "12fc430b875fa6e34759a2972b4684f3",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.List",
+      "hash_base": "ba3a8101a191f4b23648fd42a654af69",
+      "hash_check": "ba3a8101a191f4b23648fd42a654af69",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Num",
+      "hash_base": "52a15cc6290a9f52be9108ca5ea13d6e",
+      "hash_check": "52a15cc6290a9f52be9108ca5ea13d6e",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Prim.PtrEq",
+      "hash_base": "30c596731cb70e88e4e65b96ca45696e",
+      "hash_check": "30c596731cb70e88e4e65b96ca45696e",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Ptr",
+      "hash_base": "24c2b6ad1716ba88422a73b1836af831",
+      "hash_check": "24c2b6ad1716ba88422a73b1836af831",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Read",
+      "hash_base": "f83e4542d68332db6f1ead2b0ecafa90",
+      "hash_check": "f83e4542d68332db6f1ead2b0ecafa90",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Real",
+      "hash_base": "db735ff2933c937dc48d6dde9e84ee33",
+      "hash_check": "db735ff2933c937dc48d6dde9e84ee33",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.ST",
+      "hash_base": "87350ac6f580aae5d7e50b90a532ffd1",
+      "hash_check": "87350ac6f580aae5d7e50b90a532ffd1",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Show",
+      "hash_base": "51b982e0695b71fba4fc32de1325e79e",
+      "hash_check": "51b982e0695b71fba4fc32de1325e79e",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Stable",
+      "hash_base": "8f0d3dd36da6d8477b1be258f0bf728f",
+      "hash_check": "8f0d3dd36da6d8477b1be258f0bf728f",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Text.ParserCombinators.ReadPrec",
+      "hash_base": "cd8f9ee1daa6d6ce7582946882a033e4",
+      "hash_check": "cd8f9ee1daa6d6ce7582946882a033e4",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Text.Read.Lex",
+      "hash_base": "d4390b95e1380297f247388f46e11eb0",
+      "hash_check": "d4390b95e1380297f247388f46e11eb0",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Types",
+      "hash_base": "7d23df6381a0a43ffe5f6133a5611290",
+      "hash_check": "7d23df6381a0a43ffe5f6133a5611290",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Unsafe.Coerce",
+      "hash_base": "48fc3f6c206a03c58343c46e462d8168",
+      "hash_check": "48fc3f6c206a03c58343c46e462d8168",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Internal.Word",
+      "hash_base": "d66556392f9a1d584b7e8226caf35fe8",
+      "hash_check": "d66556392f9a1d584b7e8226caf35fe8",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Ptr",
+      "hash_base": "fe67d5ec46ebc34a7ad1eb9bb55535e4",
+      "hash_check": "fe67d5ec46ebc34a7ad1eb9bb55535e4",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Read",
+      "hash_base": "0162ba3e6414e7abca47936abd7ad8cf",
+      "hash_check": "0162ba3e6414e7abca47936abd7ad8cf",
+      "equal": true
+    },
+    {
+      "mod": "GHC.ST",
+      "hash_base": "b910596c04667e9af35c6d0bdd065581",
+      "hash_check": "b910596c04667e9af35c6d0bdd065581",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Show",
+      "hash_base": "b9e4e3ff7fd4dd2777e53cef24fddd55",
+      "hash_check": "b9e4e3ff7fd4dd2777e53cef24fddd55",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Stable",
+      "hash_base": "df990580f07b55baba681aea184ef46c",
+      "hash_check": "df990580f07b55baba681aea184ef46c",
+      "equal": true
+    },
+    {
+      "mod": "GHC.Word",
+      "hash_base": "325320382095c8de11b7c9f8a19dff40",
+      "hash_check": "325320382095c8de11b7c9f8a19dff40",
+      "equal": true
+    },
+    {
+      "mod": "Prelude",
+      "hash_base": "a6a4bc16907072e3734a0dac8c24457c",
+      "hash_check": "a6a4bc16907072e3734a0dac8c24457c",
+      "equal": true
+    },
+    {
+      "mod": "Text.ParserCombinators.ReadPrec",
+      "hash_base": "a7d479a41467f949c6eb215e1666f6a4",
+      "hash_check": "a7d479a41467f949c6eb215e1666f6a4",
+      "equal": true
+    },
+    {
+      "mod": "Text.Read.Lex",
+      "hash_base": "2267ac00302a8775b58498c11d073406",
+      "hash_check": "2267ac00302a8775b58498c11d073406",
+      "equal": true
+    }
+  ],
+  "n_imports": 47,
+  "store_paths_base": [
+    "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+    "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+    "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14"
+  ],
+  "store_paths_check": [
+    "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+    "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+    "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14"
+  ],
+  "probe": {
+    "stored_baseline": "0b12df25b8205fbb14803d4d84587393",
+    "stored_check": "c4ea0fa3b8f4997aa1b4a2a63ea8b5d2",
+    "recompute_baseline_as_is": "0b12df25b8205fbb14803d4d84587393",
+    "recompute_check_as_is": "0b12df25b8205fbb14803d4d84587393",
+    "recompute_check_restore_check_out": "c4ea0fa3b8f4997aa1b4a2a63ea8b5d2",
+    "recompute_check_neg_hash_subst": "82a40719b603f02bf91b22db2c7c7a8c",
+    "recompute_baseline_with_check_out_subst": "c4ea0fa3b8f4997aa1b4a2a63ea8b5d2",
+    "recompute_check_identity_subst": "0b12df25b8205fbb14803d4d84587393",
+    "baseline_consistent": "True",
+    "check_as_is_matches_stored_check": "False",
+    "check_as_is_matches_stored_baseline": "True",
+    "restore_matches_stored_check": "True",
+    "restore_matches_stored_baseline": "False",
+    "neg_subst_matches_stored_check": "False",
+    "baseline_to_check_subst_matches_stored_check": "True",
+    "identity_subst_equals_as_is": "True",
+    "check_usage_baseline_hash_n": "3",
+    "check_usage_check_hash_n": "0",
+    "restore_usage_baseline_hash_n": "0",
+    "restore_usage_check_hash_n": "3",
+    "usage_files_check": "[(\"/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h\",\"e28d7a407f393205ecee2856bc413c66\",Nothing),(\"/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h\",\"91af474c0bfb9eefabe091c8781cedea\",Nothing),(\"/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h\",\"69c088434a0ee4b15444d637aa4e4fa9\",Nothing),(\".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/autogen/cabal_macros.h\",\"c5c04d0cd46102ed7fee52470ccca433\",Nothing)]",
+    "usage_files_restore": "[(\"/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h\",\"e28d7a407f393205ecee2856bc413c66\",Nothing),(\"/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h\",\"91af474c0bfb9eefabe091c8781cedea\",Nothing),(\"/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h\",\"69c088434a0ee4b15444d637aa4e4fa9\",Nothing),(\".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/autogen/cabal_macros.h\",\"c5c04d0cd46102ed7fee52470ccca433\",Nothing)]"
+  },
+  "reverse_probe": {
+    "stored_baseline": "0b12df25b8205fbb14803d4d84587393",
+    "stored_check": "c4ea0fa3b8f4997aa1b4a2a63ea8b5d2",
+    "recompute_baseline_as_is": "0b12df25b8205fbb14803d4d84587393",
+    "recompute_check_as_is": "c4ea0fa3b8f4997aa1b4a2a63ea8b5d2",
+    "recompute_check_restore_check_out": "c4ea0fa3b8f4997aa1b4a2a63ea8b5d2",
+    "recompute_check_neg_hash_subst": "c4ea0fa3b8f4997aa1b4a2a63ea8b5d2",
+    "recompute_baseline_with_check_out_subst": "c4ea0fa3b8f4997aa1b4a2a63ea8b5d2",
+    "recompute_check_identity_subst": "c4ea0fa3b8f4997aa1b4a2a63ea8b5d2",
+    "baseline_consistent": "True",
+    "check_as_is_matches_stored_check": "True",
+    "check_as_is_matches_stored_baseline": "False",
+    "restore_matches_stored_check": "True",
+    "restore_matches_stored_baseline": "False",
+    "neg_subst_matches_stored_check": "True",
+    "baseline_to_check_subst_matches_stored_check": "True",
+    "identity_subst_equals_as_is": "True",
+    "check_usage_baseline_hash_n": "0",
+    "check_usage_check_hash_n": "3",
+    "restore_usage_baseline_hash_n": "0",
+    "restore_usage_check_hash_n": "3",
+    "usage_files_check": "[(\"/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h\",\"e28d7a407f393205ecee2856bc413c66\",Nothing),(\"/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h\",\"91af474c0bfb9eefabe091c8781cedea\",Nothing),(\"/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h\",\"69c088434a0ee4b15444d637aa4e4fa9\",Nothing),(\".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/autogen/cabal_macros.h\",\"c5c04d0cd46102ed7fee52470ccca433\",Nothing)]",
+    "usage_files_restore": "[(\"/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/MachDeps.h\",\"e28d7a407f393205ecee2856bc413c66\",Nothing),(\"/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcautoconf.h\",\"91af474c0bfb9eefabe091c8781cedea\",Nothing),(\"/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h\",\"69c088434a0ee4b15444d637aa4e4fa9\",Nothing),(\".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/autogen/cabal_macros.h\",\"c5c04d0cd46102ed7fee52470ccca433\",Nothing)]"
+  },
+  "reverse_n_subst": 3,
+  "check_hi_contains_baseline_hash_n": 3,
+  "check_hi_contains_check_hash_n": 0
+}

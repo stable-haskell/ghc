@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "kind": "root-frontier-characterization-summary",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization",
+  "prior_mismatch_review": "2026-08-31T250000Z-0020-rev49-c3-simple-include-same-drv-check-mismatch-review",
+  "baseline_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+  "stage1_claim_precision": "only .hi/.o/.a equal; 88 non-hi differ",
+  "stage1_nonhi_n": 88,
+  "stage1_nonhi_by_class": {
+    "cabal_cache_or_config": 63,
+    "build_log": 9,
+    "stage1_setup_exe": 2,
+    "package_db": 4,
+    "stage1_tool_exe": 10
+  },
+  "earliest_stage2_hi": "stage2/src/array-0.5.8.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/Data/Array/Base.hi",
+  "probe_compiled": true,
+  "controls": {
+    "positive_baseline_consistent": true,
+    "positive_restore_matches_stored_check": true,
+    "negative_deadbeef_subst": true,
+    "negative_check_as_is_self_consistent": true,
+    "positive_reverse_rewrite_self_consistent": true,
+    "positive_stage1_ghc_uuid_codesign_only": true,
+    "positive_e4_wrapper_equal": true
+  },
+  "facts": [
+    {
+      "id": "F1",
+      "label": "FACT",
+      "text": "Exactly 88 stage1 non-hi files differ; class counts {'cabal_cache_or_config': 63, 'build_log': 9, 'stage1_setup_exe': 2, 'package_db': 4, 'stage1_tool_exe': 10}."
+    },
+    {
+      "id": "F2",
+      "label": "FACT",
+      "text": "Stage1 .hi/.o/.a remain equal (241000Z); do not claim all stage1 equal."
+    },
+    {
+      "id": "F3",
+      "label": "FACT",
+      "text": "e4-host-ghc/bin/ghc wrapper byte-equal; stage1 host ghc / ghc-pkg / genprimopcode / happy differ."
+    },
+    {
+      "id": "F4",
+      "label": "FACT",
+      "text": "Stage1 host ghc in BOTH outs embeds only baseline hash 6i4sqadh (219\u00d7); check hash absent \u2014 Nix --check rewrite."
+    },
+    {
+      "id": "F5",
+      "label": "FACT",
+      "text": "codesign --remove-signature + LC_UUID zero \u21d2 stage1 host ghc byte-identical across outs."
+    },
+    {
+      "id": "F6",
+      "label": "FACT",
+      "text": "Earliest differing stage2 det-src .hi with equal import iface-hashes: stage2/src/array-0.5.8.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/Data/Array/Base.hi (n_imports=47)."
+    },
+    {
+      "id": "F7",
+      "label": "FACT",
+      "text": "Probe: baseline_consistent=True; check_as_is_matches_stored_check=False; restore_matches_stored_check=True; neg_subst_matches_stored_check=False."
+    },
+    {
+      "id": "F8",
+      "label": "FACT",
+      "text": "Check .hi UsageFile paths contain baseline hash n=3, check hash n=0."
+    },
+    {
+      "id": "F9",
+      "label": "FACT",
+      "text": "Equal-length reverse subst baseline\u2192check on check .hi (3 sites) restores self-consistency (reverse check_as_is_matches_stored_check=True)."
+    }
+  ],
+  "inferences": [
+    {
+      "id": "I1",
+      "label": "INFERENCE",
+      "text": "Stage1 tool exe diffs are Mach-O UUID/codesign class and do not carry divergent $out tokens between outs; they are not a viable seed for baseline-vs-check stage2 UsageFile path divergence."
+    },
+    {
+      "id": "I2",
+      "label": "INFERENCE",
+      "text": "Data.Array.Base exhibits the established fresh stage2 UsageFile/$out self-ref + Nix scratch\u2192canonical remap seed (separable from import propagation: deps iface-hash equal)."
+    },
+    {
+      "id": "I3",
+      "label": "INFERENCE",
+      "text": "Dominant 5682 .hi residual remains compatible with propagation from such seeds; this package does not census all seeds."
+    }
+  ],
+  "hypotheses": [
+    {
+      "id": "H1",
+      "label": "HYPOTHESIS",
+      "text": "Broader stage2 .hi population is mostly propagation from UsageFile/$out self-ref seeds of the F6/F7 class."
+    },
+    {
+      "id": "H2",
+      "label": "HYPOTHESIS",
+      "text": "Package-db residual (4 stage1 package_db files among the 88) remains open and is NOT assumed causal."
+    }
+  ],
+  "permissions": {
+    "implementation_permitted": false,
+    "retry_permitted": false,
+    "rule14_permitted": false,
+    "build_permitted": false,
+    "fix_permitted": false,
+    "ac6": false,
+    "push": false
+  },
+  "package_db_residual": "open_not_assumed_causal",
+  "next": "Independent review before any implementation permission; no Rule-14/build/retry"
+}

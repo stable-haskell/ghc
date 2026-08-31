@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_mismatch_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-08-31T250000Z-0020-rev49-c3-simple-include-same-drv-check-mismatch-review",
+  "reviewer": "independent-subagent-adversarial",
+  "subject": "2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package",
+  "subject_kind": "same-drv-nix-build-check-mismatch-after-simple-include-first-realization",
+  "prior_launch_review": "2026-08-31T240000Z-0020-rev49-c3-simple-include-same-drv-check-launch-review",
+  "prior_first_realization": "2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package",
+  "authorizing_impl": "ccb6551",
+  "authorizing_impl_full": "ccb655165d6bf59bdeb97162966cded3839b242d",
+  "bound_head": "7aab5c709bc0d13577e69946db7a42aa8dd9a069",
+  "bound_head_short": "7aab5c7",
+  "live_head": "7aab5c709bc0d13577e69946db7a42aa8dd9a069",
+  "authorizing_impl_ancestor_of_head": true,
+  "attribution_ok": true,
+  "drv": "/nix/store/rjvmwlzf7cmcp0vkvjpvmmf03v25k644-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+  "drv_exists": true,
+  "baseline_out_present": true,
+  "check_out_present": true,
+  "authorized_consumed": true,
+  "nix_check_exit": 1,
+  "wall_seconds": 3223.0,
+  "package_comparison": {
+    "n_md5_differ": 6019,
+    "n_md5_equal": 20495,
+    "hi_differ": 5682,
+    "hi_equal": 7903
+  },
+  "independent_regular_file_census": {
+    "n_regular_common": 26490,
+    "n_symlinks_baseline": 24,
+    "package_n_files_explained": "26490 regular + 24 symlinks = 26514",
+    "stage1_hi_differ": 0,
+    "stage1_hi_equal": 4252,
+    "stage1_o_a_differ": 0,
+    "stage1_nonhi_differ": 88,
+    "stage2_hi_differ": 4271,
+    "nonhi_differ_by_stage": {
+      "stage1": 88,
+      "stage2": 234,
+      "out_or_other": 13
+    },
+    "note": "Package residual-characterization claims out_or_other nonhi=15; independent regular-file walk saw 13 — ≤2-row symlink accounting, not material"
+  },
+  "package_residual_claims": {
+    "stage1_hi_all_equal": true,
+    "stage1_object_archive_all_equal": true,
+    "nonhi_differ_by_stage_stage1": 88,
+    "smallest_remaining_root_class_hypothesis": "stage2_abi_iface_propagation_with_stage1_byte_equal",
+    "hypothesis_overclaims_if_read_as_all_stage1_equal": true
+  },
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "mismatch_accepted": true,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "fix_permitted": false,
+  "root_frontier_characterization_permitted": true,
+  "ac6": false,
+  "push": false,
+  "did_not_launch": true,
+  "did_not_write_authorized": true,
+  "did_not_edit_implementation": true,
+  "did_not_push": true,
+  "did_not_open_rule14": true,
+  "review_tag": "review-546",
+  "commits_since_review": 43,
+  "review_gate_due": false,
+  "errata": [
+    "Do not claim all stage1 equal; only stage1 .hi/.o/.a are byte-equal",
+    "88 stage1 non-hi remain (bins/cache/plan/setup-config/package.cache/logs)",
+    "Hypothesis name stage2_abi_iface_propagation_with_stage1_byte_equal overclaims if read as all stage1 equal",
+    "Package-db / non-$out absolute -I UsageFile residual remains open and is not assumed causal",
+    "Exact $out/include materialize (ccb6551) did not close same-drv nondeterminism on rjvmwlzf7c"
+  ],
+  "p0": [
+    "Hypothesis/QUICK-VERDICT can be misread as all stage1 equal while nonhi_differ_by_stage.stage1=88 — correct wording before naming any fix surface"
+  ],
+  "p1": [
+    "Dominant residual mass is stage2 .hi (4271) with stage1 .hi/.o/.a equal — same dominant class as prior C3, not T1b stage1 Mach-O seed reopen",
+    "Next permitted step: bounded read-only characterization of 88 stage1 non-hi + stage2 seed/propagation split on preserved outs only"
+  ],
+  "p2": [
+    "Package-db residual remains open; not proven causal for this mismatch",
+    "Supervisor orphan+reattach documented; single nix-build client; does not invalidate mismatch",
+    "Symlink accounting explains 26514 vs 26490; ≤2 md5-row delta vs package census not material"
+  ],
+  "permitted_action": "bounded read-only root-frontier characterization of the 88 stage1 non-hi files and stage2 seed/propagation split on preserved baseline 6i4sqadh and check s2cc547l only; no implementation; no retry; no Rule-14; no build; no fix; ac6=false; push=false",
+  "forbidden": [
+    "claiming all stage1 equal",
+    "implementation / fix / Option A / T1b / L1 / Unique broadening",
+    "retry / second --check under this review",
+    "Rule-14 / AUTHORIZED write",
+    "build / nix-build / --rebuild",
+    "AC6",
+    "push / force-push",
+    "assuming package-db residual causal without characterization"
+  ],
+  "rationale": "Harvested same-drv --check of NEW drv rjvmwlzf7c after simple-include first realization is a verified MISMATCH (exit 1, wall ~3223s, AUTHORIZED.consumed, outs preserved). Independent regular-file census reproduces stage1 .hi/.o/.a equality and exactly 88 stage1 non-hi diffs; stage2 .hi mass dominates. Package hypothesis label overclaims if read as all-stage1-equal; conclusion prose that limits equality to .hi/.o/.a is acceptable with errata. Mismatch accepted; no impl/retry/Rule-14/build/fix; only bounded read-only root-frontier characterization permitted. ac6=false; push=false."
+}
