@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "kind": "stage2-seed-census-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-31T254000Z-0020-rev49-c3-simple-include-stage2-seed-census-review",
+  "subject_package": "2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "characterization_accepted": true,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "fix_permitted": false,
+  "fix_surface_named": false,
+  "tdd_design_step_permitted": false,
+  "root_frontier_closed": false,
+  "ac6": false,
+  "push": false,
+  "baseline_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+  "all_seeds_same_usagefile_out_remap_class": false,
+  "all_seeds_same_usagefile_out_remap_class_correct": true,
+  "n_seeds_corrected_recount": 215,
+  "n_propagation_corrected_recount": 56,
+  "seed_class_counts_corrected_recount": {
+    "usagefile_out_selfref_nix_scratch_to_canonical_remap": 199,
+    "usagefile_out_token_present_but_not_sole_differing_input": 3,
+    "build_build_9084_abi_iface_divergence_no_out_token": 1,
+    "self_consistent_no_out_usagefile_token": 12
+  },
+  "errata": [
+    "Do not broaden host-ghc UUID/codesign strip to all tools (252000Z)",
+    "Package-db / cabal / setup remain open (252000Z)",
+    "Det-src census \u2260 root frontier closed",
+    "Mixed classes block single UsageFile/$out fix surface",
+    "H1 partial design is hypothesis only \u2014 not TDD/fix permission",
+    "build/build 9084 separate bootstrap tree"
+  ],
+  "p0": [
+    "Single UsageFile/$out fix would overclaim against minorities and open non-hi channels"
+  ],
+  "p1": [
+    "Pure remap 199 controls spot-checked OK",
+    "Minority no-token and token-but-not-sole ABI claims confirmed",
+    "9084 MonthDay equal-import ABI seed + unequal-import prop verified",
+    "Root frontier still open"
+  ],
+  "p2": [
+    "9.14 reader 9084 import misclassification correctly corrected"
+  ],
+  "did_not_launch": true,
+  "did_not_write_authorized": true,
+  "did_not_edit_implementation": true,
+  "did_not_push": true,
+  "did_not_open_rule14": true,
+  "permitted_action": "bounded read-only characterization of minorities and/or open non-hi channels; no impl/retry/Rule-14/build/fix/TDD-design/AC6/push",
+  "forbidden": [
+    "implementation / fix",
+    "naming single fix surface covering all seeds",
+    "tdd_design_step as closing AC6/minorities",
+    "broadening host-ghc UUID/codesign proof",
+    "closing package-db/cabal/setup without evidence",
+    "retry / Rule-14 / AUTHORIZED / build / nix-optp edit / AC6 / push"
+  ],
+  "rationale": "Subject census recount and spot-checks hold; all_seeds_same_usagefile_out_remap_class correctly false. Characterization accepted with preserved 252000Z errata. fix_surface_named=false and tdd_design_step_permitted=false: minorities plus open package-db/cabal/setup/tool channels prevent naming a single fix or opening design as if it closes the frontier.",
+  "next": "Bounded read-only characterization of minority roots and/or remaining open non-hi channels on preserved outs; keep fix_surface_named=false, tdd_design_step_permitted=false, root_frontier_closed=false until a later review"
+}

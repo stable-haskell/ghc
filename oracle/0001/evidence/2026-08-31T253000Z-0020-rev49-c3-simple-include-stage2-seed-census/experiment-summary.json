@@ -1,0 +1,148 @@
+{
+  "schema_version": 1,
+  "kind": "stage2-seed-census-summary",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census",
+  "prior_frontier_review": "2026-08-31T252000Z-0020-rev49-c3-simple-include-root-frontier-review",
+  "baseline_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+  "frontier": "stage2/src/**/.p-det-optp-out-stable/**/build/**/*.hi MD5-differing",
+  "n_frontier_diff_hi": 271,
+  "kind_counts_original_9_14_reader": {
+    "seed_equal_imports": 238,
+    "propagation_or_unequal_imports": 33
+  },
+  "kind_counts_corrected": {
+    "seed_equal_imports": 215,
+    "propagation_or_unequal_imports": 56
+  },
+  "n_seeds_corrected": 215,
+  "n_propagation_corrected": 56,
+  "seed_class_counts_corrected": {
+    "usagefile_out_selfref_nix_scratch_to_canonical_remap": 199,
+    "usagefile_out_token_present_but_not_sole_differing_input": 3,
+    "build_build_9084_abi_iface_divergence_no_out_token": 1,
+    "self_consistent_no_out_usagefile_token": 12
+  },
+  "all_seeds_same_usagefile_out_remap_class": false,
+  "n_usagefile_out_remap_seeds": 199,
+  "n_usagefile_token_but_not_sole": 3,
+  "n_self_consistent_no_out_token_seeds": 12,
+  "n_build_build_9084_abi_seed": 1,
+  "n_build_build_9084_reclassified_as_propagation": 23,
+  "controls_on_usagefile_remap_subset": {
+    "positive_baseline_consistent": true,
+    "as_is_inconsistent_vs_stored_check": true,
+    "restore_matches_stored_check": true,
+    "negative_deadbeef_changes_hash": true,
+    "reverse_self_consistent": true,
+    "check_embeds_baseline_not_check_hash": true,
+    "baseline_to_check_subst_matches_stored_check": true,
+    "abi_equal": true
+  },
+  "facts": [
+    {
+      "id": "F1",
+      "label": "FACT",
+      "text": "Det-src frontier MD5-differing .hi: 271 (host=247, build/build=24)."
+    },
+    {
+      "id": "F2",
+      "label": "FACT",
+      "text": "Corrected equal-import seeds=215; propagation=56 (9.14 reader misclassified all 24 build/build 9084 as seeds)."
+    },
+    {
+      "id": "F3",
+      "label": "FACT",
+      "text": "Corrected seed classes: {'usagefile_out_selfref_nix_scratch_to_canonical_remap': 199, 'usagefile_out_token_present_but_not_sole_differing_input': 3, 'build_build_9084_abi_iface_divergence_no_out_token': 1, 'self_consistent_no_out_usagefile_token': 12}."
+    },
+    {
+      "id": "F4",
+      "label": "FACT",
+      "text": "NOT all independent seeds are the pure UsageFile $out self-ref + Nix scratch\u2192canonical remap class."
+    },
+    {
+      "id": "F5",
+      "label": "FACT",
+      "text": "Pure UsageFile remap subset n=199; controls_all={'positive_baseline_consistent': True, 'as_is_inconsistent_vs_stored_check': True, 'restore_matches_stored_check': True, 'negative_deadbeef_changes_hash': True, 'reverse_self_consistent': True, 'check_embeds_baseline_not_check_hash': True, 'baseline_to_check_subst_matches_stored_check': True, 'abi_equal': True}."
+    },
+    {
+      "id": "F6",
+      "label": "FACT",
+      "text": "Host time-1.15: 12 self_consistent_no_out_token seeds (ABI(+orphan*)+iface; UsageFile $out token counts 0) plus borderline cases in token-but-not-sole class."
+    },
+    {
+      "id": "F7",
+      "label": "FACT",
+      "text": "build/build 9084: 23 propagation (unequal imports), 1 equal-import ABI+iface seed, src_hash equal, no check-out hash embed \u2014 not UsageFile remap."
+    },
+    {
+      "id": "F8",
+      "label": "FACT",
+      "text": "3 seeds embed baseline $out UsageFile tokens and restore-to-check-out recovers stored check hash, but as_is does not recover baseline and ABI also differs \u2014 not sole-input remap."
+    },
+    {
+      "id": "F9",
+      "label": "FACT",
+      "text": "Package-db / cabal / setup / non-det-src stage2 .hi / non-host-ghc tool channels remain open."
+    },
+    {
+      "id": "F10",
+      "label": "FACT",
+      "text": "252000Z errata preserved: do not broaden host-ghc UUID/codesign proof to all tools."
+    }
+  ],
+  "inferences": [
+    {
+      "id": "I1",
+      "label": "INFERENCE",
+      "text": "Dominant host det-src seed class is pure UsageFile $out + Nix remap (199/215 corrected seeds)."
+    },
+    {
+      "id": "I2",
+      "label": "INFERENCE",
+      "text": "Disjoint minority classes (self-consistent no-token; token-but-not-sole; build/build 9084 ABI) are not cured by UsageFile/$out-only stabilization."
+    },
+    {
+      "id": "I3",
+      "label": "INFERENCE",
+      "text": "A single minimal UsageFile/$out fix surface is NOT justified as covering all observed independent seeds."
+    }
+  ],
+  "hypotheses": [
+    {
+      "id": "H1",
+      "label": "HYPOTHESIS",
+      "text": "UsageFile/$out remap may still be a valid *partial* design target for the dominant residual only with explicit non-coverage of minorities and open non-hi channels."
+    },
+    {
+      "id": "H2",
+      "label": "HYPOTHESIS",
+      "text": "time/haskeline ABI minorities may share a non-UsageFile channel (CPP/config/orphan); build/build 9084 is a separate bootstrap tree \u2014 open."
+    }
+  ],
+  "channels_still_open": [
+    "package_db",
+    "cabal_cache_config",
+    "setup_config",
+    "stage1_tool_exes_beyond_host_ghc_uuid_codesign",
+    "non_det_src_stage2_hi_population",
+    "build_build_9084_bootstrap_tree"
+  ],
+  "permissions": {
+    "implementation_permitted": false,
+    "retry_permitted": false,
+    "rule14_permitted": false,
+    "build_permitted": false,
+    "fix_permitted": false,
+    "ac6": false,
+    "push": false
+  },
+  "errata_preserved_from_252000Z": [
+    "Do not claim tools cannot seed stage2 from UUID/codesign strip alone",
+    "Codesign+UUID equality proven for host ghc only",
+    "Package-db residual open not assumed causal"
+  ],
+  "single_minimal_usagefile_out_fix_covers_all_seeds": false,
+  "single_fix_surface_justified_by_this_package_alone": false
+}

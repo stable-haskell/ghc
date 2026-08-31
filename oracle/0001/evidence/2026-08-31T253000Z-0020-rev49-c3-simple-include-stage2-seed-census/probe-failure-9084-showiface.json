@@ -1,0 +1,892 @@
+{
+  "schema_version": 1,
+  "kind": "9084-showiface-fallback",
+  "reader": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc",
+  "n": 24,
+  "n_deps_equal": 1,
+  "n_src_hash_equal": 24,
+  "n_check_bytes_with_check_hash": 0,
+  "n_check_bytes_with_baseline_hash_only": 2,
+  "n_check_bytes_neither_store_hash": 22,
+  "field_hist": {
+    "['ABI hash', 'export-list hash', 'interface hash']": 19,
+    "['ABI hash', 'export-list hash', 'interface hash', 'orphan hash']": 3,
+    "['ABI hash', 'interface hash']": 2
+  },
+  "refined_class_hist": {
+    "build_build_9084_propagation_unequal_imports": 23,
+    "build_build_9084_abi_iface_divergence_no_out_token": 1
+  },
+  "pkg_hist": {
+    "alex-3.5.2.0": 1,
+    "directory-1.3.10.0": 4,
+    "time-1.15": 19
+  },
+  "all_build_build": true,
+  "usagefile_out_remap_class": false,
+  "note": "All 24 former probe_failures are stage2 build/build 9084 ifaces. GHC 9.14 UsageFile probe cannot read them. Via ghc-9.8.4 --show-iface: src_hash equal on all; none embed check-out hash; ABI+interface(+export-list) differ. deps_equal count uses module\u2192iface-hash maps from show-iface. Not UsageFile $out remap class.",
+  "rows": [
+    {
+      "rel": "stage2/src/alex-3.5.2.0/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/alex-3.5.2.0-e-alex-0d88d94aaf180449b565d90292d37f0219cddf7355f0fab304a2bcb4fe8c064d/build/alex/alex-tmp/Main.hi",
+      "pkg": "alex-3.5.2.0",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 46,
+      "n_unequal_imports": 1,
+      "unequal_imports_sample": [
+        {
+          "mod": "System.Directory",
+          "b": "a9273969cbe55531c72b57e7f22fe9fe",
+          "c": "d7d48e776edfcd6ed6b1ed89ad624733"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/directory-1.3.10.0/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/directory-1.3.10.0-2b87fbedfd60f8b255de7fad3a26baaf24dcbc9658f5aa92f1b447f4a18a13af/build/System/Directory.hi",
+      "pkg": "directory-1.3.10.0",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 13,
+      "n_unequal_imports": 3,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time",
+          "b": "a15345b1771e4c15f0b820645a01e1c3",
+          "c": "558f41c35e03655269548b677091cfb7"
+        },
+        {
+          "mod": "System.Directory.Internal",
+          "b": "125463ba06e28ceb693aefe62d27048b",
+          "c": "0c11c21fd35f809f5e8a05b3d917cca1"
+        },
+        {
+          "mod": "System.Directory.OsPath",
+          "b": "3aeb13c68397f21b447f1c1c0959a2d7",
+          "c": "c14a95aa6a47dd56ce225be3beac6869"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/directory-1.3.10.0/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/directory-1.3.10.0-2b87fbedfd60f8b255de7fad3a26baaf24dcbc9658f5aa92f1b447f4a18a13af/build/System/Directory/Internal.hi",
+      "pkg": "directory-1.3.10.0",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 5,
+      "n_unequal_imports": 1,
+      "unequal_imports_sample": [
+        {
+          "mod": "System.Directory.Internal.Posix",
+          "b": "b9d9772e2efc32b35a6058971a96c89d",
+          "c": "2a56bff4099bdba93f95cea619884275"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/directory-1.3.10.0/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/directory-1.3.10.0-2b87fbedfd60f8b255de7fad3a26baaf24dcbc9658f5aa92f1b447f4a18a13af/build/System/Directory/Internal/Posix.hi",
+      "pkg": "directory-1.3.10.0",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 49,
+      "n_unequal_imports": 1,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time",
+          "b": "a15345b1771e4c15f0b820645a01e1c3",
+          "c": "558f41c35e03655269548b677091cfb7"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/directory-1.3.10.0/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/directory-1.3.10.0-2b87fbedfd60f8b255de7fad3a26baaf24dcbc9658f5aa92f1b447f4a18a13af/build/System/Directory/OsPath.hi",
+      "pkg": "directory-1.3.10.0",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 37,
+      "n_unequal_imports": 3,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time",
+          "b": "a15345b1771e4c15f0b820645a01e1c3",
+          "c": "558f41c35e03655269548b677091cfb7"
+        },
+        {
+          "mod": "System.Directory.Internal",
+          "b": "125463ba06e28ceb693aefe62d27048b",
+          "c": "0c11c21fd35f809f5e8a05b3d917cca1"
+        },
+        {
+          "mod": "System.Directory.Internal.Posix",
+          "b": "b9d9772e2efc32b35a6058971a96c89d",
+          "c": "2a56bff4099bdba93f95cea619884275"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 28,
+      "n_unequal_imports": 9,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.Calendar",
+          "b": "056a814e9b7101dbe75279c0bf0aa0d2",
+          "c": "312b6eba7f3392604980a1c98d2c2b0a"
+        },
+        {
+          "mod": "Data.Time.Calendar.Gregorian",
+          "b": "b73b52fceaf2daff4cda8dab48219409",
+          "c": "0704cd7f9031b378358dd066caa53347"
+        },
+        {
+          "mod": "Data.Time.Clock",
+          "b": "55cb5ae75b32dc71b24a39af75c58237",
+          "c": "28738e8ea019ff4040fcbbb4a4e77523"
+        },
+        {
+          "mod": "Data.Time.Format",
+          "b": "1aef7a2ec7922f6420396182c58007fd",
+          "c": "3474249f11f7e1f8d0bb66e35f1c13d3"
+        },
+        {
+          "mod": "Data.Time.Format.Parse",
+          "b": "5b8e155fd0b32638175244dc37127f18",
+          "c": "1f90439672e68ed7bf5d7a29b2ffbea6"
+        },
+        {
+          "mod": "Data.Time.LocalTime",
+          "b": "06de8436fb7ccbeab12ecc60242cd420",
+          "c": "9910618e4a36bee174dd3147c27fd4bf"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.CalendarDiffTime",
+          "b": "7ccaca06f0ede6f4f91253b0c81734c4",
+          "c": "166e01c4c6dc157bd89e8e2fe80bf2eb"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.LocalTime",
+          "b": "0a5373fae0721c7c2a3085b685e5aafd",
+          "c": "9096205d0bc0d1d00ec960b3590af583"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Calendar.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 9,
+      "n_unequal_imports": 3,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.Calendar.Gregorian",
+          "b": "b73b52fceaf2daff4cda8dab48219409",
+          "c": "0704cd7f9031b378358dd066caa53347"
+        },
+        {
+          "mod": "Data.Time.Calendar.MonthDay",
+          "b": "d84f6124f5dd9f88da498ca4df964375",
+          "c": "fde36ecd2a8ee9512de7ca25b32718c5"
+        },
+        {
+          "mod": "Data.Time.Format",
+          "b": "1aef7a2ec7922f6420396182c58007fd",
+          "c": "3474249f11f7e1f8d0bb66e35f1c13d3"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Calendar/Easter.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 10,
+      "n_unequal_imports": 3,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.Calendar",
+          "b": "056a814e9b7101dbe75279c0bf0aa0d2",
+          "c": "312b6eba7f3392604980a1c98d2c2b0a"
+        },
+        {
+          "mod": "Data.Time.Calendar.Gregorian",
+          "b": "b73b52fceaf2daff4cda8dab48219409",
+          "c": "0704cd7f9031b378358dd066caa53347"
+        },
+        {
+          "mod": "Data.Time.Calendar.Julian",
+          "b": "e5dddfa0f5d8b8b02e2abb80153a1878",
+          "c": "544d95b21bdd09b4c6b83180a3286341"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Calendar/Gregorian.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 13,
+      "n_unequal_imports": 1,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.Calendar.MonthDay",
+          "b": "d84f6124f5dd9f88da498ca4df964375",
+          "c": "fde36ecd2a8ee9512de7ca25b32718c5"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash",
+        "orphan hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Calendar/Julian.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 12,
+      "n_unequal_imports": 1,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.Calendar.MonthDay",
+          "b": "d84f6124f5dd9f88da498ca4df964375",
+          "c": "fde36ecd2a8ee9512de7ca25b32718c5"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Calendar/Month.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 22,
+      "n_unequal_imports": 1,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.Calendar.Gregorian",
+          "b": "b73b52fceaf2daff4cda8dab48219409",
+          "c": "0704cd7f9031b378358dd066caa53347"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Calendar/MonthDay.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": true,
+      "n_imports": 8,
+      "n_unequal_imports": 0,
+      "unequal_imports_sample": [],
+      "differing_fields": [
+        "ABI hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 1,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 1,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_abi_iface_divergence_no_out_token"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Calendar/Quarter.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 23,
+      "n_unequal_imports": 1,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.Calendar.Month",
+          "b": "859bd84a9f1c0d59f1bb3ef9e2e25718",
+          "c": "ccbe14661ad5d57aad4dfab6e0761efe"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Clock.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 10,
+      "n_unequal_imports": 2,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.Format.Parse",
+          "b": "5b8e155fd0b32638175244dc37127f18",
+          "c": "1f90439672e68ed7bf5d7a29b2ffbea6"
+        },
+        {
+          "mod": "Data.Time.LocalTime",
+          "b": "06de8436fb7ccbeab12ecc60242cd420",
+          "c": "9910618e4a36bee174dd3147c27fd4bf"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Clock/TAI.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 19,
+      "n_unequal_imports": 3,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.Clock",
+          "b": "55cb5ae75b32dc71b24a39af75c58237",
+          "c": "28738e8ea019ff4040fcbbb4a4e77523"
+        },
+        {
+          "mod": "Data.Time.LocalTime",
+          "b": "06de8436fb7ccbeab12ecc60242cd420",
+          "c": "9910618e4a36bee174dd3147c27fd4bf"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.LocalTime",
+          "b": "0a5373fae0721c7c2a3085b685e5aafd",
+          "c": "9096205d0bc0d1d00ec960b3590af583"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Format.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 7,
+      "n_unequal_imports": 3,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.Format.Format.Instances",
+          "b": "95fbbd1ac32ad4d53e2fdf29d7b07ac1",
+          "c": "5e87d1b4e33d864a6562beb5d5a09a36"
+        },
+        {
+          "mod": "Data.Time.Format.ISO8601",
+          "b": "aef420df9b62ec8f289e9a9c326aacc6",
+          "c": "e09eac0f7723148c52349a570af12ae6"
+        },
+        {
+          "mod": "Data.Time.Format.Parse",
+          "b": "5b8e155fd0b32638175244dc37127f18",
+          "c": "1f90439672e68ed7bf5d7a29b2ffbea6"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Format/Format/Instances.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 34,
+      "n_unequal_imports": 6,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.Calendar.Gregorian",
+          "b": "b73b52fceaf2daff4cda8dab48219409",
+          "c": "0704cd7f9031b378358dd066caa53347"
+        },
+        {
+          "mod": "Data.Time.Calendar.Month",
+          "b": "859bd84a9f1c0d59f1bb3ef9e2e25718",
+          "c": "ccbe14661ad5d57aad4dfab6e0761efe"
+        },
+        {
+          "mod": "Data.Time.Calendar.Quarter",
+          "b": "25cecf6a0c3d8826645146f1fd137e34",
+          "c": "a3f5acbc69a12c0549514ff18759d938"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.CalendarDiffTime",
+          "b": "7ccaca06f0ede6f4f91253b0c81734c4",
+          "c": "166e01c4c6dc157bd89e8e2fe80bf2eb"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.LocalTime",
+          "b": "0a5373fae0721c7c2a3085b685e5aafd",
+          "c": "9096205d0bc0d1d00ec960b3590af583"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.ZonedTime",
+          "b": "4b6eca79a0feff6c8c76ea1e4325c5ee",
+          "c": "f9b4bd22648b9c96962fb792fd165d0a"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash",
+        "orphan hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 1,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 1,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Format/ISO8601.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 28,
+      "n_unequal_imports": 4,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.Calendar.Gregorian",
+          "b": "b73b52fceaf2daff4cda8dab48219409",
+          "c": "0704cd7f9031b378358dd066caa53347"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.CalendarDiffTime",
+          "b": "7ccaca06f0ede6f4f91253b0c81734c4",
+          "c": "166e01c4c6dc157bd89e8e2fe80bf2eb"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.LocalTime",
+          "b": "0a5373fae0721c7c2a3085b685e5aafd",
+          "c": "9096205d0bc0d1d00ec960b3590af583"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.ZonedTime",
+          "b": "4b6eca79a0feff6c8c76ea1e4325c5ee",
+          "c": "f9b4bd22648b9c96962fb792fd165d0a"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Format/Parse.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 22,
+      "n_unequal_imports": 3,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.Format.Parse.Instances",
+          "b": "3c418ea81b91a219d4ae109de306cb88",
+          "c": "a9250103f815adb40a31d39b302f55e1"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.LocalTime",
+          "b": "0a5373fae0721c7c2a3085b685e5aafd",
+          "c": "9096205d0bc0d1d00ec960b3590af583"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.ZonedTime",
+          "b": "4b6eca79a0feff6c8c76ea1e4325c5ee",
+          "c": "f9b4bd22648b9c96962fb792fd165d0a"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Format/Parse/Instances.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 43,
+      "n_unequal_imports": 6,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.Calendar.Gregorian",
+          "b": "b73b52fceaf2daff4cda8dab48219409",
+          "c": "0704cd7f9031b378358dd066caa53347"
+        },
+        {
+          "mod": "Data.Time.Calendar.Month",
+          "b": "859bd84a9f1c0d59f1bb3ef9e2e25718",
+          "c": "ccbe14661ad5d57aad4dfab6e0761efe"
+        },
+        {
+          "mod": "Data.Time.Calendar.Quarter",
+          "b": "25cecf6a0c3d8826645146f1fd137e34",
+          "c": "a3f5acbc69a12c0549514ff18759d938"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.CalendarDiffTime",
+          "b": "7ccaca06f0ede6f4f91253b0c81734c4",
+          "c": "166e01c4c6dc157bd89e8e2fe80bf2eb"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.LocalTime",
+          "b": "0a5373fae0721c7c2a3085b685e5aafd",
+          "c": "9096205d0bc0d1d00ec960b3590af583"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.ZonedTime",
+          "b": "4b6eca79a0feff6c8c76ea1e4325c5ee",
+          "c": "f9b4bd22648b9c96962fb792fd165d0a"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash",
+        "orphan hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/LocalTime.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 8,
+      "n_unequal_imports": 4,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.Format",
+          "b": "1aef7a2ec7922f6420396182c58007fd",
+          "c": "3474249f11f7e1f8d0bb66e35f1c13d3"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.CalendarDiffTime",
+          "b": "7ccaca06f0ede6f4f91253b0c81734c4",
+          "c": "166e01c4c6dc157bd89e8e2fe80bf2eb"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.LocalTime",
+          "b": "0a5373fae0721c7c2a3085b685e5aafd",
+          "c": "9096205d0bc0d1d00ec960b3590af583"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.ZonedTime",
+          "b": "4b6eca79a0feff6c8c76ea1e4325c5ee",
+          "c": "f9b4bd22648b9c96962fb792fd165d0a"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/LocalTime/Internal/CalendarDiffTime.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 15,
+      "n_unequal_imports": 1,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.Calendar.Gregorian",
+          "b": "b73b52fceaf2daff4cda8dab48219409",
+          "c": "0704cd7f9031b378358dd066caa53347"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/LocalTime/Internal/LocalTime.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 21,
+      "n_unequal_imports": 2,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.Calendar.Gregorian",
+          "b": "b73b52fceaf2daff4cda8dab48219409",
+          "c": "0704cd7f9031b378358dd066caa53347"
+        },
+        {
+          "mod": "Data.Time.LocalTime.Internal.CalendarDiffTime",
+          "b": "7ccaca06f0ede6f4f91253b0c81734c4",
+          "c": "166e01c4c6dc157bd89e8e2fe80bf2eb"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/LocalTime/Internal/ZonedTime.hi",
+      "pkg": "time-1.15",
+      "show_ok": true,
+      "deps_equal": false,
+      "n_imports": 14,
+      "n_unequal_imports": 1,
+      "unequal_imports_sample": [
+        {
+          "mod": "Data.Time.LocalTime.Internal.LocalTime",
+          "b": "0a5373fae0721c7c2a3085b685e5aafd",
+          "c": "9096205d0bc0d1d00ec960b3590af583"
+        }
+      ],
+      "differing_fields": [
+        "ABI hash",
+        "export-list hash",
+        "interface hash"
+      ],
+      "src_hash_equal": true,
+      "check_bytes_bh": 0,
+      "check_bytes_ch": 0,
+      "baseline_bytes_bh": 0,
+      "baseline_bytes_ch": 0,
+      "flavour": "build_build",
+      "iface_version": "9084",
+      "seed_class_refined": "build_build_9084_propagation_unequal_imports"
+    }
+  ]
+}

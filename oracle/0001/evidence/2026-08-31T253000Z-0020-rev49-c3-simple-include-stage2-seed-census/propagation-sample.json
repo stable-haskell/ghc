@@ -1,0 +1,372 @@
+{
+  "schema_version": 1,
+  "kind": "propagation-sample",
+  "n_total_propagation": 33,
+  "sample": [
+    {
+      "rel": "stage2/src/directory-1.3.10.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/directory-1.3.10.0/build/System/Directory.hi",
+      "pkg": "directory-1.3.10.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/directory-1.3.10.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/directory-1.3.10.0/build/System/Directory/Internal.hi",
+      "pkg": "directory-1.3.10.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/directory-1.3.10.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/directory-1.3.10.0/build/System/Directory/Internal/Posix.hi",
+      "pkg": "directory-1.3.10.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/directory-1.3.10.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/directory-1.3.10.0/build/System/Directory/OsPath.hi",
+      "pkg": "directory-1.3.10.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0-haskeline-examples-Test/build/haskeline-examples-Test/haskeline-examples-Test-tmp/Main.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Backend.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Backend/DumbTerm.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Backend/Posix.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Command/Completion.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Command/History.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Completion.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Directory.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Emacs.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/History.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/IO.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/InputT.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Internal.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/RunCommand.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Term.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Vi.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/hpc-0.7.0.2/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/hpc-0.7.0.2/build/Trace/Hpc/Mix.hi",
+      "pkg": "hpc-0.7.0.2",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/hpc-0.7.0.2/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/hpc-0.7.0.2/build/Trace/Hpc/Reflect.hi",
+      "pkg": "hpc-0.7.0.2",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/hpc-0.7.0.2/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/hpc-0.7.0.2/build/Trace/Hpc/Tix.hi",
+      "pkg": "hpc-0.7.0.2",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/hpc-0.7.0.2/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/hpc-0.7.0.2/build/Trace/Hpc/Util.hi",
+      "pkg": "hpc-0.7.0.2",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time.hi",
+      "pkg": "time-1.15",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Calendar.hi",
+      "pkg": "time-1.15",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Clock.hi",
+      "pkg": "time-1.15",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Format/Format/Instances.hi",
+      "pkg": "time-1.15",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Format/ISO8601.hi",
+      "pkg": "time-1.15",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Format/Parse.hi",
+      "pkg": "time-1.15",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Format/Parse/Instances.hi",
+      "pkg": "time-1.15",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/LocalTime.hi",
+      "pkg": "time-1.15",
+      "differing_printed_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "abi_equal": false,
+      "src_equal": true
+    }
+  ]
+}
