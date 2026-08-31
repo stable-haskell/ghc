@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5727,
+  "file_count": 5752,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 155558,
-      "sha256": "a946c5b3d0e6fdd16c8f719cd35d38243dca0eda2ad066a7fca97560c7148380"
+      "bytes": 155613,
+      "sha256": "3ed2cc9f32db6578e7e273b8a78cb3587c9c31d9a018ee0a47c42130cb75cd40"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -27178,6 +27178,131 @@
       "path": "oracle/0001/evidence/2026-08-31T252000Z-0020-rev49-c3-simple-include-root-frontier-review/review.json",
       "bytes": 5645,
       "sha256": "eba5a681afce10f6ebe2b578ea15a5c1fe0b86a8e58e9caa105ea975392347eb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/README.md",
+      "bytes": 1211,
+      "sha256": "77629f763efd47ead9ac86e87a5d7262853963a7eae4b8c2d9e250a72e5ca02f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/SHA256SUMS",
+      "bytes": 1867,
+      "sha256": "d5bc88e0c579c876acea01c3b070648f5d22a73dafc882c3142b250e560308a0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/classification-corrected.json",
+      "bytes": 295315,
+      "sha256": "87f50e61f4f68b0c8182dadcf2bbccadd227a09053073229bb8bc619ebbd5cea"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/classification.json",
+      "bytes": 239715,
+      "sha256": "0bef47516812c4b6b3524711ffa95ab0a2ef097f4bc7006d3a2365333bea4eec"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/conclusion.json",
+      "bytes": 5390,
+      "sha256": "23ff6003774ace998b56a3916d4f4bc4808fd062bbc7bbf3e523325161b266e5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/experiment-summary.json",
+      "bytes": 5953,
+      "sha256": "5fc8c1dc3fcad90c1ebcc06dc6b7b6e653d845ece2490f4a96313f56c17801c6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/frontier-diff-list.json",
+      "bytes": 41301,
+      "sha256": "36a4729f52c29f0869f7773acc84d9521b35e072c356bd06055313a86dd77dd3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/minority-seed-analysis.json",
+      "bytes": 25477,
+      "sha256": "96776b5eda9bab9685987682c5223cd8f5a255fd202cee57dcc19849c38839e5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/one-off-probe/ProbeWriteSiteUsageOutRestore.hs",
+      "bytes": 5761,
+      "sha256": "96f1ecb8c67fbac424d6ff1766e164a468d5976c165cb9413ad4187b512b6ec4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/one-off-probe/compile.log",
+      "bytes": 459,
+      "sha256": "98e8af45ef42e8c4c7a4e59bacbe0473fa991b932f9d8ccfa1212437546c8489"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/probe-failure-9084-showiface.json",
+      "bytes": 30787,
+      "sha256": "5ed582747e1a9708476c2928c94499a9efa6bf2c243339ffa9e4661a0699d53b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/probe-outputs/seed-00.json",
+      "bytes": 609,
+      "sha256": "e30270201b756c946b58344204b537b559f15a3f7609370db6f3575563f6878a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/probe-outputs/seed-01.json",
+      "bytes": 6194,
+      "sha256": "671adb0e72f8a4295cb714185dc9b32d8ca67565c519014561db5164cb3934c5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/probe-outputs/seed-02.json",
+      "bytes": 4632,
+      "sha256": "b3ca0144f0c227bf56777ca24b1e85c5205e8ee2bdfed9114a318ca5e0aecd45"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/probe-outputs/seed-03.json",
+      "bytes": 4637,
+      "sha256": "068c05f792fa25b2721125913d582c2b48a8e356db19df95349a076cff6a586e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/probe-outputs/seed-04.json",
+      "bytes": 4633,
+      "sha256": "68d7ad2df02ec46d52c983190055060640bb103384f24e8a860da4163f798dc6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/propagation-sample.json",
+      "bytes": 12549,
+      "sha256": "47b17944a04a0d58d182621e3b406e9e76dd18da9109ed97476bbac5f54c0cb3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/run_seed_census.py",
+      "bytes": 18660,
+      "sha256": "8e96c7298e30f9b909d3dc5bccd7757eaf20af8da76e9297541c939243e27e2b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/run_seed_census.stderr",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/run_seed_census.stdout",
+      "bytes": 2106,
+      "sha256": "a169aac593b08f1ee433cc5fa2bd5f1ad2881fb7a45bacd1d9c2e2d1e4980afc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T253000Z-0020-rev49-c3-simple-include-stage2-seed-census/seed-probe-results.json",
+      "bytes": 1155251,
+      "sha256": "31915b21739076788dae0b773a86bc32f9b6af68cca025484a9b419aa9bd7aa2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T254000Z-0020-rev49-c3-simple-include-stage2-seed-census-review/REVIEW.md",
+      "bytes": 6707,
+      "sha256": "337cea2c6a76ec69d6ba6c19c5a33800fde8ceae97b345e7f72a6d64ad923dbd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T254000Z-0020-rev49-c3-simple-include-stage2-seed-census-review/SHA256SUMS",
+      "bytes": 236,
+      "sha256": "0bc9ab5e5d6c6207f8c2e9ba19cdddc04fbb61ffafcf1dbbce32fb6a5c00d733"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T254000Z-0020-rev49-c3-simple-include-stage2-seed-census-review/conclusion.json",
+      "bytes": 3351,
+      "sha256": "72cd99c1c9007cdee2b0de7121f9a8d9db680bc4408332efed5c85bacbb437b7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T254000Z-0020-rev49-c3-simple-include-stage2-seed-census-review/review.json",
+      "bytes": 6652,
+      "sha256": "e4455359bafb8e604cc4283d913af5d90c01ba6df0797fb7137a802ba3096de3"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
