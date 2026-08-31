@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "kind": "same-drv-check-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package",
+  "verdict": "DONE_MISMATCH",
+  "c3_same_drv_check_match": false,
+  "first_realization_out": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14",
+  "nix_check_exit": 1,
+  "wall_seconds": 3746.2,
+  "n_md5_differ": 6044,
+  "n_md5_equal": 20470,
+  "hi_differ": 5685,
+  "hi_equal": 7900,
+  "hi_diff_by_class": {
+    "other_hi": 5625,
+    "platform": 57,
+    "heap_layout": 3
+  },
+  "inference": "C3 bootstrap -j1 coerce alone did not close same-drv oracle nondeterminism on this drv; residual pattern resembles prior T1b check (stage2 ABI/iface propagation from differing outputs).",
+  "facts": [
+    "Same drv r85x55a0; baseline hm27f8b1 from C3 first realization exit 0",
+    "nix-build --check exit 1; alternate check out 1zczfqng present",
+    "Full md5 census: 6044 differ / 20470 equal across 26514 common files",
+    "5685 .hi differ; NoRegs.hi md5_equal true in spot check"
+  ],
+  "ac6": false,
+  "push": false,
+  "next_evidence_gap": "Characterize whether C3 reduced stage1 Mach-O Unique residuals vs T1b baseline or only shifted propagation; no AC6 claim",
+  "post_run_gates_pending": false,
+  "post_run_gates": {
+    "make_check": "passed",
+    "make_ready": "passed",
+    "make_check_exit": 0,
+    "make_ready_exit": 0,
+    "make_check_log": "serial-gates/post-harvest-make-check-FINAL.log",
+    "make_ready_log": "serial-gates/post-harvest-make-ready-FINAL.log",
+    "note": "Serial post-harvest gates green at HEAD 62c5210 after attribution correction; no concurrent gate processes"
+  },
+  "recorded_at_utc": "2026-08-31T04:25:00Z",
+  "package_id": "2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package",
+  "drv": "/nix/store/r85x55a0w4f1gi8w5rhrz05yj0ggsrj5-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14",
+  "check_cache_readlink": "/nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14",
+  "exit_code": 1,
+  "stage1_hi_all_equal": true,
+  "stage1_object_archive_differ": 0,
+  "t1b_211000Z_note": "Unlike T1b check (8613 md5 differ; stage1 .o Mach-O residual), C3 check shows stage1/cabal-store/stage1 .hi and .o/.a all md5-equal; 6044 md5 differ concentrated stage2 iface propagation",
+  "smallest_remaining_root_class": "stage2_abi_iface_propagation_with_stage1_byte_equal"
+}

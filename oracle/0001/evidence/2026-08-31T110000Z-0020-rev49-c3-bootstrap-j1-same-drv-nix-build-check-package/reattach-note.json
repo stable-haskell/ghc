@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "reattach-note",
+  "not_an_oracle": true,
+  "reason": "no_reattach_supervisor_alive",
+  "detail": "Triage at 2026-08-31T02:57:21Z: supervise.pid=34431 matches live supervisor (PPID 1, detached); child nix-build pid=34432 PPID=34431. wrapper.log last heartbeat wall=360s at 2026-08-31T02:56:48Z (300s heartbeat was stale). No second nix-build spawned; reattach_supervise.py not launched.",
+  "supervisor_pid": 34431,
+  "child_pid": 34432,
+  "child_pgid": 34432,
+  "started_utc": "2026-08-31T02:50:48Z",
+  "assessed_utc": "2026-08-31T02:57:21Z",
+  "wall_seconds": 14400,
+  "no_output_seconds": 3600,
+  "out_link": ".cache/native-ghc-standing-auth-rev49-c3-bootstrap-j1-nix-build-check",
+  "drv": "r85x55a0",
+  "reattach_script": null,
+  "authorized_present": true,
+  "nix_build_count_at_smoke": 1,
+  "reattach_performed": false
+}

@@ -4,5 +4,4 @@
 One Rule-14 supervised `nix-build /nix/store/r85x55a0w4f1gi8w5rhrz05yj0ggsrj5-ghc-jvm-native-oracle-9.14.drv --check` vs baseline
 `hm27f8b1…` after C3 first-realization harvest (`9138402`, validation_ok).
 
-Expected check scratch: unknown until `--check` completes (`expected_check_scratch: null`).
-Do not claim AC6 even on out match; characterize residuals on mismatch. No push.
+**Verdict:** DONE_MISMATCH (exit 1, wall 3746.2s). Check out `1zczfqng…` preserved. Full md5 census 6044 differ / 20470 equal; 5685 `.hi` differ. Stage1 tree `.hi`/`.o` byte-equal (C3 closed T1b Mach-O class); residual mass in stage2 iface propagation. Post-harvest `make check`/`make ready` green at HEAD `62c5210`. Do not claim AC6 or reproducibility. No push.

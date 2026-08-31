@@ -1,0 +1,27 @@
+--- make check post-run 20260831T035724Z ---
+handoff validation FAILED
+- manifest size mismatch docs/progress/index.html
+- manifest hash mismatch docs/progress/index.html
+- manifest missing file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/README.md
+- manifest missing file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/SHA256SUMS
+- manifest missing file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/attribution-probe-result.json
+- manifest missing file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/launch-command.json
+- manifest missing file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/preflight-raw.txt
+- manifest missing file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/preflight.md
+- manifest missing file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/process-shape-snapshot.json
+- manifest missing file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/retry-package.json
+- manifest missing file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/package-make-check-20260831T022431Z.log
+- manifest missing file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/package-make-check-20260831T022650Z.log
+- manifest missing file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/package-make-check-20260831T022650Z.marker
+- manifest missing file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/package-make-check-20260831T023336Z.log
+- manifest missing file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/package-make-ready-20260831T022431Z.log
+- manifest missing file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/package-make-ready-20260831T022650Z.log
+- manifest missing file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/package-make-ready-20260831T022650Z.marker
+- manifest missing file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/package-make-ready-20260831T023336Z.log
+- manifest missing file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/supervise_nix_build.py
+- manifest missing file oracle/0001/evidence/2026-08-31T111000Z-0020-rev49-c3-bootstrap-j1-same-drv-check-launch-review/README.md
+- manifest missing file oracle/0001/evidence/2026-08-31T111000Z-0020-rev49-c3-bootstrap-j1-same-drv-check-launch-review/SHA256SUMS
+- manifest missing file oracle/0001/evidence/2026-08-31T111000Z-0020-rev49-c3-bootstrap-j1-same-drv-check-launch-review/conclusion.json
+- manifest missing file oracle/0001/evidence/2026-08-31T111000Z-0020-rev49-c3-bootstrap-j1-same-drv-check-launch-review/review.json
+- manifest file_count mismatch
+make: *** [validate] Error 1

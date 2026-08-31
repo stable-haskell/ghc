@@ -1,0 +1,95 @@
+handoff validation passed
+goals: 21
+files: 5691
+source verification passed
+profile stable-ghc-9.14
+ghc 2c2ebfa8a18a017f023d3681efc98e6731281abd
+test_adversarial_review_report_digest (test_0001_contract.Goal0001ContractTests) ... ok
+test_contaminated_pre_freeze_capture_is_not_expected (test_0001_contract.Goal0001ContractTests) ... ok
+test_f13_binary_is_not_bound_and_expected_0001_absent (test_0001_contract.Goal0001ContractTests) ... ok
+test_goal_0000_artifact_manifest_is_existing_source_manifest (test_0001_contract.Goal0001ContractTests) ... ok
+test_hrp002_source_observes_derefweak_not_finalizer (test_0001_contract.Goal0001ContractTests) ... ok
+test_matrix_ids_match_contract (test_0001_contract.Goal0001ContractTests) ... ok
+test_named_oracle_sources_exist (test_0001_contract.Goal0001ContractTests) ... ok
+test_no_silent_program_exclusions (test_0001_contract.Goal0001ContractTests) ... ok
+test_pins_match_profile (test_0001_contract.Goal0001ContractTests) ... ok
+test_runner_has_write_expected_preflight (test_0001_contract.Goal0001ContractTests) ... ok
+test_schema_forbids_silent_oracle_keys (test_0001_contract.Goal0001ContractTests) ... ok
+test_seeds_are_integers (test_0001_contract.Goal0001ContractTests) ... ok
+test_src_and_evidence_are_protected (test_0001_contract.Goal0001ContractTests) ... ok
+test_stack006_observation_matches_matrix (test_0001_contract.Goal0001ContractTests) ... ok
+test_stack006_source_throws_after_effect_and_retries (test_0001_contract.Goal0001ContractTests) ... ok
+test_extra_deny_patterns (test_env.EnvSanitizeTests) ... ok
+test_strips_tokens_and_keeps_path (test_env.EnvSanitizeTests) ... ok
+test_107000Z_measurements_record_supervision_failure (test_evidence_supervise_no_output.EvidenceSuperviseNoOutputTests) ... ok
+test_107000Z_supervise_script_has_documented_readline_defect (test_evidence_supervise_no_output.EvidenceSuperviseNoOutputTests) ... ok
+test_agent_supervisor_polls_without_blocking_readline (test_evidence_supervise_no_output.EvidenceSuperviseNoOutputTests) ... ok
+test_fixed_h2010_supervise_delegates_to_agent_supervisor (test_evidence_supervise_no_output.EvidenceSuperviseNoOutputTests) ... ok
+test_0001_acceptance_criteria_not_weakened (test_goal_graph.GoalGraphTests) ... ok
+test_0020_is_inserted_without_renumbering_0000_0019 (test_goal_graph.GoalGraphTests) ... ok
+test_0020_review_146_recorded (test_goal_graph.GoalGraphTests) ... ok
+test_0020_review_196_reserved_at_45 (test_goal_graph.GoalGraphTests) ... ok
+test_allowing_oracle_src_is_rejected (test_leases.LeaseTests) ... ok
+test_normalize_and_overlap (test_leases.LeaseTests) ... ok
+test_oracle_0001_src_and_evidence_are_protected (test_leases.LeaseTests) ... ok
+test_overlapping_active_lease_rejected (test_leases.LeaseTests) ... ok
+test_path_in_prefixes (test_leases.LeaseTests) ... ok
+test_cabal_index_state_is_classified_not_used (test_manifest.ManifestContractTests) ... ok
+test_canonical_history_since_review_146_has_no_forbidden_attribution (test_manifest.ManifestContractTests) ... FAIL
+test_committed_manifest_passes_without_hash_requirement (test_manifest.ManifestContractTests) ... ok
+test_empty_01_index_stamp_is_hashed_empty_tar (test_manifest.ManifestContractTests) ... ok
+test_flake_lock_gitlab_owner_fails (test_manifest.ManifestContractTests) ... ok
+test_flake_nix_hash_matches_handoff_manifest (test_manifest.ManifestContractTests) ... ok
+test_forbidden_gitlab_origin_in_source_entry_fails (test_manifest.ManifestContractTests) ... ok
+test_ghc_origin_is_stable_haskell (test_manifest.ManifestContractTests) ... ok
+test_gitlab_ghc_origin_is_forbidden (test_manifest.ManifestContractTests) ... ok
+test_handoff_validate_passes (test_manifest.ManifestContractTests) ... ok
+test_hash_mismatch_fails_closed (test_manifest.ManifestContractTests) ... ok
+test_skip_dir_names_use_relative_parts (test_manifest.ManifestContractTests) ... ok
+test_used_cabal_index_state_without_hash_fails_closed (test_manifest.ManifestContractTests) ... ok
+test_ghc_oracle_env_unbound_is_rejected (test_oracle.OracleSmokeGuardTests) ... ok
+test_host_cache_override_is_rejected (test_oracle.OracleSmokeGuardTests) ... ok
+test_missing_native_ghc_fails_closed (test_oracle.OracleSmokeGuardTests) ... ok
+test_oracle_0001_missing_compiler_fails_closed (test_oracle.OracleSmokeGuardTests) ... ok
+test_oracle_sources_exist (test_oracle.OracleSmokeGuardTests) ... ok
+test_resolve_oracle_ghc_rejects_host_cache_and_unbound (test_oracle.OracleSmokeGuardTests) ... ok
+test_resolve_oracle_ghc_uses_committed_manifest (test_oracle.OracleSmokeGuardTests) ... ok
+test_runners_do_not_default_to_host_cache (test_oracle.OracleSmokeGuardTests) ... ok
+test_write_expected_preflight_refuses_dirty_existing_and_failures (test_oracle.OracleSmokeGuardTests) ... ok
+test_credentials_unavailable_in_child (test_runner.RunnerTests) ... ok
+test_denylist_edit_is_invalid_scope (test_runner.RunnerTests) ... ok
+test_malformed_report_fails (test_runner.RunnerTests) ... ok
+test_overlapping_lease_rejected (test_runner.RunnerTests) ... ok
+test_success_fake_agent (test_runner.RunnerTests) ... ok
+test_log_cap (test_supervisor.SupervisorTests) ... ok
+test_no_output (test_supervisor.SupervisorTests) ... ok
+test_process_cap (test_supervisor.SupervisorTests) ... ok
+test_sigterm_handler_pattern_reaps_child (test_supervisor.SupervisorTests) ... ok
+test_success (test_supervisor.SupervisorTests) ... ok
+test_timeout (test_supervisor.SupervisorTests) ... ok
+test_wait_process_group_gone_after_kill (test_supervisor.SupervisorTests) ... ok
+test_attribution_error_fail_closed_on_observer_exception (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_attribution_refused_fail_closed (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_attribution_unavailable_fail_closed_without_observer (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_cancel_plan_never_targets_external_pids (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_cancellation_reaps_owned_client_process_group (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_complete_tree_invalid_count_fail_closed (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_complete_tree_invalid_observer_return_fail_closed (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_completed_child_skips_observer_and_terminate (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_default_callers_use_client_pgid_only (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_injected_complete_tree_observation_drives_process_cap (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+test_unknown_process_cap_metric_rejected_before_spawn (test_supervisor_complete_tree_cap.CompleteTreeProcessCapTests) ... ok
+
+======================================================================
+FAIL: test_canonical_history_since_review_146_has_no_forbidden_attribution (test_manifest.ManifestContractTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/angerman/Projects/zw3rk/jvm-ghc/tests/foundation/test_manifest.py", line 49, in test_canonical_history_since_review_146_has_no_forbidden_attribution
+    self.assertNotIn(
+AssertionError: 'Co-authored-by: Cursor <cursoragent@cursor.com>' unexpectedly found in ['Authorize C3 same-drv nix-build --check for drv r85x55a0 baseline hm27f8b1.', '', 'Co-authored-by: Cursor <cursoragent@cursor.com>', ''] : forbidden trailer in 34751322c99f78704cf1245a78d7af08f09b4a65
+
+----------------------------------------------------------------------
+Ran 75 tests in 193.811s
+
+FAILED (failures=1)
+make: *** [foundation-tests] Error 1

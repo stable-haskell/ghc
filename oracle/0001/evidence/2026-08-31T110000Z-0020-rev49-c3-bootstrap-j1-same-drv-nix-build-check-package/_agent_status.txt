@@ -1,0 +1,56 @@
+done_line:
+no_done
+tail5:
+2026-08-31T02:50:48Z rev49-c3-bootstrap-j1-same-drv-nix-build-check supervisor_pid=34431 wall=14400s no_output=3600s drv=r85x55a0 baseline=hm27f8b1 head=9138402 review=pending network=offline_substitu
+2026-08-31T02:50:48Z child_started pid=34432 pgid=34432
+2026-08-31T02:51:48Z heartbeat wall=60s log_bytes=5013 supervisor_pid=34431 child_pid=34432 baseline_exists=True
+check_procs:
+34432 nix-build /nix/store/r85x55a0w4f1gi8w5rhrz05yj0ggsrj5-ghc-jvm-native-oracle-9.14.drv --check --max-jobs 1 --cores 4 --option substitute false -o /Users/angerman/Projects/zw3rk/jvm-ghc/.cache/native-ghc-standing-auth-rev49-c3-bootstrap-j1-nix-build-check
+39087 /bin/zsh -c snap=$(command cat <&3); builtin unsetopt aliases 2>/dev/null; builtin unalias -m '*' 2>/dev/null || true; builtin eval "$snap" && { builtin unsetopt nounset 2>/dev/null || true; builtin eval "${__CURSOR_SANDBOX_ENV_RESTORE:-}" 2>/dev/null; builtin export PWD="$(builtin pwd)"; builtin setopt aliases 2>/dev/null; alias sudo='sudo -A'; builtin eval "$1" < /dev/null; }; COMMAND_EXIT_CODE=$?; dump_zsh_state >&4; builtin exit $COMMAND_EXIT_CODE -- CHK="/Users/angerman/Projects/zw3rk/jvm-ghc/oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package"
+DEADLINE_Z="2026-08-31T06:20:48Z"
+POLL_END=$(($(date +%s) + 3000))  # ~50 min
+poll=0
+while [ $(date +%s) -lt $POLL_END ]; do
+  poll=$((poll+1))
+  echo "=== POLL $poll $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+  echo "--- wrapper tail ---"
+  tail -5 "$CHK/wrapper.log"
+  if grep -q 'done exit=' "$CHK/wrapper.log" 2>/dev/null; then
+    echo "STATUS=done"
+    break
+  fi
+  echo "--- nix-build --check ---"
+  pgrep -fl 'nix-build.*--check' || echo "(no nix-build --check)"
+  echo "--- supervisor ---"
+  spid=$(cat "$CHK/supervise.pid" 2>/dev/null)
+  if [ -n "$spid" ] && ps -p "$spid" >/dev/null 2>&1; then
+    ps -p "$spid" -o pid,etime,%cpu,command
+  else
+    echo "supervisor not running pid=$spid"
+  fi
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  if [[ "$now" > "$DEADLINE_Z" ]]; then
+    echo "STATUS=wall_3.5h"
+    break
+  fi
+  if grep -q 'done exit=' "$CHK/wrapper.log" 2>/dev/null; then break; fi
+  # clear failure heuristics
+  if ! pgrep -f 'nix-build.*r85x55a0.*--check' >/dev/null 2>&1 && ! ps -p "$spid" >/dev/null 2>&1; then
+    if grep -q 'done exit=' "$CHK/wrapper.log" 2>/dev/null; then break; fi
+    tail -3 "$CHK/wrapper.log" | grep -q 'done exit=' || {
+      if [ -f "$CHK/wrapper.log" ] && [ "$poll" -gt 1 ]; then
+        last=$(tail -1 "$CHK/wrapper.log")
+        echo "NOTE: child/supervisor gone, no done line yet: $last"
+      fi
+    }
+  fi
+  sleep 240
+done
+echo "=== FINAL wrapper ==="
+cat "$CHK/wrapper.log"
+supervise:
+34431 /Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/supervise_nix_build.py
+outlink:
+no_outlink
+last_hb:
+2026-08-31T02:51:48Z heartbeat wall=60s log_bytes=5013 supervisor_pid=34431 child_pid=34432 baseline_exists=True

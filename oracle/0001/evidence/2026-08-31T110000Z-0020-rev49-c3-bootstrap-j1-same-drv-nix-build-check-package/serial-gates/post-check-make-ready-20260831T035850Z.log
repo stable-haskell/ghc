@@ -1,0 +1,6 @@
+handoff validation FAILED
+- manifest size mismatch docs/progress/index.html
+- manifest hash mismatch docs/progress/index.html
+- manifest size mismatch oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/SHA256SUMS
+- manifest hash mismatch oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/SHA256SUMS
+make: *** [validate] Error 1

@@ -1,0 +1,5 @@
+VERDICT: DONE_MISMATCH
+exit=1 wall=3746.2s
+baseline=hm27f8b1… check=1zczfqng…
+n_md5_differ=6044 hi_differ=5685 stage1_hi/o_equal=true
+ac6=false

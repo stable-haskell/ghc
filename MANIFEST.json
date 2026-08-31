@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5314,
+  "file_count": 5378,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 147734,
-      "sha256": "c4320e4fb2a2147d1ea7c2532ee6283d3fd70f6c4e01245640ae8a8ee1587d7d"
+      "bytes": 148727,
+      "sha256": "4b58a56c52cf38ffd5ad814b09057100b1dcf509b727ce19e7ef183f5c49b2c0"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -25118,6 +25118,326 @@
       "path": "oracle/0001/evidence/2026-08-31T101000Z-0020-rev49-c3-bootstrap-j1-launch-review/review.json",
       "bytes": 5245,
       "sha256": "6c6393063fbbc37f85e4675c3898e74fa6245c07c1352533fc226f2249458617"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/AUTHORIZED.consumed",
+      "bytes": 681,
+      "sha256": "74fd0b522f0fa2f441fd142807be4e0b5a908f9c0bea1624244180d5624973ba"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/QUICK-VERDICT-C3-same-drv-check.txt",
+      "bytes": 148,
+      "sha256": "2b3499b12ef37b7e323d40b2e520ee97fe5e436e04e12cbfaff75ac9c4e1d37e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/README.md",
+      "bytes": 671,
+      "sha256": "3b77c482aefa7ab402e4ad396e114c2ef4abfc5f352f221a0c9f20a2372d9c9f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/SHA256SUMS",
+      "bytes": 6252,
+      "sha256": "a1486c0d7ab8741c5a931b9b3ae914e361a52abd7171d434fc78a52d7e790f46"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/_agent_status.txt",
+      "bytes": 3117,
+      "sha256": "94d52ae80958b93c9008334a04c3e308a2e6d5f9fd1c45b50d68508ffb42f142"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/attempt-consumed.json",
+      "bytes": 1424,
+      "sha256": "dd203dc7e39a15201d36bce4b83b38e1a37b12d74189e9b6c35fb6a4dd6c3b8e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/attribution-probe-result.json",
+      "bytes": 1178,
+      "sha256": "4beff4c6a7a06cb7514d6853e24337948e045b284cd5502d987ad36392ad3eb0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/compare_outs.py",
+      "bytes": 5102,
+      "sha256": "4d3194ccd4545acbceecb4ae41ac0cd56ec9be18a42d58a6a5bf1eec7c3e82e9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/compare_outs.stdout",
+      "bytes": 730,
+      "sha256": "a82a66b89315a59d178aa57a25a18a022acaffa7fd50cf3dd52bd906c5dfc054"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/comparison.json",
+      "bytes": 2456,
+      "sha256": "499d4491387494773f3b7547f01add7caa1c6c9ebd0c67d4b278290013da1fc7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/conclusion.json",
+      "bytes": 2607,
+      "sha256": "25607430295e1a86a58f873101c62bc53007f677b3b4172ab0f5119a2ef440e4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/failure-excerpt.txt",
+      "bytes": 209,
+      "sha256": "105c7715bc8a26036b51fe73a9fe3a081b63598d01e9cbd26c41bbe14135190a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/launch-command.json",
+      "bytes": 1437,
+      "sha256": "43aa7923434ee36abc2d827a05fb1e3ff3fee7121ce5c072ac16a21942970b01"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/nix-build.log",
+      "bytes": 205479,
+      "sha256": "61502385d2993ea0ed4c64b774ca05c982c21c15874fd97bcb3ed26fd7c59446"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/nix-build.stderr.log",
+      "bytes": 205479,
+      "sha256": "61502385d2993ea0ed4c64b774ca05c982c21c15874fd97bcb3ed26fd7c59446"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/preflight-raw.txt",
+      "bytes": 318554,
+      "sha256": "298fc599fdb8dad9f391576fd1587d1ef80ce16e0ae4cd49ab5a7b4c8ba3f1d3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/preflight.md",
+      "bytes": 817,
+      "sha256": "81ff66bc32cef5452c6d030c08ad53aeded21f23960eb8a20a02368d4910cd34"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/preserved-baseline-out.txt",
+      "bytes": 71,
+      "sha256": "79ea70cf633425816e1693edc7eb65e657396250a3119103ffec1b6c57593264"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/preserved-check-out.txt",
+      "bytes": 71,
+      "sha256": "2267c692402eed860756d6f81c0b0afbe6d2b4a10d91fe3df624d801fdd7705d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/process-shape-snapshot.json",
+      "bytes": 539,
+      "sha256": "fc5e3634b27d884c82cae00a1db72d01d96aa92fec968f591cadb0476840bbaa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/reattach-note.json",
+      "bytes": 863,
+      "sha256": "4465b3d229531e2792ec2b4dbbc15db4a1b53e8196702c7d20497eb3057972a9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/retry-package.json",
+      "bytes": 3707,
+      "sha256": "a988701c3534a8165e0e5b9d216b754c450ed246ab3750080807006fc4b29d5a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/.check_exit",
+      "bytes": 2,
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/package-make-check-20260831T022431Z.log",
+      "bytes": 4099,
+      "sha256": "2776ff338910ede06026a3cccd2c34f213a668d182664b2f89a22514fcbf36b8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/package-make-check-20260831T022650Z.log",
+      "bytes": 99851,
+      "sha256": "4330c0c2bbf92ed44b06e318acfaba8daac9c2c03823b58a2f55ec4a5955e10f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/package-make-check-20260831T022650Z.marker",
+      "bytes": 3,
+      "sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/package-make-check-20260831T023336Z.log",
+      "bytes": 8561,
+      "sha256": "3579d6bd2de5491f611d8cd1ea804e9a88075d83c161c585418121e0d6dbbeea"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/package-make-ready-20260831T022431Z.log",
+      "bytes": 4099,
+      "sha256": "4e33f03171ee026dd8ae6492b82719b85cba41ef13fb2de6e32e00db5137edb0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/package-make-ready-20260831T022650Z.log",
+      "bytes": 100280,
+      "sha256": "8317b089af83e412e86d4ede8312298e441c40454376210c3497299ed7c1bb0c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/package-make-ready-20260831T022650Z.marker",
+      "bytes": 3,
+      "sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/package-make-ready-20260831T023336Z.log",
+      "bytes": 100280,
+      "sha256": "3f9bfef68e7313be8a7ee41442cb3ed29835eb7e6b6d2b5383712412772e8084"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-check-gate-exitcodes-20260831T035850Z.txt",
+      "bytes": 40,
+      "sha256": "adf907144cc350290f4a7d23944108831bcf98799664b16ae7283c76fb170a8b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-check-make-check-20260831T035850Z.log",
+      "bytes": 7774,
+      "sha256": "abe6039b50f36cf19373b042084647f62c47d068340f6a8e381eb4a90cd95634"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-check-make-check-20260831T041052Z.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-check-make-ready-20260831T035850Z.log",
+      "bytes": 427,
+      "sha256": "9ba24893e56f3ff5af48f0d5b052f31497fb44228cdae8db4b2be7978ece4ba9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-harvest-make-check-20260831T035719Z.log",
+      "bytes": 3425,
+      "sha256": "b36b7f561d80e39979527e1b2a3362dc7aeeb6265ce3b6efcf6d04b8776df35f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-harvest-make-check-20260831T035755Z.log",
+      "bytes": 334,
+      "sha256": "6713954e98b18dedd42d3c78f8ced3b418846edb8be296a173b93c781d9ba9db"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-harvest-make-check-20260831T040640Z.log",
+      "bytes": 434,
+      "sha256": "20497d2057c77872715c7e99f90d93676f439d7b2d355acd2cb4c94c546c5556"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-harvest-make-check-20260831T040745Z.log",
+      "bytes": 3749,
+      "sha256": "f9873f21434ee4c09da19dfee0a2e98c8d27b7bc6253f0adf850a33618efa218"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-harvest-make-check-20260831T040935Z.log",
+      "bytes": 3432,
+      "sha256": "7646ac1428d89264841e54545cc8fca801598c2870e6d754e11a5ce34c0a6283"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-harvest-make-check-20260831T041257Z.log",
+      "bytes": 36,
+      "sha256": "692ab07a3aa4136b13ed4adb0406efe2995b4fca4151b2a34892f0f218f15f09"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-harvest-make-check-20260831T041626Z.log",
+      "bytes": 99832,
+      "sha256": "d3a3a676e508472808930521d40330b12d2ad9f3f02094c77cd45e0c201176aa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-harvest-make-check-FINAL.log",
+      "bytes": 99832,
+      "sha256": "d3a3a676e508472808930521d40330b12d2ad9f3f02094c77cd45e0c201176aa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-harvest-make-ready-20260831T035923Z.log",
+      "bytes": 7781,
+      "sha256": "daf699001c79a656c054938af740006ab7b00028f144d586156f0ae9cd48d940"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-harvest-make-ready-20260831T040935Z.log",
+      "bytes": 36,
+      "sha256": "692ab07a3aa4136b13ed4adb0406efe2995b4fca4151b2a34892f0f218f15f09"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-harvest-make-ready-20260831T042047Z.log",
+      "bytes": 100261,
+      "sha256": "03349903513e43b1f44afde0b355f3ad8c5510bebb47361483f1f9aab95d921e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-harvest-make-ready-FINAL.log",
+      "bytes": 100261,
+      "sha256": "03349903513e43b1f44afde0b355f3ad8c5510bebb47361483f1f9aab95d921e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-run-make-check-20260831T035724Z.log",
+      "bytes": 3470,
+      "sha256": "c5e9695b4fcabb4f2973b1a37ca6ba7b944eee682149f076b8bcae177b5c443c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-run-make-check-20260831T035724Z.marker",
+      "bytes": 2,
+      "sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-run-make-check-20260831T035837Z.log",
+      "bytes": 372,
+      "sha256": "0d102dd48b9fd29dbf0e91de24ea2ad002c669b0f510af4167bf64ea9b5f590f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-run-make-check-20260831T035837Z.marker",
+      "bytes": 2,
+      "sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-run-make-check-20260831T040054Z.log",
+      "bytes": 7819,
+      "sha256": "d459a7f0c4225e77e41f219b2a7824f7ffffb954ff1b7eb2631e26903b12a855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-run-make-check-20260831T040054Z.marker",
+      "bytes": 2,
+      "sha256": "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/serial-gates/post-run-make-ready-20260831T040733Z.log",
+      "bytes": 3794,
+      "sha256": "8ba5b5378124b1bc70cfcd7f655403a35407a491c5065aed4ed53ef08b89a8e3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/supervise-nohup.out",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/supervise-nohup.pid",
+      "bytes": 6,
+      "sha256": "4600da79e4eb4484b9b1f77b798019a3a39cc17183279d8a458ddafe78b96462"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/supervise.pid",
+      "bytes": 5,
+      "sha256": "858845cc4deab113549d9608fb55dc7753600f7d4ead887a2fef12b6857757e4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/supervise.stdout",
+      "bytes": 7870,
+      "sha256": "b8480f46d80389085d19a90946fd99322fba2b922bb0a7fa264debe79de99d54"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/supervise_nix_build.py",
+      "bytes": 6124,
+      "sha256": "47934dd9d6489efb81eb88706458f17cfdb792370582a034e3305c614b2cd8d0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/wrapper.log",
+      "bytes": 7870,
+      "sha256": "b8480f46d80389085d19a90946fd99322fba2b922bb0a7fa264debe79de99d54"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T111000Z-0020-rev49-c3-bootstrap-j1-same-drv-check-launch-review/README.md",
+      "bytes": 1644,
+      "sha256": "b19cfac2378be0147355e9b75ebef8180bab1c7b78578dcd4b675bfae64a5ac0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T111000Z-0020-rev49-c3-bootstrap-j1-same-drv-check-launch-review/SHA256SUMS",
+      "bytes": 236,
+      "sha256": "b9cd588e0534463edbaa0530d5542dee083d24a5de1b3206ce8b913053cb5b8b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T111000Z-0020-rev49-c3-bootstrap-j1-same-drv-check-launch-review/conclusion.json",
+      "bytes": 2889,
+      "sha256": "63538cf9db9925d0e255cddfab2339bb3a9d7531c358f7fbd24036d084cb2a4c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T111000Z-0020-rev49-c3-bootstrap-j1-same-drv-check-launch-review/review.json",
+      "bytes": 6062,
+      "sha256": "1d054fde56bbd6ba6c9b6ae1b4174215b72a5086a82c08f0fd4f9f92ec4b1f96"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
