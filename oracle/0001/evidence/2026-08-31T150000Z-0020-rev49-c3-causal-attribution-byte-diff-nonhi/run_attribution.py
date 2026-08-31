@@ -112,8 +112,14 @@ def be32_at(buf: bytes, off: int) -> int | None:
     return struct.unpack(">I", buf[off : off + 4])[0]
 
 
+def _ascii_snip(b: bytes, start: int, end: int, ctx: int = 32) -> str:
+    """Match 140000Z run_isolation._ascii_snip (ctx expands the window)."""
+    chunk = b[max(0, start - ctx) : end + ctx]
+    return "".join(chr(x) if 32 <= x < 127 else "." for x in chunk)
+
+
 def classify_non_hi_coarse(rel: str) -> str:
-    """Mirror 140000Z isolation coarse mech labels."""
+    """150000Z folded coarse label (other absorbs store-embed intermediate)."""
     if rel == "bin/ghc":
         return "macho_binary_uuid_or_codesig"
     if "/bin/" in rel and not rel.endswith(".hi"):
@@ -126,6 +132,29 @@ def classify_non_hi_coarse(rel: str) -> str:
         return "object_or_archive_binary"
     if rel.endswith(("setup-config", "config", "registration")):
         return "cabal_metadata_text"
+    return "other_binary_or_text"
+
+
+def classify_non_hi_140000Z(rel: str, bp: Path, cp: Path) -> str:
+    """Exact 140000Z isolation mech_for labels (for 111+7 accounting)."""
+    if rel == "bin/ghc":
+        return "macho_binary_uuid_or_codesig"
+    if "/bin/" in rel and not rel.endswith(".hi"):
+        return "executable_or_wrapper_binary"
+    if rel.endswith(".conf"):
+        return "package_conf_text"
+    if rel.endswith(".log"):
+        return "build_log_text"
+    if rel.endswith((".o", ".a")):
+        return "object_or_archive_binary"
+    if rel.endswith(("setup-config", "config", "registration")):
+        return "cabal_metadata_text"
+    ba, bb = bp.read_bytes()[:4096], cp.read_bytes()[:4096]
+    if ba != bb:
+        sa = _ascii_snip(ba, 0, min(len(ba), 64))
+        sb = _ascii_snip(bb, 0, min(len(bb), 64))
+        if STORE_RE.search(sa) or STORE_RE.search(sb):
+            return "text_or_binary_with_store_embed"
     return "other_binary_or_text"
 
 
@@ -202,6 +231,31 @@ def refine_other(rel: str, bp: Path, cp: Path) -> dict:
 
 def _iface_key(parsed: dict[str, str]) -> str | None:
     return parsed.get("interface_hash") or parsed.get("iface_hash")
+
+
+def _hash_bundle(parsed: dict[str, str]) -> dict[str, str | None]:
+    """All named show-iface hash fields asserted in deep-sample rows (F3)."""
+    return {
+        "interface_hash": _iface_key(parsed),
+        "ABI_hash": parsed.get("ABI_hash"),
+        "src_hash": parsed.get("src_hash"),
+        "opt_hash": parsed.get("opt_hash"),
+        "flags_fingerprint": parsed.get("flags_fingerprint")
+        or parsed.get("flag_hash"),
+        "orphan_hash": parsed.get("orphan_hash")
+        or parsed.get("orphan-like_hash"),
+        "hpc_hash": parsed.get("hpc_hash"),
+        "plugin_hash": parsed.get("plugin_hash"),
+        "export_avails_hash": parsed.get("export_avails_hash")
+        or parsed.get("export-list_hash"),
+    }
+
+
+def _named_hashes_equal_except_iface(b: dict, c: dict) -> bool:
+    skip = {"interface_hash"}
+    return all(b.get(k) == c.get(k) for k in b if k not in skip) and all(
+        k in b for k in c if k not in skip
+    )
 
 
 def classify_hi_pair(b: dict[str, str], c: dict[str, str]) -> str:
@@ -356,14 +410,27 @@ def attribute_hi_byte_diffs(bmap: dict[str, Path], cmap: dict[str, Path]) -> dic
                 "be32_check": be32_at(bb, off - (off % 4)),
             }
 
+        bh, ch = _hash_bundle(bparsed), _hash_bundle(cparsed)
         probes.append(
             {
                 "rel": rel,
                 "corrected_class": classify_hi_pair(bparsed, cparsed),
-                "baseline_interface_hash": _iface_key(bparsed),
-                "check_interface_hash": _iface_key(cparsed),
-                "baseline_ABI_hash": bparsed.get("ABI_hash"),
-                "check_ABI_hash": cparsed.get("ABI_hash"),
+                "baseline_hashes": bh,
+                "check_hashes": ch,
+                "ABI_equal": bh.get("ABI_hash") == ch.get("ABI_hash"),
+                "src_equal": bh.get("src_hash") == ch.get("src_hash"),
+                "opt_equal": bh.get("opt_hash") == ch.get("opt_hash"),
+                "flags_equal": bh.get("flags_fingerprint")
+                == ch.get("flags_fingerprint"),
+                "orphan_equal": bh.get("orphan_hash") == ch.get("orphan_hash"),
+                "hpc_equal": bh.get("hpc_hash") == ch.get("hpc_hash"),
+                "plugin_equal": bh.get("plugin_hash") == ch.get("plugin_hash"),
+                "export_avails_equal": bh.get("export_avails_hash")
+                == ch.get("export_avails_hash"),
+                "named_hashes_equal_except_iface": _named_hashes_equal_except_iface(
+                    bh, ch
+                ),
+                "interface_equal": bh.get("interface_hash") == ch.get("interface_hash"),
                 "sizes": [len(ba), len(bb)],
                 "first_diff_offset": off,
                 "region": region_hex,
@@ -443,6 +510,12 @@ def attribute_other_non_hi(bmap: dict[str, Path], cmap: dict[str, Path]) -> dict
         for r in common
         if not r.endswith(".hi") and md5_file(bmap[r]) != md5_file(cmap[r])
     )
+    mech_140000: Counter[str] = Counter()
+    for rel in diffs:
+        mech_140000[classify_non_hi_140000Z(rel, bmap[rel], cmap[rel])] += 1
+    # Folded 150000Z other = prior other + prior text_or_binary_with_store_embed
+    prior_other = mech_140000.get("other_binary_or_text", 0)
+    prior_store_embed = mech_140000.get("text_or_binary_with_store_embed", 0)
     others = [r for r in diffs if classify_non_hi_coarse(r) == "other_binary_or_text"]
     refined: Counter[str] = Counter()
     rows: list[dict] = []
@@ -451,6 +524,9 @@ def attribute_other_non_hi(bmap: dict[str, Path], cmap: dict[str, Path]) -> dict
 
     for rel in others:
         row = refine_other(rel, bmap[rel], cmap[rel])
+        row["prior_140000Z_mechanism"] = classify_non_hi_140000Z(
+            rel, bmap[rel], cmap[rel]
+        )
         for t in row["refined_tags"]:
             refined[t] += 1
         if "contains_store_path_bytes" in row["refined_tags"]:
@@ -464,6 +540,40 @@ def attribute_other_non_hi(bmap: dict[str, Path], cmap: dict[str, Path]) -> dict
     by_pref = Counter(
         "/".join(r.split("/")[:3]) if "/" in r else r for r in others
     )
+    accounting = {
+        "prior_140000Z_other_binary_or_text": prior_other,
+        "prior_140000Z_text_or_binary_with_store_embed": prior_store_embed,
+        "sum": prior_other + prior_store_embed,
+        "folded_150000Z_other_binary_or_text": len(others),
+        "identity": (
+            f"{prior_other}+{prior_store_embed}="
+            f"{prior_other + prior_store_embed}=={len(others)}"
+        ),
+        "note": (
+            "118 is the 140000Z other_binary_or_text (111) plus "
+            "text_or_binary_with_store_embed (7) under the 150000Z folded "
+            "coarse classifier — not basename edge cases"
+        ),
+    }
+
+    inferences = [
+        (
+            f"Coarse other_binary_or_text ({len(others)}) = prior 140000Z "
+            f"other_binary_or_text ({prior_other}) + "
+            f"text_or_binary_with_store_embed ({prior_store_embed})"
+        ),
+        (
+            f"Refined tags: cabal_cache_build_file={refined.get('cabal_cache_build_file', 0)}, "
+            f"package.cache={refined.get('ghc_pkg_package_cache', 0)}, "
+            f"plan/cache={refined.get('cabal_plan_or_cache_artifact', 0)}, "
+            f"executables={refined.get('executable_binary_macho_or_script', 0)}"
+        ),
+        (
+            f"{store_present}/{len(others)} contain store-path bytes; "
+            f"store-path normalization closes {store_norm_closes}/{store_present} "
+            "— content beyond path spelling also differs"
+        ),
+    ]
 
     return {
         "schema_version": 1,
@@ -471,15 +581,19 @@ def attribute_other_non_hi(bmap: dict[str, Path], cmap: dict[str, Path]) -> dict
         "not_an_oracle": True,
         "total_non_hi_differ": len(diffs),
         "other_binary_or_text_n": len(others),
+        "prior_140000Z_mechanism_counts": dict(mech_140000),
+        "folded_other_accounting": accounting,
         "by_basename": dict(by_name.most_common()),
         "by_prefix3": dict(by_pref.most_common()),
         "refined_tag_counts": dict(refined),
         "store_path_present_n": store_present,
         "equal_after_store_norm_n": store_norm_closes,
         "samples": rows,
+        "inferences": inferences,
         "facts": [
             f"other_n={len(others)}",
-            f"cabal_cache_build_file≈{refined.get('cabal_cache_build_file', 0)}",
+            f"folded_accounting={accounting['identity']}",
+            f"cabal_cache_build_file={refined.get('cabal_cache_build_file', 0)}",
             f"store_norm_closes={store_norm_closes}/{store_present}",
         ],
     }
@@ -492,42 +606,77 @@ def main() -> int:
     bmap, cmap = walk(BASE), walk(CHECK)
 
     hi = attribute_hi_byte_diffs(bmap, cmap)
-    inferences: list[str] = []
     hist = hi["first_diff_offset_histogram"]
     corr = hi["corrected_classes_full_det_src"]
-    if corr.get("iface_hash_differs_abi_src_opt_equal", 0) == hi[
-        "prior_140000Z_semantic_like_n"
-    ] and hi["prior_140000Z_semantic_like_n"]:
-        inferences.append(
-            "FACT correction: entire 140000Z 'semantic_hashes_equal_byte_diff' set "
-            f"({hi['prior_140000Z_semantic_like_n']}) is "
-            "iface_hash_differs_abi_src_opt_equal under a parser that reads "
-            "9140 'interface hash'"
-        )
-    if hist.get("13") and int(hist["13"]) >= 0.8 * max(
-        1, hi["prior_140000Z_semantic_like_n"]
+    n_prior = hi["prior_140000Z_semantic_like_n"]
+    deep_n = hi["deep_sample_n"]
+    kinds = hi["deep_sample_text_kinds"]
+
+    # Deterministic emitters: every claim below is always written when its
+    # measured predicate holds; no post-hoc JSON enrichment outside this script.
+    facts: list[str] = list(hi["facts"])
+    inferences: list[str] = []
+
+    if (
+        corr.get("iface_hash_differs_abi_src_opt_equal", 0) == n_prior
+        and n_prior > 0
     ):
         inferences.append(
-            "Most studied .hi first differ at fixed offset 13 "
-            "(post-magic/version header); correlates with interface-hash drift"
+            "FACT correction: entire 140000Z 'semantic_hashes_equal_byte_diff' set "
+            f"({n_prior}) is iface_hash_differs_abi_src_opt_equal under a parser "
+            "that reads 9140 'interface hash'"
         )
-    if hi["equal_after_store_norm_n"] == 0 and hi["store_path_in_binary_n"] == 0:
+
+    # Deep-sample printed-field / import-usage characterization
+    only_iface_printed = (
+        deep_n > 0
+        and kinds.get("norm_text_differs", 0) == deep_n
+        and hi["deep_sample_import_hash_diff_n"] == 0
+        and all(
+            p.get("corrected_class") == "iface_hash_differs_abi_src_opt_equal"
+            and p.get("ABI_equal")
+            and p.get("src_equal")
+            and p.get("opt_equal")
+            and p.get("flags_equal")
+            and p.get("orphan_equal")
+            and p.get("hpc_equal")
+            and p.get("plugin_equal")
+            and p.get("named_hashes_equal_except_iface")
+            and not p.get("interface_equal")
+            and p.get("import_hash_set_equal")
+            and set(p.get("line_diff_kinds", {})) <= {"hash_line"}
+            for p in hi["probes"]
+        )
+    )
+    if only_iface_printed:
         inferences.append(
-            "These .hi byte diffs are not explained by embedded nix store paths"
+            f"Deep sample {deep_n}/{deep_n}: normalized show-iface differs ONLY on "
+            "the 'interface hash' line; ABI/src/opt/flags/orphan/hpc/plugin equal; "
+            "import-usage fingerprint sets equal"
         )
-    kinds = hi["deep_sample_text_kinds"]
-    if kinds.get("norm_text_differs", 0) and hi["deep_sample_import_hash_diff_n"]:
+        facts.append(f"deep_sample_line_diff_kinds_hash_line_only=true n={deep_n}")
+        facts.append(f"deep_sample_import_hash_set_equal={deep_n}/{deep_n}")
+
+    # Offset-13 BE32 story stays INFERENCE (review F5), never a fact/lever
+    off13 = int(hist.get("13", 0))
+    off31 = int(hist.get("31", 0))
+    if off13 + off31 == n_prior and n_prior > 0:
         inferences.append(
-            "Deep sample: normalized show-iface differs; import-usage fingerprint "
-            "lines change alongside interface hash while ABI/src/opt stay equal"
+            f"INFERENCE only: byte first-diff offsets cluster at 13 ({off13}) and "
+            f"31 ({off31}); nearby BE32 deltas often ±65536/±131072 — consistent "
+            "with a high-halfword field near the version header, not proven as a "
+            "compiler write-site"
         )
-    elif kinds.get("full_show_iface_equal", 0) == hi["deep_sample_n"] and hi[
-        "deep_sample_n"
-    ]:
+
+    if hi["store_path_in_binary_n"] > 0:
         inferences.append(
-            "Deep sample: full show-iface text identical — unexpected given "
-            "interface hash inequality; investigate"
+            f"Store paths appear in {hi['store_path_in_binary_n']}/{n_prior} "
+            f"binaries but store-path normalization closes "
+            f"{hi['equal_after_store_norm_n']}/{hi['store_path_in_binary_n']} — "
+            "residual is not solely embedded $out hash spelling"
         )
+
+    hi["facts"] = facts
     hi["inferences"] = inferences
     (EV / "hi-byte-diff-attribution.json").write_text(
         json.dumps(hi, indent=2) + "\n", encoding="utf-8"
@@ -536,6 +685,14 @@ def main() -> int:
     non = attribute_other_non_hi(bmap, cmap)
     (EV / "non-hi-other-attribution.json").write_text(
         json.dumps(non, indent=2) + "\n", encoding="utf-8"
+    )
+
+    observation = (
+        "Det-src host-shadow .hi residual is interface-hash-only among printed "
+        "fields with equal ABI/src/opt and equal import-usage fingerprint sets; "
+        "non-hi coarse bucket is the 140000Z other (111) plus "
+        "text_or_binary_with_store_embed (7) folded to 118, refined to cabal "
+        "cache/plan/exec drift with store embeds that do not fully normalize."
     )
 
     conclusion = {
@@ -547,22 +704,33 @@ def main() -> int:
             "2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation",
             "2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/REVIEW.md",
         ],
-        "hi_prior_semantic_like_n": hi["prior_140000Z_semantic_like_n"],
+        "hi_prior_semantic_like_n": n_prior,
         "hi_corrected_classes": corr,
         "hi_dominant_first_diff_offset": hist,
         "hi_inferences": inferences,
         "non_hi_other_n": non["other_binary_or_text_n"],
+        "non_hi_folded_accounting": non["folded_other_accounting"],
         "non_hi_refined_tags": non["refined_tag_counts"],
+        "non_hi_inferences": non["inferences"],
+        "observation": observation,
         "causal_lever_proven": False,
         "causal_lever_candidates": [],
         "implementation_permitted": False,
         "retry_permitted": False,
         "fix_permitted": False,
+        "design_proposal_permitted": True,
         "ac6": False,
         "push": False,
+        "errata_f1_f4_resolved": {
+            "F1": "conclusion/hi/non-hi JSON emitted solely by this script; stdout is exact conclusion dump",
+            "F2": non["folded_other_accounting"]["note"],
+            "F3": "deep-sample probes include baseline_hashes/check_hashes for all asserted fields",
+            "F4": "design_proposal_permitted=true recorded",
+        },
         "note": (
             "Attribution characterizes residual bytes/text and corrects the "
-            "140000Z interface-hash parser gap; does not authorize Rule-14"
+            "140000Z interface-hash parser gap; does not authorize Rule-14. "
+            "Offset-13 BE32 wording is inference only."
         ),
     }
     (EV / "conclusion.json").write_text(

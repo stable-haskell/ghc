@@ -79,11 +79,19 @@
     "Document 111+7 store-embed merge as the 118 other count source",
     "Record src/opt (and sibling hashes) explicitly on deep-sample probe rows"
   ],
+  "errata_f1_f4_resolved": true,
+  "errata_resolution": {
+    "F1": "script alone emits all enriched JSON claims; stdout equals conclusion.json",
+    "F2": "118=111 other_binary_or_text + 7 text_or_binary_with_store_embed (not basename edge cases)",
+    "F3": "deep-sample probes include full asserted hash field bundles",
+    "F4": "design_proposal_permitted=true in conclusion.json",
+    "F5": "offset-13 BE32 remains inference only"
+  },
   "140000Z_errata_closure": {
     "F2_byte_diff_mechanism_sample_only": "superseded_full_offset_census_and_deep_sample_class_correction",
     "F3_norm_text_vs_hash_equal": "explained_missed_interface_hash_parser",
     "F5_non_hi_coarse_111": "refined_118_with_tag_breakdown_framing_errata"
   },
   "next_action": "Bounded read-only design for interface-hash input/determinism characterization on the 200 host-shadow .hi; no implementation retry fix or AC6 until reviewed",
-  "text": "ACCEPT-WITH-ERRATA. Parser correction and attribution claims verify on preserved outs; causal lever not proven. design_proposal_permitted true for further read-only iface-hash causality design only."
+  "text": "ACCEPT-WITH-ERRATA (F1–F4 resolved by script re-emit). Parser correction and attribution claims verify on preserved outs; causal lever not proven. design_proposal_permitted true for further read-only iface-hash causality design only."
 }

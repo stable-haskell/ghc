@@ -1,0 +1,6 @@
+START make ready 20260831T071140Z
+handoff validation FAILED
+- manifest size mismatch docs/progress/index.html
+- manifest hash mismatch docs/progress/index.html
+make: *** [validate] Error 1
+EXIT=2

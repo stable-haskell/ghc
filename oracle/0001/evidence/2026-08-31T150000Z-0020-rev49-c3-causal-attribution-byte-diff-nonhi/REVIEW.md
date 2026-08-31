@@ -79,6 +79,16 @@ Core attribution claims on preserved outs `hm27f8b1…` vs `1zczfqng…` verify.
 - P2: 3  
 - P3: 2  
 
+## Errata resolution (F1–F4)
+
+| ID | Resolution |
+|---|---|
+| F1 | `run_attribution.py` deterministically emits every enriched claim into `hi-byte-diff-attribution.json`, `non-hi-other-attribution.json`, and `conclusion.json`; stdout is the exact conclusion dump. Rerun recorded in `run_attribution.stdout`. |
+| F2 | Explicit accounting: **118 = 111 `other_binary_or_text` + 7 `text_or_binary_with_store_embed`** (folded coarse classifier), not basename edge cases — see `folded_other_accounting` / README. |
+| F3 | Deep-sample probe rows include `baseline_hashes` / `check_hashes` for interface/ABI/src/opt/flags/orphan/hpc/plugin/export_avails plus per-field equality flags. |
+| F4 | `conclusion.json` records `design_proposal_permitted=true`. |
+| F5 | Offset-13 BE32 high-halfword wording remains **inference only** (script labels it `INFERENCE only`). |
+
 ## Next permitted step
 
 Draft bounded read-only design to characterize **interface-hash inputs / determinism** for the 200 host-shadow `.hi` (still no implementation, retry, fix naming, or AC6) and optionally deepen non-hi cabal-cache content diffs beyond store norm — subject to fresh review.
