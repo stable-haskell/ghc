@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "kind": "first-realization-harvest",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package",
+  "drv": "/nix/store/rjvmwlzf7cmcp0vkvjpvmmf03v25k644-ghc-jvm-native-oracle-9.14.drv",
+  "realized_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "exit": 0,
+  "stop": "completed",
+  "started_utc": "2026-08-31T11:17:25Z",
+  "completed_utc": "2026-08-31T11:54:51Z",
+  "cabal_syntax_completed": true,
+  "ac6": false,
+  "reproducibility_claimed": false,
+  "note": "One successful first realization of NEW drv with simple-include materialize. Same-drv --check requires separate clearance. Package-db residual open."
+}

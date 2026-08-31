@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "reattach-note",
+  "not_an_oracle": true,
+  "reason": "infra_supervisor_orphan",
+  "detail": "Supervisor 98990 died; nix child 98992 continued under PPID 1. Reattached Rule-14 caps without second nix build.",
+  "old_supervisor_pid": 98990,
+  "child_pid": 98992,
+  "child_pgid": 98992,
+  "new_supervisor_pid": 3539,
+  "started_utc": "2026-08-31T11:17:25Z",
+  "reattach_recorded_utc": "2026-08-31T11:18:36Z",
+  "wall_seconds": 14400,
+  "no_output_seconds": 3600,
+  "out_link": ".cache/native-ghc-standing-auth-rev49-c3-simple-include-first-realization",
+  "drv": "rjvmwlzf7c",
+  "reattach_script": "reattach_supervise.py",
+  "authorized_present": true,
+  "nix_build_count_at_reattach": 1
+}

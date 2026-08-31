@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5646,
+  "file_count": 5645,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 153508,
-      "sha256": "c5409a5e31b29900322dfe799715982f071235075f77015e4552fe9720672601"
+      "bytes": 153652,
+      "sha256": "194ec22099fae2ad82401979848a7413dba1bfa0ac01a1499fd3360c30807646"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -26740,24 +26740,19 @@
       "sha256": "a446c5922bd09402657a4bf9269d568e98c759b1ed5f3e871df4d8d57b3eac28"
     },
     {
-      "path": "oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/AUTHORIZED",
-      "bytes": 445,
-      "sha256": "bdf9252f581119683d553a898facfbea7dc0d7faca970e5c91942c4b1778ce86"
-    },
-    {
       "path": "oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/README.md",
       "bytes": 320,
       "sha256": "6357d86c97c2d59b079bfe960427144352475bc5e14cbe431dfa38ee5f016a03"
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/SHA256SUMS",
-      "bytes": 506,
-      "sha256": "b9728697f86abe0ca067af161c4686f9a58acc161634f2b41d7160666af7d3b8"
+      "bytes": 2134,
+      "sha256": "ad8bf47333600a52dfaf14b54389947043fef79aedf2b22da8bbab3426185e35"
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/attempt-consumed.json",
-      "bytes": 167,
-      "sha256": "151194d51c15e0524476b1841b063422c5488db534ab63d9283c1e00fdbe12cd"
+      "bytes": 214,
+      "sha256": "a5c30d8bf986c1e9453633ab4467874b4ed30a36c3390f18ea5b9f092e2ec99b"
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/preflight.md",

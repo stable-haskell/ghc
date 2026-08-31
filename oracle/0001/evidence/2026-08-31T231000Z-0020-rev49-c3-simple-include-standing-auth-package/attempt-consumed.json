@@ -2,6 +2,7 @@
   "schema_version": 1,
   "kind": "attempt-consumed",
   "not_an_oracle": true,
-  "attempt_consumed": false,
-  "note": "Set true only after supervise launch starts"
+  "attempt_consumed": true,
+  "consumed_at_utc": "2026-08-31T11:17:25Z",
+  "bound_head": "925d85758acf872d557c6444c09be54627dbfc04"
 }

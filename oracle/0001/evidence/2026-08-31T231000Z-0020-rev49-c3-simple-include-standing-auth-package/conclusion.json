@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "standing-auth-first-realization-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package",
+  "verdict": "FIRST_REALIZATION_SUCCESS",
+  "drv": "/nix/store/rjvmwlzf7cmcp0vkvjpvmmf03v25k644-ghc-jvm-native-oracle-9.14.drv",
+  "realized_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "exit": 0,
+  "ac6": false,
+  "push": false,
+  "reproducibility_claimed": false,
+  "next": "Optional: separate clearance for same-drv --check of NEW drv only. No AC6 from this harvest."
+}
