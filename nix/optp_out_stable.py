@@ -206,6 +206,13 @@ fix: extend ``materialize_package_dist_build_configure_headers`` to also copy
 top-level regular ``*.hs-incl`` (``name.endswith('.hs-incl')``); still no
 ``.hs``, bare ``.incl``, objects, nested trees, or arbitrary suffixes.
 
+Revision 49 (210000Z semantic): P-DET-OPTP-SIMPLE-OUT-INCLUDE-MATERIALIZE.
+210000Z F2: stabilize rewrote ``-I$out/include`` to relative SHADOW without
+copying headers (CPP UsageFile could not use the relative path until a
+fixture-side materialize). Bounded fix: for ``include_dir`` whose $out suffix
+is exact ``include``, invoke existing ``materialize_include_tree``. Still no
+broad ``**/include`` / ``foo/include`` expansion (Rev44 bound).
+
 Revision 49 (073000Z semantic): P-DET-OPTP-STAGE1-PACKAGE-DIST-BUILD-CONFIGURE.
 064000Z FACT: after Rev48 bootstrap optp reuse, stage1 ``build:directory``
 HsCpp failed with HsDirectoryConfig.h not found while ``host:directory``
@@ -3055,6 +3062,22 @@ def _is_materialize_include_suffix(suffix: str) -> bool:
     )
 
 
+def _is_simple_out_include_suffix(suffix: str) -> bool:
+    """Exact ``include`` under $out (``$out/include`` only).
+
+    210000Z F2: stabilize rewrote ``-I$out/include`` to SHADOW without copying
+    headers. Not a broad ``**/include`` expansion (Rev44 bound preserved).
+    """
+    parts = [p for p in suffix.split("/") if p]
+    return parts == ["include"]
+
+
+def _should_materialize_include_dir(suffix: str) -> bool:
+    return _is_materialize_include_suffix(suffix) or _is_simple_out_include_suffix(
+        suffix
+    )
+
+
 _INCLUDE_TREE_SKIP_SUFFIXES = frozenset(
     {".hi", ".o", ".dyn_hi", ".dyn_o", ".p_hi", ".p_o", ".a"}
 )
@@ -3311,7 +3334,8 @@ def stabilize_out_rooted_includes_and_outdirs(
 
     Returns (new_argv, copyback_pairs, exec_cwd_override). Non-$out paths
     stay unchanged.     Autogen/global-autogen, ``.../build/include``, ``.../build/lib/include``,
-    ``stage2/src/<package>/lib/include``, and exact six-part
+    ``stage2/src/<package>/lib/include``, exact ``include`` (``$out/include``),
+    and exact six-part
     ``stage{1|2}/build/<role>/<platform>/<package>/build`` include dirs are
     materialized (top-level regular ``.h`` and ``*.hs-incl`` on package dist
     ``build/``); other build-tree -I maps onto the shadow outdir without copying
@@ -3422,6 +3446,8 @@ def stabilize_out_rooted_includes_and_outdirs(
                 materialize_package_dist_build_configure_headers(
                     abs_path, out, rel_base, roots, created
                 )
+            elif role == "include_dir" and _should_materialize_include_dir(suffix):
+                materialize_include_tree(abs_path, out, rel_base, roots, created)
             return path_map[key]
         rel = hashed_rel(suffix)
         shadow_abs = str(Path(rel_base) / Path(*rel.split("/")))
@@ -3438,7 +3464,7 @@ def stabilize_out_rooted_includes_and_outdirs(
             materialize_package_dist_build_configure_headers(
                 abs_path, out, rel_base, roots, created
             )
-        elif role == "include_dir" and _is_materialize_include_suffix(suffix):
+        elif role == "include_dir" and _should_materialize_include_dir(suffix):
             materialize_include_tree(abs_path, out, rel_base, roots, created)
         path_map[key] = rel
         return rel

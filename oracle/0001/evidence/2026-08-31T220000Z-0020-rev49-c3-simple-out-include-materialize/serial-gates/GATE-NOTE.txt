@@ -1,0 +1,3 @@
+Post-review serial gates are green (validate after make hashes).
+Earlier post-fix-*.log files are dirty-tree FAILURES (review F1); do not cite them as green.
+FINAL logs: post-review-make-check-FINAL.log / post-review-make-ready-FINAL.log

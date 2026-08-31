@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial-review",
+  "not_an_oracle": true,
+  "review_id": "2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize-adversarial-review",
+  "package_id": "2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize",
+  "parent_commit": "f8516e9c126c97cc261da2e5ab6f27b8b5065906",
+  "authorizing_review": "2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "causal_lever_proven": true,
+  "fix_permitted": true,
+  "implementation_permitted": true,
+  "commit_production_fix_permitted": true,
+  "retry_permitted": false,
+  "build_permitted": false,
+  "rule14_permitted": false,
+  "ac6": false,
+  "push": false,
+  "errata": [
+    {
+      "id": "F1",
+      "severity": "Initial post-fix serial-gate logs were dirty-tree validate FAILURES (stale SOURCE_MANIFEST after 210000Z commit). Closed for this package by make hashes + post-review-make-check-FINAL.log / post-review-make-ready-FINAL.log (exit 0). Keep the failed post-fix-*.log files as retained evidence; cite FINAL only."
+    },
+    {
+      "id": "F2",
+      "severity": "210000Z F1 residual remains open: package-db / non-$out absolute -I unchanged (negatives confirm). Exact $out/include materialize does not cure every UsageFile-$out instance. Keep package-db as a separate open item."
+    },
+    {
+      "id": "F3",
+      "severity": "Rematerialize-on-mapped-path now also calls materialize_include_tree for preexisting Rev43 materialize suffixes via _should_materialize_include_dir (parent rematerialized only package-dist headers). Still exact-class only — no **/include / foo/include. No dedicated rematerialize unittest; first-map + live header bytes + two-root .hi cover the simple-include class."
+    },
+    {
+      "id": "F4",
+      "severity": "Synthetic equal-length-root unittest / fixture-210000Z-bounded lever summary do not replace production nix-build --check (INV-TEST-*; 210000Z F3). build_permitted / retry_permitted / rule14_permitted / push / ac6 stay false until a later evidence package after the minimal change lands."
+    }
+  ],
+  "facts_accepted": [
+    "Uncommitted production delta vs f8516e9: nix/optp_out_stable.py adds _is_simple_out_include_suffix (parts == [\"include\"] only) and _should_materialize_include_dir; both first-map and rematerialize include_dir branches call existing materialize_include_tree; docstring/revision note; Makefile wires the new unittest; docs/progress/index.html gate text; evidence package + tests/provenance/test_optp_simple_out_include_materialize_210000Z.py",
+    "Independent re-run: python3 -m unittest tests.provenance.test_optp_simple_out_include_materialize_210000Z -v → 8/8 OK (parent failing-first empty shadow; live hdr.h byte-identical materialize; non-out + package-db unchanged; foo/include rewritten but unmaterialized; build-tree .hi/.o not copied; Rev43 build/include still materializes; two equal-length /tmp roots → byte-identical .hi with UsageFile .p-det-optp-out-stable/include/hdr.h)",
+    "No new remap/prefix-map system; no broad **/include gate; materialize_include_tree non-object skip set unchanged",
+    "test-outputs/fixture-210000Z-bounded.log still records relative_I / optp stabilize lever hashes 08b1fc67… / 64b38666… (prior lever package; not a new AC6 claim)"
+  ],
+  "inferences_accepted_or_qualified": [
+    "ACCEPTED: this diff is the 210000Z F2-authorized minimal production fix (exact $out/include materialize via existing tree copy)",
+    "QUALIFIED: rematerialize consistency for prior materialize classes is within bound and desirable; not a Rev44 bound break",
+    "ACCEPTED: coordinator may commit the production fix package (helper + test + Makefile wire + this evidence + progress index) with configured author; no push; no Rule-14 from this review"
+  ],
+  "rejected_or_overclaimed": [
+    "Do not claim package-db / compiler-store absolute include UsageFile residual cured",
+    "Do not treat ACCEPT as Rule-14, rebuild, oracle-edit, push, or AC6 authorization",
+    "Do not broaden materialize to arbitrary **/include under $out",
+    "Do not cite post-fix-*.log as green gates (retained FAILURE); cite post-review-*-FINAL.log"
+  ],
+  "permissions_rationale": "210000Z ACCEPT-WITH-ERRATA opened fix_permitted for exact relative-I/stabilize(+materialize) coverage of the UsageFile-embedding $out/include class. The uncommitted 220000Z diff implements that bound only (exact suffix include + existing materialize_include_tree). Narrow unittest green on review re-run. Keep build/retry/rule14/push/ac6 false: no supervised capture, no gate weakening, no AC6 until a later evidence package after commit. commit_production_fix_permitted=true for the reviewed minimal surfaces only.",
+  "next": "Minimal fix committed after ACCEPT-WITH-ERRATA and green post-review gates. No Rule-14 retry, no full rebuild, no push, no AC6. Optional follow-up: bounded evidence that targeted include class no longer needs fixture-side materialize; package-db residual remains open (F2)."
+}

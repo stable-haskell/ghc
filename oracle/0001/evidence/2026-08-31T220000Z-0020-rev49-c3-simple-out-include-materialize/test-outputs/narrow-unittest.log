@@ -1,0 +1,16 @@
+test_broad_custom_include_suffix_still_unmaterialized (tests.provenance.test_optp_simple_out_include_materialize_210000Z.SimpleOutIncludeMaterialize210000ZTests)
+Preserve Rev44 bound: not every ``**/include`` under $out. ... ok
+test_build_include_still_materializes (tests.provenance.test_optp_simple_out_include_materialize_210000Z.SimpleOutIncludeMaterialize210000ZTests)
+Existing Rev43 class remains covered. ... ok
+test_live_simple_include_materializes_exact_header_bytes (tests.provenance.test_optp_simple_out_include_materialize_210000Z.SimpleOutIncludeMaterialize210000ZTests) ... ok
+test_non_out_rooted_include_unchanged (tests.provenance.test_optp_simple_out_include_materialize_210000Z.SimpleOutIncludeMaterialize210000ZTests) ... ok
+test_out_build_non_include_does_not_copy_hi (tests.provenance.test_optp_simple_out_include_materialize_210000Z.SimpleOutIncludeMaterialize210000ZTests) ... ok
+test_package_db_absolute_include_outside_out_unchanged (tests.provenance.test_optp_simple_out_include_materialize_210000Z.SimpleOutIncludeMaterialize210000ZTests) ... ok
+test_parent_rewrites_simple_include_but_leaves_shadow_empty (tests.provenance.test_optp_simple_out_include_materialize_210000Z.SimpleOutIncludeMaterialize210000ZTests)
+Failing-first characterization on pre-fix helper (PARENT). ... ok
+test_two_roots_optp_stabilize_root_independent_hi (tests.provenance.test_optp_simple_out_include_materialize_210000Z.SimpleOutIncludeMaterialize210000ZTests) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.332s
+
+OK

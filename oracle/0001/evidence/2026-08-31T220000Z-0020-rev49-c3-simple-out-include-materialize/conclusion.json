@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "kind": "simple-out-include-materialize-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize",
+  "cites": [
+    "2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture",
+    "nix/optp_out_stable.py::_is_simple_out_include_suffix",
+    "nix/optp_out_stable.py::materialize_include_tree"
+  ],
+  "parent_commit": "f8516e9c126c97cc261da2e5ab6f27b8b5065906",
+  "facts": [
+    "Parent helper (f8516e9): -I$out/include rewrites to .p-det-optp-out-stable/include with empty shadow (no hdr.h)",
+    "Live helper: same rewrite materializes hdr.h with exact bytes via materialize_include_tree",
+    "Two equal-length synthetic roots: optp stabilize yields byte-identical .hi; UsageFile .p-det-optp-out-stable/include/hdr.h; zero root tokens",
+    "Non-$out -I and package-db absolute -I unchanged; foo/include rewritten but unmaterialized; $out/.../build -I does not copy .hi/.o"
+  ],
+  "causal_lever_proven": true,
+  "implementation_permitted": true,
+  "fix_permitted": true,
+  "commit_production_fix_permitted": true,
+  "retry_permitted": false,
+  "build_permitted": false,
+  "rule14_permitted": false,
+  "ac6": false,
+  "push": false,
+  "review": {
+    "verdict": "ACCEPT-WITH-ERRATA",
+    "review_id": "2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize-adversarial-review",
+    "ask": "ACCEPT production diff for exact $out/include materialize only; keep Rule-14/build/push/AC6 false",
+    "errata": ["F1", "F2", "F3", "F4"],
+    "independent_unittest": "8/8 OK re-run at review time"
+  },
+  "next": "Minimal fix landed after ACCEPT-WITH-ERRATA and green post-review gates. No Rule-14 / rebuild / push / AC6. Package-db residual remains open (review F2)."
+}

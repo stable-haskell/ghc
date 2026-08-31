@@ -1,0 +1,28 @@
+handoff validation FAILED
+- manifest size mismatch Makefile
+- manifest hash mismatch Makefile
+- manifest size mismatch docs/progress/index.html
+- manifest hash mismatch docs/progress/index.html
+- manifest size mismatch nix/optp_out_stable.py
+- manifest hash mismatch nix/optp_out_stable.py
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/README.md
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/REVIEW.md
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/SHA256SUMS
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/conclusion.json
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/experiment-summary.json
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/fixtures/artifacts/optp_stabilize/A_stabilize.json
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/fixtures/artifacts/optp_stabilize/B_stabilize.json
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/fixtures/artifacts/prefix_map/A_map.txt
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/fixtures/artifacts/prefix_map/B_map.txt
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/fixtures/fixture-results.json
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/fixtures/run_prehash_lever.py
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/probe-outputs/manual_relative_I.txt
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/probe-outputs/nix_stale.txt
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/probe-outputs/optp_stabilize.txt
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/probe-outputs/prefix_map.txt
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/probe-outputs/raw.txt
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/review.json
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/serial-gates/package-make-check-20260831T103810Z.log
+- manifest missing file oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/serial-gates/package-make-ready-20260831T103857Z.log
+- manifest file_count mismatch
+make: *** [validate] Error 1

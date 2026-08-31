@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5601,
+  "file_count": 5635,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 9514,
-      "sha256": "996ae35e1328e066ebd94c809e4afcf9126062c9fdeb2b91f7e6b63822fb3dbe"
+      "bytes": 9580,
+      "sha256": "6ff44afe6ff95e77c322b8658081170ae15b3ff131bc09fb5d414e13a74b2bc9"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 152128,
-      "sha256": "60e70484def2b72fb69a04698f75c08c6b8b29a5692cf1a884df683915643fd1"
+      "bytes": 152926,
+      "sha256": "3dd2f24d1cf3d3d18db239f9e6c3dd72664e95cb5f6ccbbf8792f9084221d462"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -501,8 +501,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 173672,
-      "sha256": "7057f63e8c0aafdb0d449680e204f57c48e9fc555eef5a33e35db9b477122f72"
+      "bytes": 174850,
+      "sha256": "fce016347af7b97e287c21b352f67c3b1c383095e56aab2f7d325c385c64b8c2"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -26555,6 +26555,171 @@
       "sha256": "10dd2628a475ad9c0298f09402fff0179551c66aaa6ef5d026812afbec0890c3"
     },
     {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/README.md",
+      "bytes": 2059,
+      "sha256": "b6b1ec005abf6873949367f12dd7bdcce5350316f86047e84d4d45f5ad71cd74"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/REVIEW.md",
+      "bytes": 2290,
+      "sha256": "98d53e0e60deacdb2d2a932c658589363eb3e5b273718c6da1ace1d19a1c3c29"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/SHA256SUMS",
+      "bytes": 3235,
+      "sha256": "11b88432d81f95921cea1a6df93b57ce0b720674847f1feea0b109ec5eff2a4e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/conclusion.json",
+      "bytes": 4027,
+      "sha256": "808f695ec220d93808c34ff696d3f0145bf0929edf68f3fa269dc1c713134a69"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/experiment-summary.json",
+      "bytes": 1216,
+      "sha256": "2818250123b5749ff832f2fd711b567c938f9518c3fb0f0841e9c35bc56f818b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/fixtures/artifacts/optp_stabilize/A_stabilize.json",
+      "bytes": 260,
+      "sha256": "7fb69796ea0863cbccb6674a30313400a7d64a9678697077649daae83b73ffdc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/fixtures/artifacts/optp_stabilize/B_stabilize.json",
+      "bytes": 260,
+      "sha256": "93e6ab5c62fa503c09c64a81e5da072d1536ea6366c4f5281b3982e5b2504603"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/fixtures/artifacts/prefix_map/A_map.txt",
+      "bytes": 154,
+      "sha256": "769f8d75dac701a6b39efeb5aa7982331cbd8e041abe7d0fa232ed343112950c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/fixtures/artifacts/prefix_map/B_map.txt",
+      "bytes": 154,
+      "sha256": "a5eaea4c4c8301b8c3c6bce6e52fed8db538ecb6b9de337c706a6ca765006fb2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/fixtures/fixture-results.json",
+      "bytes": 5950,
+      "sha256": "5160547efdf23e583ba8a7bf29cc34289c5b57569efce2727313eaefd9208038"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/fixtures/run_prehash_lever.py",
+      "bytes": 24033,
+      "sha256": "259c30ab33fcb008d6b4c7d0ac5409cc5f212b8c6169c720b7125cf18d96c31a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/probe-outputs/manual_relative_I.txt",
+      "bytes": 1807,
+      "sha256": "f30f68cb22f1b361fff4fed3bfbab4969c3121981305e15806ad70250c33a68f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/probe-outputs/nix_stale.txt",
+      "bytes": 5374,
+      "sha256": "bf9043a87c987c6c34ca3b7e720fb5101b135a9b2eded3ba7e8dccd43975f96c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/probe-outputs/optp_stabilize.txt",
+      "bytes": 2448,
+      "sha256": "8c45b874186a36e771444c55ffc1b80de1c76cd45f38efeab05dcef1778e65bd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/probe-outputs/prefix_map.txt",
+      "bytes": 1894,
+      "sha256": "3d8c0e55e1c5d5c99b8e98144a07c0c475b12511e09ed3b3c9e770218990dfed"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/probe-outputs/raw.txt",
+      "bytes": 1894,
+      "sha256": "9c7a62cd249025969b16d6fdc943e73da486cfd0743e80478050e66a443d3209"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/review.json",
+      "bytes": 4792,
+      "sha256": "520bb84384126c1284d6dc7cbe3d9b0d0d00a99ae76f1b8b2aae768f7ec390e9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/serial-gates/package-make-check-20260831T103810Z.log",
+      "bytes": 155,
+      "sha256": "10dd2628a475ad9c0298f09402fff0179551c66aaa6ef5d026812afbec0890c3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T210000Z-0020-rev49-c3-iface-hash-prehash-lever-cpp-fixture/serial-gates/package-make-ready-20260831T103857Z.log",
+      "bytes": 155,
+      "sha256": "10dd2628a475ad9c0298f09402fff0179551c66aaa6ef5d026812afbec0890c3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/README.md",
+      "bytes": 871,
+      "sha256": "28e275cb5b2fb72cc66fea4d72a750047254cb1d907a72e4373a61c2fa99528b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/REVIEW.md",
+      "bytes": 1165,
+      "sha256": "f459c40dde172947505f050ee4b852d027b789e7e5ae55e38f3fdd2d541cc63f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/SHA256SUMS",
+      "bytes": 1347,
+      "sha256": "2c8fce6f9d7c5bac238402377b431288758622ce77d09526095ec0ecf79d9cc5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/conclusion.json",
+      "bytes": 1773,
+      "sha256": "cdfe28c99497e1b4f15493a8d84ed44a272b27e57d048c2c228852af65ac1a60"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/review.json",
+      "bytes": 5049,
+      "sha256": "c5158e74437f633bf6a74206a49ebbd05709fb6d17a79d55518d197b3e8f65f4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/serial-gates/GATE-NOTE.txt",
+      "bytes": 238,
+      "sha256": "d7f3d1e8c1cd96369999cf9df28e87228cb313a83d35462fb2e6bc9ba095b271"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/serial-gates/post-fix-make-check-20260831T104248Z.log",
+      "bytes": 3114,
+      "sha256": "86172ae9a979f4ac06a89c2566fedf9f61d08d89842c00a0848aaefaf52961c5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/serial-gates/post-fix-make-ready-20260831T104338Z.log",
+      "bytes": 3114,
+      "sha256": "86172ae9a979f4ac06a89c2566fedf9f61d08d89842c00a0848aaefaf52961c5"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/serial-gates/post-review-make-check-20260831T104817Z.log",
+      "bytes": 100033,
+      "sha256": "eaa33c97463b857551b5753475b6f6cd91e17972e705deaed00d4ad037bc7767"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/serial-gates/post-review-make-check-FINAL.log",
+      "bytes": 100033,
+      "sha256": "eaa33c97463b857551b5753475b6f6cd91e17972e705deaed00d4ad037bc7767"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/serial-gates/post-review-make-ready-20260831T104817Z.log",
+      "bytes": 100462,
+      "sha256": "46405784740d44226694f48f4fcf05a3a3fe37abf657240ab86ce8ed1e73fa41"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/serial-gates/post-review-make-ready-FINAL.log",
+      "bytes": 100462,
+      "sha256": "46405784740d44226694f48f4fcf05a3a3fe37abf657240ab86ce8ed1e73fa41"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/test-outputs/fixture-210000Z-bounded.log",
+      "bytes": 1273,
+      "sha256": "a4324c98bc2d5eb6fac3e6b94f81ce99cb57da1fbd5304536a9be77cab057356"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T220000Z-0020-rev49-c3-simple-out-include-materialize/test-outputs/narrow-unittest.log",
+      "bytes": 1570,
+      "sha256": "bb0ef3743d2d23d4275d5408f8b269a770e8baf962ab2b2b1b4ecfdf98891835"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -27313,6 +27478,11 @@
       "path": "tests/provenance/test_optp_shadow_lifecycle.py",
       "bytes": 9780,
       "sha256": "24f3e901f838232fa5b257520773f571ff71aec4487d230d1a885ffcd74ba86d"
+    },
+    {
+      "path": "tests/provenance/test_optp_simple_out_include_materialize_210000Z.py",
+      "bytes": 12365,
+      "sha256": "18784fa99b4829e1aa7cf0d4ee3f157936732c12ab5564756ac5628397b117aa"
     },
     {
       "path": "tests/provenance/test_optp_stage2_actual_capture.py",

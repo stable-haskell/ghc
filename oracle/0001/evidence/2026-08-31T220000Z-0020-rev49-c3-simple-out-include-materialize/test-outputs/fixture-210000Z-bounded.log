@@ -1,0 +1,20 @@
+{
+  "raw_root_dependent_reproduced": true,
+  "nix_stale_reproduced": true,
+  "optp_stabilize_lever_works": true,
+  "manual_relative_I_lever_works": true,
+  "ffile_prefix_map_lever_works": false,
+  "no_cpp_path_independent": true
+}
+smallest: {
+  "id": "relative_I_pre_ghc",
+  "mechanism": "Pass relative -I (as produced by optp stabilize_out_rooted_includes_and_outdirs / manual .p-det-optp-out-stable/include) before GHC so UsageFile records store-hash-free path; Nix scratch\u2192canonical rewrite becomes a no-op on those strings; mi_iface_hash equal across synthetic roots and self-consistent.",
+  "semantic_tradeoff": "UsageFile paths are cwd-relative shadow paths rather than absolute $out includes; recompilation checking depends on those relative strings remaining stable for the build's cwd/shadow layout. Does not change header contents. Absolute package-db includes not covered by this minimal -I rewrite remain vulnerable.",
+  "exact_hashes": {
+    "stored_A": "08b1fc6726c66a3cd43a40b7ba592ea6",
+    "stored_B": "08b1fc6726c66a3cd43a40b7ba592ea6",
+    "sha256_A": "64b3866698cbc6a3bd158d8b406500bc972cdc98c4f57b48001aba0cf1181444",
+    "sha256_B": "64b3866698cbc6a3bd158d8b406500bc972cdc98c4f57b48001aba0cf1181444"
+  },
+  "also_shown_by_optp_stabilize": true
+}
