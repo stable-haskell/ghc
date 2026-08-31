@@ -28632,7 +28632,7 @@
     {
       "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/SHA256SUMS",
       "bytes": 3486,
-      "sha256": "f5967a23311895c0ea8f925f144e87e2435ba323f38395d2385ff20c6f69c5a6"
+      "sha256": "4aaa67ffc29e8204627e58bfae3566f529e5e6bc9fcd6ba9aac0641f9a647d88"
     },
     {
       "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/attempt-consumed.json",
@@ -28776,13 +28776,13 @@
     },
     {
       "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/serial-gates/post-harvest-make-check.log",
-      "bytes": 7820,
-      "sha256": "e554ae6e63239f88307df3298ef629ede45b0521bac4e6e62eb6bb42f0b7b645"
+      "bytes": 389,
+      "sha256": "69e7a1ec11ad57f124b04cebc2bc77558adb94f8b1be8ad5c47723cfaa9dc882"
     },
     {
       "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/serial-gates/post-harvest-make-ready.log",
-      "bytes": 556,
-      "sha256": "5c4a169dee61abb5cfb8d5584740e0f9b95c097a4b829ccbd3612d6305eece95"
+      "bytes": 723,
+      "sha256": "fe4188f68823e415512001d741407fa12427c5e44861dc690c51561e874a5f9c"
     },
     {
       "path": "oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/serial-gates/post-harvest-make-resources.log",

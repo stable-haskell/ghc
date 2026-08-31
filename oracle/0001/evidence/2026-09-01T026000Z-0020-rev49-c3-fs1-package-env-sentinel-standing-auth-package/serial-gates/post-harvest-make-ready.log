@@ -1,4 +1,5 @@
 handoff validation FAILED
+- manifest size mismatch oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/serial-gates/post-harvest-make-check.log
 - manifest hash mismatch oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/serial-gates/post-harvest-make-check.log
 - manifest size mismatch oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/serial-gates/post-harvest-make-ready.log
 - manifest hash mismatch oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/serial-gates/post-harvest-make-ready.log

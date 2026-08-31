@@ -5723,7 +5723,7 @@ bebd7d91fa471d020dd6d9c5192d0aeb1356142c314055e659e3fe229be4b6dd  oracle/0001/ev
 b68c31b29796bb2836001881636b41fc8897c67d9d5792cc3dd2b368bff68551  oracle/0001/evidence/2026-09-01T025000Z-0020-rev49-c3-fs1-package-env-sentinel-rule14-retry-clearance/review.json
 f270de9197295617015317a27b339eed93cd951d421a611f26374f5fdd025ae2  oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/AUTHORIZED.consumed
 9a1f43ddf2153e81d3e389ca3eb55554a5266e76480c82181d90d40df97b50cb  oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/README.md
-f5967a23311895c0ea8f925f144e87e2435ba323f38395d2385ff20c6f69c5a6  oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/SHA256SUMS
+4aaa67ffc29e8204627e58bfae3566f529e5e6bc9fcd6ba9aac0641f9a647d88  oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/SHA256SUMS
 f5aa460bdef3246f1d032cc16fbdf70937569df4bba0e83fd762d4bb144d8ac1  oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/attempt-consumed.json
 88ab8d29bda2b5e0540bb025df0234aa3fd417f3bcb6e390d3050dcfd16dce30  oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/child-pgid.json
 7eadb4a0d37623b0c2809113aac3df1fcb09ddef886f6bc1748b46bda6b31fb0  oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/conclusion.json
@@ -5752,8 +5752,8 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/ev
 3ad7e59543b3f17390aacac232ad3610caee52981bf2e0f0082042f496be9ab4  oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/reattach_supervise.py
 76b903e795e9c18e13a71bfd5253cc47a40a868c59f5ab772742ba44fc1dc583  oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/retry-package.json
 2e0d74df2bac653a80bfa5c335d655e16f86ecc8e9d2ba022d5cf60f3e33e69e  oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/serial-gates/post-harvest-df.txt
-e554ae6e63239f88307df3298ef629ede45b0521bac4e6e62eb6bb42f0b7b645  oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/serial-gates/post-harvest-make-check.log
-5c4a169dee61abb5cfb8d5584740e0f9b95c097a4b829ccbd3612d6305eece95  oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/serial-gates/post-harvest-make-ready.log
+69e7a1ec11ad57f124b04cebc2bc77558adb94f8b1be8ad5c47723cfaa9dc882  oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/serial-gates/post-harvest-make-check.log
+fe4188f68823e415512001d741407fa12427c5e44861dc690c51561e874a5f9c  oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/serial-gates/post-harvest-make-ready.log
 b9cb3c5fdf5fc6b13fb048eb1787ac949284edfae729c9d537c66bf87f00e797  oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/serial-gates/post-harvest-make-resources.log
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/supervise-nohup.out
 feed89fa116d760c0467c88fab2a58b3bb5a5521eecdffb7fa43328bb68b9cf0  oracle/0001/evidence/2026-09-01T026000Z-0020-rev49-c3-fs1-package-env-sentinel-standing-auth-package/supervise-nohup.pid
