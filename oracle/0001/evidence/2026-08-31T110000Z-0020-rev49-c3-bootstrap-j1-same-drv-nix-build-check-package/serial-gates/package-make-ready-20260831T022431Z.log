@@ -1,0 +1,33 @@
+--- make ready 20260831T022431Z ---
+handoff validation FAILED
+- manifest size mismatch docs/progress/index.html
+- manifest hash mismatch docs/progress/index.html
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/AUTHORIZED.consumed
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/attempt-consumed.json
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/conclusion.json
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/harvest/README.md
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/harvest/c3-bootstrap-j1-observation.json
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/harvest/c3-first-realization-harvest.json
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/harvest/runtime-metrics.json
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/harvest/snippets/Paths_Cabal_bindir_region.txt
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/harvest/snippets/Paths_haddock_api_bindir_region.txt
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/harvest/snippets/e4-bootstrap-ghc-bin-ghc
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/harvest/snippets/optp_callsite_coerce.txt
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/harvest/snippets/optp_coerce_bootstrap_serial_jobs.py.txt
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/nix-build.log
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/nix-build.stderr.log
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/preserved-out.txt
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/serial-gates/post-harvest-make-hashes-20260831T021004Z.log
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/serial-gates/post-success-make-check-20260831T020759Z.log
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/serial-gates/post-success-make-check-20260831T021012Z.log
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/serial-gates/post-success-make-check-20260831T021012Z.marker
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/serial-gates/post-success-make-ready-20260831T021457Z.log
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/serial-gates/post-success-make-ready-20260831T021457Z.marker
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/supervise-nohup.out
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/supervise-nohup.pid
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/supervise.pid
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/supervise.stdout
+- manifest missing file oracle/0001/evidence/2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package/wrapper.log
+- manifest file_count mismatch
+make: *** [validate] Error 1
+make_ready_exit=2

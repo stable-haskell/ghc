@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "kind": "supervised-launch-record",
+  "not_an_oracle": true,
+  "status": "authorized_pending_launch",
+  "launched_at": null,
+  "package_id": "2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package",
+  "launch_review": "2026-08-31T111000Z-0020-rev49-c3-bootstrap-j1-same-drv-check-launch-review",
+  "bound_head": "913840252e764147158a4c0158c9561159da8770",
+  "bound_head_short": "9138402",
+  "authorizing_impl": "6852551",
+  "drv": "/nix/store/r85x55a0w4f1gi8w5rhrz05yj0ggsrj5-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14",
+  "argv": [
+    "python3",
+    "oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/supervise_nix_build.py"
+  ],
+  "nix_argv": [
+    "nix-build",
+    "/nix/store/r85x55a0w4f1gi8w5rhrz05yj0ggsrj5-ghc-jvm-native-oracle-9.14.drv",
+    "--check",
+    "--max-jobs",
+    "1",
+    "--cores",
+    "4",
+    "--option",
+    "substitute",
+    "false",
+    "-o",
+    ".cache/native-ghc-standing-auth-rev49-c3-bootstrap-j1-nix-build-check"
+  ],
+  "caps": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "require_check": true,
+    "client": "nix-build"
+  },
+  "rule14": true,
+  "mode": "same_drv_check",
+  "ac6": false,
+  "push": false
+}

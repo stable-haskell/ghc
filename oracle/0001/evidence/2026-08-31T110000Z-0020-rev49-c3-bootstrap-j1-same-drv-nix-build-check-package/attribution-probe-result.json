@@ -1,0 +1,39 @@
+{
+  "bound_head": "913840252e764147158a4c0158c9561159da8770",
+  "observed_head": "913840252e764147158a4c0158c9561159da8770",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "head_subject_body": "Harvest successful C3 bootstrap -j1 first realization for drv r85x55a0.",
+  "forbidden_trailers": [],
+  "no_co_authored_by": true,
+  "no_cursor_trailers": true,
+  "strip_env_policy": {
+    "same_as": "supervise_nix_build.py::_sanitized_env / _STRIP_ENV_KEYS",
+    "strip_keys": [
+      "ANTHROPIC_API_KEY",
+      "OPENAI_API_KEY",
+      "SSH_AUTH_SOCK",
+      "SSH_AGENT_PID",
+      "GITHUB_TOKEN",
+      "GH_TOKEN",
+      "NPM_TOKEN",
+      "NIX_CONFIG"
+    ],
+    "strip_prefixes": [
+      "AWS_",
+      "AZURE_",
+      "CURSOR_",
+      "GROK_"
+    ],
+    "strip_name_substrings": [
+      "API_KEY",
+      "SECRET",
+      "TOKEN",
+      "PASSWORD"
+    ],
+    "notes": "API keys/SSH/cloud stripped; prefix strip skips keys containing NIX; USER/LOGNAME retained"
+  },
+  "probe_kind": "pre-launch-static-check-package",
+  "package_id": "2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package",
+  "live_builder_attribution_required": false,
+  "ok": true
+}

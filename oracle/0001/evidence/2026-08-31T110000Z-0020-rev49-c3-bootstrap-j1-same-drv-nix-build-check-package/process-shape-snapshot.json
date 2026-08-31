@@ -1,0 +1,13 @@
+{
+  "captured_at_utc": "2026-08-31T02:24:10Z",
+  "bound_head": "913840252e764147158a4c0158c9561159da8770",
+  "concurrent_native_ghc": false,
+  "concurrent_supervise": false,
+  "pgrep_native_ghc": [],
+  "pgrep_nix_build_drv": [
+    "6423 /bin/zsh -c sleep 600; tmux capture-pane -p -S -250 -t %32; git rev-parse --short HEAD; ps -axo pid,ppid,etime,%cpu,%mem,command | rg 'nix-build|nix build|make (check|ready)|supervise|cursor-agent'"
+  ],
+  "pgrep_supervise": [],
+  "loadavg": "{ 8.28 9.69 10.41 }",
+  "disk_free_bytes": 1271416631296
+}
