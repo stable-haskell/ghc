@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "coordinator-independent-verification",
+  "not_an_oracle": true,
+  "subject_review": "2026-09-01T014000Z-0020-review-gate-50-since-review-546",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "verified_against_head": "80662fa19d37e971388ce4c18777d286deb249bd",
+  "checks": [
+    {"id": "sha256sums", "ok": true},
+    {"id": "commits_since_review_546", "ok": true, "value": 50},
+    {"id": "head_short", "ok": true, "value": "80662fa"},
+    {"id": "production_paths_only_nix_three_files", "ok": true, "paths": ["nix/native-ghc.nix", "nix/optp_out_stable.py", "nix/tool_paths_out_normalize.py"]},
+    {"id": "baseline_out_present", "ok": true},
+    {"id": "check_out_present", "ok": true},
+    {"id": "t1b_sticky_closed_on_t1b_check_harvest", "ok": true},
+    {"id": "013000Z_fs1_tdd_inherits", "ok": true},
+    {"id": "no_production_edit_by_reviewer", "ok": true},
+    {"id": "permissions_impl_rule14_ac6_push_false", "ok": true}
+  ],
+  "corrections_applied": [],
+  "coordinator_accepts_verdict": true,
+  "feature_work_cleared_after_tag": true,
+  "recommended_tag": "review-596",
+  "note": "P0 items are anti-overclaim gates, not blockers to tagging. GPG secret for signed tag unavailable in this environment; annotated local tag used."
+}

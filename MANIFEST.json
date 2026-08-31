@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5871,
+  "file_count": 5878,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 157001,
-      "sha256": "da62897803b167acf38def7ffd895beba8f5157f417874fa4916629c0c830f3b"
+      "bytes": 157468,
+      "sha256": "14344a6bcf55ad84851636f31de4e491cfc94ec78994b7092064aef134543642"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -27898,6 +27898,41 @@
       "path": "oracle/0001/evidence/2026-09-01T013000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal-review/review.json",
       "bytes": 9049,
       "sha256": "7cca7457b7e5097ce23fa5f82cefbc84a74988b3e960d78e707214cd86c598d4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T014000Z-0020-review-gate-50-since-review-546/README.md",
+      "bytes": 655,
+      "sha256": "5552b2e29c3d328d14dd64b8bf140c120cb8e2976172c2614bb64dfda0ebfee3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T014000Z-0020-review-gate-50-since-review-546/REVIEW.md",
+      "bytes": 3444,
+      "sha256": "f4a925234179181e752b2537ebfa2bdeb5f3fc63e7ba1c24e3cfd4525333ac4f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T014000Z-0020-review-gate-50-since-review-546/SHA256SUMS",
+      "bytes": 500,
+      "sha256": "6bd1311c80854a7a553231689c758bcd8475f797c56b8e646e54ceee0a4fe419"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T014000Z-0020-review-gate-50-since-review-546/conclusion.json",
+      "bytes": 1808,
+      "sha256": "70527d95c88cf2d9fa4a25fbc4873311064ea62f10b4e0ce9c318ef2d9b849ad"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T014000Z-0020-review-gate-50-since-review-546/coordinator-verification.json",
+      "bytes": 1278,
+      "sha256": "6729fa658cedb8adaf9b5da7ed215efec0dec08d0811ce46228e3a35809c2414"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T014000Z-0020-review-gate-50-since-review-546/findings.json",
+      "bytes": 8556,
+      "sha256": "d219148e776bf65ebba0c665d51da658113df31ad40ae5761b7e6b8cdad65fb3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T014000Z-0020-review-gate-50-since-review-546/review.json",
+      "bytes": 9095,
+      "sha256": "ea9e013a5686f7b51ac30738d1ea0b018f7421dbc374ce1328fb898eb99b7b8a"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

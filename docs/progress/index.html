@@ -340,15 +340,15 @@
       <div class="status-grid">
         <article class="stat"><span class="label">Source pin</span><strong>2c2ebfa8…</strong><small>Stable Haskell <code>stable-ghc-9.14</code>; unchanged.</small></article>
         <article class="stat"><span class="label">Goal history</span><strong>261 technical commits</strong><small>Through <code>c7abca0</code>; D9c supervision path since <code>review-396</code>; active deny-only <code>083000Z</code>.</small></article>
-        <article class="stat"><span class="label">Review window</span><strong>review-546</strong><small>ACCEPT-WITH-ERRATA at 54 commits since <code>review-496</code>; freeze lifted for constrained Goal 0020 residual path.</small></article>
+        <article class="stat"><span class="label">Review window</span><strong>review-596</strong><small>ACCEPT-WITH-ERRATA at 50 commits since <code>review-546</code>; freeze lifted for constrained Goal 0020 residual path (FS1 TDD design only).</small></article>
         <article class="stat"><span class="label">Final artifact</span><strong>Not yet</strong><small>No accepted native compiler binary or provenance manifest exists.</small></article>
       </div>
       <div class="gate">
         <div>
-          <h3>Current gate: Rev49 — two path loci named; TDD design only</h3>
-          <p>012000Z/013000Z: offline 9.14 <code>-O</code> proves source_under_out→ABI causal for PathSens/CallStack; two loci (source argv + <code>-I</code>); <code>fix_surface_named=true</code> (FS1 open, FS2 preserve); TDD design permitted; impl/Rule-14/AC6 closed. Unified absolute-$out remains INFERENCE.</p>
+          <h3>Current gate: Rev49 — review-596 clears freeze; FS1 TDD design</h3>
+          <p>014000Z gate ACCEPT-WITH-ERRATA at 50 since <code>review-546</code>. Feature freeze lifts for constrained Goal 0020 residual; FS1 TDD design inherits 013000Z; impl/Rule-14/AC6/push closed. Same-drv <code>6i4sqadh</code> vs <code>s2cc547l</code> MISMATCH remains.</p>
         </div>
-        <span class="badge">AC6 FALSE · TWO FIX SURFACES · TDD DESIGN ONLY · NO IMPL · NO PUSH</span>
+        <span class="badge">review-596 · AC6 FALSE · FS1 TDD DESIGN · NO IMPL · NO PUSH</span>
       </div>
       <p class="muted" style="margin-top:1rem">
         063400Z rts race (base <code>2c780da1…</code>, fix <code>e7282a3d…</code>); 073400Z package-env fixed in 081200Z (<code>b8c58f6f…</code>); 082400Z dash-relative <code>-isrc</code>; 092800Z offline fix in <code>11071dc8…</code>; 094800Z in <code>77d5aae8…</code>; 095500Z infrastructure-invalid; 100800Z valid supervised wire; 101500Z in <code>2ac2acc0…</code>; 102900Z wire 6; 103000Z separate split falsified on wire 7 (<code>2208328d…</code>); 113200Z wire 7; 120900Z attached <code>-i&#123;abs&#125;</code> in <code>8e49b028…</code>; 122900Z wire 8 H2010 ord=1 <code>dest_root_not_writable</code>; 085500Z <code>h2010_abi_hash_install</code> in <code>ef2a80fb…</code>; 090600Z wire 9 Cabal-syntax held, hpc-bin <code>app/Main.hs</code>; 101800Z wire 10 falsified 101500Z; 103500Z relative main-is abs in <code>a8dcd96f…</code>; 111800Z wire 11 infrastructure-invalid; 114700Z review-246 reassessment (51 commits, freeze); <code>review-296</code> on <code>50be060</code> lifts freeze; 120500Z wire 12 valid supervision, libffi-clib fail, 103500Z unevaluated; 123900Z C keep-relative <code>14c75b4d…</code>; 124800Z wire 13 libffi+hpc-bin held, hsc2hs fail; 131500Z Revision 37 production-falsified wire 14; 138000Z relative <code>-source/src</code> discover (Revision 38); 144500Z wire 15 production-falsified Revision 38;         155200Z hold opened; 161600Z adversarial review result + errata; 162700Z hsc2hs diagnostic capture + wire 16; 170000Z wire 16 capture analysis — bare-<code>-i</code> consumes <code>-isrc/</code>; 174500Z Revision 40 bare-<code>-i</code> reset; 174600Z semantic wire 17 (<code>i1dm2zny…</code>) — GHC-82272 cleared, OptPOutStableError on <code>cbits/utils.c</code> Cc <code>@rsp</code> (<code>response file shadow root not writable</code>);         175100Z Revision 41 <code>writable_rsp_root</code> <code>-odir</code> fallback + confined absolute <code>@</code> (<code>84af39af…</code>); 102400Z semantic wire 18 success — out <code>1jsdhs6s…</code> / drv <code>4wma2186…</code> / exit 0 (one realization; not AC6);         112500Z wire 19 check-rebuild — Nix proved nondeterminism (<code>vpfkzw57…</code> vs <code>1jsdhs6s…</code>; 13556 file diffs; <code>bin/ghc</code> UUID+codesig only); 220000Z adversarial review hold — fix/retry/wire20 forbidden until <code>.hi</code> census and causal isolation.
@@ -598,6 +598,7 @@
         <li class="done"><span class="state">done</span><h3>T1 same-drv --check FAIL (170000Z)</h3><p>exit 1 wall 2536s; alternate <code>016a94m0…</code>; T1+L1 closed; sticky haddock/hpc.</p></li>
         <li class="done"><span class="state">done</span><h3>171000Z residual review ACCEPT-WITH-ERRATA</h3><p>T1b = allowlist those two only; implement deferred (review-496).</p></li>
         <li class="done"><span class="state">done</span><h3>review-546 gate (192000Z)</h3><p>54 commits since review-496; ACCEPT-WITH-ERRATA; freeze lifted constrained.</p></li>
+        <li class="done"><span class="state">done</span><h3>review-596 gate (014000Z)</h3><p>50 commits since review-546; ACCEPT-WITH-ERRATA; FS1 TDD design inherits 013000Z; impl/Rule-14 false.</p></li>
         <li class="done"><span class="state">done</span><h3>T1b Rule-14 first realization</h3><p>Package 195500Z drv <code>amgpg9ij…</code>; launch after independent review ACCEPT + AUTHORIZED.</p></li>
         <li class="done"><span class="state">done</span><h3>T1b harvest (validation_ok)</h3><p>exit 0 <code>w83jjgvy…</code>; haddock/hpc + tools src_hash match; Cabal eeee.</p></li>
         <li class="done"><span class="state">done</span><h3>T1b same-drv --check package + launch review</h3><p>211000Z package; 211500Z ACCEPT-WITH-ERRATA; AUTHORIZED then one --check.</p></li>
@@ -648,6 +649,7 @@
         <li class="done"><span class="state">done</span><h3>011000Z path-control review</h3><p>ACCEPT-WITH-ERRATA; naming/TDD false; next is source_under_out→ABI restore/neg. Not AC6.</p></li>
         <li class="done"><span class="state">done</span><h3>012000Z source_under_out→ABI causal</h3><p>Offline 9.14 -O PathSens restore/neg; relative/shared treatments equalize; two loci; locus pin; first make-check flake preserved. Not AC6.</p></li>
         <li class="done"><span class="state">done</span><h3>013000Z causal review</h3><p>ACCEPT-WITH-ERRATA; FS1+FS2 named; TDD design only; impl/Rule-14/AC6 false. Not AC6.</p></li>
+        <li class="done"><span class="state">done</span><h3>014000Z / review-596 gate</h3><p>50 commits since review-546; ACCEPT-WITH-ERRATA; freeze lifted constrained; FS1 TDD inherits. Not AC6.</p></li>
         <li class="current"><span class="state">now</span><h3>Hold: FS1 TDD design package</h3><p>Bounded failing-test / design record for relative-or-stable source argv (survive dual absolutize); FS2 preserve. No production edit/Rule-14/build. No push.</p></li>
         <li class="done"><span class="state">done</span><h3>045000Z Rule-14 Option A first build</h3><p>Consumed: Cabal-syntax fail; superseded by pre-shadow fix (not <code>cqdyhxrj --check</code>).</p></li>
         <li class="done"><span class="state">done</span><h3>Immutable denied-clearance record (003500Z)</h3><p>Operator denial at <code>27d4a3b</code> (3 P0 / 9 P1 / 2 P2); corrections review permits integrating corrected immutable denial record after independent review; historical <code>commit_permitted</code>/<code>staged_evidence_integration_as_is</code> false for proposal/pre-correction package only; binding tests remediated to isolated temp roots; this directory will not receive live artifacts or <code>execution-review.json</code>.</p></li>
@@ -857,9 +859,9 @@
       <div class="section-head"><span class="section-number">06 / 06</span><h2>Next controlled move</h2></div>
       <div class="next-card">
         <span class="eyebrow">Next required action</span>
-        <p class="step">Bounded <strong>TDD design</strong> package for named FS1 (failing regression tests / design record: relative or shared stable source-argv treatment that survives dual absolutize) plus FS2 preserve assertions — no production edit, no Rule-14, no build, no AC6, no push. <span class="sr-only">Freeze lifted</span></p>
+        <p class="step">After <code>review-596</code>: bounded <strong>FS1 TDD design</strong> package (failing regression tests / design record: relative or shared stable source-argv treatment that survives dual absolutize) plus FS2 preserve assertions — then fresh review for implementation permission. No production edit, Rule-14, build, AC6, or push until that review. <span class="sr-only">Freeze lifted</span></p>
         <div class="guardrails" aria-label="Next-step guardrails">
-          <span class="badge">FS1+FS2 named</span><span class="badge">TDD design only</span><span class="badge">impl false</span><span class="badge">AC6 false</span><span class="badge">no push</span>
+          <span class="badge">review-596</span><span class="badge">FS1 TDD design</span><span class="badge">impl false</span><span class="badge">AC6 false</span><span class="badge">no push</span>
         </div>
       </div>
       <p class="muted" style="margin-top:1rem">

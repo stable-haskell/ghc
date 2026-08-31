@@ -1,0 +1,170 @@
+{
+  "schema_version": 1,
+  "kind": "repository_review_gate_50_since_review_546",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-09-01T014000Z-0020-review-gate-50-since-review-546",
+  "reviewer": "independent-subagent-adversarial-cleared-context",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "last_review_tag": "review-546",
+  "last_review_commit": "22e9074c729e33cdf3e254876ae5b037d4af7797",
+  "last_review_evidence": "oracle/0001/evidence/2026-08-30T192000Z-0020-review-gate-54-since-review-496/",
+  "commits_since_review": 50,
+  "commits_at_head": "80662fa19d37e971388ce4c18777d286deb249bd",
+  "head_short": "80662fa",
+  "recommended_tag": "review-596",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "feature_work_permitted": true,
+  "feature_work_note": "Hard stop cleared by this review record + annotated review-596 tag; Goal 0020 residual path only. Next permitted work is bounded FS1 TDD design package (failing tests/design record + FS2 preserve assertions) per 013000Z. No production nix/optp edit, Rule-14, build, retry, fix, AC6, or push without a fresh authorizing review beyond this gate.",
+  "fs1_tdd_design_permitted_after_tag": true,
+  "fs1_tdd_design_inherits": "2026-09-01T013000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal-review",
+  "implementation_permitted": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "live_probe_permitted": false,
+  "root_frontier_closed": false,
+  "ac6": false,
+  "push": false,
+  "did_not_edit_production": true,
+  "did_not_write_authorized": true,
+  "did_not_open_rule14": true,
+  "did_not_push": true,
+  "did_not_tag": true,
+  "did_not_run_make_check": true,
+  "authoritative_outs": {
+    "baseline": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+    "check": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+    "baseline_present": true,
+    "check_present": true,
+    "same_drv_check_verdict": "MISMATCH",
+    "drv_simple_include": "/nix/store/rjvmwlzf7cmcp0vkvjpvmmf03v25k644-ghc-jvm-native-oracle-9.14.drv"
+  },
+  "scope": [
+    "T1b Paths_haddock_api/hpc_bin allowlist implement + Rule-14 first build + same-drv --check FAIL (stage1 Mach-O residual)",
+    "Stage1 Mach-O residual/mechanism/locus → Unique fix-surface → C3 bootstrap -j1 coerce",
+    "C3 first realization + same-drv residual .hi / UsageFile / iface-hash chain",
+    "Rev49 simple $out/include materialize + first realization 6i4sqadh + same-drv check s2cc547l MISMATCH",
+    "Seed census → minority roots → source_under_out ABI control → 012000Z causal → 013000Z FS1/FS2 naming + TDD design only",
+    "Unique claim retraction (7dd76a7); D9c flake preserved then cleaned; Rule-14 resource/process hygiene"
+  ],
+  "production_edits_in_window": [
+    {
+      "commit": "00a047e",
+      "paths": ["nix/tool_paths_out_normalize.py"],
+      "summary": "T1b allowlist Paths_haddock_api.hs / Paths_hpc_bin.hs"
+    },
+    {
+      "commit": "6852551",
+      "paths": ["nix/optp_out_stable.py", "nix/native-ghc.nix"],
+      "summary": "C3 coerce bootstrap GHC -jN→-j1 when inject_object_determinism=False"
+    },
+    {
+      "commit": "ccb6551",
+      "paths": ["nix/optp_out_stable.py"],
+      "summary": "Exact $out/include materialize via existing materialize_include_tree (Rev44 bound preserved)"
+    }
+  ],
+  "fix_surfaces": [
+    {
+      "id": "FS1_L1_source_under_out_abi",
+      "status": "open_mapping_tdd_design_only",
+      "implementation_permitted": false
+    },
+    {
+      "id": "FS2_L2_usagefile_include",
+      "status": "already_present_preserve",
+      "implementation_permitted": false
+    }
+  ],
+  "open_p0_count": 2,
+  "open_p1_count": 7,
+  "open_p2_count": 5,
+  "p0": [
+    "Do not treat offline PathSens source_under_out→ABI FACT as live Format/MonthDay minority / AC6 / root-frontier closure (H1 remains)",
+    "Do not implement FS1 without dual-absolutize survival (transform + ghc_argv_after_transform ≈3891-3892) and Cabal find-module / package-db characterization"
+  ],
+  "p1": [
+    "Authoritative same-drv MISMATCH persists: 6i4sqadh vs s2cc547l; AC6 false; stage2 iface propagation residual with stage1 .hi/.o/.a equal",
+    "Package-db / cabal cache-config / setup channels remain open (252/254/256)",
+    "Host-ghc UUID/codesign strip-equality not broadened to all stage1 tool/setup exes",
+    "Root frontier remains open; seed census incomplete as closed proof",
+    "Live minority closure H1: applying FS1+FS2-preserve would equalize Format/MonthDay-class — unproven on live outs",
+    "C3 -j1 landed under Unique/SRT stage1 Mach-O theory; Unique as stage2 independent-root explanation later retracted — keep docstring/scope from overclaiming stage2 closure",
+    "T1 discovery Darwin/--check scoped carry-forward from review-546 still unproven off Darwin hash-rewrite"
+  ],
+  "p2": [
+    "Leftover supervise.pid files in consumed Rule-14 packages (window: 195500Z/211000Z/100000Z/110000Z/231000Z/241000Z)",
+    "~51 historical unconsumed AUTHORIZED files under older evidence trees (outside this window's consumed packages)",
+    "Isolated D9c make-check flake after 7dd76a7 preserved then cleaned — process hygiene OK, not AC6",
+    "Duplicate harvest commits for simple-include first realization (fadb3bc/947df71)",
+    "Goal 0020 generic budget text lists no-output 20m; Rule-14 standing auth uses 3600s — document tension only; attempts obeyed AGENTS.md Rule-14 caps"
+  ],
+  "resource_compliance": {
+    "rule14_attempts_sampled": [
+      "2026-08-30T195500Z T1b first",
+      "2026-08-30T211000Z T1b --check",
+      "2026-08-31T100000Z C3 -j1 first",
+      "2026-08-31T110000Z C3 -j1 --check",
+      "2026-08-31T231000Z simple-include first",
+      "2026-08-31T241000Z simple-include --check"
+    ],
+    "caps_observed": {
+      "max_jobs": 1,
+      "cores": 4,
+      "wall_cap_s": 14400,
+      "no_output_cap_s": 3600,
+      "rebuild": false,
+      "offline_substitute_false": true
+    },
+    "hard_cap_breach": false,
+    "walls_observed_s": {
+      "t1b_first": 2441.4,
+      "t1b_check": 2375.8,
+      "c3_j1_first_approx": 2836,
+      "c3_j1_check": 3746.2,
+      "simple_include_first_approx": 2246,
+      "simple_include_check": 3223.0
+    },
+    "note": "All sampled walls under 14400s; no --rebuild; one heavy job pattern with reattach-on-orphan rather than second concurrent build"
+  },
+  "security": {
+    "secrets_in_evidence_sampled": false,
+    "api_key_hits": "false_positive_strip_lists_in_supervise_nix_build.py",
+    "untrusted_log_as_instruction": "no production instruction elevation observed; mismatch/flake logs preserved as evidence",
+    "credential_strip_in_supervisors": true
+  },
+  "process_cleanup": {
+    "window_AUTHORIZED_unconsumed": 0,
+    "window_AUTHORIZED_consumed": 6,
+    "supervise_pid_leftovers_window": 6,
+    "recommendation": "Coordinator hygiene pass may rename/archive stale supervise.pid and historical AUTHORIZED after documenting; do not delete unique evidence logs. Reviewer did not delete."
+  },
+  "goal_0020_ac6": {
+    "checkbox_state": "unchecked",
+    "criterion": "second clean build / same derivation reproduces binary SHA-256 or Nix output hash",
+    "status": false,
+    "blocking_fact": "simple-include same-drv --check MISMATCH s2cc547l vs baseline 6i4sqadh"
+  },
+  "errata_carry_forward": [
+    "252/254/256: package-db/cabal/setup open; host-ghc UUID/codesign not broadened",
+    "011/013: offline causal FACT ≠ live minority closure; FS1 TDD design only; implementation false",
+    "AC6 false; FS1 TDD design permitted but implementation false; live minority H1",
+    "Root frontier open",
+    "Do not claim GHC 9.8.4 positive ABI divergence for PathSens fixture",
+    "FS2 already-present; naming ≠ new -I rewrite authorization"
+  ],
+  "permitted_action_after_tag": "Bounded FS1 TDD design package (failing regression tests / design record encoding relative-or-stable-prefix source-argv treatment and dual-absolutize survival) plus FS2 preserve assertions. Constrained Goal 0020 residual characterization/docs only otherwise. No production edit, Rule-14, AUTHORIZED, build, retry, fix, AC6, push, or goal-criteria change.",
+  "forbidden_after_tag": [
+    "implementation / production nix/optp/native-ghc edit",
+    "Rule-14 / AUTHORIZED / retry / build / --check / --rebuild",
+    "AC6 claim / push / force-push",
+    "treating offline PathSens FACT as live Format/MonthDay closure",
+    "broadening host-ghc UUID/codesign; assuming package-db/cabal/setup closed",
+    "promoting unified absolute-$out INFERENCE to FACT",
+    "E6/E7; Unique stage2 reassertion for independents; goal criteria weaken"
+  ],
+  "verdict_text": "Architecture/correctness/security/resource review ACCEPT-WITH-ERRATA at exactly 50 commits since review-546 (HEAD 80662fa). Tag review-596. Feature freeze lifts for constrained Goal 0020 residual path with FS1 TDD design inheriting 013000Z; implementation/Rule-14/build/retry/fix/AC6/push remain false. Same-drv nondeterminism open; AC6 false."
+}

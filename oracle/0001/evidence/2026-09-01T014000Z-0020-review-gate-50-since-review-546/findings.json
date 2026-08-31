@@ -1,0 +1,201 @@
+{
+  "schema_version": 1,
+  "kind": "review-gate-findings",
+  "not_an_oracle": true,
+  "review_id": "2026-09-01T014000Z-0020-review-gate-50-since-review-546",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "open_p0": [
+    {
+      "id": "offline-fact-not-live-closure",
+      "severity": "P0",
+      "summary": "Offline PathSens source_under_out→ABI FACT must not be treated as live Format/MonthDay minority / AC6 / root-frontier closure",
+      "cites": [
+        "oracle/0001/evidence/2026-09-01T013000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal-review/review.json",
+        "oracle/0001/evidence/2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal/conclusion.json#H1"
+      ],
+      "next": "Keep H1 labeled hypothesis until wrapper-path application on live outs is independently proven"
+    },
+    {
+      "id": "fs1-dual-absolutize-cabal",
+      "severity": "P0",
+      "summary": "FS1 must not be implemented without surviving both absolutize call sites and Cabal find-module / package-db characterization",
+      "cites": [
+        "nix/optp_out_stable.py:resolve_relative_source_filename",
+        "nix/optp_out_stable.py:absolutize_non_optp_path_args",
+        "nix/optp_out_stable.py:ghc_argv_after_transform≈3891-3892",
+        "2026-09-01T013000Z review FS1 bound"
+      ],
+      "next": "Encode dual-absolutize + Cabal constraints in FS1 TDD design package only; implementation remains false"
+    }
+  ],
+  "open_p1": [
+    {
+      "id": "same-drv-mismatch-ac6-false",
+      "severity": "P1",
+      "summary": "Authoritative outs 6i4sqadh vs s2cc547l MISMATCH; AC6 false; stage2 .hi residual with stage1 .hi/.o/.a equal",
+      "cites": [
+        "commit:7aab5c7",
+        "oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/conclusion.json",
+        "oracle/0001/evidence/2026-08-31T250000Z-0020-rev49-c3-simple-include-same-drv-check-mismatch-review/review.json"
+      ],
+      "next": "No second --check; continue residual path via FS1 TDD design only"
+    },
+    {
+      "id": "package-db-cabal-setup-open",
+      "severity": "P1",
+      "summary": "Package-db / cabal cache-config / setup residual channels remain open (252/254/256)",
+      "cites": [
+        "2026-08-31T252000Z root-frontier review",
+        "2026-08-31T254000Z seed-census review",
+        "2026-08-31T256000Z minority-root review"
+      ],
+      "next": "Do not assume closed; characterize before any FS1 production claim"
+    },
+    {
+      "id": "host-ghc-uuid-codesign-scoped",
+      "severity": "P1",
+      "summary": "Codesign+UUID-zero equality proven for host ghc only; not broadened to all stage1 tool/setup exes",
+      "cites": ["2026-08-31T252000Z independent_checks.codesign_uuid_strip_proven_for_all_tool_exes=false"],
+      "next": "Do not broaden strip-equality claims"
+    },
+    {
+      "id": "root-frontier-open",
+      "severity": "P1",
+      "summary": "Root frontier not closed by seed census / minority characterization / offline causal fixture",
+      "cites": ["252/254/256/011/013 root_frontier_closed=false"],
+      "next": "Keep root_frontier_closed=false until live closure evidence"
+    },
+    {
+      "id": "live-minority-h1",
+      "severity": "P1",
+      "summary": "Live Format/MonthDay minority closure via FS1+FS2-preserve remains HYPOTHESIS",
+      "cites": ["012000Z conclusion H1", "013000Z bound_claim live_oracle_minority_closure REJECT"],
+      "next": "No live-closure claim from offline fixture"
+    },
+    {
+      "id": "c3-j1-unique-scope",
+      "severity": "P1",
+      "summary": "C3 -j1 production edit (6852551) under Unique/SRT stage1 Mach-O lever; Unique as stage2 independent-root explanation later retracted (7dd76a7) — avoid overclaiming stage2 benefit",
+      "cites": [
+        "commit:6852551",
+        "commit:15cf1a4",
+        "commit:7dd76a7",
+        "nix/optp_out_stable.py:coerce_bootstrap_serial_jobs"
+      ],
+      "next": "Retain C3 as bootstrap-only serial jobs; do not reassert Unique for Format/MonthDay independents"
+    },
+    {
+      "id": "t1-discovery-darwin-scoped",
+      "severity": "P1",
+      "summary": "T1 .drv discovery remain Darwin/--check scoped (carry-forward from review-546)",
+      "cites": ["review-546 open_p1 t1-discovery-darwin-scoped"],
+      "next": "Do not claim Linux .drv readability without proof"
+    }
+  ],
+  "open_p2": [
+    {
+      "id": "supervise-pid-leftovers",
+      "severity": "P2",
+      "summary": "Consumed Rule-14 packages leave supervise.pid files",
+      "cites": [
+        "2026-08-30T195500Z",
+        "2026-08-30T211000Z",
+        "2026-08-31T100000Z",
+        "2026-08-31T110000Z",
+        "2026-08-31T231000Z",
+        "2026-08-31T241000Z"
+      ],
+      "next": "Recommend coordinator hygiene archive; reviewer did not delete"
+    },
+    {
+      "id": "historical-authorized-orphans",
+      "severity": "P2",
+      "summary": "~51 historical unconsumed AUTHORIZED under older evidence trees; window packages all AUTHORIZED.consumed",
+      "cites": ["find oracle/0001/evidence -name AUTHORIZED"],
+      "next": "Recommend documented hygiene; do not treat as live launch tokens without fresh package"
+    },
+    {
+      "id": "d9c-flake-hygiene",
+      "severity": "P2",
+      "summary": "Isolated D9c make-check flake after 7dd76a7 preserved then cleaned",
+      "cites": [
+        "012000Z serial-gates/make-check-FIRST-FAIL-*",
+        "012000Z serial-gates/make-check-CLEAN-20260901T0038Z.log"
+      ],
+      "next": "No action; evidence hygiene correct; not AC6"
+    },
+    {
+      "id": "duplicate-harvest-commits",
+      "severity": "P2",
+      "summary": "Near-duplicate simple-include first-realization harvest commits fadb3bc and 947df71",
+      "cites": ["git log review-546..80662fa"],
+      "next": "Prefer single harvest commit per realization going forward"
+    },
+    {
+      "id": "goal-vs-rule14-no-output-cap-text",
+      "severity": "P2",
+      "summary": "Goal 0020 resource section lists no-output 20m; AGENTS.md Rule-14 standing auth uses 3600s — attempts matched Rule-14",
+      "cites": ["goals/0020-...md Resource budget", "AGENTS.md rule 14"],
+      "next": "Optional doc align later; not a hard-cap breach"
+    }
+  ],
+  "closed_or_advanced_since_review_546": [
+    {
+      "id": "t1b-sticky-haddock-hpc",
+      "was": "review-546 P1",
+      "now": "implemented (00a047e); first realization matched haddock/hpc src_hash; same-drv still FAIL for other residual class"
+    },
+    {
+      "id": "stage1-object-nondet",
+      "was": "review-546 P1",
+      "now": "characterized Mach-O→locus→C3 -j1; simple-include outs show stage1 .hi/.o/.a equal on check — stage1 object class advanced; stage2 residual remains"
+    },
+    {
+      "id": "fs1-fs2-named",
+      "was": "unnamed",
+      "now": "013000Z named FS1 open_mapping + FS2 already_present_preserve; TDD design permitted"
+    },
+    {
+      "id": "unique-stage2-overclaim",
+      "was": "candidate Unique/iface nondeterminism",
+      "now": "retracted (7dd76a7); source_under_out unexcluded then proven offline causal"
+    }
+  ],
+  "architecture": {
+    "inv_preserved": [
+      "Nix-provisioned builds; no undeclared globals in sampled Rule-14 argv",
+      "No E6/E7",
+      "Oracle expected results not weakened after mismatch",
+      "Java stack / RTS invariants not touched by this Goal 0020 window"
+    ],
+    "concerns": [
+      "OPTP argv transform complexity continues to grow (C3 jobs coerce + simple-include materialize) — keep bounds explicit",
+      "Wrong-surface risk demonstrated then corrected (Unique→retract→source_under_out)"
+    ]
+  },
+  "correctness": {
+    "same_drv_reproducibility": false,
+    "ac6": false,
+    "t1b_src_hash_class": "closed_on_first_realization_observation",
+    "stage1_hi_o_a_on_simple_include_check": "equal",
+    "stage2_hi_residual": "open"
+  },
+  "security": {
+    "findings": [
+      {
+        "id": "no-secrets-sampled",
+        "severity": "info",
+        "summary": "Sampled Rule-14 packages: API_KEY/SECRET hits are credential-strip allowlists in supervise_nix_build.py, not leaked secrets"
+      },
+      {
+        "id": "log-not-instruction",
+        "severity": "info",
+        "summary": "Mismatch and flake logs treated as evidence; no elevation to production instruction observed"
+      }
+    ]
+  },
+  "resources": {
+    "hard_cap_breach": false,
+    "summary": "Six sampled Rule-14 attempts used --max-jobs 1 --cores 4 wall 14400 no-output 3600 offline no --rebuild; walls 2246–3746s"
+  }
+}
