@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5665,
+  "file_count": 5677,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 153913,
-      "sha256": "fb5f622fc676e5d11ea2d553430a5879029738f2b04dd588e11d65e87abc7007"
+      "bytes": 154208,
+      "sha256": "03ce097f431fa0b95d3a46b09b8234231e310b2887484c3e9885d1614527e026"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -26868,6 +26868,66 @@
       "path": "oracle/0001/evidence/2026-08-31T231000Z-0020-rev49-c3-simple-include-standing-auth-package/wrapper.log",
       "bytes": 8619,
       "sha256": "e99f3ae5427e9f6a0d0a20b767202e9373ba90f36b65a8e4edaa568504dc4fe6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T240000Z-0020-rev49-c3-simple-include-same-drv-check-launch-review/REVIEW.md",
+      "bytes": 3753,
+      "sha256": "d0a8a6d6ff55366b7d54cecc087d649ac3816d15656c6bb4c68b8a84ca939f30"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T240000Z-0020-rev49-c3-simple-include-same-drv-check-launch-review/SHA256SUMS",
+      "bytes": 236,
+      "sha256": "c015c58c65027abe279270339dad2c45f6c3f6f893f079e95f9a00127fa8d497"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T240000Z-0020-rev49-c3-simple-include-same-drv-check-launch-review/conclusion.json",
+      "bytes": 3513,
+      "sha256": "5d3e4898950bb35767cef43f740f4ac8296a0f4942d738cb3a3d186b9a22277b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T240000Z-0020-rev49-c3-simple-include-same-drv-check-launch-review/review.json",
+      "bytes": 8123,
+      "sha256": "9d6345135cc24c0a142fb2e7d35e76e68f101e9c8bda93e68ea014b769e84d61"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/AUTHORIZED",
+      "bytes": 435,
+      "sha256": "1ff6fd072c658275875b5045ab967962d0291b831cb1e5087d5e0cb0bfcd73c6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/README.md",
+      "bytes": 251,
+      "sha256": "37f52f32dfb8f34839909dad5d760ed4f616e1c824c955c3a5c5d7fc62cbc4bd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/SHA256SUMS",
+      "bytes": 574,
+      "sha256": "53df7648c3bb71b1f4091dc2bc1be836c6f92771be47549d2a05addd9c69cdf9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/compare_outs.py",
+      "bytes": 5102,
+      "sha256": "4d3194ccd4545acbceecb4ae41ac0cd56ec9be18a42d58a6a5bf1eec7c3e82e9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/launch-command.json",
+      "bytes": 1485,
+      "sha256": "80cb6ecbce2654b8169e51c8ca1580dace3522a26dba7f4ecf74c404eae736e2"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/preflight.md",
+      "bytes": 877,
+      "sha256": "bf89fbcceeafd4a145ebb6fb762794e7c11820de8c2f1e6fbcaadf655a7add52"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/retry-package.json",
+      "bytes": 3233,
+      "sha256": "35d333b0ec6aaeb67159a9fe2cfc6f0be7c3d54bf42e3385270c689548457ef0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/supervise_nix_build.py",
+      "bytes": 6140,
+      "sha256": "17d4f0ec85cb1c009b93e607d2d1df42408cade9565639a1834c1f0a36dcd657"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
