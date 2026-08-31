@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6234,
+  "file_count": 6237,
   "files": [
     {
       "path": ".envrc",
@@ -29560,6 +29560,11 @@
       "sha256": "ff434fce3a47636e59ca15a1ea72f2fa6a78a10cafb11481c2ac6c43dd445080"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/monitor-poll.pid",
+      "bytes": 5,
+      "sha256": "1c91beb746caac7d69b769eac3b88947e442bffbc9228d7e4b275f2186d0a8b4"
+    },
+    {
       "path": "oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/monitor-poll.status",
       "bytes": 65,
       "sha256": "0098c7054fc797fed38bc844412818269f74232a378096fd99605f6b0325971a"
@@ -29653,6 +29658,16 @@
       "path": "oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/serial-gates/post-hash-make-ready-20260831T221901Z.log",
       "bytes": 100475,
       "sha256": "1dd93c45178b3ab04ad0c0cced62b23a1e5e7564ba8909c3db2bc3c03605d9ee"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/supervise-daemon.out",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/supervise.pid",
+      "bytes": 5,
+      "sha256": "bf8f14e8bb4dadb1a5c4b9680bab11b70a6fa37480b2813d0ad52c253ea8a81b"
     },
     {
       "path": "oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/supervise.stdout",

@@ -5909,6 +5909,7 @@ bfe1187329931c33fb3d84e08d6d27d4f997de73d8913f66dedc7d5872ecfc7f  oracle/0001/ev
 5efb62a1b070f2c9cc007cfe70dd065cdfd730699619211c878679eb072198fd  oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/host-facts/store-presence.json
 a7c0ce28e012558997096e84a22cefcdf3d1985fed0190614baabb2249bf1a9e  oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/launch-command.json
 ff434fce3a47636e59ca15a1ea72f2fa6a78a10cafb11481c2ac6c43dd445080  oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/monitor-poll.log
+1c91beb746caac7d69b769eac3b88947e442bffbc9228d7e4b275f2186d0a8b4  oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/monitor-poll.pid
 0098c7054fc797fed38bc844412818269f74232a378096fd99605f6b0325971a  oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/monitor-poll.status
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/nix-build.log
 61e932d42a72142417570385cb25a45fd81f4da5dae1e42d49b4e015183c81c0  oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/nix-build.stderr.log
@@ -5928,6 +5929,8 @@ a4cd1745dcfd667f606b66af82b6c31e9391fa450ce9c4ef84ce6ee34360b4b5  oracle/0001/ev
 1dd93c45178b3ab04ad0c0cced62b23a1e5e7564ba8909c3db2bc3c03605d9ee  oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/serial-gates/post-harvest-make-ready-FINAL.log
 15b249826b12fd8e496022590211b07901499c685082af4c32223065b710bc0d  oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/serial-gates/post-hash-make-check-20260831T221525Z.log
 1dd93c45178b3ab04ad0c0cced62b23a1e5e7564ba8909c3db2bc3c03605d9ee  oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/serial-gates/post-hash-make-ready-20260831T221901Z.log
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/supervise-daemon.out
+bf8f14e8bb4dadb1a5c4b9680bab11b70a6fa37480b2813d0ad52c253ea8a81b  oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/supervise.pid
 2530f3305a32004997674bb0210f6434c3506253113e3cc55e8a22c2f8cdb0c8  oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/supervise.stdout
 69194c689ddfa190de8f2a5c12b256aa7126e1f804ba23f92c34c8e7a77bba17  oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/supervise_nix_build.py
 2530f3305a32004997674bb0210f6434c3506253113e3cc55e8a22c2f8cdb0c8  oracle/0001/evidence/2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package/wrapper.log
