@@ -1,0 +1,24 @@
+BOOTSTRAP_SERIAL_JOBS = "-j1"
+FWRITE = "-fwrite-if-self-recomp-flags"
+
+
+def is_ghc_jobs_flag(arg: str) -> bool:
+    """True for GHC --make job-count flags: -j, -jN, -j=N."""
+    if arg == "-j":
+        return True
+    if arg.startswith("-j") and len(arg) > 2 and arg[2:].isdigit():
+        return True
+    if arg.startswith("-j=") and arg[3:].isdigit():
+        return True
+    return False
+
+
+def coerce_bootstrap_serial_jobs(argv: list[str]) -> list[str]:
+    """Strip GHC -j* flags and append -j1 (bootstrap Unique/SRT determinism).
+
+    Reviewed C3 surface: only call when inject_object_determinism is False.
+    Host/OBJDET path must not use this. Does not remove cabal.project.common -j.
+    """
+    out = [a for a in argv if not is_ghc_jobs_flag(a)]
+    out.append(BOOTSTRAP_SERIAL_JOBS)
+    return out

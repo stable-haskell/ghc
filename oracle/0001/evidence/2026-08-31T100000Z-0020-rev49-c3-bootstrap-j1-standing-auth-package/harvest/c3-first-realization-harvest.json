@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "kind": "c3-first-realization-harvest",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package",
+  "out": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14",
+  "drv": "/nix/store/r85x55a0w4f1gi8w5rhrz05yj0ggsrj5-ghc-jvm-native-oracle-9.14.drv",
+  "wrapper_exit": 0,
+  "stop": "completed",
+  "wall_seconds_approx": 2836,
+  "head": "685255188bae15cb74eccc94ca7ff88a5c497bb0",
+  "reattach_used": true,
+  "c3": {
+    "optp_helper_has_coerce_bootstrap_serial_jobs": true,
+    "bootstrap_ghc_script_has_no_object_determinism": true,
+    "bootstrap_ghc_invokes_optp": true
+  },
+  "guards": {
+    "option_a_cabal_eeee_only": true,
+    "t1b_haddock_declared_out_not_scratch": true
+  },
+  "validation_ok": true,
+  "ac6": false,
+  "check_rebuild_not_yet": true,
+  "recorded_at_utc": "2026-08-31T02:07:53Z"
+}

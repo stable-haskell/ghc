@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "runtime-metrics",
+  "not_an_oracle": true,
+  "wall_seconds_approx": 2836,
+  "wall_source": "last heartbeat wall=2836s",
+  "done_utc": "2026-08-31T01:59:46Z",
+  "launched_at_utc": "2026-08-31T01:12:24Z",
+  "exit": 0,
+  "stop": "completed",
+  "mode": "reattach",
+  "supervisor_pid_final": 14476,
+  "child_pid": 77843,
+  "peak_rss_bytes": null,
+  "peak_rss_note": "wrapper heartbeats did not record peak RSS",
+  "final_log_bytes_from_heartbeat": 278562,
+  "log_sizes_bytes": {
+    "nix-build.stderr.log": 278562,
+    "nix-build.log": 0,
+    "wrapper.log": 10290,
+    "supervise.stdout": 10290
+  },
+  "last_heartbeat_line": "2026-08-31T01:59:41Z heartbeat wall=2836s log_bytes=278562 supervisor_pid=14476 child_pid=77843 mode=reattach",
+  "done_line": "2026-08-31T01:59:46Z done exit=0 stop=completed mode=reattach child_pid=77843 supervisor_pid=14476 out=/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14"
+}

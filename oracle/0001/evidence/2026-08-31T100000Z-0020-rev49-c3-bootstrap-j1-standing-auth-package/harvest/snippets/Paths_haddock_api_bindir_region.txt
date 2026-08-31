@@ -1,0 +1,8 @@
+bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
+bindir     = "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/bin"
+libdir     = "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/haddock-api-2.33.0"
+dynlibdir  = "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib"
+datadir    = "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/haddock-api-2.33.0/share"
+libexecdir = "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/haddock-api-2.33.0/libexec"
+sysconfdir = "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/etc"
+

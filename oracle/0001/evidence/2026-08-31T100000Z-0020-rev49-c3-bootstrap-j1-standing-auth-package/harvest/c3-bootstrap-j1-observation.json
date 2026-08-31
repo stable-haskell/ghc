@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "kind": "c3-bootstrap-j1-observation",
+  "not_an_oracle": true,
+  "facts": {
+    "optp_helper_has_coerce_bootstrap_serial_jobs": true,
+    "bootstrap_ghc_script_has_no_object_determinism": true,
+    "bootstrap_ghc_script_invokes_optp_out_stable": true,
+    "optp_BOOTSTRAP_SERIAL_JOBS_is_j1": true,
+    "nix_build_stderr_contains_literal_j1": false,
+    "wrapper_argv_includes_max_jobs_1": true,
+    "out_path": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14",
+    "optp_path": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/e4-bootstrap-ghc/bin/optp_out_stable.py",
+    "ghc_wrapper_path": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/e4-bootstrap-ghc/bin/ghc"
+  },
+  "sample_snippet_paths": {
+    "ghc_wrapper": "harvest/snippets/e4-bootstrap-ghc-bin-ghc",
+    "coerce_def": "harvest/snippets/optp_coerce_bootstrap_serial_jobs.py.txt",
+    "coerce_callsite": "harvest/snippets/optp_callsite_coerce.txt",
+    "paths_cabal_bindir": "harvest/snippets/Paths_Cabal_bindir_region.txt",
+    "paths_haddock_bindir": "harvest/snippets/Paths_haddock_api_bindir_region.txt"
+  },
+  "inferences": [
+    {
+      "label": "inference",
+      "claim": "Bootstrap GHC invocations through e4-bootstrap-ghc/bin/ghc run with inject_object_determinism disabled and therefore apply coerce_bootstrap_serial_jobs, forcing GHC -j1 on the bootstrap path.",
+      "basis": "wrapper --no-object-determinism + optp coerce when inject_object_determinism is False; host/OBJDET path must not use this (per helper docstring)."
+    },
+    {
+      "label": "inference",
+      "claim": "Absence of literal '-j1' in nix-build.stderr.log does not falsify C3; job coercion is internal to the optp helper argv rewrite and is not required to be echoed by Nix logs.",
+      "basis": "stderr grep for -j1 returned no matches; helper presence is independently verified in the store copy."
+    }
+  ],
+  "guards": {
+    "option_a_paths_cabal_eeee": {
+      "label": "fact",
+      "paths_cabal_hs_count": 8,
+      "all_eeee": true,
+      "any_declared_out": false,
+      "samples": [
+        {
+          "rel": "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+          "eeee_placeholder": true,
+          "has_declared_out_hash": false,
+          "label": "fact"
+        },
+        {
+          "rel": "stage1/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+          "eeee_placeholder": true,
+          "has_declared_out_hash": false,
+          "label": "fact"
+        },
+        {
+          "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+          "eeee_placeholder": true,
+          "has_declared_out_hash": false,
+          "label": "fact"
+        },
+        {
+          "rel": "stage1/build/host/aarch64-apple-darwin/Cabal-3.17.0.1/build/autogen/Paths_Cabal.hs",
+          "eeee_placeholder": true,
+          "has_declared_out_hash": false,
+          "label": "fact"
+        }
+      ]
+    },
+    "t1b_paths_haddock_api": {
+      "label": "fact",
+      "present": true,
+      "samples": [
+        {
+          "rel": "stage2/build/host/aarch64-apple-darwin/haddock-api-2.33.0/build/autogen/Paths_haddock_api.hs",
+          "declared_out": true,
+          "eeee_placeholder": false,
+          "scratch_tmp_path": false,
+          "bindir_sample": [
+            "bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath",
+            "bindir     = \"/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/bin\""
+          ],
+          "label": "fact"
+        }
+      ],
+      "note": "Paths_haddock_api.hs embeds declared-out store paths (hm27f8b1\u2026); no eeee placeholder; no scratch/tmp paths observed."
+    }
+  },
+  "recorded_at_utc": "2026-08-31T02:07:53Z"
+}

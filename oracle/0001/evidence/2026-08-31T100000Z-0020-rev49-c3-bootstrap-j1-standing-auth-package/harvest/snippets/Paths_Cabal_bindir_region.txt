@@ -1,0 +1,8 @@
+bindir, libdir, dynlibdir, datadir, libexecdir, sysconfdir :: FilePath
+bindir     = "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/bin"
+libdir     = "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1"
+dynlibdir  = "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib"
+datadir    = "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/share"
+libexecdir = "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/lib/Cabal-3.17.0.1/libexec"
+sysconfdir = "/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-ghc-jvm-native-oracle-9.14/stage1/store/build/aarch64-apple-darwin/etc"
+

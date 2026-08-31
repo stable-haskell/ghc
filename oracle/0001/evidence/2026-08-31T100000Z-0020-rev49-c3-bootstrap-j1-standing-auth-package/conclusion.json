@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "kind": "c3-first-realization-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package",
+  "first_realization_success": true,
+  "exit": 0,
+  "stop": "completed",
+  "wall_seconds_approx": 2836,
+  "out": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14",
+  "drv": "/nix/store/r85x55a0w4f1gi8w5rhrz05yj0ggsrj5-ghc-jvm-native-oracle-9.14.drv",
+  "head": "685255188bae15cb74eccc94ca7ff88a5c497bb0",
+  "reattach_used": true,
+  "validation_ok": true,
+  "ac6": false,
+  "check_rebuild_not_yet": true,
+  "push": false,
+  "next": "separate check package",
+  "post_success_gates": {
+    "make_check": "passed",
+    "make_ready": "passed",
+    "make_check_log": "serial-gates/post-success-make-check-20260831T021012Z.log",
+    "make_ready_log": "serial-gates/post-success-make-ready-20260831T021457Z.log",
+    "note": "first make check attempt failed on stale handoff MANIFEST; make hashes then re-ran check/ready successfully",
+    "make_check_marker": "serial-gates/post-success-make-check-20260831T021012Z.marker",
+    "make_ready_marker": "serial-gates/post-success-make-ready-20260831T021457Z.marker"
+  },
+  "c3_facts": {
+    "optp_helper_has_coerce_bootstrap_serial_jobs": true,
+    "bootstrap_ghc_script_has_no_object_determinism": true
+  },
+  "recorded_at_utc": "2026-08-31T02:20:46Z"
+}

@@ -1,0 +1,13 @@
+    prefix = [OBJDET] if inject_object_determinism else []
+
+    def finalize_ghc_argv(args: list[str]) -> list[str]:
+        # C3: bootstrap (--no-object-determinism) coerces -jN → -j1.
+        if inject_object_determinism:
+            return args
+        return coerce_bootstrap_serial_jobs(args)
+
+    if result.passthrough:
+        return [*prefix, *finalize_ghc_argv(user_argv)], result.source_dirs, None
+    exec_cwd = result.exec_cwd
+    cwd_real = os.path.realpath(cwd)
+    argv_out = list(result.argv)

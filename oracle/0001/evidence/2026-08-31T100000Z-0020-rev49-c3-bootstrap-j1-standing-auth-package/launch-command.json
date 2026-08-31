@@ -2,7 +2,7 @@
   "schema_version": 1,
   "kind": "supervised-launch-record",
   "not_an_oracle": true,
-  "launched_at_utc": null,
+  "launched_at_utc": "2026-08-31T01:12:24Z",
   "package_id": "2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package",
   "launch_review": "2026-08-31T101000Z-0020-rev49-c3-bootstrap-j1-launch-review",
   "bound_head": "685255188bae15cb74eccc94ca7ff88a5c497bb0",
@@ -36,5 +36,10 @@
   "rule14": true,
   "ac6": false,
   "push": false,
-  "status": "authorized_pending_launch"
+  "status": "completed_success",
+  "completed_at_utc": "2026-08-31T01:59:46Z",
+  "exit": 0,
+  "stop": "completed",
+  "realized_out": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14",
+  "reattach_used": true
 }

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "attempt-consumed",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T100000Z-0020-rev49-c3-bootstrap-j1-standing-auth-package",
+  "AUTHORIZED": "AUTHORIZED.consumed",
+  "consumed": true,
+  "exit": 0,
+  "stop": "completed",
+  "wall_seconds_approx": 2836,
+  "wall_source": "wrapper.log last heartbeat wall=2836s before done",
+  "out": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14",
+  "drv": "/nix/store/r85x55a0w4f1gi8w5rhrz05yj0ggsrj5-ghc-jvm-native-oracle-9.14.drv",
+  "head": "6852551",
+  "bound_head": "685255188bae15cb74eccc94ca7ff88a5c497bb0",
+  "reattach_used": true,
+  "done_line_utc": "2026-08-31T01:59:46Z",
+  "done_line": "2026-08-31T01:59:46Z done exit=0 stop=completed mode=reattach child_pid=77843 supervisor_pid=14476 out=/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14",
+  "recorded_at_utc": "2026-08-31T02:07:51Z"
+}
