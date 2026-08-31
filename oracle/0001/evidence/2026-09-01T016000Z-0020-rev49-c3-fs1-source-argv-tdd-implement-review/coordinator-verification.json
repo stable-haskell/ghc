@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "kind": "coordinator-independent-verification",
+  "not_an_oracle": true,
+  "subject_review": "2026-09-01T016000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "coordinator_accepts_verdict": true,
+  "implementation_permitted": false,
+  "fix_permitted": false,
+  "checks": [
+    {"id": "makefile_native_ghc_recipe_was_tab_indented", "ok": true},
+    {"id": "make_-n_native_ghc_recipe_was_empty", "ok": true},
+    {"id": "cabal_clause_dropped_from_015_bound", "ok": true},
+    {"id": "sha256sums_016", "ok": true}
+  ],
+  "review_authorized_corrections_applied": [
+    "Dedented Makefile native-ghc-recipe: to column 0 so target is reachable",
+    "Restored 013 Cabal find-module clause into 015 design.json fix_surface.bound",
+    "Added Fs1CabalBoundaryCharacterizationTests (bare filename, non-$out abs, relative-with-separators, find-module layout fact)"
+  ],
+  "note": "Corrections are TDD/wiring only; no production nix/optp edit; implementation remains false per 016."
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "fs1-tdd-design-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T015000Z-0020-rev49-c3-fs1-source-argv-tdd-design",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "verdict": "TDD_DESIGN_RECORDED_FAILING_FIRST_WIRED",
+  "implementation_permitted": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "push": false,
+  "did_not_edit_production": true,
+  "makefile_wiring_repaired": true,
+  "cabal_boundary_characterization_added": true,
+  "next": "Fresh adversarial review after Cabal/boundary TDD extension may re-decide implementation_permitted; 016000Z remains REJECT until superseded"
+}

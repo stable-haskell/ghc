@@ -1,0 +1,177 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_fs1_source_argv_tdd_implement_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-09-01T016000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review",
+  "reviewer": "independent-subagent-adversarial-cleared-context",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "subject": "2026-09-01T015000Z-0020-rev49-c3-fs1-source-argv-tdd-design",
+  "subject_kind": "fs1-source-argv-tdd-design",
+  "subject_tests": "tests/provenance/test_optp_fs1_source_argv_tdd_015000Z.py",
+  "authorized_prior_reviews": [
+    "2026-09-01T013000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal-review",
+    "2026-09-01T014000Z-0020-review-gate-50-since-review-546"
+  ],
+  "offline_causal_cite": "2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal",
+  "verdict": "REJECT-IMPLEMENTATION-PERMISSION",
+  "tdd_design_accepted_as_design_only": true,
+  "expected_failure_tdd_adequate": false,
+  "implementation_permitted": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "push": false,
+  "fs2_rewrite_permitted": false,
+  "live_closure_claim_permitted": false,
+  "root_frontier_closed": false,
+  "did_not_edit_production": true,
+  "did_not_weaken_tests": true,
+  "did_not_open_rule14": true,
+  "did_not_run_nix_or_oracle_build": true,
+  "did_not_push": true,
+  "did_not_run_make_check": true,
+  "bound_claim_disposition": {
+    "015000Z_tdd_design_recorded": "ACCEPT",
+    "015000Z_keeps_impl_closed": "ACCEPT",
+    "failing_first_argv_shape_encoded": "ACCEPT_PARTIAL",
+    "dual_absolutize_survival_encoded": "ACCEPT_PARTIAL",
+    "fs2_preserve_encoded": "ACCEPT",
+    "cabal_find_module_characterized": "REJECT_ABSENT",
+    "package_db_characterized_for_fs1": "REJECT_ABSENT",
+    "fs1_bound_retains_013_cabal_clause": "REJECT_DROPPED",
+    "expectedFailure_tdd_adequate_to_open_impl": "REJECT",
+    "makefile_wiring_as_claimed": "REJECT_MISWIRED",
+    "implementation_permitted": "REJECT_REMAINS_FALSE",
+    "fix_permitted": "REJECT_REMAINS_FALSE",
+    "offline_fact_as_live_closure": "REJECT_REMAINS_H1",
+    "retry_rule14_build_ac6_push": "REJECT_REMAINS_FALSE"
+  },
+  "fix_surfaces": [
+    {
+      "id": "FS1_L1_source_under_out_abi",
+      "status": "open_mapping_tdd_recorded_impl_closed",
+      "implementation_permitted": false,
+      "file": "nix/optp_out_stable.py",
+      "functions": [
+        "resolve_relative_source_filename",
+        "absolutize_non_optp_path_args",
+        "transform",
+        "ghc_argv_after_transform"
+      ]
+    },
+    {
+      "id": "FS2_L2_usagefile_include",
+      "status": "already_present_preserve",
+      "implementation_permitted": false
+    }
+  ],
+  "p0": [
+    {
+      "id": "cabal-find-module-uncharacterized",
+      "severity": "P0",
+      "summary": "013/014 P0 still open: Cabal find-module / package-db / import-path interaction for FS1 is not characterized; design.json deferred it to 'before production claim' and dropped the 013 Cabal clause from fix_surface.bound",
+      "evidence": [
+        "design.json#acceptance_for_future_impl Cabal line without tests",
+        "design.json#fix_surface.bound omits 013 'Must not silently break Cabal find-module'",
+        "test_optp_fs1_source_argv_tdd_015000Z.py has no Cabal/find-module/package-db cases",
+        "014 findings.json fs1-dual-absolutize-cabal next: encode Cabal constraints in TDD; impl false"
+      ]
+    },
+    {
+      "id": "offline-fact-not-live-closure",
+      "severity": "P0",
+      "summary": "Offline PathSens source_under_out→ABI FACT must not be treated as live Format/MonthDay / AC6 / root-frontier closure; H1 remains",
+      "evidence": [
+        "012000Z conclusion.json#H1",
+        "013000Z / 014000Z carry-forward"
+      ]
+    }
+  ],
+  "p1": [
+    {
+      "id": "expectedFailure-tdd-incomplete-for-impl-gate",
+      "severity": "P1",
+      "summary": "expectedFailure pair encodes argv aspiration (relative OR stable-prefix) and a symlink relative-with-separators survival case, but is not adequate TDD to clear the implement gate: disjunctive (a)|(b) unbound; no Cabal/find-module red; no non-$out absolute boundary; no bare-filename early-return preserve; dual-absolutize covered only partially via ghc_argv_after_transform path",
+      "evidence": [
+        "Fs1DesiredArgvFailingFirstTests (2 expectedFailure)",
+        "013 FS1 bound required Cabal find-module safety + dual absolutize"
+      ]
+    },
+    {
+      "id": "makefile-fs1-miswired",
+      "severity": "P1",
+      "summary": "FS1 test was appended to a tab-indented native-ghc-recipe recipe line nested under cabal-install-317-provenance; make native-ghc-recipe is empty (Nothing to be done); not wired into native-ghc-provenance; suite not on make check",
+      "evidence": [
+        "Makefile:67-68 tab-indented native-ghc-recipe under cabal-install-317-provenance",
+        "make -n native-ghc-recipe → Nothing to be done",
+        "native-ghc-provenance runs only test_native_ghc_provenance"
+      ]
+    }
+  ],
+  "p2": [
+    {
+      "id": "design-non-goal-vs-p0-tension",
+      "severity": "P2",
+      "summary": "design.json non_goals includes 'close package-db/cabal/setup' while 013/014 P0 requires Cabal find-module characterization before implement — characterization ≠ closing those residual channels, but the package never delivered the narrower characterization either"
+    },
+    {
+      "id": "preexisting-makefile-recipe-indent",
+      "severity": "P2",
+      "summary": "Tab-indent of native-ghc-recipe: under cabal-install-317-provenance is pre-existing; FS1 only appended the module name onto that broken line"
+    }
+  ],
+  "tdd_adequacy": {
+    "green_binding_permissions": true,
+    "green_current_gap": true,
+    "green_fs2_preserve": true,
+    "expectedFailure_argv_desire": true,
+    "expectedFailure_dual_absolutize_survival": "partial",
+    "cabal_find_module_characterization": false,
+    "cabal_find_module_failing_first": false,
+    "boundary_non_out_absolute_preserved": false,
+    "bare_filename_early_return_preserve": false,
+    "adequate_to_open_implementation": false
+  },
+  "blockers_before_implementation_permitted": [
+    "Characterize Cabal find-module / import-path / package-db interactions for any FS1 relative or stable-prefix rewrite (green characterization tests + recorded evidence); restore 013 Cabal safety clause into FS1 bound",
+    "Encode that characterization as failing-first or invariant tests that an FS1 edit must keep green (bare-filename early-return; import-path resolution; no silent find-module break)",
+    "Strengthen dual-absolutize survival so relative-or-stable treatment is asserted after both transform absolutize and ghc_argv_after_transform re-absolutize ≈3891-3892 for the production absolute-$out-hs input shape",
+    "Add boundary coverage: non-$out absolute .hs stays absolute; FS2 -I preserve remains; option (a) vs (b) choice documented as the minimal permitted edit once chosen",
+    "Fix Makefile wiring so the FS1 suite is reachable from a real column-0 target used by native-ghc recipe provenance (not nested under cabal-install-317-provenance; not claimed as native-ghc-provenance unless actually there)",
+    "Fresh adversarial review after the above; this package does not authorize production nix/optp edit"
+  ],
+  "what_must_remain_false_even_after_future_impl_open": [
+    "rule14_permitted",
+    "build_permitted",
+    "retry_permitted",
+    "ac6",
+    "push",
+    "FS2 rewrite authorization (preserve only)",
+    "live Format/MonthDay closure claims from offline PathSens FACT",
+    "package-db/cabal/setup residual channel closure claims",
+    "host-ghc UUID/codesign broadening"
+  ],
+  "errata": [
+    "015000Z correctly keeps implementation_permitted=false and asks this review — design recording itself is ACCEPT as design-only",
+    "expectedFailure is acceptable as red encoding in this repo only when assertions cover the P0 implement gate; here they do not",
+    "User framing said Makefile wires into native-ghc-provenance; observed wiring is native-ghc-recipe name on a broken tab-indented line under cabal-install-317-provenance",
+    "Dual-absolutize is partially exercised because both expectedFailure paths call ghc_argv_after_transform (which re-absolutizes on shadow_exec); still insufficient without Cabal characterization and without an explicit two-site survival contract for the absolute-$out input case",
+    "fix_permitted remains false even if a later review opens implementation_permitted — separate fix clearance unless that review explicitly sets fix_permitted=true for the authorized edit"
+  ],
+  "permitted_action": "Extend FS1 TDD/characterization only: Cabal find-module/import-path/package-db characterization + failing-first/invariant tests; restore 013 Cabal clause into FS1 bound; strengthen dual-absolutize and boundary coverage; repair Makefile column-0 wiring for the FS1 suite. No production nix/optp edit. implementation_permitted=false; fix_permitted=false; rule14_permitted=false; build_permitted=false; retry_permitted=false; ac6=false; push=false.",
+  "forbidden": [
+    "FS1 production implementation / nix/optp_out_stable.py edit",
+    "fix_permitted / treating this review as fix clearance",
+    "Rule-14 / AUTHORIZED / retry / build / --check / --rebuild",
+    "AC6 claim / push / force-push",
+    "FS2 rewrite as if unimplemented",
+    "claiming live minority or root-frontier closure from offline PathSens FACT",
+    "weakening expectedFailure assertions or removing them to greenwash",
+    "goal criteria change"
+  ],
+  "rationale": "015000Z delivered an authorized TDD design package with green binding/gap/FS2 tests and two expectedFailure argv desires. That is insufficient to open implementation_permitted. Standing 013/014 P0 still blocks implement without Cabal find-module/package-db characterization; the design deferred that characterization and dropped the 013 Cabal clause from the FS1 bound. expectedFailure TDD is therefore not adequate for the implement gate. Makefile wiring is mis-claimed/broken. Keep implementation/fix/retry/Rule-14/build/AC6/push false; next work is characterization + TDD completion, then fresh review."
+}

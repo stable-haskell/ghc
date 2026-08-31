@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5878,
+  "file_count": 5890,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 9580,
-      "sha256": "6ff44afe6ff95e77c322b8658081170ae15b3ff131bc09fb5d414e13a74b2bc9"
+      "bytes": 9634,
+      "sha256": "c8afdbad390e6aad7f7ea4d277254549c54422d5822f3215de77249af45c1884"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 157468,
-      "sha256": "14344a6bcf55ad84851636f31de4e491cfc94ec78994b7092064aef134543642"
+      "bytes": 157752,
+      "sha256": "cbcb944393d9943dfdb3c6d4c4de183776234c98b7215f9fb39ac201368dbb9a"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -27935,6 +27935,61 @@
       "sha256": "ea9e013a5686f7b51ac30738d1ea0b018f7421dbc374ce1328fb898eb99b7b8a"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-01T015000Z-0020-rev49-c3-fs1-source-argv-tdd-design/DESIGN.md",
+      "bytes": 1259,
+      "sha256": "54797c6b33ac32d0376de72413f7eaa7e667ffe408a7e5f0b27f869dd6823438"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T015000Z-0020-rev49-c3-fs1-source-argv-tdd-design/README.md",
+      "bytes": 229,
+      "sha256": "0173ae42a848dac1de8ac140b43c7953483da02b8a78edf899171cb804873491"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T015000Z-0020-rev49-c3-fs1-source-argv-tdd-design/SHA256SUMS",
+      "bytes": 320,
+      "sha256": "a64a05b526e7de4bb20bc0ce9aae70bcf47e67955ebca27826f1938eb6fbbefd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T015000Z-0020-rev49-c3-fs1-source-argv-tdd-design/conclusion.json",
+      "bytes": 730,
+      "sha256": "72a5b4ee102c776605cd139cb66bdf6c9e9043338a762cf784dd08a466e8e57c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T015000Z-0020-rev49-c3-fs1-source-argv-tdd-design/design.json",
+      "bytes": 3386,
+      "sha256": "db6d9fc066bd8b5e0d80880486e206e3dd1202754fa52918d77c866c07e1f0bc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T016000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review/README.md",
+      "bytes": 385,
+      "sha256": "ea334abb14bbe985c64052b105f1687b362a017122553d8b499f376465c4b21e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T016000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review/REVIEW.md",
+      "bytes": 2873,
+      "sha256": "b56518777b5412c5c50862ded30e40e2789a141d1e1918483dac483d6ae6ec93"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T016000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review/SHA256SUMS",
+      "bytes": 418,
+      "sha256": "4c3e90c08888af193e5f0050dc6723966ba42b0543727fb56a6b97ceff946d75"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T016000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review/conclusion.json",
+      "bytes": 1978,
+      "sha256": "ee4f674c6095e85aa3353b24b3ea276e146dc3449186066e9acc8e82be26b052"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T016000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review/coordinator-verification.json",
+      "bytes": 1061,
+      "sha256": "d74110d76b49712d04bc745d6777b6bc6e0d7eb4ca60556108b56051037ee00d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T016000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review/review.json",
+      "bytes": 10287,
+      "sha256": "acb61ed331e7391adef3f22d5c328c266492ca885db26b4c2d4721798e5870e5"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -28683,6 +28738,11 @@
       "path": "tests/provenance/test_opaque_usagefile_out_stabilization_adversarial_132000Z.py",
       "bytes": 4488,
       "sha256": "8148e8ac7447d773d04a6e7322be8108ba3298771fb3e727a2628970fc32f985"
+    },
+    {
+      "path": "tests/provenance/test_optp_fs1_source_argv_tdd_015000Z.py",
+      "bytes": 15209,
+      "sha256": "6377d6bebc8aac513bfa12c02598bc042cad92a5cabda8759eaaf0a080d072a5"
     },
     {
       "path": "tests/provenance/test_optp_out_stable.py",

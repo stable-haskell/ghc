@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "kind": "fs1-tdd-implement-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-09-01T016000Z-0020-rev49-c3-fs1-source-argv-tdd-implement-review",
+  "subject_package": "2026-09-01T015000Z-0020-rev49-c3-fs1-source-argv-tdd-design",
+  "subject_tests": "tests/provenance/test_optp_fs1_source_argv_tdd_015000Z.py",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "verdict": "REJECT-IMPLEMENTATION-PERMISSION",
+  "tdd_design_accepted_as_design_only": true,
+  "expected_failure_tdd_adequate": false,
+  "implementation_permitted": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "push": false,
+  "fs2_rewrite_permitted": false,
+  "live_closure_claim_permitted": false,
+  "root_frontier_closed": false,
+  "did_not_edit_production": true,
+  "did_not_weaken_tests": true,
+  "decisions": {
+    "implementation_permitted_fs1": false,
+    "fix_permitted": false,
+    "expectedFailure_tdd_adequate": false,
+    "cabal_find_module_characterized": false,
+    "dual_absolutize_encoded_partial": true,
+    "fs2_preserve_ok": true,
+    "makefile_wiring_ok": false
+  },
+  "blockers": [
+    "Cabal find-module / import-path / package-db characterization absent (013/014 P0)",
+    "013 Cabal safety clause dropped from design.json fix_surface.bound",
+    "expectedFailure suite incomplete for implement gate",
+    "Makefile FS1 suite not on a real native-ghc-recipe/provenance column-0 target"
+  ],
+  "permitted_action": "FS1 TDD/characterization extension only (Cabal find-module characterization + stronger dual-absolutize/boundary tests + Makefile column-0 wiring); then fresh review. No production edit; implementation_permitted=false; fix_permitted=false; rule14/build/retry/ac6/push=false",
+  "next": "Characterize Cabal find-module/package-db for FS1; encode invariants + dual-absolutize survival; repair Makefile wiring; re-ask implementation permission"
+}

@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "kind": "fs1-source-argv-tdd-design",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T015000Z-0020-rev49-c3-fs1-source-argv-tdd-design",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "authorized_by": [
+    "2026-09-01T013000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal-review",
+    "2026-09-01T014000Z-0020-review-gate-50-since-review-546"
+  ],
+  "authorization_fields": [
+    "tdd_design_step_permitted=true",
+    "fs1_tdd_design_permitted_after_tag=true"
+  ],
+  "fix_surface": {
+    "id": "FS1_L1_source_under_out_abi",
+    "file": "nix/optp_out_stable.py",
+    "functions": [
+      "resolve_relative_source_filename",
+      "absolutize_non_optp_path_args",
+      "transform",
+      "ghc_argv_after_transform"
+    ],
+    "bound": "After ghc_argv_after_transform/transform, GHC source-file argv for $out-rooted Haskell sources must be (a) relative module path with cwd=module directory, or (b) a shared equal-length stable absolute prefix — not distinct realization-$out absolute .hs paths. Must survive both absolutize call sites including ghc_argv_after_transform re-absolutize ≈3891-3892. Must not silently break Cabal find-module / import-path resolution; bare filenames without path separators already remain relative (resolve_relative_source_filename early return). Does not rewrite -I/UsageFile (FS2). Choose minimal (a) vs (b) before production edit."
+  },
+  "cabal_find_module_characterization": {
+    "status": "recorded_in_tests",
+    "tests": "Fs1CabalBoundaryCharacterizationTests in test_optp_fs1_source_argv_tdd_015000Z.py",
+    "facts": [
+      "bare token without '/' stays relative through absolutize_non_optp_path_args",
+      "relative-with-separators under writable cwd is absolutized today",
+      "absolute non-$out .hs stays absolute today",
+      "forcing relative PathSens.hs while cwd=package root without -i/lib fails find-module unless import paths cover the module dir"
+    ],
+    "package_db_residual": "open — characterization ≠ closing package-db/cabal/setup channels (252/254/256)"
+  },
+  "fs2_preserve": {
+    "id": "FS2_L2_usagefile_include",
+    "function": "stabilize_out_rooted_includes_and_outdirs",
+    "assertion": "Continue rewriting realization-$out -I to relative SHADOW; FS1 must not regress FS2"
+  },
+  "offline_causal_cite": "2026-09-01T012000Z-0020-rev49-c3-simple-include-source-under-out-abi-causal",
+  "failing_first_tests": "tests/provenance/test_optp_fs1_source_argv_tdd_015000Z.py",
+  "implementation_permitted": false,
+  "fix_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "push": false,
+  "ask_review_implementation_permission": true,
+  "non_goals": [
+    "production nix/optp edit in this package",
+    "Rule-14 / AUTHORIZED / build / AC6",
+    "claiming live Format/MonthDay closure",
+    "new -I rewrite (FS2 already present)",
+    "broaden host-ghc UUID/codesign",
+    "close package-db/cabal/setup"
+  ],
+  "acceptance_for_future_impl": [
+    "expectedFailure FS1 argv tests become green and decorators removed",
+    "relative or stable-prefix source argv survives dual absolutize",
+    "FS2 -I relative SHADOW preserve tests stay green",
+    "Cabal find-module / import-path characterized before production claim",
+    "fresh adversarial review sets implementation_permitted=true"
+  ]
+}
