@@ -1,0 +1,8 @@
+git        /etc/profiles/per-user/angerman/bin/git
+make       /usr/bin/make
+python3    /usr/bin/python3
+nix        /run/current-system/sw/bin/nix
+grok       /etc/profiles/per-user/angerman/bin/grok
+python     3.9.6
+
+Bootstrap command discovery passed; Goal 0000 must still pin and verify exact versions.

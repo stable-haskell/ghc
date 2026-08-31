@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5934,
+  "file_count": 5949,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 158569,
-      "sha256": "00da135f4ce0dc1760b2217800d9557914e2fbb6f5ce5a9fe7bafd844a026410"
+      "bytes": 158918,
+      "sha256": "e884b5d49fff42e796d1ea484c420c20a07ad7f6995112ec2d19b4168e56273b"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -28203,6 +28203,81 @@
       "path": "oracle/0001/evidence/2026-09-01T020000Z-0020-rev49-c3-fs1-source-argv-option-a-fix-review/review.json",
       "bytes": 4503,
       "sha256": "762f6c093b63bc10c8cb8ce1bcaffd11a7180297724094cef5103ff8c3b822dc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance/README.md",
+      "bytes": 883,
+      "sha256": "8dd95cc4ce288dc2aa2d8a393273e417c193621f17f4adeea13a153ba2a2c4f7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance/REVIEW.md",
+      "bytes": 6648,
+      "sha256": "5ab6ad8110ae2d9830bb9cb4ea896a59ac6be36f1577f7bfc0a4ed215d386706"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance/SHA256SUMS",
+      "bytes": 1256,
+      "sha256": "632b41a692780d3f6805a309380d47584b2ef310e4d764fc7ca92e5930b9435e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance/conclusion.json",
+      "bytes": 2912,
+      "sha256": "94cdfc100036159647aae5264614e444551d5975331552e0c3060ff095706db3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance/coordinator-verification.json",
+      "bytes": 3193,
+      "sha256": "d165fa52869488006ef36dd466d0b377122450b0b37abe883bf76dc59c690172"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance/dossier.json",
+      "bytes": 2314,
+      "sha256": "3b229d882ecb85d2d5d11229e5c2d2098bfe7d256957449d422299aa12ac4486"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance/host-facts/df.txt",
+      "bytes": 89,
+      "sha256": "0ba6f88e1f59037fe055dfe05d5321674385dc0a6e039fe19883c41f587e3b23"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance/host-facts/make-doctor.txt",
+      "bytes": 304,
+      "sha256": "103dd0f5fdbba97ab690b7014696c7b2c049a71df784e72a452f63d898f1e906"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance/host-facts/make-resources.txt",
+      "bytes": 319,
+      "sha256": "b9cb3c5fdf5fc6b13fb048eb1787ac949284edfae729c9d537c66bf87f00e797"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance/host-facts/make-review-status.txt",
+      "bytes": 76,
+      "sha256": "6d2e6e3dade00344334fc557af057a88b7745696602dde43acfffbcaf5823fda"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance/host-facts/native-ghc.drvPath.txt",
+      "bytes": 74,
+      "sha256": "42337d288e53ab4935f25e0e450a15dc2afb51615217c8b230800a9576dbc1fd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance/host-facts/native-ghc.outPath.txt",
+      "bytes": 70,
+      "sha256": "ba38c13fb4f24f7d7fbb0c30c83912a05b7286734db5f5fb9f5d3f1daf096cc8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance/host-facts/process-inventory.txt",
+      "bytes": 1240,
+      "sha256": "dc428e1ee7304bd57c8990bd53a6feb62760853de9566dca94478490d838eb23"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance/host-facts/store-presence.json",
+      "bytes": 296,
+      "sha256": "7625243b9d14ef827580ac21f2d8e09285d5ea34460283c548fcdd0be448d075"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance/review.json",
+      "bytes": 9316,
+      "sha256": "d455570604a66f76a6c51118f58474657152632928def18ad4a90ac8eb484637"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "kind": "fs1-option-a-rule14-clearance-dossier",
+  "not_an_oracle": true,
+  "bound_head": "ebb506b21854e05ca5be740df942e87d9ef9885a",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "profile": "stable-ghc-9.14",
+  "ghc_src_rev": "2c2ebfa8a18a017f023d3681efc98e6731281abd",
+  "ghc_src_narHash": "sha256-5MP5oafzXiOcz29nwPvVCIlMdffL8Py5a3kNjZNddFI=",
+  "live_helper_sha256": "e4110479771feb5855eec7612e8a4403df0ee1937b6c6ad40d5398f5c5d44715",
+  "flake_eval": {
+    "attr": ".#native-ghc",
+    "drv": "/nix/store/4hy3njfyiqsi882nn0rw0acf3l81gna6-ghc-jvm-native-oracle-9.14.drv",
+    "expected_out": "/nix/store/mvc4kpfz739hfk4n5jzyklgbzrc1p3q6-ghc-jvm-native-oracle-9.14",
+    "drv_exists": true,
+    "expected_out_absent": true
+  },
+  "prior_outs_present_not_this_attempt": [
+    "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+    "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14"
+  ],
+  "prior_chain": {
+    "019000Z": "implement option-(a)+compose repair",
+    "019500Z": "REJECT fix_permitted (FS2 compose)",
+    "020000Z": "ACCEPT-WITH-ERRATA fix_permitted=true; rule14/build false"
+  },
+  "gates": {
+    "make_check": "green in 019000Z serial-gates/post-fix-make-check.log (post-repair)",
+    "make_ready": "green in 019000Z serial-gates/post-fix-make-ready.log",
+    "native_ghc_recipe": "ambient red identical to tip 9ab6499; FS1 modules green",
+    "review_tag": "review-596",
+    "commits_since_review": 3,
+    "review_gate_due": false
+  },
+  "resources": {
+    "physical_memory_gib": 32.0,
+    "filesystem_free_tib": 1.1,
+    "filesystem_used_pct": 71,
+    "concurrent_native_oracle_builds_observed": 0
+  },
+  "rule14_caps_required": {
+    "wall_seconds": 14400,
+    "no_output_seconds": 3600,
+    "max_jobs": 1,
+    "cores": 4,
+    "offline_substitute_false": true,
+    "no_rebuild": true,
+    "no_check": true,
+    "process_group_cleanup": true,
+    "preserve_incomplete_evidence": true,
+    "restore_temp_wiring": true,
+    "post_run_gates": true,
+    "attempt_count": 1
+  },
+  "proposed_argv_form": "nix build .#native-ghc -L --max-jobs 1 --cores 4 --option substitute false --out-link .cache/native-ghc-standing-auth-rev49-c3-fs1-option-a-first-realization",
+  "did_not_launch": true,
+  "ac6": false,
+  "push": false
+}

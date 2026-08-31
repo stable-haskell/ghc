@@ -1,0 +1,142 @@
+{
+  "schema_version": 1,
+  "kind": "coordinator-independent-verification",
+  "not_an_oracle": true,
+  "subject_review": "2026-09-01T021000Z-0020-rev49-c3-fs1-option-a-rule14-first-realization-clearance",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "bound_head": "ebb506b21854e05ca5be740df942e87d9ef9885a",
+  "coordinator_accepts_verdict": true,
+  "build_permitted": true,
+  "rule14_permitted": true,
+  "launch_permitted": true,
+  "attempt_count_authorized": 1,
+  "did_not_launch": true,
+  "ac6": false,
+  "push": false,
+  "checks": [
+    {
+      "id": "bound_head_matches_tip",
+      "ok": true,
+      "detail": "ebb506b21854e05ca5be740df942e87d9ef9885a vs ebb506b21854e05ca5be740df942e87d9ef9885a"
+    },
+    {
+      "id": "verdict_accept",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "build_permitted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "rule14_permitted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "attempt_one",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "ac6_false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "push_false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "did_not_launch",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_rebuild",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_check",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "drv_exists",
+      "ok": true,
+      "detail": "/nix/store/4hy3njfyiqsi882nn0rw0acf3l81gna6-ghc-jvm-native-oracle-9.14.drv"
+    },
+    {
+      "id": "expected_out_absent",
+      "ok": true,
+      "detail": "/nix/store/mvc4kpfz739hfk4n5jzyklgbzrc1p3q6-ghc-jvm-native-oracle-9.14"
+    },
+    {
+      "id": "drv_matches_eval",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "out_matches_eval",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "compose_shadow_link",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "compose_package_cwd_absolutize",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_abs_base_exec_cwd",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "020_left_rule14_false",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "caps_wall_14400",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "caps_no_output_3600",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "caps_jobs_1",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "caps_cores_4",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "caps_offline",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "sha256sums",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "authorized_argv_form": "nix build .#native-ghc -L --max-jobs 1 --cores 4 --option substitute false --out-link .cache/native-ghc-standing-auth-rev49-c3-fs1-option-a-first-realization",
+  "drv": "/nix/store/4hy3njfyiqsi882nn0rw0acf3l81gna6-ghc-jvm-native-oracle-9.14.drv",
+  "expected_out": "/nix/store/mvc4kpfz739hfk4n5jzyklgbzrc1p3q6-ghc-jvm-native-oracle-9.14",
+  "note": "Clearance verified; standing-auth launch package NOT created; build NOT launched in this task."
+}

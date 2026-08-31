@@ -1,0 +1,8 @@
+{
+  "drv": "/nix/store/4hy3njfyiqsi882nn0rw0acf3l81gna6-ghc-jvm-native-oracle-9.14.drv",
+  "drv_exists": true,
+  "expected_out": "/nix/store/mvc4kpfz739hfk4n5jzyklgbzrc1p3q6-ghc-jvm-native-oracle-9.14",
+  "expected_out_exists": false,
+  "baseline_6i4_exists": true,
+  "check_s2cc_exists": true
+}
