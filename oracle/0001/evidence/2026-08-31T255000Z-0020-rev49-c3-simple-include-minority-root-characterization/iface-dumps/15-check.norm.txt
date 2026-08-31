@@ -1,0 +1,392 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Data.Time.LocalTime.Internal.Foreign [self-recomp] 9140
+  ABI hash: 5bab3b5576c36c57569fe1f869a1d684
+  interface hash: ce770d98a5f727c5142047ebfd8d05dd
+  export avails hash: 86762e898c4e7c85d7f6621e755dffbf
+  orphan-like hash: 65313bebc884f79b3230e940726cf033
+Self-Recomp
+  src hash: d80e40fdfdcaf8c0dcec865f801e69d5
+  flags: fingerprint: 859d2327106fb630d12cd00e48543461
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import safe Foreign 7c6c56f0b2bc20e48d9694d98a3ebebb,
+           import safe Foreign.C 5e0b32c9229c07992460004fa6b4397d,
+           import safe Prelude a6a4bc16907072e3734a0dac8c24457c,
+           import safe GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,
+           import safe GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,
+           import safe GHC.Internal.Control.Monad.Fail 4125df43232f897f7e2c4fbb531f01aa,
+           import safe GHC.Internal.Foreign.C.String 74070b6bf019b9fabb380e8fd1884c25,
+           import safe GHC.Internal.Foreign.C.String.Encoding 8ae5f0bf490920c8f16548ffb30d7df9,
+           import safe GHC.Internal.Foreign.C.Types 422202add28d4e05b9722c026c0c17d7,
+           import safe GHC.Internal.Foreign.Marshal.Utils 8d8cf81de24d95dbe52d5b6cc3ef87d0,
+           import safe GHC.Internal.Foreign.Storable 505dca529f10335286f2dd999046b6d9,
+           import safe GHC.Internal.Int 808a09c144ef153f8c664dc1954c27df,
+           import safe GHC.Internal.Ptr 24c2b6ad1716ba88422a73b1836af831,
+           import safe GHC.Internal.Real db735ff2933c937dc48d6dde9e84ee33,
+           import safe GHC.Internal.Types 7d23df6381a0a43ffe5f6133a5611290,
+           import safe time-1.15:Data.Time.Clock.Internal.SystemTime 83bb283604a71b668b5884fef7af1f6f
+             SystemTime 427fd182e1fea1e94a37fe2659d66d90
+             getSystemTime a8d1a5ccc131a5f91bcb643266640ba7
+             systemSeconds 895f6929925f90ee27d440dd8a2b5fb8,
+           import safe time-1.15:Data.Time.Clock.Internal.UTCTime c733e789bb25c4e0551c35899a6a508f
+             exports: {orphan_like: 97c7d921d6212483432aa1be33d0fa29 , imported avails: {implicit: 49dcb6f69df86336757053802cbac9f3}}
+             UTCTime a0174014d5c01cba1dcf7565763f1e53,
+           import safe time-1.15:Data.Time.Clock.POSIX 148ecdad6ca85a8d49edd19710b6cd77
+             exports: {orphan_like: f8363021d9f7ab8bf1758d9234269831 , imported avails: {implicit: 194df142d39d75f8842c7b28e0aecc1d}}
+             utcTimeToPOSIXSeconds bdb59b5b6ea6051285875e60f8b31e2c,
+           import safe time-1.15:Data.Time.Clock.System 9170d519b864b632a64dc0027736af71
+             exports: {orphan_like: f8363021d9f7ab8bf1758d9234269831 , imported avails: {implicit: 8e0b2b75da4decce618da47a71842215}},
+           import safe time-1.15:Data.Time.LocalTime.Internal.TimeZone 0bbeea2b1220ff758ba070f0ff373f48
+             exports: {orphan_like: 7d75aaa3694e0086948209333fdd8a9c , imported avails: {implicit: 01c4aa513c33661afa0657a471d3dc95}}
+             TimeZone 0972ae445aa27b31c754313aba0e3ab9
+             TimeZone 82361e60adb09ab658b2d675c3d48ee8,
+           addDependentFile "/nix/store/BASEHASH-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h" 69c088434a0ee4b15444d637aa4e4fa9,
+           addDependentFile ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/autogen/cabal_macros.h" d7a7d4d0086156828b013ee23e2eccbe]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  getCurrentTimeZone
+  getTimeZone
+defaults:
+direct module dependencies: normal time-1.15:Data.Time.Clock.Internal.UTCTime
+                            normal time-1.15:Data.Time.Clock.POSIX
+                            normal time-1.15:Data.Time.Clock.System
+                            normal time-1.15:Data.Time.LocalTime.Internal.TimeZone
+boot module dependencies:
+direct package dependencies: (normal, base-4.22.0.0)
+plugin package dependencies:
+trusted package dependencies: base-4.22.0.0 deepseq-1.5.1.0
+                              ghc-internal-9.1400.0 template-haskell-2.24.0.0
+orphans: GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext
+family instance modules: Control.Applicative Data.Array.Byte
+                         Data.Complex Data.Functor.Compose Data.Functor.Product
+                         Data.Functor.Sum Data.Semigroup Control.DeepSeq
+                         GHC.Internal.Control.Arrow GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Data.Version GHC.Internal.ForeignSrcLang
+                         GHC.Internal.Functor.ZipList GHC.Internal.Generics
+                         GHC.Internal.IO.Exception GHC.Internal.IsList
+                         GHC.Internal.LanguageExtensions GHC.Internal.TH.Syntax
+                         Data.Time.Calendar.Days Data.Time.Clock.Internal.SystemTime
+                         Data.Time.Clock.Internal.UTCTime
+                         Data.Time.LocalTime.Internal.TimeZone
+d3b76d59c1eaf037521bb38b2a19db39
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+e845fe62f11620495f9c92cbe752f3c6
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+bc5caa797fe4e6709e79325abbbddaf6
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Data.Time.LocalTime.Internal.Foreign"#]
+92a4e78ad36665f89c356489a5b6c04d
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+1e0a5cad7d125a4dcfe48c9f1ad604d7
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "time-1.15"#]
+790666ba2beba5fc8e5145dbb32e033b
+  getCurrentTimeZone ::
+    GHC.Internal.Types.IO
+      Data.Time.LocalTime.Internal.TimeZone.TimeZone
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              getCurrentTimeZone1
+                `cast`
+              (Sym (GHC.Internal.Types.N:IO
+                        <Data.Time.LocalTime.Internal.TimeZone.TimeZone>_R))]
+b791d06cbbebaabe85816e499b3ef090
+  getCurrentTimeZone1 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          Data.Time.LocalTime.Internal.TimeZone.TimeZone #)
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                  GHC.Internal.Prim.RealWorld) ->
+              case Data.Time.Clock.Internal.CTimespec.clockGetTime1
+                     Data.Time.Clock.Internal.SystemTime.getSystemTime2
+                     s of ds { (#,#) ipv ipv1 ->
+              case ipv1 of wild { Data.Time.Clock.Internal.CTimespec.MkCTimespec ds1 ds2 ->
+              case ds1
+                     `cast`
+                   GHC.Internal.Foreign.C.Types.N:CTime of wild1 { GHC.Internal.Int.I64# x ->
+              case ds2
+                     `cast`
+                   GHC.Internal.Foreign.C.Types.N:CLong of wild2 { GHC.Internal.Int.I64# x1 ->
+              getCurrentTimeZone2
+                wild1 `cast` (Sym GHC.Internal.Foreign.C.Types.N:CTime)
+                ipv } } } }]
+71fa2b4a4c9b1fd033e0b3069dbf8e0e
+  getCurrentTimeZone10 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "/nix/store/BASEHASH-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Time/LocalTime/Internal/Foreign.hs"#]
+c4dc57e666d05bd25d546e58464c1fba
+  getCurrentTimeZone11 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $trModule2]
+f2626f2c9958db86d4113e1097181936
+  getCurrentTimeZone12 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $trModule4]
+9c2494b3e7b030d8ec796f6f5b5cb3bd
+  getCurrentTimeZone13 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# getCurrentTimeZone14]
+4ae20222f6816b8f7bc4a411645eb2e1
+  getCurrentTimeZone14 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "fail"#]
+4d446770c94b555750f88e015a2f7fc0
+  getCurrentTimeZone2 ::
+    GHC.Internal.Foreign.C.Types.CTime
+    -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          Data.Time.LocalTime.Internal.TimeZone.TimeZone #)
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <ML><L>,
+   Unfolding: Core: <vanilla>
+              \ (ctime['GHC.Internal.Types.Many] :: GHC.Internal.Foreign.C.Types.CTime)
+                (eta['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                    GHC.Internal.Prim.RealWorld)[OneShot] ->
+              GHC.Internal.Foreign.Marshal.Alloc.$wallocaBytesAligned
+                @GHC.Internal.Foreign.C.Types.CInt
+                @Data.Time.LocalTime.Internal.TimeZone.TimeZone
+                4#
+                4#
+                (\ (ptr['GHC.Internal.Types.Many] :: GHC.Internal.Ptr.Ptr
+                                                       GHC.Internal.Foreign.C.Types.CInt)[OneShot]
+                   (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                     GHC.Internal.Prim.RealWorld)[OneShot] ->
+                 case ptr
+                        `cast`
+                      (GHC.Internal.Ptr.Ptr
+                         Univ(phantom (phantom)[<*>_N]
+                              :: GHC.Internal.Foreign.C.Types.CInt, GHC.Internal.Int.Int32))_R of wild { GHC.Internal.Ptr.Ptr a ->
+                 case GHC.Internal.Prim.writeInt32OffAddr#
+                        @GHC.Internal.Prim.RealWorld
+                        a
+                        0#
+                        0#Int32
+                        s of s2 { DEFAULT ->
+                 GHC.Internal.Foreign.Marshal.Alloc.$wallocaBytesAligned
+                   @(GHC.Internal.Ptr.Ptr GHC.Internal.Foreign.C.Types.CChar)
+                   @Data.Time.LocalTime.Internal.TimeZone.TimeZone
+                   8#
+                   8#
+                   (\ (ptr1['GHC.Internal.Types.Many] :: GHC.Internal.Ptr.Ptr
+                                                           (GHC.Internal.Ptr.Ptr
+                                                              GHC.Internal.Foreign.C.Types.CChar))[OneShot]
+                      (s1['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                         GHC.Internal.Prim.RealWorld)[OneShot] ->
+                    case ptr1 of wild1 { GHC.Internal.Ptr.Ptr a1 ->
+                    case GHC.Internal.Prim.writeAddrOffAddr#
+                           @GHC.Internal.Prim.RealWorld
+                           a1
+                           0#
+                           __NULL
+                           s1 of s3 { DEFAULT ->
+                    case ctime
+                           `cast`
+                         GHC.Internal.Foreign.C.Types.N:CTime of ds { GHC.Internal.Int.I64# ds1 ->
+                    case {__ffi_static_ccall_unsafe time-1.15:get_current_timezone_seconds :: GHC.Internal.Prim.Int64#
+                                                                                              -> GHC.Internal.Prim.Addr#
+                                                                                              -> GHC.Internal.Prim.Addr#
+                                                                                              -> GHC.Internal.Prim.State#
+                                                                                                   GHC.Internal.Prim.RealWorld
+                                                                                              -> (# GHC.Internal.Prim.State#
+                                                                                                      GHC.Internal.Prim.RealWorld,
+                                                                                                    GHC.Internal.Prim.Int64# #)}
+                           ds1
+                           a
+                           a1
+                           s3 of wild2 { (#,#) ds2 ds3 ->
+                    case ds3 of wild3 {
+                      DEFAULT
+                      -> case GHC.Internal.Prim.readInt32OffAddr#
+                                @GHC.Internal.Prim.RealWorld
+                                a
+                                0#
+                                ds2 of ds4 { (#,#) ipv ipv1 ->
+                         case GHC.Internal.Prim.readAddrOffAddr#
+                                @GHC.Internal.Prim.RealWorld
+                                a1
+                                0#
+                                ipv of ds5 { (#,#) ipv2 ipv3 ->
+                         case (GHC.Internal.Magic.noinline
+                                 @(GHC.Internal.Types.IO
+                                     GHC.Internal.IO.Encoding.Types.TextEncoding)
+                                 GHC.Internal.IO.Encoding.getForeignEncoding)
+                                `cast`
+                              (GHC.Internal.Types.N:IO
+                                   <GHC.Internal.IO.Encoding.Types.TextEncoding>_R)
+                                ipv2 of ds6 { (#,#) ipv4 ipv5 ->
+                         case ipv5 of wild4 { GHC.Internal.IO.Encoding.Types.TextEncoding dstate estate ww ww1 ww2 ->
+                         case GHC.Internal.Foreign.C.String.Encoding.$wpeekCString
+                                @dstate
+                                @estate
+                                ww1
+                                ipv3
+                                ipv4 of ds7 { (#,#) ipv6 ipv7 ->
+                         (# ipv6,
+                            Data.Time.LocalTime.Internal.TimeZone.TimeZone
+                              (GHC.Internal.Types.I#
+                                 (let {
+                                    x# :: GHC.Internal.Prim.Int# NotJoinPoint []
+                                    = GHC.Internal.Prim.int64ToInt# wild3
+                                  } in
+                                  let {
+                                    c0# :: GHC.Internal.Prim.Int# NotJoinPoint []
+                                    = GHC.Internal.Prim.<# x# 0#
+                                  } in
+                                  GHC.Internal.Prim.-#
+                                    (GHC.Internal.Prim.quotInt# (GHC.Internal.Prim.+# x# c0#) 60#)
+                                    c0#))
+                              (case GHC.Internal.Prim.int32ToInt# ipv1 of wild5 {
+                                 DEFAULT -> GHC.Internal.Types.False
+                                 1# -> GHC.Internal.Types.True })
+                              ipv7 #) } } } } }
+                      2147483648#Int64
+                      -> getCurrentTimeZone3
+                           `cast`
+                         (GHC.Internal.Types.N:IO
+                              <Data.Time.LocalTime.Internal.TimeZone.TimeZone>_R)
+                           ds2 } } } } })
+                     `cast`
+                   (<GHC.Internal.Ptr.Ptr
+                       (GHC.Internal.Ptr.Ptr GHC.Internal.Foreign.C.Types.CChar)>_R
+                    %<'GHC.Internal.Types.Many>_N ->_R Sym (GHC.Internal.Types.N:IO
+                                                                <Data.Time.LocalTime.Internal.TimeZone.TimeZone>_R))
+                   s2 } })
+                  `cast`
+                (<GHC.Internal.Ptr.Ptr GHC.Internal.Foreign.C.Types.CInt>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R Sym (GHC.Internal.Types.N:IO
+                                                             <Data.Time.LocalTime.Internal.TimeZone.TimeZone>_R))
+                eta]
+312668a29ceec1983060f0f241d09f6a
+  getCurrentTimeZone3 ::
+    GHC.Internal.Types.IO
+      Data.Time.LocalTime.Internal.TimeZone.TimeZone
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Unfolding: Core: <vanilla> getCurrentTimeZone6 getCurrentTimeZone4]
+14af29f0404ba2a9c9884ad94cbc7704
+  getCurrentTimeZone4 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# getCurrentTimeZone5]
+d4bfe9aa0490d021cc36b84f0a9c4d96
+  getCurrentTimeZone5 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "localtime_r failed"#]
+09e6fa9215f5d1a99e946e48dbb04f0e
+  getCurrentTimeZone6 ::
+    GHC.Internal.Base.String
+    -> GHC.Internal.Types.IO
+         Data.Time.LocalTime.Internal.TimeZone.TimeZone
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Control.Monad.Fail.$fMonadFailIO_$cfail
+                @Data.Time.LocalTime.Internal.TimeZone.TimeZone
+                (GHC.Internal.Classes.C:IP
+                   @"callStack"
+                   @GHC.Internal.Stack.Types.CallStack
+                   getCurrentTimeZone7)]
+871254a11dbe9d9255f16b25b26a5789
+  getCurrentTimeZone7 :: GHC.Internal.Stack.Types.CallStack
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Stack.Types.PushCallStack],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Stack.Types.PushCallStack
+                getCurrentTimeZone13
+                getCurrentTimeZone8
+                GHC.Internal.Stack.Types.EmptyCallStack]
+16ff2f921280b28f3319cad451f589f6
+  getCurrentTimeZone8 :: GHC.Internal.Stack.Types.SrcLoc
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Stack.Types.SrcLoc],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Stack.Types.SrcLoc
+                getCurrentTimeZone12
+                getCurrentTimeZone11
+                getCurrentTimeZone9
+                59#
+                31#
+                59#
+                35#]
+a38d6b5541af19e70aca431188ffcc43
+  getCurrentTimeZone9 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# getCurrentTimeZone10]
+8480f9c60e3959d7b7b8a45fcb2c83f0
+  getTimeZone ::
+    Data.Time.Clock.Internal.UTCTime.UTCTime
+    -> GHC.Internal.Types.IO
+         Data.Time.LocalTime.Internal.TimeZone.TimeZone
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(1L,1L)><L>,
+   Unfolding: Core: <vanilla>
+              getTimeZone1
+                `cast`
+              (<Data.Time.Clock.Internal.UTCTime.UTCTime>_R
+               %<'GHC.Internal.Types.Many>_N ->_R Sym (GHC.Internal.Types.N:IO
+                                                           <Data.Time.LocalTime.Internal.TimeZone.TimeZone>_R))]
+0d7147ac6387f3241ad7b3e99766b48e
+  getTimeZone1 ::
+    Data.Time.Clock.Internal.UTCTime.UTCTime
+    -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          Data.Time.LocalTime.Internal.TimeZone.TimeZone #)
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(1L,1L)><L>,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (t['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.UTCTime.UTCTime)
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                  GHC.Internal.Prim.RealWorld) ->
+              case t of wild { Data.Time.Clock.Internal.UTCTime.UTCTime ww ww1 ->
+              case Data.Fixed.$fRealFracFixed_$cfloor
+                     @(*)
+                     @Data.Fixed.E12
+                     (Data.Fixed.C:HasResolution
+                        @(*)
+                        @Data.Fixed.E12
+                        Data.Fixed.$fHasResolutionTYPEE12_$cresolution)
+                     @GHC.Internal.Int.Int64
+                     GHC.Internal.Int.$fIntegralInt64
+                     (Data.Time.Clock.POSIX.$wutcTimeToPOSIXSeconds ww ww1)
+                       `cast`
+                     Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime of wild1 { GHC.Internal.Int.I64# x ->
+              getCurrentTimeZone2
+                wild1 `cast` (Sym GHC.Internal.Foreign.C.Types.N:CTime)
+                s } }]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: safe
+require own pkg trusted: True
+docs:
+  Nothing
+extensible fields:
+

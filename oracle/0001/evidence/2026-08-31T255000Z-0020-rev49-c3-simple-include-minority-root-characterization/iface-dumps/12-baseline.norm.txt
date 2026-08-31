@@ -1,0 +1,1524 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Data.Time.LocalTime.Internal.ZonedTime [self-recomp] [orphan module] [family instance module] 9140
+  ABI hash: 4c824cd8de7093f653b18e6093213754
+  interface hash: 3e8b330b4ec3dc6d99214eb8784b5db7
+  export avails hash: eb339faca18dc25fb0828ba5c166d4dd
+  orphan-like hash: 356c1312661a6ea0f48276fcea5b4a6b
+Self-Recomp
+  src hash: f20a4b1f615bb1668740c979c0de8cd0
+  flags: fingerprint: 834bceeb1c424f0d72930120ea95fa84
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import safe Data.Data 11b255a83cbece473880a577bbe9b845,
+           import safe GHC.Generics 319be99960fa1ffbdeb42ab27449f74e,
+           import safe Prelude a6a4bc16907072e3734a0dac8c24457c,
+           import safe Control.DeepSeq b2d4d733f190098a0d32ae9dc72bbc7b,
+           import safe GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,
+           import safe GHC.Internal.Data.Data 6f69bcc2c73a4c6debd26d6d6a09db17,
+           import safe GHC.Internal.Data.Typeable.Internal 63a01cfeb4be2c149d40b73e0304b17d,
+           import safe GHC.Internal.Generics df4bb5cd5c8aa366b25580927bbe2887,
+           import safe GHC.Internal.Show 51b982e0695b71fba4fc32de1325e79e,
+           import safe GHC.Internal.TH.Lib 46366a29e2a67d034c9dcef55e3ee2dc,
+           import safe GHC.Internal.TH.Lift c745ccb8fee35f43a12ec99539c5a823,
+           import safe GHC.Internal.TH.Syntax 5749668efbb3c743983460b04d9a022b,
+           import safe GHC.Internal.Types 7d23df6381a0a43ffe5f6133a5611290,
+           import safe Language.Haskell.TH.Syntax e2c2097cf0c3542b5f12f117463b5df9,
+           import safe time-1.15:Data.Time.Clock.Internal.UTCTime c733e789bb25c4e0551c35899a6a508f
+             exports: {orphan_like: 97c7d921d6212483432aa1be33d0fa29 , imported avails: {implicit: 49dcb6f69df86336757053802cbac9f3}}
+             UTCTime a0174014d5c01cba1dcf7565763f1e53,
+           import safe time-1.15:Data.Time.Clock.POSIX 148ecdad6ca85a8d49edd19710b6cd77
+             exports: {orphan_like: f8363021d9f7ab8bf1758d9234269831 , imported avails: {implicit: 194df142d39d75f8842c7b28e0aecc1d}}
+             getCurrentTime fd189575b99c6fc276214541c34c8663,
+           import safe time-1.15:Data.Time.LocalTime.Internal.Foreign 8ef7690590fd87e1e5adc717f5762a3e
+             exports: {orphan_like: 65313bebc884f79b3230e940726cf033 , imported avails: {implicit: 86762e898c4e7c85d7f6621e755dffbf}}
+             getTimeZone 98c18df6a01d691727f6f887100875b4,
+           import safe time-1.15:Data.Time.LocalTime.Internal.LocalTime 42d8b1e16836b04762ba3884b1827b60
+             exports: {orphan_like: 5a9de6ab9bc86ec155f4de3f7f7723d0 , imported avails: {implicit: 1e780469fc18951ed40a50d35839aa39}}
+             LocalTime 733bd63ad48ac5085d2588122fe3a3b7
+             localTimeToUTC 51072ee68b0d2689d9da09d191a7deb3
+             utcToLocalTime d666fa5754865b0a5fb2f70f679a91a3,
+           import safe time-1.15:Data.Time.LocalTime.Internal.TimeZone 0bbeea2b1220ff758ba070f0ff373f48
+             exports: {orphan_like: 7d75aaa3694e0086948209333fdd8a9c , imported avails: {implicit: 01c4aa513c33661afa0657a471d3dc95}}
+             TimeZone 82361e60adb09ab658b2d675c3d48ee8
+             utc d28c61f9ec068474674fe0911e8b2016]
+  orphan hash: e788e6c44b49c2de515eb32bdd67abe8
+  sig of: Nothing
+  where
+exports:
+  getZonedTime
+  utcToLocalZonedTime
+  utcToZonedTime
+  zonedTimeToUTC
+  ZonedTime{ZonedTime zonedTimeToLocalTime zonedTimeZone}
+defaults:
+direct module dependencies: normal time-1.15:Data.Time.Clock.Internal.UTCTime
+                            normal time-1.15:Data.Time.Clock.POSIX
+                            normal time-1.15:Data.Time.LocalTime.Internal.Foreign
+                            normal time-1.15:Data.Time.LocalTime.Internal.LocalTime
+                            normal time-1.15:Data.Time.LocalTime.Internal.TimeZone
+boot module dependencies:
+direct package dependencies: (normal, base-4.22.0.0)
+                             (normal, deepseq-1.5.1.0) (normal, template-haskell-2.24.0.0)
+plugin package dependencies:
+trusted package dependencies: base-4.22.0.0 deepseq-1.5.1.0
+                              ghc-internal-9.1400.0 template-haskell-2.24.0.0
+orphans: GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext
+         Data.Time.Calendar.Gregorian Data.Time.LocalTime.Internal.LocalTime
+family instance modules: Control.Applicative Data.Array.Byte
+                         Data.Complex Data.Functor.Compose Data.Functor.Product
+                         Data.Functor.Sum Data.Semigroup Control.DeepSeq
+                         GHC.Internal.Control.Arrow GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Data.Version GHC.Internal.ForeignSrcLang
+                         GHC.Internal.Functor.ZipList GHC.Internal.Generics
+                         GHC.Internal.IO.Exception GHC.Internal.IsList
+                         GHC.Internal.LanguageExtensions GHC.Internal.TH.Syntax
+                         Data.Time.Calendar.CalendarDiffDays Data.Time.Calendar.Days
+                         Data.Time.Clock.Internal.SystemTime
+                         Data.Time.Clock.Internal.UTCTime
+                         Data.Time.Clock.Internal.UniversalTime
+                         Data.Time.LocalTime.Internal.CalendarDiffTime
+                         Data.Time.LocalTime.Internal.LocalTime
+                         Data.Time.LocalTime.Internal.TimeOfDay
+                         Data.Time.LocalTime.Internal.TimeZone
+f1b89ff77c1f0e88eefe1971e998c4e8
+  $fDataZonedTime :: GHC.Internal.Data.Data.Data ZonedTime
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Data.Data.C:Data],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @ZonedTime
+                (GHC.Internal.Data.Typeable.Internal.C:Typeable
+                   @(*)
+                   @ZonedTime
+                   $fDataZonedTime21)
+                $fDataZonedTime_$cgfoldl
+                $fDataZonedTime_$cgunfold
+                $fDataZonedTime_$ctoConstr
+                $fDataZonedTime_$cdataTypeOf
+                $fDataZonedTime_$cdataCast1
+                $fDataZonedTime_$cdataCast2
+                $fDataZonedTime4
+                  `cast`
+                (<forall b. GHC.Internal.Data.Data.Data b => b -> b>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <ZonedTime>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R GHC.Internal.Data.Functor.Identity.N:Identity
+                                                        <ZonedTime>_R)
+                $fDataZonedTime3
+                  `cast`
+                (forall (r :: <*>_N) (r' :: <*>_N).
+                 <r -> r' -> r>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <r>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <forall d.
+                                                     GHC.Internal.Data.Data.Data d =>
+                                                     d -> r'>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <ZonedTime>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R GHC.Internal.Data.Functor.Const.N:Const
+                                                        <*>_N <r>_R <ZonedTime>_P)
+                $fDataZonedTime_$cgmapQr
+                $fDataZonedTime_$cgmapQ
+                $fDataZonedTime_$cgmapQi
+                $fDataZonedTime_$cgmapM
+                $fDataZonedTime_$cgmapMp
+                $fDataZonedTime_$cgmapMo]
+65211353bbe71e3b17669b51a62df15f
+  $fDataZonedTime1 ::
+    Data.Time.LocalTime.Internal.LocalTime.LocalTime
+    -> Data.Time.LocalTime.Internal.TimeZone.TimeZone -> ZonedTime
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <L><L>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: Data.Time.LocalTime.Internal.LocalTime.LocalTime)
+                (ds1['GHC.Internal.Types.Many] :: Data.Time.LocalTime.Internal.TimeZone.TimeZone) ->
+              ZonedTime ds ds1]
+2082e84249b6114ece957ceb31737b84
+  $fDataZonedTime10 :: GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.Constr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.Constr
+                $fDataZonedTime19
+                $fDataZonedTime17
+                $fDataZonedTime11
+                GHC.Internal.Data.Data.Prefix
+                $fDataZonedTime5]
+7365659356463edc4dc9d676028c0f8b
+  $fDataZonedTime11 :: [GHC.Internal.Base.String]
+  [TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.:
+                @GHC.Internal.Base.String
+                $fDataZonedTime15
+                $fDataZonedTime12]
+4a0e6b41f2397d65e1bb217b35e06f59
+  $fDataZonedTime12 :: [GHC.Internal.Base.String]
+  [TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.:
+                @GHC.Internal.Base.String
+                $fDataZonedTime13
+                (GHC.Internal.Types.[] @GHC.Internal.Base.String)]
+a3e8e6e0d48100d34ffeb8513efc482d
+  $fDataZonedTime13 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataZonedTime14]
+ab2c33ffc52c9c61a955b47d84f0f736
+  $fDataZonedTime14 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "zonedTimeZone"#]
+3778110258d253dd61818f7c84f9d0c0
+  $fDataZonedTime15 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataZonedTime16]
+61bd288621cf40079ae156dbf6e5c2ea
+  $fDataZonedTime16 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "zonedTimeToLocalTime"#]
+3a8e6c59645feb3084aad122455ba46c
+  $fDataZonedTime17 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataZonedTime18]
+fb2a3c9a91086146f0ea98254c638bdf
+  $fDataZonedTime18 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ZonedTime"#]
+a2ef095c60b33195d4db1b12f3be2740
+  $fDataZonedTime19 :: GHC.Internal.Data.Data.ConstrRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Data.Data.AlgConstr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.AlgConstr $fDataZonedTime20]
+f6398f755fe4c6fc8d0b39a86385554d
+  $fDataZonedTime2 :: u
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+0f31621d6d3a2c61815b8e6cd137aadf
+  $fDataZonedTime20 :: GHC.Internal.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.I# 1#]
+6607b76318ac246a041a708927635ed2
+  $fDataZonedTime21 ::
+    GHC.Internal.Data.Typeable.Internal.TypeRep ZonedTime
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Typeable.Internal.mkTrCon
+                @(*)
+                @ZonedTime
+                $tcZonedTime
+                (GHC.Internal.Types.[]
+                   @GHC.Internal.Data.Typeable.Internal.SomeTypeRep)]
+08af66b8c16aa69dcf9d2fcd25b26b51
+  $fDataZonedTime3 ::
+    (r -> r' -> r)
+    -> r
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> r')
+    -> ZonedTime
+    -> GHC.Internal.Data.Functor.Const.Const r ZonedTime
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <SC(S,C(1,L))><L><LC(L,C(1,L))><1!P(L,L)>,
+   Unfolding: Core: StableSystem <4,TrueFalse>
+              \ @r
+                @r'
+                (o['GHC.Internal.Types.Many] :: r -> r' -> r)
+                (r1['GHC.Internal.Types.Many] :: r)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> r')
+                (eta['GHC.Internal.Types.Many] :: ZonedTime) ->
+              case eta of wild { ZonedTime a1 a2 ->
+              (o (o r1
+                    (f @Data.Time.LocalTime.Internal.LocalTime.LocalTime
+                       Data.Time.LocalTime.Internal.LocalTime.$fDataLocalTime
+                       a1))
+                 (f @Data.Time.LocalTime.Internal.TimeZone.TimeZone
+                    Data.Time.LocalTime.Internal.TimeZone.$fDataTimeZone
+                    a2))
+                `cast`
+              (Sym (GHC.Internal.Data.Functor.Const.N:Const
+                        <*>_N <r>_R <ZonedTime>_P)) }]
+179825bb3a9ce3a3f0ada97f978f6770
+  $fDataZonedTime4 ::
+    (forall b. GHC.Internal.Data.Data.Data b => b -> b)
+    -> ZonedTime
+    -> GHC.Internal.Data.Functor.Identity.Identity ZonedTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <LC(L,C(1,L))><1!P(L,L)>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (f['GHC.Internal.Types.Many] :: forall b.
+                                                GHC.Internal.Data.Data.Data b =>
+                                                b -> b)
+                (x0['GHC.Internal.Types.Many] :: ZonedTime) ->
+              case x0 of wild { ZonedTime a1 a2 ->
+              (ZonedTime
+                 (f @Data.Time.LocalTime.Internal.LocalTime.LocalTime
+                    Data.Time.LocalTime.Internal.LocalTime.$fDataLocalTime
+                    a1)
+                 (f @Data.Time.LocalTime.Internal.TimeZone.TimeZone
+                    Data.Time.LocalTime.Internal.TimeZone.$fDataTimeZone
+                    a2))
+                `cast`
+              (Sym (GHC.Internal.Data.Functor.Identity.N:Identity
+                        <ZonedTime>_R)) }]
+e1798a96c6482654e0a86cb6f8add7df
+  $fDataZonedTime5 :: GHC.Internal.Data.Data.DataType
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.DataType],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.DataType $fDataZonedTime8 $fDataZonedTime6]
+eaf7f2fb34e23fc135bb8c16c4e8bc1d
+  $fDataZonedTime6 :: GHC.Internal.Data.Data.DataRep
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.AlgRep],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.AlgRep $fDataZonedTime7]
+f59e6ff6b7798605c9345da6d0f1adf0
+  $fDataZonedTime7 :: [GHC.Internal.Data.Data.Constr]
+  [LambdaFormInfo: LFCon[:]]
+aab75c079e55c08c3b6501a385620681
+  $fDataZonedTime8 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataZonedTime9]
+7e2423ddadb1d11a4f4ceb9f9b8b187d
+  $fDataZonedTime9 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "Data.Time.LocalTime.Internal.ZonedTime.ZonedTime"#]
+4136be649fd6696636afecf4bfa2dda1
+  $fDataZonedTime_$cdataCast1 ::
+    GHC.Internal.Data.Typeable.Internal.Typeable t =>
+    (forall d. GHC.Internal.Data.Data.Data d => c (t d))
+    -> GHC.Internal.Maybe.Maybe (c ZonedTime)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @t :: * -> *
+                @c :: * -> *
+                ($dTypeable['GHC.Internal.Types.Many] :: GHC.Internal.Data.Typeable.Internal.Typeable
+                                                           t)
+                (ds['GHC.Internal.Types.Many] :: forall d.
+                                                 GHC.Internal.Data.Data.Data d =>
+                                                 c (t d)) ->
+              GHC.Internal.Maybe.Nothing @(c ZonedTime)]
+68b3380c81e0fdf23d74e5ada1735e76
+  $fDataZonedTime_$cdataCast2 ::
+    GHC.Internal.Data.Typeable.Internal.Typeable t =>
+    (forall d e.
+     (GHC.Internal.Data.Data.Data d, GHC.Internal.Data.Data.Data e) =>
+     c (t d e))
+    -> GHC.Internal.Maybe.Maybe (c ZonedTime)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @t :: * -> * -> *
+                @c :: * -> *
+                ($dTypeable['GHC.Internal.Types.Many] :: GHC.Internal.Data.Typeable.Internal.Typeable
+                                                           t)
+                (ds['GHC.Internal.Types.Many] :: forall d e.
+                                                 (GHC.Internal.Data.Data.Data d,
+                                                  GHC.Internal.Data.Data.Data e) =>
+                                                 c (t d e)) ->
+              GHC.Internal.Maybe.Nothing @(c ZonedTime)]
+8ed9f08dfc74138829341f68b8e1c66c
+  $fDataZonedTime_$cdataTypeOf ::
+    ZonedTime -> GHC.Internal.Data.Data.DataType
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <A>,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: ZonedTime) -> $fDataZonedTime5]
+069db224507ae7bb2113fb199d30b973
+  $fDataZonedTime_$cgfoldl ::
+    (forall d b.
+     GHC.Internal.Data.Data.Data d =>
+     c (d -> b) -> d -> c b)
+    -> (forall g. g -> c g) -> ZonedTime -> c ZonedTime
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SC(S,C(1,C(1,L)))><MC(1,L)><1!P(L,L)>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @c :: * -> *
+                (k['GHC.Internal.Types.Many] :: forall d b.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                c (d -> b) -> d -> c b)
+                (z['GHC.Internal.Types.Many] :: forall g. g -> c g)
+                (ds['GHC.Internal.Types.Many] :: ZonedTime) ->
+              case ds of wild { ZonedTime a1 a2 ->
+              k @Data.Time.LocalTime.Internal.TimeZone.TimeZone
+                @ZonedTime
+                Data.Time.LocalTime.Internal.TimeZone.$fDataTimeZone
+                (k @Data.Time.LocalTime.Internal.LocalTime.LocalTime
+                   @(Data.Time.LocalTime.Internal.TimeZone.TimeZone -> ZonedTime)
+                   Data.Time.LocalTime.Internal.LocalTime.$fDataLocalTime
+                   (z @(Data.Time.LocalTime.Internal.LocalTime.LocalTime
+                        -> Data.Time.LocalTime.Internal.TimeZone.TimeZone -> ZonedTime)
+                      $fDataZonedTime1)
+                   a1)
+                a2 }]
+d0b484c48b27ba7c0d2c9135d176e967
+  $fDataZonedTime_$cgmapM ::
+    GHC.Internal.Base.Monad m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> ZonedTime -> m ZonedTime
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,SC(S,C(1,L)),A,L)><LC(L,C(1,L))><1!P(L,L)>,
+   Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @m :: * -> *
+                ($dMonad['GHC.Internal.Types.Many] :: GHC.Internal.Base.Monad m)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> m d)
+                (eta['GHC.Internal.Types.Many] :: ZonedTime) ->
+              case eta of wild { ZonedTime ww ww1 ->
+              $w$cgmapM @m $dMonad f ww ww1 }]
+2b8343d6fc7043bfbe3bf4b532cfb929
+  $fDataZonedTime_$cgmapMo ::
+    GHC.Internal.Base.MonadPlus m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> ZonedTime -> m ZonedTime
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,1P(A,SC(S,C(1,L)),A,L),ML,LC(L,C(1,L)))><LC(L,C(1,L))><ML>]
+ba0f20346ff31b9a62b91a8ed72ba53c
+  $fDataZonedTime_$cgmapMp ::
+    GHC.Internal.Base.MonadPlus m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> ZonedTime -> m ZonedTime
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,1P(A,SC(S,C(1,L)),A,L),ML,LC(L,C(1,L)))><LC(L,C(1,L))><ML>]
+65345c358369275631440a049d722273
+  $fDataZonedTime_$cgmapQ ::
+    (forall d. GHC.Internal.Data.Data.Data d => d -> u)
+    -> ZonedTime -> [u]
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <LC(L,C(1,L))><1!P(L,L)>,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ @u
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> u)
+                (eta['GHC.Internal.Types.Many] :: ZonedTime) ->
+              case eta of wild { ZonedTime a1 a2 ->
+              GHC.Internal.Types.:
+                @u
+                (f @Data.Time.LocalTime.Internal.LocalTime.LocalTime
+                   Data.Time.LocalTime.Internal.LocalTime.$fDataLocalTime
+                   a1)
+                (GHC.Internal.Types.:
+                   @u
+                   (f @Data.Time.LocalTime.Internal.TimeZone.TimeZone
+                      Data.Time.LocalTime.Internal.TimeZone.$fDataTimeZone
+                      a2)
+                   (GHC.Internal.Types.[] @u)) }]
+0ddc9d9f2574f83490afeb274970c5a0
+  $fDataZonedTime_$cgmapQi ::
+    GHC.Internal.Types.Int
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> u)
+    -> ZonedTime
+    -> u
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <1!P(1L)><1C(1,C(1,L))><1!P(L,L)>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @u
+                (eta['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int)
+                (eta1['GHC.Internal.Types.Many] :: forall d.
+                                                   GHC.Internal.Data.Data.Data d =>
+                                                   d -> u)
+                (eta2['GHC.Internal.Types.Many] :: ZonedTime) ->
+              case eta2 of wild { ZonedTime a1 a2 ->
+              case eta of wild1 { GHC.Internal.Types.I# x ->
+              case x of wild2 {
+                DEFAULT -> $fDataZonedTime2 @u
+                0#
+                -> eta1
+                     @Data.Time.LocalTime.Internal.LocalTime.LocalTime
+                     Data.Time.LocalTime.Internal.LocalTime.$fDataLocalTime
+                     a1
+                1#
+                -> eta1
+                     @Data.Time.LocalTime.Internal.TimeZone.TimeZone
+                     Data.Time.LocalTime.Internal.TimeZone.$fDataTimeZone
+                     a2 } } }]
+79bd6870412aa03df5950b3f55bc7fb0
+  $fDataZonedTime_$cgmapQr ::
+    (r' -> r -> r)
+    -> r
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> r')
+    -> ZonedTime
+    -> r
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <SC(S,C(1,L))><L><LC(L,C(1,L))><1!P(L,L)>,
+   Unfolding: Core: StableSystem <4,TrueFalse>
+              \ @r
+                @r'
+                (o['GHC.Internal.Types.Many] :: r' -> r -> r)
+                (r0['GHC.Internal.Types.Many] :: r)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> r')
+                (x0['GHC.Internal.Types.Many] :: ZonedTime) ->
+              case x0 of wild { ZonedTime a1 a2 ->
+              o (f @Data.Time.LocalTime.Internal.LocalTime.LocalTime
+                   Data.Time.LocalTime.Internal.LocalTime.$fDataLocalTime
+                   a1)
+                (o (f @Data.Time.LocalTime.Internal.TimeZone.TimeZone
+                      Data.Time.LocalTime.Internal.TimeZone.$fDataTimeZone
+                      a2)
+                   r0) }]
+311ba4f2fecf90e7ff886069cbe828fa
+  $fDataZonedTime_$cgunfold ::
+    (forall b r. GHC.Internal.Data.Data.Data b => c (b -> r) -> c r)
+    -> (forall r. r -> c r)
+    -> GHC.Internal.Data.Data.Constr
+    -> c ZonedTime
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SC(S,C(1,L))><MC(1,L)><A>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @c :: * -> *
+                (k['GHC.Internal.Types.Many] :: forall b r.
+                                                GHC.Internal.Data.Data.Data b =>
+                                                c (b -> r) -> c r)
+                (z['GHC.Internal.Types.Many] :: forall r. r -> c r)
+                (ds['GHC.Internal.Types.Many] :: GHC.Internal.Data.Data.Constr) ->
+              k @Data.Time.LocalTime.Internal.TimeZone.TimeZone
+                @ZonedTime
+                Data.Time.LocalTime.Internal.TimeZone.$fDataTimeZone
+                (k @Data.Time.LocalTime.Internal.LocalTime.LocalTime
+                   @(Data.Time.LocalTime.Internal.TimeZone.TimeZone -> ZonedTime)
+                   Data.Time.LocalTime.Internal.LocalTime.$fDataLocalTime
+                   (z @(Data.Time.LocalTime.Internal.LocalTime.LocalTime
+                        -> Data.Time.LocalTime.Internal.TimeZone.TimeZone -> ZonedTime)
+                      $fDataZonedTime1))]
+f00ed5400011375eb310c4c1bac31fcd
+  $fDataZonedTime_$ctoConstr ::
+    ZonedTime -> GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1!A>,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: ZonedTime) ->
+              case ds of wild { ZonedTime ds1 ds2 -> $fDataZonedTime10 }]
+861cca136638cb8b749b7afad2a0effd
+  $fGenericZonedTime :: GHC.Internal.Generics.Generic ZonedTime
+  DFunId
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Generics.C:Generic],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @ZonedTime $fGenericZonedTime_$cfrom $fGenericZonedTime_$cto]
+fef6dabc847d17934a1f437adb075950
+  $fGenericZonedTime_$cfrom ::
+    ZonedTime -> GHC.Internal.Generics.Rep ZonedTime x
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1!P(L,L)>, CPR: 1, Inline: [1] (sat-args=1),
+   Unfolding: Core: StableUser <1,FalseFalse>
+              (\ @x (x1['GHC.Internal.Types.Many] :: ZonedTime) ->
+               case x1 of wild { ZonedTime g1 g2 ->
+               (GHC.Internal.Generics.:*:
+                  @(*)
+                  @(GHC.Internal.Generics.M1
+                      GHC.Internal.Generics.S
+                      ('GHC.Internal.Generics.MetaSel
+                         ('GHC.Internal.Maybe.Just "zonedTimeToLocalTime")
+                         'GHC.Internal.Generics.NoSourceUnpackedness
+                         'GHC.Internal.Generics.NoSourceStrictness
+                         'GHC.Internal.Generics.DecidedLazy)
+                      (GHC.Internal.Generics.K1
+                         GHC.Internal.Generics.R
+                         Data.Time.LocalTime.Internal.LocalTime.LocalTime))
+                  @(GHC.Internal.Generics.M1
+                      GHC.Internal.Generics.S
+                      ('GHC.Internal.Generics.MetaSel
+                         ('GHC.Internal.Maybe.Just "zonedTimeZone")
+                         'GHC.Internal.Generics.NoSourceUnpackedness
+                         'GHC.Internal.Generics.NoSourceStrictness
+                         'GHC.Internal.Generics.DecidedLazy)
+                      (GHC.Internal.Generics.K1
+                         GHC.Internal.Generics.R
+                         Data.Time.LocalTime.Internal.TimeZone.TimeZone))
+                  @x
+                  g1
+                    `cast`
+                  (Sym (GHC.Internal.Generics.N:K1
+                            <*>_N
+                            <GHC.Internal.Generics.R>_P
+                            <Data.Time.LocalTime.Internal.LocalTime.LocalTime>_R
+                            <x>_P)
+                   ; Sym (GHC.Internal.Generics.N:M1
+                              <*>_N
+                              <GHC.Internal.Generics.S>_P
+                              <'GHC.Internal.Generics.MetaSel
+                                 ('GHC.Internal.Maybe.Just "zonedTimeToLocalTime")
+                                 'GHC.Internal.Generics.NoSourceUnpackedness
+                                 'GHC.Internal.Generics.NoSourceStrictness
+                                 'GHC.Internal.Generics.DecidedLazy>_P
+                              <GHC.Internal.Generics.K1
+                                 GHC.Internal.Generics.R
+                                 Data.Time.LocalTime.Internal.LocalTime.LocalTime>_R) <x>_N)
+                  g2
+                    `cast`
+                  (Sym (GHC.Internal.Generics.N:K1
+                            <*>_N
+                            <GHC.Internal.Generics.R>_P
+                            <Data.Time.LocalTime.Internal.TimeZone.TimeZone>_R
+                            <x>_P)
+                   ; Sym (GHC.Internal.Generics.N:M1
+                              <*>_N
+                              <GHC.Internal.Generics.S>_P
+                              <'GHC.Internal.Generics.MetaSel
+                                 ('GHC.Internal.Maybe.Just "zonedTimeZone")
+                                 'GHC.Internal.Generics.NoSourceUnpackedness
+                                 'GHC.Internal.Generics.NoSourceStrictness
+                                 'GHC.Internal.Generics.DecidedLazy>_P
+                              <GHC.Internal.Generics.K1
+                                 GHC.Internal.Generics.R
+                                 Data.Time.LocalTime.Internal.TimeZone.TimeZone>_R) <x>_N))
+                 `cast`
+               (Sym (GHC.Internal.Generics.N:M1
+                         <*>_N
+                         <GHC.Internal.Generics.C>_P
+                         <'GHC.Internal.Generics.MetaCons
+                            "ZonedTime"
+                            'GHC.Internal.Generics.PrefixI
+                            'GHC.Internal.Types.True>_P
+                         <GHC.Internal.Generics.M1
+                            GHC.Internal.Generics.S
+                            ('GHC.Internal.Generics.MetaSel
+                               ('GHC.Internal.Maybe.Just "zonedTimeToLocalTime")
+                               'GHC.Internal.Generics.NoSourceUnpackedness
+                               'GHC.Internal.Generics.NoSourceStrictness
+                               'GHC.Internal.Generics.DecidedLazy)
+                            (GHC.Internal.Generics.K1
+                               GHC.Internal.Generics.R
+                               Data.Time.LocalTime.Internal.LocalTime.LocalTime)
+                          GHC.Internal.Generics.:*: GHC.Internal.Generics.M1
+                                                      GHC.Internal.Generics.S
+                                                      ('GHC.Internal.Generics.MetaSel
+                                                         ('GHC.Internal.Maybe.Just "zonedTimeZone")
+                                                         'GHC.Internal.Generics.NoSourceUnpackedness
+                                                         'GHC.Internal.Generics.NoSourceStrictness
+                                                         'GHC.Internal.Generics.DecidedLazy)
+                                                      (GHC.Internal.Generics.K1
+                                                         GHC.Internal.Generics.R
+                                                         Data.Time.LocalTime.Internal.TimeZone.TimeZone)>_R) <x>_N) })
+                `cast`
+              (forall (x :: <*>_N).
+               <ZonedTime>_R
+               %<'GHC.Internal.Types.Many>_N ->_R (Sym (GHC.Internal.Generics.N:M1
+                                                            <*>_N
+                                                            <GHC.Internal.Generics.D>_P
+                                                            <'GHC.Internal.Generics.MetaData
+                                                               "ZonedTime"
+                                                               "Data.Time.LocalTime.Internal.ZonedTime"
+                                                               "time-1.15"
+                                                               'GHC.Internal.Types.False>_P
+                                                            <GHC.Internal.Generics.M1
+                                                               GHC.Internal.Generics.C
+                                                               ('GHC.Internal.Generics.MetaCons
+                                                                  "ZonedTime"
+                                                                  'GHC.Internal.Generics.PrefixI
+                                                                  'GHC.Internal.Types.True)
+                                                               (GHC.Internal.Generics.M1
+                                                                  GHC.Internal.Generics.S
+                                                                  ('GHC.Internal.Generics.MetaSel
+                                                                     ('GHC.Internal.Maybe.Just
+                                                                        "zonedTimeToLocalTime")
+                                                                     'GHC.Internal.Generics.NoSourceUnpackedness
+                                                                     'GHC.Internal.Generics.NoSourceStrictness
+                                                                     'GHC.Internal.Generics.DecidedLazy)
+                                                                  (GHC.Internal.Generics.K1
+                                                                     GHC.Internal.Generics.R
+                                                                     Data.Time.LocalTime.Internal.LocalTime.LocalTime)
+                                                                GHC.Internal.Generics.:*: GHC.Internal.Generics.M1
+                                                                                            GHC.Internal.Generics.S
+                                                                                            ('GHC.Internal.Generics.MetaSel
+                                                                                               ('GHC.Internal.Maybe.Just
+                                                                                                  "zonedTimeZone")
+                                                                                               'GHC.Internal.Generics.NoSourceUnpackedness
+                                                                                               'GHC.Internal.Generics.NoSourceStrictness
+                                                                                               'GHC.Internal.Generics.DecidedLazy)
+                                                                                            (GHC.Internal.Generics.K1
+                                                                                               GHC.Internal.Generics.R
+                                                                                               Data.Time.LocalTime.Internal.TimeZone.TimeZone))>_R)
+                                                   ; Sub (Sym Rep_ZonedTime)) <x>_N)]
+338f3faebbc9a12ad2daa7a57f0b96e9
+  $fGenericZonedTime_$cto ::
+    GHC.Internal.Generics.Rep ZonedTime x -> ZonedTime
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1!P(L,L)>, CPR: 1, Inline: [1] (sat-args=1),
+   Unfolding: Core: StableUser <1,FalseFalse>
+              \ @x
+                (ds['GHC.Internal.Types.Many] :: GHC.Internal.Generics.Rep
+                                                   ZonedTime x) ->
+              case ds
+                     `cast`
+                   ((Sub Rep_ZonedTime
+                     ; GHC.Internal.Generics.N:M1
+                           <*>_N
+                           <GHC.Internal.Generics.D>_P
+                           <'GHC.Internal.Generics.MetaData
+                              "ZonedTime"
+                              "Data.Time.LocalTime.Internal.ZonedTime"
+                              "time-1.15"
+                              'GHC.Internal.Types.False>_P
+                           <GHC.Internal.Generics.M1
+                              GHC.Internal.Generics.C
+                              ('GHC.Internal.Generics.MetaCons
+                                 "ZonedTime"
+                                 'GHC.Internal.Generics.PrefixI
+                                 'GHC.Internal.Types.True)
+                              (GHC.Internal.Generics.M1
+                                 GHC.Internal.Generics.S
+                                 ('GHC.Internal.Generics.MetaSel
+                                    ('GHC.Internal.Maybe.Just "zonedTimeToLocalTime")
+                                    'GHC.Internal.Generics.NoSourceUnpackedness
+                                    'GHC.Internal.Generics.NoSourceStrictness
+                                    'GHC.Internal.Generics.DecidedLazy)
+                                 (GHC.Internal.Generics.K1
+                                    GHC.Internal.Generics.R
+                                    Data.Time.LocalTime.Internal.LocalTime.LocalTime)
+                               GHC.Internal.Generics.:*: GHC.Internal.Generics.M1
+                                                           GHC.Internal.Generics.S
+                                                           ('GHC.Internal.Generics.MetaSel
+                                                              ('GHC.Internal.Maybe.Just
+                                                                 "zonedTimeZone")
+                                                              'GHC.Internal.Generics.NoSourceUnpackedness
+                                                              'GHC.Internal.Generics.NoSourceStrictness
+                                                              'GHC.Internal.Generics.DecidedLazy)
+                                                           (GHC.Internal.Generics.K1
+                                                              GHC.Internal.Generics.R
+                                                              Data.Time.LocalTime.Internal.TimeZone.TimeZone))>_R
+                     ; GHC.Internal.Generics.N:M1
+                           <*>_N
+                           <GHC.Internal.Generics.C>_P
+                           <'GHC.Internal.Generics.MetaCons
+                              "ZonedTime"
+                              'GHC.Internal.Generics.PrefixI
+                              'GHC.Internal.Types.True>_P
+                           <GHC.Internal.Generics.M1
+                              GHC.Internal.Generics.S
+                              ('GHC.Internal.Generics.MetaSel
+                                 ('GHC.Internal.Maybe.Just "zonedTimeToLocalTime")
+                                 'GHC.Internal.Generics.NoSourceUnpackedness
+                                 'GHC.Internal.Generics.NoSourceStrictness
+                                 'GHC.Internal.Generics.DecidedLazy)
+                              (GHC.Internal.Generics.K1
+                                 GHC.Internal.Generics.R
+                                 Data.Time.LocalTime.Internal.LocalTime.LocalTime)
+                            GHC.Internal.Generics.:*: GHC.Internal.Generics.M1
+                                                        GHC.Internal.Generics.S
+                                                        ('GHC.Internal.Generics.MetaSel
+                                                           ('GHC.Internal.Maybe.Just
+                                                              "zonedTimeZone")
+                                                           'GHC.Internal.Generics.NoSourceUnpackedness
+                                                           'GHC.Internal.Generics.NoSourceStrictness
+                                                           'GHC.Internal.Generics.DecidedLazy)
+                                                        (GHC.Internal.Generics.K1
+                                                           GHC.Internal.Generics.R
+                                                           Data.Time.LocalTime.Internal.TimeZone.TimeZone)>_R) <x>_N) of wild { GHC.Internal.Generics.:*: ds1 ds2 ->
+              ZonedTime
+                ds1
+                  `cast`
+                (GHC.Internal.Generics.N:M1
+                     <*>_N
+                     <GHC.Internal.Generics.S>_P
+                     <'GHC.Internal.Generics.MetaSel
+                        ('GHC.Internal.Maybe.Just "zonedTimeToLocalTime")
+                        'GHC.Internal.Generics.NoSourceUnpackedness
+                        'GHC.Internal.Generics.NoSourceStrictness
+                        'GHC.Internal.Generics.DecidedLazy>_P
+                     <GHC.Internal.Generics.K1
+                        GHC.Internal.Generics.R
+                        Data.Time.LocalTime.Internal.LocalTime.LocalTime>_R <x>_N
+                 ; GHC.Internal.Generics.N:K1
+                       <*>_N
+                       <GHC.Internal.Generics.R>_P
+                       <Data.Time.LocalTime.Internal.LocalTime.LocalTime>_R
+                       <x>_P)
+                ds2
+                  `cast`
+                (GHC.Internal.Generics.N:M1
+                     <*>_N
+                     <GHC.Internal.Generics.S>_P
+                     <'GHC.Internal.Generics.MetaSel
+                        ('GHC.Internal.Maybe.Just "zonedTimeZone")
+                        'GHC.Internal.Generics.NoSourceUnpackedness
+                        'GHC.Internal.Generics.NoSourceStrictness
+                        'GHC.Internal.Generics.DecidedLazy>_P
+                     <GHC.Internal.Generics.K1
+                        GHC.Internal.Generics.R
+                        Data.Time.LocalTime.Internal.TimeZone.TimeZone>_R <x>_N
+                 ; GHC.Internal.Generics.N:K1
+                       <*>_N
+                       <GHC.Internal.Generics.R>_P
+                       <Data.Time.LocalTime.Internal.TimeZone.TimeZone>_R
+                       <x>_P) }]
+955495fb4fd51d2cb68e3867998266f4
+  $fLiftBoxedRepZonedTime :: GHC.Internal.TH.Lift.Lift ZonedTime
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.TH.Lift.C:Lift],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @GHC.Internal.Types.LiftedRep
+                @ZonedTime
+                $fLiftBoxedRepZonedTime_$clift
+                $fLiftBoxedRepZonedTime_$cliftTyped]
+6dfcbcefab319d5b034590fac6364daf
+  $fLiftBoxedRepZonedTime1 :: GHC.Internal.TH.Syntax.Exp
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.TH.Syntax.ConE],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.TH.Syntax.ConE $fLiftBoxedRepZonedTime2]
+b1818ee31de9592f645571de4b2e6bca
+  $fLiftBoxedRepZonedTime2 :: GHC.Internal.TH.Syntax.Name
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.TH.Syntax.Name],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.TH.Syntax.Name
+                $fDataZonedTime17 `cast` (Sym GHC.Internal.TH.Syntax.N:OccName)
+                $fLiftBoxedRepZonedTime3]
+ad9a6236699a6cba4d35f20cfa1cad79
+  $fLiftBoxedRepZonedTime3 :: GHC.Internal.TH.Syntax.NameFlavour
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.TH.Syntax.NameG],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.TH.Syntax.NameG
+                GHC.Internal.TH.Syntax.DataName
+                $fLiftBoxedRepZonedTime5
+                  `cast`
+                (Sym GHC.Internal.TH.Syntax.N:PkgName)
+                $fLiftBoxedRepZonedTime4
+                  `cast`
+                (Sym GHC.Internal.TH.Syntax.N:ModName)]
+5a5f9cfdbca644ef05a448d8f3d9d37e
+  $fLiftBoxedRepZonedTime4 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $trModule2]
+96c19e383e9ccb53ca7ffba4b0d2b03a
+  $fLiftBoxedRepZonedTime5 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $trModule4]
+e9db39db64895bf64a22c4bf809a8b30
+  $fLiftBoxedRepZonedTime_$clift ::
+    GHC.Internal.TH.Syntax.Quote m =>
+    ZonedTime -> m GHC.Internal.TH.Syntax.Exp
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SP(SP(LP(A,L,A,A,A,A),SC(S,C(1,L)),A,L),A)><1!P(MP(L,MP(ML,ML,L)),MP(ML,ML,L))>,
+   Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ @m :: * -> *
+                ($dQuote['GHC.Internal.Types.Many] :: GHC.Internal.TH.Syntax.Quote
+                                                        m)
+                (ds['GHC.Internal.Types.Many] :: ZonedTime) ->
+              case ds of wild { ZonedTime ww ww1 -> $w$clift @m $dQuote ww ww1 }]
+f8a7d33a75fd41c297e851679a30162e
+  $fLiftBoxedRepZonedTime_$cliftTyped ::
+    GHC.Internal.TH.Syntax.Quote m =>
+    ZonedTime -> GHC.Internal.TH.Syntax.Code m ZonedTime
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SP(SP(LP(A,L,A,A,A,A),SC(S,C(1,L)),A,L),A)><1!P(MP(L,MP(ML,ML,L)),MP(ML,ML,L))>,
+   Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ @m :: * -> *
+                ($dQuote['GHC.Internal.Types.Many] :: GHC.Internal.TH.Syntax.Quote
+                                                        m)
+                (ds['GHC.Internal.Types.Many] :: ZonedTime) ->
+              case ds of wild { ZonedTime ww ww1 ->
+              $w$cliftTyped @m $dQuote ww ww1 }]
+022fc61ca7593b5a222ae4eb8f3910c9
+  $fNFDataZonedTime :: Control.DeepSeq.NFData ZonedTime
+  DFunId
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Inline: CONLIKE,
+   Unfolding: Core: StableSystem <0,TrueTrue>
+              Control.DeepSeq.C:NFData @ZonedTime $fNFDataZonedTime_$crnf]
+d8e6e6a9761db190e69bdf9c0af13139
+  $fNFDataZonedTime_$crnf :: ZonedTime -> ()
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1,
+   Strictness: <1!P(1!P(1A,1!P(1!A,1!A,1A)),1!P(1!A,1A,1L))>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: ZonedTime) ->
+              case ds of wild { ZonedTime lt z ->
+              case lt of wild1 { Data.Time.LocalTime.Internal.LocalTime.LocalTime d t ->
+              case d `cast` Data.Time.Calendar.Days.N:Day of v1 { DEFAULT ->
+              case t of wild2 { Data.Time.LocalTime.Internal.TimeOfDay.TimeOfDay h m s ->
+              case h of v2 { GHC.Internal.Types.I# ipv ->
+              case m of v3 { GHC.Internal.Types.I# ipv1 ->
+              case s `cast`
+                   (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P) of nt { DEFAULT ->
+              Data.Time.LocalTime.Internal.TimeZone.$fNFDataTimeZone_$crnf
+                z } } } } } } }]
+f24f68f5e7cecc5a26f04c50c27622ca
+  $fShowUTCTime ::
+    GHC.Internal.Show.Show Data.Time.Clock.Internal.UTCTime.UTCTime
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Show.C:Show], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @Data.Time.Clock.Internal.UTCTime.UTCTime
+                $fShowUTCTime_$cshowsPrec
+                $fShowUTCTime_$cshow
+                $fShowUTCTime_$cshowList]
+8a2d380d391362f6318e3c7277873b2e
+  $fShowUTCTime1 ::
+    Data.Time.Clock.Internal.UTCTime.UTCTime
+    -> GHC.Internal.Base.String -> [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(ML,L)><ML>, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (x['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.UTCTime.UTCTime)
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Base.String)[OneShot] ->
+              case x of wild { Data.Time.Clock.Internal.UTCTime.UTCTime ww ww1 ->
+              $wlvl ww ww1 s }]
+0eb92132631bce674e66cdeb4639d2e5
+  $fShowUTCTime2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> " "#]
+9dce0bce7dd70a25accc0d130f3ef858
+  $fShowUTCTime_$cshow ::
+    Data.Time.Clock.Internal.UTCTime.UTCTime
+    -> GHC.Internal.Base.String
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1!P(ML,L)>,
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (t['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.UTCTime.UTCTime) ->
+              $fShowUTCTime_$cshow1
+                (ZonedTime
+                   (case t of wild { Data.Time.Clock.Internal.UTCTime.UTCTime ww ww1 ->
+                    case Data.Time.LocalTime.Internal.LocalTime.$wutcToLocalTime
+                           Data.Time.LocalTime.Internal.TimeZone.utc
+                           ww
+                           ww1 of wild1 { (#,#) ww2 ww3 ->
+                    Data.Time.LocalTime.Internal.LocalTime.LocalTime ww2 ww3 } })
+                   Data.Time.LocalTime.Internal.TimeZone.utc)]
+af5189e0c2d55f5b1dab6f1221ccdd98
+  $fShowUTCTime_$cshow1 :: ZonedTime -> GHC.Internal.Base.String
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1!P(ML,MP(1L,ML,ML)),MP(ML,A,1L))>, Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: ZonedTime) ->
+              case ds of wild { ZonedTime ww ww1 ->
+              case ww of wild1 { Data.Time.LocalTime.Internal.LocalTime.LocalTime ww2 ww3 ->
+              $w$cshow ww2 ww3 ww1 } }]
+1a18560bc86a015c1dad903bfacfaac3
+  $fShowUTCTime_$cshowList ::
+    [Data.Time.Clock.Internal.UTCTime.UTCTime]
+    -> GHC.Internal.Show.ShowS
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><L>,
+   Unfolding: Core: <vanilla>
+              \ (ls['GHC.Internal.Types.Many] :: [Data.Time.Clock.Internal.UTCTime.UTCTime])
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Base.String) ->
+              GHC.Internal.Show.showList__
+                @Data.Time.Clock.Internal.UTCTime.UTCTime
+                $fShowUTCTime1
+                ls
+                s]
+3474dabe421bc43707d5e452ed18268b
+  $fShowUTCTime_$cshowsPrec ::
+    GHC.Internal.Types.Int
+    -> Data.Time.Clock.Internal.UTCTime.UTCTime
+    -> GHC.Internal.Show.ShowS
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <A><1!P(ML,L)><ML>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int)
+                (x['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.UTCTime.UTCTime)
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Base.String) ->
+              GHC.Internal.Base.++
+                @GHC.Internal.Types.Char
+                ($fShowUTCTime_$cshow1
+                   (ZonedTime
+                      (case x of wild { Data.Time.Clock.Internal.UTCTime.UTCTime ww ww1 ->
+                       case Data.Time.LocalTime.Internal.LocalTime.$wutcToLocalTime
+                              Data.Time.LocalTime.Internal.TimeZone.utc
+                              ww
+                              ww1 of wild1 { (#,#) ww2 ww3 ->
+                       Data.Time.LocalTime.Internal.LocalTime.LocalTime ww2 ww3 } })
+                      Data.Time.LocalTime.Internal.TimeZone.utc))
+                s]
+9c6f7594dc562ece85d69a7ee532c37c
+  $fShowZonedTime :: GHC.Internal.Show.Show ZonedTime
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Show.C:Show], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @ZonedTime
+                $fShowZonedTime_$cshowsPrec
+                $fShowUTCTime_$cshow1
+                $fShowZonedTime_$cshowList]
+0b7475d83f96c24af68401534edeb1de
+  $fShowZonedTime1 ::
+    ZonedTime -> GHC.Internal.Base.String -> [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(1!P(ML,MP(1L,ML,ML)),MP(ML,A,1L))><ML>,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (x['GHC.Internal.Types.Many] :: ZonedTime)
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Base.String)[OneShot] ->
+              GHC.Internal.Base.++
+                @GHC.Internal.Types.Char
+                ($fShowUTCTime_$cshow1 x)
+                s]
+0ccf09cb0bb05869e7da5b87b7e89288
+  $fShowZonedTime_$cshowList ::
+    [ZonedTime] -> GHC.Internal.Show.ShowS
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><L>,
+   Unfolding: Core: <vanilla>
+              \ (ls['GHC.Internal.Types.Many] :: [ZonedTime])
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Base.String) ->
+              GHC.Internal.Show.showList__ @ZonedTime $fShowZonedTime1 ls s]
+c9b5a6dd0d2e09fd54e55b7acfafa422
+  $fShowZonedTime_$cshowsPrec ::
+    GHC.Internal.Types.Int -> ZonedTime -> GHC.Internal.Show.ShowS
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <A><1!P(1!P(ML,MP(1L,ML,ML)),MP(ML,A,1L))><ML>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int)
+                (x['GHC.Internal.Types.Many] :: ZonedTime)
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Base.String) ->
+              GHC.Internal.Base.++
+                @GHC.Internal.Types.Char
+                ($fShowUTCTime_$cshow1 x)
+                s]
+17fa8aca2532c8f3554bd78c5bd50e05
+  $tc'ZonedTime :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                1528484224063207146#Word64
+                16923858789139381683#Word64
+                $trModule
+                $tc'ZonedTime2
+                0#
+                $tc'ZonedTime1]
+057341a6c98f38d2ed4ad62da53bdcd0
+  $tc'ZonedTime1 :: GHC.Internal.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.KindRepFun], Inline: [~]]
+521ad3a83d221c5238963a3e64d1038c
+  $tc'ZonedTime2 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'ZonedTime3]
+35edcb921d28bc4dcb89ed7779a5b196
+  $tc'ZonedTime3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'ZonedTime"#]
+8db6dd3ee76dbb288c41d263565d83a2
+  $tcZonedTime :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                13373689874778013862#Word64
+                5642720643078323537#Word64
+                $trModule
+                $tcZonedTime1
+                0#
+                GHC.Internal.Types.krep$*]
+d5f03afbf0fb0a5283b380f4ac2673a4
+  $tcZonedTime1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $fDataZonedTime18]
+523e7b77f177fed1dfa00a7cb40e3973
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+d7c5d4b76c1a04f2b78d55abcb385211
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+fdba2bfba836955c4fd94d294970bc8c
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "Data.Time.LocalTime.Internal.ZonedTime"#]
+4b64c13267ccd6e6b6fa418c1f33876d
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+601997eb07773fbf12e3c1e0fca649e7
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "time-1.15"#]
+d6da331e9bd217304eac66901012b49f
+  $w$cgmapM ::
+    GHC.Internal.Base.Monad m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> Data.Time.LocalTime.Internal.LocalTime.LocalTime
+    -> Data.Time.LocalTime.Internal.TimeZone.TimeZone
+    -> m ZonedTime
+  StrWork([!])
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <SP(A,SC(S,C(1,L)),A,L)><LC(L,C(1,L))><L><L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonad['GHC.Internal.Types.Many] :: GHC.Internal.Base.Monad m)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> m d)
+                (ww['GHC.Internal.Types.Many] :: Data.Time.LocalTime.Internal.LocalTime.LocalTime)
+                (ww1['GHC.Internal.Types.Many] :: Data.Time.LocalTime.Internal.TimeZone.TimeZone) ->
+              let {
+                lvl11 :: m Data.Time.LocalTime.Internal.TimeZone.TimeZone
+                  NotJoinPoint []
+                = f @Data.Time.LocalTime.Internal.TimeZone.TimeZone
+                    Data.Time.LocalTime.Internal.TimeZone.$fDataTimeZone
+                    ww1
+              } in
+              GHC.Internal.Base.>>=
+                @m
+                $dMonad
+                @(Data.Time.LocalTime.Internal.TimeZone.TimeZone -> ZonedTime)
+                @ZonedTime
+                (let {
+                   lvl12 :: m Data.Time.LocalTime.Internal.LocalTime.LocalTime
+                     NotJoinPoint []
+                   = f @Data.Time.LocalTime.Internal.LocalTime.LocalTime
+                       Data.Time.LocalTime.Internal.LocalTime.$fDataLocalTime
+                       ww
+                 } in
+                 GHC.Internal.Base.>>=
+                   @m
+                   $dMonad
+                   @(Data.Time.LocalTime.Internal.LocalTime.LocalTime
+                     -> Data.Time.LocalTime.Internal.TimeZone.TimeZone -> ZonedTime)
+                   @(Data.Time.LocalTime.Internal.TimeZone.TimeZone -> ZonedTime)
+                   (GHC.Internal.Base.return
+                      @m
+                      $dMonad
+                      @(Data.Time.LocalTime.Internal.LocalTime.LocalTime
+                        -> Data.Time.LocalTime.Internal.TimeZone.TimeZone -> ZonedTime)
+                      $fDataZonedTime1)
+                   (\ (c'['GHC.Internal.Types.Many] :: Data.Time.LocalTime.Internal.LocalTime.LocalTime
+                                                       -> Data.Time.LocalTime.Internal.TimeZone.TimeZone
+                                                       -> ZonedTime) ->
+                    GHC.Internal.Base.>>=
+                      @m
+                      $dMonad
+                      @Data.Time.LocalTime.Internal.LocalTime.LocalTime
+                      @(Data.Time.LocalTime.Internal.TimeZone.TimeZone -> ZonedTime)
+                      lvl12
+                      (\ (x'['GHC.Internal.Types.Many] :: Data.Time.LocalTime.Internal.LocalTime.LocalTime) ->
+                       GHC.Internal.Base.return
+                         @m
+                         $dMonad
+                         @(Data.Time.LocalTime.Internal.TimeZone.TimeZone -> ZonedTime)
+                         (c' x'))))
+                (\ (c'['GHC.Internal.Types.Many] :: Data.Time.LocalTime.Internal.TimeZone.TimeZone
+                                                    -> ZonedTime) ->
+                 GHC.Internal.Base.>>=
+                   @m
+                   $dMonad
+                   @Data.Time.LocalTime.Internal.TimeZone.TimeZone
+                   @ZonedTime
+                   lvl11
+                   (\ (x'['GHC.Internal.Types.Many] :: Data.Time.LocalTime.Internal.TimeZone.TimeZone) ->
+                    GHC.Internal.Base.return @m $dMonad @ZonedTime (c' x')))]
+7ffd5ebfe98455bf20c7faa6f24c538a
+  $w$clift ::
+    GHC.Internal.TH.Syntax.Quote m =>
+    Data.Time.LocalTime.Internal.LocalTime.LocalTime
+    -> Data.Time.LocalTime.Internal.TimeZone.TimeZone
+    -> m GHC.Internal.TH.Syntax.Exp
+  StrWork([!])
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(SP(LP(A,L,A,A,A,A),SC(S,C(1,L)),A,L),A)><MP(L,MP(ML,ML,L))><MP(ML,ML,L)>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dQuote['GHC.Internal.Types.Many] :: GHC.Internal.TH.Syntax.Quote
+                                                        m)
+                (ww['GHC.Internal.Types.Many] :: Data.Time.LocalTime.Internal.LocalTime.LocalTime)
+                (ww1['GHC.Internal.Types.Many] :: Data.Time.LocalTime.Internal.TimeZone.TimeZone) ->
+              GHC.Internal.TH.Lib.appE
+                @m
+                $dQuote
+                (GHC.Internal.TH.Lib.appE
+                   @m
+                   $dQuote
+                   (GHC.Internal.Base.pure
+                      @m
+                      (GHC.Internal.Base.$p1Monad
+                         @m
+                         (GHC.Internal.TH.Syntax.$p1Quote @m $dQuote))
+                      @GHC.Internal.TH.Syntax.Exp
+                      $fLiftBoxedRepZonedTime1)
+                   (Data.Time.LocalTime.Internal.LocalTime.$fLiftBoxedRepLocalTime_$clift
+                      @m
+                      $dQuote
+                      ww))
+                (Data.Time.LocalTime.Internal.TimeZone.$fLiftBoxedRepTimeZone_$clift
+                   @m
+                   $dQuote
+                   ww1)]
+937256baa59113737c4b6ae651fab3f5
+  $w$cliftTyped ::
+    GHC.Internal.TH.Syntax.Quote m =>
+    Data.Time.LocalTime.Internal.LocalTime.LocalTime
+    -> Data.Time.LocalTime.Internal.TimeZone.TimeZone
+    -> GHC.Internal.TH.Syntax.Code m ZonedTime
+  StrWork([!])
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(SP(LP(A,L,A,A,A,A),SC(S,C(1,L)),A,L),A)><MP(L,MP(ML,ML,L))><MP(ML,ML,L)>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dQuote['GHC.Internal.Types.Many] :: GHC.Internal.TH.Syntax.Quote
+                                                        m)
+                (ww['GHC.Internal.Types.Many] :: Data.Time.LocalTime.Internal.LocalTime.LocalTime)
+                (ww1['GHC.Internal.Types.Many] :: Data.Time.LocalTime.Internal.TimeZone.TimeZone) ->
+              let {
+                $dMonad :: GHC.Internal.Base.Monad m NotJoinPoint []
+                = GHC.Internal.TH.Syntax.$p1Quote @m $dQuote
+              } in
+              (GHC.Internal.Base.>>=
+                 @m
+                 $dMonad
+                 @GHC.Internal.TH.Syntax.Exp
+                 @(GHC.Internal.TH.Syntax.TExp ZonedTime)
+                 (GHC.Internal.TH.Lib.appE
+                    @m
+                    $dQuote
+                    (GHC.Internal.TH.Lib.appE
+                       @m
+                       $dQuote
+                       (GHC.Internal.Base.pure
+                          @m
+                          (GHC.Internal.Base.$p1Monad @m $dMonad)
+                          @GHC.Internal.TH.Syntax.Exp
+                          $fLiftBoxedRepZonedTime1)
+                       (case ww of wild { Data.Time.LocalTime.Internal.LocalTime.LocalTime ww2 ww3 ->
+                        Data.Time.LocalTime.Internal.LocalTime.$w$clift
+                          @m
+                          $dQuote
+                          ww2
+                          ww3 }))
+                    (case ww1 of wild { Data.Time.LocalTime.Internal.TimeZone.TimeZone ww2 ww3 ww4 ->
+                     Data.Time.LocalTime.Internal.TimeZone.$w$clift
+                       @m
+                       $dQuote
+                       ww2
+                       ww3
+                       ww4 }))
+                 (\ (e['GHC.Internal.Types.Many] :: GHC.Internal.TH.Syntax.Exp) ->
+                  GHC.Internal.Base.return
+                    @m
+                    $dMonad
+                    @(GHC.Internal.TH.Syntax.TExp ZonedTime)
+                    e `cast`
+                    (Sym (GHC.Internal.TH.Syntax.N:TExp
+                              <GHC.Internal.Types.LiftedRep>_N <ZonedTime>_N))))
+                `cast`
+              (Sym (GHC.Internal.TH.Syntax.N:Code
+                        <m>_R <GHC.Internal.Types.LiftedRep>_N <ZonedTime>_N))]
+352344eeb3500d2d2af325ad430300dd
+  $w$cshow ::
+    Data.Time.Calendar.Days.Day
+    -> Data.Time.LocalTime.Internal.TimeOfDay.TimeOfDay
+    -> Data.Time.LocalTime.Internal.TimeZone.TimeZone
+    -> GHC.Internal.Base.String
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <ML><MP(1L,ML,ML)><MP(ML,A,1L)>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (ww['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day)
+                (ww1['GHC.Internal.Types.Many] :: Data.Time.LocalTime.Internal.TimeOfDay.TimeOfDay)
+                (ww2['GHC.Internal.Types.Many] :: Data.Time.LocalTime.Internal.TimeZone.TimeZone) ->
+              GHC.Internal.Base.++
+                @GHC.Internal.Types.Char
+                (Data.Time.LocalTime.Internal.LocalTime.$w$cshow ww ww1)
+                (GHC.Internal.CString.unpackAppendCString#
+                   $fShowUTCTime2
+                   (case ww2 of wild { Data.Time.LocalTime.Internal.TimeZone.TimeZone ds ds1 ds2 ->
+                    case ds2 of wild1 {
+                      []
+                      -> case ds of wild2 { GHC.Internal.Types.I# ww3 ->
+                         case GHC.Internal.Prim.<# ww3 0# of lwild {
+                           DEFAULT
+                           -> GHC.Internal.Types.:
+                                @GHC.Internal.Types.Char
+                                Data.Time.LocalTime.Internal.TimeZone.$fShowTimeZone9
+                                (Data.Time.LocalTime.Internal.TimeZone.$wshowT
+                                   GHC.Internal.Types.False
+                                   Data.Time.LocalTime.Internal.TimeZone.$fShowTimeZone3
+                                   ww3)
+                           1#
+                           -> GHC.Internal.Types.:
+                                @GHC.Internal.Types.Char
+                                Data.Time.LocalTime.Internal.TimeZone.$fShowTimeZone2
+                                (Data.Time.LocalTime.Internal.TimeZone.$wshowT
+                                   GHC.Internal.Types.False
+                                   Data.Time.LocalTime.Internal.TimeZone.$fShowTimeZone3
+                                   (GHC.Internal.Prim.negateInt# ww3)) } }
+                      : ipv ipv1 -> wild1 } }))]
+dfb55bd0ee5a3e18f1303fe18c8f1954
+  $wgetZonedTime ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          Data.Time.LocalTime.Internal.LocalTime.LocalTime,
+          Data.Time.LocalTime.Internal.TimeZone.TimeZone #)
+  [TagSig: <TagTuple[TagDunno, TagDunno]>,
+   LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                  GHC.Internal.Prim.RealWorld) ->
+              case Data.Time.Clock.Internal.CTimespec.clockGetTime1
+                     Data.Time.Clock.Internal.SystemTime.getSystemTime2
+                     s of ds { (#,#) ipv ipv1 ->
+              case ipv1 of wild { Data.Time.Clock.Internal.CTimespec.MkCTimespec ds1 ds2 ->
+              case ds1
+                     `cast`
+                   GHC.Internal.Foreign.C.Types.N:CTime of wild1 { GHC.Internal.Int.I64# x ->
+              case ds2
+                     `cast`
+                   GHC.Internal.Foreign.C.Types.N:CLong of wild2 { GHC.Internal.Int.I64# x1 ->
+              case Data.Time.Clock.System.$wsystemToUTCTime
+                     x
+                     (GHC.Internal.Prim.wordToWord32#
+                        (GHC.Internal.Prim.int2Word#
+                           (GHC.Internal.Prim.int64ToInt# x1))) of wild4 { (#,#) ww2 ww3 ->
+              case Data.Fixed.$fRealFracFixed_$cfloor
+                     @(*)
+                     @Data.Fixed.E12
+                     (Data.Fixed.C:HasResolution
+                        @(*)
+                        @Data.Fixed.E12
+                        Data.Fixed.$fHasResolutionTYPEE12_$cresolution)
+                     @GHC.Internal.Int.Int64
+                     GHC.Internal.Int.$fIntegralInt64
+                     (Data.Time.Clock.POSIX.$wutcTimeToPOSIXSeconds ww2 ww3)
+                       `cast`
+                     Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime of wild7 { GHC.Internal.Int.I64# x2 ->
+              case Data.Time.LocalTime.Internal.Foreign.getCurrentTimeZone2
+                     wild7 `cast` (Sym GHC.Internal.Foreign.C.Types.N:CTime)
+                     ipv of ds4 { (#,#) ipv2 ipv3 ->
+              (# ipv2,
+                 case Data.Time.LocalTime.Internal.LocalTime.$wutcToLocalTime
+                        ipv3
+                        ww2
+                        ww3 of wild8 { (#,#) ww1 ww5 ->
+                 Data.Time.LocalTime.Internal.LocalTime.LocalTime ww1 ww5 },
+                 ipv3 #) } } } } } } }]
+adbfd64e75a0f08f3dde60621e8c6f79
+  $wlvl ::
+    Data.Time.Calendar.Days.Day
+    -> Data.Time.Clock.Internal.DiffTime.DiffTime
+    -> GHC.Internal.Base.String
+    -> [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3, Strictness: <ML><L><ML>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (ww['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day)
+                (ww1['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.DiffTime.DiffTime)
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Base.String)[OneShot] ->
+              case Data.Time.LocalTime.Internal.LocalTime.$wutcToLocalTime
+                     Data.Time.LocalTime.Internal.TimeZone.utc
+                     ww
+                     ww1 of wild1 { (#,#) ww2 ww3 ->
+              GHC.Internal.Base.++
+                @GHC.Internal.Types.Char
+                ($w$cshow ww2 ww3 Data.Time.LocalTime.Internal.TimeZone.utc)
+                s }]
+3b0298a7134715b40a02c4c341675552
+  $wutcToLocalZonedTime ::
+    Data.Time.Calendar.Days.Day
+    -> Data.Time.Clock.Internal.DiffTime.DiffTime
+    -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          Data.Time.LocalTime.Internal.LocalTime.LocalTime,
+          Data.Time.LocalTime.Internal.TimeZone.TimeZone #)
+  StrWork([!, !])
+  [TagSig: <TagTuple[TagDunno, TagDunno]>,
+   LambdaFormInfo: LFReEntrant 3, Arity: 3, Strictness: <SL><SL><L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (ww['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day)
+                (ww1['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.DiffTime.DiffTime)
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                  GHC.Internal.Prim.RealWorld) ->
+              case Data.Fixed.$fRealFracFixed_$cfloor
+                     @(*)
+                     @Data.Fixed.E12
+                     (Data.Fixed.C:HasResolution
+                        @(*)
+                        @Data.Fixed.E12
+                        Data.Fixed.$fHasResolutionTYPEE12_$cresolution)
+                     @GHC.Internal.Int.Int64
+                     GHC.Internal.Int.$fIntegralInt64
+                     (Data.Time.Clock.POSIX.$wutcTimeToPOSIXSeconds ww ww1)
+                       `cast`
+                     Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime of wild1 { GHC.Internal.Int.I64# x ->
+              case Data.Time.LocalTime.Internal.Foreign.getCurrentTimeZone2
+                     wild1 `cast` (Sym GHC.Internal.Foreign.C.Types.N:CTime)
+                     s of ds1 { (#,#) ipv ipv1 ->
+              (# ipv,
+                 case Data.Time.LocalTime.Internal.LocalTime.$wutcToLocalTime
+                        ipv1
+                        ww
+                        ww1 of wild2 { (#,#) ww2 ww3 ->
+                 Data.Time.LocalTime.Internal.LocalTime.LocalTime ww2 ww3 },
+                 ipv1 #) } }]
+0b0c4bf340e8ca6ecb9937ef01d9879d
+  axiom Rep_ZonedTime ::
+      GHC.Internal.Generics.Rep ZonedTime
+        = GHC.Internal.Generics.D1
+            ('GHC.Internal.Generics.MetaData
+               "ZonedTime"
+               "Data.Time.LocalTime.Internal.ZonedTime"
+               "time-1.15"
+               'GHC.Internal.Types.False)
+            (GHC.Internal.Generics.C1
+               ('GHC.Internal.Generics.MetaCons
+                  "ZonedTime"
+                  'GHC.Internal.Generics.PrefixI
+                  'GHC.Internal.Types.True)
+               (GHC.Internal.Generics.S1
+                  ('GHC.Internal.Generics.MetaSel
+                     ('GHC.Internal.Maybe.Just "zonedTimeToLocalTime")
+                     'GHC.Internal.Generics.NoSourceUnpackedness
+                     'GHC.Internal.Generics.NoSourceStrictness
+                     'GHC.Internal.Generics.DecidedLazy)
+                  (GHC.Internal.Generics.Rec0
+                     Data.Time.LocalTime.Internal.LocalTime.LocalTime)
+                GHC.Internal.Generics.:*: GHC.Internal.Generics.S1
+                                            ('GHC.Internal.Generics.MetaSel
+                                               ('GHC.Internal.Maybe.Just "zonedTimeZone")
+                                               'GHC.Internal.Generics.NoSourceUnpackedness
+                                               'GHC.Internal.Generics.NoSourceStrictness
+                                               'GHC.Internal.Generics.DecidedLazy)
+                                            (GHC.Internal.Generics.Rec0
+                                               Data.Time.LocalTime.Internal.TimeZone.TimeZone)))
+03fc3d3ea9e088397c3032df1ee9941a
+  type ZonedTime :: *
+  data ZonedTime
+    = ZonedTime {zonedTimeToLocalTime :: Data.Time.LocalTime.Internal.LocalTime.LocalTime,
+                 zonedTimeZone :: Data.Time.LocalTime.Internal.TimeZone.TimeZone}
+b1ea6c3393d002aa4a40a4537e8ea485
+  getZonedTime :: GHC.Internal.Types.IO ZonedTime
+  [TagSig: <TagTuple[TagProper]>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <L>, CPR: 1(, 1),
+   Unfolding: Core: <vanilla>
+              getZonedTime1 `cast` (Sym (GHC.Internal.Types.N:IO <ZonedTime>_R))]
+5d15d76550a1798b91e447a77ee60c8b
+  getZonedTime1 ::
+    GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          ZonedTime #)
+  [TagSig: <TagTuple[TagProper]>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <L>, CPR: 1(, 1), Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                  GHC.Internal.Prim.RealWorld) ->
+              case $wgetZonedTime s of wild { (#,,#) ww ww1 ww2 ->
+              (# ww, ZonedTime ww1 ww2 #) }]
+a2c0911efe234ae3216659c89159c7ba
+  utcToLocalZonedTime ::
+    Data.Time.Clock.Internal.UTCTime.UTCTime
+    -> GHC.Internal.Types.IO ZonedTime
+  [TagSig: <TagTuple[TagProper]>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1!P(SL,SL)><L>, CPR: 1(, 1),
+   Unfolding: Core: <vanilla>
+              utcToLocalZonedTime1
+                `cast`
+              (<Data.Time.Clock.Internal.UTCTime.UTCTime>_R
+               %<'GHC.Internal.Types.Many>_N ->_R Sym (GHC.Internal.Types.N:IO
+                                                           <ZonedTime>_R))]
+67c0424c68358110a9b8574a8643901c
+  utcToLocalZonedTime1 ::
+    Data.Time.Clock.Internal.UTCTime.UTCTime
+    -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          ZonedTime #)
+  [TagSig: <TagTuple[TagProper]>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1!P(SL,SL)><L>, CPR: 1(, 1), Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (t['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.UTCTime.UTCTime)
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                  GHC.Internal.Prim.RealWorld) ->
+              case t of wild { Data.Time.Clock.Internal.UTCTime.UTCTime ww ww1 ->
+              case $wutcToLocalZonedTime
+                     ww
+                     ww1
+                     s of wild1 { (#,,#) ww2 ww3 ww4 ->
+              (# ww2, ZonedTime ww3 ww4 #) } }]
+b6768b175f21f48f17fbf5b9701bafb9
+  utcToZonedTime ::
+    Data.Time.LocalTime.Internal.TimeZone.TimeZone
+    -> Data.Time.Clock.Internal.UTCTime.UTCTime -> ZonedTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <L><MP(ML,L)>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (zone['GHC.Internal.Types.Many] :: Data.Time.LocalTime.Internal.TimeZone.TimeZone)
+                (time['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.UTCTime.UTCTime) ->
+              ZonedTime
+                (Data.Time.LocalTime.Internal.LocalTime.utcToLocalTime zone time)
+                zone]
+6a366ad93ec573c317ffbc11f8c576e4
+  zonedTimeToLocalTime ::
+    ZonedTime -> Data.Time.LocalTime.Internal.LocalTime.LocalTime
+  RecSel Left ZonedTime
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1!P(L,L),A)>, CPR: 1,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: ZonedTime) ->
+              case ds of wild { ZonedTime ds1 ds2 -> ds1 }]
+1b9d05edd52bca6f109a2132bfacf483
+  zonedTimeToUTC ::
+    ZonedTime -> Data.Time.Clock.Internal.UTCTime.UTCTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1!P(ML,MP(ML,ML,L)),MP(1L,A,A))>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: ZonedTime) ->
+              case ds of wild { ZonedTime t zone ->
+              Data.Time.LocalTime.Internal.LocalTime.localTimeToUTC zone t }]
+2277ac3e91156c63549acdf2c61d70b5
+  zonedTimeZone ::
+    ZonedTime -> Data.Time.LocalTime.Internal.TimeZone.TimeZone
+  RecSel Left ZonedTime
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(A,1!P(L,L,L))>, CPR: 1,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: ZonedTime) ->
+              case ds of wild { ZonedTime ds1 ds2 -> ds2 }]
+instance [safe] GHC.Internal.Data.Data.Data [ZonedTime]
+  = $fDataZonedTime
+instance [safe] GHC.Internal.Generics.Generic [ZonedTime]
+  = $fGenericZonedTime
+instance [safe] GHC.Internal.TH.Lift.Lift [GHC.Internal.Types.BoxedRep,
+                                           ZonedTime]
+  = $fLiftBoxedRepZonedTime
+instance [safe] Control.DeepSeq.NFData [ZonedTime]
+  = $fNFDataZonedTime
+instance [safe] [orphan] GHC.Internal.Show.Show [Data.Time.Clock.Internal.UTCTime.UTCTime]
+  = $fShowUTCTime
+instance [safe] GHC.Internal.Show.Show [ZonedTime]
+  = $fShowZonedTime
+family instance GHC.Internal.Generics.Rep [ZonedTime]
+  = Rep_ZonedTime
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: safe
+require own pkg trusted: True
+docs:
+  Nothing
+extensible fields:
+

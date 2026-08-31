@@ -1,0 +1,3599 @@
+{
+  "schema_version": 1,
+  "kind": "minority-per-seed",
+  "n": 16,
+  "rows": [
+    {
+      "idx": 0,
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Calendar/MonthDay.hi",
+      "pkg": "time-1.15",
+      "seed_class": "build_build_9084_abi_iface_divergence_no_out_token",
+      "iface_version": "9084",
+      "reader": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc",
+      "show_ok": true,
+      "deps_equal": true,
+      "n_imports": 8,
+      "differing_hash_fields": [
+        "ABI hash",
+        "interface hash"
+      ],
+      "equal_hash_fields": [
+        "export-list hash",
+        "flag hash",
+        "hpc_hash",
+        "opt_hash",
+        "orphan hash",
+        "plugin_hash",
+        "src_hash"
+      ],
+      "hashes_baseline": {
+        "interface hash": "3be74f08b3f8120160f03f629f7f66ec",
+        "ABI hash": "d84f6124f5dd9f88da498ca4df964375",
+        "export-list hash": "bcdaefa9c541175981b9becda75feba7",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag hash": "40868a0d2cce02abd10884f9ac5d588a",
+        "opt_hash": "2baa0e49ee665c1a3b757eaa86d4f5f6",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "src_hash": "66d61bb5504ff6947681c691b5ba2acc"
+      },
+      "hashes_check": {
+        "interface hash": "b06e3680c128886f127260f31c97da5b",
+        "ABI hash": "fde36ecd2a8ee9512de7ca25b32718c5",
+        "export-list hash": "bcdaefa9c541175981b9becda75feba7",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag hash": "40868a0d2cce02abd10884f9ac5d588a",
+        "opt_hash": "2baa0e49ee665c1a3b757eaa86d4f5f6",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "src_hash": "66d61bb5504ff6947681c691b5ba2acc"
+      },
+      "n_norm_line_diffs": 12,
+      "norm_line_diff_kinds": {
+        "iface_hash": 1,
+        "abi_hash": 1,
+        "fingerprint_line": 10
+      },
+      "norm_line_diffs": [
+        {
+          "line": 8,
+          "kind": "iface_hash",
+          "anchor": "interface Data.Time.Calendar.MonthDay 9084",
+          "b": "interface hash: 3be74f08b3f8120160f03f629f7f66ec",
+          "c": "interface hash: b06e3680c128886f127260f31c97da5b"
+        },
+        {
+          "line": 9,
+          "kind": "abi_hash",
+          "anchor": "interface hash: 3be74f08b3f8120160f03f629f7f66ec",
+          "b": "ABI hash: d84f6124f5dd9f88da498ca4df964375",
+          "c": "ABI hash: fde36ecd2a8ee9512de7ca25b32718c5"
+        },
+        {
+          "line": 141,
+          "kind": "fingerprint_line",
+          "anchor": "Strictness: <1L><L>, Inline: [2]]",
+          "b": "0b73f52ee92bd0a6da2369e67ec4af9c",
+          "c": "d843a13179774852d32f241b255acb4e"
+        },
+        {
+          "line": 213,
+          "kind": "fingerprint_line",
+          "anchor": "1# -> $j 1# }]",
+          "b": "7c0dbb9bda0842bec213c8c29d9dea72",
+          "c": "52606f214384fa7933db378dee5a37cf"
+        },
+        {
+          "line": 295,
+          "kind": "fingerprint_line",
+          "anchor": "1# -> GHC.Maybe.Nothing @Data.Time.Calendar.Types.DayOfYear }]",
+          "b": "443a9372b3378a719928bde8f1276277",
+          "c": "a2c2101421c1c50b76d1a0c79fc6d33a"
+        },
+        {
+          "line": 486,
+          "kind": "fingerprint_line",
+          "anchor": "dayOfYearToMonthAndDay10]",
+          "b": "3bf59b35fe4deffa6319998d7765ef5b",
+          "c": "3cc591a04502381131c71c5acbf6fa98"
+        },
+        {
+          "line": 502,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Types.I# ww2 } } }]",
+          "b": "358b1e0f5210da81db459dec956a505a",
+          "c": "e17032c9bc1b00383739c1ca7135295f"
+        },
+        {
+          "line": 520,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> \"!!\"#]",
+          "b": "2a961972143a5d0a83eed83a099c0756",
+          "c": "678a7b6b47156fc2d801d8edc6d22d17"
+        },
+        {
+          "line": 548,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> GHC.Types.I# 88#]",
+          "b": "c7756549d3b8a70f30130ae59a988cb0",
+          "c": "a61e8d9fdc8b09d63de85f26ec409c79"
+        },
+        {
+          "line": 553,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.CString.unpackCString# monthAndDayToDayOfYear7]",
+          "b": "fff439bd67fe37e90fe2e0e6ff86fb07",
+          "c": "8756aee65df438e6e91afea523125539"
+        },
+        {
+          "line": 566,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> GHC.CString.unpackCString# $trModule4]",
+          "b": "f6272349206d989b7d378848dd94e2b6",
+          "c": "be15c37dddcf99beed501c9c2cb71cc6"
+        },
+        {
+          "line": 580,
+          "kind": "fingerprint_line",
+          "anchor": "$wmonthAndDayToDayOfYearValid isLeap ww day }]",
+          "b": "0c7e4634055787987a3c6aa2f7e74e54",
+          "c": "15225f139b454a6d1580a53a93b3cb17"
+        }
+      ],
+      "src_md5_equal": true,
+      "src_path": "stage2/src/time-1.15/lib/Data/Time/Calendar/MonthDay.hs",
+      "o_md5_equal": true,
+      "o_md5": "d7acbfeffc817addc4c68d64f10a3f59",
+      "hi_md5_baseline": "9fa972982168c1b9c936e090f6d4604a",
+      "hi_md5_check": "bb36807b8ba98d89a40d702c65f035b3",
+      "hi_embeds": {
+        "baseline_hi_bh": 1,
+        "baseline_hi_ch": 0,
+        "check_hi_bh": 1,
+        "check_hi_ch": 0
+      },
+      "cabal_macros_equal": null,
+      "channel_n_paired_equal": 3,
+      "channel_n_paired_differ": 0,
+      "channel_differing_sample": [],
+      "prior_seed_class_refined": "probe_failure"
+    },
+    {
+      "idx": 1,
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Format.hi",
+      "pkg": "time-1.15",
+      "seed_class": "self_consistent_no_out_usagefile_token",
+      "iface_version": "9140",
+      "reader": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "show_ok": true,
+      "deps_equal": true,
+      "n_imports": 19,
+      "differing_hash_fields": [
+        "ABI hash",
+        "interface hash"
+      ],
+      "equal_hash_fields": [
+        "export avails hash",
+        "flags: fingerprint",
+        "hpc hash",
+        "opt hash",
+        "orphan hash",
+        "orphan-like hash",
+        "plugin hash",
+        "src hash"
+      ],
+      "hashes_baseline": {
+        "ABI hash": "8cfa9dba3181793e9fe3aaa9500be411",
+        "interface hash": "4f01335fede2d6e7860212a6283628a9",
+        "export avails hash": "2d9698168d6a02863e3bdbce232103af",
+        "orphan-like hash": "b80615a90826e127c3ea8e27d6976c1e",
+        "src hash": "e3b4f9331bb3792886b33a2121f46f29",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "hashes_check": {
+        "ABI hash": "d08c87c75ce7b86ab09930d77db3d2b9",
+        "interface hash": "6e98759c5568b586b56005cea024a1f7",
+        "export avails hash": "2d9698168d6a02863e3bdbce232103af",
+        "orphan-like hash": "b80615a90826e127c3ea8e27d6976c1e",
+        "src hash": "e3b4f9331bb3792886b33a2121f46f29",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "n_norm_line_diffs": 10,
+      "norm_line_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "fingerprint_line": 8
+      },
+      "norm_line_diffs": [
+        {
+          "line": 8,
+          "kind": "abi_hash",
+          "anchor": "interface Data.Format [self-recomp] 9140",
+          "b": "ABI hash: 8cfa9dba3181793e9fe3aaa9500be411",
+          "c": "ABI hash: d08c87c75ce7b86ab09930d77db3d2b9"
+        },
+        {
+          "line": 9,
+          "kind": "iface_hash",
+          "anchor": "ABI hash: 8cfa9dba3181793e9fe3aaa9500be411",
+          "b": "interface hash: 4f01335fede2d6e7860212a6283628a9",
+          "c": "interface hash: 6e98759c5568b586b56005cea024a1f7"
+        },
+        {
+          "line": 1291,
+          "kind": "fingerprint_line",
+          "anchor": "MkFormat @a ww2 ww3 } }]",
+          "b": "7acc0784f8a98dd5182110382258ae05",
+          "c": "afafa575a062313910d3c30378e7a9ca"
+        },
+        {
+          "line": 1479,
+          "kind": "fingerprint_line",
+          "anchor": "MkFormat @t ww ww1 }]",
+          "b": "1fdc0357d36fb96906e9dde6d82ebb4e",
+          "c": "2b659a3569e3eaa5a2a3112f5ef1e6ef"
+        },
+        {
+          "line": 1555,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> \"no parse of \"#]",
+          "b": "0239626fafd2884d3c671856f933bf91",
+          "c": "c6b6a228c7f08ab49a93b44a63e44974"
+        },
+        {
+          "line": 1564,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Stack.Types.EmptyCallStack]",
+          "b": "ff5596dd3d1d10a160c972ad28b14614",
+          "c": "5879829cd08d48a072af4d1830901123"
+        },
+        {
+          "line": 1581,
+          "kind": "fingerprint_line",
+          "anchor": "Strictness: <1L>]",
+          "b": "04c4fa403a75614182a6613b9ce5cc69",
+          "c": "d88568d0cc0d9b40c6eaff6c88accfbb"
+        },
+        {
+          "line": 1590,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Stack.Types.EmptyCallStack]",
+          "b": "4e1af32e3f003e3b78d5f4eaeb788114",
+          "c": "7e2ef9a30c9a91271812991084509181"
+        },
+        {
+          "line": 1603,
+          "kind": "fingerprint_line",
+          "anchor": "18#]",
+          "b": "749cf6cc1c19c2a01b59f30044f9b989",
+          "c": "423cdf84ce93bc84665f59906036014d"
+        },
+        {
+          "line": 1608,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.CString.unpackCString# parseReader5]",
+          "b": "b2bbc35eeaa1fb88bda1044a33408eb9",
+          "c": "851caf35dc3b210c1aa24f835c74674d"
+        }
+      ],
+      "src_md5_equal": true,
+      "src_path": "stage2/src/time-1.15/lib/Data/Format.hs",
+      "o_md5_equal": true,
+      "o_md5": "2681c4530b1c0e8f0ccd2599222db116",
+      "hi_md5_baseline": "ab39782bba5f92b815f161e2e03955ed",
+      "hi_md5_check": "addcb3acc1dd6f4d14c98a271187e88c",
+      "hi_embeds": {
+        "baseline_hi_bh": 1,
+        "baseline_hi_ch": 0,
+        "check_hi_bh": 1,
+        "check_hi_ch": 0
+      },
+      "cabal_macros_equal": true,
+      "channel_n_paired_equal": 3,
+      "channel_n_paired_differ": 0,
+      "channel_differing_sample": [],
+      "prior_seed_class_refined": "self_consistent_no_out_usagefile_token",
+      "cabal_macros_rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/autogen/cabal_macros.h"
+    },
+    {
+      "idx": 2,
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Calendar/Easter.hi",
+      "pkg": "time-1.15",
+      "seed_class": "self_consistent_no_out_usagefile_token",
+      "iface_version": "9140",
+      "reader": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "show_ok": true,
+      "deps_equal": true,
+      "n_imports": 5,
+      "differing_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "equal_hash_fields": [
+        "export avails hash",
+        "flags: fingerprint",
+        "hpc hash",
+        "opt hash",
+        "orphan hash",
+        "plugin hash",
+        "src hash"
+      ],
+      "hashes_baseline": {
+        "ABI hash": "ab970e381285fe3b41f19c67a077661b",
+        "interface hash": "db9f163196449afbc2cc3ab3fc156db9",
+        "export avails hash": "50084afce6bd16f93bbbd7f92a15d9c9",
+        "orphan-like hash": "0d12db46e3ba456a01e8f4dee3bfd079",
+        "src hash": "9b0dd7595adf0be3949422abffe8af1f",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "hashes_check": {
+        "ABI hash": "71dee4bb9373652c2a2a6991780a3f20",
+        "interface hash": "523bf1e6269abc768e68587992762da4",
+        "export avails hash": "50084afce6bd16f93bbbd7f92a15d9c9",
+        "orphan-like hash": "14ad7e95e0b6b3d950d88764dcceec82",
+        "src hash": "9b0dd7595adf0be3949422abffe8af1f",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "n_norm_line_diffs": 13,
+      "norm_line_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "orphan_hash": 2,
+        "other": 5,
+        "fingerprint_line": 4
+      },
+      "norm_line_diffs": [
+        {
+          "line": 8,
+          "kind": "abi_hash",
+          "anchor": "interface Data.Time.Calendar.Easter [self-recomp] 9140",
+          "b": "ABI hash: ab970e381285fe3b41f19c67a077661b",
+          "c": "ABI hash: 71dee4bb9373652c2a2a6991780a3f20"
+        },
+        {
+          "line": 9,
+          "kind": "iface_hash",
+          "anchor": "ABI hash: ab970e381285fe3b41f19c67a077661b",
+          "b": "interface hash: db9f163196449afbc2cc3ab3fc156db9",
+          "c": "interface hash: 523bf1e6269abc768e68587992762da4"
+        },
+        {
+          "line": 11,
+          "kind": "orphan_hash",
+          "anchor": "export avails hash: 50084afce6bd16f93bbbd7f92a15d9c9",
+          "b": "orphan-like hash: 0d12db46e3ba456a01e8f4dee3bfd079",
+          "c": "orphan-like hash: 14ad7e95e0b6b3d950d88764dcceec82"
+        },
+        {
+          "line": 24,
+          "kind": "other",
+          "anchor": "import safe GHC.Internal.Real db735ff2933c937dc48d6dde9e84ee33,",
+          "b": "import safe time-1.15:Data.Time.Calendar d18ab4ffc74782b4214356d2d766ee93",
+          "c": "import safe time-1.15:Data.Time.Calendar c28f1f0a58aded7f07081ab422ffdf89"
+        },
+        {
+          "line": 25,
+          "kind": "orphan_hash",
+          "anchor": "import safe time-1.15:Data.Time.Calendar d18ab4ffc74782b4214356d2d766ee93",
+          "b": "exports: {orphan_like: 0d12db46e3ba456a01e8f4dee3bfd079 , imported avails: {implicit: aafef5c5e7346be0460edefcc8d47db5}},",
+          "c": "exports: {orphan_like: 14ad7e95e0b6b3d950d88764dcceec82 , imported avails: {implicit: aafef5c5e7346be0460edefcc8d47db5}},"
+        },
+        {
+          "line": 30,
+          "kind": "other",
+          "anchor": "toModifiedJulianDay a6a36dcc8427e5dc6191f33694aab98a,",
+          "b": "import safe time-1.15:Data.Time.Calendar.Gregorian aad130f72499d426b87c8f0014f58b9a",
+          "c": "import safe time-1.15:Data.Time.Calendar.Gregorian 554ff2b74fd499140b8ebebce453fea0"
+        },
+        {
+          "line": 31,
+          "kind": "other",
+          "anchor": "import safe time-1.15:Data.Time.Calendar.Gregorian aad130f72499d426b87c8f0014f58b9a",
+          "b": "fromGregorian b1b4c21dbf91a2eec1fe57c3fff0dcf2,",
+          "c": "fromGregorian a3fa8fd85783dc2e7ac3e000856fbe2c,"
+        },
+        {
+          "line": 32,
+          "kind": "other",
+          "anchor": "fromGregorian b1b4c21dbf91a2eec1fe57c3fff0dcf2,",
+          "b": "import safe time-1.15:Data.Time.Calendar.Julian bbf878d095f3f52c529324452d1381bc",
+          "c": "import safe time-1.15:Data.Time.Calendar.Julian 64305a8afa22c6bfbd25eee2b2ace68c"
+        },
+        {
+          "line": 34,
+          "kind": "other",
+          "anchor": "exports: {orphan_like: ffe9b47036a5c78f285676deb3d402c6 , imported avails: {implicit: ee96604567d5b2bd10c5371cbcbdf795}}",
+          "b": "fromJulian 8775724da346ba6750a961c871b00ef5,",
+          "c": "fromJulian c985767ac8951b6c162e1a89d5c18c5d,"
+        },
+        {
+          "line": 150,
+          "kind": "fingerprint_line",
+          "anchor": "[LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <SL>]",
+          "b": "e8a207a25c284f4b37e373d253844067",
+          "c": "747bd800d400863c649427cd784a0975"
+        },
+        {
+          "line": 159,
+          "kind": "fingerprint_line",
+          "anchor": "%<'GHC.Internal.Types.Many>_N ->_R Sym Data.Time.Calendar.Days.N:Day)]",
+          "b": "f28f2e67139ddba5c0b4ec564f3bedf4",
+          "c": "40ab77bcf39345b2e37cadfa58eb66a9"
+        },
+        {
+          "line": 168,
+          "kind": "fingerprint_line",
+          "anchor": "(orthodoxEaster2 x) `cast` (Sym Data.Time.Calendar.Days.N:Day)]",
+          "b": "76040efe2be5577ee989781c16e5c91e",
+          "c": "49962324d7888cf59c4c6d42a74887e2"
+        },
+        {
+          "line": 229,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 14#]",
+          "b": "4ad3e2a8b590ede738d276eb29cb5097",
+          "c": "53ee3dd2c08296213a0d5e3e40a245c8"
+        }
+      ],
+      "src_md5_equal": true,
+      "src_path": "stage2/src/time-1.15/lib/Data/Time/Calendar/Easter.hs",
+      "o_md5_equal": true,
+      "o_md5": "d6242f6c57c25dcc97fddc9152cf816a",
+      "hi_md5_baseline": "73b7c95cb8a3b03ffa3b23ed50b1d909",
+      "hi_md5_check": "5fce6453ac7c7f968fed816af0dceaae",
+      "hi_embeds": {
+        "baseline_hi_bh": 0,
+        "baseline_hi_ch": 0,
+        "check_hi_bh": 0,
+        "check_hi_ch": 0
+      },
+      "cabal_macros_equal": null,
+      "channel_n_paired_equal": 3,
+      "channel_n_paired_differ": 0,
+      "channel_differing_sample": [],
+      "prior_seed_class_refined": "self_consistent_no_out_usagefile_token"
+    },
+    {
+      "idx": 3,
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Calendar/Gregorian.hi",
+      "pkg": "time-1.15",
+      "seed_class": "self_consistent_no_out_usagefile_token",
+      "iface_version": "9140",
+      "reader": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "show_ok": true,
+      "deps_equal": true,
+      "n_imports": 7,
+      "differing_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan hash",
+        "orphan-like hash"
+      ],
+      "equal_hash_fields": [
+        "export avails hash",
+        "flags: fingerprint",
+        "hpc hash",
+        "opt hash",
+        "plugin hash",
+        "src hash"
+      ],
+      "hashes_baseline": {
+        "ABI hash": "aad130f72499d426b87c8f0014f58b9a",
+        "interface hash": "7b8c89de31995033b2b925fdb2d96322",
+        "export avails hash": "f4ef8a30f2926d9963876b1ab6bf4460",
+        "orphan-like hash": "353d70488249d8fa72be8c1e41a50bed",
+        "src hash": "9211d84fca9b4f7cdc081132722bda7a",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "a3d7d47f5148b382c66de2c58218f8ca"
+      },
+      "hashes_check": {
+        "ABI hash": "554ff2b74fd499140b8ebebce453fea0",
+        "interface hash": "ba55de3d0dd93bf26758ebf0a80da231",
+        "export avails hash": "f4ef8a30f2926d9963876b1ab6bf4460",
+        "orphan-like hash": "45b905219ab22b463171955a91dc8c02",
+        "src hash": "9211d84fca9b4f7cdc081132722bda7a",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "9928e5466c25ee07bc784e3fb3ed21fa"
+      },
+      "n_norm_line_diffs": 26,
+      "norm_line_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "orphan_hash": 2,
+        "other": 4,
+        "fingerprint_line": 18
+      },
+      "norm_line_diffs": [
+        {
+          "line": 8,
+          "kind": "abi_hash",
+          "anchor": "interface Data.Time.Calendar.Gregorian [self-recomp] [orphan module] 9140",
+          "b": "ABI hash: aad130f72499d426b87c8f0014f58b9a",
+          "c": "ABI hash: 554ff2b74fd499140b8ebebce453fea0"
+        },
+        {
+          "line": 9,
+          "kind": "iface_hash",
+          "anchor": "ABI hash: aad130f72499d426b87c8f0014f58b9a",
+          "b": "interface hash: 7b8c89de31995033b2b925fdb2d96322",
+          "c": "interface hash: ba55de3d0dd93bf26758ebf0a80da231"
+        },
+        {
+          "line": 11,
+          "kind": "orphan_hash",
+          "anchor": "export avails hash: f4ef8a30f2926d9963876b1ab6bf4460",
+          "b": "orphan-like hash: 353d70488249d8fa72be8c1e41a50bed",
+          "c": "orphan-like hash: 45b905219ab22b463171955a91dc8c02"
+        },
+        {
+          "line": 36,
+          "kind": "other",
+          "anchor": "diffDays 2abc350e03b65bba4f025abe174f2926,",
+          "b": "import safe time-1.15:Data.Time.Calendar.MonthDay 75b149cd421b11fbf3018bff8d9e26e0",
+          "c": "import safe time-1.15:Data.Time.Calendar.MonthDay 13a4fbc791c3aa935355a96f377da01d"
+        },
+        {
+          "line": 39,
+          "kind": "other",
+          "anchor": "dayOfYearToMonthAndDay 78a1fc9ddf29cff13bff58380ea8608b",
+          "b": "monthAndDayToDayOfYear c681acae7a40284b323203768b6dfb90",
+          "c": "monthAndDayToDayOfYear 2e7fe908df9a653adacc2cc379a03600"
+        },
+        {
+          "line": 40,
+          "kind": "other",
+          "anchor": "monthAndDayToDayOfYear c681acae7a40284b323203768b6dfb90",
+          "b": "monthAndDayToDayOfYearValid 57eece06247764ec14acd73cec4f77c7",
+          "c": "monthAndDayToDayOfYearValid 4a5d1aa6fade25202dd9d82085874a36"
+        },
+        {
+          "line": 41,
+          "kind": "other",
+          "anchor": "monthAndDayToDayOfYearValid 57eece06247764ec14acd73cec4f77c7",
+          "b": "monthLength 033d79e28371867dd3423a05539391d0,",
+          "c": "monthLength 1c9906e07b81f331aa64ab0e2ccf8bf4,"
+        },
+        {
+          "line": 58,
+          "kind": "orphan_hash",
+          "anchor": "Year 23b18a55679d8bfa03293156da6ac2aa]",
+          "b": "orphan hash: a3d7d47f5148b382c66de2c58218f8ca",
+          "c": "orphan hash: 9928e5466c25ee07bc784e3fb3ed21fa"
+        },
+        {
+          "line": 102,
+          "kind": "fingerprint_line",
+          "anchor": "Data.Time.Calendar.CalendarDiffDays Data.Time.Calendar.Days",
+          "b": "1ccf15a06429882cc4cb7ff81f91c0f3",
+          "c": "c35272c27e9eac8b8fd0fdad48b56c4c"
+        },
+        {
+          "line": 111,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> fromGregorian]",
+          "b": "8359234f90c779fa2142ce5294e4bc5d",
+          "c": "15097cbe160493a9236e2dd7f3dde70b"
+        },
+        {
+          "line": 131,
+          "kind": "fingerprint_line",
+          "anchor": "case $wtoGregorian ds of wild { (#,,#) ww ww1 ww2 -> ww }]",
+          "b": "9ae652d61ef8471f8b6197d658be32da",
+          "c": "e99dc8f1181205bd3581a5483a6e2888"
+        },
+        {
+          "line": 142,
+          "kind": "fingerprint_line",
+          "anchor": "Data.Time.Calendar.OrdinalDate.$wfromOrdinalDate y ww2 }]",
+          "b": "757322266cd5c02c9b0e11fe1883768f",
+          "c": "5350b0b7e0521890d14139e9daa47044"
+        },
+        {
+          "line": 278,
+          "kind": "fingerprint_line",
+          "anchor": "case ds of wild { (,,) y m d -> d } #)]",
+          "b": "32f11cb826543c8177059dcee33a8fd1",
+          "c": "2e768365200dd8274b3fcae4043d2fcc"
+        },
+        {
+          "line": 342,
+          "kind": "fingerprint_line",
+          "anchor": "diffGregorianDurationClip1) #)]",
+          "b": "b476535351ff44d358def4b6f8b0431c",
+          "c": "2297b09ad95b48796110c260d1cc026a"
+        },
+        {
+          "line": 491,
+          "kind": "fingerprint_line",
+          "anchor": "case ds1 of wild { (,) month day -> day } #)]",
+          "b": "2c6e3637ece73e18491029ccd40f7ecf",
+          "c": "b43cb65cc5cd9b992ae0c82d0829fa1a"
+        },
+        {
+          "line": 497,
+          "kind": "fingerprint_line",
+          "anchor": "-> Data.Time.Calendar.Days.Day",
+          "b": "16d0cfe12de5350d123fb7f5c88d1795",
+          "c": "00d3389ee70c0bd26b41d6e2e78529c9"
+        },
+        {
+          "line": 512,
+          "kind": "fingerprint_line",
+          "anchor": "(Sym Data.Time.Calendar.Days.N:Day) }]",
+          "b": "569144d9ed25faa2e94f71a9b15f0f6d",
+          "c": "75f026319801280169b66441572eb51f"
+        },
+        {
+          "line": 543,
+          "kind": "fingerprint_line",
+          "anchor": "(ww, ww1, ww2) }]",
+          "b": "b8cfbd7ac74af833c4b054d2a85e31bc",
+          "c": "5307fd399654ec26fc165517a37ac7d7"
+        },
+        {
+          "line": 569,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 1#]",
+          "b": "1ba6867944885aa58c907a57f844522a",
+          "c": "76999e7183bf2ce4ec9a9610f1c08c88"
+        },
+        {
+          "line": 593,
+          "kind": "fingerprint_line",
+          "anchor": "(Sym Data.Time.Calendar.Days.N:Day) } } } }]",
+          "b": "91d18f869242bfffc3454951515d2f74",
+          "c": "749cec27891676f0d55a5db7f541e95c"
+        },
+        {
+          "line": 602,
+          "kind": "fingerprint_line",
+          "anchor": "(GHC.Internal.Bignum.Integer.integerMul n addGregorianMonthsClip1)]",
+          "b": "f513e3707ac11075344555ff4f3eb652",
+          "c": "bba95eed8fabe67b396e850b8581ae67"
+        },
+        {
+          "line": 611,
+          "kind": "fingerprint_line",
+          "anchor": "(GHC.Internal.Bignum.Integer.integerMul n addGregorianMonthsClip1)]",
+          "b": "f03cb881d870833ab2fed755d06eec71",
+          "c": "a181198bfbba6f8eaf9a5ac88694aede"
+        },
+        {
+          "line": 630,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 0#]",
+          "b": "e03c460fd8db0d0288368bea8490ab7d",
+          "c": "11d3e3c45fea01e82ff8b07b1eddb420"
+        },
+        {
+          "line": 644,
+          "kind": "fingerprint_line",
+          "anchor": "Data.Time.Calendar.CalendarDiffDays.CalendarDiffDays ww ww1 }]",
+          "b": "b1b4c21dbf91a2eec1fe57c3fff0dcf2",
+          "c": "a3fa8fd85783dc2e7ac3e000856fbe2c"
+        },
+        {
+          "line": 663,
+          "kind": "fingerprint_line",
+          "anchor": "Data.Time.Calendar.OrdinalDate.$wfromOrdinalDate year ww2 } } }]",
+          "b": "7e4457d5ef59c8f6f79f851c9613697f",
+          "c": "28acaffd9e310f59f822ce1a78397997"
+        },
+        {
+          "line": 684,
+          "kind": "fingerprint_line",
+          "anchor": "-> Data.Time.Calendar.OrdinalDate.fromOrdinalDateValid year x } }]",
+          "b": "9e5d6f6f1514fb6f905a31c5482f899e",
+          "c": "8e05ee65c89ee51c4a7fe3ea8462ee25"
+        }
+      ],
+      "src_md5_equal": true,
+      "src_path": "stage2/src/time-1.15/lib/Data/Time/Calendar/Gregorian.hs",
+      "o_md5_equal": true,
+      "o_md5": "b4a731b9e0fc48209b9c4bf24dd6ea83",
+      "hi_md5_baseline": "ef04e9f6d488d44a2b2875519eed3e7b",
+      "hi_md5_check": "92bcc9b05a170af983378c99d96e6d97",
+      "hi_embeds": {
+        "baseline_hi_bh": 0,
+        "baseline_hi_ch": 0,
+        "check_hi_bh": 0,
+        "check_hi_ch": 0
+      },
+      "cabal_macros_equal": null,
+      "channel_n_paired_equal": 3,
+      "channel_n_paired_differ": 0,
+      "channel_differing_sample": [],
+      "prior_seed_class_refined": "self_consistent_no_out_usagefile_token"
+    },
+    {
+      "idx": 4,
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Calendar/Julian.hi",
+      "pkg": "time-1.15",
+      "seed_class": "self_consistent_no_out_usagefile_token",
+      "iface_version": "9140",
+      "reader": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "show_ok": true,
+      "deps_equal": true,
+      "n_imports": 6,
+      "differing_hash_fields": [
+        "ABI hash",
+        "interface hash"
+      ],
+      "equal_hash_fields": [
+        "export avails hash",
+        "flags: fingerprint",
+        "hpc hash",
+        "opt hash",
+        "orphan hash",
+        "orphan-like hash",
+        "plugin hash",
+        "src hash"
+      ],
+      "hashes_baseline": {
+        "ABI hash": "bbf878d095f3f52c529324452d1381bc",
+        "interface hash": "20bfe4856c80c5f2df36533f4293524c",
+        "export avails hash": "ee96604567d5b2bd10c5371cbcbdf795",
+        "orphan-like hash": "ffe9b47036a5c78f285676deb3d402c6",
+        "src hash": "c1fadb51e3a6691497291255e7fc8711",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "hashes_check": {
+        "ABI hash": "64305a8afa22c6bfbd25eee2b2ace68c",
+        "interface hash": "2ab14fc206073ad69d50af02c3595fdc",
+        "export avails hash": "ee96604567d5b2bd10c5371cbcbdf795",
+        "orphan-like hash": "ffe9b47036a5c78f285676deb3d402c6",
+        "src hash": "c1fadb51e3a6691497291255e7fc8711",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "n_norm_line_diffs": 23,
+      "norm_line_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "other": 4,
+        "fingerprint_line": 17
+      },
+      "norm_line_diffs": [
+        {
+          "line": 8,
+          "kind": "abi_hash",
+          "anchor": "interface Data.Time.Calendar.Julian [self-recomp] 9140",
+          "b": "ABI hash: bbf878d095f3f52c529324452d1381bc",
+          "c": "ABI hash: 64305a8afa22c6bfbd25eee2b2ace68c"
+        },
+        {
+          "line": 9,
+          "kind": "iface_hash",
+          "anchor": "ABI hash: bbf878d095f3f52c529324452d1381bc",
+          "b": "interface hash: 20bfe4856c80c5f2df36533f4293524c",
+          "c": "interface hash: 2ab14fc206073ad69d50af02c3595fdc"
+        },
+        {
+          "line": 41,
+          "kind": "other",
+          "anchor": "toJulianYearAndDay c60b81ddf8b9af1faf71e5d35f97175a,",
+          "b": "import safe time-1.15:Data.Time.Calendar.MonthDay 75b149cd421b11fbf3018bff8d9e26e0",
+          "c": "import safe time-1.15:Data.Time.Calendar.MonthDay 13a4fbc791c3aa935355a96f377da01d"
+        },
+        {
+          "line": 44,
+          "kind": "other",
+          "anchor": "dayOfYearToMonthAndDay 78a1fc9ddf29cff13bff58380ea8608b",
+          "b": "monthAndDayToDayOfYear c681acae7a40284b323203768b6dfb90",
+          "c": "monthAndDayToDayOfYear 2e7fe908df9a653adacc2cc379a03600"
+        },
+        {
+          "line": 45,
+          "kind": "other",
+          "anchor": "monthAndDayToDayOfYear c681acae7a40284b323203768b6dfb90",
+          "b": "monthAndDayToDayOfYearValid 57eece06247764ec14acd73cec4f77c7",
+          "c": "monthAndDayToDayOfYearValid 4a5d1aa6fade25202dd9d82085874a36"
+        },
+        {
+          "line": 46,
+          "kind": "other",
+          "anchor": "monthAndDayToDayOfYearValid 57eece06247764ec14acd73cec4f77c7",
+          "b": "monthLength 033d79e28371867dd3423a05539391d0,",
+          "c": "monthLength 1c9906e07b81f331aa64ab0e2ccf8bf4,"
+        },
+        {
+          "line": 133,
+          "kind": "fingerprint_line",
+          "anchor": "Data.Time.Calendar.CalendarDiffDays Data.Time.Calendar.Days",
+          "b": "7dfbb88ab24bb79e60da6122444fd7d0",
+          "c": "711bd65bfc3b71c13776db37966af81e"
+        },
+        {
+          "line": 236,
+          "kind": "fingerprint_line",
+          "anchor": "case ds of wild { (,,) y m1 d -> d } #)]",
+          "b": "0980a43d5fc5719c208e1cc5fad0ce47",
+          "c": "f2f9f2ddb45870374a689e548ab1e7a6"
+        },
+        {
+          "line": 298,
+          "kind": "fingerprint_line",
+          "anchor": "diffJulianDurationClip1) #)]",
+          "b": "96751b50b51d20ce476ccbe5b7752901",
+          "c": "a1597442b0c656753a043015b8e9e644"
+        },
+        {
+          "line": 383,
+          "kind": "fingerprint_line",
+          "anchor": "1# -> findpos ymdiff } } }]",
+          "b": "7ad2c295cf0a2757670b6a6978120603",
+          "c": "86b850fa719115aca5166b7b683174de"
+        },
+        {
+          "line": 409,
+          "kind": "fingerprint_line",
+          "anchor": "Data.Time.Calendar.JulianYearDay.$wfromJulianYearAndDay year ww2 }]",
+          "b": "ce25431ba6dfab7048e01f03f94e657f",
+          "c": "95f97775018e67beb24aebca9a1d3e29"
+        },
+        {
+          "line": 481,
+          "kind": "fingerprint_line",
+          "anchor": "case ds1 of wild { (,) month day -> day } #)]",
+          "b": "85c74d84c3caf719f0935d7ebdf39d1a",
+          "c": "5dbe731be4a80c7f3c20ed228291e6c2"
+        },
+        {
+          "line": 487,
+          "kind": "fingerprint_line",
+          "anchor": "-> Data.Time.Calendar.Days.Day",
+          "b": "c7c7eadbf6e260b4f69078dd07b9e6c3",
+          "c": "dd310b5cd2d306c9ae7f6760df0f15ee"
+        },
+        {
+          "line": 502,
+          "kind": "fingerprint_line",
+          "anchor": "(Sym Data.Time.Calendar.Days.N:Day) }]",
+          "b": "d335b3522818561bdd572826f1781d24",
+          "c": "55ae2187c99463fe5a4ce17f0c2d85f8"
+        },
+        {
+          "line": 519,
+          "kind": "fingerprint_line",
+          "anchor": "(Sym Data.Time.Calendar.Days.N:Day) }]",
+          "b": "330d4bac52f4b9e3b4f106c3fbd6226f",
+          "c": "19f4f4d6127bc42596be7e2b6bcb6cb5"
+        },
+        {
+          "line": 555,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 1#]",
+          "b": "1e495c5d011f2d4f496633227ee0e6d0",
+          "c": "4f6446b465cbe1006ef47c31c6f0f731"
+        },
+        {
+          "line": 587,
+          "kind": "fingerprint_line",
+          "anchor": "(Sym Data.Time.Calendar.Days.N:Day) } } } }]",
+          "b": "b25efb9f734e9badb9b266d95f3b9ede",
+          "c": "6ed1d3ba46666c97f71f0ad2bfd19b30"
+        },
+        {
+          "line": 596,
+          "kind": "fingerprint_line",
+          "anchor": "(GHC.Internal.Bignum.Integer.integerMul n addJulianMonthsClip1)]",
+          "b": "d3a9c7c0e082fda79aa5a63e1d6933d0",
+          "c": "a9f2da33aab5890c09bd8b400abc59bc"
+        },
+        {
+          "line": 605,
+          "kind": "fingerprint_line",
+          "anchor": "(GHC.Internal.Bignum.Integer.integerMul n addJulianMonthsClip1)]",
+          "b": "5b70a2d5c188c354099a11177198d804",
+          "c": "7aab45c725a5c2cd7d1bf8ea83846f83"
+        },
+        {
+          "line": 622,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 0#]",
+          "b": "8ce4effc61f0feb0fdf20957a62c088c",
+          "c": "1fceaa05fbc8a5eeab40eaaabec89db5"
+        },
+        {
+          "line": 636,
+          "kind": "fingerprint_line",
+          "anchor": "Data.Time.Calendar.CalendarDiffDays.CalendarDiffDays ww ww1 }]",
+          "b": "8775724da346ba6750a961c871b00ef5",
+          "c": "c985767ac8951b6c162e1a89d5c18c5d"
+        },
+        {
+          "line": 651,
+          "kind": "fingerprint_line",
+          "anchor": "$wfromJulian year ww ww1 } }]",
+          "b": "f70dfa4d23dffb91ca56a8c2521fe789",
+          "c": "78e943edbd788513fe157f3d03eab79f"
+        },
+        {
+          "line": 665,
+          "kind": "fingerprint_line",
+          "anchor": "$wfromJulianValid year ww day }]",
+          "b": "20bc803a48acf9a4bf9dde9568bb849a",
+          "c": "ae45af8388077d9f364ad6a26a8a9e83"
+        }
+      ],
+      "src_md5_equal": true,
+      "src_path": "stage2/src/time-1.15/lib/Data/Time/Calendar/Julian.hs",
+      "o_md5_equal": true,
+      "o_md5": "8f800d048e8e0df4c2fcab3b79a69739",
+      "hi_md5_baseline": "f90fc5ae4dd72d89dd9128f018d7c255",
+      "hi_md5_check": "fe88c7b80884155b6bab70490ae135d2",
+      "hi_embeds": {
+        "baseline_hi_bh": 0,
+        "baseline_hi_ch": 0,
+        "check_hi_bh": 0,
+        "check_hi_ch": 0
+      },
+      "cabal_macros_equal": null,
+      "channel_n_paired_equal": 3,
+      "channel_n_paired_differ": 0,
+      "channel_differing_sample": [],
+      "prior_seed_class_refined": "self_consistent_no_out_usagefile_token"
+    },
+    {
+      "idx": 5,
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Calendar/Month.hi",
+      "pkg": "time-1.15",
+      "seed_class": "self_consistent_no_out_usagefile_token",
+      "iface_version": "9140",
+      "reader": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "show_ok": true,
+      "deps_equal": true,
+      "n_imports": 24,
+      "differing_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "equal_hash_fields": [
+        "export avails hash",
+        "flags: fingerprint",
+        "hpc hash",
+        "opt hash",
+        "orphan hash",
+        "plugin hash",
+        "src hash"
+      ],
+      "hashes_baseline": {
+        "ABI hash": "d6c09b327e5a20345cfbb394465bfe57",
+        "interface hash": "b9a02113a0fa87388b9dedbab361bab5",
+        "export avails hash": "2a6b8e72ba6d3e69915625c25e273449",
+        "orphan-like hash": "88cbab2b4aec54346e68fbc495c1919f",
+        "src hash": "e2a520d9bbf9eb2a310dd795476548de",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "hashes_check": {
+        "ABI hash": "7e6b63e3893c32e37a048672d0cdd6d7",
+        "interface hash": "c9a7eb9a84de01bc2145365d28f38b8c",
+        "export avails hash": "2a6b8e72ba6d3e69915625c25e273449",
+        "orphan-like hash": "c229550155bf6562a2cba32232c7da5c",
+        "src hash": "e2a520d9bbf9eb2a310dd795476548de",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "n_norm_line_diffs": 78,
+      "norm_line_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "orphan_hash": 2,
+        "other": 2,
+        "fingerprint_line": 72
+      },
+      "norm_line_diffs": [
+        {
+          "line": 8,
+          "kind": "abi_hash",
+          "anchor": "interface Data.Time.Calendar.Month [self-recomp] [family instance module] 9140",
+          "b": "ABI hash: d6c09b327e5a20345cfbb394465bfe57",
+          "c": "ABI hash: 7e6b63e3893c32e37a048672d0cdd6d7"
+        },
+        {
+          "line": 9,
+          "kind": "iface_hash",
+          "anchor": "ABI hash: d6c09b327e5a20345cfbb394465bfe57",
+          "b": "interface hash: b9a02113a0fa87388b9dedbab361bab5",
+          "c": "interface hash: c9a7eb9a84de01bc2145365d28f38b8c"
+        },
+        {
+          "line": 11,
+          "kind": "orphan_hash",
+          "anchor": "export avails hash: 2a6b8e72ba6d3e69915625c25e273449",
+          "b": "orphan-like hash: 88cbab2b4aec54346e68fbc495c1919f",
+          "c": "orphan-like hash: c229550155bf6562a2cba32232c7da5c"
+        },
+        {
+          "line": 49,
+          "kind": "other",
+          "anchor": "periodToDayValid a9c8067efd886343b749cf50c1ee29f1,",
+          "b": "import safe time-1.15:Data.Time.Calendar.Gregorian aad130f72499d426b87c8f0014f58b9a",
+          "c": "import safe time-1.15:Data.Time.Calendar.Gregorian 554ff2b74fd499140b8ebebce453fea0"
+        },
+        {
+          "line": 50,
+          "kind": "orphan_hash",
+          "anchor": "import safe time-1.15:Data.Time.Calendar.Gregorian aad130f72499d426b87c8f0014f58b9a",
+          "b": "exports: {orphan_like: 353d70488249d8fa72be8c1e41a50bed , imported avails: {implicit: f4ef8a30f2926d9963876b1ab6bf4460}}",
+          "c": "exports: {orphan_like: 45b905219ab22b463171955a91dc8c02 , imported avails: {implicit: f4ef8a30f2926d9963876b1ab6bf4460}}"
+        },
+        {
+          "line": 51,
+          "kind": "other",
+          "anchor": "exports: {orphan_like: 353d70488249d8fa72be8c1e41a50bed , imported avails: {implicit: f4ef8a30f2926d9963876b1ab6bf4460}}",
+          "b": "YearMonthDay 2c6e3637ece73e18491029ccd40f7ecf,",
+          "c": "YearMonthDay b43cb65cc5cd9b992ae0c82d0829fa1a,"
+        },
+        {
+          "line": 98,
+          "kind": "fingerprint_line",
+          "anchor": "Data.Time.Calendar.CalendarDiffDays Data.Time.Calendar.Days",
+          "b": "9d67701a85ee7755245bcbf22002966d",
+          "c": "7054e4290e8e74cb63914c7cf4e31a2a"
+        },
+        {
+          "line": 110,
+          "kind": "fingerprint_line",
+          "anchor": "%<'GHC.Internal.Types.Many>_N ->_R Sym Data.Time.Calendar.Days.N:Day)]",
+          "b": "e048f55b6ef9b52cf18d4314c4fecfed",
+          "c": "15e14df543fbf5770f3728b1b4aaed59"
+        },
+        {
+          "line": 124,
+          "kind": "fingerprint_line",
+          "anchor": "ww }]",
+          "b": "7f20a493b80cce4c1e8171620e3ba7d8",
+          "c": "0b4b286b3c956f634213680a84834147"
+        },
+        {
+          "line": 135,
+          "kind": "fingerprint_line",
+          "anchor": "%<'GHC.Internal.Types.Many>_N ->_R Sym N:Month)]",
+          "b": "95acd9332115cbac420263c203ae66f9",
+          "c": "d1e7fad4494f1e45826cd33b4f6d5893"
+        },
+        {
+          "line": 165,
+          "kind": "fingerprint_line",
+          "anchor": "$fDataMonth_$cgmapMo]",
+          "b": "f75cba7a82ce69b9e6510a42fcbd0fe0",
+          "c": "ae7b163a1fd7310316bfaa3e583db17a"
+        },
+        {
+          "line": 210,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> GHC.Internal.Types.I# 1#]",
+          "b": "00201ff5eb39d6beeda3537c2d98c7b1",
+          "c": "f39198fb163f80cfd346883ed496a929"
+        },
+        {
+          "line": 233,
+          "kind": "fingerprint_line",
+          "anchor": "Strictness: b, CPR: b]",
+          "b": "f65d04448cb39668e9374432d966402b",
+          "c": "6e2c5d3260d5877c81c95bf62d7cbb27"
+        },
+        {
+          "line": 255,
+          "kind": "fingerprint_line",
+          "anchor": "x `cast` N:Month)]",
+          "b": "0f7945b4be77b9cfb971be11c1c3e61c",
+          "c": "77894bdb24cc5ba81bd251e0cb61bb39"
+        },
+        {
+          "line": 287,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.CString.unpackCString# $fDataMonth10]",
+          "b": "b0f1d6c814475e9952669a641551b057",
+          "c": "8dc07198edb806fcd039604a54068022"
+        },
+        {
+          "line": 303,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Maybe.Nothing @(c Month)]",
+          "b": "76885704816f59924c41e02e7aa3b39f",
+          "c": "9956eef7e222f91375b762f77d830cb3"
+        },
+        {
+          "line": 322,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Maybe.Nothing @(c Month)]",
+          "b": "6bd0bd2536e72b692b28caf859c9a9a9",
+          "c": "49ddbb8d9e0928bb934f8518202bf6ae"
+        },
+        {
+          "line": 328,
+          "kind": "fingerprint_line",
+          "anchor": "\\ (ds['GHC.Internal.Types.Many] :: Month) -> $fDataMonth6]",
+          "b": "b621cd8f5df31b6194e4a7f5f6e38716",
+          "c": "b805259dc5ff3f7b6312051be9cd5e2f"
+        },
+        {
+          "line": 352,
+          "kind": "fingerprint_line",
+          "anchor": "ds `cast` N:Month]",
+          "b": "1a363190390e24adc7a79c2060994bce",
+          "c": "bf4084d3c159a3affab7540c56cd4863"
+        },
+        {
+          "line": 395,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Base.return @m $dMonad @Month (c' x')))]",
+          "b": "58119439619fdb06015227b8ab4707c5",
+          "c": "9c66250db1256cce5b1b0630958c2ce7"
+        },
+        {
+          "line": 482,
+          "kind": "fingerprint_line",
+          "anchor": "-> GHC.Internal.Base.return @m $dMonad @Month x' } })]",
+          "b": "a47eb3a47a435c5d9ba930b9ab4f1551",
+          "c": "b4ec947d1049485dc0302fac4b5f7e90"
+        },
+        {
+          "line": 561,
+          "kind": "fingerprint_line",
+          "anchor": "-> GHC.Internal.Base.return @m $dMonad @Month x' } })]",
+          "b": "eb9d628b7569d90d232e9bd3bc18df78",
+          "c": "4e55cb1d949f4d43e6999ad87b9cb05b"
+        },
+        {
+          "line": 578,
+          "kind": "fingerprint_line",
+          "anchor": "(GHC.Internal.Types.[] @u)]",
+          "b": "03df5f9143efcde3a8756e8acd5b198b",
+          "c": "b7d2f780b848a68240c7597d9ac45187"
+        },
+        {
+          "line": 601,
+          "kind": "fingerprint_line",
+          "anchor": "eta2 `cast` N:Month } }]",
+          "b": "c29014310378e2949e8b8d40e1e9616b",
+          "c": "f321422d823c452a4779608910127eea"
+        },
+        {
+          "line": 623,
+          "kind": "fingerprint_line",
+          "anchor": "r0]",
+          "b": "5305f176de50a8c9241afa2304d6c8a6",
+          "c": "2aa4612f8211d656071eb43d4655423d"
+        },
+        {
+          "line": 644,
+          "kind": "fingerprint_line",
+          "anchor": "%<'GHC.Internal.Types.Many>_N ->_R Sym N:Month))]",
+          "b": "b6fe8e5e6972920ca09035e4594db99d",
+          "c": "b6c43797912b81a7d571fe0acc7a3a5a"
+        },
+        {
+          "line": 649,
+          "kind": "fingerprint_line",
+          "anchor": "\\ (ds['GHC.Internal.Types.Many] :: Month) -> $fDataMonth11]",
+          "b": "7d29f0e3150031ff7c6ec63beb45ceb0",
+          "c": "b4275fe19ded8178b69e3deca48a0f2c"
+        },
+        {
+          "line": 687,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 12#]",
+          "b": "9001766cf60907c322ad75c51004739e",
+          "c": "629f5f3f22500f8ed76b26eb78123074"
+        },
+        {
+          "line": 696,
+          "kind": "fingerprint_line",
+          "anchor": "($fDayPeriodMonth1 ww ww1) `cast` (Sym N:Month) }]",
+          "b": "70bd39a422403367de4ec806deea3fe1",
+          "c": "dad0601909b337e86e312ffc8ae97c7a"
+        },
+        {
+          "line": 720,
+          "kind": "fingerprint_line",
+          "anchor": "of {} } }]",
+          "b": "b98c2dd373d6c08850e4c35c7d86b106",
+          "c": "1354ee88b0952e637687f2fc200dae41"
+        },
+        {
+          "line": 744,
+          "kind": "fingerprint_line",
+          "anchor": "of {} } }]",
+          "b": "b9a14c06949e92fc166c0aa5970bbc6e",
+          "c": "71e4664a721dd90cb626a1e68eb55076"
+        },
+        {
+          "line": 785,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Bignum.Integer.IS n }]",
+          "b": "a9bfdca35a2c7c32eb80ff7361440dac",
+          "c": "e15941da1afd4f1358b0625be5691545"
+        },
+        {
+          "line": 809,
+          "kind": "fingerprint_line",
+          "anchor": "go ds `cast` N:Month]",
+          "b": "c7d7a2b71ac42b64a56766369fa05e04",
+          "c": "49b438ac34e3c067f38852ff9bc283bd"
+        },
+        {
+          "line": 813,
+          "kind": "fingerprint_line",
+          "anchor": "Strictness: <SL><1L><SL>]",
+          "b": "e72c95660995a086b283bc68f08a147f",
+          "c": "0e8e97a0abbb969c5dd3a3c1047d1dbd"
+        },
+        {
+          "line": 816,
+          "kind": "fingerprint_line",
+          "anchor": "[LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>]",
+          "b": "1bb941b886454a6cab19057e141cd9b4",
+          "c": "03fe16bd2489bf83e261ca477ea1a0b6"
+        },
+        {
+          "line": 833,
+          "kind": "fingerprint_line",
+          "anchor": "%<'GHC.Internal.Types.Many>_N ->_R <GHC.Internal.Types.Bool>_R)]",
+          "b": "243ae314aba76cbaad4e8fe2c4441312",
+          "c": "683414af3a13e260045a6b48a6eada65"
+        },
+        {
+          "line": 840,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: DFun:. @Month $fGenericMonth_$cfrom $fGenericMonth_$cto]",
+          "b": "a597e499bd489fa9fe391086cbd9bdc9",
+          "c": "aab95d115b38d056bce51dd3bae2a5ea"
+        },
+        {
+          "line": 908,
+          "kind": "fingerprint_line",
+          "anchor": "; Sub (Sym Rep_Month)) <x>_N)]",
+          "b": "08c1ec1c93ecf70ca1c7283ef9b2f4b6",
+          "c": "47cfb7636f78e09a85cf494d48539448"
+        },
+        {
+          "line": 979,
+          "kind": "fingerprint_line",
+          "anchor": "; Sym N:Month)]",
+          "b": "681b191d703af08ced7606261ea47c8a",
+          "c": "23414b012679823a993075789bc06cde"
+        },
+        {
+          "line": 1001,
+          "kind": "fingerprint_line",
+          "anchor": "Strictness: <S><S><S>b, CPR: b]",
+          "b": "e26170e63f7362e224a1fc1467316480",
+          "c": "a8dc5c5c0d99ccf500869c9f38ff9aaa"
+        },
+        {
+          "line": 1009,
+          "kind": "fingerprint_line",
+          "anchor": "Strictness: <S><S><S>b, CPR: b]",
+          "b": "afff1382f73aed647b8cd78c1ecb4dfd",
+          "c": "e958fedfd99cdb701075808c7be9f437"
+        },
+        {
+          "line": 1022,
+          "kind": "fingerprint_line",
+          "anchor": "ds1 `cast` N:Month }]",
+          "b": "07e0d185cf33c32c2454c73d71943d7b",
+          "c": "150da5a8ba762d9e037bdd3626de18b3"
+        },
+        {
+          "line": 1033,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Types.I# ww2 } }]",
+          "b": "4483e153b5915fdb1f485f9900f39a7c",
+          "c": "237eb3f935de4b44b044a3eaddd58b98"
+        },
+        {
+          "line": 1040,
+          "kind": "fingerprint_line",
+          "anchor": "case ds of wild { (,) ww ww1 -> $w$crange ww ww1 }]",
+          "b": "54d7af1a170f5c208c1a1b74a4b720f7",
+          "c": "0ffc4cd909c193f816eb203770f8ad92"
+        },
+        {
+          "line": 1051,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Types.I# ww2 } }]",
+          "b": "f0db8f9ae0f19b35b3d3c8fc38c45d73",
+          "c": "00d66a2dac01af1433421fc861c9004b"
+        },
+        {
+          "line": 1061,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Types.I# (GHC.Internal.Prim.+# x 1#) } }]",
+          "b": "dd463f341e65007866b0e3198ce71d6c",
+          "c": "953c9426f29e3f7fbcbc7403d9fec297"
+        },
+        {
+          "line": 1105,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.CString.unpackCString# $trModule4]",
+          "b": "2f07015e7ff6de273dcfb3986109ba98",
+          "c": "9c17b77cdb06f3a4de4c1414bbf84dbd"
+        },
+        {
+          "line": 1130,
+          "kind": "fingerprint_line",
+          "anchor": "ds `cast` N:Month)]",
+          "b": "ba7fe2ca0b65afcbc45332b86cc83da2",
+          "c": "25b3f8f846678c374775063e85af46c3"
+        },
+        {
+          "line": 1175,
+          "kind": "fingerprint_line",
+          "anchor": "<m>_R <GHC.Internal.Types.LiftedRep>_N <Month>_N))]",
+          "b": "e210faffb9b472dfb54da5339daa0b0c",
+          "c": "7eae70ff5dbfed48905f790ec1bc3cdf"
+        },
+        {
+          "line": 1182,
+          "kind": "fingerprint_line",
+          "anchor": "Control.DeepSeq.C:NFData @Month $fNFDataMonth_$crnf]",
+          "b": "838a8884726bb2000189f8d2eec3cee3",
+          "c": "5aa1b62da6277a7917759206d177f022"
+        },
+        {
+          "line": 1189,
+          "kind": "fingerprint_line",
+          "anchor": "case ds `cast` N:Month of v1 { DEFAULT -> GHC.Internal.Tuple.() }]",
+          "b": "e69add60a6ffe26dc16ef55c2452da95",
+          "c": "b8dd8864c9997a4ecfe98b487044849d"
+        },
+        {
+          "line": 1232,
+          "kind": "fingerprint_line",
+          "anchor": "%<'GHC.Internal.Types.Many>_N ->_R Sym N:Month)]",
+          "b": "89ebc771cbba8805d9f142f38e70f5c0",
+          "c": "b23a7f81eb94482aaa38521f2a856078"
+        },
+        {
+          "line": 1255,
+          "kind": "fingerprint_line",
+          "anchor": "<[Month]>_R))]",
+          "b": "9440cad34f8f5569da14440bdc1e546e",
+          "c": "0b4394616381d23df20b94f86d0363e6"
+        },
+        {
+          "line": 1275,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Text.ParserCombinators.ReadP.Look @b ww }]",
+          "b": "8dee7e20c7dbb40cbfe8849f2535e306",
+          "c": "268fdb10ff47de45f53f7ca29b12ac6a"
+        },
+        {
+          "line": 1302,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> GHC.Internal.Types.I# 0#]",
+          "b": "aa2748410d74fe85784b27fc6b1f4af6",
+          "c": "f299a39f3fde2d48800e1cd86da266b5"
+        },
+        {
+          "line": 1321,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Text.ParserCombinators.ReadP.Look @b ww }]",
+          "b": "f07b0b7379210b174306b794b59c9f09",
+          "c": "1a0b5e79406555e88e70d2bc4f0bb695"
+        },
+        {
+          "line": 1329,
+          "kind": "fingerprint_line",
+          "anchor": "$fReadMonth2]",
+          "b": "a076afa212b8210eaea8b67ae45bde66",
+          "c": "d74a463c28cc7cc78cd46910eba18025"
+        },
+        {
+          "line": 1344,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Text.ParserCombinators.ReadP.Look @Month ww })]",
+          "b": "e8286148ac87c5b237553ba03b6b8b11",
+          "c": "e567c89113686613eaa46c85ed6f3846"
+        },
+        {
+          "line": 1354,
+          "kind": "fingerprint_line",
+          "anchor": "$fShowMonth_$cshowList]",
+          "b": "77d518abe6e6c03317a387a27d80ac64",
+          "c": "fe1b0e7c4777a625080f5263304fc012"
+        },
+        {
+          "line": 1369,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> \"-\"#]",
+          "b": "2ed09a3e30ece9697a031d731b4b23a1",
+          "c": "195241d8f8b2bc5b2192cbd18a841015"
+        },
+        {
+          "line": 1397,
+          "kind": "fingerprint_line",
+          "anchor": "of {} })) }]",
+          "b": "96bdfb3fd29ea40f4d87859555200854",
+          "c": "d48f4e2fa8cf9adc0652d323199c6946"
+        },
+        {
+          "line": 1404,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Show.showList__ @Month $fShowMonth1 ls s]",
+          "b": "88bbc9cb777f0f5ea43e3c1e17cd60c1",
+          "c": "ca61da83288a3a48fee686a8e3d79a0d"
+        },
+        {
+          "line": 1416,
+          "kind": "fingerprint_line",
+          "anchor": "s]",
+          "b": "6b4a412798d67496aab948c54624c38f",
+          "c": "ae96f7e21c7cd7da76f01d83de4d386b"
+        },
+        {
+          "line": 1434,
+          "kind": "fingerprint_line",
+          "anchor": "$w$mMonthDay @rep @r scrut cont]",
+          "b": "3602ddc9d87643b3a4d6d385ce5b306a",
+          "c": "00ca55349ab6e5e9f998934fd209f17c"
+        },
+        {
+          "line": 1554,
+          "kind": "fingerprint_line",
+          "anchor": "$fDayPeriodMonth2 }]",
+          "b": "2db05309588bcb4f801b355af2e5510d",
+          "c": "5b5f54bcab9711736539735b5504fc0c"
+        },
+        {
+          "line": 1576,
+          "kind": "fingerprint_line",
+          "anchor": "(GHC.Internal.Bignum.Integer.integerSub y1 x1) } } } } }]",
+          "b": "ce1362dbefc4d532e4ca34294071d050",
+          "c": "2a042429fbcb160faf1f90f98459584f"
+        },
+        {
+          "line": 1599,
+          "kind": "fingerprint_line",
+          "anchor": "go ww `cast` N:Month]",
+          "b": "d02e4431f3cf00b7975d897b9f37ca4d",
+          "c": "1315af01fe7d78ba7f7f396aa38b8d5d"
+        },
+        {
+          "line": 1650,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Text.ParserCombinators.ReadP.Look @b ww } } }))]",
+          "b": "740b9c2d5ccc3c1521dc0468d3480df2",
+          "c": "19dc770903d222b96624d5f9ea29612c"
+        },
+        {
+          "line": 1677,
+          "kind": "fingerprint_line",
+          "anchor": "9223372036854775807# -> GHC.Internal.Enum.$fEnumInt2 })]",
+          "b": "af8727d5d3c0245d00faeb760c2c1bad",
+          "c": "ea1a50bfda55bfffe8d61c06b558bd95"
+        },
+        {
+          "line": 1705,
+          "kind": "fingerprint_line",
+          "anchor": "9223372036854775807# -> GHC.Internal.Enum.$fEnumInt2 }) }]",
+          "b": "0207d6cfec89013ba2caa8408943201f",
+          "c": "769d5519e0ecee666f12b700a8b8434e"
+        },
+        {
+          "line": 1708,
+          "kind": "fingerprint_line",
+          "anchor": "newtype Month = MkMonth GHC.Internal.Bignum.Integer.Integer",
+          "b": "0d3dafa88168e9fa2938283f8d251baa",
+          "c": "b525bb880fdab2f5b671826773c49950"
+        },
+        {
+          "line": 1713,
+          "kind": "fingerprint_line",
+          "anchor": "-> Data.Time.Calendar.Days.Day",
+          "b": "f3675cf6e01d0bfb82d418d8bb8755ea",
+          "c": "e3f09b6034ccecd2c21c47063356d558"
+        },
+        {
+          "line": 1732,
+          "kind": "fingerprint_line",
+          "anchor": "(GHC.Internal.Generics.Rec0 GHC.Internal.Bignum.Integer.Integer)))",
+          "b": "83f73ab47d6c6d5c5c121b7e89a5de28",
+          "c": "96dc803fe3b9fe10ff938e0d3953704c"
+        },
+        {
+          "line": 1736,
+          "kind": "fingerprint_line",
+          "anchor": "-> Data.Time.Calendar.Types.MonthOfYear -> Month",
+          "b": "c5e1f07442a9b2795c27007faae9d8b4",
+          "c": "3fda7af6b7461ed93507fcc163c8f9d5"
+        },
+        {
+          "line": 1745,
+          "kind": "fingerprint_line",
+          "anchor": "%<'GHC.Internal.Types.Many>_N ->_R Sym N:Month)]",
+          "b": "f7df515bcf2363a814c0ce79109f2f58",
+          "c": "c692f5797d2608da9f1b06dd72e69c6d"
+        },
+        {
+          "line": 1754,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Bignum.Integer.integerAdd ds `cast` N:Month n]",
+          "b": "d0f35f0070f0c1a0c65a0e37853e5a05",
+          "c": "427311f47a49998a7182b6bd1b7a1591"
+        },
+        {
+          "line": 1763,
+          "kind": "fingerprint_line",
+          "anchor": "%<'GHC.Internal.Types.Many>_N ->_R <GHC.Internal.Bignum.Integer.Integer>_R)]",
+          "b": "520206d46efabaf82c3da8aecb64d6d1",
+          "c": "5f42b3d966df3fb8ddda2ebf9c594bc5"
+        },
+        {
+          "line": 1772,
+          "kind": "fingerprint_line",
+          "anchor": "Data.Time.Calendar.Days.periodToDayValid @Month $fDayPeriodMonth]",
+          "b": "d317e1fdf2d20f272c329b8a97ba18c0",
+          "c": "01d599f4e9096c3fcf2416ad512b19f5"
+        }
+      ],
+      "src_md5_equal": true,
+      "src_path": "stage2/src/time-1.15/lib/Data/Time/Calendar/Month.hs",
+      "o_md5_equal": true,
+      "o_md5": "1690d8c099055bcf65b5ce0e2524adcc",
+      "hi_md5_baseline": "e85163c8f2a89cdbced1d30716e04852",
+      "hi_md5_check": "059ce8aad4da344a8bf5c206a459a0a9",
+      "hi_embeds": {
+        "baseline_hi_bh": 0,
+        "baseline_hi_ch": 0,
+        "check_hi_bh": 0,
+        "check_hi_ch": 0
+      },
+      "cabal_macros_equal": null,
+      "channel_n_paired_equal": 3,
+      "channel_n_paired_differ": 0,
+      "channel_differing_sample": [],
+      "prior_seed_class_refined": "self_consistent_no_out_usagefile_token"
+    },
+    {
+      "idx": 6,
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Calendar/MonthDay.hi",
+      "pkg": "time-1.15",
+      "seed_class": "self_consistent_no_out_usagefile_token",
+      "iface_version": "9140",
+      "reader": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "show_ok": true,
+      "deps_equal": true,
+      "n_imports": 6,
+      "differing_hash_fields": [
+        "ABI hash",
+        "interface hash"
+      ],
+      "equal_hash_fields": [
+        "export avails hash",
+        "flags: fingerprint",
+        "hpc hash",
+        "opt hash",
+        "orphan hash",
+        "orphan-like hash",
+        "plugin hash",
+        "src hash"
+      ],
+      "hashes_baseline": {
+        "ABI hash": "75b149cd421b11fbf3018bff8d9e26e0",
+        "interface hash": "8016eb57f26bb7bcf73fc73d234465d0",
+        "export avails hash": "22ad59bb4e59b4a49774e4d80ec2104c",
+        "orphan-like hash": "fa953e671013424c21774a868f0a506b",
+        "src hash": "66d61bb5504ff6947681c691b5ba2acc",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "hashes_check": {
+        "ABI hash": "13a4fbc791c3aa935355a96f377da01d",
+        "interface hash": "b7dd58b27d23cc8212e492f7d8d211eb",
+        "export avails hash": "22ad59bb4e59b4a49774e4d80ec2104c",
+        "orphan-like hash": "fa953e671013424c21774a868f0a506b",
+        "src hash": "66d61bb5504ff6947681c691b5ba2acc",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "n_norm_line_diffs": 11,
+      "norm_line_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "fingerprint_line": 9
+      },
+      "norm_line_diffs": [
+        {
+          "line": 8,
+          "kind": "abi_hash",
+          "anchor": "interface Data.Time.Calendar.MonthDay [self-recomp] 9140",
+          "b": "ABI hash: 75b149cd421b11fbf3018bff8d9e26e0",
+          "c": "ABI hash: 13a4fbc791c3aa935355a96f377da01d"
+        },
+        {
+          "line": 9,
+          "kind": "iface_hash",
+          "anchor": "ABI hash: 75b149cd421b11fbf3018bff8d9e26e0",
+          "b": "interface hash: 8016eb57f26bb7bcf73fc73d234465d0",
+          "c": "interface hash: b7dd58b27d23cc8212e492f7d8d211eb"
+        },
+        {
+          "line": 140,
+          "kind": "fingerprint_line",
+          "anchor": "Strictness: <1L><L>, Inline: [2]]",
+          "b": "6d48e10246f87ab2f5d1397a9efe3676",
+          "c": "2090f6604ac3123438fc51df29f34ad9"
+        },
+        {
+          "line": 206,
+          "kind": "fingerprint_line",
+          "anchor": "1# -> $j 1# }]",
+          "b": "d032fe5f8d4354c4fdd7442661eb5876",
+          "c": "6d2a0e24402d8aa4d7d5d4024e351b42"
+        },
+        {
+          "line": 410,
+          "kind": "fingerprint_line",
+          "anchor": "dayOfYearToMonthAndDay10]",
+          "b": "c681acae7a40284b323203768b6dfb90",
+          "c": "2e7fe908df9a653adacc2cc379a03600"
+        },
+        {
+          "line": 426,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Types.I# ww2 } } }]",
+          "b": "5b41ac40b6bf247614a5daa426852b31",
+          "c": "d5f22a2f2888ee6a9b0c8a01b560a943"
+        },
+        {
+          "line": 435,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Stack.Types.EmptyCallStack]",
+          "b": "df8b2c0fb65453b85c4060badf214dde",
+          "c": "b98eb1eda72a4baae8af9eec54367600"
+        },
+        {
+          "line": 448,
+          "kind": "fingerprint_line",
+          "anchor": "54#]",
+          "b": "9b09d0d772f935bf179d4e29a1df5aa2",
+          "c": "e5a536cec716bf62fc58efcea6a30d22"
+        },
+        {
+          "line": 453,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.CString.unpackCString# monthAndDayToDayOfYear4]",
+          "b": "ddd34d5a73f01c13c052179c02431071",
+          "c": "189504bf6d14b341c61ac3815113d87e"
+        },
+        {
+          "line": 477,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> \"!!\"#]",
+          "b": "57eece06247764ec14acd73cec4f77c7",
+          "c": "4a5d1aa6fade25202dd9d82085874a36"
+        },
+        {
+          "line": 491,
+          "kind": "fingerprint_line",
+          "anchor": "$wmonthAndDayToDayOfYearValid isLeap ww day }]",
+          "b": "033d79e28371867dd3423a05539391d0",
+          "c": "1c9906e07b81f331aa64ab0e2ccf8bf4"
+        }
+      ],
+      "src_md5_equal": true,
+      "src_path": "stage2/src/time-1.15/lib/Data/Time/Calendar/MonthDay.hs",
+      "o_md5_equal": true,
+      "o_md5": "5a315b9e5c79ec412b87a1b4b25fba27",
+      "hi_md5_baseline": "a935ac8216af4880d10c21e2bc8cdb8b",
+      "hi_md5_check": "4a3920eae82bb1a178e138ee80c5a1f8",
+      "hi_embeds": {
+        "baseline_hi_bh": 1,
+        "baseline_hi_ch": 0,
+        "check_hi_bh": 1,
+        "check_hi_ch": 0
+      },
+      "cabal_macros_equal": null,
+      "channel_n_paired_equal": 3,
+      "channel_n_paired_differ": 0,
+      "channel_differing_sample": [],
+      "prior_seed_class_refined": "self_consistent_no_out_usagefile_token"
+    },
+    {
+      "idx": 7,
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Calendar/Quarter.hi",
+      "pkg": "time-1.15",
+      "seed_class": "self_consistent_no_out_usagefile_token",
+      "iface_version": "9140",
+      "reader": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "show_ok": true,
+      "deps_equal": true,
+      "n_imports": 26,
+      "differing_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "equal_hash_fields": [
+        "export avails hash",
+        "flags: fingerprint",
+        "hpc hash",
+        "opt hash",
+        "orphan hash",
+        "plugin hash",
+        "src hash"
+      ],
+      "hashes_baseline": {
+        "ABI hash": "683f5dff0c7621e1dcafdb12e8f63685",
+        "interface hash": "f5cd5c822b8ec918cf7ba2e75469c3cc",
+        "export avails hash": "b08fc612d4eb3ec5a455544b962c4934",
+        "orphan-like hash": "c886fb96537eb7db5c57d82d4ee6f911",
+        "src hash": "e1b1e71c6bd8abf983ba83fa53b6845c",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "hashes_check": {
+        "ABI hash": "367f7671380d1f2aa10bf528851117fb",
+        "interface hash": "9360a2e57b7d87627c9212d328ed9e0d",
+        "export avails hash": "b08fc612d4eb3ec5a455544b962c4934",
+        "orphan-like hash": "6fffe17695ce685d7e28db9f5ca007d0",
+        "src hash": "e1b1e71c6bd8abf983ba83fa53b6845c",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "n_norm_line_diffs": 81,
+      "norm_line_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "orphan_hash": 2,
+        "other": 4,
+        "fingerprint_line": 73
+      },
+      "norm_line_diffs": [
+        {
+          "line": 8,
+          "kind": "abi_hash",
+          "anchor": "interface Data.Time.Calendar.Quarter [self-recomp] [family instance module] 9140",
+          "b": "ABI hash: 683f5dff0c7621e1dcafdb12e8f63685",
+          "c": "ABI hash: 367f7671380d1f2aa10bf528851117fb"
+        },
+        {
+          "line": 9,
+          "kind": "iface_hash",
+          "anchor": "ABI hash: 683f5dff0c7621e1dcafdb12e8f63685",
+          "b": "interface hash: f5cd5c822b8ec918cf7ba2e75469c3cc",
+          "c": "interface hash: 9360a2e57b7d87627c9212d328ed9e0d"
+        },
+        {
+          "line": 11,
+          "kind": "orphan_hash",
+          "anchor": "export avails hash: b08fc612d4eb3ec5a455544b962c4934",
+          "b": "orphan-like hash: c886fb96537eb7db5c57d82d4ee6f911",
+          "c": "orphan-like hash: 6fffe17695ce685d7e28db9f5ca007d0"
+        },
+        {
+          "line": 53,
+          "kind": "other",
+          "anchor": "periodLastDay 1edc3fef94546c0e6bd1e6a795ccf738,",
+          "b": "import safe time-1.15:Data.Time.Calendar.Month d6c09b327e5a20345cfbb394465bfe57",
+          "c": "import safe time-1.15:Data.Time.Calendar.Month 7e6b63e3893c32e37a048672d0cdd6d7"
+        },
+        {
+          "line": 54,
+          "kind": "orphan_hash",
+          "anchor": "import safe time-1.15:Data.Time.Calendar.Month d6c09b327e5a20345cfbb394465bfe57",
+          "b": "exports: {orphan_like: 88cbab2b4aec54346e68fbc495c1919f , imported avails: {implicit: 2a6b8e72ba6d3e69915625c25e273449}}",
+          "c": "exports: {orphan_like: c229550155bf6562a2cba32232c7da5c , imported avails: {implicit: 2a6b8e72ba6d3e69915625c25e273449}}"
+        },
+        {
+          "line": 55,
+          "kind": "other",
+          "anchor": "exports: {orphan_like: 88cbab2b4aec54346e68fbc495c1919f , imported avails: {implicit: 2a6b8e72ba6d3e69915625c25e273449}}",
+          "b": "Month 0207d6cfec89013ba2caa8408943201f",
+          "c": "Month 769d5519e0ecee666f12b700a8b8434e"
+        },
+        {
+          "line": 56,
+          "kind": "other",
+          "anchor": "Month 0207d6cfec89013ba2caa8408943201f",
+          "b": "MonthDay 0d3dafa88168e9fa2938283f8d251baa",
+          "c": "MonthDay b525bb880fdab2f5b671826773c49950"
+        },
+        {
+          "line": 57,
+          "kind": "other",
+          "anchor": "MonthDay 0d3dafa88168e9fa2938283f8d251baa",
+          "b": "YearMonth 83f73ab47d6c6d5c5c121b7e89a5de28,",
+          "c": "YearMonth 96dc803fe3b9fe10ff938e0d3953704c,"
+        },
+        {
+          "line": 114,
+          "kind": "fingerprint_line",
+          "anchor": "Data.Time.Calendar.Month",
+          "b": "2596128d61f6ce0bca2b386bc39a6976",
+          "c": "345aaa46d0aafe12b83b73a41c908e8c"
+        },
+        {
+          "line": 126,
+          "kind": "fingerprint_line",
+          "anchor": "%<'GHC.Internal.Types.Many>_N ->_R Sym Data.Time.Calendar.Days.N:Day)]",
+          "b": "1eeb7ff35c2b919ac5a96761a085daa1",
+          "c": "031032e51b0de47e5a9c5f8deec886ac"
+        },
+        {
+          "line": 140,
+          "kind": "fingerprint_line",
+          "anchor": "ww }]",
+          "b": "b1e7ee15ea64af56170759958cf1e50d",
+          "c": "247b7ffd3fa0e3909e9b0e5959fc3162"
+        },
+        {
+          "line": 181,
+          "kind": "fingerprint_line",
+          "anchor": "Inline: CONLIKE, Unfolding: DFun:. @QuarterOfYear Q1 Q4]",
+          "b": "4fe8e4f1a9f2202235b95e68c416e885",
+          "c": "a7c39b60771ea244611cf9be2b4b43f1"
+        },
+        {
+          "line": 211,
+          "kind": "fingerprint_line",
+          "anchor": "$fDataQuarter_$cgmapMo]",
+          "b": "a251459b1a04b15fadca30d110a7f6cf",
+          "c": "bf747b7b97704417e58dd784fd72d120"
+        },
+        {
+          "line": 256,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> GHC.Internal.Types.I# 1#]",
+          "b": "3a820a78de6ee042000a4392873877d6",
+          "c": "cc67d85baa81aaa84f2f8e10e83e6716"
+        },
+        {
+          "line": 280,
+          "kind": "fingerprint_line",
+          "anchor": "Strictness: b, CPR: b]",
+          "b": "66179ce84fd94967ce0a346e3fad3c85",
+          "c": "39a2e2030bd33d4735ea8d024821cbcc"
+        },
+        {
+          "line": 302,
+          "kind": "fingerprint_line",
+          "anchor": "x `cast` N:Quarter)]",
+          "b": "5799936d01915d167666383c19fdc8af",
+          "c": "370589422e5d44848aebf215b38b618b"
+        },
+        {
+          "line": 745,
+          "kind": "fingerprint_line",
+          "anchor": "Q4 -> $fDataQuarterOfYear12 }]",
+          "b": "93f8c6121b75688ae9fcc16e11500402",
+          "c": "b9509d1331ad8731606ad9f6591075f1"
+        },
+        {
+          "line": 761,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Maybe.Nothing @(c Quarter)]",
+          "b": "d2ea1161927c3e71373a1ed81cfac3fd",
+          "c": "3c6b95a5475078fc1cc5e40b90865861"
+        },
+        {
+          "line": 780,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Maybe.Nothing @(c Quarter)]",
+          "b": "d5bb622cfbf706f67675d0fd58f6265e",
+          "c": "1d02f244ccf348769d9636bb4a89c773"
+        },
+        {
+          "line": 786,
+          "kind": "fingerprint_line",
+          "anchor": "\\ (ds['GHC.Internal.Types.Many] :: Quarter) -> $fDataQuarter6]",
+          "b": "3a87da489cc2e31da9b8f09b3cec80a9",
+          "c": "e40820f601fe6707007490f12f537bb0"
+        },
+        {
+          "line": 810,
+          "kind": "fingerprint_line",
+          "anchor": "ds `cast` N:Quarter]",
+          "b": "da512f4b6d014780405457191cc3dd04",
+          "c": "44e5af811984b9236a972cd5d2e2063c"
+        },
+        {
+          "line": 853,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Base.return @m $dMonad @Quarter (c' x')))]",
+          "b": "aedc676ad7a7db58dd90ab566a536986",
+          "c": "15c4f5e98cba5c1d96df8b6aadb83fdd"
+        },
+        {
+          "line": 940,
+          "kind": "fingerprint_line",
+          "anchor": "-> GHC.Internal.Base.return @m $dMonad @Quarter x' } })]",
+          "b": "7d198b9eb5b1b817a889ac992e011b8a",
+          "c": "c367b66d67fa9593cdf69f96c2ee1efb"
+        },
+        {
+          "line": 1019,
+          "kind": "fingerprint_line",
+          "anchor": "-> GHC.Internal.Base.return @m $dMonad @Quarter x' } })]",
+          "b": "cf3c12970730b2bf8e51999a165b7074",
+          "c": "11cc82a404f6f94dd9c4ac11da200646"
+        },
+        {
+          "line": 1037,
+          "kind": "fingerprint_line",
+          "anchor": "(GHC.Internal.Types.[] @u)]",
+          "b": "f558e1f2ff63018f3ce8f397b88cbb93",
+          "c": "eb7d692826ed3e4a2824601f6f0a3b97"
+        },
+        {
+          "line": 1060,
+          "kind": "fingerprint_line",
+          "anchor": "eta2 `cast` N:Quarter } }]",
+          "b": "c42fc044ebdd5a3878500aa034b2ac3d",
+          "c": "bbb5631fe37b98ff1a4e83cbbb2297e1"
+        },
+        {
+          "line": 1082,
+          "kind": "fingerprint_line",
+          "anchor": "r0]",
+          "b": "0fb9faea68c029e36e5bf0dd23bb0557",
+          "c": "6261b074a80f5dee9f5d8fc0933bde27"
+        },
+        {
+          "line": 1105,
+          "kind": "fingerprint_line",
+          "anchor": "%<'GHC.Internal.Types.Many>_N ->_R Sym N:Quarter))]",
+          "b": "37e9cd09578c0449468347ac6497cabb",
+          "c": "71d914bb319d75e77def8c9af25b1790"
+        },
+        {
+          "line": 1111,
+          "kind": "fingerprint_line",
+          "anchor": "\\ (ds['GHC.Internal.Types.Many] :: Quarter) -> $fDataQuarter11]",
+          "b": "e01bc13c3dce2132abc3247e3d53196f",
+          "c": "6d5c3f610b4543bd8d235017ff1a15c2"
+        },
+        {
+          "line": 1123,
+          "kind": "fingerprint_line",
+          "anchor": "dayQuarter]",
+          "b": "5d1676dd0dc117d747b09315b1ea0b93",
+          "c": "967222d4a8bc7661f3f5922051b6903e"
+        },
+        {
+          "line": 1157,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> GHC.Internal.Types.I# 4#]",
+          "b": "669b0dabbb33cb5ab5533b2d6740ba5f",
+          "c": "f1fba3107afe085f4ade2ae73089beb7"
+        },
+        {
+          "line": 1186,
+          "kind": "fingerprint_line",
+          "anchor": "(Sym Data.Time.Calendar.Month.N:Month) }]",
+          "b": "289484dbea0fe71423dfe726247d077d",
+          "c": "a0b03d0738251261d5ffcb7a6b1f1bf5"
+        },
+        {
+          "line": 1197,
+          "kind": "fingerprint_line",
+          "anchor": "$fDayPeriodQuarter3]",
+          "b": "61b991597c8b7cd362ff1105b4c8e0d9",
+          "c": "50c620eeb9ddfe35cc38011e3029bdf9"
+        },
+        {
+          "line": 1208,
+          "kind": "fingerprint_line",
+          "anchor": "$fDayPeriodQuarter1]",
+          "b": "5f7343dc919a9c0cc5b2d931857d0998",
+          "c": "fe4b9f5c46090b0c2d8aac6e25ebecac"
+        },
+        {
+          "line": 1468,
+          "kind": "fingerprint_line",
+          "anchor": "case ds of ds1 { DEFAULT -> Q4 1# -> Q1 2# -> Q2 3# -> Q3 } }]",
+          "b": "946225f8ec11f34919172624f851c300",
+          "c": "0c7119910a643d5b8c9f0103746e6c63"
+        },
+        {
+          "line": 1492,
+          "kind": "fingerprint_line",
+          "anchor": "go1 ds `cast` N:Quarter]",
+          "b": "63f94aacea5d0343749d28b6a6d9525a",
+          "c": "0cfdc71338b01442c7f106fe7430421d"
+        },
+        {
+          "line": 1497,
+          "kind": "fingerprint_line",
+          "anchor": "Strictness: <SL><1L><SL>]",
+          "b": "4167cafb2af9d6059372f628403e27c3",
+          "c": "a321e2c9d8df4eefebf77132636ffecd"
+        },
+        {
+          "line": 1501,
+          "kind": "fingerprint_line",
+          "anchor": "[LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>]",
+          "b": "2986a7f688b63ab41c984c22898f1a81",
+          "c": "e7548240fab2463f881449f1c7ad8920"
+        },
+        {
+          "line": 1563,
+          "kind": "fingerprint_line",
+          "anchor": "(GHC.Internal.Prim.==# a# b#) } }]",
+          "b": "c90be048c22152d75455d38f9c5e59fa",
+          "c": "5da5b3204ee228d77318c8a5353afc16"
+        },
+        {
+          "line": 1932,
+          "kind": "fingerprint_line",
+          "anchor": "Q4 } } }]",
+          "b": "58a2fc94a2be6fbd1c682ce4081301d0",
+          "c": "32bff082524c475dccfff49baf69f4e0"
+        },
+        {
+          "line": 2001,
+          "kind": "fingerprint_line",
+          "anchor": "; Sub (Sym Rep_Quarter)) <x>_N)]",
+          "b": "551c1556b45b468833a808d1ba9f434b",
+          "c": "479f53fa1d28d0a5a19fbc3dd88c4ab5"
+        },
+        {
+          "line": 2073,
+          "kind": "fingerprint_line",
+          "anchor": "; Sym N:Quarter)]",
+          "b": "a95d10f3a91a94ca0c90314e731dbd75",
+          "c": "a655b66af703bfdbb07b5192a3a29d05"
+        },
+        {
+          "line": 2095,
+          "kind": "fingerprint_line",
+          "anchor": "Strictness: <S><S><S>b, CPR: b]",
+          "b": "7f65e0f3af360b649391ef37d4d00b97",
+          "c": "f57e07777c952d2d191c80179afd15d7"
+        },
+        {
+          "line": 2274,
+          "kind": "fingerprint_line",
+          "anchor": "(GHC.Internal.Prim.+# (GHC.Internal.Prim.-# d# a#) 1#) } } }]",
+          "b": "8f5e087afc3bffb4d7fdc2ea79bd5c5c",
+          "c": "ac3d17d2ff7280a74b3a42ee3b56efe4"
+        },
+        {
+          "line": 2287,
+          "kind": "fingerprint_line",
+          "anchor": "ds1 `cast` N:Quarter }]",
+          "b": "faaf8443c7d046254eed739a5c32b0e0",
+          "c": "df8baad106edc16ddd4f9af698202882"
+        },
+        {
+          "line": 2298,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Types.I# ww2 } }]",
+          "b": "deddf65ec66486174b8507f94e0b833f",
+          "c": "118c4e7b54f828e0e2adb00eaa840402"
+        },
+        {
+          "line": 2305,
+          "kind": "fingerprint_line",
+          "anchor": "case ds of wild { (,) ww ww1 -> $w$crange ww ww1 }]",
+          "b": "29d8a23611e02a34af940421cff6eaeb",
+          "c": "702694c9aa467786d4a9720f3796b8a9"
+        },
+        {
+          "line": 2317,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Types.I# ww2 } }]",
+          "b": "ebe995bb382ab6488d35d3b9486da3a9",
+          "c": "acf68c49ae895c6a7d2310c6fdb6fbe3"
+        },
+        {
+          "line": 2329,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Types.I# (GHC.Internal.Prim.+# x 1#) } }]",
+          "b": "520296cc5ea09d4ab69a0c810f5650f7",
+          "c": "b19aa153d9e29f1b71e978c9dd5fa74b"
+        },
+        {
+          "line": 2605,
+          "kind": "fingerprint_line",
+          "anchor": "<m>_R <GHC.Internal.Types.LiftedRep>_N <QuarterOfYear>_N)) }]",
+          "b": "a5b72e56bbbbad62892e53f2e0f10530",
+          "c": "d1979a6eea5b16f651ec76f2048d1c21"
+        },
+        {
+          "line": 2630,
+          "kind": "fingerprint_line",
+          "anchor": "ds `cast` N:Quarter)]",
+          "b": "a8595bac74bbd6d0c7e64cd0adccd24d",
+          "c": "ebffafd95613b2910b5b122309aa72c3"
+        },
+        {
+          "line": 2675,
+          "kind": "fingerprint_line",
+          "anchor": "<m>_R <GHC.Internal.Types.LiftedRep>_N <Quarter>_N))]",
+          "b": "2a8d3165ce9e839bfcc20f8c0f861647",
+          "c": "a31c2629fea2f412695575a4f86338a6"
+        },
+        {
+          "line": 2698,
+          "kind": "fingerprint_line",
+          "anchor": "case ds of wild { DEFAULT -> GHC.Internal.Tuple.() }]",
+          "b": "c0cda1a7338d5b033b9fe4ebcdab6b0d",
+          "c": "608e9433a94f1820c5fdca9cacebfe5a"
+        },
+        {
+          "line": 2706,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Tuple.() }]",
+          "b": "ed2c8ede19bb4651103e8b45e2611add",
+          "c": "66d2b8cf8c7295d9e4cb5ea1a277887c"
+        },
+        {
+          "line": 2897,
+          "kind": "fingerprint_line",
+          "anchor": "DEFAULT -> x 1# -> y } } }]",
+          "b": "60ba9de1240490a5a74b64e31deb84f2",
+          "c": "1655f2a0ca057765ee90a4945dd56612"
+        },
+        {
+          "line": 2920,
+          "kind": "fingerprint_line",
+          "anchor": "<[Quarter]>_R))]",
+          "b": "4ebb55111460f672e45b62e627c6356c",
+          "c": "eb4427b3e61e15ff84567718e838f190"
+        },
+        {
+          "line": 3041,
+          "kind": "fingerprint_line",
+          "anchor": "k Q1]",
+          "b": "8cd3e7a26c06afd619de8f5cce221e52",
+          "c": "f0d3b881a2576ae0c67fce91d39c5c89"
+        },
+        {
+          "line": 3064,
+          "kind": "fingerprint_line",
+          "anchor": "@[Quarter])]",
+          "b": "b670684e9b239f2ce7a0aa063b614ebb",
+          "c": "d2c8ddcbce7ffc319007b60128705cb0"
+        },
+        {
+          "line": 3262,
+          "kind": "fingerprint_line",
+          "anchor": "ww })]",
+          "b": "19714deaec92993439cf6094a162dab5",
+          "c": "2a2b39da4e7b6546039dcdc59f15d7e3"
+        },
+        {
+          "line": 3270,
+          "kind": "fingerprint_line",
+          "anchor": "$fReadQuarter2]",
+          "b": "b472acfd5ab10b3f9b531e48e66a1c66",
+          "c": "239183e587caf32b0cbae8d40d0f193e"
+        },
+        {
+          "line": 3285,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Text.ParserCombinators.ReadP.Look @Quarter ww })]",
+          "b": "2cd5beb7d2f0d9a0c33f24a05afc62d0",
+          "c": "3984d8a85fb96a190c8a616b62a76c62"
+        },
+        {
+          "line": 3295,
+          "kind": "fingerprint_line",
+          "anchor": "$fShowQuarter_$cshowList]",
+          "b": "0dcfd6acdb4a6ea5398a66e4c2346ae3",
+          "c": "f84605dd11dd345ea2ef16052cb9ce64"
+        },
+        {
+          "line": 3390,
+          "kind": "fingerprint_line",
+          "anchor": "$w$cshowsPrec ds1 eta]",
+          "b": "f35311ab121347226e84cf8b11d41b38",
+          "c": "ce2a0acd293fed94f6cef7ab2d951cb4"
+        },
+        {
+          "line": 3400,
+          "kind": "fingerprint_line",
+          "anchor": "$fShowQuarter2]",
+          "b": "f1b60a49d46718551bf0276c22a4c68b",
+          "c": "dcf823219748a5f0da367a918cd69d5f"
+        },
+        {
+          "line": 3407,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Show.showList__ @Quarter $fShowQuarter1 ls s]",
+          "b": "88df3daeb185755b6dcf8f4de1989cc1",
+          "c": "b4535633c32a59d12c5fabfc41f63fce"
+        },
+        {
+          "line": 3424,
+          "kind": "fingerprint_line",
+          "anchor": "s]",
+          "b": "4c27610db2d976492dc546cfbb835b57",
+          "c": "eba6cd7ee7e468ad1ff5a1a02446e03e"
+        },
+        {
+          "line": 3442,
+          "kind": "fingerprint_line",
+          "anchor": "$w$mQuarterDay @rep @r scrut cont]",
+          "b": "183b3bd609844fa1fbc0d525dd4e0760",
+          "c": "48d60d12fc6e3c06e188725df8837b98"
+        },
+        {
+          "line": 3790,
+          "kind": "fingerprint_line",
+          "anchor": "3# -> z @QuarterOfYear Q3 } } } }]",
+          "b": "05424c9b0e156a6db928059879af2416",
+          "c": "ceea612d12759aa77f63b933e346986d"
+        },
+        {
+          "line": 3813,
+          "kind": "fingerprint_line",
+          "anchor": "(GHC.Internal.Bignum.Integer.integerSub y1 x1) } } } } }]",
+          "b": "33f92d1f023fd35b70a93d0ac4b8a268",
+          "c": "fa4ad2655a470fb06801a74b877b1c39"
+        },
+        {
+          "line": 3867,
+          "kind": "fingerprint_line",
+          "anchor": "1# -> GHC.Internal.Types.[] @QuarterOfYear } } }]",
+          "b": "66e018268c8a17a613a8619816eddaf5",
+          "c": "77a0a96c48f0d2ab772331f9765a18ad"
+        },
+        {
+          "line": 3946,
+          "kind": "fingerprint_line",
+          "anchor": "eta }]",
+          "b": "b6585df750a14ffe6da99e8f15385ed4",
+          "c": "cff065fd10fee677fa69828c78e8020d"
+        },
+        {
+          "line": 3977,
+          "kind": "fingerprint_line",
+          "anchor": "9223372036854775807# -> GHC.Internal.Enum.$fEnumInt2 })]",
+          "b": "abcf22e3267f0217402823ab52dddb07",
+          "c": "0830bcf323be58455cddb49614bc6514"
+        },
+        {
+          "line": 4008,
+          "kind": "fingerprint_line",
+          "anchor": "case ds of ds1 { DEFAULT -> Q4 1# -> Q1 2# -> Q2 3# -> Q3 } }) }]",
+          "b": "5ca53e127947f05dc964894b8ca7bfd4",
+          "c": "e625488ad310dc4bf85703d30eeb0276"
+        },
+        {
+          "line": 4011,
+          "kind": "fingerprint_line",
+          "anchor": "newtype Quarter = MkQuarter GHC.Internal.Bignum.Integer.Integer",
+          "b": "3dfa930ae524200ea5fc6237eb904995",
+          "c": "a4c87faec5de7039f77c45a095454adc"
+        },
+        {
+          "line": 4019,
+          "kind": "fingerprint_line",
+          "anchor": "data QuarterOfYear = Q1 | Q2 | Q3 | Q4",
+          "b": "cf3c257fac203930149e1a8452ce9576",
+          "c": "23d4d57fd69da09b406c93e5e1323794"
+        },
+        {
+          "line": 4071,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Generics.U1))",
+          "b": "323cadfb142354280011eac7f07e8ef9",
+          "c": "1a2d5e549589cea6e5def003c58d546b"
+        },
+        {
+          "line": 4074,
+          "kind": "fingerprint_line",
+          "anchor": ":: Data.Time.Calendar.Types.Year -> QuarterOfYear -> Quarter",
+          "b": "78500786c622d221371b93f5ed887d66",
+          "c": "a4cd271db9cd8c20722b8660b41ead34"
+        },
+        {
+          "line": 4084,
+          "kind": "fingerprint_line",
+          "anchor": "%<'GHC.Internal.Types.Many>_N ->_R Sym N:Quarter)]",
+          "b": "bf2910fabc1a77106511a5f25a93ffd5",
+          "c": "d6a4c8122dcc7b23c72886acd5741996"
+        },
+        {
+          "line": 4093,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Bignum.Integer.integerAdd ds `cast` N:Quarter n]",
+          "b": "9da5f044796670558c143081dab2278a",
+          "c": "aeabd1398080bb04031e422c6cc9a5a0"
+        },
+        {
+          "line": 4100,
+          "kind": "fingerprint_line",
+          "anchor": "(Data.Time.Calendar.Month.$fDayPeriodMonth_$cdayPeriod ds)]",
+          "b": "deb8ad98e3b2a6ac56db7e144d1de60b",
+          "c": "8807dd3e9375802fedd15cc4e42a9c8a"
+        },
+        {
+          "line": 4126,
+          "kind": "fingerprint_line",
+          "anchor": "1# -> Q1 } }]",
+          "b": "37cb4c5c0038c790622bdbc5e9821b81",
+          "c": "4105aa9ad859f6651ee84fb514e3d765"
+        }
+      ],
+      "src_md5_equal": true,
+      "src_path": "stage2/src/time-1.15/lib/Data/Time/Calendar/Quarter.hs",
+      "o_md5_equal": true,
+      "o_md5": "0e90372e3a4dea8c68d22849a801d1df",
+      "hi_md5_baseline": "1af9aa1c351008c6a3e72e65684ec3c4",
+      "hi_md5_check": "66a58b076054c681816fdf5fad742c53",
+      "hi_embeds": {
+        "baseline_hi_bh": 0,
+        "baseline_hi_ch": 0,
+        "check_hi_bh": 0,
+        "check_hi_ch": 0
+      },
+      "cabal_macros_equal": null,
+      "channel_n_paired_equal": 3,
+      "channel_n_paired_differ": 0,
+      "channel_differing_sample": [],
+      "prior_seed_class_refined": "self_consistent_no_out_usagefile_token"
+    },
+    {
+      "idx": 8,
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Format.hi",
+      "pkg": "time-1.15",
+      "seed_class": "self_consistent_no_out_usagefile_token",
+      "iface_version": "9140",
+      "reader": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "show_ok": true,
+      "deps_equal": true,
+      "n_imports": 1,
+      "differing_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "equal_hash_fields": [
+        "export avails hash",
+        "flags: fingerprint",
+        "hpc hash",
+        "opt hash",
+        "orphan hash",
+        "plugin hash",
+        "src hash"
+      ],
+      "hashes_baseline": {
+        "ABI hash": "ed83eed282ee32b6b5becfa2e8a3686b",
+        "interface hash": "05140d8b2f015844193e36f5259e5a13",
+        "export avails hash": "b21dc2681866360670a6d7086e77b03b",
+        "orphan-like hash": "0d12db46e3ba456a01e8f4dee3bfd079",
+        "src hash": "69db82b90b78c9782f943820e007adc1",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "hashes_check": {
+        "ABI hash": "c58da47e692f1e7dc7ba1b8006afb3a9",
+        "interface hash": "248502e1989a8d2e0131ae42500df0b7",
+        "export avails hash": "b21dc2681866360670a6d7086e77b03b",
+        "orphan-like hash": "14ad7e95e0b6b3d950d88764dcceec82",
+        "src hash": "69db82b90b78c9782f943820e007adc1",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "n_norm_line_diffs": 12,
+      "norm_line_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "orphan_hash": 4,
+        "other": 6
+      },
+      "norm_line_diffs": [
+        {
+          "line": 8,
+          "kind": "abi_hash",
+          "anchor": "interface Data.Time.Format [self-recomp] 9140",
+          "b": "ABI hash: ed83eed282ee32b6b5becfa2e8a3686b",
+          "c": "ABI hash: c58da47e692f1e7dc7ba1b8006afb3a9"
+        },
+        {
+          "line": 9,
+          "kind": "iface_hash",
+          "anchor": "ABI hash: ed83eed282ee32b6b5becfa2e8a3686b",
+          "b": "interface hash: 05140d8b2f015844193e36f5259e5a13",
+          "c": "interface hash: 248502e1989a8d2e0131ae42500df0b7"
+        },
+        {
+          "line": 11,
+          "kind": "orphan_hash",
+          "anchor": "export avails hash: b21dc2681866360670a6d7086e77b03b",
+          "b": "orphan-like hash: 0d12db46e3ba456a01e8f4dee3bfd079",
+          "c": "orphan-like hash: 14ad7e95e0b6b3d950d88764dcceec82"
+        },
+        {
+          "line": 24,
+          "kind": "other",
+          "anchor": "formatTime 258bb5aa16a8ba456b70ba82ebe019a8,",
+          "b": "import safe time-1.15:Data.Time.Format.Format.Instances 2a79efb9fea429341dc4dc25b6b2adf3",
+          "c": "import safe time-1.15:Data.Time.Format.Format.Instances 6d4de0022aa5e7b9df260b70ab97ceb4"
+        },
+        {
+          "line": 25,
+          "kind": "orphan_hash",
+          "anchor": "import safe time-1.15:Data.Time.Format.Format.Instances 2a79efb9fea429341dc4dc25b6b2adf3",
+          "b": "exports: {orphan_like: 6984d38ffdb2ef91e75b5dcb21169cac , imported avails: {explicit: [] , implicit_parents: {}}},",
+          "c": "exports: {orphan_like: dc2622fa72b0dbcef6d5d239e8200495 , imported avails: {explicit: [] , implicit_parents: {}}},"
+        },
+        {
+          "line": 26,
+          "kind": "other",
+          "anchor": "exports: {orphan_like: 6984d38ffdb2ef91e75b5dcb21169cac , imported avails: {explicit: [] , implicit_parents: {}}},",
+          "b": "import safe time-1.15:Data.Time.Format.ISO8601 6402fe6d4b88c8016ce205b98d6a4ad2",
+          "c": "import safe time-1.15:Data.Time.Format.ISO8601 195b07d383433a8caf93e98ad4e0a248"
+        },
+        {
+          "line": 27,
+          "kind": "orphan_hash",
+          "anchor": "import safe time-1.15:Data.Time.Format.ISO8601 6402fe6d4b88c8016ce205b98d6a4ad2",
+          "b": "exports: {orphan_like: 3f4edd052fd4e7bc8a3c73bad59bc548 , imported avails: {explicit: [] , implicit_parents: {}}},",
+          "c": "exports: {orphan_like: 6533df565a294f1c9ad25e35779506bb , imported avails: {explicit: [] , implicit_parents: {}}},"
+        },
+        {
+          "line": 43,
+          "kind": "other",
+          "anchor": "wDays f3a0429ff382e5fe406d0c86ae31dd8d,",
+          "b": "import safe time-1.15:Data.Time.Format.Parse 7f8c7aa60aebf7efe862658f2f9755db",
+          "c": "import safe time-1.15:Data.Time.Format.Parse d18e7ca9749777f052b9a7bcb6e31292"
+        },
+        {
+          "line": 44,
+          "kind": "orphan_hash",
+          "anchor": "import safe time-1.15:Data.Time.Format.Parse 7f8c7aa60aebf7efe862658f2f9755db",
+          "b": "exports: {orphan_like: 3c707ef1bfdf0108c3ef022330b42bdf , imported avails: {implicit: ea016ddd597cb8d35df850b34bce8ae7}}",
+          "c": "exports: {orphan_like: e7725dcd676babe0df018c62ca61137c , imported avails: {implicit: ea016ddd597cb8d35df850b34bce8ae7}}"
+        },
+        {
+          "line": 45,
+          "kind": "other",
+          "anchor": "exports: {orphan_like: 3c707ef1bfdf0108c3ef022330b42bdf , imported avails: {implicit: ea016ddd597cb8d35df850b34bce8ae7}}",
+          "b": "parseTimeM 33fdce15e3d2a9439fc7c7ebaa7b432f",
+          "c": "parseTimeM 3435a0bb22c3493392351cc9328f0473"
+        },
+        {
+          "line": 46,
+          "kind": "other",
+          "anchor": "parseTimeM 33fdce15e3d2a9439fc7c7ebaa7b432f",
+          "b": "parseTimeMultipleM 53f4a238f2e9b26b9d29276ae9f326d4",
+          "c": "parseTimeMultipleM 120b124fe3020bab2847365f253ac446"
+        },
+        {
+          "line": 47,
+          "kind": "other",
+          "anchor": "parseTimeMultipleM 53f4a238f2e9b26b9d29276ae9f326d4",
+          "b": "parseTimeOrError ba01667dadbe67bc005782bdb38cd0d6",
+          "c": "parseTimeOrError 63867329112ac9c55f11a3151dd40afb"
+        }
+      ],
+      "src_md5_equal": true,
+      "src_path": "stage2/src/time-1.15/lib/Data/Time/Format.hs",
+      "o_md5_equal": true,
+      "o_md5": "984e5c8ab8cf5b15052a98d54715d0b2",
+      "hi_md5_baseline": "7388cfe2e978446f397b19c9959364f6",
+      "hi_md5_check": "706389e68b55a527912ee57b336ecd4c",
+      "hi_embeds": {
+        "baseline_hi_bh": 0,
+        "baseline_hi_ch": 0,
+        "check_hi_bh": 0,
+        "check_hi_ch": 0
+      },
+      "cabal_macros_equal": null,
+      "channel_n_paired_equal": 3,
+      "channel_n_paired_differ": 0,
+      "channel_differing_sample": [],
+      "prior_seed_class_refined": "self_consistent_no_out_usagefile_token"
+    },
+    {
+      "idx": 9,
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Format/Internal.hi",
+      "pkg": "time-1.15",
+      "seed_class": "self_consistent_no_out_usagefile_token",
+      "iface_version": "9140",
+      "reader": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "show_ok": true,
+      "deps_equal": true,
+      "n_imports": 1,
+      "differing_hash_fields": [
+        "interface hash"
+      ],
+      "equal_hash_fields": [
+        "ABI hash",
+        "export avails hash",
+        "flags: fingerprint",
+        "hpc hash",
+        "opt hash",
+        "orphan hash",
+        "orphan-like hash",
+        "plugin hash",
+        "src hash"
+      ],
+      "hashes_baseline": {
+        "ABI hash": "a371173a84cc1b5913b64032e24213d8",
+        "interface hash": "f614969ba8f1ecb9256bd9604ae790c2",
+        "export avails hash": "271e1ac0c227ee57c20eccc39ecad6e9",
+        "orphan-like hash": "33cedb368632393f8bff18be879b9404",
+        "src hash": "4415d68fceb58744b6bafcc5c11f4561",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "hashes_check": {
+        "ABI hash": "a371173a84cc1b5913b64032e24213d8",
+        "interface hash": "38793a0148475dc8f5cb263b78e2b578",
+        "export avails hash": "271e1ac0c227ee57c20eccc39ecad6e9",
+        "orphan-like hash": "33cedb368632393f8bff18be879b9404",
+        "src hash": "4415d68fceb58744b6bafcc5c11f4561",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "n_norm_line_diffs": 2,
+      "norm_line_diff_kinds": {
+        "iface_hash": 1,
+        "other": 1
+      },
+      "norm_line_diffs": [
+        {
+          "line": 9,
+          "kind": "iface_hash",
+          "anchor": "ABI hash: a371173a84cc1b5913b64032e24213d8",
+          "b": "interface hash: f614969ba8f1ecb9256bd9604ae790c2",
+          "c": "interface hash: 38793a0148475dc8f5cb263b78e2b578"
+        },
+        {
+          "line": 20,
+          "kind": "other",
+          "anchor": "usages: [import safe Prelude a6a4bc16907072e3734a0dac8c24457c,",
+          "b": "import safe time-1.15:Data.Format 8cfa9dba3181793e9fe3aaa9500be411",
+          "c": "import safe time-1.15:Data.Format d08c87c75ce7b86ab09930d77db3d2b9"
+        }
+      ],
+      "src_md5_equal": true,
+      "src_path": "stage2/src/time-1.15/lib/Data/Time/Format/Internal.hs",
+      "o_md5_equal": true,
+      "o_md5": "2550d67d513f2d345883e063fcd2d891",
+      "hi_md5_baseline": "02cf6067872c3841b3dfbddf7c4ac278",
+      "hi_md5_check": "90e1ad8855006c4aa9d0a6193d531fc7",
+      "hi_embeds": {
+        "baseline_hi_bh": 0,
+        "baseline_hi_ch": 0,
+        "check_hi_bh": 0,
+        "check_hi_ch": 0
+      },
+      "cabal_macros_equal": null,
+      "channel_n_paired_equal": 3,
+      "channel_n_paired_differ": 0,
+      "channel_differing_sample": [],
+      "prior_seed_class_refined": "self_consistent_no_out_usagefile_token"
+    },
+    {
+      "idx": 10,
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/LocalTime/Internal/CalendarDiffTime.hi",
+      "pkg": "time-1.15",
+      "seed_class": "self_consistent_no_out_usagefile_token",
+      "iface_version": "9140",
+      "reader": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "show_ok": true,
+      "deps_equal": true,
+      "n_imports": 15,
+      "differing_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "equal_hash_fields": [
+        "export avails hash",
+        "flags: fingerprint",
+        "hpc hash",
+        "opt hash",
+        "orphan hash",
+        "plugin hash",
+        "src hash"
+      ],
+      "hashes_baseline": {
+        "ABI hash": "86409dc9585aa9680e8c66b2eee2ca42",
+        "interface hash": "c2d75eb0f6ca80c227926fbc7aab4260",
+        "export avails hash": "6e8125babc202582ad299171b93f6be3",
+        "orphan-like hash": "160276d35a654162a8992c9a558fd9ef",
+        "src hash": "702a8448b599779632570a3715197601",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "hashes_check": {
+        "ABI hash": "181e0f71896588dc9b4088307a9e05b8",
+        "interface hash": "1de8ceba03011de022b9908b3e0111eb",
+        "export avails hash": "6e8125babc202582ad299171b93f6be3",
+        "orphan-like hash": "f46eec544dc51c8710e5859411d94545",
+        "src hash": "702a8448b599779632570a3715197601",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "n_norm_line_diffs": 15,
+      "norm_line_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "orphan_hash": 2,
+        "other": 5,
+        "fingerprint_line": 6
+      },
+      "norm_line_diffs": [
+        {
+          "line": 8,
+          "kind": "abi_hash",
+          "anchor": "interface Data.Time.LocalTime.Internal.CalendarDiffTime [self-recomp] [family instance module] 9140",
+          "b": "ABI hash: 86409dc9585aa9680e8c66b2eee2ca42",
+          "c": "ABI hash: 181e0f71896588dc9b4088307a9e05b8"
+        },
+        {
+          "line": 9,
+          "kind": "iface_hash",
+          "anchor": "ABI hash: 86409dc9585aa9680e8c66b2eee2ca42",
+          "b": "interface hash: c2d75eb0f6ca80c227926fbc7aab4260",
+          "c": "interface hash: 1de8ceba03011de022b9908b3e0111eb"
+        },
+        {
+          "line": 11,
+          "kind": "orphan_hash",
+          "anchor": "export avails hash: 6e8125babc202582ad299171b93f6be3",
+          "b": "orphan-like hash: 160276d35a654162a8992c9a558fd9ef",
+          "c": "orphan-like hash: f46eec544dc51c8710e5859411d94545"
+        },
+        {
+          "line": 38,
+          "kind": "other",
+          "anchor": "CalendarDiffDays 0979abf6b3be3d295db9499e8cc767ad,",
+          "b": "import safe time-1.15:Data.Time.Calendar.Gregorian aad130f72499d426b87c8f0014f58b9a",
+          "c": "import safe time-1.15:Data.Time.Calendar.Gregorian 554ff2b74fd499140b8ebebce453fea0"
+        },
+        {
+          "line": 39,
+          "kind": "orphan_hash",
+          "anchor": "import safe time-1.15:Data.Time.Calendar.Gregorian aad130f72499d426b87c8f0014f58b9a",
+          "b": "exports: {orphan_like: 353d70488249d8fa72be8c1e41a50bed , imported avails: {implicit: f4ef8a30f2926d9963876b1ab6bf4460}}",
+          "c": "exports: {orphan_like: 45b905219ab22b463171955a91dc8c02 , imported avails: {implicit: f4ef8a30f2926d9963876b1ab6bf4460}}"
+        },
+        {
+          "line": 40,
+          "kind": "other",
+          "anchor": "exports: {orphan_like: 353d70488249d8fa72be8c1e41a50bed , imported avails: {implicit: f4ef8a30f2926d9963876b1ab6bf4460}}",
+          "b": "addGregorianMonthsClip b8cfbd7ac74af833c4b054d2a85e31bc",
+          "c": "addGregorianMonthsClip 5307fd399654ec26fc165517a37ac7d7"
+        },
+        {
+          "line": 41,
+          "kind": "other",
+          "anchor": "addGregorianMonthsClip b8cfbd7ac74af833c4b054d2a85e31bc",
+          "b": "addGregorianMonthsRollOver 1ba6867944885aa58c907a57f844522a",
+          "c": "addGregorianMonthsRollOver 76999e7183bf2ce4ec9a9610f1c08c88"
+        },
+        {
+          "line": 42,
+          "kind": "other",
+          "anchor": "addGregorianMonthsRollOver 1ba6867944885aa58c907a57f844522a",
+          "b": "diffGregorianDurationClip f03cb881d870833ab2fed755d06eec71",
+          "c": "diffGregorianDurationClip a181198bfbba6f8eaf9a5ac88694aede"
+        },
+        {
+          "line": 43,
+          "kind": "other",
+          "anchor": "diffGregorianDurationClip f03cb881d870833ab2fed755d06eec71",
+          "b": "diffGregorianDurationRollOver e03c460fd8db0d0288368bea8490ab7d,",
+          "c": "diffGregorianDurationRollOver 11d3e3c45fea01e82ff8b07b1eddb420,"
+        },
+        {
+          "line": 1297,
+          "kind": "fingerprint_line",
+          "anchor": "Inline: [2]]",
+          "b": "fd46f69c2e0dc1721457015d5e3d8610",
+          "c": "dd7a3eb165033b36e539191c87b1b615"
+        },
+        {
+          "line": 1356,
+          "kind": "fingerprint_line",
+          "anchor": "; Sym Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime) } #)]",
+          "b": "a30d44f2c7d49258584d09f50c6c57ce",
+          "c": "8739f6f31e040b18c893b90b4dae6cd1"
+        },
+        {
+          "line": 1459,
+          "kind": "fingerprint_line",
+          "anchor": "Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime)))",
+          "b": "67777af23a9e9f8b7a38b398d9396aed",
+          "c": "10ce7d27323ca31eb3108b1150fbc9c2"
+        },
+        {
+          "line": 1477,
+          "kind": "fingerprint_line",
+          "anchor": "Data.Time.Clock.Internal.UTCTime.UTCTime ww ww1 } } }]",
+          "b": "1dac24f6707e503cc25b265fcedf7401",
+          "c": "98dbd848b550d1df45dc6b7af5cf43b6"
+        },
+        {
+          "line": 1549,
+          "kind": "fingerprint_line",
+          "anchor": "case ds of wild { CalendarDiffTime ds1 ds2 -> ds2 }]",
+          "b": "1e1a701e94fd7c51e0a9de15a0aed100",
+          "c": "e5f73b796c51dfe136dee05168285f1f"
+        },
+        {
+          "line": 1566,
+          "kind": "fingerprint_line",
+          "anchor": "CalendarDiffTime ww4 ww5 } } }]",
+          "b": "b3d3d5823473445f2b8eccb14db58e19",
+          "c": "94afd8df4caa8c2081947f96551f358f"
+        }
+      ],
+      "src_md5_equal": true,
+      "src_path": "stage2/src/time-1.15/lib/Data/Time/LocalTime/Internal/CalendarDiffTime.hs",
+      "o_md5_equal": true,
+      "o_md5": "b9b0bc5b30f42799967bbb6350281f07",
+      "hi_md5_baseline": "3cd00fa0dc96461a8504d15c085b963d",
+      "hi_md5_check": "e78e7f988c4dd8056e4222eef62bd91f",
+      "hi_embeds": {
+        "baseline_hi_bh": 0,
+        "baseline_hi_ch": 0,
+        "check_hi_bh": 0,
+        "check_hi_ch": 0
+      },
+      "cabal_macros_equal": null,
+      "channel_n_paired_equal": 3,
+      "channel_n_paired_differ": 0,
+      "channel_differing_sample": [],
+      "prior_seed_class_refined": "self_consistent_no_out_usagefile_token"
+    },
+    {
+      "idx": 11,
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/LocalTime/Internal/LocalTime.hi",
+      "pkg": "time-1.15",
+      "seed_class": "self_consistent_no_out_usagefile_token",
+      "iface_version": "9140",
+      "reader": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "show_ok": true,
+      "deps_equal": true,
+      "n_imports": 17,
+      "differing_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "equal_hash_fields": [
+        "export avails hash",
+        "flags: fingerprint",
+        "hpc hash",
+        "opt hash",
+        "orphan hash",
+        "plugin hash",
+        "src hash"
+      ],
+      "hashes_baseline": {
+        "ABI hash": "42d8b1e16836b04762ba3884b1827b60",
+        "interface hash": "3692588b584f22d2d1de7632e184e9e2",
+        "export avails hash": "1e780469fc18951ed40a50d35839aa39",
+        "orphan-like hash": "5a9de6ab9bc86ec155f4de3f7f7723d0",
+        "src hash": "61ea9b612b0f94e98ee63384d9a3dce7",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "6119934688aef78187497d4261572b66"
+      },
+      "hashes_check": {
+        "ABI hash": "f1dfab8ba6f792f80fbbc879c171ccfa",
+        "interface hash": "ebe746d73e8763c822f1cd2d9e295b6e",
+        "export avails hash": "1e780469fc18951ed40a50d35839aa39",
+        "orphan-like hash": "611e77f3770eb39a5c406a53ec7d9663",
+        "src hash": "61ea9b612b0f94e98ee63384d9a3dce7",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "6119934688aef78187497d4261572b66"
+      },
+      "n_norm_line_diffs": 17,
+      "norm_line_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "orphan_hash": 3,
+        "other": 6,
+        "fingerprint_line": 6
+      },
+      "norm_line_diffs": [
+        {
+          "line": 8,
+          "kind": "abi_hash",
+          "anchor": "interface Data.Time.LocalTime.Internal.LocalTime [self-recomp] [orphan module] [family instance module] 9140",
+          "b": "ABI hash: 42d8b1e16836b04762ba3884b1827b60",
+          "c": "ABI hash: f1dfab8ba6f792f80fbbc879c171ccfa"
+        },
+        {
+          "line": 9,
+          "kind": "iface_hash",
+          "anchor": "ABI hash: 42d8b1e16836b04762ba3884b1827b60",
+          "b": "interface hash: 3692588b584f22d2d1de7632e184e9e2",
+          "c": "interface hash: ebe746d73e8763c822f1cd2d9e295b6e"
+        },
+        {
+          "line": 11,
+          "kind": "orphan_hash",
+          "anchor": "export avails hash: 1e780469fc18951ed40a50d35839aa39",
+          "b": "orphan-like hash: 5a9de6ab9bc86ec155f4de3f7f7723d0",
+          "c": "orphan-like hash: 611e77f3770eb39a5c406a53ec7d9663"
+        },
+        {
+          "line": 41,
+          "kind": "other",
+          "anchor": "addDays cfa1c16c96de93344583fc0500e39e7e,",
+          "b": "import safe time-1.15:Data.Time.Calendar.Gregorian aad130f72499d426b87c8f0014f58b9a",
+          "c": "import safe time-1.15:Data.Time.Calendar.Gregorian 554ff2b74fd499140b8ebebce453fea0"
+        },
+        {
+          "line": 42,
+          "kind": "orphan_hash",
+          "anchor": "import safe time-1.15:Data.Time.Calendar.Gregorian aad130f72499d426b87c8f0014f58b9a",
+          "b": "exports: {orphan_like: 353d70488249d8fa72be8c1e41a50bed , imported avails: {implicit: f4ef8a30f2926d9963876b1ab6bf4460}}",
+          "c": "exports: {orphan_like: 45b905219ab22b463171955a91dc8c02 , imported avails: {implicit: f4ef8a30f2926d9963876b1ab6bf4460}}"
+        },
+        {
+          "line": 43,
+          "kind": "other",
+          "anchor": "exports: {orphan_like: 353d70488249d8fa72be8c1e41a50bed , imported avails: {implicit: f4ef8a30f2926d9963876b1ab6bf4460}}",
+          "b": "addGregorianMonthsClip b8cfbd7ac74af833c4b054d2a85e31bc",
+          "c": "addGregorianMonthsClip 5307fd399654ec26fc165517a37ac7d7"
+        },
+        {
+          "line": 44,
+          "kind": "other",
+          "anchor": "addGregorianMonthsClip b8cfbd7ac74af833c4b054d2a85e31bc",
+          "b": "addGregorianMonthsRollOver 1ba6867944885aa58c907a57f844522a",
+          "c": "addGregorianMonthsRollOver 76999e7183bf2ce4ec9a9610f1c08c88"
+        },
+        {
+          "line": 45,
+          "kind": "other",
+          "anchor": "addGregorianMonthsRollOver 1ba6867944885aa58c907a57f844522a",
+          "b": "diffGregorianDurationClip f03cb881d870833ab2fed755d06eec71",
+          "c": "diffGregorianDurationClip a181198bfbba6f8eaf9a5ac88694aede"
+        },
+        {
+          "line": 46,
+          "kind": "other",
+          "anchor": "diffGregorianDurationClip f03cb881d870833ab2fed755d06eec71",
+          "b": "diffGregorianDurationRollOver e03c460fd8db0d0288368bea8490ab7d",
+          "c": "diffGregorianDurationRollOver 11d3e3c45fea01e82ff8b07b1eddb420"
+        },
+        {
+          "line": 63,
+          "kind": "other",
+          "anchor": "UniversalTime b401aac793f159905c798779d45dccce,",
+          "b": "import safe time-1.15:Data.Time.LocalTime.Internal.CalendarDiffTime 86409dc9585aa9680e8c66b2eee2ca42",
+          "c": "import safe time-1.15:Data.Time.LocalTime.Internal.CalendarDiffTime 181e0f71896588dc9b4088307a9e05b8"
+        },
+        {
+          "line": 64,
+          "kind": "orphan_hash",
+          "anchor": "import safe time-1.15:Data.Time.LocalTime.Internal.CalendarDiffTime 86409dc9585aa9680e8c66b2eee2ca42",
+          "b": "exports: {orphan_like: 160276d35a654162a8992c9a558fd9ef , imported avails: {implicit: 6e8125babc202582ad299171b93f6be3}}",
+          "c": "exports: {orphan_like: f46eec544dc51c8710e5859411d94545 , imported avails: {implicit: 6e8125babc202582ad299171b93f6be3}}"
+        },
+        {
+          "line": 1590,
+          "kind": "fingerprint_line",
+          "anchor": "case ds of wild1 { (,) i tod -> tod } #) }]",
+          "b": "bcb0ebe1fc0b5ded3da5c5d65cbe6e4f",
+          "c": "387832938b4a52588899e7b2073ce54d"
+        },
+        {
+          "line": 1665,
+          "kind": "fingerprint_line",
+          "anchor": "; Sym Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime) } } } } } } } #)]",
+          "b": "3a346282627c5857b187bd83d233dd63",
+          "c": "2e74ad9d78802b9c4497d75715d47d46"
+        },
+        {
+          "line": 2014,
+          "kind": "fingerprint_line",
+          "anchor": "Data.Time.LocalTime.Internal.TimeOfDay.TimeOfDay)))",
+          "b": "3295ba854ad61e83a4ef1af6cbee285e",
+          "c": "46ead7f4debef01d848850ee218d8b3a"
+        },
+        {
+          "line": 2030,
+          "kind": "fingerprint_line",
+          "anchor": "t) } }]",
+          "b": "4cc4fa1403903eaa38620d31dc7e0f8c",
+          "c": "89e3db9a4c2607d1c2b401dd0801355a"
+        },
+        {
+          "line": 2057,
+          "kind": "fingerprint_line",
+          "anchor": "LocalTime ww ww1 }]",
+          "b": "974574a26d719396bd18182bf72b4ce4",
+          "c": "11d6af0d9ab3e6de277352598c843c5b"
+        },
+        {
+          "line": 2078,
+          "kind": "fingerprint_line",
+          "anchor": "ww5 } } }]",
+          "b": "bec955fd6e5d6117d0e40e7080457d30",
+          "c": "ab05ff5bf95cd0a0f614018f3a98d38a"
+        }
+      ],
+      "src_md5_equal": true,
+      "src_path": "stage2/src/time-1.15/lib/Data/Time/LocalTime/Internal/LocalTime.hs",
+      "o_md5_equal": true,
+      "o_md5": "0db51b4b0aa8cdedaff07da7cf78b08c",
+      "hi_md5_baseline": "1407a48d333c53f84c12646adc659463",
+      "hi_md5_check": "bb11b3f5db12a39565b0f28653ce258e",
+      "hi_embeds": {
+        "baseline_hi_bh": 0,
+        "baseline_hi_ch": 0,
+        "check_hi_bh": 0,
+        "check_hi_ch": 0
+      },
+      "cabal_macros_equal": null,
+      "channel_n_paired_equal": 3,
+      "channel_n_paired_differ": 0,
+      "channel_differing_sample": [],
+      "prior_seed_class_refined": "self_consistent_no_out_usagefile_token"
+    },
+    {
+      "idx": 12,
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/LocalTime/Internal/ZonedTime.hi",
+      "pkg": "time-1.15",
+      "seed_class": "self_consistent_no_out_usagefile_token",
+      "iface_version": "9140",
+      "reader": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "show_ok": true,
+      "deps_equal": true,
+      "n_imports": 14,
+      "differing_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "equal_hash_fields": [
+        "export avails hash",
+        "flags: fingerprint",
+        "hpc hash",
+        "opt hash",
+        "orphan hash",
+        "plugin hash",
+        "src hash"
+      ],
+      "hashes_baseline": {
+        "ABI hash": "4c824cd8de7093f653b18e6093213754",
+        "interface hash": "3e8b330b4ec3dc6d99214eb8784b5db7",
+        "export avails hash": "eb339faca18dc25fb0828ba5c166d4dd",
+        "orphan-like hash": "356c1312661a6ea0f48276fcea5b4a6b",
+        "src hash": "f20a4b1f615bb1668740c979c0de8cd0",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "e788e6c44b49c2de515eb32bdd67abe8"
+      },
+      "hashes_check": {
+        "ABI hash": "1887cbf98bd262b6d3a7e55cb1d02458",
+        "interface hash": "a98ab14465eac3c4fbbe8266084c8fef",
+        "export avails hash": "eb339faca18dc25fb0828ba5c166d4dd",
+        "orphan-like hash": "a4f860b7c09d71bcf174549b3a346464",
+        "src hash": "f20a4b1f615bb1668740c979c0de8cd0",
+        "flags: fingerprint": "834bceeb1c424f0d72930120ea95fa84",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "e788e6c44b49c2de515eb32bdd67abe8"
+      },
+      "n_norm_line_diffs": 13,
+      "norm_line_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "orphan_hash": 2,
+        "other": 3,
+        "fingerprint_line": 6
+      },
+      "norm_line_diffs": [
+        {
+          "line": 8,
+          "kind": "abi_hash",
+          "anchor": "interface Data.Time.LocalTime.Internal.ZonedTime [self-recomp] [orphan module] [family instance module] 9140",
+          "b": "ABI hash: 4c824cd8de7093f653b18e6093213754",
+          "c": "ABI hash: 1887cbf98bd262b6d3a7e55cb1d02458"
+        },
+        {
+          "line": 9,
+          "kind": "iface_hash",
+          "anchor": "ABI hash: 4c824cd8de7093f653b18e6093213754",
+          "b": "interface hash: 3e8b330b4ec3dc6d99214eb8784b5db7",
+          "c": "interface hash: a98ab14465eac3c4fbbe8266084c8fef"
+        },
+        {
+          "line": 11,
+          "kind": "orphan_hash",
+          "anchor": "export avails hash: eb339faca18dc25fb0828ba5c166d4dd",
+          "b": "orphan-like hash: 356c1312661a6ea0f48276fcea5b4a6b",
+          "c": "orphan-like hash: a4f860b7c09d71bcf174549b3a346464"
+        },
+        {
+          "line": 39,
+          "kind": "other",
+          "anchor": "getCurrentTime fd189575b99c6fc276214541c34c8663,",
+          "b": "import safe time-1.15:Data.Time.LocalTime.Internal.Foreign 8ef7690590fd87e1e5adc717f5762a3e",
+          "c": "import safe time-1.15:Data.Time.LocalTime.Internal.Foreign 5bab3b5576c36c57569fe1f869a1d684"
+        },
+        {
+          "line": 41,
+          "kind": "other",
+          "anchor": "exports: {orphan_like: 65313bebc884f79b3230e940726cf033 , imported avails: {implicit: 86762e898c4e7c85d7f6621e755dffbf}}",
+          "b": "getTimeZone 98c18df6a01d691727f6f887100875b4,",
+          "c": "getTimeZone 8480f9c60e3959d7b7b8a45fcb2c83f0,"
+        },
+        {
+          "line": 42,
+          "kind": "other",
+          "anchor": "getTimeZone 98c18df6a01d691727f6f887100875b4,",
+          "b": "import safe time-1.15:Data.Time.LocalTime.Internal.LocalTime 42d8b1e16836b04762ba3884b1827b60",
+          "c": "import safe time-1.15:Data.Time.LocalTime.Internal.LocalTime f1dfab8ba6f792f80fbbc879c171ccfa"
+        },
+        {
+          "line": 43,
+          "kind": "orphan_hash",
+          "anchor": "import safe time-1.15:Data.Time.LocalTime.Internal.LocalTime 42d8b1e16836b04762ba3884b1827b60",
+          "b": "exports: {orphan_like: 5a9de6ab9bc86ec155f4de3f7f7723d0 , imported avails: {implicit: 1e780469fc18951ed40a50d35839aa39}}",
+          "c": "exports: {orphan_like: 611e77f3770eb39a5c406a53ec7d9663 , imported avails: {implicit: 1e780469fc18951ed40a50d35839aa39}}"
+        },
+        {
+          "line": 1271,
+          "kind": "fingerprint_line",
+          "anchor": ": ipv ipv1 -> wild1 } }))]",
+          "b": "dfb55bd0ee5a3e18f1303fe18c8f1954",
+          "c": "582347b2c6500066eddc1726725900d7"
+        },
+        {
+          "line": 1340,
+          "kind": "fingerprint_line",
+          "anchor": "s }]",
+          "b": "3b0298a7134715b40a02c4c341675552",
+          "c": "84af863365c99901b7058332895f0930"
+        },
+        {
+          "line": 1414,
+          "kind": "fingerprint_line",
+          "anchor": "zonedTimeZone :: Data.Time.LocalTime.Internal.TimeZone.TimeZone}",
+          "b": "b1ea6c3393d002aa4a40a4537e8ea485",
+          "c": "6d9af5e8761b2d8460d7c401a5aa4424"
+        },
+        {
+          "line": 1420,
+          "kind": "fingerprint_line",
+          "anchor": "getZonedTime1 `cast` (Sym (GHC.Internal.Types.N:IO <ZonedTime>_R))]",
+          "b": "5d15d76550a1798b91e447a77ee60c8b",
+          "c": "aecc67766a3d6d6f33c744ab6a8f37f5"
+        },
+        {
+          "line": 1432,
+          "kind": "fingerprint_line",
+          "anchor": "(# ww, ZonedTime ww1 ww2 #) }]",
+          "b": "a2c0911efe234ae3216659c89159c7ba",
+          "c": "74fbc31b67688ad47a4c9539e30cfa7f"
+        },
+        {
+          "line": 1444,
+          "kind": "fingerprint_line",
+          "anchor": "<ZonedTime>_R))]",
+          "b": "67c0424c68358110a9b8574a8643901c",
+          "c": "875e5a57e1746aa6b29ce2417210a74b"
+        }
+      ],
+      "src_md5_equal": true,
+      "src_path": "stage2/src/time-1.15/lib/Data/Time/LocalTime/Internal/ZonedTime.hs",
+      "o_md5_equal": true,
+      "o_md5": "a06b019a7cee2569ef75fda753150b9f",
+      "hi_md5_baseline": "001aa67fceb7d4e1a561d6dbd1a22ab8",
+      "hi_md5_check": "2cf2884b7da17a031d31cc98347c71f9",
+      "hi_embeds": {
+        "baseline_hi_bh": 0,
+        "baseline_hi_ch": 0,
+        "check_hi_bh": 0,
+        "check_hi_ch": 0
+      },
+      "cabal_macros_equal": null,
+      "channel_n_paired_equal": 3,
+      "channel_n_paired_differ": 0,
+      "channel_differing_sample": [],
+      "prior_seed_class_refined": "self_consistent_no_out_usagefile_token"
+    },
+    {
+      "idx": 13,
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Backend/Posix/Encoder.hi",
+      "pkg": "haskeline-0.8.3.0",
+      "seed_class": "usagefile_out_token_present_but_not_sole_differing_input",
+      "iface_version": "9140",
+      "reader": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "show_ok": true,
+      "deps_equal": true,
+      "n_imports": 15,
+      "differing_hash_fields": [
+        "ABI hash",
+        "interface hash"
+      ],
+      "equal_hash_fields": [
+        "export avails hash",
+        "flags: fingerprint",
+        "hpc hash",
+        "opt hash",
+        "orphan hash",
+        "orphan-like hash",
+        "plugin hash",
+        "src hash"
+      ],
+      "hashes_baseline": {
+        "ABI hash": "df942fc3f4601a0e7a89362ad030b021",
+        "interface hash": "f1bbe790bf591571097a628f62013da4",
+        "export avails hash": "16716cacc44d1b1a76d970a8bd1a4242",
+        "orphan-like hash": "dff812695adc9f4a65b922fbf9cafa8d",
+        "src hash": "df298a13480fa44f861eeec1e8c90ca1",
+        "flags: fingerprint": "aed0748f6000fa987d6b856656ebf657",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "hashes_check": {
+        "ABI hash": "3752626be9ead155672cf7a820e4837f",
+        "interface hash": "33d69a35dfcadd74e791bbff3b5c635b",
+        "export avails hash": "16716cacc44d1b1a76d970a8bd1a4242",
+        "orphan-like hash": "dff812695adc9f4a65b922fbf9cafa8d",
+        "src hash": "df298a13480fa44f861eeec1e8c90ca1",
+        "flags: fingerprint": "aed0748f6000fa987d6b856656ebf657",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "n_norm_line_diffs": 8,
+      "norm_line_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "fingerprint_line": 6
+      },
+      "norm_line_diffs": [
+        {
+          "line": 8,
+          "kind": "abi_hash",
+          "anchor": "interface System.Console.Haskeline.Backend.Posix.Encoder [self-recomp] 9140",
+          "b": "ABI hash: df942fc3f4601a0e7a89362ad030b021",
+          "c": "ABI hash: 3752626be9ead155672cf7a820e4837f"
+        },
+        {
+          "line": 9,
+          "kind": "iface_hash",
+          "anchor": "ABI hash: df942fc3f4601a0e7a89362ad030b021",
+          "b": "interface hash: f1bbe790bf591571097a628f62013da4",
+          "c": "interface hash: 33d69a35dfcadd74e791bbff3b5c635b"
+        },
+        {
+          "line": 256,
+          "kind": "fingerprint_line",
+          "anchor": "(# ipv2, ipv1 #) } }]",
+          "b": "40a8eb5953bb7f4594f241c434a35f89",
+          "c": "de004a57c54ef1ae14fdee6c08633acc"
+        },
+        {
+          "line": 409,
+          "kind": "fingerprint_line",
+          "anchor": "(# ww, ExternalHandle CodingMode ww1 #) }]",
+          "b": "20fbbfcb9ca618d5a94f140158750f82",
+          "c": "39af5d46bddba25f4b1c9b5a0638abca"
+        },
+        {
+          "line": 428,
+          "kind": "fingerprint_line",
+          "anchor": "$wwithCodingMode @m @a $dMonadIO $dMonadMask ww ww1 eta1 }]",
+          "b": "990673797166ea46ab9212e556ce03c7",
+          "c": "7d67c151d466ddf8ce7d21665a159a6a"
+        },
+        {
+          "line": 437,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Stack.Types.EmptyCallStack]",
+          "b": "4d834d626b733fee357390d18e07dcbd",
+          "c": "9ea6cb2018d243a56289c136861f43ec"
+        },
+        {
+          "line": 450,
+          "kind": "fingerprint_line",
+          "anchor": "12#]",
+          "b": "f3a09ad4ad52501477d156bd3ef67fac",
+          "c": "d85f26e74a3c74b773cd37ed73bb8482"
+        },
+        {
+          "line": 455,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.CString.unpackCString# withCodingMode4]",
+          "b": "0a6a1f828c54547bd435138ba0ef6c24",
+          "c": "399b4bec859614c0bfc1f7ded801428d"
+        }
+      ],
+      "src_md5_equal": true,
+      "src_path": "stage2/src/haskeline-0.8.3.0/System/Console/Haskeline/Backend/Posix/Encoder.hs",
+      "o_md5_equal": true,
+      "o_md5": "ad2aac256fe405244d31f545083e5627",
+      "hi_md5_baseline": "0b59e2c1a5abbe4efa6d342b48d64b35",
+      "hi_md5_check": "c8ffce89866d9ee8402030a068239974",
+      "hi_embeds": {
+        "baseline_hi_bh": 2,
+        "baseline_hi_ch": 0,
+        "check_hi_bh": 2,
+        "check_hi_ch": 0
+      },
+      "cabal_macros_equal": null,
+      "channel_n_paired_equal": 2,
+      "channel_n_paired_differ": 0,
+      "channel_differing_sample": [],
+      "prior_seed_class_refined": "usagefile_out_token_present_but_not_sole_differing_input"
+    },
+    {
+      "idx": 14,
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Clock/TAI.hi",
+      "pkg": "time-1.15",
+      "seed_class": "usagefile_out_token_present_but_not_sole_differing_input",
+      "iface_version": "9140",
+      "reader": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "show_ok": true,
+      "deps_equal": true,
+      "n_imports": 10,
+      "differing_hash_fields": [
+        "ABI hash",
+        "interface hash",
+        "orphan-like hash"
+      ],
+      "equal_hash_fields": [
+        "export avails hash",
+        "flags: fingerprint",
+        "hpc hash",
+        "opt hash",
+        "orphan hash",
+        "plugin hash",
+        "src hash"
+      ],
+      "hashes_baseline": {
+        "ABI hash": "9f9b75d795f61e365327b0b4d64f0930",
+        "interface hash": "cb0c6d9890898f679f8e1b4650aa0f1a",
+        "export avails hash": "aa29715f62906e1408db7400614c5863",
+        "orphan-like hash": "fc8915845a9c92ecbf688c47c6a993ff",
+        "src hash": "bfee8a21f79fded4295e3dcdec3ddcc8",
+        "flags: fingerprint": "859d2327106fb630d12cd00e48543461",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "c2d95daed039a5d6bf2a3bb746915396"
+      },
+      "hashes_check": {
+        "ABI hash": "c4feba60131e98e5c02c7d66f9af3574",
+        "interface hash": "4474b5f3f5d32493dff238cbe4879606",
+        "export avails hash": "aa29715f62906e1408db7400614c5863",
+        "orphan-like hash": "c0ab6ed5e67d3048a701d1416fc2764f",
+        "src hash": "bfee8a21f79fded4295e3dcdec3ddcc8",
+        "flags: fingerprint": "859d2327106fb630d12cd00e48543461",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "c2d95daed039a5d6bf2a3bb746915396"
+      },
+      "n_norm_line_diffs": 8,
+      "norm_line_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "orphan_hash": 3,
+        "other": 3
+      },
+      "norm_line_diffs": [
+        {
+          "line": 8,
+          "kind": "abi_hash",
+          "anchor": "interface Data.Time.Clock.TAI [self-recomp] [orphan module] 9140",
+          "b": "ABI hash: 9f9b75d795f61e365327b0b4d64f0930",
+          "c": "ABI hash: c4feba60131e98e5c02c7d66f9af3574"
+        },
+        {
+          "line": 9,
+          "kind": "iface_hash",
+          "anchor": "ABI hash: 9f9b75d795f61e365327b0b4d64f0930",
+          "b": "interface hash: cb0c6d9890898f679f8e1b4650aa0f1a",
+          "c": "interface hash: 4474b5f3f5d32493dff238cbe4879606"
+        },
+        {
+          "line": 11,
+          "kind": "orphan_hash",
+          "anchor": "export avails hash: aa29715f62906e1408db7400614c5863",
+          "b": "orphan-like hash: fc8915845a9c92ecbf688c47c6a993ff",
+          "c": "orphan-like hash: c0ab6ed5e67d3048a701d1416fc2764f"
+        },
+        {
+          "line": 35,
+          "kind": "other",
+          "anchor": "toModifiedJulianDay a6a36dcc8427e5dc6191f33694aab98a,",
+          "b": "import safe time-1.15:Data.Time.Clock 25a6a71a603ccaae41056ec7111ff280",
+          "c": "import safe time-1.15:Data.Time.Clock a9f625c275de5672a4aeeb6e7f6f8216"
+        },
+        {
+          "line": 36,
+          "kind": "orphan_hash",
+          "anchor": "import safe time-1.15:Data.Time.Clock 25a6a71a603ccaae41056ec7111ff280",
+          "b": "exports: {orphan_like: 0d12db46e3ba456a01e8f4dee3bfd079 , imported avails: {implicit: 2c7ccd7f83a246483b675525b1774f7b}},",
+          "c": "exports: {orphan_like: 14ad7e95e0b6b3d950d88764dcceec82 , imported avails: {implicit: 2c7ccd7f83a246483b675525b1774f7b}},"
+        },
+        {
+          "line": 55,
+          "kind": "other",
+          "anchor": "systemToTAITime d05d20a13fded6d279034237577c86ca,",
+          "b": "import safe time-1.15:Data.Time.LocalTime 023814a126b7e97984a4c98ba62f6164",
+          "c": "import safe time-1.15:Data.Time.LocalTime be176825532b259df4b75e65dfaa62b9"
+        },
+        {
+          "line": 56,
+          "kind": "orphan_hash",
+          "anchor": "import safe time-1.15:Data.Time.LocalTime 023814a126b7e97984a4c98ba62f6164",
+          "b": "exports: {orphan_like: 0d12db46e3ba456a01e8f4dee3bfd079 , imported avails: {implicit: 54849493401180e5a4a555c30a2b54d7}},",
+          "c": "exports: {orphan_like: 14ad7e95e0b6b3d950d88764dcceec82 , imported avails: {implicit: 54849493401180e5a4a555c30a2b54d7}},"
+        },
+        {
+          "line": 57,
+          "kind": "other",
+          "anchor": "exports: {orphan_like: 0d12db46e3ba456a01e8f4dee3bfd079 , imported avails: {implicit: 54849493401180e5a4a555c30a2b54d7}}",
+          "b": "import safe time-1.15:Data.Time.LocalTime.Internal.LocalTime 42d8b1e16836b04762ba3884b1827b60",
+          "c": "import safe time-1.15:Data.Time.LocalTime.Internal.LocalTime f1dfab8ba6f792f80fbbc879c171ccfa"
+        }
+      ],
+      "src_md5_equal": true,
+      "src_path": "stage2/src/time-1.15/lib/Data/Time/Clock/TAI.hs",
+      "o_md5_equal": true,
+      "o_md5": "9c44e6eb8f99ebb67f09336499e78895",
+      "hi_md5_baseline": "760d5f22ac54e72420aa8b39129aa1f0",
+      "hi_md5_check": "2df73dee9657763547bb08af411e27ff",
+      "hi_embeds": {
+        "baseline_hi_bh": 1,
+        "baseline_hi_ch": 0,
+        "check_hi_bh": 1,
+        "check_hi_ch": 0
+      },
+      "cabal_macros_equal": null,
+      "channel_n_paired_equal": 3,
+      "channel_n_paired_differ": 0,
+      "channel_differing_sample": [],
+      "prior_seed_class_refined": "usagefile_out_token_present_but_not_sole_differing_input"
+    },
+    {
+      "idx": 15,
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/LocalTime/Internal/Foreign.hi",
+      "pkg": "time-1.15",
+      "seed_class": "usagefile_out_token_present_but_not_sole_differing_input",
+      "iface_version": "9140",
+      "reader": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "show_ok": true,
+      "deps_equal": true,
+      "n_imports": 15,
+      "differing_hash_fields": [
+        "ABI hash",
+        "interface hash"
+      ],
+      "equal_hash_fields": [
+        "export avails hash",
+        "flags: fingerprint",
+        "hpc hash",
+        "opt hash",
+        "orphan hash",
+        "orphan-like hash",
+        "plugin hash",
+        "src hash"
+      ],
+      "hashes_baseline": {
+        "ABI hash": "8ef7690590fd87e1e5adc717f5762a3e",
+        "interface hash": "92a7c96ecc6311d317e84c75cf18c7ac",
+        "export avails hash": "86762e898c4e7c85d7f6621e755dffbf",
+        "orphan-like hash": "65313bebc884f79b3230e940726cf033",
+        "src hash": "d80e40fdfdcaf8c0dcec865f801e69d5",
+        "flags: fingerprint": "859d2327106fb630d12cd00e48543461",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "hashes_check": {
+        "ABI hash": "5bab3b5576c36c57569fe1f869a1d684",
+        "interface hash": "ce770d98a5f727c5142047ebfd8d05dd",
+        "export avails hash": "86762e898c4e7c85d7f6621e755dffbf",
+        "orphan-like hash": "65313bebc884f79b3230e940726cf033",
+        "src hash": "d80e40fdfdcaf8c0dcec865f801e69d5",
+        "flags: fingerprint": "859d2327106fb630d12cd00e48543461",
+        "opt hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "n_norm_line_diffs": 13,
+      "norm_line_diff_kinds": {
+        "abi_hash": 1,
+        "iface_hash": 1,
+        "fingerprint_line": 11
+      },
+      "norm_line_diffs": [
+        {
+          "line": 8,
+          "kind": "abi_hash",
+          "anchor": "interface Data.Time.LocalTime.Internal.Foreign [self-recomp] 9140",
+          "b": "ABI hash: 8ef7690590fd87e1e5adc717f5762a3e",
+          "c": "ABI hash: 5bab3b5576c36c57569fe1f869a1d684"
+        },
+        {
+          "line": 9,
+          "kind": "iface_hash",
+          "anchor": "ABI hash: 8ef7690590fd87e1e5adc717f5762a3e",
+          "b": "interface hash: 92a7c96ecc6311d317e84c75cf18c7ac",
+          "c": "interface hash: ce770d98a5f727c5142047ebfd8d05dd"
+        },
+        {
+          "line": 107,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> \"time-1.15\"#]",
+          "b": "921c2b9430a787e13f9c89a483808f71",
+          "c": "790666ba2beba5fc8e5145dbb32e033b"
+        },
+        {
+          "line": 117,
+          "kind": "fingerprint_line",
+          "anchor": "<Data.Time.LocalTime.Internal.TimeZone.TimeZone>_R))]",
+          "b": "e407b3b464468754b3b9bd24289881bd",
+          "c": "b791d06cbbebaabe85816e499b3ef090"
+        },
+        {
+          "line": 139,
+          "kind": "fingerprint_line",
+          "anchor": "ipv } } } }]",
+          "b": "33dae7972f0f0dc7355bf52f8077f272",
+          "c": "71fa2b4a4c9b1fd033e0b3069dbf8e0e"
+        },
+        {
+          "line": 163,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> \"fail\"#]",
+          "b": "74be7b5dd4f7020faae52e6c76faf010",
+          "c": "4d446770c94b555750f88e015a2f7fc0"
+        },
+        {
+          "line": 288,
+          "kind": "fingerprint_line",
+          "anchor": "eta]",
+          "b": "d82b505b5eac5dc8a27d0fa108a031e2",
+          "c": "312668a29ceec1983060f0f241d09f6a"
+        },
+        {
+          "line": 303,
+          "kind": "fingerprint_line",
+          "anchor": "Unfolding: Core: <vanilla> \"localtime_r failed\"#]",
+          "b": "299f7ae5a83fb1f25f3a86dc3c6730f0",
+          "c": "09e6fa9215f5d1a99e946e48dbb04f0e"
+        },
+        {
+          "line": 316,
+          "kind": "fingerprint_line",
+          "anchor": "getCurrentTimeZone7)]",
+          "b": "b7d8777b6b4f761a3693a0565a9ac84b",
+          "c": "871254a11dbe9d9255f16b25b26a5789"
+        },
+        {
+          "line": 325,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.Stack.Types.EmptyCallStack]",
+          "b": "d5e216e48fb18134d07420215ebe7852",
+          "c": "16ff2f921280b28f3319cad451f589f6"
+        },
+        {
+          "line": 338,
+          "kind": "fingerprint_line",
+          "anchor": "35#]",
+          "b": "de66a3c913c373d9f567e94ef5355e4b",
+          "c": "a38d6b5541af19e70aca431188ffcc43"
+        },
+        {
+          "line": 343,
+          "kind": "fingerprint_line",
+          "anchor": "GHC.Internal.CString.unpackCString# getCurrentTimeZone10]",
+          "b": "98c18df6a01d691727f6f887100875b4",
+          "c": "8480f9c60e3959d7b7b8a45fcb2c83f0"
+        },
+        {
+          "line": 356,
+          "kind": "fingerprint_line",
+          "anchor": "<Data.Time.LocalTime.Internal.TimeZone.TimeZone>_R))]",
+          "b": "ae11a19c2b727ffe910bc596027d8304",
+          "c": "0d7147ac6387f3241ad7b3e99766b48e"
+        }
+      ],
+      "src_md5_equal": true,
+      "src_path": "stage2/src/time-1.15/lib/Data/Time/LocalTime/Internal/Foreign.hs",
+      "o_md5_equal": true,
+      "o_md5": "76435fae5df8c8b4e7096a0a3edce41f",
+      "hi_md5_baseline": "2adf90cd04da04365f49d03a1dc334c1",
+      "hi_md5_check": "d191a3612ee69dfef8b8f34272679181",
+      "hi_embeds": {
+        "baseline_hi_bh": 2,
+        "baseline_hi_ch": 0,
+        "check_hi_bh": 2,
+        "check_hi_ch": 0
+      },
+      "cabal_macros_equal": null,
+      "channel_n_paired_equal": 3,
+      "channel_n_paired_differ": 0,
+      "channel_differing_sample": [],
+      "prior_seed_class_refined": "usagefile_out_token_present_but_not_sole_differing_input"
+    }
+  ]
+}

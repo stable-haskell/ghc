@@ -1,0 +1,1818 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Data.Time.Calendar.Month [self-recomp] [family instance module] 9140
+  ABI hash: d6c09b327e5a20345cfbb394465bfe57
+  interface hash: b9a02113a0fa87388b9dedbab361bab5
+  export avails hash: 2a6b8e72ba6d3e69915625c25e273449
+  orphan-like hash: 88cbab2b4aec54346e68fbc495c1919f
+Self-Recomp
+  src hash: e2a520d9bbf9eb2a310dd795476548de
+  flags: fingerprint: 834bceeb1c424f0d72930120ea95fa84
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import safe Data.Data 11b255a83cbece473880a577bbe9b845,
+           import safe Data.Fixed 534b476887508ec98362057caec19d7b,
+           import safe Data.Ix 133408573367bf9bd22b2c7d38d9f135,
+           import safe GHC.Generics 319be99960fa1ffbdeb42ab27449f74e,
+           import safe Prelude a6a4bc16907072e3734a0dac8c24457c,
+           import safe Text.ParserCombinators.ReadP 73075f86fbffe2d05a58a6a420c53f21,
+           import safe Text.Read 6f7d7b709824f8096fc01b823c9c0be0,
+           import safe Control.DeepSeq b2d4d733f190098a0d32ae9dc72bbc7b,
+           import safe GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,
+           import safe GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,
+           import safe GHC.Internal.Data.Data 6f69bcc2c73a4c6debd26d6d6a09db17,
+           import safe GHC.Internal.Data.Typeable.Internal 63a01cfeb4be2c149d40b73e0304b17d,
+           import safe GHC.Internal.Enum 6323ea901671eec282a600ae58258771,
+           import safe GHC.Internal.Generics df4bb5cd5c8aa366b25580927bbe2887,
+           import safe GHC.Internal.Ix 12fc430b875fa6e34759a2972b4684f3,
+           import safe GHC.Internal.Num 52a15cc6290a9f52be9108ca5ea13d6e,
+           import safe GHC.Internal.Read f83e4542d68332db6f1ead2b0ecafa90,
+           import safe GHC.Internal.Show 51b982e0695b71fba4fc32de1325e79e,
+           import safe GHC.Internal.TH.Lib 46366a29e2a67d034c9dcef55e3ee2dc,
+           import safe GHC.Internal.TH.Lift c745ccb8fee35f43a12ec99539c5a823,
+           import safe GHC.Internal.TH.Syntax 5749668efbb3c743983460b04d9a022b,
+           import safe GHC.Internal.Text.ParserCombinators.ReadP a91d4bc15a2e816d674e862a0933f6bb,
+           import safe GHC.Internal.Text.ParserCombinators.ReadPrec cd8f9ee1daa6d6ce7582946882a033e4,
+           import safe Language.Haskell.TH.Syntax e2c2097cf0c3542b5f12f117463b5df9,
+           import safe time-1.15:Data.Time.Calendar.Days 9f075013fd378b95c6ec2ae618170726
+             exports: {orphan_like: 7d75aaa3694e0086948209333fdd8a9c , imported avails: {implicit: c8a0cc821ee508a94069a7e538b9c518}}
+             Day 9ac1e7c0a7872430fcba7cc120049291
+             DayPeriod 7f90a5895965d1090aa024f416acbfd0
+             periodFromDay c473f510a7b736b43c171a966333b944
+             periodToDayValid a9c8067efd886343b749cf50c1ee29f1,
+           import safe time-1.15:Data.Time.Calendar.Gregorian aad130f72499d426b87c8f0014f58b9a
+             exports: {orphan_like: 353d70488249d8fa72be8c1e41a50bed , imported avails: {implicit: f4ef8a30f2926d9963876b1ab6bf4460}}
+             YearMonthDay 2c6e3637ece73e18491029ccd40f7ecf,
+           import safe time-1.15:Data.Time.Calendar.Private 6e3280af318c3e0bba456755cab613a9
+             exports: {orphan_like: fa953e671013424c21774a868f0a506b , imported avails: {implicit: 8059e468e670e7f35f3bc6575d6e616e}}
+             clipValid f8ba7f56b2568d282830fbd06e225509
+             show2 4ca37d9d1672b7f86acde30656b751ab
+             show4 92aee3449bd133b02353512e3e04ca13,
+           import safe time-1.15:Data.Time.Calendar.Types 98cc5f6176dc555909c94ef62c9eb3d6
+             exports: {orphan_like: 6a0058bfb7c810e958c564161a58fb28 , imported avails: {implicit: 7fd8f3d2f4811dba0468a413996b426b}}
+             DayOfMonth 00f90a5641cfe7f45d8d6f88c5861f0c
+             MonthOfYear 687e9904bf3bbc8a92debae50cb93a9d
+             Year 23b18a55679d8bfa03293156da6ac2aa]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  MonthDay
+  YearMonth
+  addMonths
+  diffMonths
+  fromMonthDayValid
+  fromYearMonthValid
+  Month{MkMonth}
+defaults:
+direct module dependencies: normal time-1.15:Data.Time.Calendar.Days
+                            normal time-1.15:Data.Time.Calendar.Gregorian
+                            normal time-1.15:Data.Time.Calendar.Private
+                            normal time-1.15:Data.Time.Calendar.Types
+boot module dependencies:
+direct package dependencies: (normal, base-4.22.0.0)
+                             (normal, deepseq-1.5.1.0) (normal, template-haskell-2.24.0.0)
+plugin package dependencies:
+trusted package dependencies: base-4.22.0.0 deepseq-1.5.1.0
+                              ghc-internal-9.1400.0 template-haskell-2.24.0.0
+orphans: GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext
+         Data.Time.Calendar.Gregorian
+family instance modules: Control.Applicative Data.Array.Byte
+                         Data.Complex Data.Functor.Compose Data.Functor.Product
+                         Data.Functor.Sum Data.Semigroup Control.DeepSeq
+                         GHC.Internal.Control.Arrow GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Data.Version GHC.Internal.ForeignSrcLang
+                         GHC.Internal.Functor.ZipList GHC.Internal.Generics
+                         GHC.Internal.IO.Exception GHC.Internal.IsList
+                         GHC.Internal.LanguageExtensions GHC.Internal.TH.Syntax
+                         Data.Time.Calendar.CalendarDiffDays Data.Time.Calendar.Days
+9d67701a85ee7755245bcbf22002966d
+  $bMonthDay ::
+    Month
+    -> Data.Time.Calendar.Types.DayOfMonth
+    -> Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <L><1!P(L)>,
+   Unfolding: Core: <vanilla>
+              $bMonthDay1
+                `cast`
+              (<Month>_R
+               %<'GHC.Internal.Types.Many>_N ->_R <GHC.Internal.Types.Int>_R
+               %<'GHC.Internal.Types.Many>_N ->_R Sym Data.Time.Calendar.Days.N:Day)]
+e048f55b6ef9b52cf18d4314c4fecfed
+  $bMonthDay1 ::
+    Month
+    -> GHC.Internal.Types.Int -> GHC.Internal.Bignum.Integer.Integer
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <L><1!P(L)>,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (p1['GHC.Internal.Types.Many] :: Month)
+                (i['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int) ->
+              case i of wild { GHC.Internal.Types.I# ww ->
+              Data.Time.Calendar.Days.$wperiodToDayClip
+                @Month
+                $fDayPeriodMonth
+                p1
+                ww }]
+7f20a493b80cce4c1e8171620e3ba7d8
+  $bYearMonth ::
+    Data.Time.Calendar.Types.Year
+    -> Data.Time.Calendar.Types.MonthOfYear -> Month
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><1!P(L)>,
+   Unfolding: Core: <vanilla>
+              $fDayPeriodMonth1
+                `cast`
+              (<Data.Time.Calendar.Types.Year>_R
+               %<'GHC.Internal.Types.Many>_N ->_R <Data.Time.Calendar.Types.MonthOfYear>_R
+               %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month)]
+95acd9332115cbac420263c203ae66f9
+  $fDataMonth :: GHC.Internal.Data.Data.Data Month
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Data.Data.C:Data],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @Month
+                (GHC.Internal.Data.Typeable.Internal.C:Typeable
+                   @(*)
+                   @Month
+                   $fDataMonth16)
+                $fDataMonth_$cgfoldl
+                $fDataMonth_$cgunfold
+                $fDataMonth_$ctoConstr
+                $fDataMonth_$cdataTypeOf
+                $fDataMonth_$cdataCast1
+                $fDataMonth_$cdataCast2
+                $fDataMonth5
+                  `cast`
+                (<forall b. GHC.Internal.Data.Data.Data b => b -> b>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <Month>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month)
+                $fDataMonth4
+                $fDataMonth_$cgmapQr
+                $fDataMonth_$cgmapQ
+                $fDataMonth_$cgmapQi
+                $fDataMonth_$cgmapM
+                $fDataMonth_$cgmapMp
+                $fDataMonth_$cgmapMo]
+f75cba7a82ce69b9e6510a42fcbd0fe0
+  $fDataMonth1 ::
+    (GHC.Internal.Bignum.Integer.Integer -> Month,
+     GHC.Internal.Types.Bool)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[(,)],
+   Unfolding: Core: <vanilla>
+              ($fDataMonth2
+                 `cast`
+               (<GHC.Internal.Bignum.Integer.Integer>_R
+                %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month),
+               GHC.Internal.Types.False)]
+e9d243a5487b0d0b24d099b54c99df38
+  $fDataMonth10 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Data.Time.Calendar.Month.Month"#]
+f4bf26a1c0d7b72b49e8c1bc92f1da72
+  $fDataMonth11 :: GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.Constr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.Constr
+                $fDataMonth14
+                $fDataMonth12
+                (GHC.Internal.Types.[] @GHC.Internal.Base.String)
+                GHC.Internal.Data.Data.Prefix
+                $fDataMonth6]
+eeb583a9982a1cdd8c80effb1afdd3c0
+  $fDataMonth12 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataMonth13]
+7726ef0cb6ff663ad765825b319041d1
+  $fDataMonth13 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "MkMonth"#]
+c8b35979225c9188a35d84b1e31ae378
+  $fDataMonth14 :: GHC.Internal.Data.Data.ConstrRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Data.Data.AlgConstr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.AlgConstr $fDataMonth15]
+781a5e229578ba343b9fc66f4e4d1c0f
+  $fDataMonth15 :: GHC.Internal.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.I# 1#]
+00201ff5eb39d6beeda3537c2d98c7b1
+  $fDataMonth16 :: GHC.Internal.Data.Typeable.Internal.TypeRep Month
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Typeable.Internal.mkTrCon
+                @(*)
+                @Month
+                $tcMonth
+                (GHC.Internal.Types.[]
+                   @GHC.Internal.Data.Typeable.Internal.SomeTypeRep)]
+fc10a118e884f5766c7445de80b8a5d8
+  $fDataMonth2 ::
+    GHC.Internal.Bignum.Integer.Integer
+    -> GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer) ->
+              ds]
+df867a25a7a3e6a6fe9a0fc8efd73cd4
+  $fDataMonth3 :: u
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+f65d04448cb39668e9374432d966402b
+  $fDataMonth4 ::
+    (r -> r' -> r)
+    -> r
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> r')
+    -> Month
+    -> r
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <1C(1,C(1,L))><L><MC(1,C(1,L))><L>,
+   Unfolding: Core: <vanilla>
+              \ @r
+                @r'
+                (o['GHC.Internal.Types.Many] :: r -> r' -> r)
+                (r1['GHC.Internal.Types.Many] :: r)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> r')
+                (x['GHC.Internal.Types.Many] :: Month) ->
+              o r1
+                (f @GHC.Internal.Bignum.Integer.Integer
+                   GHC.Internal.Data.Data.$fDataInteger
+                   x `cast` N:Month)]
+0f7945b4be77b9cfb971be11c1c3e61c
+  $fDataMonth5 ::
+    (forall b. GHC.Internal.Data.Data.Data b => b -> b)
+    -> Month -> GHC.Internal.Bignum.Integer.Integer
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1C(1,C(1,L))><L>,
+   Unfolding: Core: <vanilla>
+              \ (f['GHC.Internal.Types.Many] :: forall b.
+                                                GHC.Internal.Data.Data.Data b =>
+                                                b -> b)
+                (x0['GHC.Internal.Types.Many] :: Month) ->
+              f @GHC.Internal.Bignum.Integer.Integer
+                GHC.Internal.Data.Data.$fDataInteger
+                x0 `cast` N:Month]
+3143382010790cf7ff665afea33bcc30
+  $fDataMonth6 :: GHC.Internal.Data.Data.DataType
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.DataType],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.DataType $fDataMonth9 $fDataMonth7]
+eef8901536f811b0f9b593c626367aa4
+  $fDataMonth7 :: GHC.Internal.Data.Data.DataRep
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.AlgRep],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.AlgRep $fDataMonth8]
+ac20da68acc4154ee446930a21409512
+  $fDataMonth8 :: [GHC.Internal.Data.Data.Constr]
+  [LambdaFormInfo: LFCon[:]]
+405510533b5ad8834c7038f66731d781
+  $fDataMonth9 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataMonth10]
+b0f1d6c814475e9952669a641551b057
+  $fDataMonth_$cdataCast1 ::
+    GHC.Internal.Data.Typeable.Internal.Typeable t =>
+    (forall d. GHC.Internal.Data.Data.Data d => c (t d))
+    -> GHC.Internal.Maybe.Maybe (c Month)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @t :: * -> *
+                @c :: * -> *
+                ($dTypeable['GHC.Internal.Types.Many] :: GHC.Internal.Data.Typeable.Internal.Typeable
+                                                           t)
+                (ds['GHC.Internal.Types.Many] :: forall d.
+                                                 GHC.Internal.Data.Data.Data d =>
+                                                 c (t d)) ->
+              GHC.Internal.Maybe.Nothing @(c Month)]
+76885704816f59924c41e02e7aa3b39f
+  $fDataMonth_$cdataCast2 ::
+    GHC.Internal.Data.Typeable.Internal.Typeable t =>
+    (forall d e.
+     (GHC.Internal.Data.Data.Data d, GHC.Internal.Data.Data.Data e) =>
+     c (t d e))
+    -> GHC.Internal.Maybe.Maybe (c Month)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @t :: * -> * -> *
+                @c :: * -> *
+                ($dTypeable['GHC.Internal.Types.Many] :: GHC.Internal.Data.Typeable.Internal.Typeable
+                                                           t)
+                (ds['GHC.Internal.Types.Many] :: forall d e.
+                                                 (GHC.Internal.Data.Data.Data d,
+                                                  GHC.Internal.Data.Data.Data e) =>
+                                                 c (t d e)) ->
+              GHC.Internal.Maybe.Nothing @(c Month)]
+6bd0bd2536e72b692b28caf859c9a9a9
+  $fDataMonth_$cdataTypeOf ::
+    Month -> GHC.Internal.Data.Data.DataType
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <A>,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: Month) -> $fDataMonth6]
+b621cd8f5df31b6194e4a7f5f6e38716
+  $fDataMonth_$cgfoldl ::
+    (forall d b.
+     GHC.Internal.Data.Data.Data d =>
+     c (d -> b) -> d -> c b)
+    -> (forall g. g -> c g) -> Month -> c Month
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <1C(1,C(1,C(1,L)))><MC(1,L)><L>,
+   Unfolding: Core: <vanilla>
+              \ @c :: * -> *
+                (k['GHC.Internal.Types.Many] :: forall d b.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                c (d -> b) -> d -> c b)
+                (z['GHC.Internal.Types.Many] :: forall g. g -> c g)
+                (ds['GHC.Internal.Types.Many] :: Month) ->
+              k @GHC.Internal.Bignum.Integer.Integer
+                @Month
+                GHC.Internal.Data.Data.$fDataInteger
+                (z @(GHC.Internal.Bignum.Integer.Integer -> Month)
+                   $fDataMonth2
+                     `cast`
+                   (<GHC.Internal.Bignum.Integer.Integer>_R
+                    %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month))
+                ds `cast` N:Month]
+1a363190390e24adc7a79c2060994bce
+  $fDataMonth_$cgmapM ::
+    GHC.Internal.Base.Monad m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> Month -> m Month
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,SC(S,C(1,L)),A,L)><MC(1,C(1,L))><L>,
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonad['GHC.Internal.Types.Many] :: GHC.Internal.Base.Monad m)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> m d)
+                (eta['GHC.Internal.Types.Many] :: Month) ->
+              let {
+                lvl12 :: m GHC.Internal.Bignum.Integer.Integer NotJoinPoint []
+                = f @GHC.Internal.Bignum.Integer.Integer
+                    GHC.Internal.Data.Data.$fDataInteger
+                    eta `cast` N:Month
+              } in
+              GHC.Internal.Base.>>=
+                @m
+                $dMonad
+                @(GHC.Internal.Bignum.Integer.Integer -> Month)
+                @Month
+                (GHC.Internal.Base.return
+                   @m
+                   $dMonad
+                   @(GHC.Internal.Bignum.Integer.Integer -> Month)
+                   $fDataMonth2
+                     `cast`
+                   (<GHC.Internal.Bignum.Integer.Integer>_R
+                    %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month))
+                (\ (c'['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer
+                                                    -> Month) ->
+                 GHC.Internal.Base.>>=
+                   @m
+                   $dMonad
+                   @GHC.Internal.Bignum.Integer.Integer
+                   @Month
+                   lvl12
+                   (\ (x'['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer) ->
+                    GHC.Internal.Base.return @m $dMonad @Month (c' x')))]
+58119439619fdb06015227b8ab4707c5
+  $fDataMonth_$cgmapMo ::
+    GHC.Internal.Base.MonadPlus m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> Month -> m Month
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,1P(A,SC(S,C(1,L)),A,L),ML,LC(S,C(1,L)))><MC(1,C(1,L))><L>,
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonadPlus['GHC.Internal.Types.Many] :: GHC.Internal.Base.MonadPlus
+                                                            m)
+                (eta['GHC.Internal.Types.Many] :: forall d.
+                                                  GHC.Internal.Data.Data.Data d =>
+                                                  d -> m d)
+                (eta1['GHC.Internal.Types.Many] :: Month) ->
+              let {
+                lvl12 :: m Month NotJoinPoint []
+                = GHC.Internal.Base.mzero @m $dMonadPlus @Month
+              } in
+              let {
+                $dMonad :: GHC.Internal.Base.Monad m NotJoinPoint []
+                = GHC.Internal.Base.$p2MonadPlus @m $dMonadPlus
+              } in
+              GHC.Internal.Base.>>=
+                @m
+                $dMonad
+                @(Month, GHC.Internal.Types.Bool)
+                @Month
+                (let {
+                   lvl13 :: m GHC.Internal.Bignum.Integer.Integer NotJoinPoint []
+                   = eta
+                       @GHC.Internal.Bignum.Integer.Integer
+                       GHC.Internal.Data.Data.$fDataInteger
+                       eta1 `cast` N:Month
+                 } in
+                 GHC.Internal.Base.>>=
+                   @m
+                   $dMonad
+                   @(GHC.Internal.Bignum.Integer.Integer -> Month,
+                     GHC.Internal.Types.Bool)
+                   @(Month, GHC.Internal.Types.Bool)
+                   (GHC.Internal.Base.return
+                      @m
+                      $dMonad
+                      @(GHC.Internal.Bignum.Integer.Integer -> Month,
+                        GHC.Internal.Types.Bool)
+                      $fDataMonth1)
+                   (\ (ds1['GHC.Internal.Types.Many] :: (GHC.Internal.Bignum.Integer.Integer
+                                                         -> Month,
+                                                         GHC.Internal.Types.Bool)) ->
+                    case ds1 of wild { (,) h b1 ->
+                    case b1 of wild1 {
+                      GHC.Internal.Types.False
+                      -> GHC.Internal.Base.mplus
+                           @m
+                           $dMonadPlus
+                           @(Month, GHC.Internal.Types.Bool)
+                           (GHC.Internal.Base.>>=
+                              @m
+                              $dMonad
+                              @GHC.Internal.Bignum.Integer.Integer
+                              @(Month, GHC.Internal.Types.Bool)
+                              lvl13
+                              (\ (y'['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer) ->
+                               GHC.Internal.Base.return
+                                 @m
+                                 $dMonad
+                                 @(Month, GHC.Internal.Types.Bool)
+                                 (h y', GHC.Internal.Types.True)))
+                           (GHC.Internal.Base.return
+                              @m
+                              $dMonad
+                              @(Month, GHC.Internal.Types.Bool)
+                              (h eta1 `cast` N:Month, GHC.Internal.Types.False))
+                      GHC.Internal.Types.True
+                      -> GHC.Internal.Base.return
+                           @m
+                           $dMonad
+                           @(Month, GHC.Internal.Types.Bool)
+                           (h eta1 `cast` N:Month, GHC.Internal.Types.True) } }))
+                (\ (ds['GHC.Internal.Types.Many] :: (Month,
+                                                     GHC.Internal.Types.Bool)) ->
+                 case ds of wild { (,) x' b ->
+                 case b of wild1 {
+                   GHC.Internal.Types.False -> lvl12
+                   GHC.Internal.Types.True
+                   -> GHC.Internal.Base.return @m $dMonad @Month x' } })]
+a47eb3a47a435c5d9ba930b9ab4f1551
+  $fDataMonth_$cgmapMp ::
+    GHC.Internal.Base.MonadPlus m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> Month -> m Month
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,1P(A,SC(S,C(1,L)),A,L),ML,LC(S,C(1,L)))><MC(1,C(1,L))><L>,
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonadPlus['GHC.Internal.Types.Many] :: GHC.Internal.Base.MonadPlus
+                                                            m)
+                (eta['GHC.Internal.Types.Many] :: forall d.
+                                                  GHC.Internal.Data.Data.Data d =>
+                                                  d -> m d)
+                (eta1['GHC.Internal.Types.Many] :: Month) ->
+              let {
+                lvl12 :: m Month NotJoinPoint []
+                = GHC.Internal.Base.mzero @m $dMonadPlus @Month
+              } in
+              let {
+                $dMonad :: GHC.Internal.Base.Monad m NotJoinPoint []
+                = GHC.Internal.Base.$p2MonadPlus @m $dMonadPlus
+              } in
+              GHC.Internal.Base.>>=
+                @m
+                $dMonad
+                @(Month, GHC.Internal.Types.Bool)
+                @Month
+                (let {
+                   lvl13 :: m GHC.Internal.Bignum.Integer.Integer NotJoinPoint []
+                   = eta
+                       @GHC.Internal.Bignum.Integer.Integer
+                       GHC.Internal.Data.Data.$fDataInteger
+                       eta1 `cast` N:Month
+                 } in
+                 GHC.Internal.Base.>>=
+                   @m
+                   $dMonad
+                   @(GHC.Internal.Bignum.Integer.Integer -> Month,
+                     GHC.Internal.Types.Bool)
+                   @(Month, GHC.Internal.Types.Bool)
+                   (GHC.Internal.Base.return
+                      @m
+                      $dMonad
+                      @(GHC.Internal.Bignum.Integer.Integer -> Month,
+                        GHC.Internal.Types.Bool)
+                      $fDataMonth1)
+                   (\ (ds1['GHC.Internal.Types.Many] :: (GHC.Internal.Bignum.Integer.Integer
+                                                         -> Month,
+                                                         GHC.Internal.Types.Bool)) ->
+                    case ds1 of wild { (,) h b1 ->
+                    GHC.Internal.Base.mplus
+                      @m
+                      $dMonadPlus
+                      @(Month, GHC.Internal.Types.Bool)
+                      (GHC.Internal.Base.>>=
+                         @m
+                         $dMonad
+                         @GHC.Internal.Bignum.Integer.Integer
+                         @(Month, GHC.Internal.Types.Bool)
+                         lvl13
+                         (\ (y'['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer) ->
+                          GHC.Internal.Base.return
+                            @m
+                            $dMonad
+                            @(Month, GHC.Internal.Types.Bool)
+                            (h y', GHC.Internal.Types.True)))
+                      (GHC.Internal.Base.return
+                         @m
+                         $dMonad
+                         @(Month, GHC.Internal.Types.Bool)
+                         (h eta1 `cast` N:Month, b1)) }))
+                (\ (ds['GHC.Internal.Types.Many] :: (Month,
+                                                     GHC.Internal.Types.Bool)) ->
+                 case ds of wild { (,) x' b ->
+                 case b of wild1 {
+                   GHC.Internal.Types.False -> lvl12
+                   GHC.Internal.Types.True
+                   -> GHC.Internal.Base.return @m $dMonad @Month x' } })]
+eb9d628b7569d90d232e9bd3bc18df78
+  $fDataMonth_$cgmapQ ::
+    (forall d. GHC.Internal.Data.Data.Data d => d -> u) -> Month -> [u]
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <MC(1,C(1,L))><L>,
+   Unfolding: Core: <vanilla>
+              \ @u
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> u)
+                (eta['GHC.Internal.Types.Many] :: Month) ->
+              GHC.Internal.Types.:
+                @u
+                (f @GHC.Internal.Bignum.Integer.Integer
+                   GHC.Internal.Data.Data.$fDataInteger
+                   eta `cast` N:Month)
+                (GHC.Internal.Types.[] @u)]
+03df5f9143efcde3a8756e8acd5b198b
+  $fDataMonth_$cgmapQi ::
+    GHC.Internal.Types.Int
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> u)
+    -> Month
+    -> u
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <1!P(1L)><1C(1,C(1,L))><L>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @u
+                (eta['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int)
+                (eta1['GHC.Internal.Types.Many] :: forall d.
+                                                   GHC.Internal.Data.Data.Data d =>
+                                                   d -> u)
+                (eta2['GHC.Internal.Types.Many] :: Month) ->
+              case eta of wild { GHC.Internal.Types.I# x ->
+              case x of wild1 {
+                DEFAULT -> $fDataMonth3 @u
+                0#
+                -> eta1
+                     @GHC.Internal.Bignum.Integer.Integer
+                     GHC.Internal.Data.Data.$fDataInteger
+                     eta2 `cast` N:Month } }]
+c29014310378e2949e8b8d40e1e9616b
+  $fDataMonth_$cgmapQr ::
+    (r' -> r -> r)
+    -> r
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> r')
+    -> Month
+    -> r
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <1C(1,C(1,L))><L><MC(1,C(1,L))><L>,
+   Unfolding: Core: <vanilla>
+              \ @r
+                @r'
+                (o['GHC.Internal.Types.Many] :: r' -> r -> r)
+                (r0['GHC.Internal.Types.Many] :: r)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> r')
+                (x0['GHC.Internal.Types.Many] :: Month) ->
+              o (f @GHC.Internal.Bignum.Integer.Integer
+                   GHC.Internal.Data.Data.$fDataInteger
+                   x0 `cast` N:Month)
+                r0]
+5305f176de50a8c9241afa2304d6c8a6
+  $fDataMonth_$cgunfold ::
+    (forall b r. GHC.Internal.Data.Data.Data b => c (b -> r) -> c r)
+    -> (forall r. r -> c r) -> GHC.Internal.Data.Data.Constr -> c Month
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <1C(1,C(1,L))><MC(1,L)><A>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @c :: * -> *
+                (k['GHC.Internal.Types.Many] :: forall b r.
+                                                GHC.Internal.Data.Data.Data b =>
+                                                c (b -> r) -> c r)
+                (z['GHC.Internal.Types.Many] :: forall r. r -> c r)
+                (ds['GHC.Internal.Types.Many] :: GHC.Internal.Data.Data.Constr) ->
+              k @GHC.Internal.Bignum.Integer.Integer
+                @Month
+                GHC.Internal.Data.Data.$fDataInteger
+                (z @(GHC.Internal.Bignum.Integer.Integer -> Month)
+                   $fDataMonth2
+                     `cast`
+                   (<GHC.Internal.Bignum.Integer.Integer>_R
+                    %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month))]
+b6fe8e5e6972920ca09035e4594db99d
+  $fDataMonth_$ctoConstr :: Month -> GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <A>,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: Month) -> $fDataMonth11]
+7d29f0e3150031ff7c6ec63beb45ceb0
+  $fDayPeriodMonth :: Data.Time.Calendar.Days.DayPeriod Month
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[Data.Time.Calendar.Days.C:DayPeriod],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @Month
+                $fOrdMonth
+                $fDayPeriodMonth_$cperiodFirstDay
+                $fDayPeriodMonth_$cperiodLastDay
+                $fDayPeriodMonth_$cdayPeriod]
+89f2c735947d81e32ccbeec93562d466
+  $fDayPeriodMonth1 ::
+    Data.Time.Calendar.Types.Year
+    -> Data.Time.Calendar.Types.MonthOfYear
+    -> GHC.Internal.Bignum.Integer.Integer
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><1!P(L)>,
+   Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (y['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.Year)
+                (my['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.MonthOfYear) ->
+              case my of wild { GHC.Internal.Types.I# ww -> $w$bYearMonth y ww }]
+c19bcee632079c227ba64daa665bbcd7
+  $fDayPeriodMonth2 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 0#]
+92d78ed1600d09a5c5c1c19fa1daa3a7
+  $fDayPeriodMonth3 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 11#]
+c24453deeaf52bfc2bb52d6dd121f570
+  $fDayPeriodMonth4 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 12#]
+9001766cf60907c322ad75c51004739e
+  $fDayPeriodMonth_$cdayPeriod ::
+    Data.Time.Calendar.Days.Day -> Month
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <ML>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day) ->
+              case Data.Time.Calendar.Gregorian.$wtoGregorian
+                     ds of wild { (#,,#) ww ww1 ww2 ->
+              ($fDayPeriodMonth1 ww ww1) `cast` (Sym N:Month) }]
+70bd39a422403367de4ec806deea3fe1
+  $fDayPeriodMonth_$cperiodFirstDay ::
+    Month -> Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: Month) ->
+              case Data.Fixed.$wdivMod'
+                     @GHC.Internal.Bignum.Integer.Integer
+                     @Data.Time.Calendar.Types.Year
+                     GHC.Internal.Real.$fRealInteger
+                     GHC.Internal.Real.$fIntegralInteger
+                     ds `cast` N:Month
+                     $fDayPeriodMonth4 of wild { (#,#) ww ww1 ->
+              case GHC.Internal.Bignum.Integer.integerToInt# ww1 of ds1 {
+                DEFAULT
+                -> case Data.Time.Calendar.MonthDay.$wmonthAndDayToDayOfYear
+                          (Data.Time.Calendar.OrdinalDate.isLeapYear ww)
+                          (GHC.Internal.Prim.+# ds1 1#)
+                          1# of ww2 { DEFAULT ->
+                   Data.Time.Calendar.OrdinalDate.$wfromOrdinalDate ww ww2 }
+                9223372036854775807#
+                -> case GHC.Internal.Enum.$fEnumInt2
+                   ret_ty Data.Time.Calendar.Days.Day
+                   of {} } }]
+b98c2dd373d6c08850e4c35c7d86b106
+  $fDayPeriodMonth_$cperiodLastDay ::
+    Month -> Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: Month) ->
+              case Data.Fixed.$wdivMod'
+                     @GHC.Internal.Bignum.Integer.Integer
+                     @Data.Time.Calendar.Types.Year
+                     GHC.Internal.Real.$fRealInteger
+                     GHC.Internal.Real.$fIntegralInteger
+                     ds `cast` N:Month
+                     $fDayPeriodMonth4 of wild { (#,#) ww ww1 ->
+              case GHC.Internal.Bignum.Integer.integerToInt# ww1 of ds1 {
+                DEFAULT
+                -> case Data.Time.Calendar.MonthDay.$wmonthAndDayToDayOfYear
+                          (Data.Time.Calendar.OrdinalDate.isLeapYear ww)
+                          (GHC.Internal.Prim.+# ds1 1#)
+                          31# of ww2 { DEFAULT ->
+                   Data.Time.Calendar.OrdinalDate.$wfromOrdinalDate ww ww2 }
+                9223372036854775807#
+                -> case GHC.Internal.Enum.$fEnumInt2
+                   ret_ty Data.Time.Calendar.Days.Day
+                   of {} } }]
+b9a14c06949e92fc166c0aa5970bbc6e
+  $fEnumMonth :: GHC.Internal.Enum.Enum Month
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Enum.C:Enum], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @Month
+                GHC.Internal.Enum.$fEnumInteger_$csucc
+                  `cast`
+                (Sym N:Month %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month)
+                GHC.Internal.Enum.$fEnumInteger_$cpred
+                  `cast`
+                (Sym N:Month %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month)
+                $fEnumMonth2
+                  `cast`
+                (<GHC.Internal.Types.Int>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month)
+                GHC.Internal.Bignum.Integer.integerToInt
+                  `cast`
+                (Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R <GHC.Internal.Types.Int>_R)
+                $fEnumMonth_go
+                  `cast`
+                (Sym N:Month %<'GHC.Internal.Types.Many>_N ->_R <[Month]>_R)
+                $fEnumMonth_$cenumFromThen
+                $w$crange
+                $fEnumMonth_$cenumFromThenTo]
+5b6fd818cabaec51e748054f7438d1cd
+  $fEnumMonth1 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 1#]
+4e943e79f56861e2c8628a087440bfc0
+  $fEnumMonth2 ::
+    GHC.Internal.Types.Int -> GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1!P(L)>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (x['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int) ->
+              case x of wild { GHC.Internal.Types.I# n ->
+              GHC.Internal.Bignum.Integer.IS n }]
+a9bfdca35a2c7c32eb80ff7361440dac
+  $fEnumMonth_$cenumFromThen :: Month -> Month -> [Month]
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SL><ML>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: Month)
+                (ds1['GHC.Internal.Types.Many] :: Month) ->
+              let {
+                d :: GHC.Internal.Bignum.Integer.Integer NotJoinPoint []
+                = GHC.Internal.Bignum.Integer.integerSub
+                    ds1 `cast` N:Month
+                    ds `cast` N:Month
+              } in
+              letrec {
+                go :: GHC.Internal.Bignum.Integer.Integer -> [Month]
+                  NotJoinPoint [Arity: 1, Strictness: <1L>]
+                = \ (x['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer) ->
+                  case x of x1 { DEFAULT ->
+                  GHC.Internal.Types.:
+                    @Month
+                    x1 `cast` (Sym N:Month)
+                    (go (GHC.Internal.Bignum.Integer.integerAdd x1 d)) }
+              } in
+              go ds `cast` N:Month]
+c7d7a2b71ac42b64a56766369fa05e04
+  $fEnumMonth_$cenumFromThenTo :: Month -> Month -> Month -> [Month]
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SL><1L><SL>]
+e72c95660995a086b283bc68f08a147f
+  $fEnumMonth_go :: GHC.Internal.Bignum.Integer.Integer -> [Month]
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1L>]
+1bb941b886454a6cab19057e141cd9b4
+  $fEqMonth :: GHC.Internal.Classes.Eq Month
+  DFunId
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Classes.C:Eq], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @Month
+                GHC.Internal.Bignum.Integer.integerEq
+                  `cast`
+                (Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R <GHC.Internal.Types.Bool>_R)
+                GHC.Internal.Bignum.Integer.integerNe
+                  `cast`
+                (Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R <GHC.Internal.Types.Bool>_R)]
+243ae314aba76cbaad4e8fe2c4441312
+  $fGenericMonth :: GHC.Internal.Generics.Generic Month
+  DFunId
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Generics.C:Generic],
+   Inline: CONLIKE,
+   Unfolding: DFun:. @Month $fGenericMonth_$cfrom $fGenericMonth_$cto]
+a597e499bd489fa9fe391086cbd9bdc9
+  $fGenericMonth_$cfrom :: Month -> GHC.Internal.Generics.Rep Month x
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>, Inline: [1] (sat-args=1),
+   Unfolding: Core: StableUser <1,FalseTrue>
+              (\ @x (x1['GHC.Internal.Types.Many] :: Month) -> x1)
+                `cast`
+              (forall (x :: <*>_N).
+               <Month>_R
+               %<'GHC.Internal.Types.Many>_N ->_R N:Month
+                                                  ; Sym (GHC.Internal.Generics.N:K1
+                                                             <*>_N
+                                                             <GHC.Internal.Generics.R>_P
+                                                             <GHC.Internal.Bignum.Integer.Integer>_R
+                                                             <x>_P)
+                                                  ; (Sym (GHC.Internal.Generics.N:M1
+                                                              <*>_N
+                                                              <GHC.Internal.Generics.S>_P
+                                                              <'GHC.Internal.Generics.MetaSel
+                                                                 'GHC.Internal.Maybe.Nothing
+                                                                 'GHC.Internal.Generics.NoSourceUnpackedness
+                                                                 'GHC.Internal.Generics.NoSourceStrictness
+                                                                 'GHC.Internal.Generics.DecidedLazy>_P
+                                                              <GHC.Internal.Generics.K1
+                                                                 GHC.Internal.Generics.R
+                                                                 GHC.Internal.Bignum.Integer.Integer>_R)
+                                                     ; Sym (GHC.Internal.Generics.N:M1
+                                                                <*>_N
+                                                                <GHC.Internal.Generics.C>_P
+                                                                <'GHC.Internal.Generics.MetaCons
+                                                                   "MkMonth"
+                                                                   'GHC.Internal.Generics.PrefixI
+                                                                   'GHC.Internal.Types.False>_P
+                                                                <GHC.Internal.Generics.M1
+                                                                   GHC.Internal.Generics.S
+                                                                   ('GHC.Internal.Generics.MetaSel
+                                                                      'GHC.Internal.Maybe.Nothing
+                                                                      'GHC.Internal.Generics.NoSourceUnpackedness
+                                                                      'GHC.Internal.Generics.NoSourceStrictness
+                                                                      'GHC.Internal.Generics.DecidedLazy)
+                                                                   (GHC.Internal.Generics.K1
+                                                                      GHC.Internal.Generics.R
+                                                                      GHC.Internal.Bignum.Integer.Integer)>_R)
+                                                     ; Sym (GHC.Internal.Generics.N:M1
+                                                                <*>_N
+                                                                <GHC.Internal.Generics.D>_P
+                                                                <'GHC.Internal.Generics.MetaData
+                                                                   "Month"
+                                                                   "Data.Time.Calendar.Month"
+                                                                   "time-1.15"
+                                                                   'GHC.Internal.Types.True>_P
+                                                                <GHC.Internal.Generics.M1
+                                                                   GHC.Internal.Generics.C
+                                                                   ('GHC.Internal.Generics.MetaCons
+                                                                      "MkMonth"
+                                                                      'GHC.Internal.Generics.PrefixI
+                                                                      'GHC.Internal.Types.False)
+                                                                   (GHC.Internal.Generics.M1
+                                                                      GHC.Internal.Generics.S
+                                                                      ('GHC.Internal.Generics.MetaSel
+                                                                         'GHC.Internal.Maybe.Nothing
+                                                                         'GHC.Internal.Generics.NoSourceUnpackedness
+                                                                         'GHC.Internal.Generics.NoSourceStrictness
+                                                                         'GHC.Internal.Generics.DecidedLazy)
+                                                                      (GHC.Internal.Generics.K1
+                                                                         GHC.Internal.Generics.R
+                                                                         GHC.Internal.Bignum.Integer.Integer))>_R)
+                                                     ; Sub (Sym Rep_Month)) <x>_N)]
+08c1ec1c93ecf70ca1c7283ef9b2f4b6
+  $fGenericMonth_$cto :: GHC.Internal.Generics.Rep Month x -> Month
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>, Inline: [1] (sat-args=1),
+   Unfolding: Core: StableUser <1,FalseTrue>
+              (\ @x
+                 (ds['GHC.Internal.Types.Many] :: GHC.Internal.Generics.Rep
+                                                    Month x) ->
+               ds)
+                `cast`
+              (forall (x :: <*>_N).
+               <GHC.Internal.Generics.Rep Month x>_R
+               %<'GHC.Internal.Types.Many>_N ->_R (Sub Rep_Month
+                                                   ; GHC.Internal.Generics.N:M1
+                                                         <*>_N
+                                                         <GHC.Internal.Generics.D>_P
+                                                         <'GHC.Internal.Generics.MetaData
+                                                            "Month"
+                                                            "Data.Time.Calendar.Month"
+                                                            "time-1.15"
+                                                            'GHC.Internal.Types.True>_P
+                                                         <GHC.Internal.Generics.M1
+                                                            GHC.Internal.Generics.C
+                                                            ('GHC.Internal.Generics.MetaCons
+                                                               "MkMonth"
+                                                               'GHC.Internal.Generics.PrefixI
+                                                               'GHC.Internal.Types.False)
+                                                            (GHC.Internal.Generics.M1
+                                                               GHC.Internal.Generics.S
+                                                               ('GHC.Internal.Generics.MetaSel
+                                                                  'GHC.Internal.Maybe.Nothing
+                                                                  'GHC.Internal.Generics.NoSourceUnpackedness
+                                                                  'GHC.Internal.Generics.NoSourceStrictness
+                                                                  'GHC.Internal.Generics.DecidedLazy)
+                                                               (GHC.Internal.Generics.K1
+                                                                  GHC.Internal.Generics.R
+                                                                  GHC.Internal.Bignum.Integer.Integer))>_R
+                                                   ; GHC.Internal.Generics.N:M1
+                                                         <*>_N
+                                                         <GHC.Internal.Generics.C>_P
+                                                         <'GHC.Internal.Generics.MetaCons
+                                                            "MkMonth"
+                                                            'GHC.Internal.Generics.PrefixI
+                                                            'GHC.Internal.Types.False>_P
+                                                         <GHC.Internal.Generics.M1
+                                                            GHC.Internal.Generics.S
+                                                            ('GHC.Internal.Generics.MetaSel
+                                                               'GHC.Internal.Maybe.Nothing
+                                                               'GHC.Internal.Generics.NoSourceUnpackedness
+                                                               'GHC.Internal.Generics.NoSourceStrictness
+                                                               'GHC.Internal.Generics.DecidedLazy)
+                                                            (GHC.Internal.Generics.K1
+                                                               GHC.Internal.Generics.R
+                                                               GHC.Internal.Bignum.Integer.Integer)>_R
+                                                   ; GHC.Internal.Generics.N:M1
+                                                         <*>_N
+                                                         <GHC.Internal.Generics.S>_P
+                                                         <'GHC.Internal.Generics.MetaSel
+                                                            'GHC.Internal.Maybe.Nothing
+                                                            'GHC.Internal.Generics.NoSourceUnpackedness
+                                                            'GHC.Internal.Generics.NoSourceStrictness
+                                                            'GHC.Internal.Generics.DecidedLazy>_P
+                                                         <GHC.Internal.Generics.K1
+                                                            GHC.Internal.Generics.R
+                                                            GHC.Internal.Bignum.Integer.Integer>_R) <x>_N
+                                                  ; GHC.Internal.Generics.N:K1
+                                                        <*>_N
+                                                        <GHC.Internal.Generics.R>_P
+                                                        <GHC.Internal.Bignum.Integer.Integer>_R
+                                                        <x>_P
+                                                  ; Sym N:Month)]
+681b191d703af08ced7606261ea47c8a
+  $fIxMonth :: GHC.Internal.Ix.Ix Month
+  DFunId
+  [TagSig: <TagProper>, LambdaFormInfo: LFCon[GHC.Internal.Ix.C:Ix],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @Month
+                $fOrdMonth
+                $fIxMonth_$crange
+                $fIxMonth_$cindex
+                $fIxMonth_$cindex
+                $fIxMonth_$cinRange
+                $fIxMonth_$crangeSize
+                $fIxMonth_$cunsafeRangeSize]
+702e1932ed9a5a444710be8384a8cfd5
+  $fIxMonth1 ::
+    GHC.Internal.Bignum.Integer.Integer
+    -> GHC.Internal.Bignum.Integer.Integer
+    -> GHC.Internal.Bignum.Integer.Integer
+    -> GHC.Internal.Types.Int
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <S><S><S>b, CPR: b]
+e26170e63f7362e224a1fc1467316480
+  $fIxMonth2 ::
+    GHC.Internal.Bignum.Integer.Integer
+    -> GHC.Internal.Bignum.Integer.Integer
+    -> Month
+    -> GHC.Internal.Types.Int
+  [TagSig: <TagTagged>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <S><S><S>b, CPR: b]
+afff1382f73aed647b8cd78c1ecb4dfd
+  $fIxMonth_$cinRange ::
+    (Month, Month) -> Month -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1!P(1L,ML)><1L>,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: (Month, Month))
+                (ds1['GHC.Internal.Types.Many] :: Month) ->
+              case ds of wild { (,) ds2 ds3 ->
+              GHC.Internal.Ix.$w$cinRange
+                ds2 `cast` N:Month
+                ds3 `cast` N:Month
+                ds1 `cast` N:Month }]
+07e0d185cf33c32c2454c73d71943d7b
+  $fIxMonth_$cindex ::
+    (Month, Month) -> Month -> GHC.Internal.Types.Int
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(1L,SL)><1L>, CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: (Month, Month))
+                (ds1['GHC.Internal.Types.Many] :: Month) ->
+              case ds of wild { (,) ww ww1 ->
+              case $w$cindex ww ww1 ds1 of ww2 { DEFAULT ->
+              GHC.Internal.Types.I# ww2 } }]
+4483e153b5915fdb1f485f9900f39a7c
+  $fIxMonth_$crange :: (Month, Month) -> [Month]
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1L,SL)>, Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: (Month, Month)) ->
+              case ds of wild { (,) ww ww1 -> $w$crange ww ww1 }]
+54d7af1a170f5c208c1a1b74a4b720f7
+  $fIxMonth_$crangeSize :: (Month, Month) -> GHC.Internal.Types.Int
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1L,1L)>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: (Month, Month)) ->
+              case ds of wild { (,) ds1 ds2 ->
+              case GHC.Internal.Ix.$w$crangeSize
+                     ds1 `cast` N:Month
+                     ds2 `cast` N:Month of ww2 { DEFAULT ->
+              GHC.Internal.Types.I# ww2 } }]
+f0db8f9ae0f19b35b3d3c8fc38c45d73
+  $fIxMonth_$cunsafeRangeSize ::
+    (Month, Month) -> GHC.Internal.Types.Int
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1L,SL)>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (b['GHC.Internal.Types.Many] :: (Month, Month)) ->
+              case b of wild { (,) _l h ->
+              case $fIxMonth_$cindex wild h of wild1 { GHC.Internal.Types.I# x ->
+              GHC.Internal.Types.I# (GHC.Internal.Prim.+# x 1#) } }]
+dd463f341e65007866b0e3198ce71d6c
+  $fLiftBoxedRepMonth :: GHC.Internal.TH.Lift.Lift Month
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.TH.Lift.C:Lift],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @GHC.Internal.Types.LiftedRep
+                @Month
+                $fLiftBoxedRepMonth_$clift
+                $fLiftBoxedRepMonth_$cliftTyped]
+bf2c8c8141687d04c2322668b075ce60
+  $fLiftBoxedRepMonth1 :: GHC.Internal.TH.Syntax.Exp
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.TH.Syntax.ConE],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.TH.Syntax.ConE $fLiftBoxedRepMonth2]
+ad8a7926e8fc8ae0f085ef8af19c0963
+  $fLiftBoxedRepMonth2 :: GHC.Internal.TH.Syntax.Name
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.TH.Syntax.Name],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.TH.Syntax.Name
+                $fDataMonth12 `cast` (Sym GHC.Internal.TH.Syntax.N:OccName)
+                $fLiftBoxedRepMonth3]
+16100580038e899c70ad8dc19b6f36d7
+  $fLiftBoxedRepMonth3 :: GHC.Internal.TH.Syntax.NameFlavour
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.TH.Syntax.NameG],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.TH.Syntax.NameG
+                GHC.Internal.TH.Syntax.DataName
+                $fLiftBoxedRepMonth5 `cast` (Sym GHC.Internal.TH.Syntax.N:PkgName)
+                $fLiftBoxedRepMonth4 `cast` (Sym GHC.Internal.TH.Syntax.N:ModName)]
+e0add61793ac68df5b23c75efcc77dbb
+  $fLiftBoxedRepMonth4 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $trModule2]
+6ef3d92edfeb872a3559f00931675935
+  $fLiftBoxedRepMonth5 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $trModule4]
+2f07015e7ff6de273dcfb3986109ba98
+  $fLiftBoxedRepMonth_$clift ::
+    GHC.Internal.TH.Syntax.Quote m =>
+    Month -> m GHC.Internal.TH.Syntax.Exp
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SP(SP(LP(A,L,A,A,A,A),SC(S,C(1,L)),A,MC(1,L)),A)><L>,
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dQuote['GHC.Internal.Types.Many] :: GHC.Internal.TH.Syntax.Quote
+                                                        m)
+                (ds['GHC.Internal.Types.Many] :: Month) ->
+              GHC.Internal.TH.Lib.appE
+                @m
+                $dQuote
+                (GHC.Internal.Base.pure
+                   @m
+                   (GHC.Internal.Base.$p1Monad
+                      @m
+                      (GHC.Internal.TH.Syntax.$p1Quote @m $dQuote))
+                   @GHC.Internal.TH.Syntax.Exp
+                   $fLiftBoxedRepMonth1)
+                (GHC.Internal.TH.Lift.$fLiftBoxedRepInteger_$clift
+                   @m
+                   $dQuote
+                   ds `cast` N:Month)]
+ba7fe2ca0b65afcbc45332b86cc83da2
+  $fLiftBoxedRepMonth_$cliftTyped ::
+    GHC.Internal.TH.Syntax.Quote m =>
+    Month -> GHC.Internal.TH.Syntax.Code m Month
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SP(SP(LP(A,L,A,A,A,A),SC(S,C(1,L)),A,L),A)><L>,
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dQuote['GHC.Internal.Types.Many] :: GHC.Internal.TH.Syntax.Quote
+                                                        m)
+                (ds['GHC.Internal.Types.Many] :: Month) ->
+              let {
+                $dMonad :: GHC.Internal.Base.Monad m NotJoinPoint []
+                = GHC.Internal.TH.Syntax.$p1Quote @m $dQuote
+              } in
+              (GHC.Internal.Base.>>=
+                 @m
+                 $dMonad
+                 @GHC.Internal.TH.Syntax.Exp
+                 @(GHC.Internal.TH.Syntax.TExp Month)
+                 (GHC.Internal.TH.Lib.appE
+                    @m
+                    $dQuote
+                    (GHC.Internal.Base.pure
+                       @m
+                       (GHC.Internal.Base.$p1Monad @m $dMonad)
+                       @GHC.Internal.TH.Syntax.Exp
+                       $fLiftBoxedRepMonth1)
+                    (GHC.Internal.Base.return
+                       @m
+                       $dMonad
+                       @GHC.Internal.TH.Syntax.Exp
+                       (GHC.Internal.TH.Syntax.LitE
+                          (GHC.Internal.TH.Syntax.IntegerL ds `cast` N:Month))))
+                 (\ (e['GHC.Internal.Types.Many] :: GHC.Internal.TH.Syntax.Exp) ->
+                  GHC.Internal.Base.return
+                    @m
+                    $dMonad
+                    @(GHC.Internal.TH.Syntax.TExp Month)
+                    e `cast`
+                    (Sym (GHC.Internal.TH.Syntax.N:TExp
+                              <GHC.Internal.Types.LiftedRep>_N <Month>_N))))
+                `cast`
+              (Sym (GHC.Internal.TH.Syntax.N:Code
+                        <m>_R <GHC.Internal.Types.LiftedRep>_N <Month>_N))]
+e210faffb9b472dfb54da5339daa0b0c
+  $fNFDataMonth :: Control.DeepSeq.NFData Month
+  DFunId
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Inline: CONLIKE,
+   Unfolding: Core: StableSystem <0,TrueTrue>
+              Control.DeepSeq.C:NFData @Month $fNFDataMonth_$crnf]
+838a8884726bb2000189f8d2eec3cee3
+  $fNFDataMonth_$crnf :: Month -> ()
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1A>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: Month) ->
+              case ds `cast` N:Month of v1 { DEFAULT -> GHC.Internal.Tuple.() }]
+e69add60a6ffe26dc16ef55c2452da95
+  $fOrdMonth :: GHC.Internal.Classes.Ord Month
+  DFunId
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Classes.C:Ord], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @Month
+                $fEqMonth
+                GHC.Internal.Bignum.Integer.integerCompare
+                  `cast`
+                (Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R <GHC.Internal.Types.Ordering>_R)
+                GHC.Internal.Bignum.Integer.integerLt
+                  `cast`
+                (Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R <GHC.Internal.Types.Bool>_R)
+                GHC.Internal.Bignum.Integer.integerLe
+                  `cast`
+                (Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R <GHC.Internal.Types.Bool>_R)
+                GHC.Internal.Bignum.Integer.integerGt
+                  `cast`
+                (Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R <GHC.Internal.Types.Bool>_R)
+                GHC.Internal.Bignum.Integer.integerGe
+                  `cast`
+                (Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R <GHC.Internal.Types.Bool>_R)
+                GHC.Internal.Bignum.Integer.$fOrdInteger_$cmax
+                  `cast`
+                (Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month)
+                GHC.Internal.Bignum.Integer.$fOrdInteger_$cmin
+                  `cast`
+                (Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month
+                 %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month)]
+89ebc771cbba8805d9f142f38e70f5c0
+  $fReadMonth :: GHC.Internal.Read.Read Month
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Read.C:Read], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @Month
+                $fReadMonth_$creadsPrec
+                $fReadMonth_$creadList
+                $fReadMonth4
+                  `cast`
+                (<GHC.Internal.Text.ParserCombinators.ReadPrec.Prec>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP
+                                                             <Month>_R)
+                 ; Sym (GHC.Internal.Text.ParserCombinators.ReadPrec.N:ReadPrec
+                            <Month>_R))
+                $fReadMonth1
+                  `cast`
+                (<GHC.Internal.Text.ParserCombinators.ReadPrec.Prec>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP
+                                                             <[Month]>_R)
+                 ; Sym (GHC.Internal.Text.ParserCombinators.ReadPrec.N:ReadPrec
+                            <[Month]>_R))]
+9440cad34f8f5569da14440bdc1e546e
+  $fReadMonth1 ::
+    GHC.Internal.Text.ParserCombinators.ReadPrec.Prec
+    -> forall b.
+       ([Month] -> GHC.Internal.Text.ParserCombinators.ReadP.P b)
+       -> GHC.Internal.Text.ParserCombinators.ReadP.P b
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <A><LC(S,L)>, CPR: 2,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (n['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadPrec.Prec)[OneShot]
+                @b
+                (eta['GHC.Internal.Types.Many] :: [Month]
+                                                  -> GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                       b) ->
+              case GHC.Internal.Text.ParserCombinators.ReadP.$wreadS_to_P
+                     @[Month]
+                     $fReadMonth_$creadList
+                     @b
+                     eta of wild { GHC.Internal.Types.MkSolo# ww ->
+              GHC.Internal.Text.ParserCombinators.ReadP.Look @b ww }]
+8dee7e20c7dbb40cbfe8849f2535e306
+  $fReadMonth2 :: GHC.Internal.Text.ParserCombinators.ReadP.P [Month]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              ((GHC.Internal.Read.list
+                  @Month
+                  $fReadMonth4
+                    `cast`
+                  (<GHC.Internal.Text.ParserCombinators.ReadPrec.Prec>_R
+                   %<'GHC.Internal.Types.Many>_N ->_R Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP
+                                                               <Month>_R)
+                   ; Sym (GHC.Internal.Text.ParserCombinators.ReadPrec.N:ReadPrec
+                              <Month>_R)))
+                 `cast`
+               (GHC.Internal.Text.ParserCombinators.ReadPrec.N:ReadPrec
+                    <[Month]>_R)
+                 $fReadMonth3)
+                `cast`
+              (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <[Month]>_R)
+                @[Month]
+                (GHC.Internal.Text.ParserCombinators.ReadP.$fApplicativeP_$cpure
+                   @[Month])]
+c0f31966b00f9cd60cfd15d9039fe76e
+  $fReadMonth3 :: GHC.Internal.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.I# 0#]
+aa2748410d74fe85784b27fc6b1f4af6
+  $fReadMonth4 ::
+    GHC.Internal.Text.ParserCombinators.ReadPrec.Prec
+    -> forall b.
+       (Month -> GHC.Internal.Text.ParserCombinators.ReadP.P b)
+       -> GHC.Internal.Text.ParserCombinators.ReadP.P b
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <L><LC(S,L)>, CPR: 2, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (n['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadPrec.Prec)
+                @b
+                (eta['GHC.Internal.Types.Many] :: Month
+                                                  -> GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                       b) ->
+              case $w$creadPrec
+                     n
+                     @b
+                     eta of wild { GHC.Internal.Types.MkSolo# ww ->
+              GHC.Internal.Text.ParserCombinators.ReadP.Look @b ww }]
+f07b0b7379210b174306b794b59c9f09
+  $fReadMonth_$creadList ::
+    GHC.Internal.Text.ParserCombinators.ReadP.ReadS [Month]
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Text.ParserCombinators.ReadP.run
+                @[Month]
+                $fReadMonth2]
+a076afa212b8210eaea8b67ae45bde66
+  $fReadMonth_$creadsPrec ::
+    GHC.Internal.Types.Int
+    -> GHC.Internal.Text.ParserCombinators.ReadP.ReadS Month
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (eta['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int) ->
+              GHC.Internal.Text.ParserCombinators.ReadP.run
+                @Month
+                (case $w$creadPrec
+                        eta
+                        @Month
+                        (GHC.Internal.Text.ParserCombinators.ReadP.$fApplicativeP_$cpure
+                           @Month) of wild { GHC.Internal.Types.MkSolo# ww ->
+                 GHC.Internal.Text.ParserCombinators.ReadP.Look @Month ww })]
+e8286148ac87c5b237553ba03b6b8b11
+  $fShowMonth :: GHC.Internal.Show.Show Month
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Show.C:Show], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @Month
+                $fShowMonth_$cshowsPrec
+                $fShowMonth_$cshow
+                $fShowMonth_$cshowList]
+77d518abe6e6c03317a387a27d80ac64
+  $fShowMonth1 ::
+    Month -> GHC.Internal.Base.String -> [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <L><ML>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Internal.Types.Many] :: Month)
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Base.String)[OneShot] ->
+              GHC.Internal.Base.++
+                @GHC.Internal.Types.Char
+                ($fShowMonth_$cshow x)
+                s]
+4fe26aac0803f985a6e37524c09595e8
+  $fShowMonth2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "-"#]
+2ed09a3e30ece9697a031d731b4b23a1
+  $fShowMonth_$cshow :: Month -> GHC.Internal.Base.String
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: Month) ->
+              case Data.Fixed.$wdivMod'
+                     @GHC.Internal.Bignum.Integer.Integer
+                     @Data.Time.Calendar.Types.Year
+                     GHC.Internal.Real.$fRealInteger
+                     GHC.Internal.Real.$fIntegralInteger
+                     ds `cast` N:Month
+                     $fDayPeriodMonth4 of wild { (#,#) ww ww1 ->
+              GHC.Internal.Base.++
+                @GHC.Internal.Types.Char
+                (Data.Time.Calendar.Private.$fShowPaddedInteger_$cshowPaddedNum
+                   Data.Time.Calendar.Private.show9
+                   ww)
+                (GHC.Internal.CString.unpackAppendCString#
+                   $fShowMonth2
+                   (case GHC.Internal.Bignum.Integer.integerToInt# ww1 of ds1 {
+                      DEFAULT
+                      -> Data.Time.Calendar.Private.$w$cshowPaddedNum
+                           Data.Time.Calendar.Private.show1
+                           (GHC.Internal.Prim.+# ds1 1#)
+                      9223372036854775807#
+                      -> case GHC.Internal.Enum.$fEnumInt2
+                         ret_ty [GHC.Internal.Types.Char]
+                         of {} })) }]
+96bdfb3fd29ea40f4d87859555200854
+  $fShowMonth_$cshowList :: [Month] -> GHC.Internal.Show.ShowS
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><L>,
+   Unfolding: Core: <vanilla>
+              \ (ls['GHC.Internal.Types.Many] :: [Month])
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Base.String) ->
+              GHC.Internal.Show.showList__ @Month $fShowMonth1 ls s]
+88bbc9cb777f0f5ea43e3c1e17cd60c1
+  $fShowMonth_$cshowsPrec ::
+    GHC.Internal.Types.Int -> Month -> GHC.Internal.Show.ShowS
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3, Strictness: <A><L><ML>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int)
+                (x['GHC.Internal.Types.Many] :: Month)
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Base.String) ->
+              GHC.Internal.Base.++
+                @GHC.Internal.Types.Char
+                ($fShowMonth_$cshow x)
+                s]
+6b4a412798d67496aab948c54624c38f
+  $mMonthDay ::
+    forall {rep :: GHC.Internal.Types.RuntimeRep}
+           {r :: GHC.Internal.Prim.TYPE rep}.
+    Data.Time.Calendar.Days.Day
+    -> (Month -> Data.Time.Calendar.Types.DayOfMonth -> r)
+    -> ((# #) -> r)
+    -> r
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <L><1C(1,C(1,L))><A>, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueTrue>
+              \ @rep :: GHC.Internal.Types.RuntimeRep
+                @r :: GHC.Internal.Prim.TYPE rep
+                (scrut['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day)
+                (cont['GHC.Internal.Types.Many] :: Month
+                                                   -> Data.Time.Calendar.Types.DayOfMonth -> r)
+                (fail['GHC.Internal.Types.Many] :: (# #) -> r) ->
+              $w$mMonthDay @rep @r scrut cont]
+3602ddc9d87643b3a4d6d385ce5b306a
+  $mYearMonth ::
+    forall {rep :: GHC.Internal.Types.RuntimeRep}
+           {r :: GHC.Internal.Prim.TYPE rep}.
+    Month
+    -> (Data.Time.Calendar.Types.Year
+        -> Data.Time.Calendar.Types.MonthOfYear -> r)
+    -> ((# #) -> r)
+    -> r
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <L><1C(1,C(1,L))><A>, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueTrue>
+              \ @rep :: GHC.Internal.Types.RuntimeRep
+                @r :: GHC.Internal.Prim.TYPE rep
+                (scrut['GHC.Internal.Types.Many] :: Month)
+                (cont['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.Year
+                                                   -> Data.Time.Calendar.Types.MonthOfYear -> r)
+                (fail['GHC.Internal.Types.Many] :: (# #) -> r) ->
+              $w$mYearMonth @rep @r scrut cont]
+879d5a7a6f1d2e359306f9dd231e698a
+  $tc'MkMonth :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                760299667716366441#Word64
+                16748453316146731391#Word64
+                $trModule
+                $tc'MkMonth2
+                0#
+                $tc'MkMonth1]
+ffe191cbd87382b5c02a2af874edee81
+  $tc'MkMonth1 :: GHC.Internal.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.KindRepFun], Inline: [~]]
+6ceee05e7fcdad7a04e7c0a67c2ebd68
+  $tc'MkMonth2 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $tc'MkMonth3]
+26dc45a0c3634c26f296668334033865
+  $tc'MkMonth3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'MkMonth"#]
+4d84258dbae62ea84c31d5af04e06f9a
+  $tcMonth :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                9006407444353532144#Word64
+                18395664731589098663#Word64
+                $trModule
+                $tcMonth1
+                0#
+                GHC.Internal.Types.krep$*]
+2d797f9999b5a9ee74dc16ca3799bdb8
+  $tcMonth1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $tcMonth2]
+db679faa37d80c5c1cc36a3cc9b42d32
+  $tcMonth2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Month"#]
+5070cc4167ea798ff6eed2c52617af4d
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+78747245ed72a4eb884ada69dc81b7aa
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+c2f88aee52fac4cc81dd58733bbf4998
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Data.Time.Calendar.Month"#]
+29139e9643e20fb0f6ed8d5a032fea6d
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+86430180b8fe57411a5bb17e9b6c3764
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "time-1.15"#]
+a09c24c945ecd45cc6fc9405b1c2a03b
+  $w$bYearMonth ::
+    Data.Time.Calendar.Types.Year
+    -> GHC.Internal.Prim.Int# -> GHC.Internal.Bignum.Integer.Integer
+  StrWork([!])
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (y['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.Year)
+                (ww['GHC.Internal.Types.Many] :: GHC.Internal.Prim.Int#) ->
+              case GHC.Internal.Prim.<# ww 1# of lwild {
+                DEFAULT
+                -> case GHC.Internal.Prim.># ww 12# of lwild1 {
+                     DEFAULT
+                     -> case ww of wild1 {
+                          DEFAULT
+                          -> GHC.Internal.Bignum.Integer.integerAdd
+                               (GHC.Internal.Bignum.Integer.integerMul y $fDayPeriodMonth4)
+                               (GHC.Internal.Bignum.Integer.IS (GHC.Internal.Prim.-# wild1 1#))
+                          -9223372036854775808#
+                          -> case GHC.Internal.Enum.$fEnumInt1
+                             ret_ty GHC.Internal.Bignum.Integer.Integer
+                             of {} }
+                     1#
+                     -> GHC.Internal.Bignum.Integer.integerAdd
+                          (GHC.Internal.Bignum.Integer.integerMul y $fDayPeriodMonth4)
+                          $fDayPeriodMonth3 }
+                1#
+                -> GHC.Internal.Bignum.Integer.integerAdd
+                     (GHC.Internal.Bignum.Integer.integerMul y $fDayPeriodMonth4)
+                     $fDayPeriodMonth2 }]
+2db05309588bcb4f801b355af2e5510d
+  $w$cindex :: Month -> Month -> Month -> GHC.Internal.Prim.Int#
+  StrWork([!, !, !])
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3, Strictness: <1L><SL><1L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (ww['GHC.Internal.Types.Many] :: Month)
+                (ww1['GHC.Internal.Types.Many] :: Month)
+                (ds['GHC.Internal.Types.Many] :: Month) ->
+              case ww `cast` N:Month of x1 { DEFAULT ->
+              case ds `cast` N:Month of y1 { DEFAULT ->
+              case GHC.Internal.Bignum.Integer.integerLe# x1 y1 of x2 {
+                DEFAULT
+                -> case $fIxMonth2 y1 x1 ww1 ret_ty GHC.Internal.Prim.Int# of {}
+                1#
+                -> case ww1 `cast` N:Month of y2 { DEFAULT ->
+                   case GHC.Internal.Bignum.Integer.integerLe# y1 y2 of x4 {
+                     DEFAULT
+                     -> case $fIxMonth1 y1 x1 y2 ret_ty GHC.Internal.Prim.Int# of {}
+                     1#
+                     -> GHC.Internal.Bignum.Integer.integerToInt#
+                          (GHC.Internal.Bignum.Integer.integerSub y1 x1) } } } } }]
+ce1362dbefc4d532e4ca34294071d050
+  $w$crange :: Month -> Month -> [Month]
+  StrWork([!, !])
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><SL>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (ww['GHC.Internal.Types.Many] :: Month)
+                (ww1['GHC.Internal.Types.Many] :: Month) ->
+              letrec {
+                go :: GHC.Internal.Bignum.Integer.Integer -> [Month]
+                  NotJoinPoint [Arity: 1, Strictness: <1L>]
+                = \ (x['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer) ->
+                  case x of x1 { DEFAULT ->
+                  case ww1 `cast` N:Month of y1 { DEFAULT ->
+                  case GHC.Internal.Bignum.Integer.integerGt# x1 y1 of x2 {
+                    DEFAULT
+                    -> GHC.Internal.Types.:
+                         @Month
+                         x1 `cast` (Sym N:Month)
+                         (go (GHC.Internal.Bignum.Integer.integerAdd x1 $fEnumMonth1))
+                    1# -> GHC.Internal.Types.[] @Month } } }
+              } in
+              go ww `cast` N:Month]
+d02e4431f3cf00b7975d897b9f37ca4d
+  $w$creadPrec ::
+    GHC.Internal.Text.ParserCombinators.ReadPrec.Prec
+    -> forall b.
+       (Month -> GHC.Internal.Text.ParserCombinators.ReadP.P b)
+       -> (# GHC.Internal.Base.String
+             -> GHC.Internal.Text.ParserCombinators.ReadP.P b #)
+  [TagSig: <TagTuple[TagDunno]>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <L><LC(S,L)>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (n['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadPrec.Prec)
+                @b
+                (eta['GHC.Internal.Types.Many] :: Month
+                                                  -> GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                       b) ->
+              GHC.Internal.Read.$w$sreadNumber3
+                GHC.Internal.Read.$fReadInteger2
+                  `cast`
+                (<GHC.Internal.Text.Read.Lex.Lexeme>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <GHC.Internal.Text.ParserCombinators.ReadPrec.Prec>_R
+                                                    %<'GHC.Internal.Types.Many>_N ->_R Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP
+                                                                                                <GHC.Internal.Bignum.Integer.Integer>_R)
+                                                    ; Sym (GHC.Internal.Text.ParserCombinators.ReadPrec.N:ReadPrec
+                                                               <GHC.Internal.Bignum.Integer.Integer>_R))
+                n
+                @b
+                (\ (a1['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.Year) ->
+                 GHC.Internal.Text.ParserCombinators.ReadP.Get
+                   @b
+                   (\ (a['GHC.Internal.Types.Many] :: GHC.Internal.Types.Char) ->
+                    case a of wild1 { GHC.Internal.Types.C# y ->
+                    case y of wild {
+                      DEFAULT -> GHC.Internal.Text.ParserCombinators.ReadP.Fail @b
+                      '-'#
+                      -> case GHC.Internal.Read.$w$sreadNumber2
+                                GHC.Internal.Read.$fReadInt2
+                                  `cast`
+                                (<GHC.Internal.Text.Read.Lex.Lexeme>_R
+                                 %<'GHC.Internal.Types.Many>_N ->_R <GHC.Internal.Text.ParserCombinators.ReadPrec.Prec>_R
+                                                                    %<'GHC.Internal.Types.Many>_N ->_R Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP
+                                                                                                                <GHC.Internal.Types.Int>_R)
+                                                                    ; Sym (GHC.Internal.Text.ParserCombinators.ReadPrec.N:ReadPrec
+                                                                               <GHC.Internal.Types.Int>_R))
+                                n
+                                @b
+                                (\ (a2['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.MonthOfYear) ->
+                                 eta
+                                   ($fDayPeriodMonth1 a1 a2)
+                                     `cast`
+                                   (Sym N:Month)) of wild2 { GHC.Internal.Types.MkSolo# ww ->
+                         GHC.Internal.Text.ParserCombinators.ReadP.Look @b ww } } }))]
+740b9c2d5ccc3c1521dc0468d3480df2
+  $w$mMonthDay ::
+    forall (rep :: GHC.Internal.Types.RuntimeRep)
+           (r :: GHC.Internal.Prim.TYPE rep).
+    Data.Time.Calendar.Days.Day
+    -> (Month -> Data.Time.Calendar.Types.DayOfMonth -> r) -> r
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <L><1C(1,C(1,L))>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @rep :: GHC.Internal.Types.RuntimeRep
+                @r :: GHC.Internal.Prim.TYPE rep
+                (scrut['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day)
+                (cont['GHC.Internal.Types.Many] :: Month
+                                                   -> Data.Time.Calendar.Types.DayOfMonth -> r) ->
+              let {
+                p1 :: Month NotJoinPoint [] = $fDayPeriodMonth_$cdayPeriod scrut
+              } in
+              cont
+                p1
+                (case GHC.Internal.Bignum.Integer.integerToInt#
+                        (GHC.Internal.Bignum.Integer.integerSub
+                           scrut `cast` Data.Time.Calendar.Days.N:Day
+                           ($fDayPeriodMonth_$cperiodFirstDay p1)
+                             `cast`
+                           Data.Time.Calendar.Days.N:Day) of ds {
+                   DEFAULT -> GHC.Internal.Types.I# (GHC.Internal.Prim.+# ds 1#)
+                   9223372036854775807# -> GHC.Internal.Enum.$fEnumInt2 })]
+af8727d5d3c0245d00faeb760c2c1bad
+  $w$mYearMonth ::
+    forall (rep :: GHC.Internal.Types.RuntimeRep)
+           (r :: GHC.Internal.Prim.TYPE rep).
+    Month
+    -> (Data.Time.Calendar.Types.Year
+        -> Data.Time.Calendar.Types.MonthOfYear -> r)
+    -> r
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <L><1C(1,C(1,L))>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @rep :: GHC.Internal.Types.RuntimeRep
+                @r :: GHC.Internal.Prim.TYPE rep
+                (scrut['GHC.Internal.Types.Many] :: Month)
+                (cont['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.Year
+                                                   -> Data.Time.Calendar.Types.MonthOfYear -> r) ->
+              case Data.Fixed.$wdivMod'
+                     @GHC.Internal.Bignum.Integer.Integer
+                     @Data.Time.Calendar.Types.Year
+                     GHC.Internal.Real.$fRealInteger
+                     GHC.Internal.Real.$fIntegralInteger
+                     scrut `cast` N:Month
+                     $fDayPeriodMonth4 of wild { (#,#) ww ww1 ->
+              cont
+                ww
+                (case GHC.Internal.Bignum.Integer.integerToInt# ww1 of ds {
+                   DEFAULT -> GHC.Internal.Types.I# (GHC.Internal.Prim.+# ds 1#)
+                   9223372036854775807# -> GHC.Internal.Enum.$fEnumInt2 }) }]
+0207d6cfec89013ba2caa8408943201f
+  type Month :: *
+  newtype Month = MkMonth GHC.Internal.Bignum.Integer.Integer
+0d3dafa88168e9fa2938283f8d251baa
+  pattern MonthDay
+    :: Month
+       -> Data.Time.Calendar.Types.DayOfMonth
+       -> Data.Time.Calendar.Days.Day
+f3675cf6e01d0bfb82d418d8bb8755ea
+  axiom Rep_Month ::
+      GHC.Internal.Generics.Rep Month
+        = GHC.Internal.Generics.D1
+            ('GHC.Internal.Generics.MetaData
+               "Month"
+               "Data.Time.Calendar.Month"
+               "time-1.15"
+               'GHC.Internal.Types.True)
+            (GHC.Internal.Generics.C1
+               ('GHC.Internal.Generics.MetaCons
+                  "MkMonth" 'GHC.Internal.Generics.PrefixI 'GHC.Internal.Types.False)
+               (GHC.Internal.Generics.S1
+                  ('GHC.Internal.Generics.MetaSel
+                     'GHC.Internal.Maybe.Nothing
+                     'GHC.Internal.Generics.NoSourceUnpackedness
+                     'GHC.Internal.Generics.NoSourceStrictness
+                     'GHC.Internal.Generics.DecidedLazy)
+                  (GHC.Internal.Generics.Rec0 GHC.Internal.Bignum.Integer.Integer)))
+83f73ab47d6c6d5c5c121b7e89a5de28
+  pattern YearMonth
+    :: Data.Time.Calendar.Types.Year
+       -> Data.Time.Calendar.Types.MonthOfYear -> Month
+c5e1f07442a9b2795c27007faae9d8b4
+  addMonths :: GHC.Internal.Bignum.Integer.Integer -> Month -> Month
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <SL><1L>,
+   Unfolding: Core: <vanilla>
+              addMonths1
+                `cast`
+              (<GHC.Internal.Bignum.Integer.Integer>_R
+               %<'GHC.Internal.Types.Many>_N ->_R <Month>_R
+               %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month)]
+f7df515bcf2363a814c0ce79109f2f58
+  addMonths1 ::
+    GHC.Internal.Bignum.Integer.Integer
+    -> Month -> GHC.Internal.Bignum.Integer.Integer
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <SL><1L>,
+   Unfolding: Core: <vanilla>
+              \ (n['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer)
+                (ds['GHC.Internal.Types.Many] :: Month)[OneShot] ->
+              GHC.Internal.Bignum.Integer.integerAdd ds `cast` N:Month n]
+d0f35f0070f0c1a0c65a0e37853e5a05
+  diffMonths :: Month -> Month -> GHC.Internal.Bignum.Integer.Integer
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><SL>,
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Bignum.Integer.integerSub
+                `cast`
+              (Sym N:Month
+               %<'GHC.Internal.Types.Many>_N ->_R Sym N:Month
+               %<'GHC.Internal.Types.Many>_N ->_R <GHC.Internal.Bignum.Integer.Integer>_R)]
+520206d46efabaf82c3da8aecb64d6d1
+  fromMonthDayValid ::
+    Month
+    -> Data.Time.Calendar.Types.DayOfMonth
+    -> GHC.Internal.Maybe.Maybe Data.Time.Calendar.Days.Day
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <L><MP(1L)>,
+   Unfolding: Core: <vanilla>
+              Data.Time.Calendar.Days.periodToDayValid @Month $fDayPeriodMonth]
+d317e1fdf2d20f272c329b8a97ba18c0
+  fromYearMonthValid ::
+    Data.Time.Calendar.Types.Year
+    -> Data.Time.Calendar.Types.MonthOfYear
+    -> GHC.Internal.Maybe.Maybe Month
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <ML><1!P(L)>,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (y['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.Year)
+                (my['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.MonthOfYear) ->
+              case my of wild { GHC.Internal.Types.I# x ->
+              case GHC.Internal.Prim.<# x 1# of lwild {
+                DEFAULT
+                -> case GHC.Internal.Prim.># x 12# of lwild1 {
+                     DEFAULT
+                     -> GHC.Internal.Maybe.Just
+                          @Month
+                          ($fDayPeriodMonth1 y wild) `cast` (Sym N:Month)
+                     1# -> GHC.Internal.Maybe.Nothing @Month }
+                1# -> GHC.Internal.Maybe.Nothing @Month } }]
+instance [safe] GHC.Internal.Data.Data.Data [Month] = $fDataMonth
+instance [safe] Data.Time.Calendar.Days.DayPeriod [Month]
+  = $fDayPeriodMonth
+instance [safe] GHC.Internal.Enum.Enum [Month] = $fEnumMonth
+instance [safe] GHC.Internal.Classes.Eq [Month] = $fEqMonth
+instance [safe] GHC.Internal.Generics.Generic [Month]
+  = $fGenericMonth
+instance [safe] GHC.Internal.Ix.Ix [Month] = $fIxMonth
+instance [safe] GHC.Internal.TH.Lift.Lift [GHC.Internal.Types.BoxedRep,
+                                           Month]
+  = $fLiftBoxedRepMonth
+instance [safe] Control.DeepSeq.NFData [Month] = $fNFDataMonth
+instance [safe] GHC.Internal.Classes.Ord [Month] = $fOrdMonth
+instance [safe] GHC.Internal.Read.Read [Month] = $fReadMonth
+instance [safe] GHC.Internal.Show.Show [Month] = $fShowMonth
+family instance GHC.Internal.Generics.Rep [Month] = Rep_Month
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: safe
+require own pkg trusted: False
+COMPLETE: [YearMonth]
+COMPLETE: [MonthDay]
+docs:
+  Nothing
+extensible fields:
+

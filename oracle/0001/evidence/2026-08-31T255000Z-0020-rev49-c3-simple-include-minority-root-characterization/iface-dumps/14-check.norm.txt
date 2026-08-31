@@ -1,0 +1,492 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Data.Time.Clock.TAI [self-recomp] [orphan module] 9140
+  ABI hash: c4feba60131e98e5c02c7d66f9af3574
+  interface hash: 4474b5f3f5d32493dff238cbe4879606
+  export avails hash: aa29715f62906e1408db7400614c5863
+  orphan-like hash: c0ab6ed5e67d3048a701d1416fc2764f
+Self-Recomp
+  src hash: bfee8a21f79fded4295e3dcdec3ddcc8
+  flags: fingerprint: 859d2327106fb630d12cd00e48543461
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import safe Data.Fixed 534b476887508ec98362057caec19d7b,
+           import safe Data.Maybe 1f13b3b08e4194d192bc82f99f71e7d6,
+           import safe Prelude a6a4bc16907072e3734a0dac8c24457c,
+           import safe GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,
+           import safe GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,
+           import safe GHC.Internal.Data.Maybe 60eb1fdc6b978240c8891f77ed3595b8,
+           import safe GHC.Internal.Num 52a15cc6290a9f52be9108ca5ea13d6e,
+           import safe GHC.Internal.Real db735ff2933c937dc48d6dde9e84ee33,
+           import safe GHC.Internal.Show 51b982e0695b71fba4fc32de1325e79e,
+           import safe GHC.Internal.Types 7d23df6381a0a43ffe5f6133a5611290,
+           import safe time-1.15:Data.Time.Calendar.Days 9f075013fd378b95c6ec2ae618170726
+             exports: {orphan_like: 7d75aaa3694e0086948209333fdd8a9c , imported avails: {implicit: c8a0cc821ee508a94069a7e538b9c518}}
+             Day 9ac1e7c0a7872430fcba7cc120049291
+             ModifiedJulianDay fa5866bff954994b0663b0dd1414632d
+             addDays cfa1c16c96de93344583fc0500e39e7e
+             toModifiedJulianDay a6a36dcc8427e5dc6191f33694aab98a,
+           import safe time-1.15:Data.Time.Clock a9f625c275de5672a4aeeb6e7f6f8216
+             exports: {orphan_like: 14ad7e95e0b6b3d950d88764dcceec82 , imported avails: {implicit: 2c7ccd7f83a246483b675525b1774f7b}},
+           import safe time-1.15:Data.Time.Clock.Internal.AbsoluteTime 7a553ff228b029ccffa8309604c1d526
+             exports: {orphan_like: 97c7d921d6212483432aa1be33d0fa29 , imported avails: {implicit: 79b46a0ab3024a6d8fcc684098ebc94b}}
+             AbsoluteTime 04a42fb5df23ba21b96a69c0d7301ef5
+             addAbsoluteTime f7fbe7bf7c8f40dbe7132e41afa5d73a
+             diffAbsoluteTime 28bcbafd2ee504c1b47bade5dc4c8e69
+             taiEpoch 3bbd9adf9d9d8f5c2c4172fcfd1fd90e
+             taiNominalDayStart 8a0a2affdde121928c071c98a23fc417,
+           import safe time-1.15:Data.Time.Clock.Internal.DiffTime 0ac0de6d2af09f6264ce2e577ff6516e
+             DiffTime 9d104361b1f2c4c3aa6395776a47adef,
+           import safe time-1.15:Data.Time.Clock.Internal.SystemTime 83bb283604a71b668b5884fef7af1f6f
+             exports: {orphan_like: 405e2a3676afc05b0e57af2347033b2a , imported avails: {implicit: 8a51c2fc30009fe132cb35883d96ad6a}}
+             getTAISystemTime a294137711bb3c4792f48b35aa74bbbf,
+           import safe time-1.15:Data.Time.Clock.Internal.UTCTime c733e789bb25c4e0551c35899a6a508f
+             UTCTime ae4c1c2b6daca24923a15ee9725a1e3b
+             UTCTime a0174014d5c01cba1dcf7565763f1e53,
+           import safe time-1.15:Data.Time.Clock.System 9170d519b864b632a64dc0027736af71
+             exports: {orphan_like: f8363021d9f7ab8bf1758d9234269831 , imported avails: {implicit: 8e0b2b75da4decce618da47a71842215}}
+             systemToTAITime d05d20a13fded6d279034237577c86ca,
+           import safe time-1.15:Data.Time.LocalTime be176825532b259df4b75e65dfaa62b9
+             exports: {orphan_like: 14ad7e95e0b6b3d950d88764dcceec82 , imported avails: {implicit: 54849493401180e5a4a555c30a2b54d7}},
+           import safe time-1.15:Data.Time.LocalTime.Internal.LocalTime f1dfab8ba6f792f80fbbc879c171ccfa
+             utcToLocalTime d666fa5754865b0a5fb2f70f679a91a3,
+           import safe time-1.15:Data.Time.LocalTime.Internal.TimeZone 0bbeea2b1220ff758ba070f0ff373f48
+             utc d28c61f9ec068474674fe0911e8b2016,
+           addDependentFile "/nix/store/BASEHASH-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h" 69c088434a0ee4b15444d637aa4e4fa9,
+           addDependentFile ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/autogen/cabal_macros.h" d7a7d4d0086156828b013ee23e2eccbe]
+  orphan hash: c2d95daed039a5d6bf2a3bb746915396
+  sig of: Nothing
+  where
+exports:
+  Data.Time.Clock.Internal.AbsoluteTime.addAbsoluteTime
+  Data.Time.Clock.Internal.AbsoluteTime.diffAbsoluteTime
+  Data.Time.Clock.Internal.AbsoluteTime.taiEpoch
+  Data.Time.Clock.Internal.AbsoluteTime.taiNominalDayStart
+  taiClock
+  taiToUTCTime
+  utcDayLength
+  utcToTAITime
+  Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime
+  LeapSecondMap
+defaults:
+direct module dependencies: normal time-1.15:Data.Time.Calendar.Days
+                            normal time-1.15:Data.Time.Clock
+                            normal time-1.15:Data.Time.Clock.Internal.AbsoluteTime
+                            normal time-1.15:Data.Time.Clock.Internal.SystemTime
+                            normal time-1.15:Data.Time.Clock.System
+                            normal time-1.15:Data.Time.LocalTime
+boot module dependencies:
+direct package dependencies: (normal, base-4.22.0.0)
+plugin package dependencies:
+trusted package dependencies: base-4.22.0.0 deepseq-1.5.1.0
+                              ghc-internal-9.1400.0 template-haskell-2.24.0.0
+orphans: GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext
+         Data.Time.Calendar.Gregorian Data.Time.Format.Format.Instances
+         Data.Time.Format.ISO8601 Data.Time.Format.Parse
+         Data.Time.Format.Parse.Instances
+         Data.Time.LocalTime.Internal.LocalTime
+         Data.Time.LocalTime.Internal.ZonedTime
+family instance modules: Control.Applicative Data.Array.Byte
+                         Data.Complex Data.Functor.Compose Data.Functor.Product
+                         Data.Functor.Sum Data.Semigroup Control.DeepSeq
+                         GHC.Internal.Control.Arrow GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Data.Version GHC.Internal.ForeignSrcLang
+                         GHC.Internal.Functor.ZipList GHC.Internal.Generics
+                         GHC.Internal.IO.Exception GHC.Internal.IsList
+                         GHC.Internal.LanguageExtensions GHC.Internal.TH.Syntax
+                         Data.Time.Calendar.CalendarDiffDays Data.Time.Calendar.Days
+                         Data.Time.Calendar.Month Data.Time.Calendar.Quarter
+                         Data.Time.Calendar.Week Data.Time.Clock.Internal.SystemTime
+                         Data.Time.Clock.Internal.UTCTime
+                         Data.Time.Clock.Internal.UniversalTime
+                         Data.Time.LocalTime.Internal.CalendarDiffTime
+                         Data.Time.LocalTime.Internal.LocalTime
+                         Data.Time.LocalTime.Internal.TimeOfDay
+                         Data.Time.LocalTime.Internal.TimeZone
+                         Data.Time.LocalTime.Internal.ZonedTime
+591e4d7a9e12237a9c10cc7a1f131345
+  $fShowAbsoluteTime ::
+    GHC.Internal.Show.Show
+      Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Show.C:Show], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime
+                $fShowAbsoluteTime_$cshowsPrec
+                $fShowAbsoluteTime_$cshow
+                $fShowAbsoluteTime_$cshowList]
+281105c111dc58cc19eb3a2efa0f4d75
+  $fShowAbsoluteTime1 ::
+    Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime
+    -> GHC.Internal.Base.String -> [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <L><ML>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime)
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Base.String)[OneShot] ->
+              GHC.Internal.Base.++
+                @GHC.Internal.Types.Char
+                ($fShowAbsoluteTime_$cshow x)
+                s]
+ff65017c10a787a0b773c1b7e8001efa
+  $fShowAbsoluteTime2 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fShowAbsoluteTime3]
+7f3007d47751f318afaf353fedfd6002
+  $fShowAbsoluteTime3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> " TAI"#]
+3e8fc9cc7996bb175251fdb8ed6f6be1
+  $fShowAbsoluteTime4 :: Data.Time.Clock.Internal.UTCTime.UTCTime
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+c120be814622acf8f85344427242bc92
+  $fShowAbsoluteTime5 ::
+    Data.Time.Calendar.Days.Day
+    -> GHC.Internal.Maybe.Maybe GHC.Internal.Types.Int
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <A>, CPR: 2(1),
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day) ->
+              $fShowAbsoluteTime_x]
+66c4d5d6347cea0bdce1582d728b3c9c
+  $fShowAbsoluteTime6 :: GHC.Internal.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.I# 0#]
+90c97103e4cce72c457d9018e6167aeb
+  $fShowAbsoluteTime_$cshow ::
+    Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime
+    -> GHC.Internal.Base.String
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <L>,
+   Unfolding: Core: <vanilla>
+              \ (t['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime) ->
+              case taiToUTCTime $fShowAbsoluteTime5 t of wild {
+                GHC.Internal.Maybe.Nothing
+                -> case $fShowAbsoluteTime4 ret_ty [GHC.Internal.Types.Char] of {}
+                GHC.Internal.Maybe.Just x
+                -> case x of wild1 { Data.Time.Clock.Internal.UTCTime.UTCTime ww ww1 ->
+                   case Data.Time.LocalTime.Internal.LocalTime.$wutcToLocalTime
+                          Data.Time.LocalTime.Internal.TimeZone.utc
+                          ww
+                          ww1 of wild2 { (#,#) ww2 ww3 ->
+                   GHC.Internal.Base.++
+                     @GHC.Internal.Types.Char
+                     (Data.Time.LocalTime.Internal.LocalTime.$w$cshow ww2 ww3)
+                     $fShowAbsoluteTime2 } } }]
+b41a73fb1dfe793fa0eb8ddc0451c29b
+  $fShowAbsoluteTime_$cshowList ::
+    [Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime]
+    -> GHC.Internal.Show.ShowS
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><L>,
+   Unfolding: Core: <vanilla>
+              \ (ls['GHC.Internal.Types.Many] :: [Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime])
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Base.String) ->
+              GHC.Internal.Show.showList__
+                @Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime
+                $fShowAbsoluteTime1
+                ls
+                s]
+8e98b813fec96bc96d5c29079c48f9de
+  $fShowAbsoluteTime_$cshowsPrec ::
+    GHC.Internal.Types.Int
+    -> Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime
+    -> GHC.Internal.Show.ShowS
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3, Strictness: <A><L><ML>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int)
+                (x['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime)
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Base.String) ->
+              GHC.Internal.Base.++
+                @GHC.Internal.Types.Char
+                ($fShowAbsoluteTime_$cshow x)
+                s]
+2b060b2992a00bb25535e1c6f44d6947
+  $fShowAbsoluteTime_x ::
+    GHC.Internal.Maybe.Maybe GHC.Internal.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Maybe.Just
+                @GHC.Internal.Types.Int
+                $fShowAbsoluteTime6]
+feb29a36685c775158c60e77fc891c28
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+bc4daec52eec8b5c447cfe7fedcf94fe
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+1bfd86d14b7a8478c1698231248c8ef2
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Data.Time.Clock.TAI"#]
+1f70d8f09d912a42574923d5b57780f3
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+0ae668d00fbf149d4bf68be423607eae
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "time-1.15"#]
+426364a399dd7ebf680544b4c789d475
+  type LeapSecondMap :: *
+  type LeapSecondMap =
+    Data.Time.Calendar.Days.Day
+    -> GHC.Internal.Maybe.Maybe GHC.Internal.Types.Int
+2e6ebfd6ae67024c4022b5329777893c
+  dayStart ::
+    LeapSecondMap
+    -> Data.Time.Calendar.Days.Day
+    -> GHC.Internal.Maybe.Maybe
+         Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1C(1,L)><L>,
+   Unfolding: Core: <vanilla>
+              \ (lsmap['GHC.Internal.Types.Many] :: LeapSecondMap)
+                (day['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day)[OneShot] ->
+              case lsmap day of wild {
+                GHC.Internal.Maybe.Nothing
+                -> GHC.Internal.Maybe.Nothing
+                     @Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime
+                GHC.Internal.Maybe.Just x
+                -> GHC.Internal.Maybe.Just
+                     @Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime
+                     (case x of wild1 { GHC.Internal.Types.I# i ->
+                      case GHC.Internal.Bignum.Integer.integerAdd
+                             (GHC.Internal.Bignum.Integer.integerMul
+                                day `cast` Data.Time.Calendar.Days.N:Day
+                                taiToUTCTime2)
+                             (GHC.Internal.Bignum.Integer.IS i) of wild2 { DEFAULT ->
+                      (GHC.Internal.Bignum.Integer.integerAdd
+                         Data.Time.Clock.Internal.AbsoluteTime.taiEpoch1
+                         (Data.Fixed.$w$cfromRational
+                            @(*)
+                            @Data.Fixed.E12
+                            (Data.Fixed.C:HasResolution
+                               @(*)
+                               @Data.Fixed.E12
+                               Data.Fixed.$fHasResolutionTYPEE12_$cresolution)
+                            wild2
+                            GHC.Internal.Real.$fEnumRatio1))
+                        `cast`
+                      (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                       ; Sym Data.Time.Clock.Internal.DiffTime.N:DiffTime
+                       ; Sym Data.Time.Clock.Internal.AbsoluteTime.N:AbsoluteTime) } }) }]
+d3782dd0ac8420c92de4426f63a74127
+  taiClock ::
+    GHC.Internal.Maybe.Maybe
+      (Data.Time.Clock.Internal.DiffTime.DiffTime,
+       GHC.Internal.Types.IO
+         Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime)
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Maybe.Nothing],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Maybe.Nothing
+                @(Data.Time.Clock.Internal.DiffTime.DiffTime,
+                  GHC.Internal.Types.IO
+                    Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime)]
+a8624c12f5ad7961edc19fdd59dd6db8
+  taiToUTCTime ::
+    LeapSecondMap
+    -> Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime
+    -> GHC.Internal.Maybe.Maybe
+         Data.Time.Clock.Internal.UTCTime.UTCTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SC(S,L)><L>,
+   Unfolding: Core: <vanilla>
+              \ (lsmap['GHC.Internal.Types.Many] :: LeapSecondMap)
+                (abstime['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime) ->
+              letrec {
+                stable :: Data.Time.Calendar.Days.Day
+                          -> GHC.Internal.Maybe.Maybe
+                               Data.Time.Clock.Internal.UTCTime.UTCTime
+                  JoinPoint(1) [Arity: 1, Strictness: <L>]
+                = \ (day['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day) ->
+                  case dayStart lsmap day of wild {
+                    GHC.Internal.Maybe.Nothing
+                    -> GHC.Internal.Maybe.Nothing
+                         @Data.Time.Clock.Internal.UTCTime.UTCTime
+                    GHC.Internal.Maybe.Just x
+                    -> case utcDayLength lsmap day of wild1 {
+                         GHC.Internal.Maybe.Nothing
+                         -> GHC.Internal.Maybe.Nothing
+                              @Data.Time.Clock.Internal.UTCTime.UTCTime
+                         GHC.Internal.Maybe.Just x1
+                         -> case day `cast` Data.Time.Calendar.Days.N:Day of x2 { DEFAULT ->
+                            let {
+                              dtime :: GHC.Internal.Bignum.Integer.Integer NotJoinPoint []
+                              = GHC.Internal.Bignum.Integer.integerSub
+                                  abstime
+                                    `cast`
+                                  (Data.Time.Clock.Internal.AbsoluteTime.N:AbsoluteTime
+                                   ; Data.Time.Clock.Internal.DiffTime.N:DiffTime
+                                   ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                                  x `cast`
+                                  (Data.Time.Clock.Internal.AbsoluteTime.N:AbsoluteTime
+                                   ; Data.Time.Clock.Internal.DiffTime.N:DiffTime
+                                   ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                            } in
+                            case GHC.Internal.Bignum.Integer.integerAdd
+                                   x2
+                                   (Data.Fixed.div'
+                                      @Data.Time.Clock.Internal.DiffTime.DiffTime
+                                      @GHC.Internal.Bignum.Integer.Integer
+                                      Data.Time.Clock.Internal.DiffTime.$fRealDiffTime
+                                      GHC.Internal.Real.$fIntegralInteger
+                                      dtime
+                                        `cast`
+                                      (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                                       ; Sym Data.Time.Clock.Internal.DiffTime.N:DiffTime)
+                                      x1) of y1 { DEFAULT ->
+                            case GHC.Internal.Bignum.Integer.integerEq# x2 y1 of x3 {
+                              DEFAULT -> stable y1 `cast` (Sym Data.Time.Calendar.Days.N:Day)
+                              1#
+                              -> GHC.Internal.Maybe.Just
+                                   @Data.Time.Clock.Internal.UTCTime.UTCTime
+                                   (Data.Time.Clock.Internal.UTCTime.UTCTime
+                                      x2 `cast` (Sym Data.Time.Calendar.Days.N:Day)
+                                      dtime
+                                        `cast`
+                                      (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                                       ; Sym Data.Time.Clock.Internal.DiffTime.N:DiffTime)) } } } } }
+              } in
+              stable
+                (Data.Fixed.div'
+                   @Data.Time.Clock.Internal.DiffTime.DiffTime
+                   @GHC.Internal.Bignum.Integer.Integer
+                   Data.Time.Clock.Internal.DiffTime.$fRealDiffTime
+                   GHC.Internal.Real.$fIntegralInteger
+                   (GHC.Internal.Bignum.Integer.integerSub
+                      abstime
+                        `cast`
+                      (Data.Time.Clock.Internal.AbsoluteTime.N:AbsoluteTime
+                       ; Data.Time.Clock.Internal.DiffTime.N:DiffTime
+                       ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                      Data.Time.Clock.Internal.AbsoluteTime.taiEpoch1)
+                     `cast`
+                   (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                    ; Sym Data.Time.Clock.Internal.DiffTime.N:DiffTime)
+                   taiToUTCTime1
+                     `cast`
+                   (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                    ; Sym Data.Time.Clock.Internal.DiffTime.N:DiffTime))
+                  `cast`
+                (Sym Data.Time.Calendar.Days.N:Day)]
+16376e7f0d4bb45c36390eb4e4cf33e5
+  taiToUTCTime1 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Bignum.Integer.IS 86400000000000000#]
+88814ddafdd3858299395e012f919d18
+  taiToUTCTime2 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 86400#]
+3ed194f60c736adbc7e8cef7a8156901
+  utcDayLength ::
+    LeapSecondMap
+    -> Data.Time.Calendar.Days.Day
+    -> GHC.Internal.Maybe.Maybe
+         Data.Time.Clock.Internal.DiffTime.DiffTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SC(S,L)><L>,
+   Unfolding: Core: <vanilla>
+              \ (lsmap['GHC.Internal.Types.Many] :: LeapSecondMap)
+                (day['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day) ->
+              case lsmap day of wild {
+                GHC.Internal.Maybe.Nothing
+                -> GHC.Internal.Maybe.Nothing
+                     @Data.Time.Clock.Internal.DiffTime.DiffTime
+                GHC.Internal.Maybe.Just x
+                -> case lsmap
+                          (GHC.Internal.Bignum.Integer.integerAdd
+                             day `cast` Data.Time.Calendar.Days.N:Day
+                             utcDayLength1)
+                            `cast`
+                          (Sym Data.Time.Calendar.Days.N:Day) of wild1 {
+                     GHC.Internal.Maybe.Nothing
+                     -> GHC.Internal.Maybe.Nothing
+                          @Data.Time.Clock.Internal.DiffTime.DiffTime
+                     GHC.Internal.Maybe.Just x1
+                     -> GHC.Internal.Maybe.Just
+                          @Data.Time.Clock.Internal.DiffTime.DiffTime
+                          (case x1 of wild2 { GHC.Internal.Types.I# y ->
+                           case x of wild3 { GHC.Internal.Types.I# y1 ->
+                           (Data.Fixed.$w$cfromRational
+                              @(*)
+                              @Data.Fixed.E12
+                              (Data.Fixed.C:HasResolution
+                                 @(*)
+                                 @Data.Fixed.E12
+                                 Data.Fixed.$fHasResolutionTYPEE12_$cresolution)
+                              (GHC.Internal.Bignum.Integer.IS
+                                 (GHC.Internal.Prim.+# 86400# (GHC.Internal.Prim.-# y y1)))
+                              GHC.Internal.Real.$fEnumRatio1)
+                             `cast`
+                           (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                            ; Sym Data.Time.Clock.Internal.DiffTime.N:DiffTime) } }) } }]
+2210f9e789e37f683735cad31dff8fc2
+  utcDayLength1 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 1#]
+895346b85e001232d4efaae96ffb875a
+  utcToTAITime ::
+    LeapSecondMap
+    -> Data.Time.Clock.Internal.UTCTime.UTCTime
+    -> GHC.Internal.Maybe.Maybe
+         Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1C(1,L)><1!P(L,L)>,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (lsmap['GHC.Internal.Types.Many] :: LeapSecondMap)
+                (ds['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.UTCTime.UTCTime) ->
+              case ds of wild { Data.Time.Clock.Internal.UTCTime.UTCTime day dtime ->
+              case dayStart lsmap day of wild1 {
+                GHC.Internal.Maybe.Nothing
+                -> GHC.Internal.Maybe.Nothing
+                     @Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime
+                GHC.Internal.Maybe.Just x
+                -> GHC.Internal.Maybe.Just
+                     @Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime
+                     (GHC.Internal.Bignum.Integer.integerAdd
+                        x `cast`
+                        (Data.Time.Clock.Internal.AbsoluteTime.N:AbsoluteTime
+                         ; Data.Time.Clock.Internal.DiffTime.N:DiffTime
+                         ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                        dtime
+                          `cast`
+                        (Data.Time.Clock.Internal.DiffTime.N:DiffTime
+                         ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P))
+                       `cast`
+                     (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                      ; Sym Data.Time.Clock.Internal.DiffTime.N:DiffTime
+                      ; Sym Data.Time.Clock.Internal.AbsoluteTime.N:AbsoluteTime) } }]
+instance [safe] [orphan] GHC.Internal.Show.Show [Data.Time.Clock.Internal.AbsoluteTime.AbsoluteTime]
+  = $fShowAbsoluteTime
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: safe
+require own pkg trusted: True
+docs:
+  Nothing
+extensible fields:
+

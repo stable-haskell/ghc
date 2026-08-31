@@ -1,0 +1,599 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9084,
+         got    9084
+Way: Wanted ,
+     got    
+interface Data.Time.Calendar.MonthDay 9084
+  interface hash: b06e3680c128886f127260f31c97da5b
+  ABI hash: fde36ecd2a8ee9512de7ca25b32718c5
+  export-list hash: bcdaefa9c541175981b9becda75feba7
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  flag hash: 40868a0d2cce02abd10884f9ac5d588a
+  opt_hash: 2baa0e49ee665c1a3b757eaa86d4f5f6
+  hpc_hash: 93b885adfe0da089cdf634904fd59f71
+  plugin_hash: ad164012d6b1e14942349d58b1132007
+  src_hash: 66d61bb5504ff6947681c691b5ba2acc
+  sig of: Nothing
+  used TH splices: False
+  where
+exports:
+  dayOfYearToMonthAndDay
+  monthAndDayToDayOfYear
+  monthAndDayToDayOfYearValid
+  monthLength
+  Data.Time.Calendar.Types.April
+  Data.Time.Calendar.Types.August
+  Data.Time.Calendar.Types.December
+  Data.Time.Calendar.Types.February
+  Data.Time.Calendar.Types.January
+  Data.Time.Calendar.Types.July
+  Data.Time.Calendar.Types.June
+  Data.Time.Calendar.Types.March
+  Data.Time.Calendar.Types.May
+  Data.Time.Calendar.Types.November
+  Data.Time.Calendar.Types.October
+  Data.Time.Calendar.Types.September
+  Data.Time.Calendar.Types.DayOfMonth
+  Data.Time.Calendar.Types.DayOfYear
+  Data.Time.Calendar.Types.MonthOfYear
+direct module dependencies: time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75:Data.Time.Calendar.Private
+                            time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75:Data.Time.Calendar.Types
+boot module dependencies:
+direct package dependencies: base-4.19.2.0
+plugin package dependencies:
+trusted package dependencies: base-4.19.2.0
+orphans: GHC.Base GHC.Float GHC.Prim.Ext
+family instance modules: Control.Applicative Control.Arrow
+                         Data.Functor.Const Data.Functor.Identity Data.Monoid
+                         Data.Semigroup.Internal Data.Type.Ord Data.Version GHC.Generics
+                         GHC.IO.Exception GHC.RTS.Flags
+import safe GHC.Base 7005ab33aeb89db631d4bff83b554cb0
+import safe GHC.List 3e7ee9bd832c5399e1d3060bb4c4f383
+import safe GHC.Num 8dbd961deb5127fab9ac9d203a4ee37f
+import safe GHC.Real d5dfc45da166e3f90672775542b02954
+import safe Prelude cdb3bcad7e4db43703bf928ea9dd689b
+import safe GHC.Classes edf48f98cea918f56491bf2c2a437e60
+import safe time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75:Data.Time.Calendar.Private 6f5c389f76d306693de2a91f69844fff
+  exports: c56d164b01170e3318434fe4ed184370
+  clip 5bdb00468183ae21c4b8067662524f26
+  clipValid 8927203cd51fc43cbaea4c1c657fbfe4
+import safe time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75:Data.Time.Calendar.Types faa7547e64daac4d9b0c59aaa4ae8d0f
+  exports: 1c51911cebde290a1e16a4d87959f91f
+  April 431e404eff56b9884fac2159cfbe3f42
+  August b48c7713473b0f602b669276fadddcc2
+  DayOfMonth 66a46ce2a374bf9a69e131d158e1e153
+  DayOfYear f2c8e00b2233909482099677f6d54d61
+  December 5d52ab4070dba87ddf6718796a87134b
+  February 8ce8ea6060132f7f4116dfc2f23660d6
+  January 2827370f0b927d2d80dea30cc0355ad6
+  July dc0a5c777b74d9f36a979defb28d0210
+  June 7f0bd3ff63a3231373faee48c6e42167
+  March d11e94161c792ffefa852b7a0bd2791c
+  May 4527f7ef4302978dd286d9556d831a63
+  MonthOfYear 5748c79b601d5bf1d37e669ec901f88e
+  November 987d1b99c712d48a893e12ce2066bc32
+  October 56d53b2f5c4ee95c0c0276a70a112dc8
+  September 12625373786e35210c129c264b630b63
+c34d10a969f185bbd97b9e70bdb62945
+  $trModule :: GHC.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.Module],
+   Unfolding: Core: <vanilla> GHC.Types.Module $trModule3 $trModule1]
+57fc7754557e47483b01bcd905fba599
+  $trModule1 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $trModule2]
+5a1f0d71b054a7ca203c7ecab43b5cf0
+  $trModule2 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Data.Time.Calendar.MonthDay"#]
+0241c72d87931a0ac007bba3354223b9
+  $trModule3 :: GHC.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Types.TrNameS $trModule4]
+3fbb62997be87ef76b0e3e8af1f62209
+  $trModule4 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75"#]
+937ef5f900f54466e56d665b7021da49
+  $wdayOfYearToMonthAndDay ::
+    GHC.Types.Bool
+    -> Data.Time.Calendar.Types.DayOfYear
+    -> (# GHC.Types.Int, GHC.Types.Int #)
+  [HasNoCafRefs, TagSig: <TagTuple[TagDunno, TagDunno]>,
+   LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <L><ML>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (isLeap['GHC.Types.Many] :: GHC.Types.Bool)
+                (yd['GHC.Types.Many] :: Data.Time.Calendar.Types.DayOfYear) ->
+              $wfindMonthDay
+                (GHC.Types.:
+                   @Data.Time.Calendar.Types.DayOfMonth
+                   dayOfYearToMonthAndDay14
+                   (GHC.Types.:
+                      @Data.Time.Calendar.Types.DayOfMonth
+                      (case isLeap of wild {
+                         GHC.Types.False -> dayOfYearToMonthAndDay17
+                         GHC.Types.True -> dayOfYearToMonthAndDay16 })
+                      dayOfYearToMonthAndDay4))
+                (case yd of wild { GHC.Types.I# x ->
+                 case GHC.Prim.<# x 1# of lwild {
+                   DEFAULT
+                   -> case isLeap of wild1 {
+                        GHC.Types.False
+                        -> case GHC.Prim.># x 365# of lwild1 {
+                             DEFAULT -> wild 1# -> dayOfYearToMonthAndDay3 }
+                        GHC.Types.True
+                        -> case GHC.Prim.># x 366# of lwild1 {
+                             DEFAULT -> wild 1# -> dayOfYearToMonthAndDay2 } }
+                   1# -> dayOfYearToMonthAndDay1 } })]
+4364e538a103e95a77d7a62f56d9f313
+  $wfindMonthDay ::
+    [GHC.Types.Int]
+    -> GHC.Types.Int -> (# GHC.Types.Int, GHC.Types.Int #)
+  StrWork([!])
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><L>, Inline: [2]]
+d843a13179774852d32f241b255acb4e
+  $wmonthAndDayToDayOfYear ::
+    GHC.Types.Bool -> GHC.Prim.Int# -> GHC.Prim.Int# -> GHC.Prim.Int#
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3, Strictness: <L><L><L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (isLeap['GHC.Types.Many] :: GHC.Types.Bool)
+                (ww['GHC.Types.Many] :: GHC.Prim.Int#)
+                (ww1['GHC.Types.Many] :: GHC.Prim.Int#) ->
+              let {
+                $j :: GHC.Prim.Int# -> GHC.Prim.Int#
+                  <join 1> [Arity: 1, Strictness: <L>]
+                = \ (i['GHC.Types.Many] :: GHC.Prim.Int#)[OneShot] ->
+                  let {
+                    $j1 :: GHC.Prim.Int# -> GHC.Prim.Int#
+                      <join 1> [Arity: 1, Strictness: <L>]
+                    = \ (y['GHC.Types.Many] :: GHC.Prim.Int#)[OneShot] ->
+                      let {
+                        x# :: GHC.Prim.Int# [] = GHC.Prim.-# (GHC.Prim.*# 367# i) 362#
+                      } in
+                      let {
+                        c0# :: GHC.Prim.Int# [] = GHC.Prim.<# x# 0#
+                      } in
+                      case GHC.Prim.<# ww1 1# of lwild {
+                        DEFAULT
+                        -> case GHC.List.$w!!
+                                  @Data.Time.Calendar.Types.DayOfMonth
+                                  monthAndDayToDayOfYear1
+                                    `cast`
+                                  (Sym (GHC.Classes.N:IP[0]
+                                            <"callStack">_N <GHC.Stack.Types.CallStack>_N))
+                                  (GHC.Types.:
+                                     @Data.Time.Calendar.Types.DayOfMonth
+                                     dayOfYearToMonthAndDay14
+                                     (GHC.Types.:
+                                        @Data.Time.Calendar.Types.DayOfMonth
+                                        (case isLeap of wild {
+                                           GHC.Types.False -> dayOfYearToMonthAndDay17
+                                           GHC.Types.True -> dayOfYearToMonthAndDay16 })
+                                        dayOfYearToMonthAndDay4))
+                                  (GHC.Prim.-# i 1#) of wild1 { GHC.Types.I# y1 ->
+                           case GHC.Prim.># ww1 y1 of lwild1 {
+                             DEFAULT
+                             -> GHC.Prim.+#
+                                  (GHC.Prim.+#
+                                     (GHC.Prim.-# (GHC.Prim.quotInt# (GHC.Prim.+# x# c0#) 12#) c0#)
+                                     y)
+                                  ww1
+                             1#
+                             -> GHC.Prim.+#
+                                  (GHC.Prim.+#
+                                     (GHC.Prim.-# (GHC.Prim.quotInt# (GHC.Prim.+# x# c0#) 12#) c0#)
+                                     y)
+                                  y1 } }
+                        1#
+                        -> GHC.Prim.+#
+                             (GHC.Prim.+#
+                                (GHC.Prim.-# (GHC.Prim.quotInt# (GHC.Prim.+# x# c0#) 12#) c0#)
+                                y)
+                             1# }
+                  } in
+                  case GHC.Prim.<=# i 2# of lwild {
+                    DEFAULT
+                    -> case isLeap of wild {
+                         GHC.Types.False -> $j1 -2# GHC.Types.True -> $j1 -1# }
+                    1# -> $j1 0# }
+              } in
+              case GHC.Prim.<# ww 1# of lwild {
+                DEFAULT
+                -> case GHC.Prim.># ww 12# of lwild1 {
+                     DEFAULT -> $j ww 1# -> $j 12# }
+                1# -> $j 1# }]
+52606f214384fa7933db378dee5a37cf
+  $wmonthAndDayToDayOfYearValid ::
+    GHC.Types.Bool
+    -> GHC.Prim.Int#
+    -> Data.Time.Calendar.Types.DayOfMonth
+    -> GHC.Maybe.Maybe Data.Time.Calendar.Types.DayOfYear
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <L><L><ML>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (isLeap['GHC.Types.Many] :: GHC.Types.Bool)
+                (ww['GHC.Types.Many] :: GHC.Prim.Int#)
+                (day['GHC.Types.Many] :: Data.Time.Calendar.Types.DayOfMonth) ->
+              case GHC.Prim.<# ww 1# of lwild {
+                DEFAULT
+                -> case GHC.Prim.># ww 12# of lwild1 {
+                     DEFAULT
+                     -> case day of wild { GHC.Types.I# x ->
+                        case GHC.Prim.<# x 1# of lwild2 {
+                          DEFAULT
+                          -> case GHC.List.$w!!
+                                    @Data.Time.Calendar.Types.DayOfMonth
+                                    monthAndDayToDayOfYear1
+                                      `cast`
+                                    (Sym (GHC.Classes.N:IP[0]
+                                              <"callStack">_N <GHC.Stack.Types.CallStack>_N))
+                                    (GHC.Types.:
+                                       @Data.Time.Calendar.Types.DayOfMonth
+                                       dayOfYearToMonthAndDay14
+                                       (GHC.Types.:
+                                          @Data.Time.Calendar.Types.DayOfMonth
+                                          (case isLeap of wild1 {
+                                             GHC.Types.False -> dayOfYearToMonthAndDay17
+                                             GHC.Types.True -> dayOfYearToMonthAndDay16 })
+                                          dayOfYearToMonthAndDay4))
+                                    (GHC.Prim.-# ww 1#) of wild1 { GHC.Types.I# y ->
+                             case GHC.Prim.># x y of lwild3 {
+                               DEFAULT
+                               -> GHC.Maybe.Just
+                                    @Data.Time.Calendar.Types.DayOfYear
+                                    (let {
+                                       x# :: GHC.Prim.Int# []
+                                       = GHC.Prim.-# (GHC.Prim.*# 367# ww) 362#
+                                     } in
+                                     let {
+                                       c0# :: GHC.Prim.Int# [] = GHC.Prim.<# x# 0#
+                                     } in
+                                     case GHC.Prim.<=# ww 2# of lwild4 {
+                                       DEFAULT
+                                       -> case isLeap of wild2 {
+                                            GHC.Types.False
+                                            -> GHC.Types.I#
+                                                 (GHC.Prim.+#
+                                                    -2#
+                                                    (GHC.Prim.+#
+                                                       x
+                                                       (GHC.Prim.-#
+                                                          (GHC.Prim.quotInt#
+                                                             (GHC.Prim.+# x# c0#)
+                                                             12#)
+                                                          c0#)))
+                                            GHC.Types.True
+                                            -> GHC.Types.I#
+                                                 (GHC.Prim.+#
+                                                    -1#
+                                                    (GHC.Prim.+#
+                                                       x
+                                                       (GHC.Prim.-#
+                                                          (GHC.Prim.quotInt#
+                                                             (GHC.Prim.+# x# c0#)
+                                                             12#)
+                                                          c0#))) }
+                                       1#
+                                       -> GHC.Types.I#
+                                            (GHC.Prim.+#
+                                               (GHC.Prim.-#
+                                                  (GHC.Prim.quotInt# (GHC.Prim.+# x# c0#) 12#)
+                                                  c0#)
+                                               x) })
+                               1# -> GHC.Maybe.Nothing @Data.Time.Calendar.Types.DayOfYear } }
+                          1# -> GHC.Maybe.Nothing @Data.Time.Calendar.Types.DayOfYear } }
+                     1# -> GHC.Maybe.Nothing @Data.Time.Calendar.Types.DayOfYear }
+                1# -> GHC.Maybe.Nothing @Data.Time.Calendar.Types.DayOfYear }]
+a2c2101421c1c50b76d1a0c79fc6d33a
+  $wmonthLength ::
+    GHC.Types.Bool
+    -> GHC.Prim.Int# -> Data.Time.Calendar.Types.DayOfMonth
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <ML><L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (isLeap['GHC.Types.Many] :: GHC.Types.Bool)
+                (ww['GHC.Types.Many] :: GHC.Prim.Int#) ->
+              case GHC.Prim.<# ww 1# of lwild {
+                DEFAULT
+                -> case GHC.Prim.># ww 12# of lwild1 {
+                     DEFAULT
+                     -> GHC.List.$w!!
+                          @Data.Time.Calendar.Types.DayOfMonth
+                          monthAndDayToDayOfYear1
+                            `cast`
+                          (Sym (GHC.Classes.N:IP[0]
+                                    <"callStack">_N <GHC.Stack.Types.CallStack>_N))
+                          (GHC.Types.:
+                             @Data.Time.Calendar.Types.DayOfMonth
+                             dayOfYearToMonthAndDay14
+                             (GHC.Types.:
+                                @Data.Time.Calendar.Types.DayOfMonth
+                                (case isLeap of wild {
+                                   GHC.Types.False -> dayOfYearToMonthAndDay17
+                                   GHC.Types.True -> dayOfYearToMonthAndDay16 })
+                                dayOfYearToMonthAndDay4))
+                          (GHC.Prim.-# ww 1#)
+                     1#
+                     -> GHC.List.$w!!
+                          @Data.Time.Calendar.Types.DayOfMonth
+                          monthAndDayToDayOfYear1
+                            `cast`
+                          (Sym (GHC.Classes.N:IP[0]
+                                    <"callStack">_N <GHC.Stack.Types.CallStack>_N))
+                          (GHC.Types.:
+                             @Data.Time.Calendar.Types.DayOfMonth
+                             dayOfYearToMonthAndDay14
+                             (GHC.Types.:
+                                @Data.Time.Calendar.Types.DayOfMonth
+                                (case isLeap of wild {
+                                   GHC.Types.False -> dayOfYearToMonthAndDay17
+                                   GHC.Types.True -> dayOfYearToMonthAndDay16 })
+                                dayOfYearToMonthAndDay4))
+                          11# }
+                1#
+                -> GHC.List.$w!!
+                     @Data.Time.Calendar.Types.DayOfMonth
+                     monthAndDayToDayOfYear1
+                       `cast`
+                     (Sym (GHC.Classes.N:IP[0]
+                               <"callStack">_N <GHC.Stack.Types.CallStack>_N))
+                     (GHC.Types.:
+                        @Data.Time.Calendar.Types.DayOfMonth
+                        dayOfYearToMonthAndDay14
+                        (GHC.Types.:
+                           @Data.Time.Calendar.Types.DayOfMonth
+                           (case isLeap of wild {
+                              GHC.Types.False -> dayOfYearToMonthAndDay17
+                              GHC.Types.True -> dayOfYearToMonthAndDay16 })
+                           dayOfYearToMonthAndDay4))
+                     0# }]
+26cc3dbc5010a8529747e4a48bbbb60b
+  dayOfYearToMonthAndDay ::
+    GHC.Types.Bool
+    -> Data.Time.Calendar.Types.DayOfYear
+    -> (Data.Time.Calendar.Types.MonthOfYear,
+        Data.Time.Calendar.Types.DayOfMonth)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <L><ML>, CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (isLeap['GHC.Types.Many] :: GHC.Types.Bool)
+                (yd['GHC.Types.Many] :: Data.Time.Calendar.Types.DayOfYear) ->
+              case $wdayOfYearToMonthAndDay isLeap yd of wild { (#,#) ww ww1 ->
+              (ww, ww1) }]
+f07ebdb98f257bf8b902d576a7b3b8d9
+  dayOfYearToMonthAndDay1 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 1#]
+938e6826b59e946cd12857e5f22a0c86
+  dayOfYearToMonthAndDay10 :: [Data.Time.Calendar.Types.DayOfMonth]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.:
+                @Data.Time.Calendar.Types.DayOfMonth
+                dayOfYearToMonthAndDay15
+                dayOfYearToMonthAndDay11]
+b76b4505f1587528ab2745e40ff9db7b
+  dayOfYearToMonthAndDay11 :: [Data.Time.Calendar.Types.DayOfMonth]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.:
+                @Data.Time.Calendar.Types.DayOfMonth
+                dayOfYearToMonthAndDay14
+                dayOfYearToMonthAndDay12]
+f1e2d5e7f48ae86b239c4240ae4fe6d6
+  dayOfYearToMonthAndDay12 :: [Data.Time.Calendar.Types.DayOfMonth]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.:
+                @Data.Time.Calendar.Types.DayOfMonth
+                dayOfYearToMonthAndDay15
+                dayOfYearToMonthAndDay13]
+73c64a183ae3085a543e3929910a6c83
+  dayOfYearToMonthAndDay13 :: [Data.Time.Calendar.Types.DayOfMonth]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.:
+                @Data.Time.Calendar.Types.DayOfMonth
+                dayOfYearToMonthAndDay14
+                (GHC.Types.[] @Data.Time.Calendar.Types.DayOfMonth)]
+76aa0e1af47c19a75b5b25e4ccf9be2f
+  dayOfYearToMonthAndDay14 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 31#]
+1f631b2ca73791e31ca78c8a18b250db
+  dayOfYearToMonthAndDay15 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 30#]
+061a00dc73d26c8bad212277818259a6
+  dayOfYearToMonthAndDay16 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 29#]
+a42106a04416c62119ab280fa3cc9410
+  dayOfYearToMonthAndDay17 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 28#]
+e2e00582b1938cdbcc10bb898b0c6afe
+  dayOfYearToMonthAndDay2 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 366#]
+fad18175eece9a0f28cc5a3129d9dea2
+  dayOfYearToMonthAndDay3 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 365#]
+1567649bffaf01db5b3b598fc5f0f408
+  dayOfYearToMonthAndDay4 :: [Data.Time.Calendar.Types.DayOfMonth]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.:
+                @Data.Time.Calendar.Types.DayOfMonth
+                dayOfYearToMonthAndDay14
+                dayOfYearToMonthAndDay5]
+0340b9ef3ff4d9a633181571f4682531
+  dayOfYearToMonthAndDay5 :: [Data.Time.Calendar.Types.DayOfMonth]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.:
+                @Data.Time.Calendar.Types.DayOfMonth
+                dayOfYearToMonthAndDay15
+                dayOfYearToMonthAndDay6]
+83329c769521f429f5c7da259d972a91
+  dayOfYearToMonthAndDay6 :: [Data.Time.Calendar.Types.DayOfMonth]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.:
+                @Data.Time.Calendar.Types.DayOfMonth
+                dayOfYearToMonthAndDay14
+                dayOfYearToMonthAndDay7]
+f3d4f7c9d0edbba46a23137290fb6f0b
+  dayOfYearToMonthAndDay7 :: [Data.Time.Calendar.Types.DayOfMonth]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.:
+                @Data.Time.Calendar.Types.DayOfMonth
+                dayOfYearToMonthAndDay15
+                dayOfYearToMonthAndDay8]
+4c8e1c9c26b51f0e8760ab80d941796a
+  dayOfYearToMonthAndDay8 :: [Data.Time.Calendar.Types.DayOfMonth]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.:
+                @Data.Time.Calendar.Types.DayOfMonth
+                dayOfYearToMonthAndDay14
+                dayOfYearToMonthAndDay9]
+31d7714f5dd14a98401ee6280eac09b1
+  dayOfYearToMonthAndDay9 :: [Data.Time.Calendar.Types.DayOfMonth]
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Types.:
+                @Data.Time.Calendar.Types.DayOfMonth
+                dayOfYearToMonthAndDay14
+                dayOfYearToMonthAndDay10]
+3cc591a04502381131c71c5acbf6fa98
+  monthAndDayToDayOfYear ::
+    GHC.Types.Bool
+    -> Data.Time.Calendar.Types.MonthOfYear
+    -> Data.Time.Calendar.Types.DayOfMonth
+    -> Data.Time.Calendar.Types.DayOfYear
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <L><1!P(L)><1!P(L)>, CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ (isLeap['GHC.Types.Many] :: GHC.Types.Bool)
+                (month['GHC.Types.Many] :: Data.Time.Calendar.Types.MonthOfYear)
+                (day['GHC.Types.Many] :: Data.Time.Calendar.Types.DayOfMonth) ->
+              case month of wild { GHC.Types.I# ww ->
+              case day of wild1 { GHC.Types.I# ww1 ->
+              case $wmonthAndDayToDayOfYear isLeap ww ww1 of ww2 { DEFAULT ->
+              GHC.Types.I# ww2 } } }]
+e17032c9bc1b00383739c1ca7135295f
+  monthAndDayToDayOfYear1 :: GHC.Stack.Types.CallStack
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Stack.Types.PushCallStack],
+   Unfolding: Core: <vanilla>
+              GHC.Stack.Types.PushCallStack
+                monthAndDayToDayOfYear10
+                monthAndDayToDayOfYear2
+                GHC.Stack.Types.EmptyCallStack]
+7592f90773970c4eea0b2a2740e92616
+  monthAndDayToDayOfYear10 :: [GHC.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.CString.unpackCString# monthAndDayToDayOfYear11]
+ddc1e4435e7b07b625e3f4b0dbfd0247
+  monthAndDayToDayOfYear11 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "!!"#]
+678a7b6b47156fc2d801d8edc6d22d17
+  monthAndDayToDayOfYear2 :: GHC.Stack.Types.SrcLoc
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Stack.Types.SrcLoc],
+   Unfolding: Core: <vanilla>
+              GHC.Stack.Types.SrcLoc
+                monthAndDayToDayOfYear9
+                monthAndDayToDayOfYear8
+                monthAndDayToDayOfYear6
+                monthAndDayToDayOfYear5
+                monthAndDayToDayOfYear4
+                monthAndDayToDayOfYear5
+                monthAndDayToDayOfYear3]
+64903df1f468e13e3ebe2867e078d939
+  monthAndDayToDayOfYear3 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 54#]
+4c3c74187339a6409a7ef9d53bd4c7f0
+  monthAndDayToDayOfYear4 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 52#]
+4e650521dee3d5561f03630d7aae4152
+  monthAndDayToDayOfYear5 :: GHC.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Types.I# 88#]
+a61e8d9fdc8b09d63de85f26ec409c79
+  monthAndDayToDayOfYear6 :: [GHC.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.CString.unpackCString# monthAndDayToDayOfYear7]
+8756aee65df438e6e91afea523125539
+  monthAndDayToDayOfYear7 :: GHC.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Time/Calendar/MonthDay.hs"#]
+7521c2fd192aa7881792b7beeba44a80
+  monthAndDayToDayOfYear8 :: [GHC.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla> GHC.CString.unpackCString# $trModule2]
+be2475e431ca1ca8a085fc07a348ff31
+  monthAndDayToDayOfYear9 :: [GHC.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla> GHC.CString.unpackCString# $trModule4]
+be15c37dddcf99beed501c9c2cb71cc6
+  monthAndDayToDayOfYearValid ::
+    GHC.Types.Bool
+    -> Data.Time.Calendar.Types.MonthOfYear
+    -> Data.Time.Calendar.Types.DayOfMonth
+    -> GHC.Maybe.Maybe Data.Time.Calendar.Types.DayOfYear
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <L><1!P(L)><ML>, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ (isLeap['GHC.Types.Many] :: GHC.Types.Bool)
+                (month['GHC.Types.Many] :: Data.Time.Calendar.Types.MonthOfYear)
+                (day['GHC.Types.Many] :: Data.Time.Calendar.Types.DayOfMonth) ->
+              case month of wild { GHC.Types.I# ww ->
+              $wmonthAndDayToDayOfYearValid isLeap ww day }]
+15225f139b454a6d1580a53a93b3cb17
+  monthLength ::
+    GHC.Types.Bool
+    -> Data.Time.Calendar.Types.MonthOfYear
+    -> Data.Time.Calendar.Types.DayOfMonth
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <ML><1!P(L)>,
+   Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (isLeap['GHC.Types.Many] :: GHC.Types.Bool)
+                (month'['GHC.Types.Many] :: Data.Time.Calendar.Types.MonthOfYear) ->
+              case month' of wild { GHC.Types.I# ww -> $wmonthLength isLeap ww }]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: safe
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

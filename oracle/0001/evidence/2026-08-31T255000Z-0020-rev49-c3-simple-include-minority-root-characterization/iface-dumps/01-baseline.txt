@@ -1,0 +1,1714 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Data.Format [self-recomp] 9140
+  ABI hash: 8cfa9dba3181793e9fe3aaa9500be411
+  interface hash: 4f01335fede2d6e7860212a6283628a9
+  export avails hash: 2d9698168d6a02863e3bdbce232103af
+  orphan-like hash: b80615a90826e127c3ea8e27d6976c1e
+Self-Recomp
+  src hash: e3b4f9331bb3792886b33a2121f46f29
+  flags: fingerprint: 834bceeb1c424f0d72930120ea95fa84
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import safe Control.Monad.Fail eb095adc2cf179d45b0add9fc90bf987,
+           import safe Data.Char b8cc61c25a3911d48835116369995ad7,
+           import safe Data.Void 9c35ea1c00f7f9285bef057462e0e168,
+           import safe Prelude a6a4bc16907072e3734a0dac8c24457c,
+           import safe Text.ParserCombinators.ReadP 73075f86fbffe2d05a58a6a420c53f21,
+           import safe GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,
+           import safe GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,
+           import safe GHC.Internal.Control.Monad.Fail 4125df43232f897f7e2c4fbb531f01aa,
+           import safe GHC.Internal.Data.Either 517e1929eeb09588c9c460c7e3f69a26,
+           import safe GHC.Internal.Data.Foldable 069f7be8b2993eae597dc8e76eecbe7c,
+           import safe GHC.Internal.Enum 6323ea901671eec282a600ae58258771,
+           import safe GHC.Internal.Err 4ee2f121d3110d3e532b10b0c938ae9a,
+           import safe GHC.Internal.List ba3a8101a191f4b23648fd42a654af69,
+           import safe GHC.Internal.Num 52a15cc6290a9f52be9108ca5ea13d6e,
+           import safe GHC.Internal.Read f83e4542d68332db6f1ead2b0ecafa90,
+           import safe GHC.Internal.Show 51b982e0695b71fba4fc32de1325e79e,
+           import safe GHC.Internal.Text.ParserCombinators.ReadP a91d4bc15a2e816d674e862a0933f6bb,
+           import safe GHC.Internal.Text.Read d004211853adcfa658032e52bc92ce41,
+           import safe GHC.Internal.Unicode 46eb9cd89756ff11377c9def3754e439]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  casesFormat
+  clipFormat
+  decimalFormat
+  enumMap
+  filterFormat
+  formatParseM
+  formatShow
+  integerFormat
+  literalFormat
+  mandatorySignFormat
+  mapMFormat
+  optionalFormat
+  optionalSignFormat
+  parseReader
+  specialCaseFormat
+  specialCaseReadFormat
+  specialCaseShowFormat
+  Format{MkFormat formatReadP formatShowM}
+  IsoVariant|{isoMap}
+  Productish{**> <** <**> pUnit}
+  SignOption{NegSign NoSign PosNegSign}
+  Summish{<++> pVoid}
+defaults:
+direct module dependencies:
+boot module dependencies:
+direct package dependencies: (normal, base-4.22.0.0)
+plugin package dependencies:
+trusted package dependencies: base-4.22.0.0 ghc-internal-9.1400.0
+orphans: GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext
+family instance modules: GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Generics GHC.Internal.IO.Exception
+fixities infixr 3 **>, infixr 3 <**, infixr 3 <**>, infixr 2 <++>
+b8b8cba50bc5db9f6433469dae943e4f
+  $dm**> :: Productish f => f () -> f a -> f a
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(1P(1C(1,C(1,C(1,L)))),A,MC(1,C(1,L)),A,A)><L><L>,
+   Unfolding: Core: Compulsory <0,TrueTrue>
+              \ @f1 :: * -> *
+                ($dProductish['GHC.Internal.Types.Many] :: Productish f1)
+                @a
+                (eta['GHC.Internal.Types.Many] :: f1 ())
+                (eta1['GHC.Internal.Types.Many] :: f1 a) ->
+              isoMap
+                @f1
+                ($p1Productish @f1 $dProductish)
+                @((), a)
+                @a
+                (\ (ds['GHC.Internal.Types.Many] :: ((), a)) ->
+                 case ds of wild { (,) ds1 a1 -> case ds1 of wild1 { () -> a1 } })
+                (\ (a1['GHC.Internal.Types.Many] :: a) ->
+                 (GHC.Internal.Tuple.(), a1))
+                (<**> @f1 $dProductish @() @a eta eta1)]
+6161b358eaec626ed26ad218d0e4fcfa
+  $dm<** :: Productish f => f a -> f () -> f a
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(1P(1C(1,C(1,C(1,L)))),A,MC(1,C(1,L)),A,A)><L><L>,
+   Unfolding: Core: Compulsory <0,TrueTrue>
+              \ @f1 :: * -> *
+                ($dProductish['GHC.Internal.Types.Many] :: Productish f1)
+                @a
+                (eta['GHC.Internal.Types.Many] :: f1 a)
+                (eta1['GHC.Internal.Types.Many] :: f1 ()) ->
+              isoMap
+                @f1
+                ($p1Productish @f1 $dProductish)
+                @(a, ())
+                @a
+                (\ (ds['GHC.Internal.Types.Many] :: (a, ())) ->
+                 case ds of wild { (,) a1 ds1 -> case ds1 of wild1 { () -> a1 } })
+                (\ (a1['GHC.Internal.Types.Many] :: a) ->
+                 (a1, GHC.Internal.Tuple.()))
+                (<**> @f1 $dProductish @a @() eta eta1)]
+479980a627b7ea3254811e19409c710d
+  $fIsoVariantFormat :: IsoVariant Format
+  DFunId
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Inline: CONLIKE,
+   Unfolding: Core: StableSystem <0,TrueTrue>
+              C:IsoVariant @Format $fIsoVariantFormat_$cisoMap]
+6b135569014051eaae5b08edf4bf61d5
+  $fIsoVariantFormat_$cisoMap ::
+    (a -> b) -> (b -> a) -> Format a -> Format b
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 3,
+   Arity: 3, Strictness: <LC(S,L)><LC(S,L)><1!P(LC(S,L),LC(S,L))>,
+   CPR: 1,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @a
+                @b
+                (ab['GHC.Internal.Types.Many] :: a -> b)
+                (ba['GHC.Internal.Types.Many] :: b -> a)
+                (ds['GHC.Internal.Types.Many] :: Format a) ->
+              case ds of wild { MkFormat sa ra ->
+              MkFormat
+                @b
+                (\ (b1['GHC.Internal.Types.Many] :: b) -> sa (ba b1))
+                (GHC.Internal.Text.ParserCombinators.ReadP.$fFunctorReadP2
+                   @a
+                   @b
+                   ab
+                   ra)
+                  `cast`
+                (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <b>_R)) }]
+92916e4229ca5d0c712d02b0555693a7
+  $fProductishFormat :: Productish Format
+  DFunId
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[C:Productish], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @Format
+                (C:IsoVariant @Format $fIsoVariantFormat_$cisoMap)
+                $fProductishFormat_$cpUnit
+                $fProductishFormat_$c<**>
+                $fProductishFormat_$c**>
+                $fProductishFormat_$c<**]
+ce53bacd419fe98b0fe3bfbd02a41137
+  $fProductishFormat1 ::
+    (() -> GHC.Internal.Text.ParserCombinators.ReadP.P b)
+    -> GHC.Internal.Text.ParserCombinators.ReadP.P b
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1C(1,L)>,
+   Unfolding: Core: <vanilla>
+              \ @b
+                (k['GHC.Internal.Types.Many] :: ()
+                                                -> GHC.Internal.Text.ParserCombinators.ReadP.P b) ->
+              k GHC.Internal.Tuple.()]
+e163584bd553a7299b2eda2de6ed3636
+  $fProductishFormat2 ::
+    () -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <A>, CPR: 2(1),
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: ()) -> $fProductishFormat3]
+d9ef4df1027c44b24fe3389048e7a97b
+  $fProductishFormat3 ::
+    GHC.Internal.Maybe.Maybe GHC.Internal.Base.String
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Maybe.Just],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Maybe.Just
+                @GHC.Internal.Base.String
+                (GHC.Internal.Types.[] @GHC.Internal.Types.Char)]
+41fd20736198761c656e83fa6ac01f0d
+  $fProductishFormat_$c**> :: Format () -> Format a -> Format a
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1!P(MC(1,L),LC(S,L))><1!P(LC(S,L),LC(S,L))>,
+   CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ @a
+                (ds['GHC.Internal.Types.Many] :: Format ())
+                (ds1['GHC.Internal.Types.Many] :: Format a) ->
+              case ds of wild { MkFormat ww ww1 ->
+              case ds1 of wild1 { MkFormat ww2 ww3 ->
+              case $w$c**> @a ww ww1 ww2 ww3 of wild2 { (#,#) ww4 ww5 ->
+              MkFormat @a ww4 ww5 } } }]
+ef9c6ad3c039bd039578f4bc62c7e731
+  $fProductishFormat_$c<** :: Format a -> Format () -> Format a
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1!P(LC(S,L),LC(S,L))><1!P(MC(1,L),LC(S,L))>,
+   CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ @a
+                (ds['GHC.Internal.Types.Many] :: Format a)
+                (ds1['GHC.Internal.Types.Many] :: Format ()) ->
+              case ds of wild { MkFormat ww ww1 ->
+              case ds1 of wild1 { MkFormat ww2 ww3 ->
+              case $w$c<** @a ww ww1 ww2 ww3 of wild2 { (#,#) ww4 ww5 ->
+              MkFormat @a ww4 ww5 } } }]
+b144a0b31da5fb75dbc8a7800098c784
+  $fProductishFormat_$c<**> :: Format a -> Format b -> Format (a, b)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1!P(LC(S,L),LC(S,L))><1!P(LC(S,L),LC(S,L))>,
+   CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ @a
+                @b
+                (ds['GHC.Internal.Types.Many] :: Format a)
+                (ds1['GHC.Internal.Types.Many] :: Format b) ->
+              case ds of wild { MkFormat ww ww1 ->
+              case ds1 of wild1 { MkFormat ww2 ww3 ->
+              case $w$c<**> @a @b ww ww1 ww2 ww3 of wild2 { (#,#) ww4 ww5 ->
+              MkFormat @(a, b) ww4 ww5 } } }]
+30c62373b6df8e74d80dea099aee9611
+  $fProductishFormat_$cpUnit :: Format ()
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[MkFormat],
+   Unfolding: Core: <vanilla>
+              MkFormat
+                @()
+                $fProductishFormat2
+                $fProductishFormat1
+                  `cast`
+                (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <()>_R))]
+bb136d142fe237ee6974364edac9aebc
+  $fSummishFormat :: Summish Format
+  DFunId
+  [TagSig: <TagProper>, LambdaFormInfo: LFCon[C:Summish],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @Format
+                (C:IsoVariant @Format $fIsoVariantFormat_$cisoMap)
+                $fSummishFormat_$cpVoid
+                $fSummishFormat_$c<++>]
+56ebb1828c9295b2b568d1fd8660e38a
+  $fSummishFormat_$c<++> ::
+    Format a
+    -> Format b -> Format (GHC.Internal.Data.Either.Either a b)
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(LC(S,L),LC(S,L))><1!P(LC(S,L),LC(S,L))>, CPR: 1,
+   Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ @a
+                @b
+                (ds['GHC.Internal.Types.Many] :: Format a)
+                (ds1['GHC.Internal.Types.Many] :: Format b) ->
+              case ds of wild { MkFormat ww ww1 ->
+              case ds1 of wild1 { MkFormat ww2 ww3 ->
+              case $w$c<++> @a @b ww ww1 ww2 ww3 of wild2 { (#,#) ww4 ww5 ->
+              MkFormat @(GHC.Internal.Data.Either.Either a b) ww4 ww5 } } }]
+0d6f57bad2e28af74df04964233257da
+  $fSummishFormat_$cpVoid :: Format GHC.Internal.Base.Void
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[MkFormat],
+   Unfolding: Core: <vanilla>
+              MkFormat
+                @GHC.Internal.Base.Void
+                (GHC.Internal.Base.absurd
+                   @(GHC.Internal.Maybe.Maybe GHC.Internal.Base.String))
+                (GHC.Internal.Text.ParserCombinators.ReadP.$fAlternativeReadP4
+                   @GHC.Internal.Base.Void)
+                  `cast`
+                (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP
+                          <GHC.Internal.Base.Void>_R))]
+8440e3e34ccdc44c155abe0e5a3f88af
+  $tc'MkFormat :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                15000553179383694233#Word64
+                3309083905067398668#Word64
+                $trModule
+                $tc'MkFormat2
+                1#
+                $tc'MkFormat1]
+0a492039aac820d4daeda38c43ced46d
+  $tc'MkFormat1 :: GHC.Internal.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.KindRepFun], Inline: [~]]
+1680c2161b4b8b09a7ac563735988cf9
+  $tc'MkFormat2 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'MkFormat3]
+6ce27a422fd26cacf79fdab8d57fc7b1
+  $tc'MkFormat3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'MkFormat"#]
+f581c0feb22c1590b6490aca7029d87a
+  $tc'NegSign :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                2134143999699013915#Word64
+                1311150860922856200#Word64
+                $trModule
+                $tc'NegSign2
+                0#
+                $tc'NegSign1]
+592ea12c0d6fd68230298c79afb16bea
+  $tc'NegSign1 :: GHC.Internal.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.KindRepTyConApp],
+   Inline: [~]]
+9d317520d9c4718f0d33b3e43d9c3e6b
+  $tc'NegSign2 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $tc'NegSign3]
+454e1843c0b8dea8c1e70aea68161e9f
+  $tc'NegSign3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'NegSign"#]
+7556e6910130f01a9d5f4cf749c856e9
+  $tc'NoSign :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                10868632001713787215#Word64
+                9929667814174974284#Word64
+                $trModule
+                $tc'NoSign1
+                0#
+                $tc'NegSign1]
+71f13d26c0909d31763028876da5a565
+  $tc'NoSign1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $tc'NoSign2]
+5f84ac0d6fc1f0b0f46cc01eb69f2e28
+  $tc'NoSign2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'NoSign"#]
+850c600811c8c8a9704163ab2a1f4209
+  $tc'PosNegSign :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                8260181929976273131#Word64
+                10273146641801999647#Word64
+                $trModule
+                $tc'PosNegSign1
+                0#
+                $tc'NegSign1]
+491778424dda46c57f7210a33d61c0ea
+  $tc'PosNegSign1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'PosNegSign2]
+403ac753263ae36ee627974bd2c3f9f6
+  $tc'PosNegSign2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'PosNegSign"#]
+95aecebee05dd739b4d6c4afb8929ff6
+  $tcFormat :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                16906752410991941102#Word64
+                17823341537009181456#Word64
+                $trModule
+                $tcFormat1
+                0#
+                GHC.Internal.Types.krep$*Arr*]
+0151ae1b107b47f24c84cfd268b603ac
+  $tcFormat1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $tcFormat2]
+a9fd026167e98e28464d064502ceb272
+  $tcFormat2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Format"#]
+99f0ab79a67bfdc6923bcefa4397db9f
+  $tcIsoVariant :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                4034782329820576113#Word64
+                13146375313193571901#Word64
+                $trModule
+                $tcIsoVariant2
+                0#
+                $tcIsoVariant1]
+ef6cc5cd30bff381ccd83eb9d87cb6a1
+  $tcIsoVariant1 :: GHC.Internal.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.KindRepFun], Inline: [~]]
+f92caaa99cb49783d7fe5c3734415235
+  $tcIsoVariant2 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcIsoVariant3]
+aa48ce14c9c7699ce697de57723d28d7
+  $tcIsoVariant3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "IsoVariant"#]
+6ffccd3f6066150561ee13378a0f052b
+  $tcProductish :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                1079897119614779946#Word64
+                16023547558014035153#Word64
+                $trModule
+                $tcProductish1
+                0#
+                $tcIsoVariant1]
+3aca05e9a57969c9aa6b2adc8bcac51f
+  $tcProductish1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcProductish2]
+33fde5d0f0a5dd8f659973940788d7b0
+  $tcProductish2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Productish"#]
+6bbd6df395067cc99fd0345bd9449362
+  $tcSignOption :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                3396659956740104279#Word64
+                10674376182965063523#Word64
+                $trModule
+                $tcSignOption1
+                0#
+                GHC.Internal.Types.krep$*]
+e0e8add067dc59593afffdab7b61572c
+  $tcSignOption1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcSignOption2]
+7e15e65fa6ac51a8a247b731f49aece0
+  $tcSignOption2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "SignOption"#]
+0b5f379dccf3b84d68c8c76a766ac33c
+  $tcSummish :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                13669687836533949196#Word64
+                12123739868609276914#Word64
+                $trModule
+                $tcSummish1
+                0#
+                $tcIsoVariant1]
+fd6c7c6a4c835c3758d2435b596ea52d
+  $tcSummish1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $tcSummish2]
+297425a083af5fd20152cc2e1d0b010e
+  $tcSummish2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Summish"#]
+cd981202a76363ee94c05855563375ce
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+9a854f6ce8f724fe62cc131662830a5b
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+97d0e3febccf20eb808d9105bf0fd3fc
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Data.Format"#]
+970fa63b4eda9969ec4edba1a330c732
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+91a002b55bf4ca26e36c87c6b8bc0e7f
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "time-1.15"#]
+3e04eb15734ffa48e9bbc9a80f30c013
+  $w$c**> ::
+    (() -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String)
+    -> GHC.Internal.Text.ParserCombinators.ReadP.ReadP ()
+    -> (a -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String)
+    -> GHC.Internal.Text.ParserCombinators.ReadP.ReadP a
+    -> (# a -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String,
+          GHC.Internal.Text.ParserCombinators.ReadP.ReadP a #)
+  [HasNoCafRefs, TagSig: <TagTuple[TagProper, TagDunno]>,
+   LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <MC(1,L)><LC(S,L)><LC(S,L)><LC(S,L)>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @a
+                (ww['GHC.Internal.Types.Many] :: ()
+                                                 -> GHC.Internal.Maybe.Maybe
+                                                      GHC.Internal.Base.String)
+                (ww1['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadP.ReadP
+                                                    ())
+                (ww2['GHC.Internal.Types.Many] :: a
+                                                  -> GHC.Internal.Maybe.Maybe
+                                                       GHC.Internal.Base.String)
+                (ww3['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadP.ReadP
+                                                    a) ->
+              let {
+                lvl17 :: GHC.Internal.Maybe.Maybe GHC.Internal.Base.String
+                  NotJoinPoint []
+                = ww GHC.Internal.Tuple.()
+              } in
+              (# \ (b['GHC.Internal.Types.Many] :: a) ->
+                 case lvl17 of wild {
+                   GHC.Internal.Maybe.Nothing
+                   -> GHC.Internal.Maybe.Nothing @GHC.Internal.Base.String
+                   GHC.Internal.Maybe.Just x
+                   -> case ww2 b of wild1 {
+                        GHC.Internal.Maybe.Nothing
+                        -> GHC.Internal.Maybe.Nothing @GHC.Internal.Base.String
+                        GHC.Internal.Maybe.Just x1
+                        -> GHC.Internal.Maybe.Just
+                             @[GHC.Internal.Types.Char]
+                             (GHC.Internal.Base.++ @GHC.Internal.Types.Char x x1) } },
+                 GHC.Internal.Text.ParserCombinators.ReadP.$fMonadReadP_$c>>
+                   @()
+                   @a
+                   ww1
+                   ww3 #)]
+4b96d2185b18e11967967174e6d9f2be
+  $w$c<** ::
+    (a -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String)
+    -> GHC.Internal.Text.ParserCombinators.ReadP.ReadP a
+    -> (() -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String)
+    -> GHC.Internal.Text.ParserCombinators.ReadP.ReadP ()
+    -> (# a -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String,
+          GHC.Internal.Text.ParserCombinators.ReadP.ReadP a #)
+  [HasNoCafRefs, TagSig: <TagTuple[TagProper, TagDunno]>,
+   LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <LC(S,L)><LC(S,L)><MC(1,L)><LC(S,L)>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @a
+                (ww['GHC.Internal.Types.Many] :: a
+                                                 -> GHC.Internal.Maybe.Maybe
+                                                      GHC.Internal.Base.String)
+                (ww1['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadP.ReadP
+                                                    a)
+                (ww2['GHC.Internal.Types.Many] :: ()
+                                                  -> GHC.Internal.Maybe.Maybe
+                                                       GHC.Internal.Base.String)
+                (ww3['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadP.ReadP
+                                                    ()) ->
+              let {
+                lvl17 :: GHC.Internal.Maybe.Maybe GHC.Internal.Base.String
+                  NotJoinPoint []
+                = ww2 GHC.Internal.Tuple.()
+              } in
+              (# \ (a1['GHC.Internal.Types.Many] :: a) ->
+                 case ww a1 of wild {
+                   GHC.Internal.Maybe.Nothing
+                   -> GHC.Internal.Maybe.Nothing @GHC.Internal.Base.String
+                   GHC.Internal.Maybe.Just x
+                   -> case lvl17 of wild1 {
+                        GHC.Internal.Maybe.Nothing
+                        -> GHC.Internal.Maybe.Nothing @GHC.Internal.Base.String
+                        GHC.Internal.Maybe.Just x1
+                        -> GHC.Internal.Maybe.Just
+                             @[GHC.Internal.Types.Char]
+                             (GHC.Internal.Base.++ @GHC.Internal.Types.Char x x1) } },
+                 (\ @b1
+                    (k['GHC.Internal.Types.Many] :: a
+                                                    -> GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                         b1) ->
+                  ww1
+                    `cast`
+                  (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <a>_R)
+                    @b1
+                    (\ (a1['GHC.Internal.Types.Many] :: a) ->
+                     let {
+                       lvl18 :: GHC.Internal.Text.ParserCombinators.ReadP.P b1
+                         NotJoinPoint []
+                       = k a1
+                     } in
+                     ww3
+                       `cast`
+                     (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <()>_R)
+                       @b1
+                       (\ (a2['GHC.Internal.Types.Many] :: ()) -> lvl18)))
+                   `cast`
+                 (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <a>_R)) #)]
+cde7010541a548b74309ee21f092f90c
+  $w$c<**> ::
+    (a -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String)
+    -> GHC.Internal.Text.ParserCombinators.ReadP.ReadP a
+    -> (b -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String)
+    -> GHC.Internal.Text.ParserCombinators.ReadP.ReadP b
+    -> (# (a, b) -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String,
+          GHC.Internal.Text.ParserCombinators.ReadP.ReadP (a, b) #)
+  [HasNoCafRefs, TagSig: <TagTuple[TagProper, TagDunno]>,
+   LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <LC(S,L)><LC(S,L)><LC(S,L)><LC(S,L)>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @a
+                @b
+                (ww['GHC.Internal.Types.Many] :: a
+                                                 -> GHC.Internal.Maybe.Maybe
+                                                      GHC.Internal.Base.String)
+                (ww1['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadP.ReadP
+                                                    a)
+                (ww2['GHC.Internal.Types.Many] :: b
+                                                  -> GHC.Internal.Maybe.Maybe
+                                                       GHC.Internal.Base.String)
+                (ww3['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadP.ReadP
+                                                    b) ->
+              (# \ (ds['GHC.Internal.Types.Many] :: (a, b)) ->
+                 case ds of wild { (,) a1 b1 ->
+                 case ww a1 of wild1 {
+                   GHC.Internal.Maybe.Nothing
+                   -> GHC.Internal.Maybe.Nothing @GHC.Internal.Base.String
+                   GHC.Internal.Maybe.Just x
+                   -> case ww2 b1 of wild2 {
+                        GHC.Internal.Maybe.Nothing
+                        -> GHC.Internal.Maybe.Nothing @GHC.Internal.Base.String
+                        GHC.Internal.Maybe.Just x1
+                        -> GHC.Internal.Maybe.Just
+                             @[GHC.Internal.Types.Char]
+                             (GHC.Internal.Base.++ @GHC.Internal.Types.Char x x1) } } },
+                 (\ @b1
+                    (k['GHC.Internal.Types.Many] :: (a, b)
+                                                    -> GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                         b1) ->
+                  ww1
+                    `cast`
+                  (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <a>_R)
+                    @b1
+                    (\ (a1['GHC.Internal.Types.Many] :: a) ->
+                     ww3
+                       `cast`
+                     (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <b>_R)
+                       @b1
+                       (\ (a2['GHC.Internal.Types.Many] :: b) -> k (a1, a2))))
+                   `cast`
+                 (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP
+                           <(a, b)>_R)) #)]
+d384084dc0939870dee925ec04acf1cf
+  $w$c<++> ::
+    (a -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String)
+    -> GHC.Internal.Text.ParserCombinators.ReadP.ReadP a
+    -> (b -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String)
+    -> GHC.Internal.Text.ParserCombinators.ReadP.ReadP b
+    -> (# GHC.Internal.Data.Either.Either a b
+          -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String,
+          GHC.Internal.Text.ParserCombinators.ReadP.ReadP
+            (GHC.Internal.Data.Either.Either a b) #)
+  [TagSig: <TagTuple[TagDunno, TagDunno]>,
+   LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <LC(S,L)><LC(S,L)><LC(S,L)><LC(S,L)>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @a
+                @b
+                (ww['GHC.Internal.Types.Many] :: a
+                                                 -> GHC.Internal.Maybe.Maybe
+                                                      GHC.Internal.Base.String)
+                (ww1['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadP.ReadP
+                                                    a)
+                (ww2['GHC.Internal.Types.Many] :: b
+                                                  -> GHC.Internal.Maybe.Maybe
+                                                       GHC.Internal.Base.String)
+                (ww3['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadP.ReadP
+                                                    b) ->
+              (# \ (ds['GHC.Internal.Types.Many] :: GHC.Internal.Data.Either.Either
+                                                      a b) ->
+                 case ds of wild {
+                   GHC.Internal.Data.Either.Left a1 -> ww a1
+                   GHC.Internal.Data.Either.Right b1 -> ww2 b1 },
+                 (\ @b1
+                    (k['GHC.Internal.Types.Many] :: GHC.Internal.Data.Either.Either a b
+                                                    -> GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                         b1) ->
+                  GHC.Internal.Text.ParserCombinators.ReadP.$fAlternativeP_$c<|>
+                    @b1
+                    (ww1
+                       `cast`
+                     (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <a>_R)
+                       @b1
+                       (\ (x['GHC.Internal.Types.Many] :: a) ->
+                        k (GHC.Internal.Data.Either.Left @a @b x)))
+                    (ww3
+                       `cast`
+                     (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <b>_R)
+                       @b1
+                       (\ (x['GHC.Internal.Types.Many] :: b) ->
+                        k (GHC.Internal.Data.Either.Right @a @b x))))
+                   `cast`
+                 (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP
+                           <GHC.Internal.Data.Either.Either a b>_R)) #)]
+0b8e4ffc039bf74e8721473978327f3c
+  $wclipFormat ::
+    GHC.Internal.Classes.Ord a =>
+    a
+    -> a
+    -> (a -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String)
+    -> GHC.Internal.Text.ParserCombinators.ReadP.ReadP a
+    -> (# a -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String,
+          GHC.Internal.Text.ParserCombinators.ReadP.ReadP a #)
+  [HasNoCafRefs, TagSig: <TagTuple[TagDunno, TagDunno]>,
+   LambdaFormInfo: LFReEntrant 5, Arity: 5,
+   Strictness: <LP(A,A,A,LC(L,C(1,L)),A,LC(L,C(1,L)),A,A)><L><L><LC(S,L)><LC(S,L)>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @a
+                ($dOrd['GHC.Internal.Types.Many] :: GHC.Internal.Classes.Ord a)
+                (ww['GHC.Internal.Types.Many] :: a)
+                (ww1['GHC.Internal.Types.Many] :: a)
+                (ww2['GHC.Internal.Types.Many] :: a
+                                                  -> GHC.Internal.Maybe.Maybe
+                                                       GHC.Internal.Base.String)
+                (ww3['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadP.ReadP
+                                                    a) ->
+              (# \ (b['GHC.Internal.Types.Many] :: a) ->
+                 case GHC.Internal.Classes.>= @a $dOrd b ww of wild {
+                   GHC.Internal.Types.False
+                   -> GHC.Internal.Maybe.Nothing @GHC.Internal.Base.String
+                   GHC.Internal.Types.True
+                   -> case GHC.Internal.Classes.<= @a $dOrd b ww1 of wild1 {
+                        GHC.Internal.Types.False
+                        -> GHC.Internal.Maybe.Nothing @GHC.Internal.Base.String
+                        GHC.Internal.Types.True -> ww2 b } },
+                 (\ @b1
+                    (k['GHC.Internal.Types.Many] :: a
+                                                    -> GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                         b1) ->
+                  ww3
+                    `cast`
+                  (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <a>_R)
+                    @b1
+                    (\ (a1['GHC.Internal.Types.Many] :: a) ->
+                     case GHC.Internal.Classes.>= @a $dOrd a1 ww of wild {
+                       GHC.Internal.Types.False
+                       -> GHC.Internal.Text.ParserCombinators.ReadP.Fail @b1
+                       GHC.Internal.Types.True
+                       -> case GHC.Internal.Classes.<= @a $dOrd a1 ww1 of wild1 {
+                            GHC.Internal.Types.False
+                            -> GHC.Internal.Text.ParserCombinators.ReadP.Fail @b1
+                            GHC.Internal.Types.True -> k a1 } }))
+                   `cast`
+                 (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <a>_R)) #)]
+cd0ef94d98e75bad168481702168338d
+  $wfilterFormat ::
+    (a -> GHC.Internal.Types.Bool)
+    -> (a -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String)
+    -> GHC.Internal.Text.ParserCombinators.ReadP.ReadP a
+    -> (# a -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String,
+          GHC.Internal.Text.ParserCombinators.ReadP.ReadP a #)
+  [HasNoCafRefs, TagSig: <TagTuple[TagDunno, TagDunno]>,
+   LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <L><LC(S,L)><LC(S,L)>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @a
+                (test['GHC.Internal.Types.Many] :: a -> GHC.Internal.Types.Bool)
+                (ww['GHC.Internal.Types.Many] :: a
+                                                 -> GHC.Internal.Maybe.Maybe
+                                                      GHC.Internal.Base.String)
+                (ww1['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadP.ReadP
+                                                    a) ->
+              (# \ (b['GHC.Internal.Types.Many] :: a) ->
+                 case test b of wild {
+                   GHC.Internal.Types.False
+                   -> GHC.Internal.Maybe.Nothing @GHC.Internal.Base.String
+                   GHC.Internal.Types.True -> ww b },
+                 (\ @b1
+                    (k['GHC.Internal.Types.Many] :: a
+                                                    -> GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                         b1) ->
+                  ww1
+                    `cast`
+                  (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <a>_R)
+                    @b1
+                    (\ (a1['GHC.Internal.Types.Many] :: a) ->
+                     case test a1 of wild {
+                       GHC.Internal.Types.False
+                       -> GHC.Internal.Text.ParserCombinators.ReadP.Fail @b1
+                       GHC.Internal.Types.True -> k a1 }))
+                   `cast`
+                 (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <a>_R)) #)]
+24811b7753e3a72fd11cc0b389354640
+  $wmandatorySignFormat ::
+    (GHC.Internal.Classes.Eq t, GHC.Internal.Num.Num t) =>
+    (# t -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String,
+       GHC.Internal.Text.ParserCombinators.ReadP.ReadP t #)
+  [TagSig: <TagTuple[TagDunno, TagProper]>,
+   LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <LP(SC(S,C(1,L)),A)><LP(A,A,A,MC(1,L),A,A,L)>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @t
+                ($dEq['GHC.Internal.Types.Many] :: GHC.Internal.Classes.Eq t)
+                ($dNum['GHC.Internal.Types.Many] :: GHC.Internal.Num.Num t) ->
+              let {
+                pairs :: t NotJoinPoint []
+                = GHC.Internal.Num.fromInteger @t $dNum mandatorySignFormat6
+              } in
+              let {
+                pairs1 :: (t, [GHC.Internal.Types.Char]) NotJoinPoint []
+                = (pairs, mandatorySignFormat4)
+              } in
+              let {
+                pairs2 :: t NotJoinPoint []
+                = GHC.Internal.Num.fromInteger @t $dNum mandatorySignFormat3
+              } in
+              let {
+                pairs3 :: (t, [GHC.Internal.Types.Char]) NotJoinPoint []
+                = (pairs2, mandatorySignFormat4)
+              } in
+              let {
+                pairs4 :: t NotJoinPoint []
+                = GHC.Internal.Num.negate
+                    @t
+                    $dNum
+                    (GHC.Internal.Num.fromInteger @t $dNum mandatorySignFormat6)
+              } in
+              let {
+                pairs5 :: (t, [GHC.Internal.Types.Char]) NotJoinPoint []
+                = (pairs4, mandatorySignFormat1)
+              } in
+              let {
+                pairs6 :: [(t, GHC.Internal.Base.String)] NotJoinPoint []
+                = GHC.Internal.Types.:
+                    @(t, GHC.Internal.Base.String)
+                    pairs5
+                    (GHC.Internal.Types.[] @(t, GHC.Internal.Base.String))
+              } in
+              let {
+                pairs7 :: [(t, GHC.Internal.Base.String)] NotJoinPoint []
+                = GHC.Internal.Types.: @(t, GHC.Internal.Base.String) pairs3 pairs6
+              } in
+              let {
+                pairs8 :: [(t, GHC.Internal.Base.String)] NotJoinPoint []
+                = GHC.Internal.Types.: @(t, GHC.Internal.Base.String) pairs1 pairs7
+              } in
+              (# \ (t1['GHC.Internal.Types.Many] :: t) ->
+                 GHC.Internal.List.lookup
+                   @t
+                   @GHC.Internal.Base.String
+                   $dEq
+                   t1
+                   pairs8,
+                 (casesFormat1 @t pairs8)
+                   `cast`
+                 (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <t>_R)) #)]
+f0eb4785c247edba519544e5cd1d7770
+  $wmapMFormat ::
+    (a -> GHC.Internal.Maybe.Maybe b)
+    -> (b -> GHC.Internal.Maybe.Maybe a)
+    -> (a -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String)
+    -> GHC.Internal.Text.ParserCombinators.ReadP.ReadP a
+    -> (# b -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String,
+          GHC.Internal.Text.ParserCombinators.ReadP.ReadP b #)
+  [HasNoCafRefs, TagSig: <TagTuple[TagDunno, TagDunno]>,
+   LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <LC(S,L)><LC(S,L)><LC(S,L)><LC(S,L)>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @a
+                @b
+                (amb['GHC.Internal.Types.Many] :: a -> GHC.Internal.Maybe.Maybe b)
+                (bma['GHC.Internal.Types.Many] :: b -> GHC.Internal.Maybe.Maybe a)
+                (ww['GHC.Internal.Types.Many] :: a
+                                                 -> GHC.Internal.Maybe.Maybe
+                                                      GHC.Internal.Base.String)
+                (ww1['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadP.ReadP
+                                                    a) ->
+              (# \ (b1['GHC.Internal.Types.Many] :: b) ->
+                 case bma b1 of wild {
+                   GHC.Internal.Maybe.Nothing
+                   -> GHC.Internal.Maybe.Nothing @GHC.Internal.Base.String
+                   GHC.Internal.Maybe.Just x -> ww x },
+                 (\ @b1
+                    (k['GHC.Internal.Types.Many] :: b
+                                                    -> GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                         b1) ->
+                  ww1
+                    `cast`
+                  (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <a>_R)
+                    @b1
+                    (\ (a1['GHC.Internal.Types.Many] :: a) ->
+                     case amb a1 of wild {
+                       GHC.Internal.Maybe.Nothing
+                       -> GHC.Internal.Text.ParserCombinators.ReadP.Fail @b1
+                       GHC.Internal.Maybe.Just b2 -> k b2 }))
+                   `cast`
+                 (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <b>_R)) #)]
+da1c89a4b2335beb920013c578d5d15e
+  $woptionalSignFormat ::
+    (GHC.Internal.Classes.Eq t, GHC.Internal.Num.Num t) =>
+    (# t -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String,
+       GHC.Internal.Text.ParserCombinators.ReadP.ReadP t #)
+  [TagSig: <TagTuple[TagDunno, TagProper]>,
+   LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <LP(SC(S,C(1,L)),A)><LP(A,A,A,MC(1,L),A,A,L)>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @t
+                ($dEq['GHC.Internal.Types.Many] :: GHC.Internal.Classes.Eq t)
+                ($dNum['GHC.Internal.Types.Many] :: GHC.Internal.Num.Num t) ->
+              let {
+                pairs :: t NotJoinPoint []
+                = GHC.Internal.Num.fromInteger @t $dNum mandatorySignFormat6
+              } in
+              let {
+                pairs1 :: (t, [GHC.Internal.Types.Char]) NotJoinPoint []
+                = (pairs, GHC.Internal.Types.[] @GHC.Internal.Types.Char)
+              } in
+              let {
+                pairs2 :: (t, [GHC.Internal.Types.Char]) NotJoinPoint []
+                = (pairs, mandatorySignFormat4)
+              } in
+              let {
+                pairs3 :: t NotJoinPoint []
+                = GHC.Internal.Num.fromInteger @t $dNum mandatorySignFormat3
+              } in
+              let {
+                pairs4 :: (t, [GHC.Internal.Types.Char]) NotJoinPoint []
+                = (pairs3, GHC.Internal.Types.[] @GHC.Internal.Types.Char)
+              } in
+              let {
+                pairs5 :: t NotJoinPoint []
+                = GHC.Internal.Num.negate
+                    @t
+                    $dNum
+                    (GHC.Internal.Num.fromInteger @t $dNum mandatorySignFormat6)
+              } in
+              let {
+                pairs6 :: (t, [GHC.Internal.Types.Char]) NotJoinPoint []
+                = (pairs5, mandatorySignFormat1)
+              } in
+              let {
+                pairs7 :: [(t, GHC.Internal.Base.String)] NotJoinPoint []
+                = GHC.Internal.Types.:
+                    @(t, GHC.Internal.Base.String)
+                    pairs6
+                    (GHC.Internal.Types.[] @(t, GHC.Internal.Base.String))
+              } in
+              let {
+                pairs8 :: [(t, GHC.Internal.Base.String)] NotJoinPoint []
+                = GHC.Internal.Types.: @(t, GHC.Internal.Base.String) pairs4 pairs7
+              } in
+              let {
+                pairs9 :: [(t, GHC.Internal.Base.String)] NotJoinPoint []
+                = GHC.Internal.Types.: @(t, GHC.Internal.Base.String) pairs2 pairs8
+              } in
+              let {
+                pairs10 :: [(t, GHC.Internal.Base.String)] NotJoinPoint []
+                = GHC.Internal.Types.: @(t, GHC.Internal.Base.String) pairs1 pairs9
+              } in
+              (# \ (t1['GHC.Internal.Types.Many] :: t) ->
+                 GHC.Internal.List.lookup
+                   @t
+                   @GHC.Internal.Base.String
+                   $dEq
+                   t1
+                   pairs10,
+                 (casesFormat1 @t pairs10)
+                   `cast`
+                 (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <t>_R)) #)]
+215f241a0e43860b8794d8602daf7b01
+  $wspecialCaseFormat ::
+    GHC.Internal.Classes.Eq a =>
+    a
+    -> GHC.Internal.Base.String
+    -> (a -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String)
+    -> GHC.Internal.Text.ParserCombinators.ReadP.ReadP a
+    -> (# a -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String,
+          GHC.Internal.Text.ParserCombinators.ReadP.ReadP a #)
+  [TagSig: <TagTuple[TagDunno, TagProper]>,
+   LambdaFormInfo: LFReEntrant 5, Arity: 5,
+   Strictness: <LP(SC(S,C(1,L)),A)><L><L><LC(S,L)><LC(S,L)>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @a
+                ($dEq['GHC.Internal.Types.Many] :: GHC.Internal.Classes.Eq a)
+                (ww['GHC.Internal.Types.Many] :: a)
+                (ww1['GHC.Internal.Types.Many] :: GHC.Internal.Base.String)
+                (ww2['GHC.Internal.Types.Many] :: a
+                                                  -> GHC.Internal.Maybe.Maybe
+                                                       GHC.Internal.Base.String)
+                (ww3['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadP.ReadP
+                                                    a) ->
+              (# \ (t['GHC.Internal.Types.Many] :: a) ->
+                 case GHC.Internal.Classes.== @a $dEq t ww of wild {
+                   GHC.Internal.Types.False -> ww2 t
+                   GHC.Internal.Types.True
+                   -> GHC.Internal.Maybe.Just @GHC.Internal.Base.String ww1 },
+                 let {
+                   q :: forall b.
+                        (a -> GHC.Internal.Text.ParserCombinators.ReadP.P b)
+                        -> GHC.Internal.Text.ParserCombinators.ReadP.P b
+                     NotJoinPoint [Arity: 1, Strictness: <MC(1,L)>,
+                                   Unfolding: Core: StableSystem <1,TrueFalse>
+                                              \ @b1
+                                                (k1['GHC.Internal.Types.Many] :: a
+                                                                                 -> GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                                                      b1) ->
+                                              let {
+                                                lvl17 :: GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                           b1
+                                                  NotJoinPoint []
+                                                = k1 ww
+                                              } in
+                                              case GHC.Internal.Text.ParserCombinators.ReadP.$wstring
+                                                     ww1
+                                                     @b1
+                                                     (\ (a1['GHC.Internal.Types.Many] :: GHC.Internal.Base.String) ->
+                                                      lvl17) of wild { GHC.Internal.Types.MkSolo# ww4 ->
+                                              GHC.Internal.Text.ParserCombinators.ReadP.Look
+                                                @b1
+                                                ww4 }]
+                   = \ @b1
+                       (k1['GHC.Internal.Types.Many] :: a
+                                                        -> GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                             b1) ->
+                     let {
+                       lvl17 :: GHC.Internal.Text.ParserCombinators.ReadP.P b1
+                         NotJoinPoint []
+                       = k1 ww
+                     } in
+                     case GHC.Internal.Text.ParserCombinators.ReadP.$wstring
+                            ww1
+                            @b1
+                            (\ (a1['GHC.Internal.Types.Many] :: GHC.Internal.Base.String) ->
+                             lvl17) of wild { GHC.Internal.Types.MkSolo# ww4 ->
+                     GHC.Internal.Text.ParserCombinators.ReadP.Look @b1 ww4 }
+                 } in
+                 (\ @b
+                    (eta['GHC.Internal.Types.Many] :: a
+                                                      -> GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                           b) ->
+                  case GHC.Internal.Text.ParserCombinators.ReadP.$w<++
+                         @a
+                         ww3
+                         q `cast`
+                         (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <a>_R))
+                         @b
+                         eta of wild { GHC.Internal.Types.MkSolo# ww4 ->
+                  GHC.Internal.Text.ParserCombinators.ReadP.Look @b ww4 })
+                   `cast`
+                 (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <a>_R)) #)]
+647bf49db8ed293a9665198979ab4f94
+  $wspecialCaseReadFormat ::
+    a
+    -> GHC.Internal.Base.String
+    -> (a -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String)
+    -> GHC.Internal.Text.ParserCombinators.ReadP.ReadP a
+    -> (# a -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String,
+          GHC.Internal.Text.ParserCombinators.ReadP.ReadP a #)
+  [TagSig: <TagTuple[TagDunno, TagProper]>,
+   LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <L><L><L><LC(S,L)>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @a
+                (ww['GHC.Internal.Types.Many] :: a)
+                (ww1['GHC.Internal.Types.Many] :: GHC.Internal.Base.String)
+                (ww2['GHC.Internal.Types.Many] :: a
+                                                  -> GHC.Internal.Maybe.Maybe
+                                                       GHC.Internal.Base.String)
+                (ww3['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadP.ReadP
+                                                    a) ->
+              (# ww2,
+                 let {
+                   q :: forall b.
+                        (a -> GHC.Internal.Text.ParserCombinators.ReadP.P b)
+                        -> GHC.Internal.Text.ParserCombinators.ReadP.P b
+                     NotJoinPoint [Arity: 1, Strictness: <MC(1,L)>,
+                                   Unfolding: Core: StableSystem <1,TrueFalse>
+                                              \ @b1
+                                                (k1['GHC.Internal.Types.Many] :: a
+                                                                                 -> GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                                                      b1) ->
+                                              let {
+                                                lvl17 :: GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                           b1
+                                                  NotJoinPoint []
+                                                = k1 ww
+                                              } in
+                                              case GHC.Internal.Text.ParserCombinators.ReadP.$wstring
+                                                     ww1
+                                                     @b1
+                                                     (\ (a1['GHC.Internal.Types.Many] :: GHC.Internal.Base.String) ->
+                                                      lvl17) of wild { GHC.Internal.Types.MkSolo# ww4 ->
+                                              GHC.Internal.Text.ParserCombinators.ReadP.Look
+                                                @b1
+                                                ww4 }]
+                   = \ @b1
+                       (k1['GHC.Internal.Types.Many] :: a
+                                                        -> GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                             b1) ->
+                     let {
+                       lvl17 :: GHC.Internal.Text.ParserCombinators.ReadP.P b1
+                         NotJoinPoint []
+                       = k1 ww
+                     } in
+                     case GHC.Internal.Text.ParserCombinators.ReadP.$wstring
+                            ww1
+                            @b1
+                            (\ (a1['GHC.Internal.Types.Many] :: GHC.Internal.Base.String) ->
+                             lvl17) of wild { GHC.Internal.Types.MkSolo# ww4 ->
+                     GHC.Internal.Text.ParserCombinators.ReadP.Look @b1 ww4 }
+                 } in
+                 (\ @b
+                    (eta['GHC.Internal.Types.Many] :: a
+                                                      -> GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                           b) ->
+                  case GHC.Internal.Text.ParserCombinators.ReadP.$w<++
+                         @a
+                         ww3
+                         q `cast`
+                         (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <a>_R))
+                         @b
+                         eta of wild { GHC.Internal.Types.MkSolo# ww4 ->
+                  GHC.Internal.Text.ParserCombinators.ReadP.Look @b ww4 })
+                   `cast`
+                 (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <a>_R)) #)]
+a31d775f684f1b379e92e2d445e0578d
+  type Format :: * -> *
+  data Format t
+    = MkFormat {formatShowM :: t
+                               -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String,
+                formatReadP :: GHC.Internal.Text.ParserCombinators.ReadP.ReadP t}
+c11ff10b70252e24260bd2f71a6d665f
+  type IsoVariant :: (* -> *) -> GHC.Internal.Types.Constraint
+  class IsoVariant f where
+    isoMap :: (a -> b) -> (b -> a) -> f a -> f b
+    {-# MINIMAL isoMap #-}
+f6ca0e9595552460b65f1d905de36b5f
+  type Productish :: (* -> *) -> GHC.Internal.Types.Constraint
+  class IsoVariant f => Productish f where
+    pUnit :: f ()
+    (<**>) :: f a -> f b -> f (a, b)
+    (**>) :: f () -> f a -> f a
+    (<**) :: f a -> f () -> f a
+    {-# MINIMAL pUnit, (<**>) #-}
+8f6e472173708f6a76c1c011383745d6
+  type SignOption :: *
+  data SignOption = NoSign | NegSign | PosNegSign
+17d62ff751fa5fbe888a089b1c02c4fb
+  type Summish :: (* -> *) -> GHC.Internal.Types.Constraint
+  class IsoVariant f => Summish f where
+    pVoid :: f GHC.Internal.Base.Void
+    (<++>) :: f a -> f b -> f (GHC.Internal.Data.Either.Either a b)
+    {-# MINIMAL pVoid, (<++>) #-}
+4c448c84af27b977c7ecfee6e4456e86
+  casesFormat ::
+    GHC.Internal.Classes.Eq a =>
+    [(a, GHC.Internal.Base.String)] -> Format a
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <LP(SC(S,C(1,L)),A)><L>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ @a
+                ($dEq['GHC.Internal.Types.Many] :: GHC.Internal.Classes.Eq a)
+                (pairs['GHC.Internal.Types.Many] :: [(a,
+                                                      GHC.Internal.Base.String)]) ->
+              MkFormat
+                @a
+                (\ (t['GHC.Internal.Types.Many] :: a) ->
+                 GHC.Internal.List.lookup @a @GHC.Internal.Base.String $dEq t pairs)
+                (casesFormat1 @a pairs)
+                  `cast`
+                (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <a>_R))]
+993b893e96f4caa5c773ca872f3bac82
+  casesFormat1 ::
+    [(a, GHC.Internal.Base.String)]
+    -> forall b.
+       (a -> GHC.Internal.Text.ParserCombinators.ReadP.P b)
+       -> GHC.Internal.Text.ParserCombinators.ReadP.P b
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><L>]
+71238a5a021c168031de7f4644d7f419
+  clipFormat ::
+    GHC.Internal.Classes.Ord a => (a, a) -> Format a -> Format a
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 3,
+   Arity: 3,
+   Strictness: <LP(A,A,A,LC(L,C(1,L)),A,LC(L,C(1,L)),A,A)><1!P(L,L)><1!P(LC(S,L),LC(S,L))>,
+   CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @a
+                ($dOrd['GHC.Internal.Types.Many] :: GHC.Internal.Classes.Ord a)
+                (ds['GHC.Internal.Types.Many] :: (a, a))
+                (eta['GHC.Internal.Types.Many] :: Format a) ->
+              case ds of wild { (,) ww ww1 ->
+              case eta of wild1 { MkFormat ww2 ww3 ->
+              case $wclipFormat
+                     @a
+                     $dOrd
+                     ww
+                     ww1
+                     ww2
+                     ww3 of wild2 { (#,#) ww4 ww5 ->
+              MkFormat @a ww4 ww5 } } }]
+dedd50a48e1d95f094e6768785d10d22
+  decimalFormat ::
+    (GHC.Internal.Show.Show t, GHC.Internal.Read.Read t,
+     GHC.Internal.Num.Num t) =>
+    SignOption
+    -> GHC.Internal.Maybe.Maybe GHC.Internal.Types.Int -> Format t
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 5, Arity: 5,
+   Strictness: <LP(A,SC(S,L),A)><LP(A,A,SC(S,C(1,L)),A)><LP(A,A,A,SL,A,A,A)><L><L>,
+   CPR: 1,
+   Unfolding: Core: StableSystem <5,TrueFalse>
+              \ @t
+                ($dShow['GHC.Internal.Types.Many] :: GHC.Internal.Show.Show t)
+                ($dRead['GHC.Internal.Types.Many] :: GHC.Internal.Read.Read t)
+                ($dNum['GHC.Internal.Types.Many] :: GHC.Internal.Num.Num t)
+                (signOpt['GHC.Internal.Types.Many] :: SignOption)
+                (mdigitcount['GHC.Internal.Types.Many] :: GHC.Internal.Maybe.Maybe
+                                                            GHC.Internal.Types.Int) ->
+              MkFormat
+                @t
+                (showNumber @t $dShow signOpt mdigitcount)
+                (decimalFormat1
+                   @t
+                   $dNum
+                   $dRead
+                   signOpt
+                   mdigitcount
+                   GHC.Internal.Types.True)
+                  `cast`
+                (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <t>_R))]
+82fb2d5b78f6238b412cfe4ad34013b0
+  decimalFormat1 ::
+    (GHC.Internal.Num.Num t, GHC.Internal.Read.Read t) =>
+    SignOption
+    -> GHC.Internal.Maybe.Maybe GHC.Internal.Types.Int
+    -> GHC.Internal.Types.Bool
+    -> forall b.
+       (t -> GHC.Internal.Text.ParserCombinators.ReadP.P b)
+       -> GHC.Internal.Text.ParserCombinators.ReadP.P b
+  [LambdaFormInfo: LFReEntrant 6, Arity: 6,
+   Strictness: <MP(A,A,A,1L,A,A,A)><MP(A,A,1C(1,C(1,L)),A)><1L><L><L><L>]
+620490dff039c89fd78ad49497bb1a26
+  enumMap ::
+    (IsoVariant f, GHC.Internal.Enum.Enum a) =>
+    f GHC.Internal.Types.Int -> f a
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1P(1C(1,C(1,L)))><LP(A,A,ML,ML,A,A,A,A)>,
+   Unfolding: Core: <vanilla>
+              \ @f1 :: * -> *
+                @a
+                ($dIsoVariant['GHC.Internal.Types.Many] :: IsoVariant f1)
+                ($dEnum['GHC.Internal.Types.Many] :: GHC.Internal.Enum.Enum a) ->
+              isoMap
+                @f1
+                $dIsoVariant
+                @GHC.Internal.Types.Int
+                @a
+                (GHC.Internal.Enum.toEnum @a $dEnum)
+                (GHC.Internal.Enum.fromEnum @a $dEnum)]
+f844d38b4b1a2cafdde8077fb6f9ca43
+  filterFormat ::
+    (a -> GHC.Internal.Types.Bool) -> Format a -> Format a
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <L><1!P(LC(S,L),LC(S,L))>, CPR: 1,
+   Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ @a
+                (test['GHC.Internal.Types.Many] :: a -> GHC.Internal.Types.Bool)
+                (ds['GHC.Internal.Types.Many] :: Format a) ->
+              case ds of wild { MkFormat ww ww1 ->
+              case $wfilterFormat @a test ww ww1 of wild1 { (#,#) ww2 ww3 ->
+              MkFormat @a ww2 ww3 } }]
+7acc0784f8a98dd5182110382258ae05
+  formatParseM ::
+    GHC.Internal.Control.Monad.Fail.MonadFail m =>
+    Format t -> GHC.Internal.Base.String -> m t
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <1P(MP(A,A,A,1C(1,L)),MC(1,C(1,L)))><1!P(A,1C(1,L))><L>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @m :: * -> *
+                @t
+                ($dMonadFail['GHC.Internal.Types.Many] :: GHC.Internal.Control.Monad.Fail.MonadFail
+                                                            m)
+                (format['GHC.Internal.Types.Many] :: Format t)
+                (eta['GHC.Internal.Types.Many] :: GHC.Internal.Base.String) ->
+              case format of wild { MkFormat ds ds1 ->
+              parseReader @m @t $dMonadFail ds1 eta }]
+a3f4d8eb1e8ee62af6e85bf47db3438a
+  formatReadP ::
+    Format t -> GHC.Internal.Text.ParserCombinators.ReadP.ReadP t
+  RecSel Left Format
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(A,1L)>,
+   Unfolding: Core: <vanilla>
+              \ @t (ds['GHC.Internal.Types.Many] :: Format t) ->
+              case ds of wild { MkFormat ds1 ds2 -> ds2 }]
+a4f3662a93172b89718ec335bb5e7ebc
+  formatShow :: Format t -> t -> GHC.Internal.Base.String
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(1C(1,L),A)><L>,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ @t
+                (fmt['GHC.Internal.Types.Many] :: Format t)
+                (t1['GHC.Internal.Types.Many] :: t) ->
+              case fmt of wild { MkFormat ds ds1 ->
+              case ds t1 of wild1 {
+                GHC.Internal.Maybe.Nothing -> formatShow1
+                GHC.Internal.Maybe.Just str -> str } }]
+8e93cebf40a6f47f6427187fc25a4abb
+  formatShow1 :: GHC.Internal.Base.String
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Strictness: b, CPR: b]
+0763ff8f1777989dde166b4936f5f253
+  formatShowM ::
+    Format t -> t -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String
+  RecSel Left Format
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1L,A)>,
+   Unfolding: Core: <vanilla>
+              \ @t (ds['GHC.Internal.Types.Many] :: Format t) ->
+              case ds of wild { MkFormat ds1 ds2 -> ds1 }]
+46c7c0e6b853879d5c28b0aa08fa3bfe
+  integerFormat ::
+    (GHC.Internal.Show.Show t, GHC.Internal.Read.Read t,
+     GHC.Internal.Num.Num t) =>
+    SignOption
+    -> GHC.Internal.Maybe.Maybe GHC.Internal.Types.Int -> Format t
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 5, Arity: 5,
+   Strictness: <LP(A,SC(S,L),A)><LP(A,A,SC(S,C(1,L)),A)><LP(A,A,A,SL,A,A,A)><L><L>,
+   CPR: 1,
+   Unfolding: Core: StableSystem <5,TrueFalse>
+              \ @t
+                ($dShow['GHC.Internal.Types.Many] :: GHC.Internal.Show.Show t)
+                ($dRead['GHC.Internal.Types.Many] :: GHC.Internal.Read.Read t)
+                ($dNum['GHC.Internal.Types.Many] :: GHC.Internal.Num.Num t)
+                (signOpt['GHC.Internal.Types.Many] :: SignOption)
+                (mdigitcount['GHC.Internal.Types.Many] :: GHC.Internal.Maybe.Maybe
+                                                            GHC.Internal.Types.Int) ->
+              MkFormat
+                @t
+                (showNumber @t $dShow signOpt mdigitcount)
+                (decimalFormat1
+                   @t
+                   $dNum
+                   $dRead
+                   signOpt
+                   mdigitcount
+                   GHC.Internal.Types.False)
+                  `cast`
+                (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <t>_R))]
+86531e764c11c370e3e86ff3083cc0fd
+  literalFormat :: GHC.Internal.Base.String -> Format ()
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <L>, CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (s['GHC.Internal.Types.Many] :: GHC.Internal.Base.String) ->
+              MkFormat
+                @()
+                (\ (ds['GHC.Internal.Types.Many] :: ()) ->
+                 GHC.Internal.Maybe.Just @GHC.Internal.Base.String s)
+                (\ @b1
+                   (k1['GHC.Internal.Types.Many] :: ()
+                                                    -> GHC.Internal.Text.ParserCombinators.ReadP.P
+                                                         b1) ->
+                 let {
+                   lvl17 :: GHC.Internal.Text.ParserCombinators.ReadP.P b1
+                     NotJoinPoint []
+                   = k1 GHC.Internal.Tuple.()
+                 } in
+                 case GHC.Internal.Text.ParserCombinators.ReadP.$wstring
+                        s
+                        @b1
+                        (\ (a1['GHC.Internal.Types.Many] :: GHC.Internal.Base.String) ->
+                         lvl17) of wild { GHC.Internal.Types.MkSolo# ww ->
+                 GHC.Internal.Text.ParserCombinators.ReadP.Look @b1 ww })
+                  `cast`
+                (Sym (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <()>_R))]
+626ce76382212a3b9914714c52f27536
+  mandatorySignFormat ::
+    (GHC.Internal.Classes.Eq t, GHC.Internal.Num.Num t) => Format t
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <LP(SC(S,C(1,L)),A)><LP(A,A,A,LC(S,L),A,A,L)>, CPR: 1,
+   Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ @t
+                ($dEq['GHC.Internal.Types.Many] :: GHC.Internal.Classes.Eq t)
+                ($dNum['GHC.Internal.Types.Many] :: GHC.Internal.Num.Num t) ->
+              case $wmandatorySignFormat @t $dEq $dNum of wild { (#,#) ww ww1 ->
+              MkFormat @t ww ww1 }]
+842e8636f272873895604b7dd781a4ca
+  mandatorySignFormat1 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# mandatorySignFormat2]
+3d5d3c2a13d85a5cdda1ab61a4eb682f
+  mandatorySignFormat2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "-"#]
+4421dafb309010690417dd881b0a8355
+  mandatorySignFormat3 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 0#]
+09e9c267ee2b33d82adea67cdf3d5817
+  mandatorySignFormat4 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# mandatorySignFormat5]
+81f8811d7b056087d03d29d418b1dc2f
+  mandatorySignFormat5 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "+"#]
+6c371ce032067345d84ad3005558d36e
+  mandatorySignFormat6 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 1#]
+f6769af9414ff9193fb91b5bcae7913d
+  mapMFormat ::
+    (a -> GHC.Internal.Maybe.Maybe b)
+    -> (b -> GHC.Internal.Maybe.Maybe a) -> Format a -> Format b
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 3,
+   Arity: 3, Strictness: <LC(S,L)><LC(S,L)><1!P(LC(S,L),LC(S,L))>,
+   CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @a
+                @b
+                (amb['GHC.Internal.Types.Many] :: a -> GHC.Internal.Maybe.Maybe b)
+                (bma['GHC.Internal.Types.Many] :: b -> GHC.Internal.Maybe.Maybe a)
+                (ds['GHC.Internal.Types.Many] :: Format a) ->
+              case ds of wild { MkFormat ww ww1 ->
+              case $wmapMFormat @a @b amb bma ww ww1 of wild1 { (#,#) ww2 ww3 ->
+              MkFormat @b ww2 ww3 } }]
+0a45865a5e87a324f9b66cb10c83f921
+  optionalFormat ::
+    GHC.Internal.Classes.Eq a => a -> Format a -> Format a
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <LP(SC(S,C(1,L)),A)><L><1!P(LC(S,L),LC(S,L))>, CPR: 1,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @a
+                ($dEq['GHC.Internal.Types.Many] :: GHC.Internal.Classes.Eq a)
+                (val['GHC.Internal.Types.Many] :: a)
+                (eta['GHC.Internal.Types.Many] :: Format a) ->
+              specialCaseFormat
+                @a
+                $dEq
+                (val, GHC.Internal.Types.[] @GHC.Internal.Types.Char)
+                eta]
+f192ebb43318d9a3e9b92533d11ff65c
+  optionalSignFormat ::
+    (GHC.Internal.Classes.Eq t, GHC.Internal.Num.Num t) => Format t
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <LP(SC(S,C(1,L)),A)><LP(A,A,A,LC(S,L),A,A,L)>, CPR: 1,
+   Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ @t
+                ($dEq['GHC.Internal.Types.Many] :: GHC.Internal.Classes.Eq t)
+                ($dNum['GHC.Internal.Types.Many] :: GHC.Internal.Num.Num t) ->
+              case $woptionalSignFormat @t $dEq $dNum of wild { (#,#) ww ww1 ->
+              MkFormat @t ww ww1 }]
+1fdc0357d36fb96906e9dde6d82ebb4e
+  parseReader ::
+    GHC.Internal.Control.Monad.Fail.MonadFail m =>
+    GHC.Internal.Text.ParserCombinators.ReadP.ReadP t
+    -> GHC.Internal.Base.String -> m t
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <1P(MP(A,A,A,1C(1,L)),MC(1,C(1,L)))><1C(1,L)><L>,
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                @t
+                ($dMonadFail['GHC.Internal.Types.Many] :: GHC.Internal.Control.Monad.Fail.MonadFail
+                                                            m)
+                (eta['GHC.Internal.Types.Many] :: GHC.Internal.Text.ParserCombinators.ReadP.ReadP
+                                                    t)
+                (eta1['GHC.Internal.Types.Many] :: GHC.Internal.Base.String) ->
+              case parseReader13
+                     @t
+                     (GHC.Internal.Text.ParserCombinators.ReadP.run
+                        @t
+                        (eta
+                           `cast`
+                         (GHC.Internal.Text.ParserCombinators.ReadP.N:ReadP <t>_R)
+                           @t
+                           (GHC.Internal.Text.ParserCombinators.ReadP.$fApplicativeP_$cpure
+                              @t))
+                        eta1) of wild {
+                []
+                -> GHC.Internal.Control.Monad.Fail.fail
+                     @m
+                     $dMonadFail
+                     @t
+                     (GHC.Internal.Classes.C:IP
+                        @"callStack"
+                        @GHC.Internal.Stack.Types.CallStack
+                        parseReader11)
+                     (GHC.Internal.CString.unpackAppendCString#
+                        parseReader10
+                        (GHC.Internal.Types.:
+                           @GHC.Internal.Types.Char
+                           GHC.Internal.Show.$fShowCallStack12
+                           (GHC.Internal.Show.showLitString
+                              eta1
+                              GHC.Internal.Show.$fShowList1)))
+                : t1 ds
+                -> case ds of wild1 {
+                     []
+                     -> GHC.Internal.Base.return
+                          @m
+                          (GHC.Internal.Control.Monad.Fail.$p1MonadFail @m $dMonadFail)
+                          @t
+                          t1
+                     : ipv ipv1
+                     -> GHC.Internal.Control.Monad.Fail.fail
+                          @m
+                          $dMonadFail
+                          @t
+                          (GHC.Internal.Classes.C:IP
+                             @"callStack"
+                             @GHC.Internal.Stack.Types.CallStack
+                             parseReader2)
+                          (GHC.Internal.CString.unpackAppendCString#
+                             parseReader1
+                             (GHC.Internal.Types.:
+                                @GHC.Internal.Types.Char
+                                GHC.Internal.Show.$fShowCallStack12
+                                (GHC.Internal.Show.showLitString
+                                   eta1
+                                   GHC.Internal.Show.$fShowList1))) } }]
+8b1125ac2b7211d6b8ce0ba470b61c87
+  parseReader1 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "multiple parses of "#]
+b09229448428089c3618f5c05bb64095
+  parseReader10 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "no parse of "#]
+0239626fafd2884d3c671856f933bf91
+  parseReader11 :: GHC.Internal.Stack.Types.CallStack
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Stack.Types.PushCallStack],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Stack.Types.PushCallStack
+                parseReader8
+                parseReader12
+                GHC.Internal.Stack.Types.EmptyCallStack]
+ff5596dd3d1d10a160c972ad28b14614
+  parseReader12 :: GHC.Internal.Stack.Types.SrcLoc
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Stack.Types.SrcLoc],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Stack.Types.SrcLoc
+                parseReader7
+                parseReader6
+                parseReader4
+                60#
+                15#
+                60#
+                19#]
+95fac2627545e9d5bc8d1f39e6a6ac20
+  parseReader13 :: [(t, GHC.Internal.Base.String)] -> [t]
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1L>]
+04c4fa403a75614182a6613b9ce5cc69
+  parseReader2 :: GHC.Internal.Stack.Types.CallStack
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Stack.Types.PushCallStack],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Stack.Types.PushCallStack
+                parseReader8
+                parseReader3
+                GHC.Internal.Stack.Types.EmptyCallStack]
+4e1af32e3f003e3b78d5f4eaeb788114
+  parseReader3 :: GHC.Internal.Stack.Types.SrcLoc
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Stack.Types.SrcLoc],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Stack.Types.SrcLoc
+                parseReader7
+                parseReader6
+                parseReader4
+                61#
+                14#
+                61#
+                18#]
+749cf6cc1c19c2a01b59f30044f9b989
+  parseReader4 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# parseReader5]
+b2bbc35eeaa1fb88bda1044a33408eb9
+  parseReader5 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Format.hs"#]
+553b028037e7e37dabbf3f2f70172a66
+  parseReader6 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $trModule2]
+1e73e1f18ad18a385b41ba9777a05110
+  parseReader7 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $trModule4]
+2c3f0dc4d4bdc3e4307047aef1debfb4
+  parseReader8 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# parseReader9]
+8b92fa62caea61b0d536caf33c366c44
+  parseReader9 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "fail"#]
+eab26dc5bbe812e188133c6e2e748dcc
+  showNumber ::
+    GHC.Internal.Show.Show t =>
+    SignOption
+    -> GHC.Internal.Maybe.Maybe GHC.Internal.Types.Int
+    -> t
+    -> GHC.Internal.Maybe.Maybe GHC.Internal.Base.String
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <1P(A,1C(1,L),A)><ML><ML><L>]
+3386d0a830a244520264d11ee4129c8c
+  specialCaseFormat ::
+    GHC.Internal.Classes.Eq a =>
+    (a, GHC.Internal.Base.String) -> Format a -> Format a
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <LP(SC(S,C(1,L)),A)><1!P(L,L)><1!P(LC(S,L),LC(S,L))>,
+   CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @a
+                ($dEq['GHC.Internal.Types.Many] :: GHC.Internal.Classes.Eq a)
+                (ds['GHC.Internal.Types.Many] :: (a, GHC.Internal.Base.String))
+                (ds1['GHC.Internal.Types.Many] :: Format a) ->
+              case ds of wild { (,) ww ww1 ->
+              case ds1 of wild1 { MkFormat ww2 ww3 ->
+              case $wspecialCaseFormat
+                     @a
+                     $dEq
+                     ww
+                     ww1
+                     ww2
+                     ww3 of wild2 { (#,#) ww4 ww5 ->
+              MkFormat @a ww4 ww5 } } }]
+ae55c2022dc4c7a5d7966cdf81a45451
+  specialCaseReadFormat ::
+    (a, GHC.Internal.Base.String) -> Format a -> Format a
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(L,L)><1!P(L,LC(S,L))>, CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ @a
+                (ds['GHC.Internal.Types.Many] :: (a, GHC.Internal.Base.String))
+                (ds1['GHC.Internal.Types.Many] :: Format a) ->
+              case ds of wild { (,) ww ww1 ->
+              case ds1 of wild1 { MkFormat ww2 ww3 ->
+              case $wspecialCaseReadFormat
+                     @a
+                     ww
+                     ww1
+                     ww2
+                     ww3 of wild2 { (#,#) ww4 ww5 ->
+              MkFormat @a ww4 ww5 } } }]
+4ad3be4db6895dbec8cdf7c74f1a511d
+  specialCaseShowFormat ::
+    GHC.Internal.Classes.Eq a =>
+    (a, GHC.Internal.Base.String) -> Format a -> Format a
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 3,
+   Arity: 3,
+   Strictness: <LP(SC(S,C(1,L)),A)><1!P(L,L)><1!P(LC(S,L),L)>, CPR: 1,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @a
+                ($dEq['GHC.Internal.Types.Many] :: GHC.Internal.Classes.Eq a)
+                (ds['GHC.Internal.Types.Many] :: (a, GHC.Internal.Base.String))
+                (ds1['GHC.Internal.Types.Many] :: Format a) ->
+              case ds of wild { (,) val str ->
+              case ds1 of wild1 { MkFormat s r ->
+              MkFormat
+                @a
+                (\ (t['GHC.Internal.Types.Many] :: a) ->
+                 case GHC.Internal.Classes.== @a $dEq t val of wild2 {
+                   GHC.Internal.Types.False -> s t
+                   GHC.Internal.Types.True
+                   -> GHC.Internal.Maybe.Just @GHC.Internal.Base.String str })
+                r } }]
+instance [safe] IsoVariant [Format] = $fIsoVariantFormat
+instance [safe] Productish [Format] = $fProductishFormat
+instance [safe] Summish [Format] = $fSummishFormat
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: safe
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

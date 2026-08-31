@@ -1,0 +1,183 @@
+{
+  "schema_version": 1,
+  "kind": "minority-root-characterization-summary",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization",
+  "prior_review": "2026-08-31T254000Z-0020-rev49-c3-simple-include-stage2-seed-census-review",
+  "baseline_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+  "n_minority_seeds_covered": 16,
+  "n_independent_roots_in_16": 5,
+  "n_propagation_or_mixed_in_16": 11,
+  "independent_roots": [
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Calendar/MonthDay.hi",
+      "seed_class": "build_build_9084_abi_iface_divergence_no_out_token",
+      "iface_version": "9084"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Format.hi",
+      "seed_class": "self_consistent_no_out_usagefile_token",
+      "iface_version": "9140"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Calendar/MonthDay.hi",
+      "seed_class": "self_consistent_no_out_usagefile_token",
+      "iface_version": "9140"
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Backend/Posix/Encoder.hi",
+      "seed_class": "usagefile_out_token_present_but_not_sole_differing_input",
+      "iface_version": "9140"
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/LocalTime/Internal/Foreign.hi",
+      "seed_class": "usagefile_out_token_present_but_not_sole_differing_input",
+      "iface_version": "9140"
+    }
+  ],
+  "candidate_fix_surfaces": [
+    {
+      "id": "CANDIDATE_A_iface_abi_fingerprint_determinism",
+      "status": "candidate_not_authorized",
+      "covers": "independent local ABI/fingerprint roots (Format, MonthDay host+9084, Foreign ABI portion, Encoder ABI portion; extended time/haskeline independents)",
+      "does_not_cover": "UsageFile-only dominant 199 class; open stage1 package-db/cabal/setup causality",
+      "evidence_basis": "equal src+.o+usage-imports; differing local fingerprint lines and ABI/iface hashes",
+      "code_locus": "unnamed \u2014 no production file/function pinned in this package"
+    },
+    {
+      "id": "CANDIDATE_B_usagefile_out_path_stabilization",
+      "status": "candidate_not_authorized",
+      "covers": "UsageFile $out self-ref + Nix remap portion (dominant 199; token portion of Encoder/Foreign/TAI)",
+      "does_not_cover": "no-token independent ABI fingerprints; sole cause of Encoder/Foreign ABI divergence",
+      "evidence_basis": "253000Z remap controls; Encoder/Foreign restore/neg on tokens",
+      "code_locus": "overlaps prior simple-include / optp UsageFile work \u2014 not re-opened here"
+    }
+  ],
+  "fix_surface_named": false,
+  "channels_still_open": [
+    "package_db",
+    "cabal_cache_config",
+    "setup_config",
+    "stage1_tool_exes_beyond_host_ghc_uuid_codesign"
+  ],
+  "channels_direct_feed_into_independent_minority_usagefiles": {
+    "package_db": false,
+    "cabal_cache_config": false,
+    "setup_config": false,
+    "stage1_tool_exe": false,
+    "rts_include_out_path_usagefile": true,
+    "note": "False means not observed as show-iface UsageFile/addDependentFile on the 5 independents; channels remain open globally."
+  },
+  "facts": [
+    {
+      "id": "F1",
+      "label": "FACT",
+      "text": "All 16 census minority seeds covered: 12 time host no-token, 3 token-but-not-sole, 1 build/build 9084 MonthDay."
+    },
+    {
+      "id": "F2",
+      "label": "FACT",
+      "text": "All 16 have equal .hs source and equal .o between outs; .hi bytes differ."
+    },
+    {
+      "id": "F3",
+      "label": "FACT",
+      "text": "After structured usage-import analysis (not coarse module iface-hash): independent local ABI/fingerprint roots = 5; import-propagation/mixed = 11."
+    },
+    {
+      "id": "F4",
+      "label": "FACT",
+      "text": "Independent roots inside the 16: host Data.Format, host Data.Time.Calendar.MonthDay, host Data.Time.LocalTime.Internal.Foreign, haskeline Encoder, build/build MonthDay (9084)."
+    },
+    {
+      "id": "F5",
+      "label": "FACT",
+      "text": "For independent roots: usage-import hashes equal; differing inputs are local declaration fingerprint lines (+ ABI/iface headers); printed Core text matches after stripping fingerprint/ABI/iface header lines for Format/MonthDay/Encoder/Foreign/9084 MonthDay class."
+    },
+    {
+      "id": "F6",
+      "label": "FACT",
+      "text": "11 of 16 are not true independent inputs: their usages embed unequal ABI/export fingerprints of dependencies (some roots outside the 16, e.g. Data.Time.Calendar / Format.Instances / Clock)."
+    },
+    {
+      "id": "F7",
+      "label": "FACT",
+      "text": "Token-but-not-sole independents Encoder+Foreign: check .hi embeds baseline $out hash (Nix remap); 253000Z restore/neg controls show UsageFile path substitution affects iface hash, but ABI still differs with local fingerprints \u2014 UsageFile not sole differing input."
+    },
+    {
+      "id": "F8",
+      "label": "FACT",
+      "text": "No-token independents Format+host MonthDay: UsageFile $out token counts 0; restore/neg do not move hashes; local fingerprint/ABI class only."
+    },
+    {
+      "id": "F9",
+      "label": "FACT",
+      "text": "Extended scan: time host has 7 equal-usage independent differing .hi (adds CTimeval/DiffTime/NominalDiffTime/SystemTime); haskeline host has 26/26 differing .hi independent; time build/build has exactly 1 independent (MonthDay)."
+    },
+    {
+      "id": "F10",
+      "label": "FACT",
+      "text": "Package-local cabal_macros/Paths samples equal for time+haskeline host. Stage1 package_db (4) and cabal_cache_or_config (63) still differ between outs but are not referenced as UsageFile/addDependentFile paths in the 5 independent show-iface dumps."
+    },
+    {
+      "id": "F11",
+      "label": "FACT",
+      "text": "Encoder/Foreign dep paths include rts includes under $out and det-optp relative headers; normalized paths equal across outs (baseline hash embedded in both via Nix --check rewrite)."
+    },
+    {
+      "id": "F12",
+      "label": "FACT",
+      "text": "252000Z/254000Z errata preserved: host-ghc UUID/codesign not broadened; package-db/cabal/setup/tool channels remain open."
+    }
+  ],
+  "inferences": [
+    {
+      "id": "I1",
+      "label": "INFERENCE",
+      "text": "Earliest differing ABI/hash input for the no-token independent class is local .hi declaration fingerprint / ABI-hash computation over equal source and equal object code \u2014 not import propagation, not UsageFile $out, not unequal .o."
+    },
+    {
+      "id": "I2",
+      "label": "INFERENCE",
+      "text": "Earliest inputs for Encoder/Foreign are dual: (a) same local fingerprint/ABI class as I1, plus (b) UsageFile/$out-dependent path tokens that are remapped by Nix --check."
+    },
+    {
+      "id": "I3",
+      "label": "INFERENCE",
+      "text": "Most of the 12 time no-token census \u201cseeds\u201d are downstream usage-import propagation from MonthDay/Format/Foreign (and outside-16 modules), not independent roots."
+    },
+    {
+      "id": "I4",
+      "label": "INFERENCE",
+      "text": "Stage1 package-db/cabal/setup diffs remain open channels but this package does not evidence a direct feed into the 5 independent minority roots\u2019 UsageFile graphs."
+    }
+  ],
+  "hypotheses": [
+    {
+      "id": "H1",
+      "label": "HYPOTHESIS",
+      "text": "Local .hi fingerprint/ABI drift with equal .o is Unique- or iface-fingerprint nondeterminism during interface writing (same family as prior Unique/-j1 / object-determinism investigations), not a Cabal argv path bug."
+    },
+    {
+      "id": "H2",
+      "label": "HYPOTHESIS",
+      "text": "Haskeline\u2019s 26 independent differing .hi share the same local fingerprint class as Encoder."
+    }
+  ],
+  "permissions": {
+    "implementation_permitted": false,
+    "retry_permitted": false,
+    "rule14_permitted": false,
+    "build_permitted": false,
+    "fix_permitted": false,
+    "tdd_design_step_permitted": false,
+    "ac6": false,
+    "push": false
+  },
+  "extended_independent_counts": {
+    "time_host": 7,
+    "haskeline_host": 26,
+    "time_build_build": 1
+  }
+}

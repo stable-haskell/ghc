@@ -1,0 +1,770 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Data.Time.Calendar.Julian [self-recomp] 9140
+  ABI hash: 64305a8afa22c6bfbd25eee2b2ace68c
+  interface hash: 2ab14fc206073ad69d50af02c3595fdc
+  export avails hash: ee96604567d5b2bd10c5371cbcbdf795
+  orphan-like hash: ffe9b47036a5c78f285676deb3d402c6
+Self-Recomp
+  src hash: c1fadb51e3a6691497291255e7fc8711
+  flags: fingerprint: 834bceeb1c424f0d72930120ea95fa84
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import safe Prelude a6a4bc16907072e3734a0dac8c24457c,
+           import safe GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,
+           import safe GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,
+           import safe GHC.Internal.Enum 6323ea901671eec282a600ae58258771,
+           import safe GHC.Internal.Num 52a15cc6290a9f52be9108ca5ea13d6e,
+           import safe GHC.Internal.Real db735ff2933c937dc48d6dde9e84ee33,
+           import safe time-1.15:Data.Time.Calendar.CalendarDiffDays a6d119ebb7ec9e526a4365620686aeb3
+             exports: {orphan_like: 7d75aaa3694e0086948209333fdd8a9c , imported avails: {implicit: c407605b309871d2ab00f5a744354563}}
+             CalendarDiffDays 0a548e9113a47ee80099f1b584fc0d43
+             CalendarDiffDays 0979abf6b3be3d295db9499e8cc767ad,
+           import safe time-1.15:Data.Time.Calendar.Days 9f075013fd378b95c6ec2ae618170726
+             exports: {orphan_like: 7d75aaa3694e0086948209333fdd8a9c , imported avails: {implicit: c8a0cc821ee508a94069a7e538b9c518}}
+             Day 9ac1e7c0a7872430fcba7cc120049291
+             addDays cfa1c16c96de93344583fc0500e39e7e
+             diffDays 2abc350e03b65bba4f025abe174f2926,
+           import safe time-1.15:Data.Time.Calendar.JulianYearDay 0358f7bae5bd43881955bcc1695eadb0
+             exports: {orphan_like: 97c7d921d6212483432aa1be33d0fa29 , imported avails: {implicit: 4722d9d50a71cfd38a689790178a7665}}
+             fromJulianYearAndDay 455c2e2cf27cc2b5f61b44fd2ebf864b
+             fromJulianYearAndDayValid 630280ad49bdfa1f77aa0ea5ae32e8ce
+             isJulianLeapYear 20c2e291f7090007a249b16d6d78346e
+             showJulianYearAndDay 45358ca4f0935dfcad29961994337dce
+             toJulianYearAndDay c60b81ddf8b9af1faf71e5d35f97175a,
+           import safe time-1.15:Data.Time.Calendar.MonthDay 13a4fbc791c3aa935355a96f377da01d
+             exports: {orphan_like: fa953e671013424c21774a868f0a506b , imported avails: {implicit: 22ad59bb4e59b4a49774e4d80ec2104c}}
+             dayOfYearToMonthAndDay 78a1fc9ddf29cff13bff58380ea8608b
+             monthAndDayToDayOfYear 2e7fe908df9a653adacc2cc379a03600
+             monthAndDayToDayOfYearValid 4a5d1aa6fade25202dd9d82085874a36
+             monthLength 1c9906e07b81f331aa64ab0e2ccf8bf4,
+           import safe time-1.15:Data.Time.Calendar.Private 6e3280af318c3e0bba456755cab613a9
+             exports: {orphan_like: fa953e671013424c21774a868f0a506b , imported avails: {implicit: 8059e468e670e7f35f3bc6575d6e616e}}
+             show2 4ca37d9d1672b7f86acde30656b751ab
+             show4 92aee3449bd133b02353512e3e04ca13,
+           import safe time-1.15:Data.Time.Calendar.Types 98cc5f6176dc555909c94ef62c9eb3d6
+             exports: {orphan_like: 6a0058bfb7c810e958c564161a58fb28 , imported avails: {implicit: 7fd8f3d2f4811dba0468a413996b426b}}
+             April 6db05d23ddbef24434a1df278dadce1f
+             August 370063f2c07a8adb56c8192f83b8f3d1
+             DayOfMonth 00f90a5641cfe7f45d8d6f88c5861f0c
+             DayOfYear 96257b727defa1b68715e38944c14709
+             December 0123c863a1bdbb10ff7ce1d4d2aef1fa
+             February 5234a8a8bb73a5fe47a40f309b3902e6
+             January 89aeeb28aad20f97a8f348d23c431f43
+             July 43872be5f3742fe72b9d3772ad207014
+             June dbf57d05d45577897f2fc52bef0ffe8e
+             March 0ae015c0047238510d7dcaf1848663d4
+             May 30d0948727d45b7f8ba174a042f379e8
+             MonthOfYear 687e9904bf3bbc8a92debae50cb93a9d
+             November 3bd59488a6c41ae3cd4d31f645f6b2f2
+             October 9e24496fe1e6ca542b6fb2a2ab739d0f
+             September 7b952ea8b08d063c9446d27f72136219
+             Year 23b18a55679d8bfa03293156da6ac2aa]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  JulianYearMonthDay
+  addJulianDurationClip
+  addJulianDurationRollOver
+  addJulianMonthsClip
+  addJulianMonthsRollOver
+  addJulianYearsClip
+  addJulianYearsRollOver
+  diffJulianDurationClip
+  diffJulianDurationRollOver
+  fromJulian
+  fromJulianValid
+  julianMonthLength
+  showJulian
+  toJulian
+  Data.Time.Calendar.JulianYearDay.fromJulianYearAndDay
+  Data.Time.Calendar.JulianYearDay.fromJulianYearAndDayValid
+  Data.Time.Calendar.JulianYearDay.isJulianLeapYear
+  Data.Time.Calendar.JulianYearDay.showJulianYearAndDay
+  Data.Time.Calendar.JulianYearDay.toJulianYearAndDay
+  Data.Time.Calendar.Types.April
+  Data.Time.Calendar.Types.August
+  Data.Time.Calendar.Types.December
+  Data.Time.Calendar.Types.February
+  Data.Time.Calendar.Types.January
+  Data.Time.Calendar.Types.July
+  Data.Time.Calendar.Types.June
+  Data.Time.Calendar.Types.March
+  Data.Time.Calendar.Types.May
+  Data.Time.Calendar.Types.November
+  Data.Time.Calendar.Types.October
+  Data.Time.Calendar.Types.September
+  Data.Time.Calendar.Types.DayOfMonth
+  Data.Time.Calendar.Types.DayOfYear
+  Data.Time.Calendar.Types.MonthOfYear
+  Data.Time.Calendar.Types.Year
+defaults:
+direct module dependencies: normal time-1.15:Data.Time.Calendar.CalendarDiffDays
+                            normal time-1.15:Data.Time.Calendar.Days
+                            normal time-1.15:Data.Time.Calendar.JulianYearDay
+                            normal time-1.15:Data.Time.Calendar.MonthDay
+                            normal time-1.15:Data.Time.Calendar.Private
+                            normal time-1.15:Data.Time.Calendar.Types
+boot module dependencies:
+direct package dependencies: (normal, base-4.22.0.0)
+plugin package dependencies:
+trusted package dependencies: base-4.22.0.0 deepseq-1.5.1.0
+                              ghc-internal-9.1400.0 template-haskell-2.24.0.0
+orphans: GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext
+family instance modules: Control.Applicative Data.Array.Byte
+                         Data.Complex Data.Functor.Compose Data.Functor.Product
+                         Data.Functor.Sum Data.Semigroup Control.DeepSeq
+                         GHC.Internal.Control.Arrow GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Data.Version GHC.Internal.ForeignSrcLang
+                         GHC.Internal.Functor.ZipList GHC.Internal.Generics
+                         GHC.Internal.IO.Exception GHC.Internal.IsList
+                         GHC.Internal.LanguageExtensions GHC.Internal.TH.Syntax
+                         Data.Time.Calendar.CalendarDiffDays Data.Time.Calendar.Days
+711bd65bfc3b71c13776db37966af81e
+  $bJulianYearMonthDay ::
+    Data.Time.Calendar.Types.Year
+    -> Data.Time.Calendar.Types.MonthOfYear
+    -> Data.Time.Calendar.Types.DayOfMonth
+    -> Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SL><1!P(L)><1!P(L)>,
+   Unfolding: Core: <vanilla> fromJulian]
+98eef86c5ad09788b5c9f3ff68d2924a
+  $mJulianYearMonthDay ::
+    forall {rep :: GHC.Internal.Types.RuntimeRep}
+           {r :: GHC.Internal.Prim.TYPE rep}.
+    Data.Time.Calendar.Days.Day
+    -> (Data.Time.Calendar.Types.Year
+        -> Data.Time.Calendar.Types.MonthOfYear
+        -> Data.Time.Calendar.Types.DayOfMonth
+        -> r)
+    -> ((# #) -> r)
+    -> r
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <ML><1C(1,C(1,C(1,L)))><A>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @rep :: GHC.Internal.Types.RuntimeRep
+                @r :: GHC.Internal.Prim.TYPE rep
+                (scrut['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day)
+                (cont['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.Year
+                                                   -> Data.Time.Calendar.Types.MonthOfYear
+                                                   -> Data.Time.Calendar.Types.DayOfMonth
+                                                   -> r)
+                (fail['GHC.Internal.Types.Many] :: (# #) -> r) ->
+              case toJulian scrut of wild { (,,) y m d -> cont y m d }]
+c39856744ba7d5d19d69c2b2f85e31fd
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+7dddba424619cd440e613fb81683ad3f
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+e6f5cf6d1d8835820211cf822810bed8
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Data.Time.Calendar.Julian"#]
+03cd21853cf4d4871a3e9ce4b2ac91d7
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+0b973e7cc6eec548e677ab8be477f901
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "time-1.15"#]
+44e37d05825644404bc29c82dd13e130
+  $waddJulianMonths ::
+    GHC.Internal.Bignum.Integer.Integer
+    -> Data.Time.Calendar.Days.Day
+    -> (# Data.Time.Calendar.Types.Year,
+          Data.Time.Calendar.Types.MonthOfYear,
+          Data.Time.Calendar.Types.DayOfMonth #)
+  [TagSig: <TagTuple[TagDunno, TagDunno, TagDunno]>,
+   LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <L><ML>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (n['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer)
+                (day['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day) ->
+              let {
+                ds :: (Data.Time.Calendar.Types.Year,
+                       Data.Time.Calendar.Types.MonthOfYear,
+                       Data.Time.Calendar.Types.DayOfMonth)
+                  NotJoinPoint []
+                = case $wtoJulian day of wild { (#,,#) ww ww1 ww2 ->
+                  (ww, ww1, ww2) }
+              } in
+              let {
+                m :: GHC.Internal.Bignum.Integer.Integer NotJoinPoint []
+                = case ds of wild { (,,) y m1 d ->
+                  case m1 of wild1 { GHC.Internal.Types.I# i ->
+                  GHC.Internal.Bignum.Integer.integerAdd
+                    (GHC.Internal.Bignum.Integer.IS i)
+                    n } }
+              } in
+              (# case ds of wild { (,,) y m1 d ->
+                 case GHC.Internal.Bignum.Integer.integerSub
+                        m
+                        addJulianMonthsClip2 of ds2 { DEFAULT ->
+                 GHC.Internal.Bignum.Integer.integerAdd
+                   y
+                   (GHC.Internal.Bignum.Integer.integerDiv
+                      ds2
+                      addJulianMonthsClip1) } },
+                 case GHC.Internal.Bignum.Integer.integerSub
+                        m
+                        addJulianMonthsClip2 of ds2 { DEFAULT ->
+                 case GHC.Internal.Bignum.Integer.integerToInt#
+                        (GHC.Internal.Bignum.Integer.integerMod
+                           ds2
+                           addJulianMonthsClip1) of ds1 { DEFAULT ->
+                 GHC.Internal.Types.I# (GHC.Internal.Prim.+# ds1 1#) } },
+                 case ds of wild { (,,) y m1 d -> d } #)]
+f2f9f2ddb45870374a689e548ab1e7a6
+  $wdiffJulianDurationClip ::
+    Data.Time.Calendar.Days.Day
+    -> Data.Time.Calendar.Days.Day
+    -> (# GHC.Internal.Bignum.Integer.Integer,
+          GHC.Internal.Bignum.Integer.Integer #)
+  [TagSig: <TagTuple[TagDunno, TagDunno]>,
+   LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <L><L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (day2['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day)
+                (day1['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day) ->
+              let {
+                ymAllowed :: Data.Time.Calendar.Types.Year NotJoinPoint []
+                = case day2 `cast` Data.Time.Calendar.Days.N:Day of x1 { DEFAULT ->
+                  case day1 `cast` Data.Time.Calendar.Days.N:Day of y1 { DEFAULT ->
+                  case $wtoJulian
+                         y1
+                           `cast`
+                         (Sym Data.Time.Calendar.Days.N:Day) of wild { (#,,#) ww ww1 ww2 ->
+                  case ww1 of wild1 { GHC.Internal.Types.I# ww3 ->
+                  case ww2 of wild2 { GHC.Internal.Types.I# ww4 ->
+                  case $wtoJulian
+                         x1
+                           `cast`
+                         (Sym Data.Time.Calendar.Days.N:Day) of wild3 { (#,,#) ww5 ww6 ww7 ->
+                  case ww6 of wild4 { GHC.Internal.Types.I# ww8 ->
+                  case ww7 of wild5 { GHC.Internal.Types.I# ww9 ->
+                  let {
+                    ymdiff :: Data.Time.Calendar.Types.Year NotJoinPoint []
+                    = GHC.Internal.Bignum.Integer.integerSub
+                        (GHC.Internal.Bignum.Integer.integerAdd
+                           (GHC.Internal.Bignum.Integer.integerMul ww5 addJulianMonthsClip1)
+                           (GHC.Internal.Bignum.Integer.IS ww8))
+                        (GHC.Internal.Bignum.Integer.integerAdd
+                           (GHC.Internal.Bignum.Integer.integerMul ww addJulianMonthsClip1)
+                           (GHC.Internal.Bignum.Integer.IS ww3))
+                  } in
+                  case GHC.Internal.Bignum.Integer.integerGe# x1 y1 of x2 {
+                    DEFAULT
+                    -> case GHC.Internal.Prim.<=# ww9 ww4 of lwild {
+                         DEFAULT
+                         -> GHC.Internal.Bignum.Integer.integerAdd
+                              ymdiff
+                              addJulianMonthsClip2
+                         1# -> ymdiff }
+                    1#
+                    -> case GHC.Internal.Prim.>=# ww9 ww4 of lwild {
+                         DEFAULT
+                         -> GHC.Internal.Bignum.Integer.integerSub
+                              ymdiff
+                              addJulianMonthsClip2
+                         1# -> ymdiff } } } } } } } } } }
+              } in
+              (# ymAllowed,
+                 GHC.Internal.Bignum.Integer.integerSub
+                   day2 `cast` Data.Time.Calendar.Days.N:Day
+                   (GHC.Internal.Bignum.Integer.integerAdd
+                      (addJulianMonthsClip ymAllowed day1)
+                        `cast`
+                      Data.Time.Calendar.Days.N:Day
+                      diffJulianDurationClip1) #)]
+a1597442b0c656753a043015b8e9e644
+  $wdiffJulianDurationRollOver ::
+    Data.Time.Calendar.Days.Day
+    -> Data.Time.Calendar.Days.Day
+    -> (# GHC.Internal.Bignum.Integer.Integer,
+          GHC.Internal.Bignum.Integer.Integer #)
+  StrWork([!, !])
+  [TagSig: <TagTuple[TagDunno, TagProper]>,
+   LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <1L><1L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (day2['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day)
+                (day1['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day) ->
+              case day2 `cast` Data.Time.Calendar.Days.N:Day of x1 { DEFAULT ->
+              case day1 `cast` Data.Time.Calendar.Days.N:Day of y1 { DEFAULT ->
+              let {
+                ymdiff :: Data.Time.Calendar.Types.Year NotJoinPoint []
+                = case $wtoJulian
+                         x1
+                           `cast`
+                         (Sym Data.Time.Calendar.Days.N:Day) of wild { (#,,#) ww ww1 ww2 ->
+                  case ww1 of wild1 { GHC.Internal.Types.I# i ->
+                  case $wtoJulian
+                         y1
+                           `cast`
+                         (Sym Data.Time.Calendar.Days.N:Day) of wild2 { (#,,#) ww3 ww4 ww5 ->
+                  case ww4 of wild3 { GHC.Internal.Types.I# i1 ->
+                  GHC.Internal.Bignum.Integer.integerSub
+                    (GHC.Internal.Bignum.Integer.integerAdd
+                       (GHC.Internal.Bignum.Integer.integerMul ww addJulianMonthsClip1)
+                       (GHC.Internal.Bignum.Integer.IS i))
+                    (GHC.Internal.Bignum.Integer.integerAdd
+                       (GHC.Internal.Bignum.Integer.integerMul ww3 addJulianMonthsClip1)
+                       (GHC.Internal.Bignum.Integer.IS i1)) } } } }
+              } in
+              let {
+                findpos :: GHC.Internal.Bignum.Integer.Integer
+                           -> (# GHC.Internal.Bignum.Integer.Integer,
+                                 GHC.Internal.Bignum.Integer.Integer #)
+                  JoinPoint(1) [Arity: 1, Strictness: <L>]
+                = \ (eta['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer)[OneShot] ->
+                  letrec {
+                    findpos1 :: GHC.Internal.Bignum.Integer.Integer
+                                -> (# GHC.Internal.Bignum.Integer.Integer,
+                                      GHC.Internal.Bignum.Integer.Integer #)
+                      JoinPoint(1) [Arity: 1, Strictness: <L>]
+                    = \ (mdiff['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer) ->
+                      case GHC.Internal.Bignum.Integer.integerSub
+                             x1
+                             (GHC.Internal.Bignum.Integer.integerAdd
+                                (addJulianMonthsRollOver
+                                   mdiff
+                                   y1 `cast` (Sym Data.Time.Calendar.Days.N:Day))
+                                  `cast`
+                                Data.Time.Calendar.Days.N:Day
+                                diffJulianDurationClip1) of x2 {
+                        GHC.Internal.Bignum.Integer.IS x
+                        -> case GHC.Internal.Prim.>=# x 0# of x3 {
+                             DEFAULT -> findpos1 (GHC.Internal.Enum.$fEnumInteger_$cpred mdiff)
+                             1# -> (# mdiff, x2 #) }
+                        GHC.Internal.Bignum.Integer.IP x -> (# mdiff, x2 #)
+                        GHC.Internal.Bignum.Integer.IN x
+                        -> findpos1 (GHC.Internal.Enum.$fEnumInteger_$cpred mdiff) }
+                  } in
+                  findpos1 eta
+              } in
+              case GHC.Internal.Bignum.Integer.integerGe# x1 y1 of x2 {
+                DEFAULT
+                -> case GHC.Internal.Bignum.Integer.integerSub
+                          x1
+                          (GHC.Internal.Bignum.Integer.integerAdd
+                             (addJulianMonthsRollOver
+                                ymdiff
+                                y1 `cast` (Sym Data.Time.Calendar.Days.N:Day))
+                               `cast`
+                             Data.Time.Calendar.Days.N:Day
+                             diffJulianDurationClip1) of x4 {
+                     GHC.Internal.Bignum.Integer.IS x
+                     -> case GHC.Internal.Prim.<=# x 0# of x5 {
+                          DEFAULT -> findpos (GHC.Internal.Enum.$fEnumInteger_$csucc ymdiff)
+                          1# -> (# ymdiff, x4 #) }
+                     GHC.Internal.Bignum.Integer.IP x
+                     -> findpos (GHC.Internal.Enum.$fEnumInteger_$csucc ymdiff)
+                     GHC.Internal.Bignum.Integer.IN x -> (# ymdiff, x4 #) }
+                1# -> findpos ymdiff } } }]
+86b850fa719115aca5166b7b683174de
+  $wfromJulian ::
+    Data.Time.Calendar.Types.Year
+    -> GHC.Internal.Prim.Int#
+    -> GHC.Internal.Prim.Int#
+    -> Data.Time.Calendar.Days.Day
+  StrWork([!])
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3, Strictness: <SL><L><L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (year['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.Year)
+                (ww['GHC.Internal.Types.Many] :: GHC.Internal.Prim.Int#)
+                (ww1['GHC.Internal.Types.Many] :: GHC.Internal.Prim.Int#) ->
+              case Data.Time.Calendar.MonthDay.$wmonthAndDayToDayOfYear
+                     (case year of ds2 { DEFAULT ->
+                      case GHC.Internal.Bignum.Integer.integerMod
+                             ds2
+                             Data.Time.Calendar.JulianYearDay.fromJulianYearAndDay2 of x1 {
+                        DEFAULT -> GHC.Internal.Types.False
+                        GHC.Internal.Bignum.Integer.IS x
+                        -> case x of wild {
+                             DEFAULT -> GHC.Internal.Types.False
+                             0# -> GHC.Internal.Types.True } } })
+                     ww
+                     ww1 of ww2 { DEFAULT ->
+              Data.Time.Calendar.JulianYearDay.$wfromJulianYearAndDay year ww2 }]
+95f97775018e67beb24aebca9a1d3e29
+  $wfromJulianValid ::
+    Data.Time.Calendar.Types.Year
+    -> GHC.Internal.Prim.Int#
+    -> Data.Time.Calendar.Types.DayOfMonth
+    -> GHC.Internal.Maybe.Maybe Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3, Strictness: <L><L><ML>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (year['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.Year)
+                (ww['GHC.Internal.Types.Many] :: GHC.Internal.Prim.Int#)
+                (day['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.DayOfMonth) ->
+              case Data.Time.Calendar.MonthDay.$wmonthAndDayToDayOfYearValid
+                     (case year of ds2 { DEFAULT ->
+                      case GHC.Internal.Bignum.Integer.integerMod
+                             ds2
+                             Data.Time.Calendar.JulianYearDay.fromJulianYearAndDay2 of x1 {
+                        DEFAULT -> GHC.Internal.Types.False
+                        GHC.Internal.Bignum.Integer.IS x
+                        -> case x of wild {
+                             DEFAULT -> GHC.Internal.Types.False
+                             0# -> GHC.Internal.Types.True } } })
+                     ww
+                     day of wild {
+                GHC.Internal.Maybe.Nothing
+                -> GHC.Internal.Maybe.Nothing @Data.Time.Calendar.Days.Day
+                GHC.Internal.Maybe.Just x
+                -> Data.Time.Calendar.JulianYearDay.fromJulianYearAndDayValid
+                     year
+                     x }]
+481745a49c9dadcc0d567134d89742ce
+  $wtoJulian ::
+    Data.Time.Calendar.Days.Day
+    -> (# Data.Time.Calendar.Types.Year,
+          Data.Time.Calendar.Types.MonthOfYear,
+          Data.Time.Calendar.Types.DayOfMonth #)
+  [TagSig: <TagTuple[TagDunno, TagDunno, TagDunno]>,
+   LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <ML>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (date['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day) ->
+              let {
+                ds :: (Data.Time.Calendar.Types.Year,
+                       Data.Time.Calendar.Types.DayOfYear)
+                  NotJoinPoint []
+                = case Data.Time.Calendar.JulianYearDay.$wtoJulianYearAndDay
+                         date of wild { (#,#) ww ww1 ->
+                  (ww, ww1) }
+              } in
+              let {
+                year :: Data.Time.Calendar.Types.Year NotJoinPoint []
+                = case ds of wild { (,) year1 yd -> year1 }
+              } in
+              let {
+                ds1 :: (Data.Time.Calendar.Types.MonthOfYear,
+                        Data.Time.Calendar.Types.DayOfMonth)
+                  NotJoinPoint []
+                = case Data.Time.Calendar.MonthDay.$wdayOfYearToMonthAndDay
+                         (case year of ds2 { DEFAULT ->
+                          case GHC.Internal.Bignum.Integer.integerMod
+                                 ds2
+                                 Data.Time.Calendar.JulianYearDay.fromJulianYearAndDay2 of x1 {
+                            DEFAULT -> GHC.Internal.Types.False
+                            GHC.Internal.Bignum.Integer.IS x
+                            -> case x of wild {
+                                 DEFAULT -> GHC.Internal.Types.False
+                                 0# -> GHC.Internal.Types.True } } })
+                         (case ds of wild { (,) year1 yd -> yd }) of wild { (#,#) ww ww1 ->
+                  (ww, ww1) }
+              } in
+              (# year, case ds1 of wild { (,) month day -> month },
+                 case ds1 of wild { (,) month day -> day } #)]
+5dbe731be4a80c7f3c20ed228291e6c2
+  pattern JulianYearMonthDay
+    :: Data.Time.Calendar.Types.Year
+       -> Data.Time.Calendar.Types.MonthOfYear
+       -> Data.Time.Calendar.Types.DayOfMonth
+       -> Data.Time.Calendar.Days.Day
+dd310b5cd2d306c9ae7f6760df0f15ee
+  addJulianDurationClip ::
+    Data.Time.Calendar.CalendarDiffDays.CalendarDiffDays
+    -> Data.Time.Calendar.Days.Day -> Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(L,SL)><ML>,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: Data.Time.Calendar.CalendarDiffDays.CalendarDiffDays)
+                (day['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day) ->
+              case ds of wild { Data.Time.Calendar.CalendarDiffDays.CalendarDiffDays m d ->
+              (GHC.Internal.Bignum.Integer.integerAdd
+                 (addJulianMonthsClip m day) `cast` Data.Time.Calendar.Days.N:Day
+                 d)
+                `cast`
+              (Sym Data.Time.Calendar.Days.N:Day) }]
+55ae2187c99463fe5a4ce17f0c2d85f8
+  addJulianDurationRollOver ::
+    Data.Time.Calendar.CalendarDiffDays.CalendarDiffDays
+    -> Data.Time.Calendar.Days.Day -> Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(L,SL)><ML>,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: Data.Time.Calendar.CalendarDiffDays.CalendarDiffDays)
+                (day['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day) ->
+              case ds of wild { Data.Time.Calendar.CalendarDiffDays.CalendarDiffDays m d ->
+              (GHC.Internal.Bignum.Integer.integerAdd
+                 (addJulianMonthsRollOver m day)
+                   `cast`
+                 Data.Time.Calendar.Days.N:Day
+                 d)
+                `cast`
+              (Sym Data.Time.Calendar.Days.N:Day) }]
+19f4f4d6127bc42596be7e2b6bcb6cb5
+  addJulianMonthsClip ::
+    GHC.Internal.Bignum.Integer.Integer
+    -> Data.Time.Calendar.Days.Day -> Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <L><ML>,
+   Unfolding: Core: <vanilla>
+              \ (n['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer)
+                (day['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day) ->
+              case $waddJulianMonths n day of wild { (#,,#) ww ww1 ww2 ->
+              case ww1 of wild1 { GHC.Internal.Types.I# ww3 ->
+              case ww2 of wild2 { GHC.Internal.Types.I# ww4 ->
+              case Data.Time.Calendar.MonthDay.$wmonthAndDayToDayOfYear
+                     (case ww of ds2 { DEFAULT ->
+                      case GHC.Internal.Bignum.Integer.integerMod
+                             ds2
+                             Data.Time.Calendar.JulianYearDay.fromJulianYearAndDay2 of x1 {
+                        DEFAULT -> GHC.Internal.Types.False
+                        GHC.Internal.Bignum.Integer.IS x
+                        -> case x of wild3 {
+                             DEFAULT -> GHC.Internal.Types.False
+                             0# -> GHC.Internal.Types.True } } })
+                     ww3
+                     ww4 of ww5 { DEFAULT ->
+              Data.Time.Calendar.JulianYearDay.$wfromJulianYearAndDay
+                ww
+                ww5 } } } }]
+ef46c9680d308a007d864f5c99eefc86
+  addJulianMonthsClip1 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 12#]
+f6fbf3446a4f016dd3842529287058a1
+  addJulianMonthsClip2 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 1#]
+4f6446b465cbe1006ef47c31c6f0f731
+  addJulianMonthsRollOver ::
+    GHC.Internal.Bignum.Integer.Integer
+    -> Data.Time.Calendar.Days.Day -> Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2, Strictness: <L><ML>,
+   Unfolding: Core: <vanilla>
+              \ (n['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer)
+                (day['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day) ->
+              case $waddJulianMonths n day of wild { (#,,#) ww ww1 ww2 ->
+              case ww1 of wild1 { GHC.Internal.Types.I# ww3 ->
+              case Data.Time.Calendar.MonthDay.$wmonthAndDayToDayOfYear
+                     (case ww of ds2 { DEFAULT ->
+                      case GHC.Internal.Bignum.Integer.integerMod
+                             ds2
+                             Data.Time.Calendar.JulianYearDay.fromJulianYearAndDay2 of x1 {
+                        DEFAULT -> GHC.Internal.Types.False
+                        GHC.Internal.Bignum.Integer.IS x
+                        -> case x of wild2 {
+                             DEFAULT -> GHC.Internal.Types.False
+                             0# -> GHC.Internal.Types.True } } })
+                     ww3
+                     1# of ww4 { DEFAULT ->
+              case ww2 of wild2 { GHC.Internal.Types.I# i ->
+              (GHC.Internal.Bignum.Integer.integerAdd
+                 (Data.Time.Calendar.JulianYearDay.$wfromJulianYearAndDay ww ww4)
+                   `cast`
+                 Data.Time.Calendar.Days.N:Day
+                 (GHC.Internal.Bignum.Integer.integerSub
+                    (GHC.Internal.Bignum.Integer.IS i)
+                    addJulianMonthsClip2))
+                `cast`
+              (Sym Data.Time.Calendar.Days.N:Day) } } } }]
+6ed1d3ba46666c97f71f0ad2bfd19b30
+  addJulianYearsClip ::
+    GHC.Internal.Bignum.Integer.Integer
+    -> Data.Time.Calendar.Days.Day -> Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <ML>,
+   Unfolding: Core: <vanilla>
+              \ (n['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer) ->
+              addJulianMonthsClip
+                (GHC.Internal.Bignum.Integer.integerMul n addJulianMonthsClip1)]
+a9f2da33aab5890c09bd8b400abc59bc
+  addJulianYearsRollOver ::
+    GHC.Internal.Bignum.Integer.Integer
+    -> Data.Time.Calendar.Days.Day -> Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <ML>,
+   Unfolding: Core: <vanilla>
+              \ (n['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer) ->
+              addJulianMonthsRollOver
+                (GHC.Internal.Bignum.Integer.integerMul n addJulianMonthsClip1)]
+7aab45c725a5c2cd7d1bf8ea83846f83
+  diffJulianDurationClip ::
+    Data.Time.Calendar.Days.Day
+    -> Data.Time.Calendar.Days.Day
+    -> Data.Time.Calendar.CalendarDiffDays.CalendarDiffDays
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <L><L>, CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (day2['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day)
+                (day1['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day) ->
+              case $wdiffJulianDurationClip day2 day1 of wild { (#,#) ww ww1 ->
+              Data.Time.Calendar.CalendarDiffDays.CalendarDiffDays ww ww1 }]
+d0f41a7576035e63d9240834be33f830
+  diffJulianDurationClip1 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 0#]
+1fceaa05fbc8a5eeab40eaaabec89db5
+  diffJulianDurationRollOver ::
+    Data.Time.Calendar.Days.Day
+    -> Data.Time.Calendar.Days.Day
+    -> Data.Time.Calendar.CalendarDiffDays.CalendarDiffDays
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1L><1L>, CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (day2['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day)
+                (day1['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day) ->
+              case $wdiffJulianDurationRollOver
+                     day2
+                     day1 of wild { (#,#) ww ww1 ->
+              Data.Time.Calendar.CalendarDiffDays.CalendarDiffDays ww ww1 }]
+c985767ac8951b6c162e1a89d5c18c5d
+  fromJulian ::
+    Data.Time.Calendar.Types.Year
+    -> Data.Time.Calendar.Types.MonthOfYear
+    -> Data.Time.Calendar.Types.DayOfMonth
+    -> Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SL><1!P(L)><1!P(L)>, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ (year['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.Year)
+                (month['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.MonthOfYear)
+                (day['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.DayOfMonth) ->
+              case month of wild { GHC.Internal.Types.I# ww ->
+              case day of wild1 { GHC.Internal.Types.I# ww1 ->
+              $wfromJulian year ww ww1 } }]
+78e943edbd788513fe157f3d03eab79f
+  fromJulianValid ::
+    Data.Time.Calendar.Types.Year
+    -> Data.Time.Calendar.Types.MonthOfYear
+    -> Data.Time.Calendar.Types.DayOfMonth
+    -> GHC.Internal.Maybe.Maybe Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <L><1!P(L)><ML>, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ (year['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.Year)
+                (month['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.MonthOfYear)
+                (day['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.DayOfMonth) ->
+              case month of wild { GHC.Internal.Types.I# ww ->
+              $wfromJulianValid year ww day }]
+ae45af8388077d9f364ad6a26a8a9e83
+  julianMonthLength ::
+    Data.Time.Calendar.Types.Year
+    -> Data.Time.Calendar.Types.MonthOfYear
+    -> Data.Time.Calendar.Types.DayOfMonth
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <ML>,
+   Unfolding: Core: <vanilla>
+              \ (year['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.Year) ->
+              let {
+                lvl :: Data.Time.Calendar.Types.DayOfMonth NotJoinPoint []
+                = case year of ds2 { DEFAULT ->
+                  case GHC.Internal.Bignum.Integer.integerMod
+                         ds2
+                         Data.Time.Calendar.JulianYearDay.fromJulianYearAndDay2 of x1 {
+                    DEFAULT -> Data.Time.Calendar.MonthDay.dayOfYearToMonthAndDay17
+                    GHC.Internal.Bignum.Integer.IS x
+                    -> case x of wild {
+                         DEFAULT -> Data.Time.Calendar.MonthDay.dayOfYearToMonthAndDay17
+                         0# -> Data.Time.Calendar.MonthDay.dayOfYearToMonthAndDay16 } } }
+              } in
+              let {
+                lvl1 :: [Data.Time.Calendar.Types.DayOfMonth] NotJoinPoint []
+                = GHC.Internal.Types.:
+                    @Data.Time.Calendar.Types.DayOfMonth
+                    lvl
+                    Data.Time.Calendar.MonthDay.dayOfYearToMonthAndDay4
+              } in
+              let {
+                lvl2 :: [Data.Time.Calendar.Types.DayOfMonth] NotJoinPoint []
+                = GHC.Internal.Types.:
+                    @Data.Time.Calendar.Types.DayOfMonth
+                    Data.Time.Calendar.MonthDay.dayOfYearToMonthAndDay14
+                    lvl1
+              } in
+              \ (month'['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.MonthOfYear) ->
+              case month' of wild { GHC.Internal.Types.I# x ->
+              let {
+                $j :: GHC.Internal.Prim.Int# -> Data.Time.Calendar.Types.DayOfMonth
+                  JoinPoint(1) [Arity: 1, Strictness: <L>]
+                = \ (x1['GHC.Internal.Types.Many] :: GHC.Internal.Prim.Int#)[OneShot] ->
+                  GHC.Internal.List.$w!!
+                    @Data.Time.Calendar.Types.DayOfMonth
+                    (GHC.Internal.Classes.C:IP
+                       @"callStack"
+                       @GHC.Internal.Stack.Types.CallStack
+                       Data.Time.Calendar.MonthDay.monthAndDayToDayOfYear1)
+                    lvl2
+                    (GHC.Internal.Prim.-# x1 1#)
+              } in
+              case GHC.Internal.Prim.<# x 1# of lwild {
+                DEFAULT
+                -> case GHC.Internal.Prim.># x 12# of lwild1 {
+                     DEFAULT -> $j x 1# -> $j 12# }
+                1# -> $j 1# } }]
+14882bd882a0a25eab961a5775c43657
+  showJulian ::
+    Data.Time.Calendar.Days.Day -> GHC.Internal.Base.String
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <ML>,
+   Unfolding: Core: <vanilla>
+              \ (date['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day) ->
+              case $wtoJulian date of wild { (#,,#) ww ww1 ww2 ->
+              GHC.Internal.Base.++
+                @GHC.Internal.Types.Char
+                (Data.Time.Calendar.Private.$fShowPaddedInteger_$cshowPaddedNum
+                   Data.Time.Calendar.Private.show9
+                   ww)
+                (GHC.Internal.CString.unpackAppendCString#
+                   showJulian1
+                   (case ww1 of wild1 { GHC.Internal.Types.I# ww3 ->
+                    GHC.Internal.Base.++
+                      @GHC.Internal.Types.Char
+                      (Data.Time.Calendar.Private.$w$cshowPaddedNum
+                         Data.Time.Calendar.Private.show1
+                         ww3)
+                      (GHC.Internal.CString.unpackAppendCString#
+                         showJulian1
+                         (case ww2 of wild2 { GHC.Internal.Types.I# ww4 ->
+                          Data.Time.Calendar.Private.$w$cshowPaddedNum
+                            Data.Time.Calendar.Private.show1
+                            ww4 })) })) }]
+85c216a34aadf8570859e32d008edf8b
+  showJulian1 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "-"#]
+3ee31318cfe67b0726d83ef81f917541
+  toJulian ::
+    Data.Time.Calendar.Days.Day
+    -> (Data.Time.Calendar.Types.Year,
+        Data.Time.Calendar.Types.MonthOfYear,
+        Data.Time.Calendar.Types.DayOfMonth)
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <ML>, CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (date['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day) ->
+              case $wtoJulian date of wild { (#,,#) ww ww1 ww2 ->
+              (ww, ww1, ww2) }]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: safe
+require own pkg trusted: False
+COMPLETE: [JulianYearMonthDay]
+docs:
+  Nothing
+extensible fields:
+

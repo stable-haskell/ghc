@@ -1,0 +1,255 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Data.Time.Calendar.Easter [self-recomp] 9140
+  ABI hash: 71dee4bb9373652c2a2a6991780a3f20
+  interface hash: 523bf1e6269abc768e68587992762da4
+  export avails hash: 50084afce6bd16f93bbbd7f92a15d9c9
+  orphan-like hash: 14ad7e95e0b6b3d950d88764dcceec82
+Self-Recomp
+  src hash: 9b0dd7595adf0be3949422abffe8af1f
+  flags: fingerprint: 834bceeb1c424f0d72930120ea95fa84
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import safe Prelude a6a4bc16907072e3734a0dac8c24457c,
+           import safe GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,
+           import safe GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,
+           import safe GHC.Internal.Num 52a15cc6290a9f52be9108ca5ea13d6e,
+           import safe GHC.Internal.Real db735ff2933c937dc48d6dde9e84ee33,
+           import safe time-1.15:Data.Time.Calendar c28f1f0a58aded7f07081ab422ffdf89
+             exports: {orphan_like: 14ad7e95e0b6b3d950d88764dcceec82 , imported avails: {implicit: aafef5c5e7346be0460edefcc8d47db5}},
+           import safe time-1.15:Data.Time.Calendar.Days 9f075013fd378b95c6ec2ae618170726
+             Day 9ac1e7c0a7872430fcba7cc120049291
+             addDays cfa1c16c96de93344583fc0500e39e7e
+             toModifiedJulianDay a6a36dcc8427e5dc6191f33694aab98a,
+           import safe time-1.15:Data.Time.Calendar.Gregorian 554ff2b74fd499140b8ebebce453fea0
+             fromGregorian a3fa8fd85783dc2e7ac3e000856fbe2c,
+           import safe time-1.15:Data.Time.Calendar.Julian 64305a8afa22c6bfbd25eee2b2ace68c
+             exports: {orphan_like: ffe9b47036a5c78f285676deb3d402c6 , imported avails: {implicit: ee96604567d5b2bd10c5371cbcbdf795}}
+             fromJulian c985767ac8951b6c162e1a89d5c18c5d,
+           import safe time-1.15:Data.Time.Calendar.Types 98cc5f6176dc555909c94ef62c9eb3d6
+             Year 23b18a55679d8bfa03293156da6ac2aa]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  gregorianEaster
+  gregorianPaschalMoon
+  orthodoxEaster
+  orthodoxPaschalMoon
+  sundayAfter
+defaults:
+direct module dependencies: normal time-1.15:Data.Time.Calendar
+                            normal time-1.15:Data.Time.Calendar.Julian
+boot module dependencies:
+direct package dependencies: (normal, base-4.22.0.0)
+plugin package dependencies:
+trusted package dependencies: base-4.22.0.0 deepseq-1.5.1.0
+                              ghc-internal-9.1400.0 template-haskell-2.24.0.0
+orphans: GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext
+         Data.Time.Calendar.Gregorian Data.Time.Format.Format.Instances
+         Data.Time.Format.ISO8601 Data.Time.Format.Parse
+         Data.Time.Format.Parse.Instances
+         Data.Time.LocalTime.Internal.LocalTime
+         Data.Time.LocalTime.Internal.ZonedTime
+family instance modules: Control.Applicative Data.Array.Byte
+                         Data.Complex Data.Functor.Compose Data.Functor.Product
+                         Data.Functor.Sum Data.Semigroup Control.DeepSeq
+                         GHC.Internal.Control.Arrow GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Data.Version GHC.Internal.ForeignSrcLang
+                         GHC.Internal.Functor.ZipList GHC.Internal.Generics
+                         GHC.Internal.IO.Exception GHC.Internal.IsList
+                         GHC.Internal.LanguageExtensions GHC.Internal.TH.Syntax
+                         Data.Time.Calendar.CalendarDiffDays Data.Time.Calendar.Days
+                         Data.Time.Calendar.Month Data.Time.Calendar.Quarter
+                         Data.Time.Calendar.Week Data.Time.Clock.Internal.SystemTime
+                         Data.Time.Clock.Internal.UTCTime
+                         Data.Time.Clock.Internal.UniversalTime
+                         Data.Time.LocalTime.Internal.CalendarDiffTime
+                         Data.Time.LocalTime.Internal.LocalTime
+                         Data.Time.LocalTime.Internal.TimeOfDay
+                         Data.Time.LocalTime.Internal.TimeZone
+                         Data.Time.LocalTime.Internal.ZonedTime
+5a276e84eb9059af136b4c1e43ec4b03
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+6736eb11dc7fde7e174b87a63f84d4ce
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+b6dc60fdde1b195260e7d3d50cb618fa
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Data.Time.Calendar.Easter"#]
+c76c863321bf977d3d78746f2a75d9a9
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+8b9ecb5a2e32b84fd6379eb0300ef79b
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "time-1.15"#]
+5dc3db997d7b1217f5480dac9b9dbce4
+  gregorianEaster ::
+    Data.Time.Calendar.Types.Year -> Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <SL>,
+   Unfolding: Core: <vanilla>
+              gregorianEaster1
+                `cast`
+              (<Data.Time.Calendar.Types.Year>_R
+               %<'GHC.Internal.Types.Many>_N ->_R Sym Data.Time.Calendar.Days.N:Day)]
+3d74c7a1d7afb28c4a3e7337720ee7fa
+  gregorianEaster1 ::
+    Data.Time.Calendar.Types.Year
+    -> GHC.Internal.Bignum.Integer.Integer
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <SL>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.Year) ->
+              gregorianEaster2 (gregorianPaschalMoon x)]
+692487a0d581f3a432ab290a03efec98
+  gregorianEaster2 ::
+    Data.Time.Calendar.Days.Day -> GHC.Internal.Bignum.Integer.Integer
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <SL>,
+   Unfolding: Core: <vanilla>
+              \ (day['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day) ->
+              case GHC.Internal.Bignum.Integer.integerAdd
+                     day `cast` Data.Time.Calendar.Days.N:Day
+                     gregorianEaster4 of ds2 { DEFAULT ->
+              GHC.Internal.Bignum.Integer.integerAdd
+                day `cast` Data.Time.Calendar.Days.N:Day
+                (GHC.Internal.Bignum.Integer.integerSub
+                   gregorianEaster3
+                   (GHC.Internal.Bignum.Integer.integerMod ds2 gregorianEaster3)) }]
+a482f3e110e2c995195422e072782673
+  gregorianEaster3 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 7#]
+65dac71151ae4239b1dd673c2ee98372
+  gregorianEaster4 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 3#]
+1fc6c05256f2d7a817f849497276a007
+  gregorianPaschalMoon ::
+    Data.Time.Calendar.Types.Year -> Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <SL>]
+747bd800d400863c649427cd784a0975
+  orthodoxEaster ::
+    Data.Time.Calendar.Types.Year -> Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <SL>,
+   Unfolding: Core: <vanilla>
+              orthodoxEaster1
+                `cast`
+              (<Data.Time.Calendar.Types.Year>_R
+               %<'GHC.Internal.Types.Many>_N ->_R Sym Data.Time.Calendar.Days.N:Day)]
+40ab77bcf39345b2e37cadfa58eb66a9
+  orthodoxEaster1 ::
+    Data.Time.Calendar.Types.Year
+    -> GHC.Internal.Bignum.Integer.Integer
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <SL>,
+   Unfolding: Core: <vanilla>
+              \ (x['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.Year) ->
+              gregorianEaster2
+                (orthodoxEaster2 x) `cast` (Sym Data.Time.Calendar.Days.N:Day)]
+49962324d7888cf59c4c6d42a74887e2
+  orthodoxEaster2 ::
+    Data.Time.Calendar.Types.Year
+    -> GHC.Internal.Bignum.Integer.Integer
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <SL>,
+   Unfolding: Core: <vanilla>
+              \ (year['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.Year) ->
+              let {
+                $j :: Data.Time.Calendar.Types.Year
+                      -> GHC.Internal.Bignum.Integer.Integer
+                  JoinPoint(1) [Arity: 1, Strictness: <SL>]
+                = \ (arg['GHC.Internal.Types.Many] :: Data.Time.Calendar.Types.Year)[OneShot] ->
+                  case GHC.Internal.Bignum.Integer.integerAdd
+                         orthodoxEaster7
+                         (GHC.Internal.Bignum.Integer.integerMul
+                            orthodoxEaster6
+                            (GHC.Internal.Bignum.Integer.integerMod
+                               year
+                               orthodoxEaster5)) of ds2 { DEFAULT ->
+                  GHC.Internal.Bignum.Integer.integerAdd
+                    (Data.Time.Calendar.Julian.$wfromJulian arg 4# 19#)
+                      `cast`
+                    Data.Time.Calendar.Days.N:Day
+                    (GHC.Internal.Bignum.Integer.integerNegate
+                       (GHC.Internal.Bignum.Integer.integerMod ds2 orthodoxEaster4)) }
+              } in
+              case year of x1 {
+                GHC.Internal.Bignum.Integer.IS x
+                -> case GHC.Internal.Prim.># x 0# of x2 {
+                     DEFAULT
+                     -> $j (GHC.Internal.Bignum.Integer.integerSub x1 orthodoxEaster3)
+                     1# -> $j x1 }
+                GHC.Internal.Bignum.Integer.IP x -> $j x1
+                GHC.Internal.Bignum.Integer.IN x
+                -> $j
+                     (GHC.Internal.Bignum.Integer.integerSub x1 orthodoxEaster3) }]
+3c5f23f7fb0c3edf704aac334e7776d0
+  orthodoxEaster3 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 1#]
+6c42da59c48f08470c0145fb9a8984e8
+  orthodoxEaster4 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 30#]
+396d5afa6c315a2762ba013b0f6e1eb9
+  orthodoxEaster5 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 19#]
+947509623cdb0bcaaa281a07b7ec4ca8
+  orthodoxEaster6 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 11#]
+cfab1f21cd8887375571d3055e953b4b
+  orthodoxEaster7 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 14#]
+53ee3dd2c08296213a0d5e3e40a245c8
+  orthodoxPaschalMoon ::
+    Data.Time.Calendar.Types.Year -> Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <SL>,
+   Unfolding: Core: <vanilla>
+              orthodoxEaster2
+                `cast`
+              (<Data.Time.Calendar.Types.Year>_R
+               %<'GHC.Internal.Types.Many>_N ->_R Sym Data.Time.Calendar.Days.N:Day)]
+36ab5469396de98f868414d4b9e3ea7a
+  sundayAfter ::
+    Data.Time.Calendar.Days.Day -> Data.Time.Calendar.Days.Day
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <SL>,
+   Unfolding: Core: <vanilla>
+              gregorianEaster2
+                `cast`
+              (<Data.Time.Calendar.Days.Day>_R
+               %<'GHC.Internal.Types.Many>_N ->_R Sym Data.Time.Calendar.Days.N:Day)]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: safe
+require own pkg trusted: True
+docs:
+  Nothing
+extensible fields:
+

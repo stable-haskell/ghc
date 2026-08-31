@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5752,
+  "file_count": 5830,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 155613,
-      "sha256": "3ed2cc9f32db6578e7e273b8a78cb3587c9c31d9a018ee0a47c42130cb75cd40"
+      "bytes": 156063,
+      "sha256": "b3160218c5360b6f3b817b00b2f31a2b54606916beaade3090086fcd7a254946"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -27303,6 +27303,396 @@
       "path": "oracle/0001/evidence/2026-08-31T254000Z-0020-rev49-c3-simple-include-stage2-seed-census-review/review.json",
       "bytes": 6652,
       "sha256": "e4455359bafb8e604cc4283d913af5d90c01ba6df0797fb7137a802ba3096de3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/README.md",
+      "bytes": 993,
+      "sha256": "c46a5d4a821cf4293448ee19198aa96d4ae8512bbb7000664ce1c974b3ffa994"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/SHA256SUMS",
+      "bytes": 7016,
+      "sha256": "c69ffb97d2b663b44a4b5c77ad5e9bcff14447d8718457bddee10ea7fa2aad7f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/channel-map.json",
+      "bytes": 5811,
+      "sha256": "93b6067b13e86d84884762f5b6779c4e7298c0e3c01bf23f9b8f886146a9e432"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/conclusion.json",
+      "bytes": 6968,
+      "sha256": "1d20641147fd5024e623f3a4db28653012b3c12415909c62332c16cfdad16f11"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/controls-from-253-and-local.json",
+      "bytes": 9536,
+      "sha256": "cb825d85492f497a8fc9b2109dfac37f3ad530047b91d19a9ffcdc22346cde74"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/experiment-summary.json",
+      "bytes": 8649,
+      "sha256": "0cc6678413d5d453fafa5ac8c094a14f964b24500bbd5e19f597d6cdffcc0fde"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/extended-independent-roots.json",
+      "bytes": 12423,
+      "sha256": "c83c355832071d6ec48badd2386bac4b6e10961a3445cfdab3508bb99e5a67fa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/00-baseline.norm.txt",
+      "bytes": 28755,
+      "sha256": "9824bb45fd03a214bafe6391a40c5e1bc76de6f8e717dc9eab4b50fe9c17328a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/00-baseline.txt",
+      "bytes": 28779,
+      "sha256": "0becd7ce22a43b5f23058368a4426a3705f9eee201aaefbfd9d4d1cbd809b74b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/00-check.norm.txt",
+      "bytes": 28755,
+      "sha256": "47c5a83236e563528c4d063ae5f9cbf6b0ed6b3d583125db27d3d025f07f560b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/00-check.txt",
+      "bytes": 28779,
+      "sha256": "7106e3ed960d8e0284082ac52fc0f2f737431752df3e6091ce57f9c638494690"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/01-baseline.norm.txt",
+      "bytes": 80882,
+      "sha256": "2fa62730302d55fcb5fe16709461857e4e3f2efa91c2f5440ddca6d4e52e01c0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/01-baseline.txt",
+      "bytes": 80906,
+      "sha256": "716f6ca62a7aed7a63516a54ebc73ac6f13f8ce8738f9b8d1ff3931642b0f3d0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/01-check.norm.txt",
+      "bytes": 80882,
+      "sha256": "e4d11039e6d70a7533447dd950fac04992fb1c89f04f714d11ff0a0a34a93834"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/01-check.txt",
+      "bytes": 80906,
+      "sha256": "d2c0b20ac5f9d1b526c3e65d9a839d229e0804a6172f1c756832fe3ab83ccbf8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/02-baseline.norm.txt",
+      "bytes": 12698,
+      "sha256": "09c75de9e6a535c98ce82520e68b2da4bd2aa6665ee83dade6a6036bdba07977"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/02-baseline.txt",
+      "bytes": 12698,
+      "sha256": "09c75de9e6a535c98ce82520e68b2da4bd2aa6665ee83dade6a6036bdba07977"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/02-check.norm.txt",
+      "bytes": 12698,
+      "sha256": "a0a904363cd75b9ab2397b43f28e2feae7202b5dcf9b06c464d7b346364008b4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/02-check.txt",
+      "bytes": 12698,
+      "sha256": "a0a904363cd75b9ab2397b43f28e2feae7202b5dcf9b06c464d7b346364008b4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/03-baseline.norm.txt",
+      "bytes": 40988,
+      "sha256": "b0f4c5a92f35aaff934c7ef3ef711f1f5a70cd449e920d119bb393b274740217"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/03-baseline.txt",
+      "bytes": 40988,
+      "sha256": "b0f4c5a92f35aaff934c7ef3ef711f1f5a70cd449e920d119bb393b274740217"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/03-check.norm.txt",
+      "bytes": 40988,
+      "sha256": "da958f6db444b910282dbd75c39d5b9d72874d7ef64c2f28126eeea2815cd9e3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/03-check.txt",
+      "bytes": 40988,
+      "sha256": "da958f6db444b910282dbd75c39d5b9d72874d7ef64c2f28126eeea2815cd9e3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/04-baseline.norm.txt",
+      "bytes": 39589,
+      "sha256": "7cd257982ef9e0aba5ec164b85c787e50b8a366fc46c97c82b2d1c7bc545edf8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/04-baseline.txt",
+      "bytes": 39589,
+      "sha256": "7cd257982ef9e0aba5ec164b85c787e50b8a366fc46c97c82b2d1c7bc545edf8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/04-check.norm.txt",
+      "bytes": 39589,
+      "sha256": "ee3603fb8eb5cce80689a3dbdab229872d49208c0bbb13d82fc847b6481b2d2f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/04-check.txt",
+      "bytes": 39589,
+      "sha256": "ee3603fb8eb5cce80689a3dbdab229872d49208c0bbb13d82fc847b6481b2d2f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/05-baseline.norm.txt",
+      "bytes": 91650,
+      "sha256": "8450f62348dec755eda32ada697ed0f8e4b065b776579a40485fda8688b88132"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/05-baseline.txt",
+      "bytes": 91650,
+      "sha256": "8450f62348dec755eda32ada697ed0f8e4b065b776579a40485fda8688b88132"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/05-check.norm.txt",
+      "bytes": 91650,
+      "sha256": "ebad7a94f23863894da3012eba5da6ce8da7a9b3cd2c5241e01ca43f6995f6a7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/05-check.txt",
+      "bytes": 91650,
+      "sha256": "ebad7a94f23863894da3012eba5da6ce8da7a9b3cd2c5241e01ca43f6995f6a7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/06-baseline.norm.txt",
+      "bytes": 26964,
+      "sha256": "26af154c1b482a99245ee2b841baa00b226281192cd56a35010443a063318de0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/06-baseline.txt",
+      "bytes": 26988,
+      "sha256": "2302aabcf58a53ab71c460ce9930cde40405b86946bd98fea4908c279acf1e98"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/06-check.norm.txt",
+      "bytes": 26964,
+      "sha256": "fdd04cc6c9ea1238a7c3d0e75c9038d69af10acfe0eab45649b1e5f7f27cf380"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/06-check.txt",
+      "bytes": 26988,
+      "sha256": "7465fe39bf27fc71e3c568476509a8445d0ee8f6a11203f854e88b82470b0ac9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/07-baseline.norm.txt",
+      "bytes": 211342,
+      "sha256": "e5e1044b8292a8aa182e25f15cace3dda5095ee30bec74dfb7050b91135cc7ef"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/07-baseline.txt",
+      "bytes": 211342,
+      "sha256": "e5e1044b8292a8aa182e25f15cace3dda5095ee30bec74dfb7050b91135cc7ef"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/07-check.norm.txt",
+      "bytes": 211342,
+      "sha256": "9d5660b2581e27dc75c832e3142a6a24fd984eda817c924c71364f94df8e730e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/07-check.txt",
+      "bytes": 211342,
+      "sha256": "9d5660b2581e27dc75c832e3142a6a24fd984eda817c924c71364f94df8e730e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/08-baseline.norm.txt",
+      "bytes": 7925,
+      "sha256": "afc3f51fc8fcb020972817c51c98b69ca4db774db3c6668a8d2a36fe39108410"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/08-baseline.txt",
+      "bytes": 7925,
+      "sha256": "afc3f51fc8fcb020972817c51c98b69ca4db774db3c6668a8d2a36fe39108410"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/08-check.norm.txt",
+      "bytes": 7925,
+      "sha256": "034841abcea0f1a61a63832454c90401acc4e81285d3ef89b00b1cf8a1984a64"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/08-check.txt",
+      "bytes": 7925,
+      "sha256": "034841abcea0f1a61a63832454c90401acc4e81285d3ef89b00b1cf8a1984a64"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/09-baseline.norm.txt",
+      "bytes": 7837,
+      "sha256": "b64a9ea4930df87a357d8f40c1a0d8a82b4980044fd90a62a4afd42248c63332"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/09-baseline.txt",
+      "bytes": 7837,
+      "sha256": "b64a9ea4930df87a357d8f40c1a0d8a82b4980044fd90a62a4afd42248c63332"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/09-check.norm.txt",
+      "bytes": 7837,
+      "sha256": "cb96a1fde905b1547b7e0d9766bd85a62cc1d595f6c92d8d61e0195c853f857c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/09-check.txt",
+      "bytes": 7837,
+      "sha256": "cb96a1fde905b1547b7e0d9766bd85a62cc1d595f6c92d8d61e0195c853f857c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/10-baseline.norm.txt",
+      "bytes": 85326,
+      "sha256": "cab904fbc5e5dba2848ac24b5306fea240d03e49ebc53a44abd32a336bba3e59"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/10-baseline.txt",
+      "bytes": 85326,
+      "sha256": "cab904fbc5e5dba2848ac24b5306fea240d03e49ebc53a44abd32a336bba3e59"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/10-check.norm.txt",
+      "bytes": 85326,
+      "sha256": "b755a8c9b2f08c5858abd8784702444d59ac6fb892762c6c58275faa3c388c6a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/10-check.txt",
+      "bytes": 85326,
+      "sha256": "b755a8c9b2f08c5858abd8784702444d59ac6fb892762c6c58275faa3c388c6a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/11-baseline.norm.txt",
+      "bytes": 117194,
+      "sha256": "1c464793fff90f0110e72ba4ea39486534c295ff33700c5bad4a412c004cd3bc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/11-baseline.txt",
+      "bytes": 117194,
+      "sha256": "1c464793fff90f0110e72ba4ea39486534c295ff33700c5bad4a412c004cd3bc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/11-check.norm.txt",
+      "bytes": 117194,
+      "sha256": "b1840e1ca0ca06a4eb3d6a63e9f4d76116f8d17bba4cec2801829c3800487e4b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/11-check.txt",
+      "bytes": 117194,
+      "sha256": "b1840e1ca0ca06a4eb3d6a63e9f4d76116f8d17bba4cec2801829c3800487e4b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/12-baseline.norm.txt",
+      "bytes": 79507,
+      "sha256": "86e9083d01989e64358196b010516bb4275f45bc4efac4987e2b3dc3aa6096e4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/12-baseline.txt",
+      "bytes": 79507,
+      "sha256": "86e9083d01989e64358196b010516bb4275f45bc4efac4987e2b3dc3aa6096e4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/12-check.norm.txt",
+      "bytes": 79507,
+      "sha256": "706d9187c0bb87faa26fd9eac1808ccb6d215856dc318d5cb30b3d1267e9b912"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/12-check.txt",
+      "bytes": 79507,
+      "sha256": "706d9187c0bb87faa26fd9eac1808ccb6d215856dc318d5cb30b3d1267e9b912"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/13-baseline.norm.txt",
+      "bytes": 23717,
+      "sha256": "0c4ce0ad16bf6b1ee48384e3485151a1dc748c9b263dc69da1a5c14e8d3046d9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/13-baseline.txt",
+      "bytes": 23765,
+      "sha256": "2673644bd4ef2d9c00bfe95bff26e5f577c95b74bf52b5a9bf3f8cd2720482aa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/13-check.norm.txt",
+      "bytes": 23717,
+      "sha256": "cfed7de8e5c0f3f58095de0d8a9ca74cd3a658ff11c6378bb8cf852f53a84958"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/13-check.txt",
+      "bytes": 23765,
+      "sha256": "1b62269af39b3258ea1b40783254dc155d2e9560382532510a474b0479dacf23"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/14-baseline.norm.txt",
+      "bytes": 26624,
+      "sha256": "5ef12300347391e9f04637067912ba55d844ac0086db7540059c4d6ac02d2482"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/14-baseline.txt",
+      "bytes": 26648,
+      "sha256": "6e4efc07833d2286fa8072270f036c9e0c24bbc85fd64f3273129eeb7e7f701b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/14-check.norm.txt",
+      "bytes": 26624,
+      "sha256": "b7e78d06c0547011a01b7b7105b9b863709179e9b96cd80af2cbaf8ffa708c12"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/14-check.txt",
+      "bytes": 26648,
+      "sha256": "aa73c8cfa172c2acbf07a738d19c32d963726a52c97c5f071a877edb337d866a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/15-baseline.norm.txt",
+      "bytes": 21582,
+      "sha256": "b888ee066b1499db055a621110e75fed5cae7a1206fe5bb2468cad5a582e2e3a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/15-baseline.txt",
+      "bytes": 21630,
+      "sha256": "7146371e09a10eec3e4c9b9df24a5b21d22cc63b336bbd4e75b516d637e47ca4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/15-check.norm.txt",
+      "bytes": 21582,
+      "sha256": "df577aa2c17fe89fe60e5529ff18679250ea80108867dd6de30fdd18d99a6f95"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/iface-dumps/15-check.txt",
+      "bytes": 21630,
+      "sha256": "403f59f1865c74f5cc1ff1c5f903075d39ec7a5972a54b48e8e10cf067fec8cb"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/per-seed.json",
+      "bytes": 138783,
+      "sha256": "aa8852a6ba755b21e4c8e22312996d4c114c5401b56f7468d1fe2a53680dc57a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/root-vs-propagation.json",
+      "bytes": 17277,
+      "sha256": "829020f19a5e69fd1ed943e0f02d6297d28e2f736d0622410def8de1849e5916"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/tmp-controls/compile.log",
+      "bytes": 229,
+      "sha256": "a1dd6b5c165a1282e16dfb08d83ad612d311465460607a5bf8a7b94402e99147"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T256000Z-0020-rev49-c3-simple-include-minority-root-review/REVIEW.md",
+      "bytes": 1894,
+      "sha256": "2614b7d4d41e0911e749bea244ba2bf2a46c043aecf9dd52a1552ade24f0370c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T256000Z-0020-rev49-c3-simple-include-minority-root-review/SHA256SUMS",
+      "bytes": 236,
+      "sha256": "85407ebc708db1289e84a95c2f4557986cab827fdd67ef1ded980e1ba4331fb1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T256000Z-0020-rev49-c3-simple-include-minority-root-review/conclusion.json",
+      "bytes": 3556,
+      "sha256": "a2aaeae0ec1176ed1bc6038cbb71262c087e4b3cea8c0a12f5e8a14f3d2a1ff4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T256000Z-0020-rev49-c3-simple-include-minority-root-review/review.json",
+      "bytes": 5000,
+      "sha256": "908094aee93dcd658fcd85e84c6fafec9368981a9c4557b7c7bb35eeaa1f0fc9"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

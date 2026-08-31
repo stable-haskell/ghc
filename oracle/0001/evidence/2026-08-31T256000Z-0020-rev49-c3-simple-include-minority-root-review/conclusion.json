@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "kind": "minority-root-characterization-review-conclusion",
+  "not_an_oracle": true,
+  "evidence_id": "2026-08-31T256000Z-0020-rev49-c3-simple-include-minority-root-review",
+  "subject_package": "2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "characterization_accepted": true,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "fix_permitted": false,
+  "fix_surface_named": false,
+  "tdd_design_step_permitted": false,
+  "root_frontier_closed": false,
+  "ac6": false,
+  "push": false,
+  "baseline_out": "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/s2cc547lzcy2l2i475s6zh375jnv7bh1-ghc-jvm-native-oracle-9.14",
+  "n_minority_seeds_covered": 16,
+  "n_independent_roots_recount": 5,
+  "n_propagation_or_mixed_recount": 11,
+  "split_5_vs_11_accepted": true,
+  "earliest_differing_input_classes_accepted": true,
+  "candidates_remain_unauthorized": true,
+  "candidate_ids_stated_not_named": [
+    "CANDIDATE_A_iface_abi_fingerprint_determinism",
+    "CANDIDATE_B_usagefile_out_path_stabilization"
+  ],
+  "errata": [
+    "Do not broaden host-ghc UUID/codesign strip-equality to all stage1 tool/setup exes (252000Z)",
+    "Package-db / cabal / setup remain open; F10 is not causal exclusion (252000Z/254000Z)",
+    "Stating CANDIDATE_A/B is not fix_surface_named; loci unpinned",
+    "No single surface covers all 16; extended independents widen CANDIDATE_A",
+    "Do not open tdd_design_step / implementation / fix as closing AC6 or minorities",
+    "Encoder n_usage_imports subject 15 vs live 16 \u2014 bookkeeping only",
+    "tmp-controls compile failed; token controls inherit 253000Z",
+    "Minority characterization does not close root frontier"
+  ],
+  "p0": [
+    "Elevating CANDIDATE_A/B to named fix surface or opening TDD/impl would overclaim"
+  ],
+  "p1": [
+    "5/11 split and earliest-input classes independently verified",
+    "Encoder/Foreign dual-class coherent with 253 restore/neg",
+    "Propagation samples confirmed",
+    "Root frontier remains open"
+  ],
+  "p2": [
+    "Encoder usage-import count 15\u219216 mismatch",
+    "tmp-controls probe_compile_ok=false"
+  ],
+  "did_not_launch": true,
+  "did_not_write_authorized": true,
+  "did_not_edit_implementation": true,
+  "did_not_push": true,
+  "did_not_open_rule14": true,
+  "permitted_action": "another bounded read-only characterization and/or locus-pinning design package without authorizing implementation; fix_surface_named=false; tdd_design_step_permitted=false; root_frontier_closed=false; ac6=false; push=false",
+  "forbidden": [
+    "implementation / fix",
+    "fix_surface_named=true from candidate labels alone",
+    "opening tdd_design_step as closing AC6 or all minority seeds",
+    "broadening host-ghc UUID/codesign proof",
+    "assuming package-db/cabal/setup closed without evidence",
+    "retry / Rule-14 / AUTHORIZED / build / nix-optp edit / AC6 / push"
+  ],
+  "rationale": "Subject correctly covers all 16 census minorities with evidenced 5/11 split and typed earliest inputs. Candidates A/B remain unauthorized. Keep fix_surface_named=false, tdd_design_step_permitted=false, implementation_permitted=false, fix_permitted=false, root_frontier_closed=false.",
+  "next": "Bounded read-only follow-on to pin a candidate locus/scope and/or stratify open non-hi channels; do not authorize implementation, fix, TDD-design-as-closure, AC6, or push"
+}

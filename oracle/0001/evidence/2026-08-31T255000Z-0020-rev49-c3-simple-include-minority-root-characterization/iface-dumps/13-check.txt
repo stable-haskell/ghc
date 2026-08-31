@@ -1,0 +1,487 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface System.Console.Haskeline.Backend.Posix.Encoder [self-recomp] 9140
+  ABI hash: 3752626be9ead155672cf7a820e4837f
+  interface hash: 33d69a35dfcadd74e791bbff3b5c635b
+  export avails hash: 16716cacc44d1b1a76d970a8bd1a4242
+  orphan-like hash: dff812695adc9f4a65b922fbf9cafa8d
+Self-Recomp
+  src hash: df298a13480fa44f861eeec1e8c90ca1
+  flags: fingerprint: aed0748f6000fa987d6b856656ebf657
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import  -/  GHC.IO.Encoding ab6b9933b2d45fc5947c0cc8f1272557,
+           import  -/  Prelude a6a4bc16907072e3734a0dac8c24457c,
+           import  -/  System.IO 3d7fb0319c36ccd9f54797ac04f163c2,
+           import  -/  Control.Monad.Catch 0803f0964bc259c34979155f567bbb0c,
+           import  -/  GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,
+           import  -/  GHC.Internal.Control.Monad.IO.Class 287be4cde5aafcf79757214f15f1970f,
+           import  -/  GHC.Internal.IO 190677b40dea2a5a6da34d2ccbf60f8c,
+           import  -/  GHC.Internal.IO.Encoding 65d2468a6748726e1db5fd64f81f3b4c,
+           import  -/  GHC.Internal.IO.Encoding.Types bbdbac6faf48f12ad6eedc6c89671ad2,
+           import  -/  GHC.Internal.IO.Handle ee6dcf0ae63b037abbb9887dc30bb48e,
+           import  -/  GHC.Internal.IO.Handle.Types f6663dd8e34ecacb6e6806d8e4ab96b3,
+           import  -/  GHC.Internal.IO.IOMode 7d94f1da7a763cf0c95b9aa78c3db63d,
+           import  -/  GHC.Internal.IO.StdHandles f6ce613355477674c537a1d0d2bbe9cf,
+           import  -/  GHC.Internal.Types 7d23df6381a0a43ffe5f6133a5611290,
+           import  -/  haskeline-0.8.3.0:System.Console.Haskeline.Monads e5414cfb7704f80cbde531a22689ab30
+             exports: {orphan_like: dff812695adc9f4a65b922fbf9cafa8d , imported avails: {implicit: 2d4a2af2bb8a88a9cef24c473d3a06b8}},
+           import  -/  haskeline-0.8.3.0:System.Console.Haskeline.Recover d2bcbf147e40a84692d56e6db2148359
+             exports: {orphan_like: c64b00b2b7b003f88277f608310d1d42 , imported avails: {implicit: 8b1025fa2e4b0bd9922ea76d4cbd4d32}}
+             transliterateFailure 161d4d14b1130f1e7d9e5b5826a29736,
+           addDependentFile "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h" 69c088434a0ee4b15444d637aa4e4fa9,
+           addDependentFile ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/autogen/cabal_macros.h" a90f76994837579f3dbb8c2bbc4fc752]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  externalHandle
+  openInCodingMode
+  withCodingMode
+  ExternalHandle{eH}
+defaults:
+direct module dependencies: normal haskeline-0.8.3.0:System.Console.Haskeline.Monads
+                            normal haskeline-0.8.3.0:System.Console.Haskeline.Recover
+boot module dependencies:
+direct package dependencies: (normal, base-4.22.0.0)
+                             (normal, exceptions-0.10.11)
+plugin package dependencies:
+orphans: GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext Control.Monad.STM
+family instance modules: Control.Applicative Data.Complex
+                         Data.Functor.Compose Data.Functor.Product Data.Functor.Sum
+                         Data.Semigroup GHC.Internal.Control.Arrow
+                         GHC.Internal.Data.Functor.Const GHC.Internal.Data.Functor.Identity
+                         GHC.Internal.Data.Monoid GHC.Internal.Data.Semigroup.Internal
+                         GHC.Internal.Data.Type.Ord GHC.Internal.Data.Version
+                         GHC.Internal.ForeignSrcLang GHC.Internal.Functor.ZipList
+                         GHC.Internal.Generics GHC.Internal.IO.Exception GHC.Internal.IsList
+                         GHC.Internal.LanguageExtensions GHC.Internal.TH.Syntax
+                         Control.Monad.Trans.Cont Control.Monad.Trans.Except
+                         Control.Monad.Trans.Identity Control.Monad.Trans.Maybe
+                         Control.Monad.Trans.RWS.Lazy Control.Monad.Trans.RWS.Strict
+                         Control.Monad.Trans.Reader Control.Monad.Trans.State.Lazy
+                         Control.Monad.Trans.State.Strict Control.Monad.Trans.Writer.Lazy
+                         Control.Monad.Trans.Writer.Strict
+9973299d212e6e3ddcafa827ac901e60
+  $tc'CodingMode :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                9098579672761137394#Word64
+                14365693623207523568#Word64
+                $trModule
+                $tc'CodingMode2
+                0#
+                $tc'CodingMode1]
+bc509fae981b913735468d7831833502
+  $tc'CodingMode1 :: GHC.Internal.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.KindRepTyConApp],
+   Inline: [~]]
+18334ea691d00cbf51748b356adee07b
+  $tc'CodingMode2 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'CodingMode3]
+15ef590716cadef813bdeed8a151bf95
+  $tc'CodingMode3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'CodingMode"#]
+f7e1d0db504352617053b971b45c5727
+  $tc'ExternalHandle :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                4505011953675137333#Word64
+                17569757591683601263#Word64
+                $trModule
+                $tc'ExternalHandle2
+                0#
+                $tc'ExternalHandle1]
+489db6b183e5515d320146b5379f306f
+  $tc'ExternalHandle1 :: GHC.Internal.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.KindRepFun], Inline: [~]]
+09650b4a54598c908483eac17626f12e
+  $tc'ExternalHandle2 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'ExternalHandle3]
+6a6457c2bbf9b9c533929bd5a7eb3097
+  $tc'ExternalHandle3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'ExternalHandle"#]
+002774e8e26dca80115d70bf5ab7d5a4
+  $tc'OtherMode :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                10059628482917207719#Word64
+                3897665173149108682#Word64
+                $trModule
+                $tc'OtherMode1
+                0#
+                $tc'CodingMode1]
+c3f094d09b3d87721bfdbf26610f1bab
+  $tc'OtherMode1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'OtherMode2]
+576c188efe6203874b4eb1118a858868
+  $tc'OtherMode2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'OtherMode"#]
+db93aadd801c5a6eded56a25695cf57e
+  $tcExternalHandle :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                14673466689984728383#Word64
+                13077857537530868372#Word64
+                $trModule
+                $tcExternalHandle1
+                0#
+                GHC.Internal.Types.krep$*]
+299e1506dcc243b0bb31d1b54f03c34c
+  $tcExternalHandle1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcExternalHandle2]
+704bec36d4774d4854f29d0c430a3d9a
+  $tcExternalHandle2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ExternalHandle"#]
+9900e3228003acd35e831ec10e05963f
+  $tcExternalMode :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                14605424888354190950#Word64
+                8474865932797115188#Word64
+                $trModule
+                $tcExternalMode1
+                0#
+                GHC.Internal.Types.krep$*]
+208706fb55c860753f8f51e96218da0d
+  $tcExternalMode1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tcExternalMode2]
+0f001178d9e16bf5d08abc2e2a3de53c
+  $tcExternalMode2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ExternalMode"#]
+f0c9e404ad83bc32b82d90413015da45
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+042c037adddc7c519533eb7c1f9bc874
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+072a877eff2751d03531c759eb4c772b
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "System.Console.Haskeline.Backend.Posix.Encoder"#]
+d2db757233825cac723e8a4cbe96b3fb
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+bcf6cf25707151555d34af9c46d1b352
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "haskeline-0.8.3.0"#]
+6884e486dacf83a4f6fac620f5b2a7d4
+  $wopenInCodingMode ::
+    GHC.Internal.IO.FilePath
+    -> GHC.Internal.IO.IOMode.IOMode
+    -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          GHC.Internal.IO.Handle.Types.Handle #)
+  [TagSig: <TagTuple[TagDunno]>, LambdaFormInfo: LFReEntrant 3,
+   Arity: 3, Strictness: <L><L><L>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (path['GHC.Internal.Types.Many] :: GHC.Internal.IO.FilePath)
+                (iomode['GHC.Internal.Types.Many] :: GHC.Internal.IO.IOMode.IOMode)
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                  GHC.Internal.Prim.RealWorld) ->
+              case GHC.Internal.IO.Handle.FD.openBinaryFile5
+                     @GHC.Internal.IO.Handle.Types.Handle
+                     path
+                     GHC.Internal.IO.Handle.FD.openFile2
+                     (GHC.Internal.IO.Handle.FD.openBinaryFile2
+                        @GHC.Internal.IO.Handle.Types.Handle
+                        path
+                        iomode
+                        GHC.Internal.Types.False
+                        GHC.Internal.Types.True
+                        (GHC.Internal.Base.$fApplicativeIO5
+                           @GHC.Internal.IO.Handle.Types.Handle)
+                          `cast`
+                        (<GHC.Internal.IO.Handle.Types.Handle>_R
+                         %<'GHC.Internal.Types.Many>_N ->_R Sym (GHC.Internal.Types.N:IO
+                                                                     <GHC.Internal.IO.Handle.Types.Handle>_R))
+                        GHC.Internal.Types.False)
+                       `cast`
+                     (Sym (GHC.Internal.Types.N:IO
+                               <GHC.Internal.IO.Handle.Types.Handle>_R))
+                     s of ds1 { (#,#) ipv ipv1 ->
+              case GHC.Internal.IO.Handle.hSetEncoding1
+                     ipv1
+                     haskelineEncoding
+                     ipv of ds2 { (#,#) ipv2 ipv3 ->
+              (# ipv2, ipv1 #) } }]
+de004a57c54ef1ae14fdee6c08633acc
+  $wwithCodingMode ::
+    (GHC.Internal.Control.Monad.IO.Class.MonadIO m,
+     Control.Monad.Catch.MonadMask m) =>
+    ExternalMode -> GHC.Internal.IO.Handle.Types.Handle -> m a -> m a
+  StrWork([~, ~, !])
+  [LambdaFormInfo: LFReEntrant 5, Arity: 5,
+   Strictness: <LP(MP(A,A,1C(1,C(1,L)),A),L)><LP(LP(SP(SP(A,SC(S,C(1,L)),A,LC(S,L)),A,A),A,A),A,A,LC(S,C(1,C(1,C(S,L)))))><1L><L><L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                @a
+                ($dMonadIO['GHC.Internal.Types.Many] :: GHC.Internal.Control.Monad.IO.Class.MonadIO
+                                                          m)
+                ($dMonadMask['GHC.Internal.Types.Many] :: Control.Monad.Catch.MonadMask
+                                                            m)
+                (ww['GHC.Internal.Types.Many] :: ExternalMode)
+                (ww1['GHC.Internal.Types.Many] :: GHC.Internal.IO.Handle.Types.Handle)
+                (eta['GHC.Internal.Types.Many] :: m a) ->
+              case ww of wild {
+                CodingMode -> eta
+                OtherMode
+                -> let {
+                     f :: GHC.Internal.Types.IO () -> m () NotJoinPoint []
+                     = GHC.Internal.Control.Monad.IO.Class.liftIO @m $dMonadIO @()
+                   } in
+                   Control.Monad.Catch.bracket
+                     @m
+                     @(GHC.Internal.Maybe.Maybe
+                         GHC.Internal.IO.Encoding.Types.TextEncoding)
+                     @()
+                     @a
+                     (GHC.Internal.Classes.C:IP
+                        @"callStack"
+                        @GHC.Internal.Stack.Types.CallStack
+                        withCodingMode1)
+                     $dMonadMask
+                     (GHC.Internal.Control.Monad.IO.Class.liftIO
+                        @m
+                        $dMonadIO
+                        @(GHC.Internal.Maybe.Maybe
+                            GHC.Internal.IO.Encoding.Types.TextEncoding)
+                        (GHC.Internal.IO.Handle.hGetEncoding1 ww1)
+                          `cast`
+                        (Sym (GHC.Internal.Types.N:IO
+                                  <GHC.Internal.Maybe.Maybe
+                                     GHC.Internal.IO.Encoding.Types.TextEncoding>_R)))
+                     (\ (x['GHC.Internal.Types.Many] :: GHC.Internal.Maybe.Maybe
+                                                          GHC.Internal.IO.Encoding.Types.TextEncoding) ->
+                      f (\ (eta1['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                                GHC.Internal.Prim.RealWorld)[OneShot] ->
+                         case x of wild1 {
+                           GHC.Internal.Maybe.Nothing
+                           -> GHC.Internal.IO.Handle.hSetBinaryMode1
+                                ww1
+                                GHC.Internal.Types.True
+                                eta1
+                           GHC.Internal.Maybe.Just enc
+                           -> GHC.Internal.IO.Handle.hSetEncoding1 ww1 enc eta1 })
+                          `cast`
+                        (Sym (GHC.Internal.Types.N:IO <()>_R)))
+                     (let {
+                        x :: m a NotJoinPoint []
+                        = GHC.Internal.Base.>>
+                            @m
+                            (GHC.Internal.Control.Monad.IO.Class.$p1MonadIO @m $dMonadIO)
+                            @()
+                            @a
+                            (GHC.Internal.Control.Monad.IO.Class.liftIO
+                               @m
+                               $dMonadIO
+                               @()
+                               (GHC.Internal.IO.Handle.hSetEncoding1 ww1 haskelineEncoding)
+                                 `cast`
+                               (Sym (GHC.Internal.Types.N:IO <()>_R)))
+                            eta
+                      } in
+                      \ (ds['GHC.Internal.Types.Many] :: GHC.Internal.Maybe.Maybe
+                                                           GHC.Internal.IO.Encoding.Types.TextEncoding) ->
+                      x) }]
+2be35ac5c886590cbc8c40243b223aaa
+  type ExternalHandle :: *
+  data ExternalHandle
+    = ExternalHandle {externalMode :: ExternalMode,
+                      eH :: GHC.Internal.IO.Handle.Types.Handle}
+0cde6add4c0798b40be532a3a45a50df
+  type ExternalMode :: *
+  data ExternalMode = CodingMode | OtherMode
+6e573b5ec40e6b9a1ddee1bd367d16f5
+  eH :: ExternalHandle -> GHC.Internal.IO.Handle.Types.Handle
+  RecSel Left ExternalHandle
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(A,1L)>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: ExternalHandle) ->
+              case ds of wild { ExternalHandle ds1 ds2 -> ds2 }]
+1be707bdc75482eba7bd868ecf13b1f5
+  externalHandle ::
+    GHC.Internal.IO.Handle.Types.Handle -> ExternalHandle
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <L>, CPR: 1(2,),
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: GHC.Internal.IO.Handle.Types.Handle) ->
+              ExternalHandle OtherMode ds]
+8f34a498333c1aee1001574236e790a1
+  externalMode :: ExternalHandle -> ExternalMode
+  RecSel Left ExternalHandle
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1L,A)>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: ExternalHandle) ->
+              case ds of wild { ExternalHandle ds1 ds2 -> ds1 }]
+2672924a2f185544a16fecb958d77d61
+  haskelineEncoding :: GHC.Internal.IO.Encoding.Types.TextEncoding
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              case GHC.Internal.IO.Encoding.initLocaleEncoding of wild { GHC.Internal.IO.Encoding.Types.TextEncoding dstate estate ww ww1 ww2 ->
+              System.Console.Haskeline.Recover.$wtransliterateFailure
+                @dstate
+                @estate
+                ww
+                ww1
+                ww2 }]
+f461ced3f7fb8a991d6e984ab5bc691f
+  openInCodingMode ::
+    GHC.Internal.IO.FilePath
+    -> GHC.Internal.IO.IOMode.IOMode
+    -> GHC.Internal.Types.IO ExternalHandle
+  [TagSig: <TagTuple[TagProper]>, LambdaFormInfo: LFReEntrant 3,
+   Arity: 3, Strictness: <L><L><L>, CPR: 1(, 1(1,)),
+   Unfolding: Core: <vanilla>
+              openInCodingMode1
+                `cast`
+              (<GHC.Internal.IO.FilePath>_R
+               %<'GHC.Internal.Types.Many>_N ->_R <GHC.Internal.IO.IOMode.IOMode>_R
+               %<'GHC.Internal.Types.Many>_N ->_R Sym (GHC.Internal.Types.N:IO
+                                                           <ExternalHandle>_R))]
+bd973ca6170cf0459296ccdd9587a8bc
+  openInCodingMode1 ::
+    GHC.Internal.IO.FilePath
+    -> GHC.Internal.IO.IOMode.IOMode
+    -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
+    -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
+          ExternalHandle #)
+  [TagSig: <TagTuple[TagProper]>, LambdaFormInfo: LFReEntrant 3,
+   Arity: 3, Strictness: <L><L><L>, CPR: 1(, 1(1,)), Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ (path['GHC.Internal.Types.Many] :: GHC.Internal.IO.FilePath)
+                (iomode['GHC.Internal.Types.Many] :: GHC.Internal.IO.IOMode.IOMode)
+                (s['GHC.Internal.Types.Many] :: GHC.Internal.Prim.State#
+                                                  GHC.Internal.Prim.RealWorld) ->
+              case $wopenInCodingMode path iomode s of wild { (#,#) ww ww1 ->
+              (# ww, ExternalHandle CodingMode ww1 #) }]
+39af5d46bddba25f4b1c9b5a0638abca
+  withCodingMode ::
+    (GHC.Internal.Control.Monad.IO.Class.MonadIO m,
+     Control.Monad.Catch.MonadMask m) =>
+    ExternalHandle -> m a -> m a
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <LP(LP(A,A,SC(S,C(1,L)),A),L)><LP(LP(SP(SP(A,SC(S,C(1,L)),A,LC(S,L)),A,A),A,A),A,A,LC(S,C(1,C(1,C(S,L)))))><1!P(1L,L)><L>,
+   Inline: [2],
+   Unfolding: Core: StableSystem <4,TrueFalse>
+              \ @m :: * -> *
+                @a
+                ($dMonadIO['GHC.Internal.Types.Many] :: GHC.Internal.Control.Monad.IO.Class.MonadIO
+                                                          m)
+                ($dMonadMask['GHC.Internal.Types.Many] :: Control.Monad.Catch.MonadMask
+                                                            m)
+                (eta['GHC.Internal.Types.Many] :: ExternalHandle)
+                (eta1['GHC.Internal.Types.Many] :: m a) ->
+              case eta of wild { ExternalHandle ww ww1 ->
+              $wwithCodingMode @m @a $dMonadIO $dMonadMask ww ww1 eta1 }]
+7d67c151d466ddf8ce7d21665a159a6a
+  withCodingMode1 :: GHC.Internal.Stack.Types.CallStack
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Stack.Types.PushCallStack],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Stack.Types.PushCallStack
+                withCodingMode7
+                withCodingMode2
+                GHC.Internal.Stack.Types.EmptyCallStack]
+9ea6cb2018d243a56289c136861f43ec
+  withCodingMode2 :: GHC.Internal.Stack.Types.SrcLoc
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Stack.Types.SrcLoc],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Stack.Types.SrcLoc
+                withCodingMode6
+                withCodingMode5
+                withCodingMode3
+                48#
+                5#
+                48#
+                12#]
+d85f26e74a3c74b773cd37ed73bb8482
+  withCodingMode3 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# withCodingMode4]
+399b4bec859614c0bfc1f7ded801428d
+  withCodingMode4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/haskeline-0.8.3.0/System/Console/Haskeline/Backend/Posix/Encoder.hs"#]
+90f86638370d881713a47e03f44fdf18
+  withCodingMode5 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $trModule2]
+671e251c83fba08872f0b592e11fbfce
+  withCodingMode6 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $trModule4]
+fa0b02bf37a3f35a0ed502d2a854891f
+  withCodingMode7 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# withCodingMode8]
+9442ef3c78fbb01245e546cc35322954
+  withCodingMode8 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "bracket"#]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: none
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

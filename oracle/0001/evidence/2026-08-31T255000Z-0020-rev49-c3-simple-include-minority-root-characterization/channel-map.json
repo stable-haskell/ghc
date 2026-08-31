@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "kind": "minority-channel-map",
+  "package_local_channels": [
+    {
+      "package": "time_host",
+      "n": 2,
+      "n_equal": 2,
+      "n_differ": 0,
+      "differing": [],
+      "sample_equal": [
+        "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/autogen/cabal_macros.h",
+        "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/autogen/Paths_time.hs"
+      ]
+    },
+    {
+      "package": "haskeline_host",
+      "n": 2,
+      "n_equal": 2,
+      "n_differ": 0,
+      "differing": [],
+      "sample_equal": [
+        "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/autogen/cabal_macros.h",
+        "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/autogen/Paths_haskeline.hs"
+      ]
+    }
+  ],
+  "independent_seed_dependency_feeds": [
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75/build/Data/Time/Calendar/MonthDay.hi",
+      "n_dep_paths_b": 1,
+      "n_dep_paths_c": 1,
+      "path_classes_baseline": {
+        "source_under_out": 1
+      },
+      "normalized_dep_paths_equal": true,
+      "dep_paths_sample": [
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Time/Calendar/MonthDay.hs"
+      ],
+      "embeds_out_hash_in_hi_bytes": {
+        "check_bh": 1,
+        "check_ch": 0
+      }
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Format.hi",
+      "n_dep_paths_b": 1,
+      "n_dep_paths_c": 1,
+      "path_classes_baseline": {
+        "source_under_out": 1
+      },
+      "normalized_dep_paths_equal": true,
+      "dep_paths_sample": [
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Format.hs"
+      ],
+      "embeds_out_hash_in_hi_bytes": {
+        "check_bh": 1,
+        "check_ch": 0
+      }
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Calendar/MonthDay.hi",
+      "n_dep_paths_b": 1,
+      "n_dep_paths_c": 1,
+      "path_classes_baseline": {
+        "source_under_out": 1
+      },
+      "normalized_dep_paths_equal": true,
+      "dep_paths_sample": [
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Time/Calendar/MonthDay.hs"
+      ],
+      "embeds_out_hash_in_hi_bytes": {
+        "check_bh": 1,
+        "check_ch": 0
+      }
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Backend/Posix/Encoder.hi",
+      "n_dep_paths_b": 5,
+      "n_dep_paths_c": 5,
+      "path_classes_baseline": {
+        "rts_include_out_path": 2,
+        "source_under_out": 1,
+        "det_optp_relative": 2
+      },
+      "normalized_dep_paths_equal": true,
+      "dep_paths_sample": [
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h",
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/haskeline-0.8.3.0/System/Console/Haskeline/Backend/Posix/Encoder.hs",
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h",
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/autogen/cabal_macros.h",
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/autogen/cabal_macros.h"
+      ],
+      "embeds_out_hash_in_hi_bytes": {
+        "check_bh": 2,
+        "check_ch": 0
+      }
+    },
+    {
+      "rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/LocalTime/Internal/Foreign.hi",
+      "n_dep_paths_b": 5,
+      "n_dep_paths_c": 5,
+      "path_classes_baseline": {
+        "rts_include_out_path": 2,
+        "source_under_out": 1,
+        "det_optp_relative": 2
+      },
+      "normalized_dep_paths_equal": true,
+      "dep_paths_sample": [
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h",
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/src/time-1.15/lib/Data/Time/LocalTime/Internal/Foreign.hs",
+        "/nix/store/6i4sqadhsr8vp0w68kw8asaxqbmrw863-ghc-jvm-native-oracle-9.14/stage2/store/host/aarch64-apple-darwin/lib/rts-1.0.3/include/ghcversion.h",
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/autogen/cabal_macros.h",
+        ".p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/autogen/cabal_macros.h"
+      ],
+      "embeds_out_hash_in_hi_bytes": {
+        "check_bh": 2,
+        "check_ch": 0
+      }
+    }
+  ],
+  "stage1_channels_status": "open_not_shown_as_direct_usagefile_feed_into_these_16_except_rts_include_out_paths_on_token_seeds",
+  "temp_controls": {
+    "probe_compile_ok": false,
+    "results": [
+      {
+        "compile_failed": true,
+        "log": "<command line>: error: directory portion of \"oracle/0001/evidence/2026-08-31T255000Z-0020-rev49-c3-simple-include-minority-root-characterization/tmp-controls/ProbeWriteSiteUsageOutRestore\" does not exist (used with \"-o\" option.)\n"
+      }
+    ]
+  }
+}

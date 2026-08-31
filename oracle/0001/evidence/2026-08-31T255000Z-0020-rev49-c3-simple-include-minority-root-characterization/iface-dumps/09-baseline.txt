@@ -1,0 +1,141 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Data.Time.Format.Internal [self-recomp] 9140
+  ABI hash: a371173a84cc1b5913b64032e24213d8
+  interface hash: f614969ba8f1ecb9256bd9604ae790c2
+  export avails hash: 271e1ac0c227ee57c20eccc39ecad6e9
+  orphan-like hash: 33cedb368632393f8bff18be879b9404
+Self-Recomp
+  src hash: 4415d68fceb58744b6bafcc5c11f4561
+  flags: fingerprint: 834bceeb1c424f0d72930120ea95fa84
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import safe Prelude a6a4bc16907072e3734a0dac8c24457c,
+           import safe time-1.15:Data.Format 8cfa9dba3181793e9fe3aaa9500be411
+             exports: {orphan_like: b80615a90826e127c3ea8e27d6976c1e , imported avails: {implicit: 2d9698168d6a02863e3bdbce232103af}}
+             Format a31d775f684f1b379e92e2d445e0578d
+             MkFormat 5486fd76e0a793edb8fe39d7fce8523f
+             formatReadP a3f4d8eb1e8ee62af6e85bf47db3438a
+             formatShowM 0763ff8f1777989dde166b4936f5f253,
+           import safe time-1.15:Data.Time.Calendar.Private 6e3280af318c3e0bba456755cab613a9
+             PadOption 042c72fc502cad0d2f229e98e7ef810b
+             ShowPadded 3f8aa403056039cba2c57912f78d95bb
+             quotBy 25d1ce889dd13e1b69bd64b2ed5df8a3
+             remBy 2a268caee208fbd087d8acacb151553b,
+           import safe time-1.15:Data.Time.Format.Format.Class bd83ae72b22d601ad590db7975ae7369
+             exports: {orphan_like: 33cedb368632393f8bff18be879b9404 , imported avails: {implicit: 263e24bcd8e62e6ebd3cf5e5cc5b4588}}
+             FormatNumericPadding 91367954cee37b9ed3b72a79d5447223
+             FormatOptions 41cd44b9a8c288fb39b90999b76b90a0
+             FormatTime af41d0542076067a5b65e45375adcb0b
+             MkFormatOptions 06d38cc7ef1ac07b024c88d579702837
+             foLocale 4e7c95e04d8aeca007be193437d372e1
+             foPadding 6bebcfba6dc525172f6786a1fbbc4634
+             foWidth 3e40e9d043ecc91eabf50470fc2a0283
+             formatCharacter af8e620d4f2aaf30ee283280afff7d9d
+             formatGeneral 0b67ba896e29e7897549af307f5e1149
+             formatNumber 77c7c459a5b21a963555767be6911315
+             formatNumberStd 908d14e7e0bfb3ab477ea98da7dae23f
+             formatString 59b39785bb174f64852a718094cce0d4
+             formatTime 258bb5aa16a8ba456b70ba82ebe019a8
+             showPaddedFixed a33f99361e2945a9808621229460ae3a
+             showPaddedFixedFraction d3a78b638103aeda3b01d8405e1fc6a4,
+           import safe time-1.15:Data.Time.Format.Parse.Class d46ab0c832c8890cf9d08704f4121022
+             exports: {orphan_like: 33cedb368632393f8bff18be879b9404 , imported avails: {implicit: ebc6dd6ce271cc614b40f2a873188a80}}
+             NoPadding 6c02be6b07cba01789848b8afd09c28b
+             ParseNumericPadding 36a75fed2dd9c0e6d746bf15012f2fd2
+             ParseTime 4060a75c7773f3e0233d28997abebd6a
+             SpacePadding 19d0b9c66be3434fafdda6aea0e26b0c
+             ZeroPadding 84e8ccc13a72cb9aca47679349da18d5
+             buildTime a2b1a893ef2f3d53a46191f066b4363a
+             durationParseTimeSpecifier 03c39d8af89be2ce3414449ee12d6895
+             parseSpecifiers 67458f1d65756a53b78614bf5250706e
+             parseTimeSpecifier 0e5611a4fe10abdf9010112178a780a4
+             substituteTimeSpecifier c27ee515e993d46afef9e54538385508
+             timeParseTimeSpecifier 3818942a5c0205813aa38a9bad9adefb
+             timeSubstituteTimeSpecifier 1902279a90e5f64887c9166544baab7a]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  Data.Time.Calendar.Private.quotBy
+  Data.Time.Calendar.Private.remBy
+  Data.Time.Format.Format.Class.formatGeneral
+  Data.Time.Format.Format.Class.formatNumber
+  Data.Time.Format.Format.Class.formatNumberStd
+  Data.Time.Format.Format.Class.formatString
+  Data.Time.Format.Format.Class.formatTime
+  Data.Time.Format.Format.Class.showPaddedFixed
+  Data.Time.Format.Format.Class.showPaddedFixedFraction
+  Data.Time.Format.Parse.Class.durationParseTimeSpecifier
+  Data.Time.Format.Parse.Class.parseSpecifiers
+  Data.Time.Format.Parse.Class.timeParseTimeSpecifier
+  Data.Time.Format.Parse.Class.timeSubstituteTimeSpecifier
+  Data.Format.Format{Data.Format.MkFormat Data.Format.formatReadP Data.Format.formatShowM}
+  Data.Time.Calendar.Private.PadOption
+  Data.Time.Calendar.Private.ShowPadded
+  Data.Time.Format.Format.Class.FormatNumericPadding
+  Data.Time.Format.Format.Class.FormatOptions{Data.Time.Format.Format.Class.MkFormatOptions Data.Time.Format.Format.Class.foLocale Data.Time.Format.Format.Class.foPadding Data.Time.Format.Format.Class.foWidth}
+  Data.Time.Format.Format.Class.FormatTime{Data.Time.Format.Format.Class.formatCharacter}
+  Data.Time.Format.Parse.Class.ParseNumericPadding{Data.Time.Format.Parse.Class.NoPadding Data.Time.Format.Parse.Class.SpacePadding Data.Time.Format.Parse.Class.ZeroPadding}
+  Data.Time.Format.Parse.Class.ParseTime{Data.Time.Format.Parse.Class.buildTime Data.Time.Format.Parse.Class.parseTimeSpecifier Data.Time.Format.Parse.Class.substituteTimeSpecifier}
+defaults:
+direct module dependencies: normal time-1.15:Data.Format
+                            normal time-1.15:Data.Time.Format.Format.Class
+                            normal time-1.15:Data.Time.Format.Parse.Class
+boot module dependencies:
+direct package dependencies: (normal, base-4.22.0.0)
+plugin package dependencies:
+trusted package dependencies: base-4.22.0.0 deepseq-1.5.1.0
+                              ghc-internal-9.1400.0 template-haskell-2.24.0.0
+orphans: GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext
+family instance modules: Control.Applicative Data.Array.Byte
+                         Data.Complex Data.Functor.Compose Data.Functor.Product
+                         Data.Functor.Sum Data.Semigroup Control.DeepSeq
+                         GHC.Internal.Control.Arrow GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Data.Version GHC.Internal.ForeignSrcLang
+                         GHC.Internal.Functor.ZipList GHC.Internal.Generics
+                         GHC.Internal.IO.Exception GHC.Internal.IsList
+                         GHC.Internal.LanguageExtensions GHC.Internal.TH.Syntax
+                         Data.Time.LocalTime.Internal.TimeZone
+09b4b9943846aa5573441cc538b3d469
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+7dd4a6775aa788f98bc3aa6e0287a0b5
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+c0ed3fe75d8cc7348d0d0e9c1a4e8b34
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "Data.Time.Format.Internal"#]
+a16079ce162f1cd764d53340f022eb63
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+006d76998701e20646efb2bff4963f2b
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "time-1.15"#]
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: safe
+require own pkg trusted: False
+docs:
+  Nothing
+extensible fields:
+

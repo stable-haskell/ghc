@@ -1,0 +1,1635 @@
+Magic: Wanted 33214052,
+       got    33214052
+Version: Wanted 9140,
+         got    9140
+Way: Wanted ,
+     got    
+interface Data.Time.LocalTime.Internal.CalendarDiffTime [self-recomp] [family instance module] 9140
+  ABI hash: 181e0f71896588dc9b4088307a9e05b8
+  interface hash: 1de8ceba03011de022b9908b3e0111eb
+  export avails hash: 6e8125babc202582ad299171b93f6be3
+  orphan-like hash: f46eec544dc51c8710e5859411d94545
+Self-Recomp
+  src hash: 702a8448b599779632570a3715197601
+  flags: fingerprint: 834bceeb1c424f0d72930120ea95fa84
+         flags: no detailed info, recompile with -fwrite-if-self-recomp-flags
+  opt hash: 95521a0551e7aab76f457b40b96ac86a
+  hpc hash: 93b885adfe0da089cdf634904fd59f71
+  plugin hash: ad164012d6b1e14942349d58b1132007
+  usages: [import safe Data.Data 11b255a83cbece473880a577bbe9b845,
+           import safe GHC.Generics 319be99960fa1ffbdeb42ab27449f74e,
+           import safe Prelude a6a4bc16907072e3734a0dac8c24457c,
+           import safe Control.DeepSeq b2d4d733f190098a0d32ae9dc72bbc7b,
+           import safe GHC.Internal.Base cffdb3985cf81cecae3531df4d88bff4,
+           import safe GHC.Internal.Classes 150206c2ed0823fa39c4deaafcf92efa,
+           import safe GHC.Internal.Data.Data 6f69bcc2c73a4c6debd26d6d6a09db17,
+           import safe GHC.Internal.Data.Typeable.Internal 63a01cfeb4be2c149d40b73e0304b17d,
+           import safe GHC.Internal.Generics df4bb5cd5c8aa366b25580927bbe2887,
+           import safe GHC.Internal.Num 52a15cc6290a9f52be9108ca5ea13d6e,
+           import safe GHC.Internal.Real db735ff2933c937dc48d6dde9e84ee33,
+           import safe GHC.Internal.TH.Lib 46366a29e2a67d034c9dcef55e3ee2dc,
+           import safe GHC.Internal.TH.Lift c745ccb8fee35f43a12ec99539c5a823,
+           import safe GHC.Internal.TH.Syntax 5749668efbb3c743983460b04d9a022b,
+           import safe Language.Haskell.TH.Syntax e2c2097cf0c3542b5f12f117463b5df9,
+           import safe time-1.15:Data.Time.Calendar.CalendarDiffDays a6d119ebb7ec9e526a4365620686aeb3
+             exports: {orphan_like: 7d75aaa3694e0086948209333fdd8a9c , imported avails: {implicit: c407605b309871d2ab00f5a744354563}}
+             CalendarDiffDays 0a548e9113a47ee80099f1b584fc0d43
+             CalendarDiffDays 0979abf6b3be3d295db9499e8cc767ad,
+           import safe time-1.15:Data.Time.Calendar.Gregorian 554ff2b74fd499140b8ebebce453fea0
+             exports: {orphan_like: 45b905219ab22b463171955a91dc8c02 , imported avails: {implicit: f4ef8a30f2926d9963876b1ab6bf4460}}
+             addGregorianMonthsClip 5307fd399654ec26fc165517a37ac7d7
+             addGregorianMonthsRollOver 76999e7183bf2ce4ec9a9610f1c08c88
+             diffGregorianDurationClip a181198bfbba6f8eaf9a5ac88694aede
+             diffGregorianDurationRollOver 11d3e3c45fea01e82ff8b07b1eddb420,
+           import safe time-1.15:Data.Time.Clock.Internal.NominalDiffTime 79687d71542cb55e29fc026d1d70f96f
+             exports: {orphan_like: 405e2a3676afc05b0e57af2347033b2a , imported avails: {implicit: eb457599605ad9e64482757e98f05c55}}
+             NominalDiffTime f5c71d8dd6666c11ae94b491129472cc
+             nominalDay fcfec13fdae15a1ede2df03e373979f1,
+           import safe time-1.15:Data.Time.Clock.Internal.UTCDiff a31d8ed12b2c428b774f92230c2171c8
+             exports: {orphan_like: f8363021d9f7ab8bf1758d9234269831 , imported avails: {implicit: ca49e14545fb649232c06735ba2a079f}}
+             addUTCTime 112a45f8987995423b25b3496be8e272,
+           import safe time-1.15:Data.Time.Clock.Internal.UTCTime c733e789bb25c4e0551c35899a6a508f
+             exports: {orphan_like: 97c7d921d6212483432aa1be33d0fa29 , imported avails: {implicit: 49dcb6f69df86336757053802cbac9f3}}
+             UTCTime ae4c1c2b6daca24923a15ee9725a1e3b
+             UTCTime a0174014d5c01cba1dcf7565763f1e53]
+  orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e
+  sig of: Nothing
+  where
+exports:
+  addUTCDurationClip
+  addUTCDurationRollOver
+  calendarTimeDays
+  calendarTimeTime
+  diffUTCDurationClip
+  diffUTCDurationRollOver
+  scaleCalendarDiffTime
+  CalendarDiffTime{CalendarDiffTime ctMonths ctTime}
+defaults:
+direct module dependencies: normal time-1.15:Data.Time.Calendar.CalendarDiffDays
+                            normal time-1.15:Data.Time.Calendar.Gregorian
+                            normal time-1.15:Data.Time.Clock.Internal.NominalDiffTime
+                            normal time-1.15:Data.Time.Clock.Internal.UTCDiff
+                            normal time-1.15:Data.Time.Clock.Internal.UTCTime
+boot module dependencies:
+direct package dependencies: (normal, base-4.22.0.0)
+                             (normal, deepseq-1.5.1.0) (normal, template-haskell-2.24.0.0)
+plugin package dependencies:
+trusted package dependencies: base-4.22.0.0 deepseq-1.5.1.0
+                              ghc-internal-9.1400.0 template-haskell-2.24.0.0
+orphans: GHC.Internal.Base GHC.Internal.Data.NonEmpty
+         GHC.Internal.Float GHC.Internal.Prim.Ext
+         Data.Time.Calendar.Gregorian
+family instance modules: Control.Applicative Data.Array.Byte
+                         Data.Complex Data.Functor.Compose Data.Functor.Product
+                         Data.Functor.Sum Data.Semigroup Control.DeepSeq
+                         GHC.Internal.Control.Arrow GHC.Internal.Data.Functor.Const
+                         GHC.Internal.Data.Functor.Identity GHC.Internal.Data.Monoid
+                         GHC.Internal.Data.Semigroup.Internal GHC.Internal.Data.Type.Ord
+                         GHC.Internal.Data.Version GHC.Internal.ForeignSrcLang
+                         GHC.Internal.Functor.ZipList GHC.Internal.Generics
+                         GHC.Internal.IO.Exception GHC.Internal.IsList
+                         GHC.Internal.LanguageExtensions GHC.Internal.TH.Syntax
+                         Data.Time.Calendar.CalendarDiffDays Data.Time.Calendar.Days
+                         Data.Time.Clock.Internal.SystemTime
+                         Data.Time.Clock.Internal.UTCTime
+e45d4a7b2042563b02ab75192029487c
+  $fDataCalendarDiffTime ::
+    GHC.Internal.Data.Data.Data CalendarDiffTime
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Data.Data.C:Data],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @CalendarDiffTime
+                (GHC.Internal.Data.Typeable.Internal.C:Typeable
+                   @(*)
+                   @CalendarDiffTime
+                   $fDataCalendarDiffTime21)
+                $fDataCalendarDiffTime_$cgfoldl
+                $fDataCalendarDiffTime_$cgunfold
+                $fDataCalendarDiffTime_$ctoConstr
+                $fDataCalendarDiffTime_$cdataTypeOf
+                $fDataCalendarDiffTime_$cdataCast1
+                $fDataCalendarDiffTime_$cdataCast2
+                $fDataCalendarDiffTime4
+                  `cast`
+                (<forall b. GHC.Internal.Data.Data.Data b => b -> b>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <CalendarDiffTime>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R GHC.Internal.Data.Functor.Identity.N:Identity
+                                                        <CalendarDiffTime>_R)
+                $fDataCalendarDiffTime3
+                  `cast`
+                (forall (r :: <*>_N) (r' :: <*>_N).
+                 <r -> r' -> r>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <r>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <forall d.
+                                                     GHC.Internal.Data.Data.Data d =>
+                                                     d -> r'>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R <CalendarDiffTime>_R
+                 %<'GHC.Internal.Types.Many>_N ->_R GHC.Internal.Data.Functor.Const.N:Const
+                                                        <*>_N <r>_R <CalendarDiffTime>_P)
+                $fDataCalendarDiffTime_$cgmapQr
+                $fDataCalendarDiffTime_$cgmapQ
+                $fDataCalendarDiffTime_$cgmapQi
+                $fDataCalendarDiffTime_$cgmapM
+                $fDataCalendarDiffTime_$cgmapMp
+                $fDataCalendarDiffTime_$cgmapMo]
+81939f7c8797cca4e86ffdaf2954c7b9
+  $fDataCalendarDiffTime1 ::
+    GHC.Internal.Bignum.Integer.Integer
+    -> Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+    -> CalendarDiffTime
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <L><L>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer)
+                (ds1['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime) ->
+              CalendarDiffTime ds ds1]
+c2a53d99821a17fec6ff6f98b8898e53
+  $fDataCalendarDiffTime10 :: GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.Constr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.Constr
+                $fDataCalendarDiffTime19
+                $fDataCalendarDiffTime17
+                $fDataCalendarDiffTime11
+                GHC.Internal.Data.Data.Prefix
+                $fDataCalendarDiffTime5]
+5c3de27db6ba0cbf235eed778031e43d
+  $fDataCalendarDiffTime11 :: [GHC.Internal.Base.String]
+  [TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.:
+                @GHC.Internal.Base.String
+                $fDataCalendarDiffTime15
+                $fDataCalendarDiffTime12]
+9cb81bf530890f7c3bc8a8711aa02be3
+  $fDataCalendarDiffTime12 :: [GHC.Internal.Base.String]
+  [TagSig: <TagProper>, LambdaFormInfo: LFCon[:],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.:
+                @GHC.Internal.Base.String
+                $fDataCalendarDiffTime13
+                (GHC.Internal.Types.[] @GHC.Internal.Base.String)]
+f4eac2dc1b0d1f9c5d77537f887f7ff5
+  $fDataCalendarDiffTime13 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataCalendarDiffTime14]
+7f04aa33f1cee13b5f183c603da25f14
+  $fDataCalendarDiffTime14 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ctTime"#]
+6cbe057d8c48ab45849de8d2fcea7d2c
+  $fDataCalendarDiffTime15 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataCalendarDiffTime16]
+d423b0626d35a2916ee91be40e97637b
+  $fDataCalendarDiffTime16 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "ctMonths"#]
+fa3e0005388dcfab0c0b82d2829c04f7
+  $fDataCalendarDiffTime17 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataCalendarDiffTime18]
+85bed7b75cf9056d0bff97e5c2bb4ef6
+  $fDataCalendarDiffTime18 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "CalendarDiffTime"#]
+d13514b678df2ed53edbdb151892bc72
+  $fDataCalendarDiffTime19 :: GHC.Internal.Data.Data.ConstrRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Data.Data.AlgConstr],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.AlgConstr $fDataCalendarDiffTime20]
+e023a0574c10d1321ffd67298792af4d
+  $fDataCalendarDiffTime2 :: u
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Strictness: b, CPR: b]
+01491c2d277257e27848b9837d974189
+  $fDataCalendarDiffTime20 :: GHC.Internal.Types.Int
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.I#],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.I# 1#]
+3091290ca13c386295b4cc5feafae0bc
+  $fDataCalendarDiffTime21 ::
+    GHC.Internal.Data.Typeable.Internal.TypeRep CalendarDiffTime
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Typeable.Internal.mkTrCon
+                @(*)
+                @CalendarDiffTime
+                $tcCalendarDiffTime
+                (GHC.Internal.Types.[]
+                   @GHC.Internal.Data.Typeable.Internal.SomeTypeRep)]
+b5742bf1a3565692d6ed5a869c83c5d3
+  $fDataCalendarDiffTime3 ::
+    (r -> r' -> r)
+    -> r
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> r')
+    -> CalendarDiffTime
+    -> GHC.Internal.Data.Functor.Const.Const r CalendarDiffTime
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <SC(S,C(1,L))><L><LC(L,C(1,L))><1!P(L,L)>,
+   Unfolding: Core: StableSystem <4,TrueFalse>
+              \ @r
+                @r'
+                (o['GHC.Internal.Types.Many] :: r -> r' -> r)
+                (r1['GHC.Internal.Types.Many] :: r)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> r')
+                (eta['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case eta of wild { CalendarDiffTime a1 a2 ->
+              (o (o r1
+                    (f @GHC.Internal.Bignum.Integer.Integer
+                       GHC.Internal.Data.Data.$fDataInteger
+                       a1))
+                 (f @Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                    Data.Time.Clock.Internal.NominalDiffTime.$fDataNominalDiffTime
+                    a2))
+                `cast`
+              (Sym (GHC.Internal.Data.Functor.Const.N:Const
+                        <*>_N <r>_R <CalendarDiffTime>_P)) }]
+c26c3fb190c6ca4d522944acd22af394
+  $fDataCalendarDiffTime4 ::
+    (forall b. GHC.Internal.Data.Data.Data b => b -> b)
+    -> CalendarDiffTime
+    -> GHC.Internal.Data.Functor.Identity.Identity CalendarDiffTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <LC(L,C(1,L))><1!P(L,L)>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (f['GHC.Internal.Types.Many] :: forall b.
+                                                GHC.Internal.Data.Data.Data b =>
+                                                b -> b)
+                (x0['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case x0 of wild { CalendarDiffTime a1 a2 ->
+              (CalendarDiffTime
+                 (f @GHC.Internal.Bignum.Integer.Integer
+                    GHC.Internal.Data.Data.$fDataInteger
+                    a1)
+                 (f @Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                    Data.Time.Clock.Internal.NominalDiffTime.$fDataNominalDiffTime
+                    a2))
+                `cast`
+              (Sym (GHC.Internal.Data.Functor.Identity.N:Identity
+                        <CalendarDiffTime>_R)) }]
+2e50c359fe2ac26f451a9ee963e10191
+  $fDataCalendarDiffTime5 :: GHC.Internal.Data.Data.DataType
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.DataType],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.DataType
+                $fDataCalendarDiffTime8
+                $fDataCalendarDiffTime6]
+57f0d0cef10597d918e35bd088230f18
+  $fDataCalendarDiffTime6 :: GHC.Internal.Data.Data.DataRep
+  [LambdaFormInfo: LFCon[GHC.Internal.Data.Data.AlgRep],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Data.Data.AlgRep $fDataCalendarDiffTime7]
+d56c1c9447d0b98c29b44d180d9c7942
+  $fDataCalendarDiffTime7 :: [GHC.Internal.Data.Data.Constr]
+  [LambdaFormInfo: LFCon[:]]
+5360c56830bebb70a8cf8d5277e012b2
+  $fDataCalendarDiffTime8 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $fDataCalendarDiffTime9]
+38656a66f9015294c9005fd388502392
+  $fDataCalendarDiffTime9 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "Data.Time.LocalTime.Internal.CalendarDiffTime.CalendarDiffTime"#]
+a9a8aeedb199957918d02b66d02d6ce9
+  $fDataCalendarDiffTime_$cdataCast1 ::
+    GHC.Internal.Data.Typeable.Internal.Typeable t =>
+    (forall d. GHC.Internal.Data.Data.Data d => c (t d))
+    -> GHC.Internal.Maybe.Maybe (c CalendarDiffTime)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @t :: * -> *
+                @c :: * -> *
+                ($dTypeable['GHC.Internal.Types.Many] :: GHC.Internal.Data.Typeable.Internal.Typeable
+                                                           t)
+                (ds['GHC.Internal.Types.Many] :: forall d.
+                                                 GHC.Internal.Data.Data.Data d =>
+                                                 c (t d)) ->
+              GHC.Internal.Maybe.Nothing @(c CalendarDiffTime)]
+2f4123253bf07c13acbb5be6f7a891ef
+  $fDataCalendarDiffTime_$cdataCast2 ::
+    GHC.Internal.Data.Typeable.Internal.Typeable t =>
+    (forall d e.
+     (GHC.Internal.Data.Data.Data d, GHC.Internal.Data.Data.Data e) =>
+     c (t d e))
+    -> GHC.Internal.Maybe.Maybe (c CalendarDiffTime)
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <A><A>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueTrue>
+              \ @t :: * -> * -> *
+                @c :: * -> *
+                ($dTypeable['GHC.Internal.Types.Many] :: GHC.Internal.Data.Typeable.Internal.Typeable
+                                                           t)
+                (ds['GHC.Internal.Types.Many] :: forall d e.
+                                                 (GHC.Internal.Data.Data.Data d,
+                                                  GHC.Internal.Data.Data.Data e) =>
+                                                 c (t d e)) ->
+              GHC.Internal.Maybe.Nothing @(c CalendarDiffTime)]
+ec15ee41f81ec9635b8a718fdff15f68
+  $fDataCalendarDiffTime_$cdataTypeOf ::
+    CalendarDiffTime -> GHC.Internal.Data.Data.DataType
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <A>,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              $fDataCalendarDiffTime5]
+65fc9a2d1349bea98ea5f7b97d2f50c8
+  $fDataCalendarDiffTime_$cgfoldl ::
+    (forall d b.
+     GHC.Internal.Data.Data.Data d =>
+     c (d -> b) -> d -> c b)
+    -> (forall g. g -> c g) -> CalendarDiffTime -> c CalendarDiffTime
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SC(S,C(1,C(1,L)))><MC(1,L)><1!P(L,L)>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @c :: * -> *
+                (k['GHC.Internal.Types.Many] :: forall d b.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                c (d -> b) -> d -> c b)
+                (z['GHC.Internal.Types.Many] :: forall g. g -> c g)
+                (ds['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case ds of wild { CalendarDiffTime a1 a2 ->
+              k @Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                @CalendarDiffTime
+                Data.Time.Clock.Internal.NominalDiffTime.$fDataNominalDiffTime
+                (k @GHC.Internal.Bignum.Integer.Integer
+                   @(Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                     -> CalendarDiffTime)
+                   GHC.Internal.Data.Data.$fDataInteger
+                   (z @(GHC.Internal.Bignum.Integer.Integer
+                        -> Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                        -> CalendarDiffTime)
+                      $fDataCalendarDiffTime1)
+                   a1)
+                a2 }]
+1376088b15e25ed9c35d412ab272afa6
+  $fDataCalendarDiffTime_$cgmapM ::
+    GHC.Internal.Base.Monad m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> CalendarDiffTime -> m CalendarDiffTime
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,SC(S,C(1,L)),A,L)><LC(L,C(1,L))><1!P(L,L)>,
+   Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @m :: * -> *
+                ($dMonad['GHC.Internal.Types.Many] :: GHC.Internal.Base.Monad m)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> m d)
+                (eta['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case eta of wild { CalendarDiffTime ww ww1 ->
+              $w$cgmapM @m $dMonad f ww ww1 }]
+92b9ff6ce9ede784c257ee844dee8858
+  $fDataCalendarDiffTime_$cgmapMo ::
+    GHC.Internal.Base.MonadPlus m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> CalendarDiffTime -> m CalendarDiffTime
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,1P(A,SC(S,C(1,L)),A,L),ML,LC(L,C(1,L)))><LC(L,C(1,L))><ML>]
+b87ca59244a74091dffa07f48862a78c
+  $fDataCalendarDiffTime_$cgmapMp ::
+    GHC.Internal.Base.MonadPlus m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> CalendarDiffTime -> m CalendarDiffTime
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(A,1P(A,SC(S,C(1,L)),A,L),ML,LC(L,C(1,L)))><LC(L,C(1,L))><ML>]
+762525866c4ecb343a50571d8c23e96a
+  $fDataCalendarDiffTime_$cgmapQ ::
+    (forall d. GHC.Internal.Data.Data.Data d => d -> u)
+    -> CalendarDiffTime -> [u]
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <LC(L,C(1,L))><1!P(L,L)>,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ @u
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> u)
+                (eta['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case eta of wild { CalendarDiffTime a1 a2 ->
+              GHC.Internal.Types.:
+                @u
+                (f @GHC.Internal.Bignum.Integer.Integer
+                   GHC.Internal.Data.Data.$fDataInteger
+                   a1)
+                (GHC.Internal.Types.:
+                   @u
+                   (f @Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                      Data.Time.Clock.Internal.NominalDiffTime.$fDataNominalDiffTime
+                      a2)
+                   (GHC.Internal.Types.[] @u)) }]
+3d63191e8739f3cb86fb89ed51dc241c
+  $fDataCalendarDiffTime_$cgmapQi ::
+    GHC.Internal.Types.Int
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> u)
+    -> CalendarDiffTime
+    -> u
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <1!P(1L)><1C(1,C(1,L))><1!P(L,L)>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @u
+                (eta['GHC.Internal.Types.Many] :: GHC.Internal.Types.Int)
+                (eta1['GHC.Internal.Types.Many] :: forall d.
+                                                   GHC.Internal.Data.Data.Data d =>
+                                                   d -> u)
+                (eta2['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case eta2 of wild { CalendarDiffTime a1 a2 ->
+              case eta of wild1 { GHC.Internal.Types.I# x ->
+              case x of wild2 {
+                DEFAULT -> $fDataCalendarDiffTime2 @u
+                0#
+                -> eta1
+                     @GHC.Internal.Bignum.Integer.Integer
+                     GHC.Internal.Data.Data.$fDataInteger
+                     a1
+                1#
+                -> eta1
+                     @Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                     Data.Time.Clock.Internal.NominalDiffTime.$fDataNominalDiffTime
+                     a2 } } }]
+1891a59053e8517c23e32826209a03fb
+  $fDataCalendarDiffTime_$cgmapQr ::
+    (r' -> r -> r)
+    -> r
+    -> (forall d. GHC.Internal.Data.Data.Data d => d -> r')
+    -> CalendarDiffTime
+    -> r
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <SC(S,C(1,L))><L><LC(L,C(1,L))><1!P(L,L)>,
+   Unfolding: Core: StableSystem <4,TrueFalse>
+              \ @r
+                @r'
+                (o['GHC.Internal.Types.Many] :: r' -> r -> r)
+                (r0['GHC.Internal.Types.Many] :: r)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> r')
+                (x0['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case x0 of wild { CalendarDiffTime a1 a2 ->
+              o (f @GHC.Internal.Bignum.Integer.Integer
+                   GHC.Internal.Data.Data.$fDataInteger
+                   a1)
+                (o (f @Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                      Data.Time.Clock.Internal.NominalDiffTime.$fDataNominalDiffTime
+                      a2)
+                   r0) }]
+7e8bdff12ce7c9130248de8536ba4b39
+  $fDataCalendarDiffTime_$cgunfold ::
+    (forall b r. GHC.Internal.Data.Data.Data b => c (b -> r) -> c r)
+    -> (forall r. r -> c r)
+    -> GHC.Internal.Data.Data.Constr
+    -> c CalendarDiffTime
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SC(S,C(1,L))><MC(1,L)><A>,
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @c :: * -> *
+                (k['GHC.Internal.Types.Many] :: forall b r.
+                                                GHC.Internal.Data.Data.Data b =>
+                                                c (b -> r) -> c r)
+                (z['GHC.Internal.Types.Many] :: forall r. r -> c r)
+                (ds['GHC.Internal.Types.Many] :: GHC.Internal.Data.Data.Constr) ->
+              k @Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                @CalendarDiffTime
+                Data.Time.Clock.Internal.NominalDiffTime.$fDataNominalDiffTime
+                (k @GHC.Internal.Bignum.Integer.Integer
+                   @(Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                     -> CalendarDiffTime)
+                   GHC.Internal.Data.Data.$fDataInteger
+                   (z @(GHC.Internal.Bignum.Integer.Integer
+                        -> Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                        -> CalendarDiffTime)
+                      $fDataCalendarDiffTime1))]
+54acacf265de4ed9a43a9df8eb812556
+  $fDataCalendarDiffTime_$ctoConstr ::
+    CalendarDiffTime -> GHC.Internal.Data.Data.Constr
+  [LambdaFormInfo: LFReEntrant 1, Arity: 1, Strictness: <1!A>,
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (ds['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case ds of wild { CalendarDiffTime ds1 ds2 ->
+              $fDataCalendarDiffTime10 }]
+2b58565679146fd2db2a8065092b09a5
+  $fEqCalendarDiffTime :: GHC.Internal.Classes.Eq CalendarDiffTime
+  DFunId
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Classes.C:Eq], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @CalendarDiffTime
+                $fEqCalendarDiffTime_$c==
+                $fEqCalendarDiffTime_$c/=]
+dc492a09ce6c2ac911686300c376afea
+  $fEqCalendarDiffTime_$c/= ::
+    CalendarDiffTime -> CalendarDiffTime -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1!P(1L,ML)><1!P(1L,ML)>,
+   Inline: (sat-args=2),
+   Unfolding: Core: StableUser <2,FalseFalse>
+              \ (x['GHC.Internal.Types.Many] :: CalendarDiffTime)
+                (y['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case x of wild { CalendarDiffTime a1 a2 ->
+              case y of wild1 { CalendarDiffTime b1 b2 ->
+              case a1 of x1 { DEFAULT ->
+              case b1 of y1 { DEFAULT ->
+              case GHC.Internal.Bignum.Integer.integerEq# x1 y1 of x2 {
+                DEFAULT -> GHC.Internal.Types.True
+                1#
+                -> case a2
+                          `cast`
+                        (Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime
+                         ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P) of x4 { DEFAULT ->
+                   case b2
+                          `cast`
+                        (Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime
+                         ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P) of y2 { DEFAULT ->
+                   case GHC.Internal.Bignum.Integer.integerEq# x4 y2 of x5 {
+                     DEFAULT -> GHC.Internal.Types.True
+                     1# -> GHC.Internal.Types.False } } } } } } } }]
+0e85ae749db74b93baa10990694fc33a
+  $fEqCalendarDiffTime_$c== ::
+    CalendarDiffTime -> CalendarDiffTime -> GHC.Internal.Types.Bool
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2,
+   Arity: 2, Strictness: <1!P(1L,ML)><1!P(1L,ML)>,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: CalendarDiffTime)
+                (ds1['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case ds of wild { CalendarDiffTime a1 a2 ->
+              case ds1 of wild1 { CalendarDiffTime b1 b2 ->
+              case a1 of x1 { DEFAULT ->
+              case b1 of y1 { DEFAULT ->
+              case GHC.Internal.Bignum.Integer.integerEq# x1 y1 of x2 {
+                DEFAULT -> GHC.Internal.Types.False
+                1#
+                -> GHC.Internal.Bignum.Integer.integerEq
+                     a2
+                       `cast`
+                     (Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime
+                      ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                     b2
+                       `cast`
+                     (Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime
+                      ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P) } } } } }]
+447f3dc5eac077e6b4908d2246a45d02
+  $fGenericCalendarDiffTime ::
+    GHC.Internal.Generics.Generic CalendarDiffTime
+  DFunId
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Generics.C:Generic],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @CalendarDiffTime
+                $fGenericCalendarDiffTime_$cfrom
+                $fGenericCalendarDiffTime_$cto]
+efa09e66b365a5822e4e005febcded56
+  $fGenericCalendarDiffTime_$cfrom ::
+    CalendarDiffTime -> GHC.Internal.Generics.Rep CalendarDiffTime x
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1!P(L,L)>, CPR: 1, Inline: [1] (sat-args=1),
+   Unfolding: Core: StableUser <1,FalseFalse>
+              (\ @x (x1['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+               case x1 of wild { CalendarDiffTime g1 g2 ->
+               (GHC.Internal.Generics.:*:
+                  @(*)
+                  @(GHC.Internal.Generics.M1
+                      GHC.Internal.Generics.S
+                      ('GHC.Internal.Generics.MetaSel
+                         ('GHC.Internal.Maybe.Just "ctMonths")
+                         'GHC.Internal.Generics.NoSourceUnpackedness
+                         'GHC.Internal.Generics.NoSourceStrictness
+                         'GHC.Internal.Generics.DecidedLazy)
+                      (GHC.Internal.Generics.K1
+                         GHC.Internal.Generics.R GHC.Internal.Bignum.Integer.Integer))
+                  @(GHC.Internal.Generics.M1
+                      GHC.Internal.Generics.S
+                      ('GHC.Internal.Generics.MetaSel
+                         ('GHC.Internal.Maybe.Just "ctTime")
+                         'GHC.Internal.Generics.NoSourceUnpackedness
+                         'GHC.Internal.Generics.NoSourceStrictness
+                         'GHC.Internal.Generics.DecidedLazy)
+                      (GHC.Internal.Generics.K1
+                         GHC.Internal.Generics.R
+                         Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime))
+                  @x
+                  g1
+                    `cast`
+                  (Sym (GHC.Internal.Generics.N:K1
+                            <*>_N
+                            <GHC.Internal.Generics.R>_P
+                            <GHC.Internal.Bignum.Integer.Integer>_R
+                            <x>_P)
+                   ; Sym (GHC.Internal.Generics.N:M1
+                              <*>_N
+                              <GHC.Internal.Generics.S>_P
+                              <'GHC.Internal.Generics.MetaSel
+                                 ('GHC.Internal.Maybe.Just "ctMonths")
+                                 'GHC.Internal.Generics.NoSourceUnpackedness
+                                 'GHC.Internal.Generics.NoSourceStrictness
+                                 'GHC.Internal.Generics.DecidedLazy>_P
+                              <GHC.Internal.Generics.K1
+                                 GHC.Internal.Generics.R
+                                 GHC.Internal.Bignum.Integer.Integer>_R) <x>_N)
+                  g2
+                    `cast`
+                  (Sym (GHC.Internal.Generics.N:K1
+                            <*>_N
+                            <GHC.Internal.Generics.R>_P
+                            <Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime>_R
+                            <x>_P)
+                   ; Sym (GHC.Internal.Generics.N:M1
+                              <*>_N
+                              <GHC.Internal.Generics.S>_P
+                              <'GHC.Internal.Generics.MetaSel
+                                 ('GHC.Internal.Maybe.Just "ctTime")
+                                 'GHC.Internal.Generics.NoSourceUnpackedness
+                                 'GHC.Internal.Generics.NoSourceStrictness
+                                 'GHC.Internal.Generics.DecidedLazy>_P
+                              <GHC.Internal.Generics.K1
+                                 GHC.Internal.Generics.R
+                                 Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime>_R) <x>_N))
+                 `cast`
+               (Sym (GHC.Internal.Generics.N:M1
+                         <*>_N
+                         <GHC.Internal.Generics.C>_P
+                         <'GHC.Internal.Generics.MetaCons
+                            "CalendarDiffTime"
+                            'GHC.Internal.Generics.PrefixI
+                            'GHC.Internal.Types.True>_P
+                         <GHC.Internal.Generics.M1
+                            GHC.Internal.Generics.S
+                            ('GHC.Internal.Generics.MetaSel
+                               ('GHC.Internal.Maybe.Just "ctMonths")
+                               'GHC.Internal.Generics.NoSourceUnpackedness
+                               'GHC.Internal.Generics.NoSourceStrictness
+                               'GHC.Internal.Generics.DecidedLazy)
+                            (GHC.Internal.Generics.K1
+                               GHC.Internal.Generics.R GHC.Internal.Bignum.Integer.Integer)
+                          GHC.Internal.Generics.:*: GHC.Internal.Generics.M1
+                                                      GHC.Internal.Generics.S
+                                                      ('GHC.Internal.Generics.MetaSel
+                                                         ('GHC.Internal.Maybe.Just "ctTime")
+                                                         'GHC.Internal.Generics.NoSourceUnpackedness
+                                                         'GHC.Internal.Generics.NoSourceStrictness
+                                                         'GHC.Internal.Generics.DecidedLazy)
+                                                      (GHC.Internal.Generics.K1
+                                                         GHC.Internal.Generics.R
+                                                         Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime)>_R) <x>_N) })
+                `cast`
+              (forall (x :: <*>_N).
+               <CalendarDiffTime>_R
+               %<'GHC.Internal.Types.Many>_N ->_R (Sym (GHC.Internal.Generics.N:M1
+                                                            <*>_N
+                                                            <GHC.Internal.Generics.D>_P
+                                                            <'GHC.Internal.Generics.MetaData
+                                                               "CalendarDiffTime"
+                                                               "Data.Time.LocalTime.Internal.CalendarDiffTime"
+                                                               "time-1.15"
+                                                               'GHC.Internal.Types.False>_P
+                                                            <GHC.Internal.Generics.M1
+                                                               GHC.Internal.Generics.C
+                                                               ('GHC.Internal.Generics.MetaCons
+                                                                  "CalendarDiffTime"
+                                                                  'GHC.Internal.Generics.PrefixI
+                                                                  'GHC.Internal.Types.True)
+                                                               (GHC.Internal.Generics.M1
+                                                                  GHC.Internal.Generics.S
+                                                                  ('GHC.Internal.Generics.MetaSel
+                                                                     ('GHC.Internal.Maybe.Just
+                                                                        "ctMonths")
+                                                                     'GHC.Internal.Generics.NoSourceUnpackedness
+                                                                     'GHC.Internal.Generics.NoSourceStrictness
+                                                                     'GHC.Internal.Generics.DecidedLazy)
+                                                                  (GHC.Internal.Generics.K1
+                                                                     GHC.Internal.Generics.R
+                                                                     GHC.Internal.Bignum.Integer.Integer)
+                                                                GHC.Internal.Generics.:*: GHC.Internal.Generics.M1
+                                                                                            GHC.Internal.Generics.S
+                                                                                            ('GHC.Internal.Generics.MetaSel
+                                                                                               ('GHC.Internal.Maybe.Just
+                                                                                                  "ctTime")
+                                                                                               'GHC.Internal.Generics.NoSourceUnpackedness
+                                                                                               'GHC.Internal.Generics.NoSourceStrictness
+                                                                                               'GHC.Internal.Generics.DecidedLazy)
+                                                                                            (GHC.Internal.Generics.K1
+                                                                                               GHC.Internal.Generics.R
+                                                                                               Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime))>_R)
+                                                   ; Sub (Sym Rep_CalendarDiffTime)) <x>_N)]
+15e2a4ddfcca9df1d11c77af13e338aa
+  $fGenericCalendarDiffTime_$cto ::
+    GHC.Internal.Generics.Rep CalendarDiffTime x -> CalendarDiffTime
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1!P(L,L)>, CPR: 1, Inline: [1] (sat-args=1),
+   Unfolding: Core: StableUser <1,FalseFalse>
+              \ @x
+                (ds['GHC.Internal.Types.Many] :: GHC.Internal.Generics.Rep
+                                                   CalendarDiffTime x) ->
+              case ds
+                     `cast`
+                   ((Sub Rep_CalendarDiffTime
+                     ; GHC.Internal.Generics.N:M1
+                           <*>_N
+                           <GHC.Internal.Generics.D>_P
+                           <'GHC.Internal.Generics.MetaData
+                              "CalendarDiffTime"
+                              "Data.Time.LocalTime.Internal.CalendarDiffTime"
+                              "time-1.15"
+                              'GHC.Internal.Types.False>_P
+                           <GHC.Internal.Generics.M1
+                              GHC.Internal.Generics.C
+                              ('GHC.Internal.Generics.MetaCons
+                                 "CalendarDiffTime"
+                                 'GHC.Internal.Generics.PrefixI
+                                 'GHC.Internal.Types.True)
+                              (GHC.Internal.Generics.M1
+                                 GHC.Internal.Generics.S
+                                 ('GHC.Internal.Generics.MetaSel
+                                    ('GHC.Internal.Maybe.Just "ctMonths")
+                                    'GHC.Internal.Generics.NoSourceUnpackedness
+                                    'GHC.Internal.Generics.NoSourceStrictness
+                                    'GHC.Internal.Generics.DecidedLazy)
+                                 (GHC.Internal.Generics.K1
+                                    GHC.Internal.Generics.R GHC.Internal.Bignum.Integer.Integer)
+                               GHC.Internal.Generics.:*: GHC.Internal.Generics.M1
+                                                           GHC.Internal.Generics.S
+                                                           ('GHC.Internal.Generics.MetaSel
+                                                              ('GHC.Internal.Maybe.Just "ctTime")
+                                                              'GHC.Internal.Generics.NoSourceUnpackedness
+                                                              'GHC.Internal.Generics.NoSourceStrictness
+                                                              'GHC.Internal.Generics.DecidedLazy)
+                                                           (GHC.Internal.Generics.K1
+                                                              GHC.Internal.Generics.R
+                                                              Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime))>_R
+                     ; GHC.Internal.Generics.N:M1
+                           <*>_N
+                           <GHC.Internal.Generics.C>_P
+                           <'GHC.Internal.Generics.MetaCons
+                              "CalendarDiffTime"
+                              'GHC.Internal.Generics.PrefixI
+                              'GHC.Internal.Types.True>_P
+                           <GHC.Internal.Generics.M1
+                              GHC.Internal.Generics.S
+                              ('GHC.Internal.Generics.MetaSel
+                                 ('GHC.Internal.Maybe.Just "ctMonths")
+                                 'GHC.Internal.Generics.NoSourceUnpackedness
+                                 'GHC.Internal.Generics.NoSourceStrictness
+                                 'GHC.Internal.Generics.DecidedLazy)
+                              (GHC.Internal.Generics.K1
+                                 GHC.Internal.Generics.R GHC.Internal.Bignum.Integer.Integer)
+                            GHC.Internal.Generics.:*: GHC.Internal.Generics.M1
+                                                        GHC.Internal.Generics.S
+                                                        ('GHC.Internal.Generics.MetaSel
+                                                           ('GHC.Internal.Maybe.Just "ctTime")
+                                                           'GHC.Internal.Generics.NoSourceUnpackedness
+                                                           'GHC.Internal.Generics.NoSourceStrictness
+                                                           'GHC.Internal.Generics.DecidedLazy)
+                                                        (GHC.Internal.Generics.K1
+                                                           GHC.Internal.Generics.R
+                                                           Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime)>_R) <x>_N) of wild { GHC.Internal.Generics.:*: ds1 ds2 ->
+              CalendarDiffTime
+                ds1
+                  `cast`
+                (GHC.Internal.Generics.N:M1
+                     <*>_N
+                     <GHC.Internal.Generics.S>_P
+                     <'GHC.Internal.Generics.MetaSel
+                        ('GHC.Internal.Maybe.Just "ctMonths")
+                        'GHC.Internal.Generics.NoSourceUnpackedness
+                        'GHC.Internal.Generics.NoSourceStrictness
+                        'GHC.Internal.Generics.DecidedLazy>_P
+                     <GHC.Internal.Generics.K1
+                        GHC.Internal.Generics.R
+                        GHC.Internal.Bignum.Integer.Integer>_R <x>_N
+                 ; GHC.Internal.Generics.N:K1
+                       <*>_N
+                       <GHC.Internal.Generics.R>_P
+                       <GHC.Internal.Bignum.Integer.Integer>_R
+                       <x>_P)
+                ds2
+                  `cast`
+                (GHC.Internal.Generics.N:M1
+                     <*>_N
+                     <GHC.Internal.Generics.S>_P
+                     <'GHC.Internal.Generics.MetaSel
+                        ('GHC.Internal.Maybe.Just "ctTime")
+                        'GHC.Internal.Generics.NoSourceUnpackedness
+                        'GHC.Internal.Generics.NoSourceStrictness
+                        'GHC.Internal.Generics.DecidedLazy>_P
+                     <GHC.Internal.Generics.K1
+                        GHC.Internal.Generics.R
+                        Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime>_R <x>_N
+                 ; GHC.Internal.Generics.N:K1
+                       <*>_N
+                       <GHC.Internal.Generics.R>_P
+                       <Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime>_R
+                       <x>_P) }]
+a86ba6bf1ec33d31151623a994e9130c
+  $fLiftBoxedRepCalendarDiffTime ::
+    GHC.Internal.TH.Lift.Lift CalendarDiffTime
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.TH.Lift.C:Lift],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @GHC.Internal.Types.LiftedRep
+                @CalendarDiffTime
+                $fLiftBoxedRepCalendarDiffTime_$clift
+                $fLiftBoxedRepCalendarDiffTime_$cliftTyped]
+5785a08e5561e0abc3c4cad9c91f8db5
+  $fLiftBoxedRepCalendarDiffTime1 :: GHC.Internal.TH.Syntax.Exp
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.TH.Syntax.ConE],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.TH.Syntax.ConE $fLiftBoxedRepCalendarDiffTime2]
+1022af340440159ddf8831faab62d62d
+  $fLiftBoxedRepCalendarDiffTime2 :: GHC.Internal.TH.Syntax.Name
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.TH.Syntax.Name],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.TH.Syntax.Name
+                $fDataCalendarDiffTime17
+                  `cast`
+                (Sym GHC.Internal.TH.Syntax.N:OccName)
+                $fLiftBoxedRepCalendarDiffTime3]
+e353ed45b17980964e73e0be562a5a50
+  $fLiftBoxedRepCalendarDiffTime3 ::
+    GHC.Internal.TH.Syntax.NameFlavour
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.TH.Syntax.NameG],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.TH.Syntax.NameG
+                GHC.Internal.TH.Syntax.DataName
+                $fLiftBoxedRepCalendarDiffTime5
+                  `cast`
+                (Sym GHC.Internal.TH.Syntax.N:PkgName)
+                $fLiftBoxedRepCalendarDiffTime4
+                  `cast`
+                (Sym GHC.Internal.TH.Syntax.N:ModName)]
+22d2924d87896506c0c038e4bfdd47dc
+  $fLiftBoxedRepCalendarDiffTime4 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $trModule2]
+2b7216a46f2d5993a4dc8da944019842
+  $fLiftBoxedRepCalendarDiffTime5 :: [GHC.Internal.Types.Char]
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= False),
+   Unfolding: Core: <vanilla>
+              GHC.Internal.CString.unpackCString# $trModule4]
+dd348db848997ceb7612a9d88c52669c
+  $fLiftBoxedRepCalendarDiffTime_$clift ::
+    GHC.Internal.TH.Syntax.Quote m =>
+    CalendarDiffTime -> m GHC.Internal.TH.Syntax.Exp
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SP(SP(LP(A,L,A,A,A,A),SC(S,C(1,L)),A,L),A)><1!P(L,L)>,
+   Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ @m :: * -> *
+                ($dQuote['GHC.Internal.Types.Many] :: GHC.Internal.TH.Syntax.Quote
+                                                        m)
+                (ds['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case ds of wild { CalendarDiffTime ww ww1 ->
+              $w$clift @m $dQuote ww ww1 }]
+43106d25b8ee06f9406eca6ff3162bb6
+  $fLiftBoxedRepCalendarDiffTime_$cliftTyped ::
+    GHC.Internal.TH.Syntax.Quote m =>
+    CalendarDiffTime -> GHC.Internal.TH.Syntax.Code m CalendarDiffTime
+  [LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <SP(SP(LP(A,L,A,A,A,A),SC(S,C(1,L)),A,L),A)><1!P(L,L)>,
+   Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ @m :: * -> *
+                ($dQuote['GHC.Internal.Types.Many] :: GHC.Internal.TH.Syntax.Quote
+                                                        m)
+                (ds['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case ds of wild { CalendarDiffTime ww ww1 ->
+              $w$cliftTyped @m $dQuote ww ww1 }]
+d61c4ae61a497e8a8af0aa2c8efc17f5
+  $fMonoidCalendarDiffTime ::
+    GHC.Internal.Base.Monoid CalendarDiffTime
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Base.C:Monoid], Inline: CONLIKE,
+   Unfolding: DFun:.
+                @CalendarDiffTime
+                $fSemigroupCalendarDiffTime
+                $fMonoidCalendarDiffTime_$cmempty
+                $fMonoidCalendarDiffTime_$c<>
+                (\ (eta['GHC.Internal.Types.Many] :: [CalendarDiffTime]) ->
+                 GHC.Internal.Base.foldr
+                   @CalendarDiffTime
+                   @CalendarDiffTime
+                   $fMonoidCalendarDiffTime_$c<>
+                   $fMonoidCalendarDiffTime_$cmempty
+                   eta)]
+d507b638927a7eeeb67cc09afabf51cb
+  $fMonoidCalendarDiffTime1 :: GHC.Internal.Bignum.Integer.Integer
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Bignum.Integer.IS],
+   Unfolding: Core: <vanilla> GHC.Internal.Bignum.Integer.IS 0#]
+512144995dac73c95ca290a6412d0117
+  $fMonoidCalendarDiffTime_$c<> ::
+    CalendarDiffTime -> CalendarDiffTime -> CalendarDiffTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(ML,ML)><1!P(L,L)>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: CalendarDiffTime)
+                (ds1['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case ds of wild { CalendarDiffTime m1 d1 ->
+              case ds1 of wild1 { CalendarDiffTime m2 d2 ->
+              CalendarDiffTime
+                (GHC.Internal.Bignum.Integer.integerAdd m1 m2)
+                (GHC.Internal.Bignum.Integer.integerAdd
+                   d1
+                     `cast`
+                   (Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime
+                    ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                   d2
+                     `cast`
+                   (Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime
+                    ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P))
+                  `cast`
+                (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                 ; Sym Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime) } }]
+8e7f0e6d17ad77305abbb4b0fb261acd
+  $fMonoidCalendarDiffTime_$cmempty :: CalendarDiffTime
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[CalendarDiffTime],
+   Unfolding: Core: <vanilla>
+              CalendarDiffTime
+                $fMonoidCalendarDiffTime1
+                $fMonoidCalendarDiffTime1
+                  `cast`
+                (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                 ; Sym Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime)]
+226d75ea3777edc890f61a496f36f4f1
+  $fNFDataCalendarDiffTime :: Control.DeepSeq.NFData CalendarDiffTime
+  DFunId
+  [LambdaFormInfo: LFThunk (updatable=True might_be_function= True),
+   Inline: CONLIKE,
+   Unfolding: Core: StableSystem <0,TrueTrue>
+              Control.DeepSeq.C:NFData
+                @CalendarDiffTime
+                $fNFDataCalendarDiffTime_$crnf]
+4366e103f4e07a899c52d45b17f5d703
+  $fNFDataCalendarDiffTime_$crnf :: CalendarDiffTime -> ()
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <1!P(1A,1A)>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case ds of wild { CalendarDiffTime m t ->
+              case m of v1 { DEFAULT ->
+              case t `cast`
+                   (Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime
+                    ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P) of nt { DEFAULT ->
+              GHC.Internal.Tuple.() } } }]
+b5d959524232b74d776fa65c19a114f7
+  $fSemigroupCalendarDiffTime ::
+    GHC.Internal.Base.Semigroup CalendarDiffTime
+  DFunId
+  [TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Base.C:Semigroup],
+   Inline: CONLIKE,
+   Unfolding: DFun:.
+                @CalendarDiffTime
+                $fMonoidCalendarDiffTime_$c<>
+                $fSemigroupCalendarDiffTime_$csconcat
+                $fSemigroupCalendarDiffTime_$cstimes]
+728611210f0c835bc9c476557e71b3ec
+  $fSemigroupCalendarDiffTime_$csconcat ::
+    GHC.Internal.Base.NonEmpty CalendarDiffTime -> CalendarDiffTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1!P(L,L),1L)>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: GHC.Internal.Base.NonEmpty
+                                                   CalendarDiffTime) ->
+              case ds of wild { GHC.Internal.Base.:| a1 as ->
+              $fSemigroupCalendarDiffTime_go1 a1 as }]
+37878ffc0c24299474ee978306dfe7b5
+  $fSemigroupCalendarDiffTime_$cstimes ::
+    GHC.Internal.Real.Integral b =>
+    b -> CalendarDiffTime -> CalendarDiffTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(SP(LP(A,A,A,A,A,A,L),SP(SP(SC(S,C(1,L)),A),A,A,SC(S,C(1,L)),A,A,A,A),A),A,LC(L,C(1,L)),LC(L,C(1,L)),A,A,A,A,A)><L><1!P(L,L)>,
+   CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <3,TrueFalse>
+              \ @b
+                ($dIntegral['GHC.Internal.Types.Many] :: GHC.Internal.Real.Integral
+                                                           b)
+                (eta['GHC.Internal.Types.Many] :: b)
+                (eta1['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case eta1 of wild { CalendarDiffTime ww ww1 ->
+              case $w$cstimes
+                     @b
+                     $dIntegral
+                     eta
+                     ww
+                     ww1 of wild1 { (#,#) ww2 ww3 ->
+              CalendarDiffTime ww2 ww3 } }]
+60a1ff50242166109ac7c2c220234377
+  $fSemigroupCalendarDiffTime_go1 ::
+    CalendarDiffTime -> [CalendarDiffTime] -> CalendarDiffTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(L,L)><1L>, CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (b['GHC.Internal.Types.Many] :: CalendarDiffTime)
+                (ds1['GHC.Internal.Types.Many] :: [CalendarDiffTime]) ->
+              case b of wild { CalendarDiffTime ww ww1 ->
+              case $wgo1 ww ww1 ds1 of wild1 { (#,#) ww2 ww3 ->
+              CalendarDiffTime ww2 ww3 } }]
+0c643e6d509aa92db754c5fc6ddfacd8
+  $tc'CalendarDiffTime :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                2912220554417712596#Word64
+                475715434045249355#Word64
+                $trModule
+                $tc'CalendarDiffTime2
+                0#
+                $tc'CalendarDiffTime1]
+8befb70d1ae62fe7bd48a0b4427b8774
+  $tc'CalendarDiffTime1 :: GHC.Internal.Types.KindRep
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.KindRepFun], Inline: [~]]
+da0c31cbd540c2addf890bd80d099db3
+  $tc'CalendarDiffTime2 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $tc'CalendarDiffTime3]
+62cd378a26e124b7d1b3f725ea788097
+  $tc'CalendarDiffTime3 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "'CalendarDiffTime"#]
+46d8cf11abf5b78fb712e9fa351babe8
+  $tcCalendarDiffTime :: GHC.Internal.Types.TyCon
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TyCon],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TyCon
+                12202837521547617647#Word64
+                13015384828067193025#Word64
+                $trModule
+                $tcCalendarDiffTime1
+                0#
+                GHC.Internal.Types.krep$*]
+e4e3b33cc0ac625e26b6021388057b01
+  $tcCalendarDiffTime1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.TrNameS $fDataCalendarDiffTime18]
+7e384acb9dfa7ac3b09cfe33ff79fdc3
+  $trModule :: GHC.Internal.Types.Module
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.Module],
+   Unfolding: Core: <vanilla>
+              GHC.Internal.Types.Module $trModule3 $trModule1]
+babf430433e92d9275ce0e50da9a3b5b
+  $trModule1 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule2]
+10bddd5020ac06270b7c27c04b039c06
+  $trModule2 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla>
+              "Data.Time.LocalTime.Internal.CalendarDiffTime"#]
+099170c8cbd6d12c52c5a1a72c2f6626
+  $trModule3 :: GHC.Internal.Types.TrName
+  [HasNoCafRefs, TagSig: <TagProper>,
+   LambdaFormInfo: LFCon[GHC.Internal.Types.TrNameS],
+   Unfolding: Core: <vanilla> GHC.Internal.Types.TrNameS $trModule4]
+ba4814304c5e869268c4325d1ec18896
+  $trModule4 :: GHC.Internal.Prim.Addr#
+  [HasNoCafRefs, LambdaFormInfo: LFUnlifted,
+   Unfolding: Core: <vanilla> "time-1.15"#]
+178d546a40d138609a88e408f6bedb1f
+  $w$cgmapM ::
+    GHC.Internal.Base.Monad m =>
+    (forall d. GHC.Internal.Data.Data.Data d => d -> m d)
+    -> GHC.Internal.Bignum.Integer.Integer
+    -> Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+    -> m CalendarDiffTime
+  StrWork([!])
+  [LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <SP(A,SC(S,C(1,L)),A,L)><LC(L,C(1,L))><L><L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dMonad['GHC.Internal.Types.Many] :: GHC.Internal.Base.Monad m)
+                (f['GHC.Internal.Types.Many] :: forall d.
+                                                GHC.Internal.Data.Data.Data d =>
+                                                d -> m d)
+                (ww['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer)
+                (ww1['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime) ->
+              let {
+                lvl16 :: m Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                  NotJoinPoint []
+                = f @Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                    Data.Time.Clock.Internal.NominalDiffTime.$fDataNominalDiffTime
+                    ww1
+              } in
+              GHC.Internal.Base.>>=
+                @m
+                $dMonad
+                @(Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                  -> CalendarDiffTime)
+                @CalendarDiffTime
+                (let {
+                   lvl17 :: m GHC.Internal.Bignum.Integer.Integer NotJoinPoint []
+                   = f @GHC.Internal.Bignum.Integer.Integer
+                       GHC.Internal.Data.Data.$fDataInteger
+                       ww
+                 } in
+                 GHC.Internal.Base.>>=
+                   @m
+                   $dMonad
+                   @(GHC.Internal.Bignum.Integer.Integer
+                     -> Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                     -> CalendarDiffTime)
+                   @(Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                     -> CalendarDiffTime)
+                   (GHC.Internal.Base.return
+                      @m
+                      $dMonad
+                      @(GHC.Internal.Bignum.Integer.Integer
+                        -> Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                        -> CalendarDiffTime)
+                      $fDataCalendarDiffTime1)
+                   (\ (c'['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer
+                                                       -> Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                                                       -> CalendarDiffTime) ->
+                    GHC.Internal.Base.>>=
+                      @m
+                      $dMonad
+                      @GHC.Internal.Bignum.Integer.Integer
+                      @(Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                        -> CalendarDiffTime)
+                      lvl17
+                      (\ (x'['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer) ->
+                       GHC.Internal.Base.return
+                         @m
+                         $dMonad
+                         @(Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                           -> CalendarDiffTime)
+                         (c' x'))))
+                (\ (c'['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                                                    -> CalendarDiffTime) ->
+                 GHC.Internal.Base.>>=
+                   @m
+                   $dMonad
+                   @Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+                   @CalendarDiffTime
+                   lvl16
+                   (\ (x'['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime) ->
+                    GHC.Internal.Base.return @m $dMonad @CalendarDiffTime (c' x')))]
+27c220a720f5bba4a9c7cd2f1959197c
+  $w$clift ::
+    GHC.Internal.TH.Syntax.Quote m =>
+    GHC.Internal.Bignum.Integer.Integer
+    -> Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+    -> m GHC.Internal.TH.Syntax.Exp
+  StrWork([!])
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(SP(LP(A,L,A,A,A,A),SC(S,C(1,L)),A,L),A)><L><L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dQuote['GHC.Internal.Types.Many] :: GHC.Internal.TH.Syntax.Quote
+                                                        m)
+                (ww['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer)
+                (ww1['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime) ->
+              GHC.Internal.TH.Lib.appE
+                @m
+                $dQuote
+                (GHC.Internal.TH.Lib.appE
+                   @m
+                   $dQuote
+                   (GHC.Internal.Base.pure
+                      @m
+                      (GHC.Internal.Base.$p1Monad
+                         @m
+                         (GHC.Internal.TH.Syntax.$p1Quote @m $dQuote))
+                      @GHC.Internal.TH.Syntax.Exp
+                      $fLiftBoxedRepCalendarDiffTime1)
+                   (GHC.Internal.TH.Lift.$fLiftBoxedRepInteger_$clift @m $dQuote ww))
+                (Data.Time.Clock.Internal.NominalDiffTime.$fLiftBoxedRepNominalDiffTime_$clift
+                   @m
+                   $dQuote
+                   ww1)]
+e19436145573677bdf64bff355f5706f
+  $w$cliftTyped ::
+    GHC.Internal.TH.Syntax.Quote m =>
+    GHC.Internal.Bignum.Integer.Integer
+    -> Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+    -> GHC.Internal.TH.Syntax.Code m CalendarDiffTime
+  StrWork([!])
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3,
+   Strictness: <SP(SP(LP(A,L,A,A,A,A),SC(S,C(1,L)),A,L),A)><L><L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ @m :: * -> *
+                ($dQuote['GHC.Internal.Types.Many] :: GHC.Internal.TH.Syntax.Quote
+                                                        m)
+                (ww['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer)
+                (ww1['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime) ->
+              let {
+                $dMonad :: GHC.Internal.Base.Monad m NotJoinPoint []
+                = GHC.Internal.TH.Syntax.$p1Quote @m $dQuote
+              } in
+              (GHC.Internal.Base.>>=
+                 @m
+                 $dMonad
+                 @GHC.Internal.TH.Syntax.Exp
+                 @(GHC.Internal.TH.Syntax.TExp CalendarDiffTime)
+                 (GHC.Internal.TH.Lib.appE
+                    @m
+                    $dQuote
+                    (GHC.Internal.TH.Lib.appE
+                       @m
+                       $dQuote
+                       (GHC.Internal.Base.pure
+                          @m
+                          (GHC.Internal.Base.$p1Monad @m $dMonad)
+                          @GHC.Internal.TH.Syntax.Exp
+                          $fLiftBoxedRepCalendarDiffTime1)
+                       (GHC.Internal.Base.return
+                          @m
+                          $dMonad
+                          @GHC.Internal.TH.Syntax.Exp
+                          (GHC.Internal.TH.Syntax.LitE
+                             (GHC.Internal.TH.Syntax.IntegerL ww))))
+                    (Data.Time.Clock.Internal.NominalDiffTime.$fLiftBoxedRepNominalDiffTime_$clift
+                       @m
+                       $dQuote
+                       ww1))
+                 (\ (e['GHC.Internal.Types.Many] :: GHC.Internal.TH.Syntax.Exp) ->
+                  GHC.Internal.Base.return
+                    @m
+                    $dMonad
+                    @(GHC.Internal.TH.Syntax.TExp CalendarDiffTime)
+                    e `cast`
+                    (Sym (GHC.Internal.TH.Syntax.N:TExp
+                              <GHC.Internal.Types.LiftedRep>_N <CalendarDiffTime>_N))))
+                `cast`
+              (Sym (GHC.Internal.TH.Syntax.N:Code
+                        <m>_R <GHC.Internal.Types.LiftedRep>_N <CalendarDiffTime>_N))]
+9c8c638d91b7802181a78b723f6bfbde
+  $w$cstimes ::
+    GHC.Internal.Real.Integral b =>
+    b
+    -> GHC.Internal.Bignum.Integer.Integer
+    -> Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+    -> (# GHC.Internal.Bignum.Integer.Integer,
+          Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime #)
+  StrWork([!])
+  [TagSig: <TagTuple[TagDunno, TagDunno]>,
+   LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <SP(1P(LP(A,A,A,A,A,A,L),SP(1P(SC(S,C(1,L)),A),A,A,1C(1,C(1,L)),A,A,A,A),A),A,LC(L,C(1,L)),LC(L,C(1,L)),A,A,A,A,A)><L><L><L>,
+   Inline: [2]]
+dd7a3eb165033b36e539191c87b1b615
+  $wdiffUTCDurationClip ::
+    Data.Time.Calendar.Days.Day
+    -> Data.Time.Clock.Internal.DiffTime.DiffTime
+    -> Data.Time.Calendar.Days.Day
+    -> Data.Time.Clock.Internal.DiffTime.DiffTime
+    -> (# GHC.Internal.Bignum.Integer.Integer,
+          Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime #)
+  [TagSig: <TagTuple[TagDunno, TagDunno]>,
+   LambdaFormInfo: LFReEntrant 4, Arity: 4, Strictness: <L><ML><L><L>,
+   Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (ww['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day)
+                (ww1['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.DiffTime.DiffTime)
+                (ww2['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day)
+                (ww3['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.DiffTime.DiffTime) ->
+              let {
+                ds :: CalendarDiffTime NotJoinPoint []
+                = case Data.Time.Calendar.Gregorian.$wdiffGregorianDurationClip
+                         ww
+                         ww2 of wild { (#,#) ww4 ww5 ->
+                  CalendarDiffTime
+                    ww4
+                    (Data.Fixed.$fNumFixed3
+                       @(*)
+                       @Data.Fixed.E12
+                       (Data.Fixed.C:HasResolution
+                          @(*)
+                          @Data.Fixed.E12
+                          Data.Fixed.$fHasResolutionTYPEE12_$cresolution)
+                       (Data.Time.Clock.Internal.NominalDiffTime.$fNumNominalDiffTime1
+                          ww5)
+                         `cast`
+                       (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P))
+                       Data.Time.Clock.Internal.NominalDiffTime.nominalDay1
+                         `cast`
+                       (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)))
+                      `cast`
+                    (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                     ; Sym Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime) }
+              } in
+              (# case ds of wild { CalendarDiffTime m t -> m },
+                 case ds of wild { CalendarDiffTime m t ->
+                 (GHC.Internal.Bignum.Integer.integerAdd
+                    t `cast`
+                    (Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime
+                     ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                    (GHC.Internal.Bignum.Integer.integerSub
+                       ww1
+                         `cast`
+                       (Data.Time.Clock.Internal.DiffTime.N:DiffTime
+                        ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                       ww3
+                         `cast`
+                       (Data.Time.Clock.Internal.DiffTime.N:DiffTime
+                        ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)))
+                   `cast`
+                 (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                  ; Sym Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime) } #)]
+8739f6f31e040b18c893b90b4dae6cd1
+  $wdiffUTCDurationRollOver ::
+    Data.Time.Calendar.Days.Day
+    -> Data.Time.Clock.Internal.DiffTime.DiffTime
+    -> Data.Time.Calendar.Days.Day
+    -> Data.Time.Clock.Internal.DiffTime.DiffTime
+    -> (# GHC.Internal.Bignum.Integer.Integer,
+          Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime #)
+  [TagSig: <TagTuple[TagDunno, TagDunno]>,
+   LambdaFormInfo: LFReEntrant 4, Arity: 4,
+   Strictness: <ML><ML><ML><L>, Inline: [2],
+   Unfolding: Core: <vanilla>
+              \ (ww['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day)
+                (ww1['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.DiffTime.DiffTime)
+                (ww2['GHC.Internal.Types.Many] :: Data.Time.Calendar.Days.Day)
+                (ww3['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.DiffTime.DiffTime) ->
+              let {
+                ds :: CalendarDiffTime NotJoinPoint []
+                = case Data.Time.Calendar.Gregorian.$wdiffGregorianDurationRollOver
+                         ww
+                         ww2 of wild { (#,#) ww4 ww5 ->
+                  CalendarDiffTime
+                    ww4
+                    (Data.Fixed.$fNumFixed3
+                       @(*)
+                       @Data.Fixed.E12
+                       (Data.Fixed.C:HasResolution
+                          @(*)
+                          @Data.Fixed.E12
+                          Data.Fixed.$fHasResolutionTYPEE12_$cresolution)
+                       (Data.Time.Clock.Internal.NominalDiffTime.$fNumNominalDiffTime1
+                          ww5)
+                         `cast`
+                       (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P))
+                       Data.Time.Clock.Internal.NominalDiffTime.nominalDay1
+                         `cast`
+                       (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)))
+                      `cast`
+                    (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                     ; Sym Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime) }
+              } in
+              (# case ds of wild { CalendarDiffTime m t -> m },
+                 case ds of wild { CalendarDiffTime m t ->
+                 (GHC.Internal.Bignum.Integer.integerAdd
+                    t `cast`
+                    (Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime
+                     ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                    (GHC.Internal.Bignum.Integer.integerSub
+                       ww1
+                         `cast`
+                       (Data.Time.Clock.Internal.DiffTime.N:DiffTime
+                        ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                       ww3
+                         `cast`
+                       (Data.Time.Clock.Internal.DiffTime.N:DiffTime
+                        ; Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)))
+                   `cast`
+                 (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                  ; Sym Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime) } #)]
+a6bdf5e3ad50e3f63440e91ceffb7948
+  $wgo1 ::
+    GHC.Internal.Bignum.Integer.Integer
+    -> Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+    -> [CalendarDiffTime]
+    -> (# GHC.Internal.Bignum.Integer.Integer,
+          Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime #)
+  StrWork([~, ~, !])
+  [LambdaFormInfo: LFReEntrant 3, Arity: 3, Strictness: <L><L><1L>,
+   Inline: [2]]
+2c03cecfd4676748684b74f90836e5f4
+  type CalendarDiffTime :: *
+  data CalendarDiffTime
+    = CalendarDiffTime {ctMonths :: GHC.Internal.Bignum.Integer.Integer,
+                        ctTime :: Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime}
+4f3bed6c20fca42d53927a130f2ad545
+  axiom Rep_CalendarDiffTime ::
+      GHC.Internal.Generics.Rep CalendarDiffTime
+        = GHC.Internal.Generics.D1
+            ('GHC.Internal.Generics.MetaData
+               "CalendarDiffTime"
+               "Data.Time.LocalTime.Internal.CalendarDiffTime"
+               "time-1.15"
+               'GHC.Internal.Types.False)
+            (GHC.Internal.Generics.C1
+               ('GHC.Internal.Generics.MetaCons
+                  "CalendarDiffTime"
+                  'GHC.Internal.Generics.PrefixI
+                  'GHC.Internal.Types.True)
+               (GHC.Internal.Generics.S1
+                  ('GHC.Internal.Generics.MetaSel
+                     ('GHC.Internal.Maybe.Just "ctMonths")
+                     'GHC.Internal.Generics.NoSourceUnpackedness
+                     'GHC.Internal.Generics.NoSourceStrictness
+                     'GHC.Internal.Generics.DecidedLazy)
+                  (GHC.Internal.Generics.Rec0 GHC.Internal.Bignum.Integer.Integer)
+                GHC.Internal.Generics.:*: GHC.Internal.Generics.S1
+                                            ('GHC.Internal.Generics.MetaSel
+                                               ('GHC.Internal.Maybe.Just "ctTime")
+                                               'GHC.Internal.Generics.NoSourceUnpackedness
+                                               'GHC.Internal.Generics.NoSourceStrictness
+                                               'GHC.Internal.Generics.DecidedLazy)
+                                            (GHC.Internal.Generics.Rec0
+                                               Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime)))
+10ce7d27323ca31eb3108b1150fbc9c2
+  addUTCDurationClip ::
+    CalendarDiffTime
+    -> Data.Time.Clock.Internal.UTCTime.UTCTime
+    -> Data.Time.Clock.Internal.UTCTime.UTCTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(L,ML)><1!P(ML,ML)>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: CalendarDiffTime)
+                (ds1['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.UTCTime.UTCTime) ->
+              case ds of wild { CalendarDiffTime m d ->
+              case ds1 of wild1 { Data.Time.Clock.Internal.UTCTime.UTCTime day t ->
+              case Data.Time.Clock.Internal.UTCDiff.$waddUTCTime
+                     d
+                     (Data.Time.Clock.Internal.UTCTime.UTCTime
+                        (Data.Time.Calendar.Gregorian.addGregorianMonthsClip m day)
+                        t) of wild2 { (#,#) ww ww1 ->
+              Data.Time.Clock.Internal.UTCTime.UTCTime ww ww1 } } }]
+98dbd848b550d1df45dc6b7af5cf43b6
+  addUTCDurationRollOver ::
+    CalendarDiffTime
+    -> Data.Time.Clock.Internal.UTCTime.UTCTime
+    -> Data.Time.Clock.Internal.UTCTime.UTCTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(L,ML)><1!P(ML,ML)>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: CalendarDiffTime)
+                (ds1['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.UTCTime.UTCTime) ->
+              case ds of wild { CalendarDiffTime m d ->
+              case ds1 of wild1 { Data.Time.Clock.Internal.UTCTime.UTCTime day t ->
+              case Data.Time.Clock.Internal.UTCDiff.$waddUTCTime
+                     d
+                     (Data.Time.Clock.Internal.UTCTime.UTCTime
+                        (Data.Time.Calendar.Gregorian.addGregorianMonthsRollOver m day)
+                        t) of wild2 { (#,#) ww ww1 ->
+              Data.Time.Clock.Internal.UTCTime.UTCTime ww ww1 } } }]
+c7fd32795a709a72217e7500b807ec86
+  calendarTimeDays ::
+    Data.Time.Calendar.CalendarDiffDays.CalendarDiffDays
+    -> CalendarDiffTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(L,ML)>, CPR: 1,
+   Unfolding: Core: StableSystem <1,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: Data.Time.Calendar.CalendarDiffDays.CalendarDiffDays) ->
+              case ds of wild { Data.Time.Calendar.CalendarDiffDays.CalendarDiffDays m d ->
+              CalendarDiffTime
+                m
+                (Data.Fixed.$fNumFixed3
+                   @(*)
+                   @Data.Fixed.E12
+                   (Data.Fixed.C:HasResolution
+                      @(*)
+                      @Data.Fixed.E12
+                      Data.Fixed.$fHasResolutionTYPEE12_$cresolution)
+                   (Data.Time.Clock.Internal.NominalDiffTime.$fNumNominalDiffTime1 d)
+                     `cast`
+                   (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P))
+                   Data.Time.Clock.Internal.NominalDiffTime.nominalDay1
+                     `cast`
+                   (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)))
+                  `cast`
+                (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                 ; Sym Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime) }]
+8172d5cc372940e821f7ed0a199baa5b
+  calendarTimeTime ::
+    Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+    -> CalendarDiffTime
+  [HasNoCafRefs, TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 1,
+   Arity: 1, Strictness: <L>, CPR: 1(1,),
+   Unfolding: Core: StableSystem <1,TrueTrue>
+              \ (dt['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime) ->
+              CalendarDiffTime $fMonoidCalendarDiffTime1 dt]
+0376dd50c5eeb4c2786098c18f06de39
+  ctMonths :: CalendarDiffTime -> GHC.Internal.Bignum.Integer.Integer
+  RecSel Left CalendarDiffTime
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(1L,A)>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case ds of wild { CalendarDiffTime ds1 ds2 -> ds1 }]
+62e1bcf060cd9ee081fd47f07a575040
+  ctTime ::
+    CalendarDiffTime
+    -> Data.Time.Clock.Internal.NominalDiffTime.NominalDiffTime
+  RecSel Left CalendarDiffTime
+  [HasNoCafRefs, LambdaFormInfo: LFReEntrant 1, Arity: 1,
+   Strictness: <1!P(A,1L)>,
+   Unfolding: Core: <vanilla>
+              \ (ds['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case ds of wild { CalendarDiffTime ds1 ds2 -> ds2 }]
+e5f73b796c51dfe136dee05168285f1f
+  diffUTCDurationClip ::
+    Data.Time.Clock.Internal.UTCTime.UTCTime
+    -> Data.Time.Clock.Internal.UTCTime.UTCTime -> CalendarDiffTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(L,ML)><1!P(L,L)>, CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.UTCTime.UTCTime)
+                (ds1['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.UTCTime.UTCTime) ->
+              case ds of wild { Data.Time.Clock.Internal.UTCTime.UTCTime ww ww1 ->
+              case ds1 of wild1 { Data.Time.Clock.Internal.UTCTime.UTCTime ww2 ww3 ->
+              case $wdiffUTCDurationClip
+                     ww
+                     ww1
+                     ww2
+                     ww3 of wild2 { (#,#) ww4 ww5 ->
+              CalendarDiffTime ww4 ww5 } } }]
+94afd8df4caa8c2081947f96551f358f
+  diffUTCDurationRollOver ::
+    Data.Time.Clock.Internal.UTCTime.UTCTime
+    -> Data.Time.Clock.Internal.UTCTime.UTCTime -> CalendarDiffTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <1!P(ML,ML)><1!P(ML,L)>, CPR: 1, Inline: [2],
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (ds['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.UTCTime.UTCTime)
+                (ds1['GHC.Internal.Types.Many] :: Data.Time.Clock.Internal.UTCTime.UTCTime) ->
+              case ds of wild { Data.Time.Clock.Internal.UTCTime.UTCTime ww ww1 ->
+              case ds1 of wild1 { Data.Time.Clock.Internal.UTCTime.UTCTime ww2 ww3 ->
+              case $wdiffUTCDurationRollOver
+                     ww
+                     ww1
+                     ww2
+                     ww3 of wild2 { (#,#) ww4 ww5 ->
+              CalendarDiffTime ww4 ww5 } } }]
+7bbc9baa59f23f23e760a9d568d2e535
+  scaleCalendarDiffTime ::
+    GHC.Internal.Bignum.Integer.Integer
+    -> CalendarDiffTime -> CalendarDiffTime
+  [TagSig: <TagProper>, LambdaFormInfo: LFReEntrant 2, Arity: 2,
+   Strictness: <L><1!P(L,L)>, CPR: 1,
+   Unfolding: Core: StableSystem <2,TrueFalse>
+              \ (k['GHC.Internal.Types.Many] :: GHC.Internal.Bignum.Integer.Integer)
+                (ds['GHC.Internal.Types.Many] :: CalendarDiffTime) ->
+              case ds of wild { CalendarDiffTime m d ->
+              CalendarDiffTime
+                (GHC.Internal.Bignum.Integer.integerMul k m)
+                (Data.Fixed.$fNumFixed3
+                   @(*)
+                   @Data.Fixed.E12
+                   (Data.Fixed.C:HasResolution
+                      @(*)
+                      @Data.Fixed.E12
+                      Data.Fixed.$fHasResolutionTYPEE12_$cresolution)
+                   (Data.Time.Clock.Internal.NominalDiffTime.$fNumNominalDiffTime1 k)
+                     `cast`
+                   (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P))
+                   d `cast`
+                   Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime)
+                  `cast`
+                (Sym (Data.Fixed.N:Fixed <*>_N <Data.Fixed.E12>_P)
+                 ; Sym Data.Time.Clock.Internal.NominalDiffTime.N:NominalDiffTime) }]
+instance [safe] GHC.Internal.Data.Data.Data [CalendarDiffTime]
+  = $fDataCalendarDiffTime
+instance [safe] GHC.Internal.Classes.Eq [CalendarDiffTime]
+  = $fEqCalendarDiffTime
+instance [safe] GHC.Internal.Generics.Generic [CalendarDiffTime]
+  = $fGenericCalendarDiffTime
+instance [safe] GHC.Internal.TH.Lift.Lift [GHC.Internal.Types.BoxedRep,
+                                           CalendarDiffTime]
+  = $fLiftBoxedRepCalendarDiffTime
+instance [safe] GHC.Internal.Base.Monoid [CalendarDiffTime]
+  = $fMonoidCalendarDiffTime
+instance [safe] Control.DeepSeq.NFData [CalendarDiffTime]
+  = $fNFDataCalendarDiffTime
+instance [safe] GHC.Internal.Base.Semigroup [CalendarDiffTime]
+  = $fSemigroupCalendarDiffTime
+family instance GHC.Internal.Generics.Rep [CalendarDiffTime]
+  = Rep_CalendarDiffTime
+Warnings:
+  Deprecated names:
+  Deprecated exports:
+trusted: safe
+require own pkg trusted: True
+docs:
+  Nothing
+extensible fields:
+
