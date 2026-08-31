@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5421,
+  "file_count": 5429,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 150488,
-      "sha256": "7ea925ef7e536c42742ec27b2bf8ae8ced6958a276d70d1cdf50118d600880f7"
+      "bytes": 150667,
+      "sha256": "2c117d7871003623042b5f7669935f48ad77c6ace162c7ce19d2d7457d25ffb0"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -25653,6 +25653,46 @@
       "path": "oracle/0001/evidence/2026-08-31T150000Z-0020-rev49-c3-causal-attribution-byte-diff-nonhi/serial-gates/post-f1f4-make-ready-FINAL.log",
       "bytes": 100261,
       "sha256": "0955a239e2948a9f3a6ba375c7400983724e1884e9eee27b730b1afabce6a7a8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/DESIGN.md",
+      "bytes": 5330,
+      "sha256": "3c6120f88ecbc61e540afabf3affa3ecd62a9f995c16d520a6dc6b7d700c08bf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/README.md",
+      "bytes": 1057,
+      "sha256": "9fb8b71889a5ec04fe21d2096f5f18572fe57cdf6ed05754d1704eceec11c5d3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/SHA256SUMS",
+      "bytes": 627,
+      "sha256": "f8a6dfd05978476b20fbbf8efc045e5e56f85ecce315dcd1f91925bad4573908"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/conclusion.json",
+      "bytes": 1305,
+      "sha256": "5e9a53c8396cf1f34177fb061e578fe1209635d8dbbe08ac5ca27710222f8978"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/design.json",
+      "bytes": 2728,
+      "sha256": "27179a02c29b5f9d724a690cdc19eac36f8502180219bdcde139c5cecc145cbe"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/printed-deps-census.json",
+      "bytes": 9961,
+      "sha256": "fe5aa589514b10d2ad9021f447dfdfe6b5b5b1db6b8497f705b14780d776b164"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/serial-gates/post-design-make-check-FINAL.log",
+      "bytes": 99831,
+      "sha256": "5278fa27b011bce74ce0f2f87cb33a2f4f6575c5d18a8cf7aaee185e898e4cc8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design/serial-gates/post-design-make-ready-FINAL.log",
+      "bytes": 100260,
+      "sha256": "b1d5477440fb9c9c4081cd3c4de0a0549fd89113faa4a362b7a04850eda3ea3d"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

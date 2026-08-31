@@ -1,0 +1,264 @@
+{
+  "schema_version": 1,
+  "kind": "iface-hash-input-printed-deps-census",
+  "not_an_oracle": true,
+  "deep_sample_n": 50,
+  "iface_hash_differs_n": 50,
+  "printed_text_equal_except_iface_hash_store_norm_n": 50,
+  "dep_path_seq_equal_store_norm_n": 50,
+  "dep_content_hash_seq_equal_n": 50,
+  "dep_set_equal_store_norm_n": 50,
+  "check_show_iface_mentions_baseline_out_n": 50,
+  "check_show_iface_mentions_check_out_n": 0,
+  "facts": [
+    "deep_sample_n=50",
+    "iface_differs=50/50",
+    "printed_equal_except_iface=50/50",
+    "dep_path_seq_equal_store_norm=50/50",
+    "dep_content_hash_seq_equal=50/50",
+    "check_show_mentions_baseline_out=50/50",
+    "check_show_mentions_check_out=0/50"
+  ],
+  "samples": [
+    {
+      "rel": "stage2/src/array-0.5.8.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/Data/Array/Base.hi",
+      "first_diff_offset": 13,
+      "baseline_iface": "42645008f76cc2ec7dcfea4a9b15565e",
+      "check_iface": "ee2152a6c0bf4fdd5cdcdc49b8759738",
+      "ABI_equal": true,
+      "src_equal": true,
+      "opt_equal": true,
+      "import_fp_set_equal": true,
+      "dep_path_seq_equal_store_norm": true,
+      "dep_content_hash_seq_equal": true,
+      "dep_set_equal_store_norm": true,
+      "n_deps": [
+        4,
+        4
+      ],
+      "check_show_iface_mentions_baseline_out": true,
+      "check_show_iface_mentions_check_out": false,
+      "printed_text_equal_except_iface_hash_store_norm": true
+    },
+    {
+      "rel": "stage2/src/binary-0.8.9.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/binary-0.8.9.3/build/Data/Binary.hi",
+      "first_diff_offset": 13,
+      "baseline_iface": "bf2ea1cc6d07dcc88881cf2ba37a9a20",
+      "check_iface": "76f57e12fda4747dcd82dd2e9f3bf68a",
+      "ABI_equal": true,
+      "src_equal": true,
+      "opt_equal": true,
+      "import_fp_set_equal": true,
+      "dep_path_seq_equal_store_norm": true,
+      "dep_content_hash_seq_equal": true,
+      "dep_set_equal_store_norm": true,
+      "n_deps": [
+        2,
+        2
+      ],
+      "check_show_iface_mentions_baseline_out": true,
+      "check_show_iface_mentions_check_out": false,
+      "printed_text_equal_except_iface_hash_store_norm": true
+    },
+    {
+      "rel": "stage2/src/binary-0.8.9.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/binary-0.8.9.3/build/Data/Binary/Class.hi",
+      "first_diff_offset": 31,
+      "baseline_iface": "3e2496d191d6918c8179cb2c5cd69fbc",
+      "check_iface": "30a2686b31f09c84f65140f77a8e0273",
+      "ABI_equal": true,
+      "src_equal": true,
+      "opt_equal": true,
+      "import_fp_set_equal": true,
+      "dep_path_seq_equal_store_norm": true,
+      "dep_content_hash_seq_equal": true,
+      "dep_set_equal_store_norm": true,
+      "n_deps": [
+        2,
+        2
+      ],
+      "check_show_iface_mentions_baseline_out": true,
+      "check_show_iface_mentions_check_out": false,
+      "printed_text_equal_except_iface_hash_store_norm": true
+    },
+    {
+      "rel": "stage2/src/binary-0.8.9.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/binary-0.8.9.3/build/Data/Binary/Internal.hi",
+      "first_diff_offset": 13,
+      "baseline_iface": "0e5b2411ae618f3cd2f83bbb28601229",
+      "check_iface": "65e977708bfa4b8712d8466d2c462dfd",
+      "ABI_equal": true,
+      "src_equal": true,
+      "opt_equal": true,
+      "import_fp_set_equal": true,
+      "dep_path_seq_equal_store_norm": true,
+      "dep_content_hash_seq_equal": true,
+      "dep_set_equal_store_norm": true,
+      "n_deps": [
+        2,
+        2
+      ],
+      "check_show_iface_mentions_baseline_out": true,
+      "check_show_iface_mentions_check_out": false,
+      "printed_text_equal_except_iface_hash_store_norm": true
+    },
+    {
+      "rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Builder/Prim/Internal.hi",
+      "first_diff_offset": 31,
+      "baseline_iface": "7e47a02d3413ce2b390baf5bd5cc4d5b",
+      "check_iface": "48d984d21a344d641e998ca1cc142dbd",
+      "ABI_equal": true,
+      "src_equal": true,
+      "opt_equal": true,
+      "import_fp_set_equal": true,
+      "dep_path_seq_equal_store_norm": true,
+      "dep_content_hash_seq_equal": true,
+      "dep_set_equal_store_norm": true,
+      "n_deps": [
+        5,
+        5
+      ],
+      "check_show_iface_mentions_baseline_out": true,
+      "check_show_iface_mentions_check_out": false,
+      "printed_text_equal_except_iface_hash_store_norm": true
+    },
+    {
+      "rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Builder/RealFloat/D2S.hi",
+      "first_diff_offset": 13,
+      "baseline_iface": "2b0db5173f32c7ac2100fa02016976a8",
+      "check_iface": "c5d9a2b997a9e02001ba015d5274d68b",
+      "ABI_equal": true,
+      "src_equal": true,
+      "opt_equal": true,
+      "import_fp_set_equal": true,
+      "dep_path_seq_equal_store_norm": true,
+      "dep_content_hash_seq_equal": true,
+      "dep_set_equal_store_norm": true,
+      "n_deps": [
+        2,
+        2
+      ],
+      "check_show_iface_mentions_baseline_out": true,
+      "check_show_iface_mentions_check_out": false,
+      "printed_text_equal_except_iface_hash_store_norm": true
+    },
+    {
+      "rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Lazy/ReadInt.hi",
+      "first_diff_offset": 13,
+      "baseline_iface": "92c9efcbf90e206ba45ed9086602551e",
+      "check_iface": "745737bc0e4a82db70e8e0a469ec3c16",
+      "ABI_equal": true,
+      "src_equal": true,
+      "opt_equal": true,
+      "import_fp_set_equal": true,
+      "dep_path_seq_equal_store_norm": true,
+      "dep_content_hash_seq_equal": true,
+      "dep_set_equal_store_norm": true,
+      "n_deps": [
+        2,
+        2
+      ],
+      "check_show_iface_mentions_baseline_out": true,
+      "check_show_iface_mentions_check_out": false,
+      "printed_text_equal_except_iface_hash_store_norm": true
+    },
+    {
+      "rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Utils/ByteOrder.hi",
+      "first_diff_offset": 13,
+      "baseline_iface": "75ad0755d9e5d66d1e1dbe114bda4f50",
+      "check_iface": "f2ba7f244db65f137686a3df4f55b97d",
+      "ABI_equal": true,
+      "src_equal": true,
+      "opt_equal": true,
+      "import_fp_set_equal": true,
+      "dep_path_seq_equal_store_norm": true,
+      "dep_content_hash_seq_equal": true,
+      "dep_set_equal_store_norm": true,
+      "n_deps": [
+        4,
+        4
+      ],
+      "check_show_iface_mentions_baseline_out": true,
+      "check_show_iface_mentions_check_out": false,
+      "printed_text_equal_except_iface_hash_store_norm": true
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/Containers/ListUtils.hi",
+      "first_diff_offset": 13,
+      "baseline_iface": "87b69b276faad2a39dd6fdd90da1e42a",
+      "check_iface": "94df2bce2a8ba8a5271b4a60ece9cace",
+      "ABI_equal": true,
+      "src_equal": true,
+      "opt_equal": true,
+      "import_fp_set_equal": true,
+      "dep_path_seq_equal_store_norm": true,
+      "dep_content_hash_seq_equal": true,
+      "dep_set_equal_store_norm": true,
+      "n_deps": [
+        2,
+        2
+      ],
+      "check_show_iface_mentions_baseline_out": true,
+      "check_show_iface_mentions_check_out": false,
+      "printed_text_equal_except_iface_hash_store_norm": true
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/IntMap/Internal.hi",
+      "first_diff_offset": 13,
+      "baseline_iface": "e18a5d93ad947402fcb1cc94d712b652",
+      "check_iface": "f1335ffdd67549625389f8fc11fc0189",
+      "ABI_equal": true,
+      "src_equal": true,
+      "opt_equal": true,
+      "import_fp_set_equal": true,
+      "dep_path_seq_equal_store_norm": true,
+      "dep_content_hash_seq_equal": true,
+      "dep_set_equal_store_norm": true,
+      "n_deps": [
+        5,
+        5
+      ],
+      "check_show_iface_mentions_baseline_out": true,
+      "check_show_iface_mentions_check_out": false,
+      "printed_text_equal_except_iface_hash_store_norm": true
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/IntMap/Strict/Internal.hi",
+      "first_diff_offset": 13,
+      "baseline_iface": "7e548e2636b32720a77335849223acd6",
+      "check_iface": "ce0d7c2e4a35be2cdfb65932fd4d6d68",
+      "ABI_equal": true,
+      "src_equal": true,
+      "opt_equal": true,
+      "import_fp_set_equal": true,
+      "dep_path_seq_equal_store_norm": true,
+      "dep_content_hash_seq_equal": true,
+      "dep_set_equal_store_norm": true,
+      "n_deps": [
+        5,
+        5
+      ],
+      "check_show_iface_mentions_baseline_out": true,
+      "check_show_iface_mentions_check_out": false,
+      "printed_text_equal_except_iface_hash_store_norm": true
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/Map/Internal.hi",
+      "first_diff_offset": 13,
+      "baseline_iface": "4998eb31257509e0ce4e88cfcfc11912",
+      "check_iface": "afc796d36778f191a1543bb9c20a5372",
+      "ABI_equal": true,
+      "src_equal": true,
+      "opt_equal": true,
+      "import_fp_set_equal": true,
+      "dep_path_seq_equal_store_norm": true,
+      "dep_content_hash_seq_equal": true,
+      "dep_set_equal_store_norm": true,
+      "n_deps": [
+        5,
+        5
+      ],
+      "check_show_iface_mentions_baseline_out": true,
+      "check_show_iface_mentions_check_out": false,
+      "printed_text_equal_except_iface_hash_store_norm": true
+    }
+  ]
+}

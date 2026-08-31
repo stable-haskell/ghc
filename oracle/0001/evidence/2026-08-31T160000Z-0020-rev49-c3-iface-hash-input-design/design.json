@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "kind": "iface-hash-input-design",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T160000Z-0020-rev49-c3-iface-hash-input-design",
+  "authorized_by": "2026-08-31T150000Z-0020-rev49-c3-causal-attribution-byte-diff-nonhi",
+  "authorization_field": "design_proposal_permitted=true",
+  "target_population": {
+    "description": "200 det-src host-shadow .hi with iface_hash_differs_abi_src_opt_equal",
+    "outs": {
+      "baseline": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14",
+      "check": "/nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14",
+      "drv": "/nix/store/r85x55a0w4f1gi8w5rhrz05yj0ggsrj5-ghc-jvm-native-oracle-9.14.drv"
+    }
+  },
+  "fingerprint_formula": {
+    "source_pin": "oracle/0001/evidence/2026-08-21T085000Z-0020-hi-semantic-diff/sources-ghc/GHC.Iface.Recomp.iface_hash.hs",
+    "components": [
+      "mi_abi_mod_hash",
+      "mi_self_recomp_info",
+      "mi_deps"
+    ],
+    "write_site": "completePartialModIface -> mi_iface_hash / printed interface hash"
+  },
+  "printed_observation_summary": {
+    "census": "printed-deps-census.json",
+    "deep_sample_n": 50,
+    "iface_hash_differs": "50/50",
+    "printed_equal_except_iface_hash_store_norm": "50/50",
+    "dep_path_and_content_hash_equal": "50/50",
+    "check_show_iface_mentions_baseline_out": "50/50",
+    "check_show_iface_mentions_check_out": "0/50"
+  },
+  "candidate_input_classes": [
+    {
+      "id": "unprinted_mi_deps",
+      "label": "hypothesis",
+      "note": "deps structure beyond printed import/addDependentFile lines"
+    },
+    {
+      "id": "unprinted_mi_self_recomp_info",
+      "label": "hypothesis",
+      "note": "self-recomp fields not expanded in default show-iface"
+    },
+    {
+      "id": "mi_abi_mod_hash_vs_printed_ABI",
+      "label": "hypothesis",
+      "note": "fingerprinted ABI component may differ from printed ABI hash line"
+    },
+    {
+      "id": "fingerprint_put_serialization",
+      "label": "hypothesis",
+      "note": "putNameLiterally stream / ordering nondeterminism"
+    },
+    {
+      "id": "offset13_header_symptom",
+      "label": "inference",
+      "note": "byte symptom only; not an input class"
+    }
+  ],
+  "proposed_experiments": ["E1", "E2", "E3", "E4", "E5"],
+  "prior_art": [
+    "2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence"
+  ],
+  "prior_art_note": "114900Z UsageFile/$out edge is related but does not explain this population: printed paths already match and cite baseline $out on both outs",
+  "causal_lever_proven": false,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "fix_permitted": false,
+  "build_permitted": false,
+  "ac6": false,
+  "push": false
+}
