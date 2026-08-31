@@ -138,7 +138,8 @@ class E5ThreadsTests(unittest.TestCase):
         self.assertNotIn("program-options", patch)
         nix = NIX.read_text(encoding="utf-8")
         self.assertIn("Do not patch the GHC Makefile", nix)
-        self.assertNotIn("cabal.project.common", nix)
+        # C3 comment may name cabal.project.common; package-wide -j text must remain (E5).
+        self.assertIn("cabal.project.common -j text remains", nix)
         self.assertNotIn("STAGE1_CABAL_BUILD", nix)
 
     def test_prior_failures_and_ac6_unchecked(self) -> None:

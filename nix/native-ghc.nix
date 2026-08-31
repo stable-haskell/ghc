@@ -26,8 +26,9 @@
 # DX1 fwrite is removed. Do not add -I. / -iquote . Do not override
 # host or build hc-pkg. Rev48: bootstrap ghc-9.8.4 wraps at
 # $out/e4-bootstrap-ghc/bin with --no-object-determinism.
-# P-DET-THREADS E5: THREADS=1 and enableParallelBuilding = false.
-# Upstream package-wide -j remains. Do not add E6-E7.
+# C3: bootstrap wrap coerces GHC -jN→-j1 in optp ghc_argv_after_transform;
+# cabal.project.common -j text remains (E5). P-DET-THREADS E5: THREADS=1
+# and enableParallelBuilding = false. Do not add E6-E7.
 # P-DET-OPTP-HSC2HS-DIAG (162700Z): optpHsc2hsDiagBuild exports
 # GHC_JVM_OPTP_HSC2HS_DIAG=1 and a writable $out/hsc2hs-diag dir. Diagnostic
 # only; off by default. No source-discovery / bare-i semantic change.

@@ -330,7 +330,30 @@ MAX_RSP_DEPTH = 32
 MAX_RSP_BYTES = 8 * 1024 * 1024
 OPT_P = "-optP"
 OBJDET = "-fobject-determinism"
+BOOTSTRAP_SERIAL_JOBS = "-j1"
 FWRITE = "-fwrite-if-self-recomp-flags"
+
+
+def is_ghc_jobs_flag(arg: str) -> bool:
+    """True for GHC --make job-count flags: -j, -jN, -j=N."""
+    if arg == "-j":
+        return True
+    if arg.startswith("-j") and len(arg) > 2 and arg[2:].isdigit():
+        return True
+    if arg.startswith("-j=") and arg[3:].isdigit():
+        return True
+    return False
+
+
+def coerce_bootstrap_serial_jobs(argv: list[str]) -> list[str]:
+    """Strip GHC -j* flags and append -j1 (bootstrap Unique/SRT determinism).
+
+    Reviewed C3 surface: only call when inject_object_determinism is False.
+    Host/OBJDET path must not use this. Does not remove cabal.project.common -j.
+    """
+    out = [a for a in argv if not is_ghc_jobs_flag(a)]
+    out.append(BOOTSTRAP_SERIAL_JOBS)
+    return out
 
 # Phases.hs isSourceSuffix (drop 1 $ takeExtension).
 SOURCE_SUFFIXES = frozenset(
@@ -3823,8 +3846,15 @@ def ghc_argv_after_transform(
     if created is not None:
         created.extend(result.created)
     prefix = [OBJDET] if inject_object_determinism else []
+
+    def finalize_ghc_argv(args: list[str]) -> list[str]:
+        # C3: bootstrap (--no-object-determinism) coerces -jN → -j1.
+        if inject_object_determinism:
+            return args
+        return coerce_bootstrap_serial_jobs(args)
+
     if result.passthrough:
-        return [*prefix, *user_argv], result.source_dirs, None
+        return [*prefix, *finalize_ghc_argv(user_argv)], result.source_dirs, None
     exec_cwd = result.exec_cwd
     cwd_real = os.path.realpath(cwd)
     argv_out = list(result.argv)
@@ -3834,6 +3864,7 @@ def ghc_argv_after_transform(
     )
     if shadow_exec:
         argv_out = absolutize_non_optp_path_args(result.argv, cwd)
+    argv_out = finalize_ghc_argv(argv_out)
     if had_response_file:
         roots = writable_roots(cwd, out)
         rsp_root = writable_rsp_root(
