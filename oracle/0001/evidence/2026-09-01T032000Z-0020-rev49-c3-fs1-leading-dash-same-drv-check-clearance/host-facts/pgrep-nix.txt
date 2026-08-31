@@ -1,0 +1,1 @@
+63990 /nix/store/8hzncq3haxk8l16y480hrxkhrap926px-nix-2.35.2/bin/nix-daemon

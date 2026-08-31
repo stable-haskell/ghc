@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6161,
+  "file_count": 6180,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 161377,
-      "sha256": "a5482728ebfa321157a1329bbc1134f9f1f3ffaa4e19bc537279f548cc573e48"
+      "bytes": 161703,
+      "sha256": "fe111ac1863a8fc84e374d7836ff52901839e6e0b81b21274819efffb132ae82"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -29328,6 +29328,101 @@
       "path": "oracle/0001/evidence/2026-09-01T031000Z-0020-rev49-c3-fs1-leading-dash-first-realization-harvest-review/review.json",
       "bytes": 5014,
       "sha256": "19216ffb603ebcaa1c322a11b219f01c1848676730b22adc681ba1f94706ae7f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/README.md",
+      "bytes": 1117,
+      "sha256": "15d500174c79738d2e3aa5058e643dba0acaad42c01799e23f1bc4789285649b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/REVIEW.md",
+      "bytes": 6294,
+      "sha256": "c273941e8e57651c087ef41172faba02204358ab0af4022ee8c418c374a9bff0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/SHA256SUMS",
+      "bytes": 1625,
+      "sha256": "3de600f4ac01146957a13e24c3afb36ad6e685aa20652371d52199fc884f1965"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/conclusion.json",
+      "bytes": 4543,
+      "sha256": "36c574805cc433caed64442996505ba22fcedf1c97d4f9ced17ab3d2e3c81593"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/coordinator-verification.json",
+      "bytes": 2607,
+      "sha256": "1dff023fb96058595ebd91a1d338ba2f67526e09c674aac2169fef674b9e3c14"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/dossier.json",
+      "bytes": 1656,
+      "sha256": "0050694a1a803321bf80b18555bbb003aefd29d0d5bdfec2071e17d2a1b62d73"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/host-facts/bound-impl.txt",
+      "bytes": 41,
+      "sha256": "6585aceddebe8b589c4f9fbf44b2a967c6c6125c4d8b9269b47a1600a28218d9"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/host-facts/df.txt",
+      "bytes": 1606,
+      "sha256": "2e0d74df2bac653a80bfa5c335d655e16f86ecc8e9d2ba022d5cf60f3e33e69e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/host-facts/live-helper.sha256",
+      "bytes": 65,
+      "sha256": "6bc23bbfc114eab6f259f7d68255f3f3e5ba24d78bd70f54a8c8fd7e12b7ade3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/host-facts/make-doctor.txt",
+      "bytes": 304,
+      "sha256": "103dd0f5fdbba97ab690b7014696c7b2c049a71df784e72a452f63d898f1e906"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/host-facts/make-resources.txt",
+      "bytes": 319,
+      "sha256": "b9cb3c5fdf5fc6b13fb048eb1787ac949284edfae729c9d537c66bf87f00e797"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/host-facts/make-review-status.txt",
+      "bytes": 77,
+      "sha256": "9db374206b636e3648948d4cef3ee6b73ae302780a691b05e99f4910d9d8a9ae"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/host-facts/native-ghc.drvPath.txt",
+      "bytes": 75,
+      "sha256": "4aa7ba47068e5926ce38d6bd7d7c00a8bc9bfb19f34aa4b736a0d4c5a8f1ba46"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/host-facts/native-ghc.outPath.txt",
+      "bytes": 71,
+      "sha256": "c9f451aa96948f1ef036320592ffb41dd55d8e2d8ebae474e74f4ac9164422f0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/host-facts/pgrep-nix.txt",
+      "bytes": 76,
+      "sha256": "a76fc226cfb3f44743fa5ab998d0435f119553a86fce299bc26e4c3e157b4aa1"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/host-facts/process-inventory.txt",
+      "bytes": 166170,
+      "sha256": "623e7213ffa133977380818528ce9a2c393ea540db70c58c43ccee390d400767"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/host-facts/store-presence.json",
+      "bytes": 579,
+      "sha256": "1d504c621b5b535b5c32377f011cbfaa0e95bb2d8c8e91d93d655936025c875b"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/host-facts/tip-head.txt",
+      "bytes": 41,
+      "sha256": "ccbee892fa0cd6d289f28ba7c8f8768d53dc417add7217e3a10189e0c3b8edf8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance/review.json",
+      "bytes": 9299,
+      "sha256": "d9a27ecb68359ca79d45d4f144c5fe23ee5c5f3c8a0c70233c848fafd3bf6fe4"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

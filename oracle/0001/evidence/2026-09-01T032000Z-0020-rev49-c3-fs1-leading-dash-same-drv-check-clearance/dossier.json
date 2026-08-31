@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "kind": "same-drv-check-clearance-dossier",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance",
+  "goal_id": "0020",
+  "revision": 49,
+  "bound_semantic_head": "f940e27a0cbea46574c0e1b01389cb7d8c17b1f4",
+  "tip_at_dossier": "4eeea4838e70693ecd379942efaa490b65ef607d",
+  "authorizing_impl": "f940e27",
+  "prior_first_realization": "2026-09-01T030000Z-0020-rev49-c3-fs1-leading-dash-standing-auth-package",
+  "prior_harvest_review": "2026-09-01T031000Z-0020-rev49-c3-fs1-leading-dash-first-realization-harvest-review",
+  "prior_first_realization_clearance": "2026-09-01T029000Z-0020-rev49-c3-fs1-leading-dash-rule14-retry-clearance",
+  "drv": "/nix/store/lpz9ppivz7af4k0gc0rvmw6awmsmjisn-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+  "nix_store_hash": "sha256:0wn8qq118f49cxyhivijk7riq549gvh0jzr8yrzz1p86i430svfs",
+  "live_helper_sha256": "245a6cf981992ab8fcfd543199d28e49157bc0ad19d46a79d66b81fcf78d9bc4",
+  "proposed_argv_form": "nix-build /nix/store/lpz9ppivz7af4k0gc0rvmw6awmsmjisn-ghc-jvm-native-oracle-9.14.drv --check --max-jobs 1 --cores 4 --option substitute false -o .cache/native-ghc-standing-auth-rev49-c3-fs1-leading-dash-same-drv-check",
+  "comparison_behavior": "same-drv --check rebuilds drv and byte-compares against existing baseline out 6zcyg977\u2026; preserve mismatch outputs/logs; MATCH\u2260AC6; MISMATCH\u2192characterize only",
+  "note": "031 left same_drv_check_permitted=false pending this fresh clearance; standing-auth package is separate later task"
+}

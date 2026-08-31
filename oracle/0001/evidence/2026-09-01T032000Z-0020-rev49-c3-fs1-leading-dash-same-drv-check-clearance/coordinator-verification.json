@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "kind": "coordinator-independent-verification",
+  "not_an_oracle": true,
+  "subject_review": "2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "bound_head": "f940e27a0cbea46574c0e1b01389cb7d8c17b1f4",
+  "coordinator_accepts_verdict": true,
+  "same_drv_check_permitted": true,
+  "build_permitted": true,
+  "rule14_permitted": true,
+  "attempt_count_authorized": 1,
+  "did_not_launch": true,
+  "ac6": false,
+  "push": false,
+  "checks": [
+    {
+      "id": "bound",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "verdict",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "same_drv",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "build",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "rule14",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "attempt",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "require_check",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_rebuild",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "ac6",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "push",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "did_not_launch",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_auth",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_pkg",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "drv",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "out",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "argv_check",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "argv_drv",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "wall",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_output",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "jobs",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "cores",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "authorized_argv_form": "nix-build /nix/store/lpz9ppivz7af4k0gc0rvmw6awmsmjisn-ghc-jvm-native-oracle-9.14.drv --check --max-jobs 1 --cores 4 --option substitute false -o .cache/native-ghc-standing-auth-rev49-c3-fs1-leading-dash-same-drv-check",
+  "drv": "/nix/store/lpz9ppivz7af4k0gc0rvmw6awmsmjisn-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+  "note": "Same-drv --check clearance verified; standing-auth launch NOT created; check NOT launched."
+}
