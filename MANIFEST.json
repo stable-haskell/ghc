@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5723,
+  "file_count": 5727,
   "files": [
     {
       "path": ".envrc",
@@ -27063,6 +27063,26 @@
       "path": "oracle/0001/evidence/2026-08-31T241000Z-0020-rev49-c3-simple-include-same-drv-nix-build-check-package/wrapper.log",
       "bytes": 11468,
       "sha256": "59cb35b224c1869e69731e7930309e18743e68c7bfbcc6d3cb45fb150a05abb7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T250000Z-0020-rev49-c3-simple-include-same-drv-check-mismatch-review/REVIEW.md",
+      "bytes": 4915,
+      "sha256": "2fa8ca9cac89b9eae07d024b5d3f70848fb2300b3b8f4cf7869d7f3e47a8c287"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T250000Z-0020-rev49-c3-simple-include-same-drv-check-mismatch-review/SHA256SUMS",
+      "bytes": 236,
+      "sha256": "088c2e6ceb7ba97a28f81355e7093d94c86c6152f3177ef5c4229135e021ca4c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T250000Z-0020-rev49-c3-simple-include-same-drv-check-mismatch-review/conclusion.json",
+      "bytes": 2548,
+      "sha256": "c25c752790b7fe59df813380cf797e1de56577028917139317af363ed4ff0b02"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T250000Z-0020-rev49-c3-simple-include-same-drv-check-mismatch-review/review.json",
+      "bytes": 5489,
+      "sha256": "51216f45c5aac4f67e3a28bf86f1883b99f6f7b63123d0068290b1ae3b57331e"
     },
     {
       "path": "oracle/0001/evidence/2026-08-31T251000Z-0020-rev49-c3-simple-include-root-frontier-characterization/README.md",
