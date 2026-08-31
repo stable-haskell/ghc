@@ -1,0 +1,13 @@
+AUTHORIZED
+package: 2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package
+clearance: 2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance
+bound_impl: f940e27a0cbea46574c0e1b01389cb7d8c17b1f4
+drv: /nix/store/lpz9ppivz7af4k0gc0rvmw6awmsmjisn-ghc-jvm-native-oracle-9.14.drv
+baseline_out: /nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14
+attempt_count_authorized: 1
+require_check: true
+no_rebuild: true
+ac6: false
+push: false
+durable_supervisor: true
+created_utc: 2026-08-31T21:22:33Z

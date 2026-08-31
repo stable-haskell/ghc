@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "kind": "adversarial-mismatch-review",
+  "not_an_oracle": true,
+  "evidence_id": "2026-09-01T034000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-mismatch-review",
+  "subject_package": "2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "checks": {
+    "live_head": "449790d20ec4836e1049ea0186511b7eb0ff10a4",
+    "authorizing_impl": "f940e27a0cbea46574c0e1b01389cb7d8c17b1f4",
+    "drv_exists": true,
+    "baseline_present": true,
+    "check_present": true,
+    "authorized_consumed": true,
+    "clearance_consumed_once": true,
+    "nix_determinism_signature": true,
+    "stage1_hi_differ": 0,
+    "stage1_o_a_differ": 0,
+    "stage1_nonhi_differ": 88,
+    "stage2_hi_differ": 4270,
+    "review_tag": "review-596",
+    "commits_since_review": 16,
+    "review_gate_due": false
+  },
+  "permissions": {
+    "mismatch_accepted": true,
+    "root_frontier_characterization_permitted": true,
+    "implementation_permitted": false,
+    "retry_permitted": false,
+    "rule14_permitted": false,
+    "build_permitted": false,
+    "fix_permitted": false,
+    "ac6": false,
+    "push": false
+  },
+  "findings": [
+    {
+      "id": "F1",
+      "sev": "P0",
+      "text": "Do not treat careful hypothesis / leading-dash success as closing stage1 or same-drv nondeterminism"
+    },
+    {
+      "id": "F2",
+      "sev": "P1",
+      "text": "Dominant residual: stage2 .hi with stage1 .hi/.o/.a equal (C3 class)"
+    },
+    {
+      "id": "F3",
+      "sev": "P1",
+      "text": "Next: read-only characterization of 88 stage1 non-hi + stage2 seed/propagation"
+    },
+    {
+      "id": "F4",
+      "sev": "P2",
+      "text": "Package-db residual open; not assumed causal"
+    },
+    {
+      "id": "F5",
+      "sev": "P2",
+      "text": "Supervisor CHECK_FAILED\u2192MISMATCH correction does not invalidate"
+    }
+  ]
+}

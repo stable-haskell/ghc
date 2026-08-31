@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "not_an_oracle": true,
+  "kind": "same-drv-check-child-pgid",
+  "child_pid": 14664,
+  "child_pgid": 14664,
+  "supervisor_pid": 14660,
+  "started_utc": "2026-08-31T21:23:55Z",
+  "drv": "/nix/store/lpz9ppivz7af4k0gc0rvmw6awmsmjisn-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+  "reattach_policy": "never_second_attempt; reattach only"
+}

@@ -1,0 +1,11 @@
+total 0
+dr-xr-xr-x    10 root nixbld     320 Jan  1  1970 .
+drwxrwxr-t 65535 root nixbld 8366496 Sep  1 07:02 ..
+dr-xr-xr-x     3 root nixbld      96 Jan  1  1970 bin
+dr-xr-xr-x     4 root nixbld     128 Jan  1  1970 cabal-store
+dr-xr-xr-x     3 root nixbld      96 Jan  1  1970 e4-bootstrap-ghc
+dr-xr-xr-x     3 root nixbld      96 Jan  1  1970 e4-host-ghc
+dr-xr-xr-x     8 root nixbld     256 Jan  1  1970 lib
+dr-xr-xr-x     3 root nixbld      96 Jan  1  1970 share
+dr-xr-xr-x     8 root nixbld     256 Jan  1  1970 stage1
+dr-xr-xr-x     8 root nixbld     256 Jan  1  1970 stage2

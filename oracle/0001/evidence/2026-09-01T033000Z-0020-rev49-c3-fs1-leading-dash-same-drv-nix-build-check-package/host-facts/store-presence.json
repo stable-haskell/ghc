@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "not_an_oracle": true,
+  "drv": "/nix/store/lpz9ppivz7af4k0gc0rvmw6awmsmjisn-ghc-jvm-native-oracle-9.14.drv",
+  "drv_exists": true,
+  "baseline_out": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+  "baseline_out_exists": true,
+  "baseline_bin_ghc": true
+}

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "kind": "attempt-consumed",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T033000Z-0020-rev49-c3-fs1-leading-dash-same-drv-nix-build-check-package",
+  "clearance": "2026-09-01T032000Z-0020-rev49-c3-fs1-leading-dash-same-drv-check-clearance",
+  "attempt_index": 1,
+  "attempt_count_authorized": 1,
+  "consumed_at_utc": "2026-08-31T21:23:55Z",
+  "bound_impl_head": "f940e27a0cbea46574c0e1b01389cb7d8c17b1f4",
+  "tip_at_launch": "449790d20ec4836e1049ea0186511b7eb0ff10a4",
+  "drv": "/nix/store/lpz9ppivz7af4k0gc0rvmw6awmsmjisn-ghc-jvm-native-oracle-9.14.drv",
+  "baseline_out": "/nix/store/6zcyg977wp2g2rqlvni597wsssl3s0i9-ghc-jvm-native-oracle-9.14",
+  "note": "032000Z attempt_count=1 consumed; never second attempt; reattach original PGID only."
+}
