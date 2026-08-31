@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5387,
+  "file_count": 5404,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 149275,
-      "sha256": "16d32a31fac44cf0e565dc47e604c8b8a79c710ce0b3f598e13c84aac4a21a9c"
+      "bytes": 149752,
+      "sha256": "27a4a93c2f7f1393893f5dbbc32569b0df493ac37d07399f7cb69b449df4df04"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -25483,6 +25483,91 @@
       "path": "oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/show-iface-characterization.json",
       "bytes": 4414,
       "sha256": "55a73f9f41780b75ea0feace0f66b05795877f6e98c482841cd4e539ce61ba0c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/README.md",
+      "bytes": 636,
+      "sha256": "f08ced75abfa517b977270bd894ab48b95c1b934c4190afd642552b2c5e79c1a"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/REVIEW.md",
+      "bytes": 6407,
+      "sha256": "aef4dba062db13390a3b487cca030ec977c36e7c25f3db1ca9c8dd9d608c7902"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/SHA256SUMS",
+      "bytes": 1547,
+      "sha256": "54ff44860202bb9002e3801ed31d7f50e40312d1adb21e33af9d53cc4dd891e7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/build-build-hi-isolation.json",
+      "bytes": 35967,
+      "sha256": "3470049231d51021f37817e026685af7eb9b2b56848a9625631f2bb40050566c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/conclusion.json",
+      "bytes": 1522,
+      "sha256": "89e3a17014b1fde7271224040975c2fd783944c9723428dde8520b7ff96b07b7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/det-src-byte-diff-isolation.json",
+      "bytes": 134669,
+      "sha256": "3fccba0766a3846f14240d13c5e4dacdca5d06a135085d9de6512455949fbb0d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/non-hi-residual-isolation.json",
+      "bytes": 14719,
+      "sha256": "75068fc72fcf6d5e55d732deb70d9cb7d575ae858011284f4d3726780e160e6d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/prior-conclusion-correction.json",
+      "bytes": 1217,
+      "sha256": "5b8ae4a5729ee270f42f9ccbb5cdf62fea93b5d59c4f8267a954071ec92d9db7"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/review.json",
+      "bytes": 3787,
+      "sha256": "5b4414b1db1cc95665493a640111a22875c44a9a43b36a38c1eb64ca82642a86"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/run_isolation.py",
+      "bytes": 19027,
+      "sha256": "fbe7d52f17afb2a0c2fd07ea3864170c39e66ea5ba13f3baad743c038ff9c5c8"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/run_isolation.stdout",
+      "bytes": 571,
+      "sha256": "189e63f56714a9bf586e2dd5423dd97a7106b98e535ee3a3bc547b9b1818720c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/serial-gates/make-check-20260831T054950Z.log",
+      "bytes": 48976,
+      "sha256": "494939f21428f1febf6ab6fe327121bea994cb08ac06b9a940feaddae97710dd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/serial-gates/make-check-20260831T055339Z.log",
+      "bytes": 425,
+      "sha256": "aadca427e3a2066645854bc3be90237ba1f78bbb32ee9b783b9e042028f8cf80"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/serial-gates/make-check-20260831T055539Z.log",
+      "bytes": 99832,
+      "sha256": "9984c363b179fe2d3b5aa58c9b4c55e49aca1c136c5aee3c85afc40b4222080c"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/serial-gates/make-ready-20260831T055929Z.log",
+      "bytes": 229,
+      "sha256": "82e2a97db892b771c206a5fa2609b9456f4062a01e245a534c295296b893ca49"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/serial-gates/post-isolation-make-check-FINAL.log",
+      "bytes": 99832,
+      "sha256": "6ac9c557aa56e11dae137533f46e918b17a9733f34e51c764c2664c42eaddcbf"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/serial-gates/post-isolation-make-ready-FINAL.log",
+      "bytes": 100261,
+      "sha256": "427aea88945f74d7f894140451e40139356f3b5756ccd8294913f432be0e63a3"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",

@@ -1,0 +1,7 @@
+START make check 20260831T055339Z
+handoff validation FAILED
+- manifest contains absent file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/supervise-nohup.pid
+- manifest contains absent file oracle/0001/evidence/2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package/supervise.pid
+- manifest file_count mismatch
+make: *** [validate] Error 1
+EXIT=2

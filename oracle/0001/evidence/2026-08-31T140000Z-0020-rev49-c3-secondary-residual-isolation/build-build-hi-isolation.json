@@ -1,0 +1,225 @@
+{
+  "schema_version": 1,
+  "kind": "build-build-hi-isolation",
+  "not_an_oracle": true,
+  "reader": "/nix/store/fddf91s2rq2bgwyrg0kp5phv0xhcbqkz-ghc-9.8.4/bin/ghc",
+  "iface_version": "9084",
+  "eligible_n": 563,
+  "census_complete": true,
+  "classes": {
+    "abi_iface_propagation_src_equal": 563
+  },
+  "hash_field_diffs_when_src_equal": {
+    "ABI_hash": 563,
+    "export-list_hash": 561,
+    "orphan_hash": 3
+  },
+  "norm_text_diff_count": 563,
+  "usage_fingerprint_diff_count": 562,
+  "sample_rows": [
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Backpack/ComponentsGraph.hi",
+      "class": "abi_iface_propagation_src_equal",
+      "baseline": {
+        "ABI_hash": "a507ac24c3e3b2c38332501c87774d92",
+        "export-list_hash": "b3420968e76afb71a840ce828cfbf4be",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "c420a86fdf76614d80e6a4957cd58b14"
+      },
+      "check": {
+        "ABI_hash": "b1de96b6e405caf31475dfb51f0109ea",
+        "export-list_hash": "95d7c02aa882a9745de91be5822b171f",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "c420a86fdf76614d80e6a4957cd58b14"
+      },
+      "norm_text_diff_excerpt": "--- \n+++ \n@@ -6,7 +6,7 @@\n      got    \n interface Distribution.Backpack.ComponentsGraph 9084\n-  interface hash: bd1fd7379330bbdfce33d85f4258cf50\n-  ABI hash: a507ac24c3e3b2c38332501c87774d92\n-  export-list hash: b3420968e76afb71a840ce828cfbf4be\n+  interface hash: cfcb06929926bf2533c7da23229bf46f\n+  ABI hash: b1de96b6e405caf31475dfb51f0109ea\n+  export-list hash: 95d7c02aa882a9745de91be5822b171f\n   orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e\n   flag hash: c420a86fdf76614d80e6a4957cd58b14\n@@ -126,23 +126,23 @@\n                          Control.Monad.Trans.State.Strict Control.Monad.Trans.Writer.CPS\n                          Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict\n-import  -/  Cabal-3.17.0.1:Distribution.Simple.BuildToolDepends 326d91fe8a02fb2df89f064c9780a53b\n-  exports: 381535bc1989b284fce733a05512c847\n+import  -/  Cabal-3.17.0.1:Distribution.Simple.BuildToolDepends 5d4f714890abee84694bc13bdfc98102\n+  exports: d187c706765fc877770550ae997f91a3\n   getAllInternalToolDependencies eacf1a5458950c4e3e982fac69f770b0\n-import  -/  Cabal-3.17.0.1:Distribution.Simple.LocalBuildInfo ed798a1798a3f1a56d3d996f1ce4bef3\n-  exports: d4bd8501799cf838c6eeafcd4506e609\n-import  -/  Distribution.Compat.Graph 130235acd5dff5423a80ff60e92882b0\n-import  -/  Distribution.Compat.NonEmptySet 2071ab86cc9ecd17b102f9f23144e5d6\n-import  -/  Distribution.Compat.Prelude 1492ec59106647c2a3142ffc61dcd116\n-import  -/  Distribution.Package f368f915655d0f0dfe9e2a4a1813fcfe\n-import  -/  Distribution.PackageDescription 04533b66359544f44edbe81d8d7680a4\n-import  -/  Distribution.Pretty 5fce1b09907c3be2d814554816bf7915\n-import  -/  Distribution.Types.BuildInfo 42f0614a5d3c137d3e10f63067273f3a\n-import  -/  Distribution.Types.Component f445a11917630f71c03ca752374711fc\n-import  -/  Distribution.Types.ComponentName 59ad8259370f1d0221b4bd64aba2f9e2\n-import  -/  Distribution.Types.ComponentRequestedSpec aad8ef3875841464392a2918a3c5b578\n-import  -/  Distribution.Types.Dependency c955fdb20cfb3ef1cb3c765a2ffbf86d\n-import  -/  Distribution.Types.PackageDescription 50cc11e8fc8640db45abf8c4cd394acf\n-import  -/  Distribution.Types.PackageId ae40b8f32a5b89306572da7f944ba26a\n-import  -/  Distribution.Utils.Generic 62bebb80e731094567f54358131aa0e9\n+import  -/  Cabal-3.17.0.1:Distribution.Simple.LocalBuildInfo 4c662176b94342f63f1ba6ea8fad2589\n+  exports: 39912acfc514199370670dccefebcb94\n+import  -/  Distribution.Compat.Graph b5f5ecf3fdb2b9001e9ac5a071ea0fa6"
+    },
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Backpack/Configure.hi",
+      "class": "abi_iface_propagation_src_equal",
+      "baseline": {
+        "ABI_hash": "b5906e06f26cbd265ec63fadd6688633",
+        "export-list_hash": "2765de13d1cca649c045b6eb1e7618d6",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "9664c23794b48d5b0544da83b6651aba"
+      },
+      "check": {
+        "ABI_hash": "56e778744e17a84bb522a7c242d80657",
+        "export-list_hash": "7e6edc98d09cda1d8e80df05a3fb0688",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "9664c23794b48d5b0544da83b6651aba"
+      },
+      "norm_text_diff_excerpt": "--- \n+++ \n@@ -6,7 +6,7 @@\n      got    \n interface Distribution.Backpack.Configure 9084\n-  interface hash: 571650c46f99b7c717de0c5c7187241d\n-  ABI hash: b5906e06f26cbd265ec63fadd6688633\n-  export-list hash: 2765de13d1cca649c045b6eb1e7618d6\n+  interface hash: 1d5046ad3cc5b8b7aa0be582b918b99f\n+  ABI hash: 56e778744e17a84bb522a7c242d80657\n+  export-list hash: 7e6edc98d09cda1d8e80df05a3fb0688\n   orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e\n   flag hash: 9664c23794b48d5b0544da83b6651aba\n@@ -139,29 +139,29 @@\n                          Control.Monad.Trans.State.Strict Control.Monad.Trans.Writer.CPS\n                          Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict\n-import  -/  Cabal-3.17.0.1:Distribution.Backpack.ComponentsGraph a507ac24c3e3b2c38332501c87774d92\n-  exports: b3420968e76afb71a840ce828cfbf4be\n+import  -/  Cabal-3.17.0.1:Distribution.Backpack.ComponentsGraph b1de96b6e405caf31475dfb51f0109ea\n+  exports: 95d7c02aa882a9745de91be5822b171f\n   componentCycleMsg 61f332398bb4953179e7bed23090d179\n   componentsGraphToList ff7a258b18fbc9071ccc07df3b3fbfa0\n   dispComponentsWithDeps 114609d5a29d186de334f3b71ec3d94c\n   mkComponentsGraph 36bd2c8def9541885a08d466889474bb\n-import  -/  Cabal-3.17.0.1:Distribution.Backpack.ConfiguredComponent 53c1c62145725b54286660e3ea1ddad0\n-  exports: c036c275bb9661054d465ad4969f465b\n+import  -/  Cabal-3.17.0.1:Distribution.Backpack.ConfiguredComponent a830b9562b20578c361e33b394e1f444\n+  exports: b28328ba5fe6e764bcacb5930a7eabd2\n   dispConfiguredComponent 83f5fed9a5bf15f41da3250032e81982\n   toConfiguredComponents 4d0a19e21b13b137ef66d1ae80f96793\n-import  -/  Cabal-3.17.0.1:Distribution.Backpack.FullUnitId fb5ee491206feadf508527f3e2c9624d\n-  exports: 76d8a7c8a50579748fedaafbd3c0970e\n+import  -/  Cabal-3.17.0.1:Distribution.Backpack.FullUnitId eb13cfe791475bf0a78d725a8dd92e5d\n+  exports: f221c980f72f74498d5a925822e6ed75\n   FullUnitId 2d09aa1aee1f70306098135a722d6c34\n-import  -/  Cabal-3.17.0.1:Distribution.Backpack.Id 04102ac9fd1f8f13c497ade2669d05e3\n-  exports: fdf048bb1725260a9a584fc77107c93d\n+import  -/  Cabal-3.17.0.1:Distribution.Backpack.Id c8eee31a1904b11662d4e6ac9459b496\n+  exports: 64872ff6f08f25f56dee512b73653efd\n   computeCompatPackageKey cb627e1c6ef5ce64a698830fd0b50330"
+    },
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Backpack/ConfiguredComponent.hi",
+      "class": "abi_iface_propagation_src_equal",
+      "baseline": {
+        "ABI_hash": "53c1c62145725b54286660e3ea1ddad0",
+        "export-list_hash": "c036c275bb9661054d465ad4969f465b",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "c420a86fdf76614d80e6a4957cd58b14"
+      },
+      "check": {
+        "ABI_hash": "a830b9562b20578c361e33b394e1f444",
+        "export-list_hash": "b28328ba5fe6e764bcacb5930a7eabd2",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "c420a86fdf76614d80e6a4957cd58b14"
+      },
+      "norm_text_diff_excerpt": "--- \n+++ \n@@ -6,7 +6,7 @@\n      got    \n interface Distribution.Backpack.ConfiguredComponent 9084\n-  interface hash: 484503c166f1ad38b08a57f08de66845\n-  ABI hash: 53c1c62145725b54286660e3ea1ddad0\n-  export-list hash: c036c275bb9661054d465ad4969f465b\n+  interface hash: fae1f1bf6d7e443a0feda2606eb0fc66\n+  ABI hash: a830b9562b20578c361e33b394e1f444\n+  export-list hash: b28328ba5fe6e764bcacb5930a7eabd2\n   orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e\n   flag hash: c420a86fdf76614d80e6a4957cd58b14\n@@ -137,17 +137,17 @@\n                          Control.Monad.Trans.State.Strict Control.Monad.Trans.Writer.CPS\n                          Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict\n-import  -/  Cabal-3.17.0.1:Distribution.Backpack.Id 04102ac9fd1f8f13c497ade2669d05e3\n-  exports: fdf048bb1725260a9a584fc77107c93d\n+import  -/  Cabal-3.17.0.1:Distribution.Backpack.Id c8eee31a1904b11662d4e6ac9459b496\n+  exports: 64872ff6f08f25f56dee512b73653efd\n   computeComponentId a83c739ba94e4a896572e4b17af2c2eb\n-import  -/  Cabal-3.17.0.1:Distribution.Simple.BuildToolDepends 326d91fe8a02fb2df89f064c9780a53b\n-  exports: 381535bc1989b284fce733a05512c847\n+import  -/  Cabal-3.17.0.1:Distribution.Simple.BuildToolDepends 5d4f714890abee84694bc13bdfc98102\n+  exports: d187c706765fc877770550ae997f91a3\n   getAllToolDependencies fc8cb359d59e585c318e2228eb3b20a6\n-import  -/  Cabal-3.17.0.1:Distribution.Simple.Flag d615d531a3b620cf60580a8a48f8008f\n-  exports: de0a92f841961c2683deef8ed3eb5621\n+import  -/  Cabal-3.17.0.1:Distribution.Simple.Flag e5ece50b65566822ccdd844a45919d22\n+  exports: 5ec6d251de5865e8b870967fae53b02a\n   Flag f4260578b61736553a2373b681a40c04\n-import  -/  Cabal-3.17.0.1:Distribution.Simple.LocalBuildInfo ed798a1798a3f1a56d3d996f1ce4bef3\n-  exports: d4bd8501799cf838c6eeafcd4506e609\n-import  -/  Cabal-3.17.0.1:Distribution.Types.AnnotatedId d441ca0c15e7a8d352ffa997052fe646\n-  exports: d611715a1886f483aa372666fe68af93\n+import  -/  Cabal-3.17.0.1:Distribution.Simple.LocalBuildInfo 4c662176b94342f63f1ba6ea8fad2589\n+  exports: 39912acfc514199370670dccefebcb94\n+import  -/  Cabal-3.17.0.1:Distribution.Types.AnnotatedId 9bcdf47bae9857c0660f86bac2921569\n+  exports: b6ddb877a5b0ab4fc6ef2fd4752edbda\n   AnnotatedId b049d6a80788ffaac11bda1e08c2353b"
+    },
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Backpack/DescribeUnitId.hi",
+      "class": "abi_iface_propagation_src_equal",
+      "baseline": {
+        "ABI_hash": "4bf883a2ad55dc47b1bc69ed1d20f6e2",
+        "export-list_hash": "f41c4e6adf6bd6c1265c42556d0f959b",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "fe5db5979ce002ffc1144c1e53448d84"
+      },
+      "check": {
+        "ABI_hash": "7d6102ab5c5cb9e95208890a86f3569e",
+        "export-list_hash": "4bfb5f123eb86e2ead4432be5a63fc95",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "fe5db5979ce002ffc1144c1e53448d84"
+      },
+      "norm_text_diff_excerpt": "--- \n+++ \n@@ -6,7 +6,7 @@\n      got    \n interface Distribution.Backpack.DescribeUnitId 9084\n-  interface hash: e235634d074d8ade4e5320f9e5102848\n-  ABI hash: 4bf883a2ad55dc47b1bc69ed1d20f6e2\n-  export-list hash: f41c4e6adf6bd6c1265c42556d0f959b\n+  interface hash: dd58a0e58d4255c926d1872de13ead25\n+  ABI hash: 7d6102ab5c5cb9e95208890a86f3569e\n+  export-list hash: 4bfb5f123eb86e2ead4432be5a63fc95\n   orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e\n   flag hash: fe5db5979ce002ffc1144c1e53448d84\n@@ -114,15 +114,15 @@\n import  -/  Cabal-3.17.0.1:Distribution.Compat.Stack 8bfcf41175f972bc10cb00e45a84de86\n   exports: 198f730033562bfe8ecfc6a6cd319dc9\n-import  -/  Cabal-3.17.0.1:Distribution.Simple.Utils 6bd756b8f74266de2cb43283bd4412d2\n-  exports: 2e3b68fd012365062a5478f26d4fa51c\n+import  -/  Cabal-3.17.0.1:Distribution.Simple.Utils 0ebd749035b10ea4e2c2325163f92d9d\n+  exports: dbf7bc9b786cbc37808bf1b9987f4c52\n   noticeDoc b9ca06522a45e963b4634d79c163e648\n-import  -/  Cabal-3.17.0.1:Distribution.Verbosity 21cd663e2f2aed008facfbf2a6f50670\n-  exports: f52ec2331767998a98343ae9e08a0334\n+import  -/  Cabal-3.17.0.1:Distribution.Verbosity bad6c45a3a5d55df3ca9bef05cb6c7a5\n+  exports: 0c9332096eb8d354bdf7cdab358e2cfe\n   Verbosity 1268d1c45cd8fbb256c1959e318aff4f\n-import  -/  Distribution.Compat.Prelude 1492ec59106647c2a3142ffc61dcd116\n-import  -/  Distribution.ModuleName 3e5c7b3acfc861105a973d0db9216cd1\n-import  -/  Distribution.Pretty 5fce1b09907c3be2d814554816bf7915\n-import  -/  Distribution.Types.ComponentName 59ad8259370f1d0221b4bd64aba2f9e2\n-import  -/  Distribution.Types.PackageId ae40b8f32a5b89306572da7f944ba26a\n+import  -/  Distribution.Compat.Prelude 36e7db4d729e67e6290da533e9d04ed0\n+import  -/  Distribution.ModuleName 795cee2bc05af472c4f9c9a6210ac701\n+import  -/  Distribution.Pretty 39a19e07137bdb65aa8b8aed1a70d540\n+import  -/  Distribution.Types.ComponentName 84ed047eb9ff2104b0a2af4ed740be01\n+import  -/  Distribution.Types.PackageId 6eafc1bba9a50ea1188c89cc2610e855\n import  -/  Data.Foldable bb55c229e9f8cfcd3c6ce90c5c41708c\n import  -/  GHC.Base 7005ab33aeb89db631d4bff83b554cb0"
+    },
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Backpack/FullUnitId.hi",
+      "class": "abi_iface_propagation_src_equal",
+      "baseline": {
+        "ABI_hash": "fb5ee491206feadf508527f3e2c9624d",
+        "export-list_hash": "76d8a7c8a50579748fedaafbd3c0970e",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "43d42e3c3b21d1430b462740a4320b7e"
+      },
+      "check": {
+        "ABI_hash": "eb13cfe791475bf0a78d725a8dd92e5d",
+        "export-list_hash": "f221c980f72f74498d5a925822e6ed75",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "43d42e3c3b21d1430b462740a4320b7e"
+      },
+      "norm_text_diff_excerpt": "--- \n+++ \n@@ -6,7 +6,7 @@\n      got    \n interface Distribution.Backpack.FullUnitId [family instance module] 9084\n-  interface hash: 02532f79d12f0fef91f3194640f0a9cb\n-  ABI hash: fb5ee491206feadf508527f3e2c9624d\n-  export-list hash: 76d8a7c8a50579748fedaafbd3c0970e\n+  interface hash: aa6201a0de1f798fd2646f76fb195c04\n+  ABI hash: eb13cfe791475bf0a78d725a8dd92e5d\n+  export-list hash: f221c980f72f74498d5a925822e6ed75\n   orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e\n   flag hash: 43d42e3c3b21d1430b462740a4320b7e\n@@ -73,8 +73,8 @@\n                          Control.Monad.Trans.State.Strict Control.Monad.Trans.Writer.CPS\n                          Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict\n-import  -/  Distribution.Backpack 1d1d4b1ed412fc116284e637d8255d34\n-import  -/  Distribution.Compat.Prelude 1492ec59106647c2a3142ffc61dcd116\n-import  -/  Distribution.Types.ComponentId 69844ce043149f5f8272e1db546b3248\n-import  -/  Distribution.Types.UnitId dbae7c71eafdb112f83f358bcd3c1a66\n+import  -/  Distribution.Backpack 619f2952c029d2e85e95713ed6c5e856\n+import  -/  Distribution.Compat.Prelude 36e7db4d729e67e6290da533e9d04ed0\n+import  -/  Distribution.Types.ComponentId 3803ae8275682bb155edd5179b947a9b\n+import  -/  Distribution.Types.UnitId de791406469fe1675cfdb87318a62cbb\n import  -/  GHC.Base 7005ab33aeb89db631d4bff83b554cb0\n import  -/  GHC.Generics d0ce5937d6f033cf07f257f9144179ae"
+    },
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Backpack/Id.hi",
+      "class": "abi_iface_propagation_src_equal",
+      "baseline": {
+        "ABI_hash": "04102ac9fd1f8f13c497ade2669d05e3",
+        "export-list_hash": "fdf048bb1725260a9a584fc77107c93d",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "f5dc6bec42cf963cb82be4b636927b3d"
+      },
+      "check": {
+        "ABI_hash": "c8eee31a1904b11662d4e6ac9459b496",
+        "export-list_hash": "64872ff6f08f25f56dee512b73653efd",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "f5dc6bec42cf963cb82be4b636927b3d"
+      },
+      "norm_text_diff_excerpt": "--- \n+++ \n@@ -6,7 +6,7 @@\n      got    \n interface Distribution.Backpack.Id 9084\n-  interface hash: f5f5447661fb7526747373bb3fc5629b\n-  ABI hash: 04102ac9fd1f8f13c497ade2669d05e3\n-  export-list hash: fdf048bb1725260a9a584fc77107c93d\n+  interface hash: dbbc07a271022de9a5d80ea33c5f44da\n+  ABI hash: c8eee31a1904b11662d4e6ac9459b496\n+  export-list hash: 64872ff6f08f25f56dee512b73653efd\n   orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e\n   flag hash: f5dc6bec42cf963cb82be4b636927b3d\n@@ -123,37 +123,37 @@\n                          Control.Monad.Trans.State.Strict Control.Monad.Trans.Writer.CPS\n                          Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict\n-import  -/  Cabal-3.17.0.1:Distribution.Simple.Compiler 374c1a822399b433dad793c327745045\n-  exports: 4315424ba23cc4b81b2d500c95581d6b\n+import  -/  Cabal-3.17.0.1:Distribution.Simple.Compiler 46b9b7e1851192fc69e1f0143a8a1ecf\n+  exports: 76c965092cbad9bbd57b5f844757d3ba\n   Compiler db476e093e478e90527e838953a762bf\n   packageKeySupported 64b49a9e7b9484d4028f4809422497b4\n   unifiedIPIDRequired 13431b4daed26ea2abac59add8cc29a8\n   unitIdSupported 2a0d5304c128c4ce480e5cb2ef5c179a\n-import  -/  Cabal-3.17.0.1:Distribution.Simple.Flag d615d531a3b620cf60580a8a48f8008f\n-  exports: de0a92f841961c2683deef8ed3eb5621\n+import  -/  Cabal-3.17.0.1:Distribution.Simple.Flag e5ece50b65566822ccdd844a45919d22\n+  exports: 5ec6d251de5865e8b870967fae53b02a\n   Flag d4940a838d7d8df0cba6911a74bfe90c\n   Flag f4260578b61736553a2373b681a40c04\n   NoFlag 29883b701d0f55de66c835f409c167e5\n-import  -/  Cabal-3.17.0.1:Distribution.Simple.InstallDirs 046b0feeb1a84b71228629118af9a353\n-  exports: a62f165d322f1ecf2199117324c58477\n+import  -/  Cabal-3.17.0.1:Distribution.Simple.InstallDirs db6a981cd88bd5984d3c92044ad87ca1\n+  exports: b0917e76be2b1708c80522c7f361cd49\n   fromPathTemplate 6c1cce17a08e7d326d1d51f06c37dd4f\n   packageTemplateEnv 783b41ed10f3515c147ae5f310b0ecb8\n   substPathTemplate 6812abbe5d1f37df48219da338d695aa\n   toPathTemplate ee1ec4458de460b97592162060c15798\n-import  -/  Cabal-3.17.0.1:Distribution.Simple.LocalBuildInfo ed798a1798a3f1a56d3d996f1ce4bef3"
+    },
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Backpack/LinkedComponent.hi",
+      "class": "abi_iface_propagation_src_equal",
+      "baseline": {
+        "ABI_hash": "878c9b713f91738e162e0a5040c829f7",
+        "export-list_hash": "85a0b365704c85a4cdf5dfbdca5e6e46",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "55b7d4fae4fac9d14112bb596146d3ea"
+      },
+      "check": {
+        "ABI_hash": "ae8d2d224ca9f516a0eebc7c1d33796f",
+        "export-list_hash": "eceda4a2196c2dfe7759bce31a4b4ebb",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "55b7d4fae4fac9d14112bb596146d3ea"
+      },
+      "norm_text_diff_excerpt": "--- \n+++ \n@@ -6,7 +6,7 @@\n      got    \n interface Distribution.Backpack.LinkedComponent 9084\n-  interface hash: fe23d163d6c1764332f9c44eef66b1fe\n-  ABI hash: 878c9b713f91738e162e0a5040c829f7\n-  export-list hash: 85a0b365704c85a4cdf5dfbdca5e6e46\n+  interface hash: d60a701da72aca2ef772b45398fca988\n+  ABI hash: ae8d2d224ca9f516a0eebc7c1d33796f\n+  export-list hash: eceda4a2196c2dfe7759bce31a4b4ebb\n   orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e\n   flag hash: 55b7d4fae4fac9d14112bb596146d3ea\n@@ -144,6 +144,6 @@\n                          Control.Monad.Trans.State.Strict Control.Monad.Trans.Writer.CPS\n                          Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict\n-import  -/  Cabal-3.17.0.1:Distribution.Backpack.ConfiguredComponent 53c1c62145725b54286660e3ea1ddad0\n-  exports: c036c275bb9661054d465ad4969f465b\n+import  -/  Cabal-3.17.0.1:Distribution.Backpack.ConfiguredComponent a830b9562b20578c361e33b394e1f444\n+  exports: b28328ba5fe6e764bcacb5930a7eabd2\n   ConfiguredComponent f9adcbf0ddef5e8e1cd591a281d0c144\n   ConfiguredComponent 5bcdfa50f1f49ee72c8b44841d103150\n@@ -154,12 +154,12 @@\n   cc_name 6503ae4ac8b49d8f0f52be2f8862e624\n   cc_public 14b7e9713fed0be6ffde1a9789cef825\n-import  -/  Cabal-3.17.0.1:Distribution.Backpack.FullUnitId fb5ee491206feadf508527f3e2c9624d\n-  exports: 76d8a7c8a50579748fedaafbd3c0970e\n+import  -/  Cabal-3.17.0.1:Distribution.Backpack.FullUnitId eb13cfe791475bf0a78d725a8dd92e5d\n+  exports: f221c980f72f74498d5a925822e6ed75\n   FullDb d70bbd54d3833b3c83b29ffc2f97c1bf\n-import  -/  Cabal-3.17.0.1:Distribution.Backpack.MixLink f7226a6ca120be1deed29f684353ff78\n-  exports: 9ca50b1e364b852b26db89d53ff874b4\n+import  -/  Cabal-3.17.0.1:Distribution.Backpack.MixLink 05f7669ff820fc4fc5fda3a6f23f2288\n+  exports: c9e4804b3afe40dfb960900826bfe5d4\n   mixLink b844705789d54e674c1d19c0a20a8130\n-import  -/  Cabal-3.17.0.1:Distribution.Backpack.ModuleScope 42574176a3b12613ae3a6fcacd2bcf01\n-  exports: e4a7774468854e7e9071373a2a81768c\n+import  -/  Cabal-3.17.0.1:Distribution.Backpack.ModuleScope 893cb8106cbb49fd39006db615749012\n+  exports: d67b9ae480d014177c94438bc10319e7\n   FromBuildDepends 86585a37336eca46bb55a16909d22c5c"
+    },
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Backpack/MixLink.hi",
+      "class": "abi_iface_propagation_src_equal",
+      "baseline": {
+        "ABI_hash": "f7226a6ca120be1deed29f684353ff78",
+        "export-list_hash": "9ca50b1e364b852b26db89d53ff874b4",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "aca502cc4836dcfcf2d7bb3c0faf18be"
+      },
+      "check": {
+        "ABI_hash": "05f7669ff820fc4fc5fda3a6f23f2288",
+        "export-list_hash": "c9e4804b3afe40dfb960900826bfe5d4",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "aca502cc4836dcfcf2d7bb3c0faf18be"
+      },
+      "norm_text_diff_excerpt": "--- \n+++ \n@@ -6,7 +6,7 @@\n      got    \n interface Distribution.Backpack.MixLink 9084\n-  interface hash: 325dc30bd9de763bc3ca69a85bad2b1c\n-  ABI hash: f7226a6ca120be1deed29f684353ff78\n-  export-list hash: 9ca50b1e364b852b26db89d53ff874b4\n+  interface hash: a64870380339def714ff8c9998bf1b9b\n+  ABI hash: 05f7669ff820fc4fc5fda3a6f23f2288\n+  export-list hash: c9e4804b3afe40dfb960900826bfe5d4\n   orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e\n   flag hash: aca502cc4836dcfcf2d7bb3c0faf18be\n@@ -111,15 +111,15 @@\n                          Control.Monad.Trans.State.Strict Control.Monad.Trans.Writer.CPS\n                          Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict\n-import  -/  Cabal-3.17.0.1:Distribution.Backpack.FullUnitId fb5ee491206feadf508527f3e2c9624d\n-  exports: 76d8a7c8a50579748fedaafbd3c0970e\n+import  -/  Cabal-3.17.0.1:Distribution.Backpack.FullUnitId eb13cfe791475bf0a78d725a8dd92e5d\n+  exports: f221c980f72f74498d5a925822e6ed75\n   FullUnitId 2d09aa1aee1f70306098135a722d6c34\n   expandUnitId 55a233b15b3fdd1e9ce672a39c775092\n-import  -/  Cabal-3.17.0.1:Distribution.Backpack.ModuleScope 42574176a3b12613ae3a6fcacd2bcf01\n-  exports: e4a7774468854e7e9071373a2a81768c\n+import  -/  Cabal-3.17.0.1:Distribution.Backpack.ModuleScope 893cb8106cbb49fd39006db615749012\n+  exports: d67b9ae480d014177c94438bc10319e7\n   dispModuleSource bb5139f78f61131698b813b20d2f5a85\n   getSource 29541859e1c32ae879bd4de318b24b1c\n   unWithSource 3dc24ac7ed38ca45733bc7de0aa3e46c\n-import  -/  Cabal-3.17.0.1:Distribution.Backpack.UnifyM eb937098773fbdd7ac9bc2baa4900c48\n-  exports: 644be0096292d7ff7794dbd94046a2a7\n+import  -/  Cabal-3.17.0.1:Distribution.Backpack.UnifyM ed2f1402d2bc155a856cb8fcbef0a542\n+  exports: 11911139fa97079de7be297df9bfcaa8\n   ModuleScopeU 1c063147159b08c7d5c0f7d3b83bf659\n   ModuleU dbe10e9c80065cf49abcad43191d046f\n@@ -145,10 +145,10 @@\n   find 8b42f26f43bd6932118673a56193dfb4\n   union 4ea14a5a9a1cb121091429fb00e238a4\n-import  -/  Distribution.Backpack 1d1d4b1ed412fc116284e637d8255d34\n-import  -/  Distribution.Compat.Prelude 1492ec59106647c2a3142ffc61dcd116"
+    },
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Backpack/ModSubst.hi",
+      "class": "abi_iface_propagation_src_equal",
+      "baseline": {
+        "ABI_hash": "c7f8b7d3d7065db4276c066141172759",
+        "export-list_hash": "b7eea36518f456c375a71562be68d07a",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "4cf6e8f1c76919367531174ad7bad432"
+      },
+      "check": {
+        "ABI_hash": "d681978cd3ab5f9349d03c68bbbde7ad",
+        "export-list_hash": "cf1814273f7bcfe7430b00fd6ded9de6",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "4cf6e8f1c76919367531174ad7bad432"
+      },
+      "norm_text_diff_excerpt": "--- \n+++ \n@@ -6,7 +6,7 @@\n      got    \n interface Distribution.Backpack.ModSubst 9084\n-  interface hash: da3f57c1c67e2d0406c0b3dd8f86e778\n-  ABI hash: c7f8b7d3d7065db4276c066141172759\n-  export-list hash: b7eea36518f456c375a71562be68d07a\n+  interface hash: 8d182a93ebd83881ceafba81b1c6a828\n+  ABI hash: d681978cd3ab5f9349d03c68bbbde7ad\n+  export-list hash: cf1814273f7bcfe7430b00fd6ded9de6\n   orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e\n   flag hash: 4cf6e8f1c76919367531174ad7bad432\n@@ -71,7 +71,7 @@\n                          Control.Monad.Trans.State.Strict Control.Monad.Trans.Writer.CPS\n                          Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict\n-import  -/  Distribution.Backpack 1d1d4b1ed412fc116284e637d8255d34\n-import  -/  Distribution.Compat.Prelude 1492ec59106647c2a3142ffc61dcd116\n-import  -/  Distribution.ModuleName 3e5c7b3acfc861105a973d0db9216cd1\n+import  -/  Distribution.Backpack 619f2952c029d2e85e95713ed6c5e856\n+import  -/  Distribution.Compat.Prelude 36e7db4d729e67e6290da533e9d04ed0\n+import  -/  Distribution.ModuleName 795cee2bc05af472c4f9c9a6210ac701\n import  -/  GHC.Base 7005ab33aeb89db631d4bff83b554cb0\n import  -/  Prelude cdb3bcad7e4db43703bf928ea9dd689b"
+    },
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Backpack/ModuleScope.hi",
+      "class": "abi_iface_propagation_src_equal",
+      "baseline": {
+        "ABI_hash": "42574176a3b12613ae3a6fcacd2bcf01",
+        "export-list_hash": "e4a7774468854e7e9071373a2a81768c",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "2417b1cb094ec868c5f1487f390c13e0"
+      },
+      "check": {
+        "ABI_hash": "893cb8106cbb49fd39006db615749012",
+        "export-list_hash": "d67b9ae480d014177c94438bc10319e7",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "2417b1cb094ec868c5f1487f390c13e0"
+      },
+      "norm_text_diff_excerpt": "--- \n+++ \n@@ -6,7 +6,7 @@\n      got    \n interface Distribution.Backpack.ModuleScope 9084\n-  interface hash: ac90998eb84950144c77a2ed95ac49d2\n-  ABI hash: 42574176a3b12613ae3a6fcacd2bcf01\n-  export-list hash: e4a7774468854e7e9071373a2a81768c\n+  interface hash: f186718db1ea2564d3b77ca8d99f0ad4\n+  ABI hash: 893cb8106cbb49fd39006db615749012\n+  export-list hash: d67b9ae480d014177c94438bc10319e7\n   orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e\n   flag hash: 2417b1cb094ec868c5f1487f390c13e0\n@@ -83,16 +83,16 @@\n                          Control.Monad.Trans.State.Strict Control.Monad.Trans.Writer.CPS\n                          Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict\n-import  -/  Cabal-3.17.0.1:Distribution.Backpack.ModSubst c7f8b7d3d7065db4276c066141172759\n-  exports: b7eea36518f456c375a71562be68d07a\n+import  -/  Cabal-3.17.0.1:Distribution.Backpack.ModSubst d681978cd3ab5f9349d03c68bbbde7ad\n+  exports: cf1814273f7bcfe7430b00fd6ded9de6\n   ModSubst 4c9024bdbb284835ec6b751d8366932e\n   modSubst d39ad12f590eb0a160f79fb3e124be7c\n-import  -/  Distribution.Backpack 1d1d4b1ed412fc116284e637d8255d34\n-import  -/  Distribution.Compat.Prelude 1492ec59106647c2a3142ffc61dcd116\n-import  -/  Distribution.ModuleName 3e5c7b3acfc861105a973d0db9216cd1\n-import  -/  Distribution.Pretty 5fce1b09907c3be2d814554816bf7915\n-import  -/  Distribution.Types.ComponentName 59ad8259370f1d0221b4bd64aba2f9e2\n-import  -/  Distribution.Types.IncludeRenaming ba1cdbc6c87a6806c8b331d64b25fc13\n-import  -/  Distribution.Types.LibraryName 64bbf3949cac5ab3642cbe6c5d5b1f2c\n-import  -/  Distribution.Types.PackageName 034fcd2dbb5efc4f57450134bf47c5bc\n+import  -/  Distribution.Backpack 619f2952c029d2e85e95713ed6c5e856\n+import  -/  Distribution.Compat.Prelude 36e7db4d729e67e6290da533e9d04ed0\n+import  -/  Distribution.ModuleName 795cee2bc05af472c4f9c9a6210ac701\n+import  -/  Distribution.Pretty 39a19e07137bdb65aa8b8aed1a70d540\n+import  -/  Distribution.Types.ComponentName 84ed047eb9ff2104b0a2af4ed740be01\n+import  -/  Distribution.Types.IncludeRenaming 3acb8b5eb9deb9c54eb1267a013ab58b\n+import  -/  Distribution.Types.LibraryName ed7f1bb1eb153b7b36d15814d767cd21\n+import  -/  Distribution.Types.PackageName edce6158e4c12de95ac67c6ed22400ec\n import  -/  Data.Foldable bb55c229e9f8cfcd3c6ce90c5c41708c\n import  -/  Data.Traversable 0b8a40fd564c8de8f979c5b2b280ac25"
+    },
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Backpack/ModuleShape.hi",
+      "class": "abi_iface_propagation_src_equal",
+      "baseline": {
+        "ABI_hash": "30c1e1955f5880b57b4633955ab721e7",
+        "export-list_hash": "ec8465cad0e01d7854bd650c3a011d57",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "43d42e3c3b21d1430b462740a4320b7e"
+      },
+      "check": {
+        "ABI_hash": "41b90f94a8e2d004365de78889348b79",
+        "export-list_hash": "a875b4c902361e02e1b7185baed76f61",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "43d42e3c3b21d1430b462740a4320b7e"
+      },
+      "norm_text_diff_excerpt": "--- \n+++ \n@@ -6,7 +6,7 @@\n      got    \n interface Distribution.Backpack.ModuleShape [family instance module] 9084\n-  interface hash: f7a7e6156bba7e7ba22f9c5989ecf881\n-  ABI hash: 30c1e1955f5880b57b4633955ab721e7\n-  export-list hash: ec8465cad0e01d7854bd650c3a011d57\n+  interface hash: 1ef4493e9bbc24c1cbfd791adbc0e2f4\n+  ABI hash: 41b90f94a8e2d004365de78889348b79\n+  export-list hash: a875b4c902361e02e1b7185baed76f61\n   orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e\n   flag hash: 43d42e3c3b21d1430b462740a4320b7e\n@@ -84,15 +84,15 @@\n                          Control.Monad.Trans.State.Strict Control.Monad.Trans.Writer.CPS\n                          Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict\n-import  -/  Cabal-3.17.0.1:Distribution.Backpack.ModSubst c7f8b7d3d7065db4276c066141172759\n-  exports: b7eea36518f456c375a71562be68d07a\n+import  -/  Cabal-3.17.0.1:Distribution.Backpack.ModSubst d681978cd3ab5f9349d03c68bbbde7ad\n+  exports: cf1814273f7bcfe7430b00fd6ded9de6\n   ModSubst 4c9024bdbb284835ec6b751d8366932e\n   modSubst d39ad12f590eb0a160f79fb3e124be7c\n-import  -/  Distribution.Backpack 1d1d4b1ed412fc116284e637d8255d34\n-import  -/  Distribution.Compat.Prelude 1492ec59106647c2a3142ffc61dcd116\n-import  -/  Distribution.InstalledPackageInfo a9bf9413510a983a520a44b6c17c69fd\n-import  -/  Distribution.ModuleName 3e5c7b3acfc861105a973d0db9216cd1\n-import  -/  Distribution.Types.ExposedModule 926c97502e9f7bfd804a7168af2837a9\n-import  -/  Distribution.Types.InstalledPackageInfo 443a661bb28fb02c7291fef10a48fee5\n-import  -/  Distribution.Utils.Structured 82a7e041bbbfea450e6e744b15ded039\n+import  -/  Distribution.Backpack 619f2952c029d2e85e95713ed6c5e856\n+import  -/  Distribution.Compat.Prelude 36e7db4d729e67e6290da533e9d04ed0\n+import  -/  Distribution.InstalledPackageInfo 59dd85e13979785be59bdfd80eed9631\n+import  -/  Distribution.ModuleName 795cee2bc05af472c4f9c9a6210ac701\n+import  -/  Distribution.Types.ExposedModule c2ea4d1b22ba41a68c3f9f437f8bdf32\n+import  -/  Distribution.Types.InstalledPackageInfo 7e96bad434af61e213d79f9f76720b88\n+import  -/  Distribution.Utils.Structured 4fd28a2bb8ffa1a5f1a20bf0f77bbe2f\n import  -/  GHC.Base 7005ab33aeb89db631d4bff83b554cb0\n import  -/  GHC.Generics d0ce5937d6f033cf07f257f9144179ae"
+    },
+    {
+      "rel": "stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/.p-det-optp-out-stable/stage2/build/build/aarch64-apple-darwin/Cabal-3.17.0.1/build/Distribution/Backpack/PreExistingComponent.hi",
+      "class": "abi_iface_propagation_src_equal",
+      "baseline": {
+        "ABI_hash": "391d76377960bee24a16203da8d545a0",
+        "export-list_hash": "b450fb5f2f2e96bd43abc74b6c5cc3da",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "c420a86fdf76614d80e6a4957cd58b14"
+      },
+      "check": {
+        "ABI_hash": "196a1a3a65a23c182d1f35be2b57b7af",
+        "export-list_hash": "094c61b940076a95675ffb972ec12f5e",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e",
+        "flag_hash": "c420a86fdf76614d80e6a4957cd58b14"
+      },
+      "norm_text_diff_excerpt": "--- \n+++ \n@@ -6,7 +6,7 @@\n      got    \n interface Distribution.Backpack.PreExistingComponent 9084\n-  interface hash: 1a75ff4e8d33d93f373ba19a1b29622e\n-  ABI hash: 391d76377960bee24a16203da8d545a0\n-  export-list hash: b450fb5f2f2e96bd43abc74b6c5cc3da\n+  interface hash: 486d05ec97a9721e99015c8870368231\n+  ABI hash: 196a1a3a65a23c182d1f35be2b57b7af\n+  export-list hash: 094c61b940076a95675ffb972ec12f5e\n   orphan hash: 693e9af84d3dfcc71e640e005bdc5e2e\n   flag hash: c420a86fdf76614d80e6a4957cd58b14\n@@ -86,22 +86,22 @@\n                          Control.Monad.Trans.State.Strict Control.Monad.Trans.Writer.CPS\n                          Control.Monad.Trans.Writer.Lazy Control.Monad.Trans.Writer.Strict\n-import  -/  Cabal-3.17.0.1:Distribution.Backpack.ModuleShape 30c1e1955f5880b57b4633955ab721e7\n-  exports: ec8465cad0e01d7854bd650c3a011d57\n+import  -/  Cabal-3.17.0.1:Distribution.Backpack.ModuleShape 41b90f94a8e2d004365de78889348b79\n+  exports: a875b4c902361e02e1b7185baed76f61\n   ModuleShape 99cc279f25f796e055dc2705300fe09c\n   shapeInstalledPackage bd2eede27dce1991c35980a6b911be50\n-import  -/  Cabal-3.17.0.1:Distribution.Types.AnnotatedId d441ca0c15e7a8d352ffa997052fe646\n-  exports: d611715a1886f483aa372666fe68af93\n+import  -/  Cabal-3.17.0.1:Distribution.Types.AnnotatedId 9bcdf47bae9857c0660f86bac2921569\n+  exports: b6ddb877a5b0ab4fc6ef2fd4752edbda\n   AnnotatedId 63928b05ac7de2274ceb8396c4449325\n-import  -/  Distribution.Backpack 1d1d4b1ed412fc116284e637d8255d34\n-import  -/  Distribution.Compat.Prelude 1492ec59106647c2a3142ffc61dcd116\n-import  -/  Distribution.InstalledPackageInfo a9bf9413510a983a520a44b6c17c69fd\n-import  -/  Distribution.Package f368f915655d0f0dfe9e2a4a1813fcfe\n-import  -/  Distribution.Types.ComponentId 69844ce043149f5f8272e1db546b3248\n-import  -/  Distribution.Types.ComponentName 59ad8259370f1d0221b4bd64aba2f9e2\n-import  -/  Distribution.Types.InstalledPackageInfo 443a661bb28fb02c7291fef10a48fee5\n-import  -/  Distribution.Types.MungedPackageId 7b74e04a3dbbda9bcba16c76fc34ff71\n-import  -/  Distribution.Types.PackageId ae40b8f32a5b89306572da7f944ba26a\n-import  -/  Distribution.Types.PackageName 034fcd2dbb5efc4f57450134bf47c5bc\n-import  -/  Distribution.Types.UnitId dbae7c71eafdb112f83f358bcd3c1a66\n+import  -/  Distribution.Backpack 619f2952c029d2e85e95713ed6c5e856\n+import  -/  Distribution.Compat.Prelude 36e7db4d729e67e6290da533e9d04ed0"
+    }
+  ]
+}

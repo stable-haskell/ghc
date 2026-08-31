@@ -1,0 +1,5 @@
+START make ready 20260831T055929Z
+handoff validation FAILED
+- manifest hash mismatch oracle/0001/evidence/2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation/serial-gates/.check_exit
+make: *** [validate] Error 1
+EXIT=2

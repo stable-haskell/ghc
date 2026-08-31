@@ -1,0 +1,330 @@
+{
+  "schema_version": 1,
+  "kind": "non-hi-residual-isolation",
+  "not_an_oracle": true,
+  "total_differ": 357,
+  "by_prefix3": {
+    "stage2/build/host": 192,
+    "stage1/build/host": 59,
+    "stage2/build/build": 26,
+    "cabal-store/stage2/host": 19,
+    "stage1/build/build": 14,
+    "cabal-store/stage2/build": 7,
+    "cabal-store/stage1/host": 3,
+    "cabal-store/stage1/build": 2,
+    "stage2/logs/host": 2,
+    "bin/ghc": 1,
+    "lib/package.conf.d/Cabal-3.17.0.1.conf": 1,
+    "lib/package.conf.d/Cabal-syntax-3.17.0.0.conf": 1,
+    "lib/package.conf.d/base-4.22.0.0.conf": 1,
+    "lib/package.conf.d/directory-1.3.10.0.conf": 1,
+    "lib/package.conf.d/ghc-9.14.conf": 1,
+    "lib/package.conf.d/ghc-boot-9.14.conf": 1,
+    "lib/package.conf.d/ghc-toolchain-0.1.0.0.conf": 1,
+    "lib/package.conf.d/ghci-9.14.conf": 1,
+    "lib/package.conf.d/haddock-api-2.33.0.conf": 1,
+    "lib/package.conf.d/haskeline-0.8.3.0.conf": 1,
+    "lib/package.conf.d/hpc-0.7.0.2.conf": 1,
+    "lib/package.conf.d/package.cache": 1,
+    "lib/package.conf.d/time-1.15.conf": 1,
+    "stage1/cache/build-compiler": 1,
+    "stage1/cache/config": 1,
+    "stage1/cache/elaborated-plan": 1,
+    "stage1/cache/host-compiler": 1,
+    "stage1/cache/improved-plan": 1,
+    "stage1/cache/plan.json": 1,
+    "stage1/cache/solver-plan": 1,
+    "stage1/cache/source-hashes": 1,
+    "stage1/logs/build": 1,
+    "stage1/logs/host": 1,
+    "stage2/cache/build-compiler": 1,
+    "stage2/cache/config": 1,
+    "stage2/cache/elaborated-plan": 1,
+    "stage2/cache/host-compiler": 1,
+    "stage2/cache/improved-plan": 1,
+    "stage2/cache/plan.json": 1,
+    "stage2/cache/solver-plan": 1,
+    "stage2/cache/source-hashes": 1,
+    "stage2/logs/build": 1
+  },
+  "by_suffix": {
+    "setup-config": 94,
+    "build": 73,
+    "config": 64,
+    ".conf": 32,
+    ".log": 19,
+    "registration": 16,
+    ".cache": 7,
+    "genprimopcode": 6,
+    "ghc": 5,
+    "happy": 4,
+    "ghc-pkg": 4,
+    "setup": 4,
+    "haddock": 2,
+    "haskeline-examples-Test": 2,
+    "hpc": 2,
+    "hsc2hs": 2,
+    "build-compiler": 2,
+    "elaborated-plan": 2,
+    "host-compiler": 2,
+    "improved-plan": 2
+  },
+  "by_mechanism": {
+    "macho_binary_uuid_or_codesig": 1,
+    "executable_or_wrapper_binary": 13,
+    "package_conf_text": 32,
+    "other_binary_or_text": 111,
+    "cabal_metadata_text": 174,
+    "build_log_text": 19,
+    "text_or_binary_with_store_embed": 7
+  },
+  "representative_samples": [
+    {
+      "rel": "bin/ghc",
+      "mechanism": "macho_binary_uuid_or_codesig",
+      "baseline_md5": "c644df22d9092df99a9f410c151cc3c8",
+      "check_md5": "94e61df81501d404f982436182ada8c6",
+      "size_baseline": 160999632,
+      "size_check": 160999632,
+      "first_diff_offset": 1864,
+      "diff_regions": [
+        {
+          "offset": 1864,
+          "length": 16,
+          "baseline_hex": "64000000000000001b00000018000000599b339aa3b234d4b4a762ca6bca479e32000000200000000100000000000e00",
+          "check_hex": "64000000000000001b0000001800000092219beb2de43c44bc76a44d39f345bf32000000200000000100000000000e00",
+          "baseline_ascii": "..../usr/lib/dyld...............Y.3...4...b.k.G.2... ...........................",
+          "check_ascii": "..../usr/lib/dyld................!..-.<D.v.M9.E.2... ..........................."
+        },
+        {
+          "offset": 159751568,
+          "length": 26,
+          "baseline_hex": "676863000000000000000000000000006685ad2b018401e19f63e8db5123a78ca05bfec5eafc8b0b656d98441f5bad64ad7facb2586fc6e966c0",
+          "check_hex": "676863000000000000000000000000000f91ff36ecd0d09c751b016a497a0bb01efbde9ae6e0e66dc459980cd97b39bfad7facb2586fc6e966c0",
+          "baseline_ascii": "................ghc.............f..+.....c..Q#...[......em.D.[.d....Xo..f.....k.OX..|.|z..",
+          "check_ascii": "................ghc................6....u..jIz.........m.Y...{9.....Xo..f.....k.OX..|.|z.."
+        },
+        {
+          "offset": 159751595,
+          "length": 5,
+          "baseline_hex": "db5123a78ca05bfec5eafc8b0b656d98441f5bad64ad7facb2586fc6e966c004d7d1d16b02",
+          "check_hex": "6a497a0bb01efbde9ae6e0e66dc459980cd97b39bfad7facb2586fc6e966c004d7d1d16b02",
+          "baseline_ascii": ".....f..+.....c..Q#...[......em.D.[.d....Xo..f.....k.OX..|.|z....H.,.",
+          "check_ascii": "........6....u..jIz.........m.Y...{9.....Xo..f.....k.OX..|.|z....H.,."
+        }
+      ]
+    },
+    {
+      "rel": "cabal-store/stage1/build/aarch64-apple-darwin/bin/genprimopcode",
+      "mechanism": "executable_or_wrapper_binary",
+      "baseline_md5": "2521f593d1cb7be6750d8772ac1d74c0",
+      "check_md5": "f69efb06047023054158d884457c52ce",
+      "size_baseline": 13714400,
+      "size_check": 13714400
+    },
+    {
+      "rel": "cabal-store/stage1/build/aarch64-apple-darwin/bin/happy",
+      "mechanism": "executable_or_wrapper_binary",
+      "baseline_md5": "def9a8730f009e177c17fece5dc6dde9",
+      "check_md5": "4c66994669d6c1142ebf2a9b90dc041f",
+      "size_baseline": 22634344,
+      "size_check": 22634344
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/bin/genprimopcode",
+      "mechanism": "executable_or_wrapper_binary",
+      "baseline_md5": "5121d6e8d2ab910ae78263496f245e9a",
+      "check_md5": "e0976a67ef4c3970c7e0b627c9f3b1bc",
+      "size_baseline": 13714400,
+      "size_check": 13714400
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc",
+      "mechanism": "executable_or_wrapper_binary",
+      "baseline_md5": "a146b3bdebe5ce90e6fa12d5ef3fe9dd",
+      "check_md5": "df4bf269cd4264c5b9d7e46100c9e659",
+      "size_baseline": 173497104,
+      "size_check": 173497104
+    },
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/bin/ghc-pkg",
+      "mechanism": "executable_or_wrapper_binary",
+      "baseline_md5": "7af9011c67e7efb733aa755d7a7430e4",
+      "check_md5": "61c76b5148a2343949e4ed7708d1faad",
+      "size_baseline": 43429608,
+      "size_check": 43429608
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/bin/genprimopcode",
+      "mechanism": "executable_or_wrapper_binary",
+      "baseline_md5": "8b834cc2c946c7dac693465310d34520",
+      "check_md5": "d8dc85c1a80d106e5ffdc58c7eaa249a",
+      "size_baseline": 13714320,
+      "size_check": 13714320
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/bin/happy",
+      "mechanism": "executable_or_wrapper_binary",
+      "baseline_md5": "d28f0e0e029129dd4dc6d10a3f6c5126",
+      "check_md5": "a46ed101682ece21f77118fceb576ce3",
+      "size_baseline": 23055368,
+      "size_check": 23055368
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/package.conf.d/Cabal-3.17.0.1.conf",
+      "mechanism": "package_conf_text",
+      "baseline_md5": "42f4e05650339c809b9f2d5003b600b5",
+      "check_md5": "272c293c373984ca0e208631b5afafc6",
+      "size_baseline": 21461,
+      "size_check": 21461,
+      "norm_text_diff": true,
+      "diff_excerpt": "--- \n+++ \n@@ -20,3 +20,3 @@\n category:             Distribution\n-abi:                  1746adc3ba421bc68774ef3d5d741cbc\n+abi:                  b2decca65eab7ad36c26ca6fcb359609\n exposed:              True"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/package.conf.d/Cabal-syntax-3.17.0.0.conf",
+      "mechanism": "package_conf_text",
+      "baseline_md5": "a09f6e30a5ac0c1e84096556fbf7feac",
+      "check_md5": "e63c17dcbab53ac07102424951c535e9",
+      "size_baseline": 7453,
+      "size_check": 7453,
+      "norm_text_diff": true,
+      "diff_excerpt": "--- \n+++ \n@@ -16,3 +16,3 @@\n category:             Distribution\n-abi:                  aa7f89022a5c024638aa17a5277de30c\n+abi:                  c50ff89aa90e45c833788c72e38508a2\n exposed:              True"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/package.conf.d/directory-1.3.10.0-2b87fbedfd60f8b255de7fad3a26baaf24dcbc9658f5aa92f1b447f4a18a13af.conf",
+      "mechanism": "package_conf_text",
+      "baseline_md5": "7877a62d9a122592002d6f1aba2fc81b",
+      "check_md5": "f6c61da79e0ff68daadc8008430d451e",
+      "size_baseline": 3061,
+      "size_check": 3061,
+      "norm_text_diff": true,
+      "diff_excerpt": "--- \n+++ \n@@ -17,3 +17,3 @@\n category:             System\n-abi:                  009a7dc9e4b752bf9746193abbed26e4\n+abi:                  b4128ea9fcb9d9148330727051ac245e\n exposed:              True"
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/package.conf.d/package.cache",
+      "mechanism": "other_binary_or_text",
+      "baseline_md5": "d7ec887c40f4cd59cdf98f469309c27d",
+      "check_md5": "7e3f4d24fa1b29de24a12b13fd905d6a",
+      "size_baseline": 180966,
+      "size_check": 180966
+    },
+    {
+      "rel": "cabal-store/stage2/build/aarch64-apple-darwin/package.conf.d/time-1.15-d6af6dfac79255d90c6033c6bec2ad2731934852eaed1e49f86e79d23d5c8b75.conf",
+      "mechanism": "package_conf_text",
+      "baseline_md5": "ceded8c0584643b41c5475ccae322177",
+      "check_md5": "08ab186539c8664e158aa20c57d2f867",
+      "size_baseline": 4015,
+      "size_check": 4015,
+      "norm_text_diff": true,
+      "diff_excerpt": "--- \n+++ \n@@ -17,3 +17,3 @@\n category:             Time\n-abi:                  04570d4feb6bc692936671c365bd5c62\n+abi:                  e3d6443a6dd857a4900540d860546a02\n exposed:              True"
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/bin/ghc",
+      "mechanism": "executable_or_wrapper_binary",
+      "baseline_md5": "43e6d5957ef2ae5322c92c4ad65cae21",
+      "check_md5": "a19c48a560f447874ce90d87ea7366c4",
+      "size_baseline": 161254256,
+      "size_check": 161254256
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/bin/ghc-pkg",
+      "mechanism": "executable_or_wrapper_binary",
+      "baseline_md5": "942f847917a7ca0f639c1bc6bb970eb0",
+      "check_md5": "f4e75859121e9062fdf4d4200b73633a",
+      "size_baseline": 41004264,
+      "size_check": 41004264
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/bin/haddock",
+      "mechanism": "executable_or_wrapper_binary",
+      "baseline_md5": "7350da2f07b78cd552c79ba93f9116e8",
+      "check_md5": "179e1c9b58d31698bd91d0eace9fcb8e",
+      "size_baseline": 163628584,
+      "size_check": 163628584
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/bin/haskeline-examples-Test",
+      "mechanism": "executable_or_wrapper_binary",
+      "baseline_md5": "1f654f9b23880d4c90cd7cbe0fa6012d",
+      "check_md5": "6a020681263a58a5d91917ca96f14f05",
+      "size_baseline": 27616104,
+      "size_check": 27616104
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/bin/hpc",
+      "mechanism": "executable_or_wrapper_binary",
+      "baseline_md5": "d3421eb1577aa0e89b9108f78601a784",
+      "check_md5": "a816af0bc1ab9d17c0e10a8fa40b64ff",
+      "size_baseline": 32427488,
+      "size_check": 32427488
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/bin/hsc2hs",
+      "mechanism": "executable_or_wrapper_binary",
+      "baseline_md5": "12b8f6b6df7e53a6bb8a27711a99614a",
+      "check_md5": "a3a8b710bb2e2cf4467ab1c516d55ce7",
+      "size_baseline": 27426936,
+      "size_check": 27426936
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/Cabal-3.17.0.1.conf",
+      "mechanism": "package_conf_text",
+      "baseline_md5": "1d44b4764dbdacb228a5b7c8bca7aab8",
+      "check_md5": "fcc69daf513b2d29f866e85e9df58166",
+      "size_baseline": 20945,
+      "size_check": 20945,
+      "norm_text_diff": true,
+      "diff_excerpt": "--- \n+++ \n@@ -20,3 +20,3 @@\n category:             Distribution\n-abi:                  9303b7e4334b5c755a1c26d5a9519418\n+abi:                  d7fb827516706bbec657a7336df70f72\n exposed:              True"
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/Cabal-syntax-3.17.0.0.conf",
+      "mechanism": "package_conf_text",
+      "baseline_md5": "e38520e9973cc8b8121f31fac4d832b7",
+      "check_md5": "b567bb3d8ef32556b5f8148016419a40",
+      "size_baseline": 7002,
+      "size_check": 7002,
+      "norm_text_diff": true,
+      "diff_excerpt": "--- \n+++ \n@@ -16,3 +16,3 @@\n category:             Distribution\n-abi:                  b2462c6820bafd1030ef911a3aa77510\n+abi:                  e4f897c5f0302e3dc779552d90d5b4f2\n exposed:              True"
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/base-4.22.0.0.conf",
+      "mechanism": "package_conf_text",
+      "baseline_md5": "a966d671e7805f53ccf77169d0af4c87",
+      "check_md5": "32b1caaa5a5a8d712d8a55d14255593c",
+      "size_baseline": 6630,
+      "size_check": 6630,
+      "norm_text_diff": true,
+      "diff_excerpt": "--- \n+++ \n@@ -21,3 +21,3 @@\n category:             Prelude\n-abi:                  1d05705f59a9c12a42b46cf144256f41\n+abi:                  98f47951bc96360c0b91e3538b736851\n exposed:              True"
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/directory-1.3.10.0.conf",
+      "mechanism": "package_conf_text",
+      "baseline_md5": "a59a7b13fc5ddf683426888fe33626b4",
+      "check_md5": "23f69f497461ba0078f09102a1964244",
+      "size_baseline": 2151,
+      "size_check": 2151,
+      "norm_text_diff": true,
+      "diff_excerpt": "--- \n+++ \n@@ -13,3 +13,3 @@\n category:             System\n-abi:                  e7410eb72f010c9a8a229936777ca7d1\n+abi:                  32efbb03c949b6e411f155de61634927\n exposed:              True"
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/ghc-9.14.conf",
+      "mechanism": "package_conf_text",
+      "baseline_md5": "dbf60407e208215a0378a3d11230b02f",
+      "check_md5": "99e1a08cc6d6f36c5dac9468507a67bf",
+      "size_baseline": 22016,
+      "size_check": 22016,
+      "norm_text_diff": true,
+      "diff_excerpt": "--- \n+++ \n@@ -27,3 +27,3 @@\n category:             Development\n-abi:                  20b7709ba0830df0696ec87aad309690\n+abi:                  a4feb3546596f2bd116045d945611c80\n exposed-modules:"
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/package.conf.d/ghc-boot-9.14.conf",
+      "mechanism": "package_conf_text",
+      "baseline_md5": "4e4018cbb8e737d8ae2df4ccd308d95d",
+      "check_md5": "447746dd1b56ef80cf97968716229e1f",
+      "size_baseline": 2994,
+      "size_check": 2994,
+      "norm_text_diff": true,
+      "diff_excerpt": "--- \n+++ \n@@ -23,3 +23,3 @@\n category:             GHC\n-abi:                  6db631dd0bd396ceac592c0f6a838d97\n+abi:                  32bae4b40a013701d7b624e24fc377fc\n exposed:              True"
+    }
+  ]
+}

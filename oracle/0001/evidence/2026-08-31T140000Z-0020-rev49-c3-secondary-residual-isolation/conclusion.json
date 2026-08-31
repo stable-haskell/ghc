@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "kind": "secondary-residual-isolation-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation",
+  "reference_characterization": "2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization",
+  "build_build_hi_n": 563,
+  "build_build_classes": {
+    "abi_iface_propagation_src_equal": 563
+  },
+  "build_build_reader": "GHC 9.8.4 (iface 9084); prior 9.14 reader was tooling error",
+  "det_src_hi_diff_n": 271,
+  "det_src_classes": {
+    "abi_iface_propagation_src_equal": 71,
+    "semantic_hashes_equal_byte_diff": 200
+  },
+  "det_src_byte_only_n": 200,
+  "det_src_mechanism_tags_sample": {
+    "early_header_or_length_field_candidate": 40,
+    "size_mismatch": 30
+  },
+  "non_hi_differ": 357,
+  "non_hi_by_mechanism": {
+    "macho_binary_uuid_or_codesig": 1,
+    "executable_or_wrapper_binary": 13,
+    "package_conf_text": 32,
+    "other_binary_or_text": 111,
+    "cabal_metadata_text": 174,
+    "build_log_text": 19,
+    "text_or_binary_with_store_embed": 7
+  },
+  "residual_classes_proven": [
+    "stage2_abi_iface_propagation_src_equal (dominant; includes all 563 build/build with correct reader)",
+    "det_src_shadow_host_semantic_equal_byte_diff (200/271 det-src; early header/length deltas)",
+    "non_hi_cabal_metadata_and_cache_plan_drift (357 files)"
+  ],
+  "causal_lever_proven": false,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "fix_permitted": false,
+  "ac6": false,
+  "push": false
+}

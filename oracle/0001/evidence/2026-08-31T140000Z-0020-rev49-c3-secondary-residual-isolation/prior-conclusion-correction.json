@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "kind": "prior-conclusion-correction",
+  "not_an_oracle": true,
+  "corrects_package": "2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization",
+  "cites_review": "2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/REVIEW.md",
+  "review_verdict": "ACCEPT-WITH-ERRATA",
+  "supersedes_hypothesis": "single_class_stage2_bootstrap_iface_nondeterminism_without_stage1_object_seed",
+  "replacement_statement": "Dominant-class hypothesis only: stage2 ABI/iface propagation with equal src_hash and no stage1 object seed; not an exclusive single residual class.",
+  "140000Z_isolation_addendum": {
+    "build_build_bucket": "563/563 abi_iface_propagation_src_equal with GHC 9.8.4 reader; prior unprobeable label was wrong-reader artifact",
+    "det_src_bucket": "271 det-src hi: 71 propagation (build/build shadow), 200 semantic_hashes_equal_byte_diff (build/host shadow); byte deltas at early header/length fields",
+    "non_hi_bucket": "357 files: cabal_metadata_text 174, other_binary 111, package_conf 32, bin/ghc macho 1"
+  },
+  "preserved_history": "130000Z characterization.json and commits remain; this record amends interpretation only",
+  "ac6": false
+}

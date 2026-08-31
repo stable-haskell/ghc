@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "secondary-residual-isolation-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation",
+  "reference_characterization": "2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization",
+  "build_build_hi_n": 563,
+  "build_build_classes": {
+    "abi_iface_propagation_src_equal": 563
+  },
+  "det_src_byte_only_n": 200,
+  "non_hi_differ": 357,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "fix_permitted": false,
+  "ac6": false,
+  "push": false
+}

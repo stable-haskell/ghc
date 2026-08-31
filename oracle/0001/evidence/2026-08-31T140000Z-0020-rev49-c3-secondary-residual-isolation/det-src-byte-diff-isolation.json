@@ -1,0 +1,2811 @@
+{
+  "schema_version": 1,
+  "kind": "det-src-byte-diff-isolation",
+  "not_an_oracle": true,
+  "reader_selection": "per-rel shadow topology: build/build\u21929.8.4, else\u21929.14",
+  "eligible_hi_diff": 271,
+  "semantic_hashes_equal_byte_diff_n": 200,
+  "classes": {
+    "abi_iface_propagation_src_equal": 71,
+    "semantic_hashes_equal_byte_diff": 200
+  },
+  "readers_used": {
+    "984": 24,
+    "914": 247
+  },
+  "wrong_reader_914_artifact_on_build_build_shadow": {
+    "914_equal_984_diff": 24
+  },
+  "by_package": {
+    "time-1.15": 45,
+    "text-2.1.3": 39,
+    "containers-0.8": 33,
+    "haskeline-0.8.3.0": 27,
+    "transformers-0.6.1.2": 24,
+    "bytestring-0.12.2.0": 15,
+    "directory-1.3.10.0": 10,
+    "filepath-1.5.4.0": 10,
+    "binary-0.8.9.3": 9,
+    "stm-2.5.3.1": 9,
+    "process-1.6.29.0": 8,
+    "unix-2.8.8.0": 7,
+    "os-string-2.0.8": 6,
+    "pretty-1.1.3.6": 6,
+    "terminfo-0.4.1.7": 6,
+    "hpc-0.7.0.2": 4,
+    "array-0.5.8.0": 3,
+    "exceptions-0.10.11": 2,
+    "file-io-0.1.5": 2,
+    "alex-3.5.2.0": 1,
+    "deepseq-1.5.1.0": 1,
+    "parsec-3.1.18.0": 1,
+    "semaphore-compat-1.0.0": 1,
+    "template-haskell-lift-0.1.0.0": 1,
+    "template-haskell-quasiquoter-0.1.0.0": 1
+  },
+  "mechanism_tags_in_sample": {
+    "early_header_or_length_field_candidate": 40,
+    "size_mismatch": 30
+  },
+  "sample_n": 40,
+  "probes": [
+    {
+      "rel": "stage2/src/array-0.5.8.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/Data/Array/Base.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        267399,
+        267400
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "3349399266daad5f4a2865499e73457e",
+        "src_hash": "945829955cc75e50cd53dd8ee4a933d5",
+        "flags_fingerprint": "c6f9156eba52e9a7ab046e3073d1bcf4",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "3349399266daad5f4a2865499e73457e",
+        "src_hash": "945829955cc75e50cd53dd8ee4a933d5",
+        "flags_fingerprint": "c6f9156eba52e9a7ab046e3073d1bcf4",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face640439313430000004147c0003d3b50003c4a20003b1f500000100",
+          "check_hex": "01face640439313430000004147d0003d3b60003c4a30003b1f600000100",
+          "baseline_ascii": "...d.9140....|.........................B......",
+          "check_ascii": "...d.9140....}................................"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face640439313430000004147c0003d3b50003c4a20003b1f50000010000ec85b3",
+          "check_hex": "face640439313430000004147d0003d3b60003c4a30003b1f60000010000dd9ffd",
+          "baseline_ascii": "...d.9140....|.........................B........}.",
+          "check_ascii": "...d.9140....}...................................\\"
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "39313430000004147c0003d3b50003c4a20003b1f50000010000ec85b3bb8f8194",
+          "check_hex": "39313430000004147d0003d3b60003c4a30003b1f60000010000dd9ffd85ecd4d4",
+          "baseline_ascii": "...d.9140....|.........................B........}...8.",
+          "check_ascii": "...d.9140....}...................................\\...8"
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "000004147c0003d3b50003c4a20003b1f50000010000ec85b3bb8f8194b242deac",
+          "check_hex": "000004147d0003d3b60003c4a30003b1f60000010000dd9ffd85ecd4d490ee01b8",
+          "baseline_ascii": "...d.9140....|.........................B........}...8.....",
+          "check_ascii": "...d.9140....}...................................\\...8...."
+        },
+        {
+          "offset": 31,
+          "length": 19,
+          "baseline_hex": "03d3b50003c4a20003b1f50000010000ec85b3bb8f8194b242deacd5d8a9c9fae77d0000003800010002000000000400030400",
+          "check_hex": "03d3b60003c4a30003b1f60000010000dd9ffd85ecd4d490ee01b8aed6c39b89b7ee5c00000038000100020000000004000304",
+          "baseline_ascii": "...d.9140....|.........................B........}...8.............................",
+          "check_ascii": "...d.9140....}...................................\\...8............................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/binary-0.8.9.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/binary-0.8.9.3/build/Data/Binary.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        7125,
+        7124
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "d5a402557456c3dd4dddad9147711494",
+        "src_hash": "5d7c050a0e788844e3a92148ce13e1b0",
+        "flags_fingerprint": "a18a791df871f89ca14299ab315cc5d3",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "d5a402557456c3dd4dddad9147711494",
+        "src_hash": "5d7c050a0e788844e3a92148ce13e1b0",
+        "flags_fingerprint": "a18a791df871f89ca14299ab315cc5d3",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face6404393134300000001bca0000122c000010c900000f1d00000100",
+          "check_hex": "01face6404393134300000001bc90000122b000010c800000f1c00000100",
+          "baseline_ascii": "...d.9140........,............................",
+          "check_ascii": "...d.9140........+.....................v......"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face6404393134300000001bca0000122c000010c900000f1d0000010000c8b99f",
+          "check_hex": "face6404393134300000001bc90000122b000010c800000f1c0000010000fde891",
+          "baseline_ascii": "...d.9140........,................................",
+          "check_ascii": "...d.9140........+.....................v.........."
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "393134300000001bca0000122c000010c900000f1d0000010000c8b99fe8c6b9a8",
+          "check_hex": "393134300000001bc90000122b000010c800000f1c0000010000fde891edafc2df",
+          "baseline_ascii": "...d.9140........,....................................",
+          "check_ascii": "...d.9140........+.....................v.............."
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "0000001bca0000122c000010c900000f1d0000010000c8b99fe8c6b9a897bf01a0",
+          "check_hex": "0000001bc90000122b000010c800000f1c0000010000fde891edafc2dffa768aed",
+          "baseline_ascii": "...d.9140........,........................................",
+          "check_ascii": "...d.9140........+.....................v.................."
+        },
+        {
+          "offset": 31,
+          "length": 20,
+          "baseline_hex": "00122c000010c900000f1d0000010000c8b99fe8c6b9a897bf01a0b4ea9bbae5f3c088010000009b040000020000000300000004",
+          "check_hex": "00122b000010c800000f1c0000010000fde891edafc2dffa768aedeff9e9a5b7c1cd010000009b04000002000000030000000400",
+          "baseline_ascii": "...d.9140........,.................................................................",
+          "check_ascii": "...d.9140........+.....................v..........................................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/binary-0.8.9.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/binary-0.8.9.3/build/Data/Binary/FloatCast.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        2254,
+        2255
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "dcf34c16fa7dec01e46b1b1e8b7b5d8f",
+        "src_hash": "89f169e26b041089bb0b8a86c663e3af",
+        "flags_fingerprint": "4932d81701b9457590a0c6f7f9293362",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "dcf34c16fa7dec01e46b1b1e8b7b5d8f",
+        "src_hash": "89f169e26b041089bb0b8a86c663e3af",
+        "flags_fingerprint": "4932d81701b9457590a0c6f7f9293362",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face64043931343000000008c300000552000005020000049100000100",
+          "check_hex": "01face64043931343000000008c400000553000005030000049200000100",
+          "baseline_ascii": "...d.9140........R.....................9......",
+          "check_ascii": "...d.9140........S...................../......"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face64043931343000000008c30000055200000502000004910000010000a5e88d",
+          "check_hex": "face64043931343000000008c40000055300000503000004920000010000a2f9a6",
+          "baseline_ascii": "...d.9140........R.....................9........P.",
+          "check_ascii": "...d.9140........S...................../.........."
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "3931343000000008c30000055200000502000004910000010000a5e88db4e9ccd0",
+          "check_hex": "3931343000000008c40000055300000503000004920000010000a2f9a68299d3ae",
+          "baseline_ascii": "...d.9140........R.....................9........P...0.",
+          "check_ascii": "...d.9140........S...................../.............0"
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "00000008c30000055200000502000004910000010000a5e88db4e9ccd08c39dbef",
+          "check_hex": "00000008c40000055300000503000004920000010000a2f9a68299d3ae9f2fb5a3",
+          "baseline_ascii": "...d.9140........R.....................9........P...0.....",
+          "check_ascii": "...d.9140........S...................../.............0...."
+        },
+        {
+          "offset": 31,
+          "length": 19,
+          "baseline_hex": "00055200000502000004910000010000a5e88db4e9ccd08c39dbefe2e2869ef680500000003000010002000102000004000304",
+          "check_hex": "00055300000503000004920000010000a2f9a68299d3ae9f2fb5a3b9ef9ad8b38a960100000030000100020001020000040003",
+          "baseline_ascii": "...d.9140........R.....................9........P...0.............................",
+          "check_ascii": "...d.9140........S...................../.............0............................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/binary-0.8.9.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/binary-0.8.9.3/build/Data/Binary/Get/Internal.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        25670,
+        25669
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "437d95c7c8d65df4e1e592a8bd5cd5dd",
+        "src_hash": "2478a4de01719aa4b7f815bad4e047b3",
+        "flags_fingerprint": "f0e01c4d7521ea2a392b76e2a2fdff32",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "437d95c7c8d65df4e1e592a8bd5cd5dd",
+        "src_hash": "2478a4de01719aa4b7f815bad4e047b3",
+        "flags_fingerprint": "f0e01c4d7521ea2a392b76e2a2fdff32",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face640439313430000000643b0000543000004ffb00004ace00000100",
+          "check_hex": "01face640439313430000000643a0000542f00004ffa00004acd00000100",
+          "baseline_ascii": "...d.9140...d;..T0..O...J.....................",
+          "check_ascii": "...d.9140...d:..T/..O...J....................."
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face640439313430000000643b0000543000004ffb00004ace0000010000bdb8d7",
+          "check_hex": "face640439313430000000643a0000542f00004ffa00004acd0000010000b0d099",
+          "baseline_ascii": "...d.9140...d;..T0..O...J.........................",
+          "check_ascii": "...d.9140...d:..T/..O...J........................`"
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "39313430000000643b0000543000004ffb00004ace0000010000bdb8d7fefadcf4",
+          "check_hex": "39313430000000643a0000542f00004ffa00004acd0000010000b0d099e28ca5fe",
+          "baseline_ascii": "...d.9140...d;..T0..O...J.............................",
+          "check_ascii": "...d.9140...d:..T/..O...J........................`...h"
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "000000643b0000543000004ffb00004ace0000010000bdb8d7fefadcf4f49f0191",
+          "check_hex": "000000643a0000542f00004ffa00004acd0000010000b0d099e28ca5fee6e5018d",
+          "baseline_ascii": "...d.9140...d;..T0..O...J.............................h...",
+          "check_ascii": "...d.9140...d:..T/..O...J........................`...h...."
+        },
+        {
+          "offset": 31,
+          "length": 9,
+          "baseline_hex": "00543000004ffb00004ace0000010000bdb8d7fefadcf4f49f0191feb1b7f3f389c1fd010000006801",
+          "check_hex": "00542f00004ffa00004acd0000010000b0d099e28ca5fee6e5018d9ed4a9a5e2f4fc60000000680100",
+          "baseline_ascii": "...d.9140...d;..T0..O...J.............................h.................",
+          "check_ascii": "...d.9140...d:..T/..O...J........................`...h.................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Builder/Prim/Internal.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        13058,
+        13058
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "f35679c03cd31efee8edf1a11e4a834a",
+        "src_hash": "c8f40e90de31337e3391501afd12c539",
+        "flags_fingerprint": "8af1fb0fe2131c9831214548a1c868d1",
+        "opt_hash": "fa34bd14c90ec9225ea85f5eeded6075",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "f35679c03cd31efee8edf1a11e4a834a",
+        "src_hash": "c8f40e90de31337e3391501afd12c539",
+        "flags_fingerprint": "8af1fb0fe2131c9831214548a1c868d1",
+        "opt_hash": "fa34bd14c90ec9225ea85f5eeded6075",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 31,
+      "diff_regions": [
+        {
+          "offset": 31,
+          "length": 18,
+          "baseline_hex": "0025370000232a000020e10000010000ab9ccfa0d385e8a37edb9ab1aebdebeb85390000002f000100020000000004000304",
+          "check_hex": "0025370000232a000020e10000010000e49ad1d1a19ae1ec48bddbd0e09c94e3cc1e0000002f000100020000000004000304",
+          "baseline_ascii": "...d.9140...2...%7..#*.. ..............~........9.../............................",
+          "check_ascii": "...d.9140...2...%7..#*.. ..............H............/............................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Builder/RealFloat/D2S.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        10614,
+        10615
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "686e250e4d898d84e602696f080c5356",
+        "src_hash": "a54b353c5de6f5b3e6cc8ce4971c6485",
+        "flags_fingerprint": "6613b53884020e2c19dc747b37ae7bed",
+        "opt_hash": "fa34bd14c90ec9225ea85f5eeded6075",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "686e250e4d898d84e602696f080c5356",
+        "src_hash": "a54b353c5de6f5b3e6cc8ce4971c6485",
+        "flags_fingerprint": "6613b53884020e2c19dc747b37ae7bed",
+        "opt_hash": "fa34bd14c90ec9225ea85f5eeded6075",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face640439313430000000296b00001c8400001a74000018f600000100",
+          "check_hex": "01face640439313430000000296c00001c8500001a75000018f700000100",
+          "baseline_ascii": "...d.9140...)k.......t.................+......",
+          "check_ascii": "...d.9140...)l.......u........................"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face640439313430000000296b00001c8400001a74000018f60000010000ac8fcb",
+          "check_hex": "face640439313430000000296c00001c8500001a75000018f70000010000a0c0a7",
+          "baseline_ascii": "...d.9140...)k.......t.................+........!.",
+          "check_ascii": "...d.9140...)l.......u............................"
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "39313430000000296b00001c8400001a74000018f60000010000ac8fcbf9f3a2ed",
+          "check_hex": "39313430000000296c00001c8500001a75000018f70000010000a0c0a7bd99d7e8",
+          "baseline_ascii": "...d.9140...)k.......t.................+........!...w.",
+          "check_ascii": "...d.9140...)l.......u...............................w"
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "000000296b00001c8400001a74000018f60000010000ac8fcbf9f3a2ed862ba8ed",
+          "check_hex": "000000296c00001c8500001a75000018f70000010000a0c0a7bd99d7e8ecc5018b",
+          "baseline_ascii": "...d.9140...)k.......t.................+........!...w.....",
+          "check_ascii": "...d.9140...)l.......u...............................w...."
+        },
+        {
+          "offset": 31,
+          "length": 16,
+          "baseline_hex": "001c8400001a74000018f60000010000ac8fcbf9f3a2ed862ba8eda58ba0c0be80210000007703000002000000030000",
+          "check_hex": "001c8500001a75000018f70000010000a0c0a7bd99d7e8ecc5018badd393d5ab80dd0100000077030000020000000300",
+          "baseline_ascii": "...d.9140...)k.......t.................+........!...w..........................",
+          "check_ascii": "...d.9140...)l.......u...............................w........................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Internal/Type.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        63561,
+        63560
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "04f33e26b973ad98718edd4bbf6f3860",
+        "src_hash": "f860b43296c4f2033cfd24ed508c5b64",
+        "flags_fingerprint": "4b0b2dd5f9a053841bee2bdd0001c3f6",
+        "opt_hash": "fa34bd14c90ec9225ea85f5eeded6075",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "04f33e26b973ad98718edd4bbf6f3860",
+        "src_hash": "f860b43296c4f2033cfd24ed508c5b64",
+        "flags_fingerprint": "4b0b2dd5f9a053841bee2bdd0001c3f6",
+        "opt_hash": "fa34bd14c90ec9225ea85f5eeded6075",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face640439313430000000f83e0000d50e0000cb230000c1fd00000100",
+          "check_hex": "01face640439313430000000f83d0000d50d0000cb220000c1fc00000100",
+          "baseline_ascii": "...d.9140....>.......#........................",
+          "check_ascii": "...d.9140....=.......\".................=......"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face640439313430000000f83e0000d50e0000cb230000c1fd0000010000b5efcb",
+          "check_hex": "face640439313430000000f83d0000d50d0000cb220000c1fc0000010000a6ec9e",
+          "baseline_ascii": "...d.9140....>.......#...........................$",
+          "check_ascii": "...d.9140....=.......\".................=.........."
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "39313430000000f83e0000d50e0000cb230000c1fd0000010000b5efcbdbb2fdc5",
+          "check_hex": "39313430000000f83d0000d50d0000cb220000c1fc0000010000a6ec9ecc98efd6",
+          "baseline_ascii": "...d.9140....>.......#...........................$...`",
+          "check_ascii": "...d.9140....=.......\".................=............`."
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "000000f83e0000d50e0000cb230000c1fd0000010000b5efcbdbb2fdc5bc9b0180",
+          "check_hex": "000000f83d0000d50d0000cb220000c1fc0000010000a6ec9ecc98efd6fe3dcc8f",
+          "baseline_ascii": "...d.9140....>.......#...........................$...`....",
+          "check_ascii": "...d.9140....=.......\".................=............`....."
+        },
+        {
+          "offset": 31,
+          "length": 14,
+          "baseline_hex": "00d50e0000cb230000c1fd0000010000b5efcbdbb2fdc5bc9b0180aceaf0f7b9eba7240000006000030002000300",
+          "check_hex": "00d50d0000cb220000c1fc0000010000a6ec9ecc98efd6fe3dcc8f8cb4d1f7cee70c000000600003000200030004",
+          "baseline_ascii": "...d.9140....>.......#...........................$...`.......................",
+          "check_ascii": "...d.9140....=.......\".................=............`........................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Lazy/ReadNat.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        7658,
+        7659
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "e5b30aa5d5e5b3b7ce9260052aa86892",
+        "src_hash": "b517a2d6c1143420c7eb4ad19f39d9b0",
+        "flags_fingerprint": "6613b53884020e2c19dc747b37ae7bed",
+        "opt_hash": "fa34bd14c90ec9225ea85f5eeded6075",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "e5b30aa5d5e5b3b7ce9260052aa86892",
+        "src_hash": "b517a2d6c1143420c7eb4ad19f39d9b0",
+        "flags_fingerprint": "6613b53884020e2c19dc747b37ae7bed",
+        "opt_hash": "fa34bd14c90ec9225ea85f5eeded6075",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face6404393134300000001ddf000015a6000014810000133c00000100",
+          "check_hex": "01face6404393134300000001de0000015a7000014820000133d00000100",
+          "baseline_ascii": "...d.9140................<.............{......",
+          "check_ascii": "...d.9140................=...................."
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face6404393134300000001ddf000015a6000014810000133c000001000086cfa1",
+          "check_hex": "face6404393134300000001de0000015a7000014820000133d00000100009088a3",
+          "baseline_ascii": "...d.9140................<.............{..........",
+          "check_ascii": "...d.9140................=........................"
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "393134300000001ddf000015a6000014810000133c000001000086cfa184f7b29d",
+          "check_hex": "393134300000001de0000015a7000014820000133d00000100009088a3839881dc",
+          "baseline_ascii": "...d.9140................<.............{.............n",
+          "check_ascii": "...d.9140................=............................"
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "0000001ddf000015a6000014810000133c000001000086cfa184f7b29db07bd1d4",
+          "check_hex": "0000001de0000015a7000014820000133d00000100009088a3839881dccc9301bf",
+          "baseline_ascii": "...d.9140................<.............{.............n....",
+          "check_ascii": "...d.9140................=............................n..."
+        },
+        {
+          "offset": 31,
+          "length": 20,
+          "baseline_hex": "0015a6000014810000133c000001000086cfa184f7b29db07bd1d491ad9991adda81010000006e03000002000000030000000400",
+          "check_hex": "0015a7000014820000133d00000100009088a3839881dccc9301bf83899ad7faa9cdff010000006e030000020000000300000004",
+          "baseline_ascii": "...d.9140................<.............{.............n.............................",
+          "check_ascii": "...d.9140................=............................n............................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Short/Internal.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        99107,
+        99108
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "fb3d54c2257ed606759cb63c220f5477",
+        "src_hash": "2dd519c17ae8a493f1e34424bfaf8821",
+        "flags_fingerprint": "ea7f05a247ceb80e4efa8b878a78fa9d",
+        "opt_hash": "fa34bd14c90ec9225ea85f5eeded6075",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "fb3d54c2257ed606759cb63c220f5477",
+        "src_hash": "2dd519c17ae8a493f1e34424bfaf8821",
+        "flags_fingerprint": "ea7f05a247ceb80e4efa8b878a78fa9d",
+        "opt_hash": "fa34bd14c90ec9225ea85f5eeded6075",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face640439313430000001831800015b5300014d68000143b700000100",
+          "check_hex": "01face640439313430000001831900015b5400014d69000143b800000100",
+          "baseline_ascii": "...d.9140.......[S..Mh..C..............~......",
+          "check_ascii": "...d.9140.......[T..Mi..C....................."
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face640439313430000001831800015b5300014d68000143b70000010000c8c2e2",
+          "check_hex": "face640439313430000001831900015b5400014d69000143b80000010000828797",
+          "baseline_ascii": "...d.9140.......[S..Mh..C..............~..........",
+          "check_ascii": "...d.9140.......[T..Mi..C........................."
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "39313430000001831800015b5300014d68000143b70000010000c8c2e2b1a191df",
+          "check_hex": "39313430000001831900015b5400014d69000143b80000010000828797e2b8eeab",
+          "baseline_ascii": "...d.9140.......[S..Mh..C..............~.............g",
+          "check_ascii": "...d.9140.......[T..Mi..C............................."
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "000001831800015b5300014d68000143b70000010000c8c2e2b1a191dfe17eb1db",
+          "check_hex": "000001831900015b5400014d69000143b80000010000828797e2b8eeabc8810184",
+          "baseline_ascii": "...d.9140.......[S..Mh..C..............~.............g....",
+          "check_ascii": "...d.9140.......[T..Mi..C.............................g..."
+        },
+        {
+          "offset": 31,
+          "length": 20,
+          "baseline_hex": "015b5300014d68000143b70000010000c8c2e2b1a191dfe17eb1dbe782f3e1b195c2010000006701000002000300030004000500",
+          "check_hex": "015b5400014d69000143b80000010000828797e2b8eeabc8810184879b87e6acb093880100000067010000020003000300040005",
+          "baseline_ascii": "...d.9140.......[S..Mh..C..............~.............g.............................",
+          "check_ascii": "...d.9140.......[T..Mi..C.............................g............................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/Containers/ListUtils.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        6859,
+        6858
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "30131c70807ab3191016cd2c446244f0",
+        "src_hash": "69a416cb30f3a6902aabedf11a74130b",
+        "flags_fingerprint": "edffab167d01a2c64082af6115983aea",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "30131c70807ab3191016cd2c446244f0",
+        "src_hash": "69a416cb30f3a6902aabedf11a74130b",
+        "flags_fingerprint": "edffab167d01a2c64082af6115983aea",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face6404393134300000001ac00000144c000013b1000012be00000100",
+          "check_hex": "01face6404393134300000001abf0000144b000013b0000012bd00000100",
+          "baseline_ascii": "...d.9140........L............................",
+          "check_ascii": "...d.9140........K............................"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face6404393134300000001ac00000144c000013b1000012be0000010000a3a5ab",
+          "check_hex": "face6404393134300000001abf0000144b000013b0000012bd0000010000a5d1ae",
+          "baseline_ascii": "...d.9140........L................................",
+          "check_ascii": "...d.9140........K...............................'"
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "393134300000001ac00000144c000013b1000012be0000010000a3a5abfdf6e4a6",
+          "check_hex": "393134300000001abf0000144b000013b0000012bd0000010000a5d1aed4e2f9ca",
+          "baseline_ascii": "...d.9140........L....................................",
+          "check_ascii": "...d.9140........K...............................'...p"
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "0000001ac00000144c000013b1000012be0000010000a3a5abfdf6e4a6db8701aa",
+          "check_hex": "0000001abf0000144b000013b0000012bd0000010000a5d1aed4e2f9caef9401ce",
+          "baseline_ascii": "...d.9140........L....................................p...",
+          "check_ascii": "...d.9140........K...............................'...p...."
+        },
+        {
+          "offset": 31,
+          "length": 9,
+          "baseline_hex": "00144c000013b1000012be0000010000a3a5abfdf6e4a6db8701aac887ed90bbbfeb9d010000007002",
+          "check_hex": "00144b000013b0000012bd0000010000a5d1aed4e2f9caef9401ce95a7e78eccd28d27000000700200",
+          "baseline_ascii": "...d.9140........L....................................p.................",
+          "check_ascii": "...d.9140........K...............................'...p.................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/IntMap/Internal.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        149815,
+        149814
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "8898b27b8ee202ba71f5c8388e26b944",
+        "src_hash": "15580ad0d67a3b43db35db0b43b2ec50",
+        "flags_fingerprint": "a41112273c5e34a010399f28b669cf0d",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "8898b27b8ee202ba71f5c8388e26b944",
+        "src_hash": "15580ad0d67a3b43db35db0b43b2ec50",
+        "flags_fingerprint": "a41112273c5e34a010399f28b669cf0d",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face640439313430000002492c00021689000205ae0001f81400000100",
+          "check_hex": "01face640439313430000002492b00021688000205ad0001f81300000100",
+          "baseline_ascii": "...d.9140...I,................................",
+          "check_ascii": "...d.9140...I+................................"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face640439313430000002492c00021689000205ae0001f814000001000082e8d1",
+          "check_hex": "face640439313430000002492b00021688000205ad0001f8130000010000e292d5",
+          "baseline_ascii": "...d.9140...I,....................................",
+          "check_ascii": "...d.9140...I+...................................S"
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "39313430000002492c00021689000205ae0001f814000001000082e8d1ecbab297",
+          "check_hex": "39313430000002492b00021688000205ad0001f8130000010000e292d5b3ddffd7",
+          "baseline_ascii": "...d.9140...I,........................................",
+          "check_ascii": "...d.9140...I+...................................S...}"
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "000002492c00021689000205ae0001f814000001000082e8d1ecbab297c5e101d2",
+          "check_hex": "000002492b00021688000205ad0001f8130000010000e292d5b3ddffd799f10189",
+          "baseline_ascii": "...d.9140...I,........................................}...",
+          "check_ascii": "...d.9140...I+...................................S...}...."
+        },
+        {
+          "offset": 31,
+          "length": 9,
+          "baseline_hex": "021689000205ae0001f814000001000082e8d1ecbab297c5e101d2eccab8cd92f3d8fc010000007d05",
+          "check_hex": "021688000205ad0001f8130000010000e292d5b3ddffd799f1018983f08fc19ffec4530000007d0500",
+          "baseline_ascii": "...d.9140...I,........................................}.................",
+          "check_ascii": "...d.9140...I+...................................S...}.................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/IntMap/Merge/Strict.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        9599,
+        9598
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "9f9a4f4087932832c0dadcd200a31468",
+        "src_hash": "7c693a842718955f0e6530a6c9ea430f",
+        "flags_fingerprint": "edffab167d01a2c64082af6115983aea",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "9f9a4f4087932832c0dadcd200a31468",
+        "src_hash": "7c693a842718955f0e6530a6c9ea430f",
+        "flags_fingerprint": "edffab167d01a2c64082af6115983aea",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face640439313430000000257400001c4100001b070000199500000100",
+          "check_hex": "01face640439313430000000257300001c4000001b060000199400000100",
+          "baseline_ascii": "...d.9140...%t...A............................",
+          "check_ascii": "...d.9140...%s...@............................"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face640439313430000000257400001c4100001b070000199500000100008fe496",
+          "check_hex": "face640439313430000000257300001c4000001b06000019940000010000d7f99b",
+          "baseline_ascii": "...d.9140...%t...A................................",
+          "check_ascii": "...d.9140...%s...@...............................Q"
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "39313430000000257400001c4100001b070000199500000100008fe4969c9ad0a2",
+          "check_hex": "39313430000000257300001c4000001b06000019940000010000d7f99bb6fb9ad2",
+          "baseline_ascii": "...d.9140...%t...A....................................",
+          "check_ascii": "...d.9140...%s...@...............................Q...p"
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "000000257400001c4100001b070000199500000100008fe4969c9ad0a2aac5019d",
+          "check_hex": "000000257300001c4000001b06000019940000010000d7f99bb6fb9ad2fc8601d9",
+          "baseline_ascii": "...d.9140...%t...A....................................p...",
+          "check_ascii": "...d.9140...%s...@...............................Q...p...."
+        },
+        {
+          "offset": 31,
+          "length": 9,
+          "baseline_hex": "001c4100001b070000199500000100008fe4969c9ad0a2aac5019dcda4b7a2f3d5e3c4010000007002",
+          "check_hex": "001c4000001b06000019940000010000d7f99bb6fb9ad2fc8601d9cbf5fca38bd5d951000000700200",
+          "baseline_ascii": "...d.9140...%t...A....................................p.................",
+          "check_ascii": "...d.9140...%s...@...............................Q...p.................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/IntSet.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        4890,
+        4892
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "f7593f5714d7439efca96cff7ac32f36",
+        "src_hash": "f9cfe0fecb23a9be8b1ece3dd4cd7981",
+        "flags_fingerprint": "6f7cd489929126db60d0724e3b41e5b9",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "f7593f5714d7439efca96cff7ac32f36",
+        "src_hash": "f9cfe0fecb23a9be8b1ece3dd4cd7981",
+        "flags_fingerprint": "6f7cd489929126db60d0724e3b41e5b9",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face640439313430000000130f00000adf000009750000094500000100",
+          "check_hex": "01face640439313430000000131100000ae1000009770000094700000100",
+          "baseline_ascii": "...d.9140............u...E....................",
+          "check_ascii": "...d.9140............w...G.............(......"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face640439313430000000130f00000adf00000975000009450000010000c6f4e7",
+          "check_hex": "face640439313430000000131100000ae100000977000009470000010000b288b3",
+          "baseline_ascii": "...d.9140............u...E.....................y..",
+          "check_ascii": "...d.9140............w...G.............(.........."
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "39313430000000130f00000adf00000975000009450000010000c6f4e7d7cbdcc8",
+          "check_hex": "39313430000000131100000ae100000977000009470000010000b288b3aa98aff5",
+          "baseline_ascii": "...d.9140............u...E.....................y...j..",
+          "check_ascii": "...d.9140............w...G.............(.............j"
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "000000130f00000adf00000975000009450000010000c6f4e7d7cbdcc8b7178288",
+          "check_hex": "000000131100000ae100000977000009470000010000b288b3aa98aff5cc28bf9e",
+          "baseline_ascii": "...d.9140............u...E.....................y...j......",
+          "check_ascii": "...d.9140............w...G.............(.............j...."
+        },
+        {
+          "offset": 31,
+          "length": 15,
+          "baseline_hex": "000adf00000975000009450000010000c6f4e7d7cbdcc8b717828894a8afa1fc790000006a01000002000100030001",
+          "check_hex": "000ae100000977000009470000010000b288b3aa98aff5cc28bf9ed3aee3e7fcccb8010000006a0100000200010003",
+          "baseline_ascii": "...d.9140............u...E.....................y...j..........................",
+          "check_ascii": "...d.9140............w...G.............(.............j........................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/Map.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        7704,
+        7704
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "3ac97c87c1cd6e1615b7bd07edaa3113",
+        "src_hash": "7aa6454ebdd208f2ae903214d127b0ed",
+        "flags_fingerprint": "6f7cd489929126db60d0724e3b41e5b9",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "3ac97c87c1cd6e1615b7bd07edaa3113",
+        "src_hash": "7aa6454ebdd208f2ae903214d127b0ed",
+        "flags_fingerprint": "6f7cd489929126db60d0724e3b41e5b9",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 31,
+      "diff_regions": [
+        {
+          "offset": 31,
+          "length": 9,
+          "baseline_hex": "00128900000faa00000f7a0000010000c1dcf0c5b7dc91a4c901f1b7d9f4f0d18dcbe0010000006d01",
+          "check_hex": "00128900000faa00000f7a0000010000ffce95abb6a7818ebc01e1b2b0c7cd9791cba1010000006d01",
+          "baseline_ascii": "...d.9140................z............................m.................",
+          "check_ascii": "...d.9140................z............................m................."
+        },
+        {
+          "offset": 41,
+          "length": 7,
+          "baseline_hex": "7a0000010000c1dcf0c5b7dc91a4c901f1b7d9f4f0d18dcbe0010000006d010000020001000300",
+          "check_hex": "7a0000010000ffce95abb6a7818ebc01e1b2b0c7cd9791cba1010000006d010000020001000300",
+          "baseline_ascii": "................z............................m.........................",
+          "check_ascii": "................z............................m........................."
+        },
+        {
+          "offset": 49,
+          "length": 1,
+          "baseline_hex": "f0c5b7dc91a4c901f1b7d9f4f0d18dcbe0010000006d0100000200010003000103",
+          "check_hex": "95abb6a7818ebc01e1b2b0c7cd9791cba1010000006d0100000200010003000103",
+          "baseline_ascii": "........z............................m...........................",
+          "check_ascii": "........z............................m..........................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/Map/Lazy.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        7714,
+        7715
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "30b97dbb1dd8481d8b320cb6b7d5574d",
+        "src_hash": "8d76275ce955780fe7e3ff6db55f8096",
+        "flags_fingerprint": "6f7cd489929126db60d0724e3b41e5b9",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "30b97dbb1dd8481d8b320cb6b7d5574d",
+        "src_hash": "8d76275ce955780fe7e3ff6db55f8096",
+        "flags_fingerprint": "6f7cd489929126db60d0724e3b41e5b9",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face6404393134300000001e170000129c00000fbe00000f8e00000100",
+          "check_hex": "01face6404393134300000001e180000129d00000fbf00000f8f00000100",
+          "baseline_ascii": "...d.9140..............................4......",
+          "check_ascii": "...d.9140....................................."
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face6404393134300000001e170000129c00000fbe00000f8e0000010000bfb3ee",
+          "check_hex": "face6404393134300000001e180000129d00000fbf00000f8f0000010000f8b1ff",
+          "baseline_ascii": "...d.9140..............................4..........",
+          "check_ascii": "...d.9140........................................f"
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "393134300000001e170000129c00000fbe00000f8e0000010000bfb3ee8cccdbc3",
+          "check_hex": "393134300000001e180000129d00000fbf00000f8f0000010000f8b1ff9f8ae5be",
+          "baseline_ascii": "...d.9140..............................4............q.",
+          "check_ascii": "...d.9140........................................f...q"
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "0000001e170000129c00000fbe00000f8e0000010000bfb3ee8cccdbc3a534f2fa",
+          "check_hex": "0000001e180000129d00000fbf00000f8f0000010000f8b1ff9f8ae5bed8d8019d",
+          "baseline_ascii": "...d.9140..............................4............q.....",
+          "check_ascii": "...d.9140........................................f...q...."
+        },
+        {
+          "offset": 31,
+          "length": 19,
+          "baseline_hex": "00129c00000fbe00000f8e0000010000bfb3ee8cccdbc3a534f2fae3feaa9c87831d0000007102000002000000030001000400",
+          "check_hex": "00129d00000fbf00000f8f0000010000f8b1ff9f8ae5bed8d8019df786b8edf9a5d66600000071020000020000000300010004",
+          "baseline_ascii": "...d.9140..............................4............q.............................",
+          "check_ascii": "...d.9140........................................f...q............................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/Map/Strict.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        7715,
+        7714
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "589162c57373bf6b7eff5726b94a2695",
+        "src_hash": "178d07a379a078f87cf78b0b26f3e298",
+        "flags_fingerprint": "6f7cd489929126db60d0724e3b41e5b9",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "589162c57373bf6b7eff5726b94a2695",
+        "src_hash": "178d07a379a078f87cf78b0b26f3e298",
+        "flags_fingerprint": "6f7cd489929126db60d0724e3b41e5b9",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face6404393134300000001e180000128200000fa300000f7300000100",
+          "check_hex": "01face6404393134300000001e170000128100000fa200000f7200000100",
+          "baseline_ascii": "...d.9140................s....................",
+          "check_ascii": "...d.9140................r...................."
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face6404393134300000001e180000128200000fa300000f73000001000083d48b",
+          "check_hex": "face6404393134300000001e170000128100000fa200000f720000010000d182d5",
+          "baseline_ascii": "...d.9140................s........................",
+          "check_ascii": "...d.9140................r........................"
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "393134300000001e180000128200000fa300000f73000001000083d48b80b4f8e2",
+          "check_hex": "393134300000001e170000128100000fa200000f720000010000d182d5c1ee97a5",
+          "baseline_ascii": "...d.9140................s...........................m",
+          "check_ascii": "...d.9140................r..........................m."
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "0000001e180000128200000fa300000f73000001000083d48b80b4f8e2de1ce5a9",
+          "check_hex": "0000001e170000128100000fa200000f720000010000d182d5c1ee97a5c81c9b95",
+          "baseline_ascii": "...d.9140................s...........................m....",
+          "check_ascii": "...d.9140................r..........................m....."
+        },
+        {
+          "offset": 31,
+          "length": 8,
+          "baseline_hex": "00128200000fa300000f73000001000083d48b80b4f8e2de1ce5a9a3c1a7d3dcdea1010000006d01",
+          "check_hex": "00128100000fa200000f720000010000d182d5c1ee97a5c81c9b95a2f7dd87d5cc130000006d0100",
+          "baseline_ascii": "...d.9140................s...........................m.................",
+          "check_ascii": "...d.9140................r..........................m.................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/Sequence/Internal.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        251122,
+        251122
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "3e4ae454d8bc68a27af780b968af86f5",
+        "src_hash": "2e7955c1d8c349dd1122813df514fa28",
+        "flags_fingerprint": "e6c459f373d1102dd9acf82e3cad92a6",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "3e4ae454d8bc68a27af780b968af86f5",
+        "src_hash": "2e7955c1d8c349dd1122813df514fa28",
+        "flags_fingerprint": "e6c459f373d1102dd9acf82e3cad92a6",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 31,
+      "diff_regions": [
+        {
+          "offset": 31,
+          "length": 7,
+          "baseline_hex": "037a6a000358a200032d7d0000010000c7b3c3f1c5fbbcd8d101a0f09ba4cc82df901600000074",
+          "check_hex": "037a6a000358a200032d7d00000100009e8aba8e8490fdd82af3c1ccc0e7caada0d30100000074",
+          "baseline_ascii": "...d.9140.......zj..X...-}...........................t................",
+          "check_ascii": "...d.9140.......zj..X...-}.............*.............t................"
+        },
+        {
+          "offset": 39,
+          "length": 11,
+          "baseline_hex": "032d7d0000010000c7b3c3f1c5fbbcd8d101a0f09ba4cc82df901600000074030000020000000300000004",
+          "check_hex": "032d7d00000100009e8aba8e8490fdd82af3c1ccc0e7caada0d30100000074030000020000000300000004",
+          "baseline_ascii": "40.......zj..X...-}...........................t............................",
+          "check_ascii": "40.......zj..X...-}.............*.............t............................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/Tree.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        76307,
+        76306
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "956a98d1e2ff7cb765c4d14b4a4931fe",
+        "src_hash": "6c3e22ef946fde793e67d1b908a27181",
+        "flags_fingerprint": "1da634bc6b8b2e4acd1e8c78d29d98f5",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "956a98d1e2ff7cb765c4d14b4a4931fe",
+        "src_hash": "6c3e22ef946fde793e67d1b908a27181",
+        "flags_fingerprint": "1da634bc6b8b2e4acd1e8c78d29d98f5",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face6404393134300000012a08000103240000f76c0000e7f400000100",
+          "check_hex": "01face6404393134300000012a07000103230000f76b0000e7f300000100",
+          "baseline_ascii": "...d.9140...*....$...l........................",
+          "check_ascii": "...d.9140...*....#...k.................Q......"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face6404393134300000012a08000103240000f76c0000e7f40000010000d9d8ef",
+          "check_hex": "face6404393134300000012a07000103230000f76b0000e7f30000010000c2dfc3",
+          "baseline_ascii": "...d.9140...*....$...l............................",
+          "check_ascii": "...d.9140...*....#...k.................Q........,."
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "393134300000012a08000103240000f76c0000e7f40000010000d9d8efabdee59f",
+          "check_hex": "393134300000012a07000103230000f76b0000e7f30000010000c2dfc3c4a4f988",
+          "baseline_ascii": "...d.9140...*....$...l...............................q",
+          "check_ascii": "...d.9140...*....#...k.................Q........,...q."
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "0000012a08000103240000f76c0000e7f40000010000d9d8efabdee59f9b0edba9",
+          "check_hex": "0000012a07000103230000f76b0000e7f30000010000c2dfc3c4a4f9889a5195ac",
+          "baseline_ascii": "...d.9140...*....$...l...............................q....",
+          "check_ascii": "...d.9140...*....#...k.................Q........,...q....."
+        },
+        {
+          "offset": 31,
+          "length": 19,
+          "baseline_hex": "0103240000f76c0000e7f40000010000d9d8efabdee59f9b0edba99eecc5effc84bd0100000071020000020000000300030004",
+          "check_hex": "0103230000f76b0000e7f30000010000c2dfc3c4a4f9889a5195acf5a9d5eaceef2c0000007102000002000000030003000400",
+          "baseline_ascii": "...d.9140...*....$...l...............................q............................",
+          "check_ascii": "...d.9140...*....#...k.................Q........,...q............................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Utils/Containers/Internal/EqOrdUtil.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        6037,
+        6038
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "b7ced779d3a3f97f904513ed74abaed7",
+        "src_hash": "f75a963ad6fc2154f17574b81b23ca66",
+        "flags_fingerprint": "2f52b5cac162b8ad7656c1932a711f99",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "b7ced779d3a3f97f904513ed74abaed7",
+        "src_hash": "f75a963ad6fc2154f17574b81b23ca66",
+        "flags_fingerprint": "2f52b5cac162b8ad7656c1932a711f99",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face640439313430000000178a0000128b000011800000102f00000100",
+          "check_hex": "01face640439313430000000178b0000128c000011810000103000000100",
+          "baseline_ascii": "...d.9140................/.............|......",
+          "check_ascii": "...d.9140................0...................."
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face640439313430000000178a0000128b000011800000102f0000010000c9c39f",
+          "check_hex": "face640439313430000000178b0000128c00001181000010300000010000c887e2",
+          "baseline_ascii": "...d.9140................/.............|..........",
+          "check_ascii": "...d.9140................0........................"
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "39313430000000178a0000128b000011800000102f0000010000c9c39f9188b082",
+          "check_hex": "39313430000000178b0000128c00001181000010300000010000c887e285aeeb85",
+          "baseline_ascii": "...d.9140................/.............|.............4",
+          "check_ascii": "...d.9140................0............................"
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "000000178a0000128b000011800000102f0000010000c9c39f9188b082c37cbea9",
+          "check_hex": "000000178b0000128c00001181000010300000010000c887e285aeeb85eb8201ae",
+          "baseline_ascii": "...d.9140................/.............|.............4....",
+          "check_ascii": "...d.9140................0............................4..."
+        },
+        {
+          "offset": 31,
+          "length": 20,
+          "baseline_hex": "00128b000011800000102f0000010000c9c39f9188b082c37cbea9e389d0bdd08a86010000003401000002000100030001030000",
+          "check_hex": "00128c00001181000010300000010000c887e285aeeb85eb8201aec39285ec85c7c7c70100000034010000020001000300010300",
+          "baseline_ascii": "...d.9140................/.............|.............4.............................",
+          "check_ascii": "...d.9140................0............................4............................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Utils/Containers/Internal/State.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        6781,
+        6782
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "aa6a3072423f4f1a9c1eb9f6716997f1",
+        "src_hash": "c4b0952b5c591c1edacb087206ca8fca",
+        "flags_fingerprint": "2f52b5cac162b8ad7656c1932a711f99",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "aa6a3072423f4f1a9c1eb9f6716997f1",
+        "src_hash": "c4b0952b5c591c1edacb087206ca8fca",
+        "flags_fingerprint": "2f52b5cac162b8ad7656c1932a711f99",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face6404393134300000001a72000013de000013150000123500000100",
+          "check_hex": "01face6404393134300000001a73000013df000013160000123600000100",
+          "baseline_ascii": "...d.9140....r...........5.............j......",
+          "check_ascii": "...d.9140....s...........6...................."
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face6404393134300000001a72000013de000013150000123500000100009ada8a",
+          "check_hex": "face6404393134300000001a73000013df00001316000012360000010000e5addd",
+          "baseline_ascii": "...d.9140....r...........5.............j..........",
+          "check_ascii": "...d.9140....s...........6........................"
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "393134300000001a72000013de000013150000123500000100009ada8aaaa1d8fc",
+          "check_hex": "393134300000001a73000013df00001316000012360000010000e5addda69ba49f",
+          "baseline_ascii": "...d.9140....r...........5.............j.............@",
+          "check_ascii": "...d.9140....s...........6............................"
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "0000001a72000013de000013150000123500000100009ada8aaaa1d8fccb6a9dc0",
+          "check_hex": "0000001a73000013df00001316000012360000010000e5addda69ba49ffef401ff",
+          "baseline_ascii": "...d.9140....r...........5.............j.............@....",
+          "check_ascii": "...d.9140....s...........6............................@..."
+        },
+        {
+          "offset": 31,
+          "length": 20,
+          "baseline_hex": "0013de000013150000123500000100009ada8aaaa1d8fccb6a9dc0e6acbcb4f1c3f1010000004001000002000100030001030000",
+          "check_hex": "0013df00001316000012360000010000e5addda69ba49ffef401ff958acab79c95dbf50100000040010000020001000300010300",
+          "baseline_ascii": "...d.9140....r...........5.............j.............@.............................",
+          "check_ascii": "...d.9140....s...........6............................@............................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/deepseq-1.5.1.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/deepseq-1.5.1.0/build/Control/DeepSeq.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        73815,
+        73816
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "b2d4d733f190098a0d32ae9dc72bbc7b",
+        "src_hash": "e8305fcfdfddd30a6b9338ea20bc2af7",
+        "flags_fingerprint": "e9d12a52badf6dc4d3c5f7ee20840881",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "b2d4d733f190098a0d32ae9dc72bbc7b",
+        "src_hash": "e8305fcfdfddd30a6b9338ea20bc2af7",
+        "flags_fingerprint": "e9d12a52badf6dc4d3c5f7ee20840881",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face640439313430000001204c0000fad00000ed690000d3fa00000100",
+          "check_hex": "01face640439313430000001204d0000fad10000ed6a0000d3fb00000100",
+          "baseline_ascii": "...d.9140... L.......i.................5......",
+          "check_ascii": "...d.9140... M.......j........................"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face640439313430000001204c0000fad00000ed690000d3fa0000010000d7899d",
+          "check_hex": "face640439313430000001204d0000fad10000ed6a0000d3fb00000100009ab1f9",
+          "baseline_ascii": "...d.9140... L.......i.................5..........",
+          "check_ascii": "...d.9140... M.......j............................"
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "39313430000001204c0000fad00000ed690000d3fa0000010000d7899dfd93de8b",
+          "check_hex": "39313430000001204d0000fad10000ed6a0000d3fb00000100009ab1f99289a5f1",
+          "baseline_ascii": "...d.9140... L.......i.................5.............[",
+          "check_ascii": "...d.9140... M.......j................................"
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "000001204c0000fad00000ed690000d3fa0000010000d7899dfd93de8bc835bbac",
+          "check_hex": "000001204d0000fad10000ed6a0000d3fb00000100009ab1f99289a5f197a6019d",
+          "baseline_ascii": "...d.9140... L.......i.................5.............[....",
+          "check_ascii": "...d.9140... M.......j................................[..."
+        },
+        {
+          "offset": 31,
+          "length": 20,
+          "baseline_hex": "00fad00000ed690000d3fa0000010000d7899dfd93de8bc835bbacfa82fb83dfa2bd010000005b00020002000300000000040003",
+          "check_hex": "00fad10000ed6a0000d3fb00000100009ab1f99289a5f197a6019db184d8f5a1b898d5010000005b000200020003000000000400",
+          "baseline_ascii": "...d.9140... L.......i.................5.............[.............................",
+          "check_ascii": "...d.9140... M.......j................................[............................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/directory-1.3.10.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/directory-1.3.10.0/build/System/Directory/Internal/Config.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        3185,
+        3186
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "c0579a19e20127976ab287f920719ebd",
+        "src_hash": "984dc6d09badc3a50747c50e107d485f",
+        "flags_fingerprint": "54c7f1ec4d7732685f2a57337c386f79",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "c0579a19e20127976ab287f920719ebd",
+        "src_hash": "984dc6d09badc3a50747c50e107d485f",
+        "flags_fingerprint": "54c7f1ec4d7732685f2a57337c386f79",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face6404393134300000000c66000004a9000004630000041d00000100",
+          "check_hex": "01face6404393134300000000c67000004aa000004640000041e00000100",
+          "baseline_ascii": "...d.9140....f.......c.................5......",
+          "check_ascii": "...d.9140....g.......d.................v......"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face6404393134300000000c66000004a9000004630000041d0000010000f3fae4",
+          "check_hex": "face6404393134300000000c67000004aa000004640000041e0000010000e9f490",
+          "baseline_ascii": "...d.9140....f.......c.................5..........",
+          "check_ascii": "...d.9140....g.......d.................v.........."
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "393134300000000c66000004a9000004630000041d0000010000f3fae4bfa788df",
+          "check_hex": "393134300000000c67000004aa000004640000041e0000010000e9f490bbe793e8",
+          "baseline_ascii": "...d.9140....f.......c.................5..............",
+          "check_ascii": "...d.9140....g.......d.................v.............."
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "0000000c66000004a9000004630000041d0000010000f3fae4bfa788dfe735fbc8",
+          "check_hex": "0000000c67000004aa000004640000041e0000010000e9f490bbe793e8bc76c4c6",
+          "baseline_ascii": "...d.9140....f.......c.................5..................",
+          "check_ascii": "...d.9140....g.......d.................v.................."
+        },
+        {
+          "offset": 31,
+          "length": 19,
+          "baseline_hex": "0004a9000004630000041d0000010000f3fae4bfa788dfe735fbc8f5aca4cf8fe21f0000009901000002000100030000000005",
+          "check_hex": "0004aa000004640000041e0000010000e9f490bbe793e8bc76c4c6c0e3ed94a2bce90100000099010000020001000300000000",
+          "baseline_ascii": "...d.9140....f.......c.................5.........................................(",
+          "check_ascii": "...d.9140....g.......d.................v.........................................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/exceptions-0.10.11/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/exceptions-0.10.11/build/Control/Monad/Catch.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        97856,
+        97856
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "0803f0964bc259c34979155f567bbb0c",
+        "src_hash": "aa2ddc29e0416290296e450eeba703ed",
+        "flags_fingerprint": "2f3ea677c4349c48dbb76a4e9c66dad2",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "0803f0964bc259c34979155f567bbb0c",
+        "src_hash": "aa2ddc29e0416290296e450eeba703ed",
+        "flags_fingerprint": "2f3ea677c4349c48dbb76a4e9c66dad2",
+        "opt_hash": "9a27a32a131081451d6fdfc1661803c0",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 31,
+      "diff_regions": [
+        {
+          "offset": 31,
+          "length": 4,
+          "baseline_hex": "015441000148ae00013dc30000010000f19393a5fcd8d3d875c0e0f4f4bb8baed05b0000",
+          "check_hex": "015441000148ae00013dc30000010000fe80f3abfcdca3d96fc1b2fcc383d8c6c71f0000",
+          "baseline_ascii": "...d.9140...~5..TA..H...=..............u........[..................",
+          "check_ascii": "...d.9140...~5..TA..H...=..............o..........................."
+        },
+        {
+          "offset": 36,
+          "length": 13,
+          "baseline_hex": "48ae00013dc30000010000f19393a5fcd8d3d875c0e0f4f4bb8baed05b00000080000400020003000400050000",
+          "check_hex": "48ae00013dc30000010000fe80f3abfcdca3d96fc1b2fcc383d8c6c71f00000080000400020003000400050000",
+          "baseline_ascii": ".9140...~5..TA..H...=..............u........[................................",
+          "check_ascii": ".9140...~5..TA..H...=..............o........................................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/file-io-0.1.5/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/file-io-0.1.5/build/System/File/OsPath/Internal.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        25153,
+        25154
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "b077ee092f59822aa7feb6c998e37ed8",
+        "src_hash": "7677c24130951818347a34b48f1d6a36",
+        "flags_fingerprint": "f13f16c1fcdcf9632314453d7f59413b",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "b077ee092f59822aa7feb6c998e37ed8",
+        "src_hash": "7677c24130951818347a34b48f1d6a36",
+        "flags_fingerprint": "f13f16c1fcdcf9632314453d7f59413b",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face640439313430000000623600004adf000045450000421000000100",
+          "check_hex": "01face640439313430000000623700004ae0000045460000421100000100",
+          "baseline_ascii": "...d.9140...b6..J...EE..B..............u......",
+          "check_ascii": "...d.9140...b7..J...EF..B....................."
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face640439313430000000623600004adf00004545000042100000010000df9db3",
+          "check_hex": "face640439313430000000623700004ae000004546000042110000010000a9a9a5",
+          "baseline_ascii": "...d.9140...b6..J...EE..B..............u..........",
+          "check_ascii": "...d.9140...b7..J...EF..B........................."
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "39313430000000623600004adf00004545000042100000010000df9db3a5d9a9f7",
+          "check_hex": "39313430000000623700004ae000004546000042110000010000a9a9a5c383b6af",
+          "baseline_ascii": "...d.9140...b6..J...EE..B..............u..............",
+          "check_ascii": "...d.9140...b7..J...EF..B............................."
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "000000623600004adf00004545000042100000010000df9db3a5d9a9f7f075e2ba",
+          "check_hex": "000000623700004ae000004546000042110000010000a9a9a5c383b6af8dce01a1",
+          "baseline_ascii": "...d.9140...b6..J...EE..B..............u..................",
+          "check_ascii": "...d.9140...b7..J...EF..B................................."
+        },
+        {
+          "offset": 31,
+          "length": 20,
+          "baseline_hex": "004adf00004545000042100000010000df9db3a5d9a9f7f075e2baaf91cbddc7f6c501000000a101000002000500030004000500",
+          "check_hex": "004ae000004546000042110000010000a9a9a5c383b6af8dce01a1dccb9af9aadba5bf01000000a1010000020005000300040005",
+          "baseline_ascii": "...d.9140...b6..J...EE..B..............u...........................................",
+          "check_ascii": "...d.9140...b7..J...EF..B.........................................................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/file-io-0.1.5/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/file-io-0.1.5/build/System/File/Platform.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        13982,
+        13982
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "79d083ab188919734bd51887c920e729",
+        "src_hash": "24336125ccbe1addeafd70a5201b8e97",
+        "flags_fingerprint": "dc32893862c116f17e5dc7d44596eec6",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "79d083ab188919734bd51887c920e729",
+        "src_hash": "24336125ccbe1addeafd70a5201b8e97",
+        "flags_fingerprint": "dc32893862c116f17e5dc7d44596eec6",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 31,
+      "diff_regions": [
+        {
+          "offset": 31,
+          "length": 19,
+          "baseline_hex": "0024050000200c00001d70000001000092cd8e82a8b8ac8bf50198db8d9daae5f69f3900000099000300020003000400000000",
+          "check_hex": "0024050000200c00001d700000010000e4f391aaabffafcf09dfbe86d380c19db6b50100000099000300020003000400000000",
+          "baseline_ascii": "...d.9140...6...$... ....p.......................9................................",
+          "check_ascii": "...d.9140...6...$... ....p........................................................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/filepath-1.5.4.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/filepath-1.5.4.0/build/System/FilePath.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        3938,
+        3941
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "8306d920eb556442fd7ddaf36795de71",
+        "src_hash": "63aeceb1d0f2903b858f97bc565fc37a",
+        "flags_fingerprint": "338624c7a1b08bbf4439012b0bb0ee78",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "8306d920eb556442fd7ddaf36795de71",
+        "src_hash": "63aeceb1d0f2903b858f97bc565fc37a",
+        "flags_fingerprint": "338624c7a1b08bbf4439012b0bb0ee78",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face6404393134300000000f570000092c000007fb000007cb00000100",
+          "check_hex": "01face6404393134300000000f5a0000092f000007fe000007ce00000100",
+          "baseline_ascii": "...d.9140....W...,....................8.......",
+          "check_ascii": "...d.9140....Z.../............................"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face6404393134300000000f570000092c000007fb000007cb0000010000fbae8d",
+          "check_hex": "face6404393134300000000f5a0000092f000007fe000007ce00000100009b9095",
+          "baseline_ascii": "...d.9140....W...,....................8...........",
+          "check_ascii": "...d.9140....Z.../................................"
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "393134300000000f570000092c000007fb000007cb0000010000fbae8dcf918c9a",
+          "check_hex": "393134300000000f5a0000092f000007fe000007ce00000100009b9095e680b8fd",
+          "baseline_ascii": "...d.9140....W...,....................8............C..",
+          "check_ascii": "...d.9140....Z.../...................................."
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "0000000f570000092c000007fb000007cb0000010000fbae8dcf918c9a38b98ff0",
+          "check_hex": "0000000f5a0000092f000007fe000007ce00000100009b9095e680b8fdf5cc0195",
+          "baseline_ascii": "...d.9140....W...,....................8............C......",
+          "check_ascii": "...d.9140....Z.../....................................C..."
+        },
+        {
+          "offset": 31,
+          "length": 22,
+          "baseline_hex": "00092c000007fb000007cb0000010000fbae8dcf918c9a38b98ff0fe9ce0cdd07f000000430100000200010003000103000004000405",
+          "check_hex": "00092f000007fe000007ce00000100009b9095e680b8fdf5cc0195daaef7e2c28f90d401000000430100000200010003000103000004",
+          "baseline_ascii": "...d.9140....W...,....................8............C.................................",
+          "check_ascii": "...d.9140....Z.../....................................C.............................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/filepath-1.5.4.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/filepath-1.5.4.0/build/System/FilePath/Windows.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        25779,
+        25780
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "3f3cbc5d812afb59b002f8386f0f60fc",
+        "src_hash": "438c3d3179e8e74922d995d7c54f1021",
+        "flags_fingerprint": "2170f7aea173de3f0576a8cabc9fae42",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "3f3cbc5d812afb59b002f8386f0f60fc",
+        "src_hash": "438c3d3179e8e74922d995d7c54f1021",
+        "flags_fingerprint": "2170f7aea173de3f0576a8cabc9fae42",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face64043931343000000064a80000532800004d0c00004bcc00000100",
+          "check_hex": "01face64043931343000000064a90000532900004d0d00004bcd00000100",
+          "baseline_ascii": "...d.9140...d...S(..M...K..............O......",
+          "check_ascii": "...d.9140...d...S)..M...K....................."
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face64043931343000000064a80000532800004d0c00004bcc0000010000eee6b5",
+          "check_hex": "face64043931343000000064a90000532900004d0d00004bcd00000100008ae9f9",
+          "baseline_ascii": "...d.9140...d...S(..M...K..............O..........",
+          "check_ascii": "...d.9140...d...S)..M...K........................."
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "3931343000000064a80000532800004d0c00004bcc0000010000eee6b5b0a3f0d2",
+          "check_hex": "3931343000000064a90000532900004d0d00004bcd00000100008ae9f981adaddd",
+          "baseline_ascii": "...d.9140...d...S(..M...K..............O.............?",
+          "check_ascii": "...d.9140...d...S)..M...K............................."
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "00000064a80000532800004d0c00004bcc0000010000eee6b5b0a3f0d2864fc3dd",
+          "check_hex": "00000064a90000532900004d0d00004bcd00000100008ae9f981adaddda3ee01f3",
+          "baseline_ascii": "...d.9140...d...S(..M...K..............O.............?....",
+          "check_ascii": "...d.9140...d...S)..M...K.............................?..."
+        },
+        {
+          "offset": 31,
+          "length": 20,
+          "baseline_hex": "00532800004d0c00004bcc0000010000eee6b5b0a3f0d2864fc3dd99aaf7bfe9d6d8010000003f00010002000102000004000304",
+          "check_hex": "00532900004d0d00004bcd00000100008ae9f981adaddda3ee01f3ac8acfdfeee5a4d3010000003f000100020001020000040003",
+          "baseline_ascii": "...d.9140...d...S(..M...K..............O.............?.............................",
+          "check_ascii": "...d.9140...d...S)..M...K.............................?............................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/filepath-1.5.4.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/filepath-1.5.4.0/build/System/OsPath/Posix.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        18587,
+        18587
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "0f99efa2e87db657268d6855a1f653c8",
+        "src_hash": "1037d54f7b71df23a06919ccc820035a",
+        "flags_fingerprint": "33d137c1f779c1ddd442fb8633584fb2",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "0f99efa2e87db657268d6855a1f653c8",
+        "src_hash": "1037d54f7b71df23a06919ccc820035a",
+        "flags_fingerprint": "33d137c1f779c1ddd442fb8633584fb2",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 31,
+      "diff_regions": [
+        {
+          "offset": 31,
+          "length": 9,
+          "baseline_hex": "0036f4000031b800002e860000010000e9bda1ebbfa188c6e001bab8e9f7cca0cee5ec010000009502",
+          "check_hex": "0036f4000031b800002e860000010000c58dc38beb91b8b5a201a0fab3e992b4c1bc9a010000009502",
+          "baseline_ascii": "...d.9140...H...6...1...................................................",
+          "check_ascii": "...d.9140...H...6...1..................................................."
+        },
+        {
+          "offset": 41,
+          "length": 9,
+          "baseline_hex": "860000010000e9bda1ebbfa188c6e001bab8e9f7cca0cee5ec01000000950200000200000003000300",
+          "check_hex": "860000010000c58dc38beb91b8b5a201a0fab3e992b4c1bc9a01000000950200000200000003000300",
+          "baseline_ascii": "...H...6...1.............................................................",
+          "check_ascii": "...H...6...1............................................................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/filepath-1.5.4.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/filepath-1.5.4.0/build/System/OsPath/Windows.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        18297,
+        18297
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "ffe1c98d4da17b2344f506b9ae1207af",
+        "src_hash": "789ea2fc125a2a027557b16690ab9b1b",
+        "flags_fingerprint": "33d137c1f779c1ddd442fb8633584fb2",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "ffe1c98d4da17b2344f506b9ae1207af",
+        "src_hash": "789ea2fc125a2a027557b16690ab9b1b",
+        "flags_fingerprint": "33d137c1f779c1ddd442fb8633584fb2",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 31,
+      "diff_regions": [
+        {
+          "offset": 31,
+          "length": 9,
+          "baseline_hex": "0035ce0000308100002db70000010000c789cd8a9086e5b5ce01b48ebae7a2b9c9e889010000009502",
+          "check_hex": "0035ce0000308100002db70000010000d3e8809cbf94a1aeb701a490e38eb4ac90aeb7010000009502",
+          "baseline_ascii": "...d.9140...Gn..5...0...-...............................................",
+          "check_ascii": "...d.9140...Gn..5...0...-..............................................."
+        },
+        {
+          "offset": 41,
+          "length": 9,
+          "baseline_hex": "b70000010000c789cd8a9086e5b5ce01b48ebae7a2b9c9e88901000000950200000200000003000300",
+          "check_hex": "b70000010000d3e8809cbf94a1aeb701a490e38eb4ac90aeb701000000950200000200000003000300",
+          "baseline_ascii": "...Gn..5...0...-.........................................................",
+          "check_ascii": "...Gn..5...0...-........................................................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Backend/WCWidth.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        3921,
+        3920
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "c8b09e87b8812b3a937e59e77b79ba31",
+        "src_hash": "83c3b1e0edce4a1d56a1764ffe2b4afe",
+        "flags_fingerprint": "aed0748f6000fa987d6b856656ebf657",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "c8b09e87b8812b3a937e59e77b79ba31",
+        "src_hash": "83c3b1e0edce4a1d56a1764ffe2b4afe",
+        "flags_fingerprint": "aed0748f6000fa987d6b856656ebf657",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face6404393134300000000f4600000a7f00000a0c0000093e00000100",
+          "check_hex": "01face6404393134300000000f4500000a7e00000a0b0000093d00000100",
+          "baseline_ascii": "...d.9140....F...........>....................",
+          "check_ascii": "...d.9140....E...~.......=...................."
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face6404393134300000000f4600000a7f00000a0c0000093e00000100008c82e6",
+          "check_hex": "face6404393134300000000f4500000a7e00000a0b0000093d0000010000f1b590",
+          "baseline_ascii": "...d.9140....F...........>........................",
+          "check_ascii": "...d.9140....E...~.......=........................"
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "393134300000000f4600000a7f00000a0c0000093e00000100008c82e69b89d0d1",
+          "check_hex": "393134300000000f4500000a7e00000a0b0000093d0000010000f1b590bb8aabb2",
+          "baseline_ascii": "...d.9140....F...........>............................",
+          "check_ascii": "...d.9140....E...~.......=...........................3"
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "0000000f4600000a7f00000a0c0000093e00000100008c82e69b89d0d1c6b501c9",
+          "check_hex": "0000000f4500000a7e00000a0b0000093d0000010000f1b590bb8aabb282178e89",
+          "baseline_ascii": "...d.9140....F...........>............................3...",
+          "check_ascii": "...d.9140....E...~.......=...........................3...."
+        },
+        {
+          "offset": 31,
+          "length": 20,
+          "baseline_hex": "000a7f00000a0c0000093e00000100008c82e69b89d0d1c6b501c9ffc79bafa5e0a9ac0100000033010000020001000300000000",
+          "check_hex": "000a7e00000a0b0000093d0000010000f1b590bb8aabb282178e8996cd95f3a3ceea010000003301000002000100030000000004",
+          "baseline_ascii": "...d.9140....F...........>............................3............................",
+          "check_ascii": "...d.9140....E...~.......=...........................3............................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Command.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        22012,
+        22012
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "bb3569e96eb524678184f5c7c3a17224",
+        "src_hash": "a5bac72f1000ad14406714297a88c138",
+        "flags_fingerprint": "aed0748f6000fa987d6b856656ebf657",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "bb3569e96eb524678184f5c7c3a17224",
+        "src_hash": "a5bac72f1000ad14406714297a88c138",
+        "flags_fingerprint": "aed0748f6000fa987d6b856656ebf657",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 31,
+      "diff_regions": [
+        {
+          "offset": 31,
+          "length": 19,
+          "baseline_hex": "00491d0000451d0000408c0000010000acf1ece89db2f4c9f801e8f6a4e0dafdb7ac1700000045020000020000000300020004",
+          "check_hex": "00491d0000451d0000408c0000010000aadce3b8a5b0d4d8399e8581cff1eb86ccda0100000045020000020000000300020004",
+          "baseline_ascii": "...d.9140...U...I...E...@............................E............................",
+          "check_ascii": "...d.9140...U...I...E...@..............9.............E............................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Key.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        35953,
+        35955
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "ca1dab8d659c4966e0bd0a0e99a3d397",
+        "src_hash": "61dfe6b5ea3803bf83f5a92f2bf0afdc",
+        "flags_fingerprint": "aed0748f6000fa987d6b856656ebf657",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "ca1dab8d659c4966e0bd0a0e99a3d397",
+        "src_hash": "61dfe6b5ea3803bf83f5a92f2bf0afdc",
+        "flags_fingerprint": "aed0748f6000fa987d6b856656ebf657",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face6404393134300000008c660000760a00006dbf00006b5500000100",
+          "check_hex": "01face6404393134300000008c680000760c00006dc100006b5700000100",
+          "baseline_ascii": "...d.9140....f..v...m...kU.............'......",
+          "check_ascii": "...d.9140....h..v...m...kW...................."
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face6404393134300000008c660000760a00006dbf00006b550000010000bfe683",
+          "check_hex": "face6404393134300000008c680000760c00006dc100006b570000010000f697b2",
+          "baseline_ascii": "...d.9140....f..v...m...kU.............'........o.",
+          "check_ascii": "...d.9140....h..v...m...kW........................"
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "393134300000008c660000760a00006dbf00006b550000010000bfe683d59edaab",
+          "check_hex": "393134300000008c680000760c00006dc100006b570000010000f697b2b692cfc1",
+          "baseline_ascii": "...d.9140....f..v...m...kU.............'........o.../.",
+          "check_ascii": "...d.9140....h..v...m...kW............................"
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "0000008c660000760a00006dbf00006b550000010000bfe683d59edaab8c27a8bc",
+          "check_hex": "0000008c680000760c00006dc100006b570000010000f697b2b692cfc1e6c401b4",
+          "baseline_ascii": "...d.9140....f..v...m...kU.............'........o.../.....",
+          "check_ascii": "...d.9140....h..v...m...kW............................/..."
+        },
+        {
+          "offset": 31,
+          "length": 20,
+          "baseline_hex": "00760a00006dbf00006b550000010000bfe683d59edaab8c27a8bc88afa29ec5946f0000002f0001000200000000040003040003",
+          "check_hex": "00760c00006dc100006b570000010000f697b2b692cfc1e6c401b4abf8a8ae96b0d7bd010000002f000100020000000004000304",
+          "baseline_ascii": "...d.9140....f..v...m...kU.............'........o.../..............................",
+          "check_ascii": "...d.9140....h..v...m...kW............................/............................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Prefs.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        35184,
+        35185
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "2e0fbd3b49a9c75703293758d7a559ac",
+        "src_hash": "816c1f98e00fe7457b152d8b60b69461",
+        "flags_fingerprint": "aed0748f6000fa987d6b856656ebf657",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "2e0fbd3b49a9c75703293758d7a559ac",
+        "src_hash": "816c1f98e00fe7457b152d8b60b69461",
+        "flags_fingerprint": "aed0748f6000fa987d6b856656ebf657",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face640439313430000000896500006b770000633d00005e0a00000100",
+          "check_hex": "01face640439313430000000896600006b780000633e00005e0b00000100",
+          "baseline_ascii": "...d.9140....e..kw..c=..^.....................",
+          "check_ascii": "...d.9140....f..kx..c>..^....................."
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face640439313430000000896500006b770000633d00005e0a00000100009783a6",
+          "check_hex": "face640439313430000000896600006b780000633e00005e0b0000010000a0b7e0",
+          "baseline_ascii": "...d.9140....e..kw..c=..^........................|",
+          "check_ascii": "...d.9140....f..kx..c>..^........................."
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "39313430000000896500006b770000633d00005e0a00000100009783a68be59ea7",
+          "check_hex": "39313430000000896600006b780000633e00005e0b0000010000a0b7e0f1eafaae",
+          "baseline_ascii": "...d.9140....e..kw..c=..^........................|....",
+          "check_ascii": "...d.9140....f..kx..c>..^............................."
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "000000896500006b770000633d00005e0a00000100009783a68be59ea7d5a40197",
+          "check_hex": "000000896600006b780000633e00005e0b0000010000a0b7e0f1eafaae97f2018f",
+          "baseline_ascii": "...d.9140....e..kw..c=..^........................|........",
+          "check_ascii": "...d.9140....f..kx..c>..^................................."
+        },
+        {
+          "offset": 31,
+          "length": 9,
+          "baseline_hex": "006b770000633d00005e0a00000100009783a68be59ea7d5a40197e4c8aabce28c877c000000940100",
+          "check_hex": "006b780000633e00005e0b0000010000a0b7e0f1eafaae97f2018fcdfab19382fdc7db010000009401",
+          "baseline_ascii": "...d.9140....e..kw..c=..^........................|......................",
+          "check_ascii": "...d.9140....f..kx..c>..^..............................................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/os-string-2.0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/os-string-2.0.8/build/System/OsString/Data/ByteString/Short/Internal.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        24322,
+        24322
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "a89ce7b414d1dfa5d1b023b686c79722",
+        "src_hash": "23ab80209d605d6613036ec833c62081",
+        "flags_fingerprint": "6a456f5f9b0f5049cd31232ba4e09e4b",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "03be9bb48b65ff3d56a45d917c35012a"
+      },
+      "parsed_check": {
+        "ABI_hash": "a89ce7b414d1dfa5d1b023b686c79722",
+        "src_hash": "23ab80209d605d6613036ec833c62081",
+        "flags_fingerprint": "6a456f5f9b0f5049cd31232ba4e09e4b",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "03be9bb48b65ff3d56a45d917c35012a"
+      },
+      "first_diff_offset": 31,
+      "diff_regions": [
+        {
+          "offset": 31,
+          "length": 19,
+          "baseline_hex": "004f9a00004c25000049340000010000efb2f2b3bfc9f1a509b99ea9c693e3bd90e60100000064000200020003000000000400",
+          "check_hex": "004f9a00004c25000049340000010000f7e0f5c1e797e2d2ff01d180cde99bceb6ca7a00000064000200020003000000000400",
+          "baseline_ascii": "...d.9140...^...O...L%..I4...........................d............................",
+          "check_ascii": "...d.9140...^...O...L%..I4.......................z...d............................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/os-string-2.0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/os-string-2.0.8/build/System/OsString/Data/ByteString/Short/Word16.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        42104,
+        42103
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "736e728838c5eeb8b0652e0d1dd7a43c",
+        "src_hash": "fa52bf10a4cbf4f0aa750bfff1c601c7",
+        "flags_fingerprint": "56cbea59d96df98dc7cbbb1442e80597",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "736e728838c5eeb8b0652e0d1dd7a43c",
+        "src_hash": "fa52bf10a4cbf4f0aa750bfff1c601c7",
+        "flags_fingerprint": "56cbea59d96df98dc7cbbb1442e80597",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face640439313430000000a46d0000950300008efb00008c7200000100",
+          "check_hex": "01face640439313430000000a46c0000950200008efa00008c7100000100",
+          "baseline_ascii": "...d.9140....m...........r.............t......",
+          "check_ascii": "...d.9140....l...........q.............P......"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face640439313430000000a46d0000950300008efb00008c72000001000093a9b2",
+          "check_hex": "face640439313430000000a46c0000950200008efa00008c7100000100009fe5b2",
+          "baseline_ascii": "...d.9140....m...........r.............t..........",
+          "check_ascii": "...d.9140....l...........q.............P.........."
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "39313430000000a46d0000950300008efb00008c72000001000093a9b2df84b88e",
+          "check_hex": "39313430000000a46c0000950200008efa00008c7100000100009fe5b286fee78f",
+          "baseline_ascii": "...d.9140....m...........r.............t.............l",
+          "check_ascii": "...d.9140....l...........q.............P............l."
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "000000a46d0000950300008efb00008c72000001000093a9b2df84b88ec474a49a",
+          "check_hex": "000000a46c0000950200008efa00008c7100000100009fe5b286fee78ff350e7a9",
+          "baseline_ascii": "...d.9140....m...........r.............t.............l....",
+          "check_ascii": "...d.9140....l...........q.............P............l....."
+        },
+        {
+          "offset": 31,
+          "length": 2,
+          "baseline_hex": "00950300008efb00008c72000001000093a9b2df84b88ec474a49ad3c8a6ca8caaf4",
+          "check_hex": "00950200008efa00008c7100000100009fe5b286fee78ff350e7a99bd4e4fa80fa2e",
+          "baseline_ascii": "...d.9140....m...........r.............t.............l...........",
+          "check_ascii": "...d.9140....l...........q.............P............l............"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/os-string-2.0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/os-string-2.0.8/build/System/OsString/Posix.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        30158,
+        30157
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "8be675a4422752e8b7060eadab0fe65e",
+        "src_hash": "1c4f8bd8535dcaf31a3e3b47c3aa4afe",
+        "flags_fingerprint": "627e8befd6661df6e132131d3e4cd472",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "8be675a4422752e8b7060eadab0fe65e",
+        "src_hash": "1c4f8bd8535dcaf31a3e3b47c3aa4afe",
+        "flags_fingerprint": "627e8befd6661df6e132131d3e4cd472",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face64043931343000000075c300005ee5000056a70000526a00000100",
+          "check_hex": "01face64043931343000000075c200005ee4000056a60000526900000100",
+          "baseline_ascii": "...d.9140...u...^...V...Rj....................",
+          "check_ascii": "...d.9140...u...^...V...Ri.............Y......"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face64043931343000000075c300005ee5000056a70000526a00000100009183a3",
+          "check_hex": "face64043931343000000075c200005ee4000056a6000052690000010000c8e5f3",
+          "baseline_ascii": "...d.9140...u...^...V...Rj........................",
+          "check_ascii": "...d.9140...u...^...V...Ri.............Y.........."
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "3931343000000075c300005ee5000056a70000526a00000100009183a3c6fa87e8",
+          "check_hex": "3931343000000075c200005ee4000056a6000052690000010000c8e5f3c0aacfb7",
+          "baseline_ascii": "...d.9140...u...^...V...Rj............................",
+          "check_ascii": "...d.9140...u...^...V...Ri.............Y.............."
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "00000075c300005ee5000056a70000526a00000100009183a3c6fa87e8deb201d0",
+          "check_hex": "00000075c200005ee4000056a6000052690000010000c8e5f3c0aacfb78259aade",
+          "baseline_ascii": "...d.9140...u...^...V...Rj................................",
+          "check_ascii": "...d.9140...u...^...V...Ri.............Y.................."
+        },
+        {
+          "offset": 31,
+          "length": 20,
+          "baseline_hex": "005ee5000056a70000526a00000100009183a3c6fa87e8deb201d081fde6cafadbd28e01000000a5050000020000000300000004",
+          "check_hex": "005ee4000056a6000052690000010000c8e5f3c0aacfb78259aade99b3af97d587ca01000000a505000002000000030000000400",
+          "baseline_ascii": "...d.9140...u...^...V...Rj.........................................................",
+          "check_ascii": "...d.9140...u...^...V...Ri.............Y..........................................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/parsec-3.1.18.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/parsec-3.1.18.0/build/Text/Parsec/Prim.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        76454,
+        76453
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "c002818f97c9359f46f22abad1431531",
+        "src_hash": "f42af6ec19781fd6f8f036502832a1df",
+        "flags_fingerprint": "b9560cb706630f7587acba68aa860448",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "c002818f97c9359f46f22abad1431531",
+        "src_hash": "f42af6ec19781fd6f8f036502832a1df",
+        "flags_fingerprint": "b9560cb706630f7587acba68aa860448",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face6404393134300000012a9b00010dfc000106450000ff1500000100",
+          "check_hex": "01face6404393134300000012a9a00010dfb000106440000ff1400000100",
+          "baseline_ascii": "...d.9140...*........E........................",
+          "check_ascii": "...d.9140...*........D.................,......"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face6404393134300000012a9b00010dfc000106450000ff150000010000fd8d82",
+          "check_hex": "face6404393134300000012a9a00010dfb000106440000ff140000010000d397fa",
+          "baseline_ascii": "...d.9140...*........E............................",
+          "check_ascii": "...d.9140...*........D.................,.........."
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "393134300000012a9b00010dfc000106450000ff150000010000fd8d82a5aaddca",
+          "check_hex": "393134300000012a9a00010dfb000106440000ff140000010000d397fad6c6c682",
+          "baseline_ascii": "...d.9140...*........E................................",
+          "check_ascii": "...d.9140...*........D.................,.............."
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "0000012a9b00010dfc000106450000ff150000010000fd8d82a5aaddca8e06dec8",
+          "check_hex": "0000012a9a00010dfb000106440000ff140000010000d397fad6c6c682882ca1a6",
+          "baseline_ascii": "...d.9140...*........E....................................",
+          "check_ascii": "...d.9140...*........D.................,.................."
+        },
+        {
+          "offset": 31,
+          "length": 19,
+          "baseline_hex": "010dfc000106450000ff150000010000fd8d82a5aaddca8e06dec8e583a2a8f08aa301000000d7020000020000000300040004",
+          "check_hex": "010dfb000106440000ff140000010000d397fad6c6c682882ca1a6b3c7b0a7f58517000000d702000002000000030004000400",
+          "baseline_ascii": "...d.9140...*........E............................................................",
+          "check_ascii": "...d.9140...*........D.................,.........................................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/pretty-1.1.3.6/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/pretty-1.1.3.6/build/Text/PrettyPrint.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        4168,
+        4169
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "4a390d03e997464c0d5fda69a0db9c1d",
+        "src_hash": "1dc0c8b7fd59f160eb7588e357453728",
+        "flags_fingerprint": "8229c14d0439f6438a1182ea50cdbe14",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "4a390d03e997464c0d5fda69a0db9c1d",
+        "src_hash": "1dc0c8b7fd59f160eb7588e357453728",
+        "flags_fingerprint": "8229c14d0439f6438a1182ea50cdbe14",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face640439313430000000103d00000a47000008ea000008ba00000100",
+          "check_hex": "01face640439313430000000103e00000a48000008eb000008bb00000100",
+          "baseline_ascii": "...d.9140....=...G.....................2......",
+          "check_ascii": "...d.9140....>...H............................"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face640439313430000000103d00000a47000008ea000008ba0000010000aefbea",
+          "check_hex": "face640439313430000000103e00000a48000008eb000008bb0000010000f8b0b2",
+          "baseline_ascii": "...d.9140....=...G.....................2..........",
+          "check_ascii": "...d.9140....>...H................................"
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "39313430000000103d00000a47000008ea000008ba0000010000aefbea83dfc9cf",
+          "check_hex": "39313430000000103e00000a48000008eb000008bb0000010000f8b0b2eaace6d0",
+          "baseline_ascii": "...d.9140....=...G.....................2.............i",
+          "check_ascii": "...d.9140....>...H...................................."
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "000000103d00000a47000008ea000008ba0000010000aefbea83dfc9cff332e6b0",
+          "check_hex": "000000103e00000a48000008eb000008bb0000010000f8b0b2eaace6d0c38701fb",
+          "baseline_ascii": "...d.9140....=...G.....................2.............i....",
+          "check_ascii": "...d.9140....>...H....................................i..."
+        },
+        {
+          "offset": 31,
+          "length": 20,
+          "baseline_hex": "000a47000008ea000008ba0000010000aefbea83dfc9cff332e6b0a0c0c2c4c2aca9010000006901000002000100030003030405",
+          "check_hex": "000a48000008eb000008bb0000010000f8b0b2eaace6d0c38701fba6d3a9fea8df84d60100000069010000020001000300030304",
+          "baseline_ascii": "...d.9140....=...G.....................2.............i.............................",
+          "check_ascii": "...d.9140....>...H....................................i............................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/pretty-1.1.3.6/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/pretty-1.1.3.6/build/Text/PrettyPrint/Annotated/HughesPJClass.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        40654,
+        40653
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "6cf01b91944fe874193b188263e76cbb",
+        "src_hash": "afa73c89c26be20b1c189e1e1e918deb",
+        "flags_fingerprint": "8229c14d0439f6438a1182ea50cdbe14",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "6cf01b91944fe874193b188263e76cbb",
+        "src_hash": "afa73c89c26be20b1c189e1e1e918deb",
+        "flags_fingerprint": "8229c14d0439f6438a1182ea50cdbe14",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 13,
+      "diff_regions": [
+        {
+          "offset": 13,
+          "length": 1,
+          "baseline_hex": "01face6404393134300000009ec300008a1e000083c400007ec600000100",
+          "check_hex": "01face6404393134300000009ec200008a1d000083c300007ec500000100",
+          "baseline_ascii": "...d.9140...............~.....................",
+          "check_ascii": "...d.9140...............~..............*......"
+        },
+        {
+          "offset": 17,
+          "length": 1,
+          "baseline_hex": "face6404393134300000009ec300008a1e000083c400007ec60000010000cc8887",
+          "check_hex": "face6404393134300000009ec200008a1d000083c300007ec50000010000c0a5b8",
+          "baseline_ascii": "...d.9140...............~.........................",
+          "check_ascii": "...d.9140...............~..............*.........."
+        },
+        {
+          "offset": 21,
+          "length": 1,
+          "baseline_hex": "393134300000009ec300008a1e000083c400007ec60000010000cc8887f08db298",
+          "check_hex": "393134300000009ec200008a1d000083c300007ec50000010000c0a5b898a9d4bc",
+          "baseline_ascii": "...d.9140...............~.............................",
+          "check_ascii": "...d.9140...............~..............*.............f"
+        },
+        {
+          "offset": 25,
+          "length": 1,
+          "baseline_hex": "0000009ec300008a1e000083c400007ec60000010000cc8887f08db298dcec01d4",
+          "check_hex": "0000009ec200008a1d000083c300007ec50000010000c0a5b898a9d4bcb22aa0db",
+          "baseline_ascii": "...d.9140...............~.............................f...",
+          "check_ascii": "...d.9140...............~..............*.............f...."
+        },
+        {
+          "offset": 31,
+          "length": 20,
+          "baseline_hex": "008a1e000083c400007ec60000010000cc8887f08db298dcec01d4df96a6f0d08185ed0100000066010000020001000300030304",
+          "check_hex": "008a1d000083c300007ec50000010000c0a5b898a9d4bcb22aa0db93ccc6d99eccce010000006601000002000100030003030405",
+          "baseline_ascii": "...d.9140...............~.............................f............................",
+          "check_ascii": "...d.9140...............~..............*.............f............................."
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate",
+        "size_mismatch"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    },
+    {
+      "rel": "stage2/src/process-1.6.29.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/process-1.6.29.0/build/System/Cmd.hi",
+      "reader": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14/bin/ghc",
+      "sizes": [
+        2110,
+        2110
+      ],
+      "parsed_equal": true,
+      "parsed_baseline": {
+        "ABI_hash": "d24cd72c51a0512980df76f47905a815",
+        "src_hash": "aca77942c53ecca5363e1e305fa6d653",
+        "flags_fingerprint": "308cfe3a962e8d17fd7eca58d6329c80",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "parsed_check": {
+        "ABI_hash": "d24cd72c51a0512980df76f47905a815",
+        "src_hash": "aca77942c53ecca5363e1e305fa6d653",
+        "flags_fingerprint": "308cfe3a962e8d17fd7eca58d6329c80",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a",
+        "hpc_hash": "93b885adfe0da089cdf634904fd59f71",
+        "plugin_hash": "ad164012d6b1e14942349d58b1132007",
+        "orphan_hash": "693e9af84d3dfcc71e640e005bdc5e2e"
+      },
+      "first_diff_offset": 31,
+      "diff_regions": [
+        {
+          "offset": 31,
+          "length": 19,
+          "baseline_hex": "0003b500000383000003530000010000bdb29f91fcc7e0b28901f39aa68acca5bdb35400000063010000020001000300030304",
+          "check_hex": "0003b500000383000003530000010000c2bfcbd2ff889baa1fd5f6f68eebfffd9bee0100000063010000020001000300030304",
+          "baseline_ascii": "...d.9140....3...........S.......................T...c............................",
+          "check_ascii": "...d.9140....3...........S...........................c............................"
+        }
+      ],
+      "mechanism_tags": [
+        "early_header_or_length_field_candidate"
+      ],
+      "norm_show_iface_equal": false,
+      "full_show_iface_equal": false
+    }
+  ]
+}

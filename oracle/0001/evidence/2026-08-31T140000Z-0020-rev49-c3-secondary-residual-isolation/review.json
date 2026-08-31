@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation-adversarial-review",
+  "reviewer": "independent-subagent",
+  "subject": "2026-08-31T140000Z-0020-rev49-c3-secondary-residual-isolation",
+  "prior_review": "2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "causal_lever_proven": false,
+  "ac6": false,
+  "push": false,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "fix_permitted": false,
+  "design_proposal_permitted": true,
+  "verified_facts": [
+    "preserved outs hm27f8b1 vs 1zczfqng exist 26490 files each",
+    "build_build_hi_differ=563 reproduced by md5 census",
+    "build_build_hi 563/563 abi_iface_propagation_src_equal with GHC 9.8.4 iface 9084 full census",
+    "det_src_hi_differ=271 reproduced by md5 census",
+    "det_src 71 propagation + 200 semantic_hashes_equal_byte_diff per-rel reader full census",
+    "det_src 24/24 build/build shadow wrong_reader_914_equal_984_diff reproduced",
+    "non_hi_differ=357 reproduced mechanism sum 357",
+    "130000Z unprobeable build/build bucket closed by reader fix",
+    "conclusion causal_lever_proven false ac6 false"
+  ],
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "P1",
+      "label": "inference",
+      "summary": "residual_classes_proven overclaims; census isolation proven not mechanism/root cause"
+    },
+    {
+      "id": "F2",
+      "severity": "P1",
+      "label": "inference",
+      "summary": "byte-diff mechanism tags from 40/200 heuristic sample not full census"
+    },
+    {
+      "id": "F3",
+      "severity": "P2",
+      "label": "fact",
+      "summary": "semantic-hash-equal byte diffs may have unequal normalized show-iface text"
+    },
+    {
+      "id": "F4",
+      "severity": "P2",
+      "label": "fact",
+      "summary": "prior-conclusion-correction addendum not in run_isolation.py emitter"
+    },
+    {
+      "id": "F5",
+      "severity": "P2",
+      "label": "fact",
+      "summary": "non-hi other_binary_or_text 111 files coarse unresolved"
+    },
+    {
+      "id": "F6",
+      "severity": "P3",
+      "label": "hypothesis",
+      "summary": "run_isolation.stdout truncates vs full conclusion.json"
+    }
+  ],
+  "p0": [],
+  "p1": [
+    "residual_classes_proven overclaims (F1)",
+    "byte-diff mechanism sample-only (F2)"
+  ],
+  "p2": [
+    "normalized show-iface text mismatch on hash-equal byte diffs (F3)",
+    "prior-conclusion-correction script/json drift (F4)",
+    "non-hi coarse bucket 111 unresolved (F5)"
+  ],
+  "p3": [
+    "stdout truncation (F6)"
+  ],
+  "p0_count": 0,
+  "p1_count": 2,
+  "p2_count": 3,
+  "p3_count": 1,
+  "key_findings_count": 6,
+  "errata": [
+    "Rename residual_classes_proven to residual_classes_census_isolated or equivalent",
+    "Label byte-diff mechanism tags as sample hypotheses not census conclusions",
+    "Align run_isolation.py prior_conclusion_correction with on-disk addendum"
+  ],
+  "130000Z_errata_closure": {
+    "F2_build_build_unprobeable": "closed",
+    "F3_det_src_byte_diff": "refined",
+    "F4_non_hi_unstratified": "partially_closed",
+    "F1_single_class_overreach": "amended_in_prior_conclusion_correction"
+  },
+  "next_action": "Bounded read-only causal-attribution design for 200 host-shadow semantic-hash-equal byte diffs and coarse non-hi buckets; no implementation retry fix or AC6 until reviewed",
+  "text": "ACCEPT-WITH-ERRATA. Full-census isolation on preserved outs verifies 563/563 build/build propagation with GHC 9.8.4, det-src 71+200 split, and 357 non-hi stratification. Causal lever not proven. design_proposal_permitted true for read-only attribution design only."
+}
