@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "kind": "c3-check-residual-characterization",
+  "not_an_oracle": true,
+  "baseline_out": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14",
+  "reference_t1b_package": "2026-08-30T211000Z-0020-rev49-t1b-allowlist-same-drv-nix-build-check-package",
+  "facts": [
+    "hi_md5_differ=5685",
+    "stage1_hi_differ=0",
+    "stage1_o_or_a_differ=0",
+    "non_hi_diff_top={'stage2': 229, 'stage1': 83, 'cabal-store': 31, 'lib': 13, 'bin': 1}",
+    "stage2_host_ghc_sample_classes={'abi_iface_propagation_src_equal': 100}",
+    "C3 bootstrap -j1 closed T1b stage1 Mach-O/.o residual class on this drv"
+  ],
+  "inferences": [
+    "5685 .hi differ is not seeded by stage1 byte drift on this pair",
+    "Sampled stage2 ghc-9.14 host .hi diffs are uniform ABI/iface propagation with equal src_hash"
+  ],
+  "hypotheses": [
+    "single_class_stage2_bootstrap_iface_nondeterminism_without_stage1_object_seed"
+  ],
+  "ac6": false,
+  "push": false,
+  "heavy_build_launched": false,
+  "t1b_contrast": {
+    "t1b_stage1_object_archive_differ": 2013,
+    "c3_stage1_object_archive_differ": 0,
+    "t1b_hi_differ": 5682,
+    "c3_hi_differ": 5685,
+    "t1b_md5_differ": 8613,
+    "c3_md5_differ": 6044,
+    "interpretation": "C3 eliminated ~2570 stage1 non-hi diffs vs T1b; .hi count nearly unchanged \u2192 residual is predominantly stage2 iface propagation, not Mach-O cascade"
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization-adversarial-review",
+  "reviewer": "independent-subagent",
+  "subject": "2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization",
+  "reference_check_package": "2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "dominant_residual_class": "stage2_abi_iface_propagation_src_equal_without_stage1_object_seed",
+  "single_class_hypothesis": "accepted_with_errata",
+  "single_class_exclusive": false,
+  "ac6": false,
+  "push": false,
+  "heavy_build_launched": false,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "fix_permitted": false,
+  "verified_facts": [
+    "hi_md5_differ=5685 reproduced",
+    "stage1_hi_differ=0 reproduced",
+    "stage1_o_or_a_differ=0 reproduced",
+    "c3_md5_differ=6044 matches reference check package",
+    "t1b contrast constants match 211000Z package",
+    "100/100 s2 ghc host cabal sample abi_iface_propagation_src_equal reproduced",
+    "stage2/build/build 563 hi show_iface_error iface version 9084 vs 9140",
+    "stage2/src det sample 71/80 byte_diff_only",
+    "non_hi_md5_differ=357"
+  ],
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "P1",
+      "label": "inference",
+      "summary": "Single-class hypothesis overreach: 100/5685 sample from one prefix only"
+    },
+    {
+      "id": "F2",
+      "severity": "P1",
+      "label": "fact",
+      "summary": "stage2/build/build bucket (563 hi) uncharacterized due to show-iface version mismatch"
+    },
+    {
+      "id": "F3",
+      "severity": "P1",
+      "label": "fact",
+      "summary": "Secondary byte_diff_only class in stage2/src det paths (~271 eligible)"
+    },
+    {
+      "id": "F4",
+      "severity": "P2",
+      "label": "fact",
+      "summary": "357 non-hi md5-differ files not stratified"
+    },
+    {
+      "id": "F5",
+      "severity": "P2",
+      "label": "inference",
+      "summary": "T1b contrast numbers imported not recomputed in characterization script"
+    },
+    {
+      "id": "F6",
+      "severity": "P3",
+      "label": "hypothesis",
+      "summary": "Deterministic sorted sample missed build/build and src/det buckets"
+    }
+  ],
+  "p0": [],
+  "p1": [
+    "Single-class hypothesis overreach (F1)",
+    "stage2/build/build unprobeable bucket (F2)",
+    "Secondary byte_diff_only det-path class (F3)"
+  ],
+  "p2": [
+    "Non-hi residual unstratified (F4)",
+    "T1b contrast imported not recomputed (F5)"
+  ],
+  "p3": [
+    "Sample selection bias (F6)"
+  ],
+  "p0_count": 0,
+  "p1_count": 3,
+  "p2_count": 2,
+  "p3_count": 1,
+  "key_findings_count": 6,
+  "errata": [
+    "Rename single_class hypothesis to dominant_class_stage2_abi_iface_propagation_without_stage1_seed",
+    "Explicitly record byte_diff_only and show_iface_error strata before any fix-surface naming",
+    "Do not treat 100/100 sample as census of all 5685 hi diffs"
+  ],
+  "next_action": "Bounded read-only isolation of stage2/build/build iface-version bucket and stage2/src byte_diff_only bucket on preserved outs; no implementation, retry, or fix until causal lever proven and reviewed",
+  "text": "ACCEPT-WITH-ERRATA. Stage1 byte-equal and T1b Mach-O class closure verified. Dominant probeable class is stage2 ABI/iface propagation with equal src_hash; single-class hypothesis accepted with errata (not exclusive). Permissions all false."
+}

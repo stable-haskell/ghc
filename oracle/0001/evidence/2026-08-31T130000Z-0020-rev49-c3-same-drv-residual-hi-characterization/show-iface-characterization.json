@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "kind": "show-iface-characterization",
+  "not_an_oracle": true,
+  "probes": [
+    {
+      "rel": "cabal-store/stage1/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/NoRegs.hi",
+      "md5_equal": true,
+      "stage": "stage1",
+      "baseline": {
+        "ABI_hash": "557276b8ac192c3fdde55010d679efee",
+        "flag_hash": "c58be9a405fb3bb665d73be89891444b"
+      },
+      "check": {
+        "ABI_hash": "557276b8ac192c3fdde55010d679efee",
+        "flag_hash": "c58be9a405fb3bb665d73be89891444b"
+      },
+      "class": "byte_diff_only"
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/lib/ghc-9.14/GHC/Platform/NoRegs.hi",
+      "md5_equal": false,
+      "stage": "stage2",
+      "baseline": {
+        "ABI_hash": "d0a5c26ead93ebc61efcd9a83fbd5465",
+        "src_hash": "d01691fe4aee8467d65320eb666cf0b2",
+        "flags_fingerprint": "8559aae16d9d58b770c7d2cf1d76a8ff",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a"
+      },
+      "check": {
+        "ABI_hash": "e628121d724bf9ede54d2c3ea21f1de7",
+        "src_hash": "d01691fe4aee8467d65320eb666cf0b2",
+        "flags_fingerprint": "8559aae16d9d58b770c7d2cf1d76a8ff",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a"
+      },
+      "class": "abi_iface_propagation_src_equal"
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/lib/ghc-9.14/GHC.hi",
+      "md5_equal": false,
+      "stage": "stage2",
+      "baseline": {
+        "ABI_hash": "d854d86ad3564eb47312099cc2d4b06a",
+        "src_hash": "72e46d5aaf91e10e2e91ffada1423ef0",
+        "flags_fingerprint": "3bce855500bc80c69df0be009c0623a1",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a"
+      },
+      "check": {
+        "ABI_hash": "121f2ca15921c839ebcc90dd38180056",
+        "src_hash": "72e46d5aaf91e10e2e91ffada1423ef0",
+        "flags_fingerprint": "3bce855500bc80c69df0be009c0623a1",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a"
+      },
+      "class": "abi_iface_propagation_src_equal"
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/lib/ghc-9.14/Language/Haskell/Syntax.hi",
+      "md5_equal": false,
+      "stage": "stage2",
+      "baseline": {
+        "ABI_hash": "0bb785c873856f918291f9ced0163cb0",
+        "src_hash": "78097e3f805a382c826167de9ffe85aa",
+        "flags_fingerprint": "c313257e5a76a55ace47b28740097f7c",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a"
+      },
+      "check": {
+        "ABI_hash": "fa18f55112642fe6bc44c6f80e9640f7",
+        "src_hash": "78097e3f805a382c826167de9ffe85aa",
+        "flags_fingerprint": "c313257e5a76a55ace47b28740097f7c",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a"
+      },
+      "class": "abi_iface_propagation_src_equal"
+    },
+    {
+      "rel": "cabal-store/stage2/host/aarch64-apple-darwin/lib/ghc-9.14/Language/Haskell/Syntax/Basic.hi",
+      "md5_equal": false,
+      "stage": "stage2",
+      "baseline": {
+        "ABI_hash": "5be432fc9c11f58a7555c0652eaaf96e",
+        "src_hash": "9e546c694b55642d6893a19f6514aebd",
+        "flags_fingerprint": "7cb0a91cb2a181292de71015132c3eab",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a"
+      },
+      "check": {
+        "ABI_hash": "1b62b5c4d264021ce3d241815e9240b7",
+        "src_hash": "9e546c694b55642d6893a19f6514aebd",
+        "flags_fingerprint": "7cb0a91cb2a181292de71015132c3eab",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a"
+      },
+      "class": "abi_iface_propagation_src_equal"
+    },
+    {
+      "rel": "lib/aarch64-apple-darwin/ghc-9.14/GHC/Platform.hi",
+      "md5_equal": false,
+      "stage": "lib",
+      "baseline": {
+        "ABI_hash": "2b6e5be7e8b4e562d430aa63e331d65f",
+        "src_hash": "eb845cd32713e29947aa82a8b8663ea7",
+        "flags_fingerprint": "005a7875fb3885650d7363a958a1203c",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a"
+      },
+      "check": {
+        "ABI_hash": "7e80f1b12d1d6be1bebc2e7769752de7",
+        "src_hash": "eb845cd32713e29947aa82a8b8663ea7",
+        "flags_fingerprint": "005a7875fb3885650d7363a958a1203c",
+        "opt_hash": "95521a0551e7aab76f457b40b96ac86a"
+      },
+      "class": "abi_iface_propagation_src_equal"
+    },
+    {
+      "rel": "bin/ghc",
+      "md5_equal": false,
+      "stage": "other",
+      "class": "non_hi"
+    }
+  ],
+  "s2_ghc_host_sample_n": 100,
+  "s2_ghc_host_sample_classes": {
+    "abi_iface_propagation_src_equal": 100
+  }
+}

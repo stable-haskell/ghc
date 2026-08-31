@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "kind": "c3-residual-characterization-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization",
+  "reference_check_package": "2026-08-31T110000Z-0020-rev49-c3-bootstrap-j1-same-drv-nix-build-check-package",
+  "verdict_summary": "single_class_stage2_propagation_without_stage1_object_seed",
+  "stage1_hi_differ": 0,
+  "stage1_o_or_a_differ": 0,
+  "hi_differ": 5685,
+  "stage2_host_ghc_sample_propagation_pct": 100,
+  "c3_closed_t1b_macho_class": true,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "ac6": false,
+  "push": false,
+  "heavy_build_launched": false,
+  "next": "Independent adversarial review of this characterization before naming any fix surface"
+}

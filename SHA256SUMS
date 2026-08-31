@@ -26,7 +26,7 @@ b4716d18476ed3aa7ae6e0d5e3576fe74d578e44c37b644aaa45d31db0c0c35f  docs/architect
 fc2496afec761a931bb6a1048607a15e587b22c1c4307b35b2f60c9e674e0530  docs/operations/RESOURCE-BUDGETS.md
 d463cbf4dec23ef38abbff053a4c4c32cd0e1dae4a59a303a7ac76a2d92608ab  docs/operations/REVIEW-CHECKLIST.md
 7633bb15010458eb16803ec6b9de6094a806b39505a3cf7c0d4b7e24c916f4fe  docs/operations/SECURITY-AND-SUPPLY-CHAIN.md
-4b58a56c52cf38ffd5ad814b09057100b1dcf509b727ce19e7ef183f5c49b2c0  docs/progress/index.html
+16d32a31fac44cf0e565dc47e604c8b8a79c710ce0b3f598e13c84aac4a21a9c  docs/progress/index.html
 c84e76463fbd1a494450410049443787b45fd73b3e77316681c835cfd7493cf1  docs/research/SOURCE-REGISTER.md
 5149dc0158b310fbd96dde16175ca6701d49947cb3d62fe7d5f86aeb95c6b0b3  docs/roadmap/FILE-OWNERSHIP.md
 52cd30ce572ac76dc7544294c6bdde4af10fd306326b83e7867c86b0f0d48c09  docs/roadmap/INTERFACE-MAP.md
@@ -5085,6 +5085,15 @@ b19cfac2378be0147355e9b75ebef8180bab1c7b78578dcd4b675bfae64a5ac0  oracle/0001/ev
 b9cd588e0534463edbaa0530d5542dee083d24a5de1b3206ce8b913053cb5b8b  oracle/0001/evidence/2026-08-31T111000Z-0020-rev49-c3-bootstrap-j1-same-drv-check-launch-review/SHA256SUMS
 63538cf9db9925d0e255cddfab2339bb3a9d7531c358f7fbd24036d084cb2a4c  oracle/0001/evidence/2026-08-31T111000Z-0020-rev49-c3-bootstrap-j1-same-drv-check-launch-review/conclusion.json
 1d054fde56bbd6ba6c9b6ae1b4174215b72a5086a82c08f0fd4f9f92ec4b1f96  oracle/0001/evidence/2026-08-31T111000Z-0020-rev49-c3-bootstrap-j1-same-drv-check-launch-review/review.json
+c9fbf6b84e2c3dd1a05682553db7e5e007f3c5eada0d05728c5750053371f716  oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/README.md
+db29a15b8a74bf48532ab71492e34160639b3b492142d6c87d6eacee3b0ba2c4  oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/REVIEW.md
+90ecb62773db82246b69b2a84cdf8ed049ef2d161a1885a5a49a32e67dbb2e76  oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/SHA256SUMS
+8b3af6f356f807d128a414e43f103ae917f849be6b24105969a45b04ac8006a6  oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/characterization.json
+bd1474dee5f9156938466baab721f205eadb22f4234b9b34fa96cbc0292c8a70  oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/conclusion.json
+594d66bc0dbddd4d7ee8a52efbcccf356fc047b13a99fba499dbb5a15035a38d  oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/residual-prefix-census.json
+fe7c3924bd2334ed9a22c98aa6104ab9530fe3b393ec62530e7ea939360416bd  oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/review.json
+3cd4252eb7b2942b82de3a0c9a2c5b3cc82e893f11c02dbd6268a8b4d19b9533  oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/run_characterization.py
+55a73f9f41780b75ea0feace0f66b05795877f6e98c482841cd4e539ce61ba0c  oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/show-iface-characterization.json
 1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459  oracle/0001/src/DeepRec.hs
 1e84325b0e6982c98db25341f0a6cc6f4bfe27e84d11c0b1b2c2306b07daa22e  oracle/0001/src/NodupOnce.hs
 273beb5ba9c7f0fcd483b7445dae3b9206279f1993ef611b86b5f2cfd59f1999  oracle/0001/src/WeakChain.hs

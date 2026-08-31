@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 5378,
+  "file_count": 5387,
   "files": [
     {
       "path": ".envrc",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 148727,
-      "sha256": "4b58a56c52cf38ffd5ad814b09057100b1dcf509b727ce19e7ef183f5c49b2c0"
+      "bytes": 149275,
+      "sha256": "16d32a31fac44cf0e565dc47e604c8b8a79c710ce0b3f598e13c84aac4a21a9c"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -25438,6 +25438,51 @@
       "path": "oracle/0001/evidence/2026-08-31T111000Z-0020-rev49-c3-bootstrap-j1-same-drv-check-launch-review/review.json",
       "bytes": 6062,
       "sha256": "1d054fde56bbd6ba6c9b6ae1b4174215b72a5086a82c08f0fd4f9f92ec4b1f96"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/README.md",
+      "bytes": 355,
+      "sha256": "c9fbf6b84e2c3dd1a05682553db7e5e007f3c5eada0d05728c5750053371f716"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/REVIEW.md",
+      "bytes": 5132,
+      "sha256": "db29a15b8a74bf48532ab71492e34160639b3b492142d6c87d6eacee3b0ba2c4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/SHA256SUMS",
+      "bytes": 683,
+      "sha256": "90ecb62773db82246b69b2a84cdf8ed049ef2d161a1885a5a49a32e67dbb2e76"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/characterization.json",
+      "bytes": 1501,
+      "sha256": "8b3af6f356f807d128a414e43f103ae917f849be6b24105969a45b04ac8006a6"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/conclusion.json",
+      "bytes": 779,
+      "sha256": "bd1474dee5f9156938466baab721f205eadb22f4234b9b34fa96cbc0292c8a70"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/residual-prefix-census.json",
+      "bytes": 2668,
+      "sha256": "594d66bc0dbddd4d7ee8a52efbcccf356fc047b13a99fba499dbb5a15035a38d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/review.json",
+      "bytes": 3559,
+      "sha256": "fe7c3924bd2334ed9a22c98aa6104ab9530fe3b393ec62530e7ea939360416bd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/run_characterization.py",
+      "bytes": 9562,
+      "sha256": "3cd4252eb7b2942b82de3a0c9a2c5b3cc82e893f11c02dbd6268a8b4d19b9533"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-08-31T130000Z-0020-rev49-c3-same-drv-residual-hi-characterization/show-iface-characterization.json",
+      "bytes": 4414,
+      "sha256": "55a73f9f41780b75ea0feace0f66b05795877f6e98c482841cd4e539ce61ba0c"
     },
     {
       "path": "oracle/0001/src/DeepRec.hs",
