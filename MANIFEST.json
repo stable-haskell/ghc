@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "ghc-jvm-grok-handoff",
   "created": "2026-08-20",
-  "file_count": 6067,
+  "file_count": 6096,
   "files": [
     {
       "path": ".envrc",
@@ -31,8 +31,8 @@
     },
     {
       "path": "Makefile",
-      "bytes": 9756,
-      "sha256": "5b41ef398a090c6125789449f6a85889734ae2975691c1c96bdaa980e97f93a9"
+      "bytes": 9815,
+      "sha256": "29af45c10a3d14581c6f8861261c007024f8ec5815645c4adf17375ec161216c"
     },
     {
       "path": "README.md",
@@ -146,8 +146,8 @@
     },
     {
       "path": "docs/progress/index.html",
-      "bytes": 160581,
-      "sha256": "d20280bbe08f43af954f17fdfe04eac8f9e4aff8357104e60202e2ecd93b7fc2"
+      "bytes": 160625,
+      "sha256": "5172adc7bd6cd108b622c733bd30013188cc98396fdc0ebaee0670d5b533e85a"
     },
     {
       "path": "docs/research/SOURCE-REGISTER.md",
@@ -501,8 +501,8 @@
     },
     {
       "path": "nix/optp_out_stable.py",
-      "bytes": 183389,
-      "sha256": "695b915cdb79384b7e704579c003b688744cfed20f3f4a85e2be615bbecca4a1"
+      "bytes": 183982,
+      "sha256": "245a6cf981992ab8fcfd543199d28e49157bc0ad19d46a79d66b81fcf78d9bc4"
     },
     {
       "path": "nix/patch-cabal-projects.py",
@@ -28865,6 +28865,146 @@
       "sha256": "32fba2f88cafa5b6b669af1c7639695e3147ed8c8c93e5c26d82089656d84423"
     },
     {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/README.md",
+      "bytes": 339,
+      "sha256": "a0aeba7c993e035ba0902ba27d930607211ed5aac2f5b733960d579f410bc653"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/SHA256SUMS",
+      "bytes": 2086,
+      "sha256": "749e04f1d83a54e0e096d4ca4a78f7a5b63f1487565ec6e98a4ef2db00539c78"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/diff/Makefile.diff",
+      "bytes": 7614,
+      "sha256": "c3b48497d022e15c543b30a8bfd20f2de2537cc6d321d28b2e77bf1883898493"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/diff/optp_out_stable.py.diff",
+      "bytes": 1907,
+      "sha256": "8d394e3592a35306d1f3e1374a282849bcce965015f8d647f6863168252a97db"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/diff/test_optp_fs1_leading_dash_rebase_028000Z.py",
+      "bytes": 12038,
+      "sha256": "0ba389e91490fe039b94f6393df86cff9fdcd7b4366587eec7986d52b2f8735d"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/host-facts/make-doctor.txt",
+      "bytes": 304,
+      "sha256": "103dd0f5fdbba97ab690b7014696c7b2c049a71df784e72a452f63d898f1e906"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/host-facts/make-resources.txt",
+      "bytes": 319,
+      "sha256": "b9cb3c5fdf5fc6b13fb048eb1787ac949284edfae729c9d537c66bf87f00e797"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/host-facts/make-review-status.txt",
+      "bytes": 77,
+      "sha256": "da655283c59e80dc51d22ee479b5db344e6461c7e824b7d51f3fa047a3e4ff78"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/implement.json",
+      "bytes": 1148,
+      "sha256": "c32a1ce3670d23e3a2c551a00d4657e6b5ef7da90385c86a89093d4ecd70be3f"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/live-helper.sha256",
+      "bytes": 89,
+      "sha256": "1e282337762b86aade04ac14163f54340b380c8ed1447831697bfcec352123af"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/serial-gates/head-fail-set.txt",
+      "bytes": 1225,
+      "sha256": "60ec7a7d4aeb5823d78bda0c9e880dfa38dd1a51d0af282daeb7d239d5d0fa68"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/serial-gates/native-ghc-recipe-ambient-note.txt",
+      "bytes": 4017,
+      "sha256": "6aa9d2f84aa1d33f40a6394da62a976eab488b8ec25dc131e07ec5a9f7d85c01"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/serial-gates/native-ghc-recipe-head.log",
+      "bytes": 84198,
+      "sha256": "c1388ef1fdc4bc512c0e496a8d261c0644a50bdd79899261dc5496eac285a008"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/serial-gates/native-ghc-recipe-parent.log",
+      "bytes": 82495,
+      "sha256": "90034aabc36efbc069ac0505a4d5cb59c4bef787d162ca4a8e3a16f979ac08fc"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/serial-gates/parent-fail-set.txt",
+      "bytes": 1488,
+      "sha256": "96bc5d46b0fcf1970c0b0666946c260c7388b741fad800446964cc418998fee0"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/serial-gates/post-fix-make-check.log",
+      "bytes": 100033,
+      "sha256": "dfcab47d8d0cb6f93d221b79f6b06ce5500f41b87513b50ad1dfda8ff3c0e5fa"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/serial-gates/post-fix-make-check.tail.txt",
+      "bytes": 2083,
+      "sha256": "eebea6fbaeb191145c516b16479ec6322c1c62d49fc0fec910cf1eae69d005c4"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/serial-gates/post-fix-make-ready.log",
+      "bytes": 100462,
+      "sha256": "b9cab5ce6e2c6a646f7a156055cec49343eab18ae9aff3c0ab8117afb846b9dd"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/serial-gates/post-fix-make-ready.tail.txt",
+      "bytes": 863,
+      "sha256": "74481195a8ddefb73e2a39ffba6708f378fc093e45ac8c02ea019d5fd20e1301"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/test-outputs/narrow-fs1-suite.log",
+      "bytes": 8057,
+      "sha256": "0153435dc2f6d0ebf92195c814d9a186c9aa34cef090c8c83a59353319b9d672"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/test-outputs/narrow-unittest.log",
+      "bytes": 1860,
+      "sha256": "51197c499e1aebcc309e768064b565bf7d04b77443d3a0cfa666e8eacb461ed3"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix/test-outputs/tdd-parent-failing-first-green.log",
+      "bytes": 423,
+      "sha256": "475942effdfdde1c2051b7206d8a96e6080e232d9426aea095503a099026cd95"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028500Z-0020-rev49-c3-fs1-leading-dash-rebase-fix-review/README.md",
+      "bytes": 838,
+      "sha256": "ad00e8b5259e71d151e8758d598bb3557f34b7fbf523826d7f1a8c91ab18284e"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028500Z-0020-rev49-c3-fs1-leading-dash-rebase-fix-review/REVIEW.md",
+      "bytes": 5280,
+      "sha256": "8c2f3369ea773f7f256d20d58a8e382b75380e78a311ec09ada56f399b8e7916"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028500Z-0020-rev49-c3-fs1-leading-dash-rebase-fix-review/SHA256SUMS",
+      "bytes": 408,
+      "sha256": "9bcb759093746e2425689b1ee2eefc4c7205ae1f013196b9afe9f4d660bd8295"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028500Z-0020-rev49-c3-fs1-leading-dash-rebase-fix-review/conclusion.json",
+      "bytes": 2490,
+      "sha256": "91e867d4a4f3607e6ee53a61786c0568746ed8a909d3c6e9d13a6c3b796be181"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028500Z-0020-rev49-c3-fs1-leading-dash-rebase-fix-review/coordinator-verification.json",
+      "bytes": 1264,
+      "sha256": "827af55d4daf4da55af0765de08d2027ebb29aa7658ae3c94026062c94adf202"
+    },
+    {
+      "path": "oracle/0001/evidence/2026-09-01T028500Z-0020-rev49-c3-fs1-leading-dash-rebase-fix-review/review.json",
+      "bytes": 5905,
+      "sha256": "f59088e364450e91ae1711cdee48bacc771252e373e2c7d5085a1752817f1fb5"
+    },
+    {
       "path": "oracle/0001/src/DeepRec.hs",
       "bytes": 399,
       "sha256": "1d2b9f9315ba2b4f1436659d7bdcdba61187d0288a90b112bd42028ab0689459"
@@ -29613,6 +29753,11 @@
       "path": "tests/provenance/test_opaque_usagefile_out_stabilization_adversarial_132000Z.py",
       "bytes": 4488,
       "sha256": "8148e8ac7447d773d04a6e7322be8108ba3298771fb3e727a2628970fc32f985"
+    },
+    {
+      "path": "tests/provenance/test_optp_fs1_leading_dash_rebase_028000Z.py",
+      "bytes": 12038,
+      "sha256": "0ba389e91490fe039b94f6393df86cff9fdcd7b4366587eec7986d52b2f8735d"
     },
     {
       "path": "tests/provenance/test_optp_fs1_package_env_rebase_sentinel_024000Z.py",

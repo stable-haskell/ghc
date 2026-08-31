@@ -1,0 +1,20 @@
+test_prior_non_binary_clearance_records_are_invalidated (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_resource_envelope_and_budget_bound (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_serial_check7_ready7_and_slice1_bound_in_package (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_slice1_byte_for_byte_unchanged (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_staged_diff_binding_requires_binary_command (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotBindingProvenanceTests) ... ok
+test_deny_fixture_and_live_review_start_denied (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotDenyByDefaultTests) ... ok
+test_deny_mode_rejects_clearance_or_launchable_true (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotDenyByDefaultTests) ... ok
+test_exactly_one_attempt_scope (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotDenyByDefaultTests) ... ok
+test_outcome_obligations_remain_open (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotDenyByDefaultTests) ... ok
+test_require_permitted_rejects_deny_defaults (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotDenyByDefaultTests) ... ok
+test_attempt_caps_reject_above_standing_envelope (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotStandingLimitsTests) ... ok
+test_client_argv_offline_max_jobs_cores_no_rebuild (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotStandingLimitsTests) ... ok
+test_standing_constants_match_agents_rule_14 (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotStandingLimitsTests) ... ok
+test_standing_json_and_contract_bind_14400_3600 (tests.provenance.test_d9c_one_shot_execution_clearance.OneShotStandingLimitsTests) ... ok
+
+----------------------------------------------------------------------
+Ran 25 tests in 0.105s
+
+OK
+check: validation, source pins, and foundation tests passed

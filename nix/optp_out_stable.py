@@ -232,6 +232,12 @@ Revision 49 (024000Z semantic): P-DET-OPTP-FS1-PACKAGE-ENV-REBASE-SENTINEL.
 ``_rebase_rel_path`` now preserves ``-`` / ``=-`` before join (mirror
 ``absolutize`` ``abs_val``). Relative package-env paths still rebase.
 
+Revision 49 (028000Z semantic): P-DET-OPTP-FS1-LEADING-DASH-REBASE.
+027000Z harvest: FS1 rebase rewrote attached ``-optP-include`` to
+``-optP../-include``. ``_rebase_rel_path`` now also preserves any
+``value.startswith("-")`` before join (mirror ``absolutize``), keeping
+``("-", "=-")`` explicit. Ordinary relative rem values still rebase.
+
 Revision 49 (073000Z semantic): P-DET-OPTP-STAGE1-PACKAGE-DIST-BUILD-CONFIGURE.
 064000Z FACT: after Rev48 bootstrap optp reuse, stage1 ``build:directory``
 HsCpp failed with HsDirectoryConfig.h not found while ``host:directory``
@@ -3599,11 +3605,16 @@ def _rebase_rel_path(value: str, old_cwd: str, new_cwd: str) -> str:
     if not value or os.path.isabs(value):
         return value
     # GHC -package-env=- / separate -package-env - mean empty env, not paths.
-    # Mirror absolutize abs_val: never join these sentinels to a cwd.
+    # Keep explicit before the broader leading-dash preserve below.
     if value in ("-", "=-"):
         return value
     # Keep FS2 SHADOW-relative tokens intact; pair with ensure_shadow_link_at.
     if _is_shadow_relative(value):
+        return value
+    # Mirror absolutize abs_val: attached option payloads such as -include
+    # (from -optP-include) are not cwd-relative paths. Joining them yielded
+    # ../-include and broke stage1 happy (027000Z).
+    if value.startswith("-"):
         return value
     abs_v = os.path.realpath(os.path.join(old_cwd, value))
     return posix(os.path.relpath(abs_v, new_cwd))

@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "kind": "coordinator-independent-verification",
+  "not_an_oracle": true,
+  "subject_review": "2026-09-01T028500Z-0020-rev49-c3-fs1-leading-dash-rebase-fix-review",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "coordinator_accepts_verdict": true,
+  "checks": [
+    {
+      "id": "verdict",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "fix_accepted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "commit",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "bound",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_rule14",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_build",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "no_retry",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "ac6",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "push",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "sha",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "has_startswith",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "keeps_sentinel",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "note": "Fix accepted for commit; rule14/build closed until new clearance."
+}

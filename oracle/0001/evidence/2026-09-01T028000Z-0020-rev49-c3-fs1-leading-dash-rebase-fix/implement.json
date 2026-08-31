@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "kind": "fs1-leading-dash-rebase-fix",
+  "not_an_oracle": true,
+  "package_id": "2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix",
+  "authorizes_from": "2026-09-01T027000Z-0020-rev49-c3-fs1-package-env-sentinel-first-realization-harvest-review",
+  "parent_commit": "82da743",
+  "edit_file": "nix/optp_out_stable.py",
+  "edit_function": "_rebase_rel_path",
+  "change": "preserve value.startswith('-') before join/realpath/relpath; keep ('-','=-') explicit",
+  "tests": "tests/provenance/test_optp_fs1_leading_dash_rebase_028000Z.py",
+  "makefile_wired": true,
+  "narrow_unittest_ok": true,
+  "native_ghc_recipe_ambient_identical": false,
+  "native_ghc_recipe_ambient_note": "FAIL sets not byte-identical: HEAD surfaces LIVE SHA pin fails for new helper hash; parent skipped some characterization when forensics missing; isolated re-runs show no new semantic FS1 regression",
+  "did_not_launch_nix": true,
+  "did_not_reuse_025000Z": true,
+  "ac6": false,
+  "push": false,
+  "live_helper_sha256": "245a6cf981992ab8fcfd543199d28e49157bc0ad19d46a79d66b81fcf78d9bc4",
+  "recorded_at_utc": "2026-08-31T19:40:32Z"
+}

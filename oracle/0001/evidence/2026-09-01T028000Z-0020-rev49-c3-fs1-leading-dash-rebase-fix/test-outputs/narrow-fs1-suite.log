@@ -1,0 +1,65 @@
+test_027_permits_bounded_leading_dash_fix (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.Binding027Tests) ... ok
+test_absolute_path_unchanged (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests) ... ok
+test_adjacent_relative_optp_rem_still_rebases (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests) ... ok
+test_explicit_sentinels_dash_and_eq_dash_still_preserved (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests) ... ok
+test_fs1_fs2_compose_keeps_shadow_and_leading_dash (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests)
+FS2 SHADOW -I/-optP survive FS1 cwd switch; -optP-include untouched. ... ok
+test_full_fs1_compose_preserves_optp_include_with_out_rooted_hs (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests) ... ok
+test_package_db_relative_still_rebases (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests) ... ok
+test_rebase_preserves_attached_optp_include (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests) ... ok
+test_rebase_rel_path_preserves_leading_dash_payload (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests) ... ok
+test_shadow_relative_unchanged (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests) ... ok
+test_parent_rebase_corrupts_optp_include_to_dotdot_dash_include (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.ParentFailingFirstLeadingDashTests) ... ok
+test_parent_rebase_rel_path_corrupts_bare_dash_include (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.ParentFailingFirstLeadingDashTests) ... ok
+test_023_permits_bounded_rebase_sentinel_fix (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.Binding023Tests) ... ok
+test_parent_full_fs1_compose_corrupts_package_env_eq_dash (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.ParentFailingFirstRebaseSentinelTests) ... ok
+test_parent_rebase_corrupts_attached_package_env_eq_dash (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.ParentFailingFirstRebaseSentinelTests) ... ok
+test_full_fs1_compose_preserves_package_env_eq_dash (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.RebaseSentinelPostFixTests) ... ok
+test_full_fs1_compose_preserves_separate_package_env_dash (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.RebaseSentinelPostFixTests) ... ok
+test_negative_empty_string_unchanged (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.RebaseSentinelPostFixTests) ... ok
+test_rebase_preserves_attached_package_env_eq_dash (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.RebaseSentinelPostFixTests) ... ok
+test_rebase_preserves_separate_package_env_dash (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.RebaseSentinelPostFixTests) ... ok
+test_rebase_still_retargets_relative_package_env_path (tests.provenance.test_optp_fs1_package_env_rebase_sentinel_024000Z.RebaseSentinelPostFixTests)
+Adjacent positive: ordinary relative env path rebases across cwd change. ... ok
+test_015_design_chooses_option_a_minimal (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1017BindingTests) ... ok
+test_016_still_rejects_implementation (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1017BindingTests) ... ok
+test_boundary_relative_lib_path_compiles (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1CabalFindModuleInvariantTests) ... ok
+test_evidence_cabal_summary_matches_controls (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1CabalFindModuleInvariantTests) ... ok
+test_negative_bare_file_argv_without_i_fails (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1CabalFindModuleInvariantTests) ... ok
+test_positive_module_name_with_ilib_finds_lib (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1CabalFindModuleInvariantTests) ... ok
+test_positive_option_a_cwd_module_dir_relative_basename (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1CabalFindModuleInvariantTests)
+Preferred FS1 shape: cwd=lib, argv=PathSens.hs (option a). ... ok
+test_full_transform_satisfies_fs1_contract (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1ContractPostFixTests) ... ok
+test_relative_with_separators_full_path_gets_option_a (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1DualAbsolutizeSiteIsolationTests)
+Adjacent: relative lib/PathSens.hs under out layout → basename via full path. ... ok
+test_site_ghc_argv_after_transform_survives_second_absolutize (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1DualAbsolutizeSiteIsolationTests) ... ok
+test_site_transform_yields_basename_without_out_hash (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1DualAbsolutizeSiteIsolationTests) ... ok
+test_bare_filename_early_return_preserved (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1InvariantPreserveTests) ... ok
+test_fs1_fs2_full_compose_keeps_shadow_relative_i_and_optp (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1InvariantPreserveTests)
+019500Z P0: option-(a) must not destroy FS2 SHADOW -I/-optP on full path. ... ok
+test_fs2_include_still_relative_shadow (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1InvariantPreserveTests) ... ok
+test_non_out_absolute_preserved (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1InvariantPreserveTests) ... ok
+test_package_db_flag_survives_full_transform (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1InvariantPreserveTests) ... ok
+test_head_satisfies_fs1_while_parent_fails (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1ParentFailingFirstDualAbsolutizeTests)
+Post-fix HEAD meets FS1; recorded parent tip remains red. ... ok
+test_parent_fails_fs1_after_transform_and_second_absolutize (tests.provenance.test_optp_fs1_source_argv_tdd_017000Z.Fs1ParentFailingFirstDualAbsolutizeTests) ... ok
+test_bare_filename_without_slash_stays_relative (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1CabalBoundaryCharacterizationTests) ... ok
+test_find_module_needs_import_path_when_cwd_is_package_root (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1CabalBoundaryCharacterizationTests)
+Document Cabal risk: relative basename alone is not enough if file is under lib/. ... ok
+test_non_out_absolute_hs_stays_absolute (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1CabalBoundaryCharacterizationTests) ... ok
+test_relative_with_separators_absolutized_today (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1CabalBoundaryCharacterizationTests) ... ok
+test_absolutize_alone_still_leaves_absolute_out_hs (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1CurrentGapCharacterizationTests)
+absolutize helper alone does not implement FS1 (characterization). ... ok
+test_ghc_argv_after_transform_applies_option_a (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1CurrentGapCharacterizationTests) ... ok
+test_out_rooted_hs_argv_is_relative_basename (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1DesiredArgvPostFixTests) ... ok
+test_relative_source_survives_second_absolutize (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1DesiredArgvPostFixTests)
+Relative lib/PathSens.hs under $out layout becomes basename at finalize. ... ok
+test_012_causal_offline_fact_bound (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1TddDesignBindingTests) ... ok
+test_013_and_014_authorize_tdd_only (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1TddDesignBindingTests) ... ok
+test_design_permissions_remain_closed (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs1TddDesignBindingTests) ... ok
+test_stabilize_exact_out_include_rewrites_relative_shadow (tests.provenance.test_optp_fs1_source_argv_tdd_015000Z.Fs2PreserveTests) ... ok
+
+----------------------------------------------------------------------
+Ran 51 tests in 0.903s
+
+OK

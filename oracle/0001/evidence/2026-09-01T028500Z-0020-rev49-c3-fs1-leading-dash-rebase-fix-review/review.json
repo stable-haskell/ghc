@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_fs1_leading_dash_rebase_fix_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-09-01T028500Z-0020-rev49-c3-fs1-leading-dash-rebase-fix-review",
+  "reviewer": "independent-subagent-adversarial-cleared-context",
+  "author": "Moritz Angermann <moritz@zw3rk.com>",
+  "subject": "2026-09-01T028000Z-0020-rev49-c3-fs1-leading-dash-rebase-fix",
+  "subject_kind": "fs1-leading-dash-rebase-uncommitted-working-tree",
+  "subject_paths": [
+    "nix/optp_out_stable.py",
+    "tests/provenance/test_optp_fs1_leading_dash_rebase_028000Z.py",
+    "Makefile",
+    "MANIFEST.json",
+    "SHA256SUMS"
+  ],
+  "authorizing_review": "2026-09-01T027000Z-0020-rev49-c3-fs1-package-env-sentinel-first-realization-harvest-review",
+  "edit_bound": "nix/optp_out_stable.py::_rebase_rel_path preserve value.startswith('-') before join/realpath/relpath (mirror absolutize abs_val); failing-first rebase+FS1 compose tests for -optP-include; adjacent positive relative -optP rem still rebases; do not regress ('-','=-') / weaken 081200Z",
+  "parent_commit": "82da7433b0f8b613ae0cfcd1db532080dc6259fc",
+  "parent_failing_first": "82da743",
+  "live_helper_sha256": "245a6cf981992ab8fcfd543199d28e49157bc0ad19d46a79d66b81fcf78d9bc4",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "fix_accepted": true,
+  "fix_permitted": true,
+  "coordinator_may_commit_now": true,
+  "within_027_bound": true,
+  "rule14_permitted": false,
+  "build_permitted": false,
+  "retry_permitted": false,
+  "same_drv_check_permitted": false,
+  "ac6": false,
+  "push": false,
+  "did_not_launch": true,
+  "did_not_edit_production": true,
+  "did_not_commit": true,
+  "did_not_push": true,
+  "did_not_run_nix_or_oracle_build": true,
+  "did_not_run_rule14": true,
+  "did_not_reuse_025000Z": true,
+  "did_not_claim_ac6": true,
+  "did_not_run_native_ghc_check_rebuild": true,
+  "bound_checks": {
+    "1_exactly_027_edit_bound_no_unrelated_production_churn": "PASS",
+    "2_parent_82da743_failing_first_retained_green": "PASS",
+    "3_head_preserves_optp_include_sentinels_relative_rebases_compose": "PASS",
+    "4_live_helper_sha_matches_245a6cf9": "PASS",
+    "5_narrow_fs1_and_make_check_ready_evidence": "PASS-WITH-ERRATA",
+    "6_recipe_fail_set_ambient_asymmetry": "PASS-WITH-ERRATA",
+    "7_no_nix_no_025000Z_no_ac6_no_push": "PASS"
+  },
+  "verification": {
+    "production_diff": {
+      "_rebase_rel_path_leading_dash_preserve": true,
+      "explicit_sentinels_retained": ["-", "=-"],
+      "startswith_dash_after_shadow": true,
+      "mirrors_abs_val": true,
+      "fs2_shadow_skip_retained": true,
+      "unrelated_production_churn": false
+    },
+    "independent_probe": {
+      "parent_optP_include": "-optP../-include",
+      "parent_bare_include": "../-include",
+      "head_optP_include": "-optP-include",
+      "head_bare_include": "-include",
+      "head_sentinels": ["-", "=-"],
+      "head_relative_optP_hdr": "-optP../hdr.h",
+      "live_helper_sha256": "245a6cf981992ab8fcfd543199d28e49157bc0ad19d46a79d66b81fcf78d9bc4"
+    },
+    "tests": {
+      "module": "tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z",
+      "makefile_wired": true,
+      "parent_failing_first_ok": true,
+      "narrow_unittest_ok": true,
+      "narrow_unittest_ran": 12,
+      "sentinel_024_suite_ok": true,
+      "sentinel_024_ran": 9,
+      "narrow_fs1_suite_ok_in_028_log": true,
+      "narrow_fs1_suite_ran_in_028_log": 51
+    },
+    "ambient_native_ghc_recipe": {
+      "fail_error_set_identical_vs_82da743": false,
+      "blocks_acceptance": false,
+      "interpretation": "head-only FAIL is LIVE SHA pin after intentional helper hash change; parent-only FAILs ambient/flake; narrow FS1 green",
+      "source": "028000Z serial-gates/native-ghc-recipe-ambient-note.txt"
+    },
+    "make_check_ready_logs_in_028000Z": true,
+    "make_check_ready_logs_staged": false,
+    "make_check_ready_rerun_by_this_review": false
+  },
+  "findings": [],
+  "p0": [],
+  "p1": [],
+  "p2": [],
+  "blockers": [],
+  "errata": [
+    "native-ghc-recipe FAIL sets not byte-identical: HEAD LIVE SHA pin fails expected after intentional _rebase_rel_path edit; does not block acceptance",
+    "028 post-fix make check/ready logs and package SHA256SUMS still untracked at review time — stage + regenerate root hashes on commit",
+    "Unrelated WT dirt must not be committed",
+    "This review did not launch Nix, re-run make check/ready, or run native-ghc --check/--rebuild"
+  ],
+  "what_must_remain_false": [
+    "rule14_permitted",
+    "build_permitted",
+    "retry_permitted",
+    "same_drv_check_permitted",
+    "ac6",
+    "push"
+  ],
+  "next_permitted_action": "Commit scoped leading-dash rebase fix + 028 tests + Makefile + 028 evidence (incl. untracked post-fix gates) + MANIFEST/SHA256SUMS; then NEW Rule-14/build clearance before any retry — do not open retry here",
+  "permitted_action": "Coordinator may commit scoped _rebase_rel_path leading-dash preserve + failing-first/post-fix 028 tests + Makefile wiring (+ hashes); no Rule-14/build/retry/same-drv-check/AC6/push/025000Z reuse from this review",
+  "forbidden": [
+    "Rule-14 / AUTHORIZED / retry / build / --check / --rebuild from this review alone",
+    "Reuse of 025000Z clearance",
+    "same-drv-check without new clearance",
+    "AC6 / push / force-push",
+    "committing unrelated WT dirt (.poll-out.txt, stale evidence logs/pids)"
+  ],
+  "rationale": "WT matches 027 edit_bound. Parent 82da743 failing-first proves -optP-include → -optP../-include; HEAD preserves -optP-include and ('-','=-'); adjacent relative -optP rem still rebases; SHADOW/package-db/FS1 compose and 024 sentinel suite green; live helper SHA matches 245a6cf9…. Ambient recipe FAIL-set asymmetry is expected LIVE SHA pin noise and does not block a scoped commit. Post-fix check/ready evidence present but partially unstaged — non-blocking errata."
+}

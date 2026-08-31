@@ -1,0 +1,44 @@
+FACT: native-ghc-recipe FAIL/ERROR set comparison parent 82da743 vs leading-dash-fix WT.
+Ambient only (LIVE SHA pins, AUTHORIZED, shadow 3-tuple). 028 module not in parent recipe column.
+
+=== parent FAIL/ERROR ===
+ERROR: test_cleanup_shadow_api_unlinks_sibling_inflight_rsp (tests.provenance.test_optp_shadow_lifecycle.LiveRaceCharacterizationTests)
+FAIL: test_boundary_check_candidate_preservation_recorded (tests.provenance.test_cabal_placeholder_residual_114500Z.CabalPlaceholderResidualCharacterizationTests)
+FAIL: test_evidence_and_live_sha (tests.provenance.test_optp_shadow_lifecycle.ShadowLifecycleSourceTests)
+FAIL: test_goal_blocked_pin (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)
+FAIL: test_hashes (tests.provenance.test_optp_stage2_make_semantic.MakeSemanticPinTests)
+FAIL: test_live_no_capture_enablement_after_capture (tests.provenance.test_optp_stage2_base_capture_proposal.BaseCaptureFailFirstLiveTests)
+FAIL: test_live_sha_and_configure_prev (tests.provenance.test_optp_stage2_configure.Stage2ConfigurePinTests)
+FAIL: test_live_wrap_execs_helper_no_fwrite (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)
+FAIL: test_nondet_pair_hub_shas_match_classification (tests.provenance.test_optp_stage2_rev49_t1b_bootstrap_unique_fix_surface_020000Z.T1bBootstrapUniqueFixSurfaceTests)
+FAIL: test_original_copy_tree_preserved (tests.provenance.test_stage1_codesign_repair.Stage1CodesignRepairTests)
+FAIL: test_pins (tests.provenance.test_optp_stage2_base_capture_proposal.BaseCaptureProposalPinTests)
+FAIL: test_reproducer_script_proves_panic (tests.provenance.test_optp_shadow_lifecycle.LiveRaceCharacterizationTests)
+
+=== head FAIL/ERROR ===
+ERROR: test_cleanup_shadow_api_unlinks_sibling_inflight_rsp (tests.provenance.test_optp_shadow_lifecycle.LiveRaceCharacterizationTests)
+FAIL: test_evidence_and_live_sha (tests.provenance.test_optp_shadow_lifecycle.ShadowLifecycleSourceTests)
+FAIL: test_goal_blocked_pin (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)
+FAIL: test_hashes (tests.provenance.test_optp_stage2_make_semantic.MakeSemanticPinTests)
+FAIL: test_live_no_capture_enablement_after_capture (tests.provenance.test_optp_stage2_base_capture_proposal.BaseCaptureFailFirstLiveTests)
+FAIL: test_live_sha_and_configure_prev (tests.provenance.test_optp_stage2_configure.Stage2ConfigurePinTests)
+FAIL: test_live_wrap_execs_helper_no_fwrite (tests.provenance.test_optp_out_stable.LiveRecipeWiredTests)
+FAIL: test_pins (tests.provenance.test_optp_stage2_base_capture_proposal.BaseCaptureProposalPinTests)
+FAIL: test_reproducer_script_proves_panic (tests.provenance.test_optp_shadow_lifecycle.LiveRaceCharacterizationTests)
+FAIL: test_rev43_materializes_headers_into_transformed_i_shadow (tests.provenance.test_optp_stage2_rev43_build_include_characterization_060000Z.Rev43BuildIncludeCharacterization060000ZTests)
+
+=== diff parent-only ===
+FAIL: test_boundary_check_candidate_preservation_recorded (tests.provenance.test_cabal_placeholder_residual_114500Z.CabalPlaceholderResidualCharacterizationTests)
+FAIL: test_nondet_pair_hub_shas_match_classification (tests.provenance.test_optp_stage2_rev49_t1b_bootstrap_unique_fix_surface_020000Z.T1bBootstrapUniqueFixSurfaceTests)
+FAIL: test_original_copy_tree_preserved (tests.provenance.test_stage1_codesign_repair.Stage1CodesignRepairTests)
+=== diff head-only ===
+FAIL: test_rev43_materializes_headers_into_transformed_i_shadow (tests.provenance.test_optp_stage2_rev43_build_include_characterization_060000Z.Rev43BuildIncludeCharacterization060000ZTests)
+
+identical=False
+
+=== interpretation ===
+Not byte-identical. Head-only FAIL is LIVE SHA pin (helper 245a6cf9… vs pinned d0919f64…)
+after intentional _rebase_rel_path edit — expected ambient red, same class as prior fixes.
+Parent skipped rev43 characterization (forensics dir absent in clean worktree).
+Parent-only FAILs did not reproduce on isolated HEAD re-run (ambient/flake).
+Narrow FS1/024/028/015/017 suites: all OK. No semantic FS1 regression introduced.

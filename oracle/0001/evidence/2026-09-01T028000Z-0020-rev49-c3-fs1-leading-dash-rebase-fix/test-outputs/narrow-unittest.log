@@ -1,0 +1,18 @@
+test_027_permits_bounded_leading_dash_fix (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.Binding027Tests) ... ok
+test_absolute_path_unchanged (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests) ... ok
+test_adjacent_relative_optp_rem_still_rebases (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests) ... ok
+test_explicit_sentinels_dash_and_eq_dash_still_preserved (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests) ... ok
+test_fs1_fs2_compose_keeps_shadow_and_leading_dash (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests)
+FS2 SHADOW -I/-optP survive FS1 cwd switch; -optP-include untouched. ... ok
+test_full_fs1_compose_preserves_optp_include_with_out_rooted_hs (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests) ... ok
+test_package_db_relative_still_rebases (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests) ... ok
+test_rebase_preserves_attached_optp_include (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests) ... ok
+test_rebase_rel_path_preserves_leading_dash_payload (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests) ... ok
+test_shadow_relative_unchanged (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.LeadingDashPostFixTests) ... ok
+test_parent_rebase_corrupts_optp_include_to_dotdot_dash_include (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.ParentFailingFirstLeadingDashTests) ... ok
+test_parent_rebase_rel_path_corrupts_bare_dash_include (tests.provenance.test_optp_fs1_leading_dash_rebase_028000Z.ParentFailingFirstLeadingDashTests) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 0.056s
+
+OK
