@@ -1,0 +1,448 @@
+{
+  "note": "No separate pre-stabilization/raw .hi tree survives beside host-shadow .p-det-optp-out-stable. Suffix siblings under stage2/src/<pkg> include host_shadow_stable plus often a shadow_stable_nonhost under .../build/build/... (hiVersion 9084 \u2014 not readable by 9.14 probe). Byte scan of array-0.5.8.0 *.hi: 0 files contain check $out hash token 1zczfqng\u2026. Host-shadow check .hi contain baseline $out token only.",
+  "facts": [
+    "array-0.5.8.0 package tree: 15 .hi, 0 contain check-out hash bytes",
+    "host_shadow_stable check siblings share the inconsistent stored mi_iface_hash / baseline UsageFile $out payload (no raw copy with check $out in usages)",
+    "shadow_stable_nonhost siblings are 9.8.4 iface version 9084 (mismatched interface file versions vs wanted 9140)"
+  ],
+  "check_seed_n": 50,
+  "check_seeds_with_multi_sha": 35,
+  "seeds": [
+    {
+      "seed_rel": "stage2/src/array-0.5.8.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/Data/Array/Base.hi",
+      "n_hits": 1,
+      "n_distinct_sha256": 1,
+      "classes": {
+        "host_shadow_stable": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/binary-0.8.9.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/binary-0.8.9.3/build/Data/Binary.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/binary-0.8.9.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/binary-0.8.9.3/build/Data/Binary/Class.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/binary-0.8.9.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/binary-0.8.9.3/build/Data/Binary/Internal.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Builder/Prim/Internal.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Builder/RealFloat/D2S.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Lazy/ReadInt.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/bytestring-0.12.2.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/bytestring-0.12.2.0/build/Data/ByteString/Utils/ByteOrder.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/Containers/ListUtils.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/IntMap/Internal.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/IntMap/Strict/Internal.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/Map/Internal.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/Map/Strict.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Data/Set/Internal.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/containers-0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/containers-0.8/build/Utils/Containers/Internal/Prelude.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/deepseq-1.5.1.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/deepseq-1.5.1.0/build/Control/DeepSeq.hi",
+      "n_hits": 1,
+      "n_distinct_sha256": 1,
+      "classes": {
+        "host_shadow_stable": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/directory-1.3.10.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/directory-1.3.10.0/build/System/Directory/Internal/Config.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/exceptions-0.10.11/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/exceptions-0.10.11/build/Control/Monad/Catch.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/file-io-0.1.5/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/file-io-0.1.5/build/System/File/OsPath/Internal.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/filepath-1.5.4.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/filepath-1.5.4.0/build/System/FilePath.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/filepath-1.5.4.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/filepath-1.5.4.0/build/System/OsPath.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/filepath-1.5.4.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/filepath-1.5.4.0/build/System/OsPath/Windows.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Backend/WCWidth.hi",
+      "n_hits": 1,
+      "n_distinct_sha256": 1,
+      "classes": {
+        "host_shadow_stable": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Command/Undo.hi",
+      "n_hits": 1,
+      "n_distinct_sha256": 1,
+      "classes": {
+        "host_shadow_stable": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/haskeline-0.8.3.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/haskeline-0.8.3.0/build/System/Console/Haskeline/Recover.hi",
+      "n_hits": 1,
+      "n_distinct_sha256": 1,
+      "classes": {
+        "host_shadow_stable": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/os-string-2.0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/os-string-2.0.8/build/System/OsString/Data/ByteString/Short/Internal.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/os-string-2.0.8/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/os-string-2.0.8/build/System/OsString/Posix.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/parsec-3.1.18.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/parsec-3.1.18.0/build/Text/Parsec/Prim.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/pretty-1.1.3.6/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/pretty-1.1.3.6/build/Text/PrettyPrint.hi",
+      "n_hits": 1,
+      "n_distinct_sha256": 1,
+      "classes": {
+        "host_shadow_stable": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/pretty-1.1.3.6/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/pretty-1.1.3.6/build/Text/PrettyPrint/Annotated/HughesPJ.hi",
+      "n_hits": 1,
+      "n_distinct_sha256": 1,
+      "classes": {
+        "host_shadow_stable": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/process-1.6.29.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/process-1.6.29.0/build/System/Cmd.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/process-1.6.29.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/process-1.6.29.0/build/System/Process.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/process-1.6.29.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/process-1.6.29.0/build/System/Process/Internals.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/semaphore-compat-1.0.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/semaphore-compat-1.0.0/build/System/Semaphore.hi",
+      "n_hits": 1,
+      "n_distinct_sha256": 1,
+      "classes": {
+        "host_shadow_stable": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/stm-2.5.3.1/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/stm-2.5.3.1/build/Control/Concurrent/STM.hi",
+      "n_hits": 1,
+      "n_distinct_sha256": 1,
+      "classes": {
+        "host_shadow_stable": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/stm-2.5.3.1/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/stm-2.5.3.1/build/Control/Concurrent/STM/TBQueue.hi",
+      "n_hits": 1,
+      "n_distinct_sha256": 1,
+      "classes": {
+        "host_shadow_stable": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/stm-2.5.3.1/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/stm-2.5.3.1/build/Control/Monad/STM.hi",
+      "n_hits": 1,
+      "n_distinct_sha256": 1,
+      "classes": {
+        "host_shadow_stable": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/template-haskell-lift-0.1.0.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/template-haskell-lift-0.1.0.0/build/Language/Haskell/TH/Lift.hi",
+      "n_hits": 1,
+      "n_distinct_sha256": 1,
+      "classes": {
+        "host_shadow_stable": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/template-haskell-quasiquoter-0.1.0.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/template-haskell-quasiquoter-0.1.0.0/build/Language/Haskell/TH/QuasiQuoter.hi",
+      "n_hits": 1,
+      "n_distinct_sha256": 1,
+      "classes": {
+        "host_shadow_stable": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/terminfo-0.4.1.7/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/terminfo-0.4.1.7/build/System/Console/Terminfo.hi",
+      "n_hits": 1,
+      "n_distinct_sha256": 1,
+      "classes": {
+        "host_shadow_stable": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/terminfo-0.4.1.7/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/terminfo-0.4.1.7/build/System/Console/Terminfo/Color.hi",
+      "n_hits": 1,
+      "n_distinct_sha256": 1,
+      "classes": {
+        "host_shadow_stable": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/text-2.1.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/text-2.1.3/build/Data/Text.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/text-2.1.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/text-2.1.3/build/Data/Text/IO.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/text-2.1.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/text-2.1.3/build/Data/Text/Internal/ByteStringCompat.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/text-2.1.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/text-2.1.3/build/Data/Text/Internal/Fusion.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/text-2.1.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/text-2.1.3/build/Data/Text/Internal/Measure.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/text-2.1.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/text-2.1.3/build/Data/Text/Internal/Transformation.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/text-2.1.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/text-2.1.3/build/Data/Text/Lazy/Builder.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/text-2.1.3/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/text-2.1.3/build/Data/Text/Lazy/Read.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    },
+    {
+      "seed_rel": "stage2/src/time-1.15/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/time-1.15/build/Data/Time/Clock/Internal/CTimeval.hi",
+      "n_hits": 2,
+      "n_distinct_sha256": 2,
+      "classes": {
+        "host_shadow_stable": 1,
+        "shadow_stable_nonhost": 1
+      }
+    }
+  ],
+  "nonhost_probe_error_sample": "mismatched interface file versions (wanted \"9140\", got \"9084\")"
+}

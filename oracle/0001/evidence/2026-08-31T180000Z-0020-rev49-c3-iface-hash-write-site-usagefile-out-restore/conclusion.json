@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "kind": "write-site-usagefile-out-restore-conclusion",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T180000Z-0020-rev49-c3-iface-hash-write-site-usagefile-out-restore",
+  "cites": [
+    "2026-08-31T170000Z-0020-rev49-c3-iface-hash-e4-e2-decode-recompute",
+    "2026-08-30T114900Z-0020-rev49-opaque-iface-hash-usagefile-out-divergence",
+    "2026-08-21T085000Z-0020-hi-semantic-diff/sources-ghc/GHC.Iface.Recomp.iface_hash.hs",
+    "nix/optp_out_stable.py"
+  ],
+  "population": "50 deep-sample det-src host-shadow .hi from 150000Z/170000Z",
+  "baseline_out": "/nix/store/hm27f8b1gcd3ssbbxmrxyr649ypbh4qx-ghc-jvm-native-oracle-9.14",
+  "check_out": "/nix/store/1zczfqngn460k3s9kbssj6308znhnlhd-ghc-jvm-native-oracle-9.14",
+  "baseline_out_hash": "hm27f8b1gcd3ssbbxmrxyr649ypbh4qx",
+  "check_out_hash": "1zczfqngn460k3s9kbssj6308znhnlhd",
+  "iface_hash_formula_9_14": "computeFingerprint putNameLiterally (mi_mod_hash, mi_self_recomp_info, mi_deps)",
+  "facts": [
+    "No pre-stabilization/raw sibling .hi survives for the host-shadow population: package-tree suffix siblings that are not host_shadow_stable are hiVersion 9084 (not 9140); byte scan of array-0.5.8.0 (15 .hi) finds 0 files containing check out-hash token 1zczfqng…; host-shadow check .hi contain baseline out-hash token only.",
+    "For 50/50 deep-sample modules, baseline as-is recompute equals baseline stored mi_iface_hash.",
+    "For 50/50, check as-is recompute equals baseline stored mi_iface_hash and does not equal check stored mi_iface_hash.",
+    "For 50/50, substituting only baseline_out_hash→check_out_hash inside UsageFile path strings on the decoded check mi_self_recomp_info, then recomputing the 9.14 fingerprint triple, yields exactly the check stored mi_iface_hash (full 32-hex equality).",
+    "For 50/50, negative control subst (baseline_out_hash→deadbeef…) does not equal check stored mi_iface_hash.",
+    "For 50/50, identity subst (baseline→baseline) equals as-is check recompute.",
+    "For 50/50, applying the same baseline→check UsageFile subst on the baseline iface also equals check stored mi_iface_hash (arms otherwise equal across outs; only the $out token in UsageFile paths distinguishes the hashes).",
+    "Written check UsageFiles cite baseline $out (check_usage_baseline_hash_n > 0 on modules with absolute rts-header usages; check_usage_check_hash_n = 0).",
+    "Example Data.Array.Base: stored_baseline=42645008f76cc2ec7dcfea4a9b15565e; stored_check=ee2152a6c0bf4fdd5cdcdc49b8759738; restore_check_out recompute=ee2152a6c0bf4fdd5cdcdc49b8759738."
+  ],
+  "inferences": [
+    "Check stored mi_iface_hash is the fingerprint of the on-disk decoded triple after restoring check realization $out into UsageFile absolute paths — same causal edge class as 114900Z opaque roots, adapted to the 9.14 (mod_hash, self_recomp, deps) formula.",
+    "170000Z inference that '114900Z UsageFile/$out substitution is not the mechanism for this population' is superseded: printed/decoded UsageFiles already match across outs because both cite baseline $out; the check hash still equals the fingerprint of the check-$out path variant.",
+    "Write ordering (hash stamped while UsageFile paths still named check $out, then paths finalized to baseline $out without recompute) is the best explanation of stored-hash vs payload inconsistency; exact GHC vs wrapper locus is not pinned from preserved outs alone."
+  ],
+  "hypotheses": [
+    "Host-shadow / same-drv --check path finalization (or equivalent include resolution) caused hash-time UsageFile paths under check $out while serialized usages retain baseline $out strings of equal length, without recomputing mi_iface_hash."
+  ],
+  "supersedes": {
+    "170000Z_inference": "114900Z UsageFile/$out substitution is not the mechanism for this population"
+  },
+  "production_input": {
+    "label": "FACT",
+    "field": "UsageFile absolute path store-hash component inside mi_self_recomp_info (feeds mi_iface_hash)",
+    "operation": "baseline_out_hash → check_out_hash token subst in UsageFile paths only"
+  },
+  "write_ordering": {
+    "label": "INFERENCE",
+    "statement": "mi_iface_hash stamped against check-$out UsageFile paths; written hi retains baseline-$out UsageFile paths without hash recompute"
+  },
+  "residual_class": "check_stored_mi_iface_hash_matches_fingerprint_of_usagefile_check_out_restore",
+  "causal_lever_proven": false,
+  "causal_lever_note": "Production input for the stored check hash is FACT-identified (UsageFile $out token). Write ordering remains INFERENCE until independent review accepts a fix surface. No implementation before that review.",
+  "proposed_minimal_fix_surface_for_review_only": "Stabilize UsageFile absolute $out strings to the drv-declared/baseline out before iface hash is stamped, OR recompute mi_iface_hash after any post-hash path finalization that rewrites those strings. Exact locus TBD under review; do not change oracle expectations.",
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "fix_permitted": false,
+  "build_permitted": false,
+  "rule14_permitted": false,
+  "ac6": false,
+  "push": false,
+  "review": {
+    "verdict": "ACCEPT-WITH-ERRATA",
+    "review_id": "2026-08-31T180000Z-0020-rev49-c3-iface-hash-write-site-usagefile-out-restore-adversarial-review",
+    "causal_lever_proven": false,
+    "fix_permitted": false
+  },
+  "next": "Read-only: pin write/finalize locus (or falsify non-ordering hash-stamp hypotheses). No Rule-14, fix, build, or push until a later review grants a lever."
+}

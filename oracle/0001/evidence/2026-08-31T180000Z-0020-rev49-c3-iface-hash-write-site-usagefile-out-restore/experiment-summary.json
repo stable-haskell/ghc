@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "kind": "write-site-usagefile-out-restore-summary",
+  "not_an_oracle": true,
+  "package_id": "2026-08-31T180000Z-0020-rev49-c3-iface-hash-write-site-usagefile-out-restore",
+  "deep_sample_n": 50,
+  "probe": "one-off-probe/ProbeWriteSiteUsageOutRestore.hs",
+  "producer": "coordinator read-only; compiled with baseline bin/ghc -package ghc; Mach-O not retained",
+  "counts": {
+    "restore_matches_stored_check": 50,
+    "baseline_consistent": 50,
+    "check_as_is_matches_stored_check": 0,
+    "check_as_is_matches_stored_baseline": 50,
+    "neg_subst_matches_stored_check": 0,
+    "baseline_to_check_subst_matches_stored_check": 50,
+    "identity_subst_equals_as_is": 50,
+    "errors": 0
+  },
+  "controls": {
+    "positive_baseline_consistent": true,
+    "positive_restore_equals_check_stored": true,
+    "negative_deadbeef_subst": true,
+    "negative_as_is_check_does_not_match_check_stored": true
+  },
+  "raw_sibling_search": {
+    "pre_stab_raw_survives": false,
+    "detail": "see sibling-census.json"
+  },
+  "example_Data_Array_Base": {
+    "rel": "stage2/src/array-0.5.8.0/.p-det-optp-out-stable/stage2/build/host/aarch64-apple-darwin/array-0.5.8.0/build/Data/Array/Base.hi",
+    "stored_baseline": "42645008f76cc2ec7dcfea4a9b15565e",
+    "stored_check": "ee2152a6c0bf4fdd5cdcdc49b8759738",
+    "recompute_baseline_as_is": "42645008f76cc2ec7dcfea4a9b15565e",
+    "recompute_check_as_is": "42645008f76cc2ec7dcfea4a9b15565e",
+    "recompute_check_restore_check_out": "ee2152a6c0bf4fdd5cdcdc49b8759738",
+    "recompute_check_neg_hash_subst": "82a40719b603f02bf91b22db2c7c7a8c"
+  },
+  "batch_results_path": "batch-results.json",
+  "facts": [
+    "50/50 restore-check-$out UsageFile subst recomputes to check stored mi_iface_hash",
+    "No pre-stab raw sibling with check $out in UsageFile payload survives in preserved outs"
+  ]
+}

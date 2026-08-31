@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "kind": "cleared_context_adversarial_review",
+  "not_an_oracle": true,
+  "goal_id": "0020",
+  "revision": 49,
+  "review_id": "2026-08-31T180000Z-0020-rev49-c3-iface-hash-write-site-usagefile-out-restore-adversarial-review",
+  "reviewer": "independent-subagent",
+  "subject": "2026-08-31T180000Z-0020-rev49-c3-iface-hash-write-site-usagefile-out-restore",
+  "prior_review": "2026-08-31T170000Z-0020-rev49-c3-iface-hash-e4-e2-decode-recompute",
+  "verdict": "ACCEPT-WITH-ERRATA",
+  "causal_lever_proven": false,
+  "ac6": false,
+  "push": false,
+  "implementation_permitted": false,
+  "retry_permitted": false,
+  "fix_permitted": false,
+  "build_permitted": false,
+  "rule14_authorized": false,
+  "residual_class": "check_stored_mi_iface_hash_matches_fingerprint_of_usagefile_check_out_restore",
+  "residual_class_ok": true,
+  "wrongful_lever_claim": false,
+  "production_input_fact_ok": true,
+  "write_ordering_inference_ok": true,
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "P1",
+      "summary": "UsageFile $out→check-hash reconstructive match is FACT; write-ordering remains INFERENCE without temporal/pre-stab sibling — insufficient for causal_lever_proven or fix_permitted."
+    },
+    {
+      "id": "F2",
+      "severity": "P2",
+      "summary": "baseline→check subst on baseline iface matching check stored only reconfirms body equivalence; not independent evidence of check write-path stamp under check $out."
+    },
+    {
+      "id": "F3",
+      "severity": "P2",
+      "summary": "Stabilize-before-hash vs recompute-after-rewrite locus unpinned; alternate stale-hash/graft hypotheses not falsified by preserved outs alone."
+    },
+    {
+      "id": "F4",
+      "severity": "P3",
+      "summary": "Population claim scoped to modules with absolute UsageFile baseline $out tokens."
+    },
+    {
+      "id": "F5",
+      "severity": "P3",
+      "summary": "Epistemic hygiene OK: production_input FACT / write_ordering INFERENCE; all permission bits false."
+    }
+  ],
+  "p0_count": 0,
+  "p1_count": 1,
+  "p2_count": 2,
+  "p3_count": 2,
+  "next_action": "Keep fix/build/Rule-14 false; next read-only work must pin write/finalize locus (or falsify non-ordering hash-stamp hypotheses) before any minimal ordering/recompute fix is authorized.",
+  "text": "ACCEPT-WITH-ERRATA. Claim 1 FACT-grade (50/50 restore-check-$out UsageFile recompute = check stored mi_iface_hash with controls). Claim 2 write-ordering stays INFERENCE. causal_lever_proven and fix_permitted remain false. No Rule-14, implementation, build, AC6, or push."
+}
